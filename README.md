@@ -1,3 +1,6 @@
+# Supren
+Supren comes from Esperanto meaning upwards.
+
 Compile with `cargo build --release --target thumbv8m.main-none-eabihf`
 
 Convert the file to uf2 with `picotool uf2 convert .\target\thumbv8m.main-none-eabihf\release\supren -t elf supren.uf2`
