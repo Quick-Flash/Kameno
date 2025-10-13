@@ -6,20 +6,20 @@ Install picotool here https://github.com/raspberrypi/pico-sdk-tools/releases
 For the moment Rusts cargo uf2 does not yet work with the rp2350.
 
 TODO:
-Better build scripts (don't need to specify thumbv8, etc)
-Show memory usage on compile like PX4/Betaflight
-Simple UI framework
-ADC support
-Persistent memory
-Audio support
-Dual core support
-Overclocking support
-ELRS support
-CRSF support
-Calibration wizard (stick middle, and ends, and which switch is mapped to what)
-Help screen in UI
-Output mixer
-ADC filtering
-USB HID support
-USB support (for saving and storing your configuration)
-Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
+- [ ] Better build scripts (don't need to specify thumbv8, etc)
+- [ ] Show memory usage on compile like PX4/Betaflight
+- [ ] Simple UI framework
+- [ ] ADC support
+- [ ] Persistent memory
+- [ ] Audio support
+- [ ] Dual core support
+- [ ] Overclocking support
+- [ ] ELRS support
+- [ ] CRSF support
+- [ ] Calibration wizard (stick middle, and ends, and which switch is mapped to what)
+- [ ] Help screen in UI
+- [ ] Output mixer
+- [ ] ADC filtering
+- [ ] USB HID support
+- [ ] USB support (for saving and storing your configuration)
+- [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
