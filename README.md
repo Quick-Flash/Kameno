@@ -12,6 +12,11 @@ TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)
 - [ ] Show memory usage on compile like PX4/Betaflight
 - [ ] Simple UI framework
+    - [ ] Use Embedded Graphics Framebuf for better handling of UI
+    - [ ] Button navigation
+    - [ ] Check boxes
+    - [ ] Scrolling menus
+    - [ ] Highlighted item
 - [ ] ADC support
 - [ ] Persistent memory
 - [ ] Audio support
