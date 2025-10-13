@@ -12,6 +12,7 @@ TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)
 - [ ] Show memory usage on compile like PX4/Betaflight
 - [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
+- [ ] Simple ci/cd
 - [ ] Simple UI framework
     - [ ] Use Embedded Graphics Framebuf for better display performance
     - [ ] Button navigation
