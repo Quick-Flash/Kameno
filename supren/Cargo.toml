@@ -26,7 +26,7 @@ embassy-rp = { version = "0.8.0", features = [
     "rp235xa",
     "binary-info",
 ] }
-embassy-sync = "0.6"
+embassy-sync = "0.7"
 panic-probe = { version = "1.0.0", features = ["print-defmt"] }
 smart-leds = "0.4.0"
 static_cell = "2.1"
@@ -37,19 +37,3 @@ embedded-hal-bus = { version = "0.3", features = ["async"] }
 embassy-embedded-hal = "0.5"
 embedded-hal = "1.0"
 heapless = "0.9.1"
-
-[profile.release]
-debug = 2
-
-[profile.dev]
-lto = true
-opt-level = "z"
-
-
-[build]
-target = "thumbv8m.main-none-eabihf"
-
-rustflags = [
-    "-C", "link-arg=-Tlink.x",
-    "-C", "link-arg=--nmagic",
-]

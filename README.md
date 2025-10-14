@@ -1,18 +1,37 @@
 # Supren
 Supren comes from Esperanto meaning upwards.
 
-Compile with `cargo build --release --target thumbv8m.main-none-eabihf`
 
-Convert the file to uf2 with `picotool uf2 convert .\target\thumbv8m.main-none-eabihf\release\supren -t elf supren.uf2`
+## Requirements
+- Rust
+  - `thumbv8m.main-none-eabihf` target installed
+- picotool
+  - Install picotool here https://github.com/raspberrypi/pico-sdk-tools/releases
+  - `For the moment Rusts cargo uf2 does not yet work with the rp2350.`
 
-Install picotool here https://github.com/raspberrypi/pico-sdk-tools/releases
-For the moment Rusts cargo uf2 does not yet work with the rp2350.
+## Hardware
+- Adafruit RP2350 Feather
+- SH1108 128*160 display
+
+## Building
+- Built using cargo xtask
+  - `cargo xtask help` Prints help info
+  - `cargo xtask build` Builds the target in release and runs picotool to make a uf2 file
+  - `cargo xtask analyze` Analyzes the memory footprint of the build
+  - `cargo xtask build-analyze` Runs build and analyze
 
 TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)
-- [ ] Show memory usage on compile like PX4/Betaflight
+  - [ ] Make the buildscripts less hardcoded
+  - [x] xtask to simplify building
+  - [x] Combine building and running picotool
+  - [ ] Automatically flash if possible
+  - [x] Show memory usage on compile like PX4/Betaflight
 - [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
 - [ ] Simple ci/cd
+  - [ ] Setup forgejo actions self hosted on a dedicated pc (raspi or something) https://docs.codeberg.org/ci/actions/
+  - [ ] Automatically run unit tests and build before accepting merges
+  - [ ] Cargo nexttest for faster testing
 - [ ] Simple UI framework
     - [ ] Use Embedded Graphics Framebuf for better display performance
     - [ ] Button navigation

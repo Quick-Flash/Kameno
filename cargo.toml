@@ -1,0 +1,19 @@
+[workspace]
+members = ["supren", "xtask"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3            # Maximum optimization (or "z" for size)
+lto = "fat"              # Full LTO for release
+codegen-units = 1        # Single codegen unit for better optimization
+debug = 0                # No debug info
+strip = true             # Remove symbols
+overflow-checks = false  # Disable overflow checks in release
+panic = "abort"          # Smaller panic handler
+
+[profile.dev]
+opt-level = "z"          # Optimize for size in dev (good for embedded)
+lto = "thin"             # Thin LTO is faster than "true" LTO
+codegen-units = 1        # Better optimization, but slower builds
+debug = true             # Keep debug symbols for debugging
+incremental = true       # Enable incremental compilation
