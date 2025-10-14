@@ -98,6 +98,11 @@ fn try_main() -> Result<(), DynError> {
             Ok(())
         }),
 
+        Some("clippy") => run_task("cargo xtask clippy", || {
+            clippy()?;
+            Ok(())
+        }),
+
         _ => Ok(interactive_menu()?),
     }?;
 
@@ -119,6 +124,7 @@ fn interactive_menu() -> Result<(), DynError> {
     println!("  8) Clean + Build (release)");
     println!("  9) Clean + Build + Deploy (debug)");
     println!(" 10) Clean + Build + Deploy (release)");
+    println!(" 11) Clippy");
     println!();
     print!("Select option [1-10]: ");
     io::stdout().flush()?;
@@ -186,8 +192,12 @@ fn interactive_menu() -> Result<(), DynError> {
             deploy()?;
             Ok(())
         }),
+        "11" => run_task("cargo xtask clean-build-release-deploy", || {
+            clippy()?;
+            Ok(())
+        }),
         _ => {
-            eprintln!("Invalid option. Please select 1–10.");
+            eprintln!("Invalid option. Please select 1–11.");
             std::process::exit(1);
         }
     }?;
@@ -290,10 +300,10 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
                 let info_file = path.join("INFO_UF2.TXT");
                 if info_file.exists() {
                     // Read the file to check if it's an RP2350
-                    if let Ok(content) = fs::read_to_string(&info_file) {
-                        if content.contains("RP2350") || content.contains("RP2040") {
-                            return Ok(path);
-                        }
+                    if let Ok(content) = fs::read_to_string(&info_file)
+                        && content.contains("RP2350")
+                    {
+                        return Ok(path);
                     }
                 }
             }
@@ -311,10 +321,10 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
                 let info_file = path.join("INFO_UF2.TXT");
 
                 if info_file.exists() {
-                    if let Ok(content) = fs::read_to_string(&info_file) {
-                        if content.contains("RP2350") || content.contains("RP2040") {
-                            return Ok(path);
-                        }
+                    if let Ok(content) = fs::read_to_string(&info_file)
+                        && content.contains("RP2350")
+                    {
+                        return Ok(path);
                     }
                 }
             }
@@ -346,10 +356,10 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
                     let info_file = path.join("INFO_UF2.TXT");
 
                     if info_file.exists() {
-                        if let Ok(content) = fs::read_to_string(&info_file) {
-                            if content.contains("RP2350") || content.contains("RP2040") {
-                                return Ok(path);
-                            }
+                        if let Ok(content) = fs::read_to_string(&info_file)
+                            && content.contains("RP2350")
+                        {
+                            return Ok(path);
                         }
                     }
                 }
@@ -449,6 +459,34 @@ fn clean() -> Result<(), DynError> {
     Ok(())
 }
 
+fn clippy() -> Result<(), DynError> {
+    println!("🧹 Running Clippy on supren (embedded)...");
+    run_command(
+        "cargo",
+        [
+            "clippy",
+            "-p",
+            "supren",
+            "--target",
+            "thumbv8m.main-none-eabihf",
+            "--all-features",
+            "--no-deps",
+            // TODO fix warnings and enable this :)
+            // "--",
+            // "-D",
+            // "warnings",
+        ],
+        &project_root(),
+    )?;
+
+    println!("🧹 Running Clippy on xtask (host)...");
+    run_command(
+        "cargo",
+        ["clippy", "-p", "xtask", "--", "-D", "warnings"],
+        &project_root(),
+    )?;
+    Ok(())
+}
 fn analyze() -> Result<(), DynError> {
     let project_root = project_root();
     let memory_x = project_root.join("supren").join("memory.x");
@@ -487,7 +525,6 @@ fn parse_memory_x(path: &Path) -> Result<Vec<MemoryRegion>, DynError> {
             // Extract name (everything before the colon, removing attributes in parens)
             if let Some(name_part) = line.split(':').next() {
                 let name = name_part
-                    .trim()
                     .split_whitespace()
                     .next()
                     .unwrap_or("")
@@ -579,9 +616,9 @@ fn extract_size_value(line: &str, key: &str) -> Result<u64, DynError> {
                     if let Ok(num) = num_str.parse::<u64>() {
                         return Ok(num * 1024 * 1024);
                     }
-                } else if token.starts_with("0x") {
+                } else if let Some(stripped) = token.strip_prefix("0x") {
                     // Hex value
-                    let hex_str: String = token[2..]
+                    let hex_str: String = stripped
                         .chars()
                         .take_while(|c| c.is_ascii_hexdigit())
                         .collect();
@@ -598,7 +635,7 @@ fn extract_size_value(line: &str, key: &str) -> Result<u64, DynError> {
     Err(format!("Could not find size value for key: {}", key).into())
 }
 
-fn parse_memory_map(path: &Path, regions: &mut Vec<MemoryRegion>) -> Result<(), DynError> {
+fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), DynError> {
     let content = fs::read_to_string(path)?;
 
     // Parse rust-lld format: VMA      LMA     Size Align Out     In      Symbol
