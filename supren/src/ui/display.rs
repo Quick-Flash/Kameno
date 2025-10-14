@@ -1,22 +1,22 @@
-use embassy_rp::gpio::Output;
-use embassy_rp::peripherals::{SPI0, PIN_22, PIN_23, DMA_CH0};
 use embassy_rp::Peri;
+use embassy_rp::gpio::Output;
+use embassy_rp::peripherals::{DMA_CH0, PIN_22, PIN_23, SPI0};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver};
 
+use display_interface_spi::SPIInterface;
 use embedded_graphics::{
-    mono_font::{ascii::*, MonoTextStyleBuilder, MonoFont},
+    mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
-    text::{Text, TextStyleBuilder, Alignment, LineHeight},
+    text::{Alignment, LineHeight, Text, TextStyleBuilder},
 };
-use oled_async::{prelude::*, Builder};
-use display_interface_spi::SPIInterface;
+use oled_async::{Builder, prelude::*};
 
-use heapless::String;
 use core::fmt::Write;
-use embedded_hal_bus::spi::ExclusiveDevice;
 use embassy_rp::spi::Spi;
+use embedded_hal_bus::spi::ExclusiveDevice;
+use heapless::String;
 
 const DISPLAY_WIDTH: usize = 128;
 const DISPLAY_HEIGHT: usize = 160;
@@ -67,7 +67,13 @@ impl<'a, D> TextLayout<'a, D>
 where
     D: DrawTarget<Color = BinaryColor>,
 {
-    pub fn new(disp: &'a mut D, font: Font, alignment: Alignment, spacing: i32, start_y: i32) -> Self {
+    pub fn new(
+        disp: &'a mut D,
+        font: Font,
+        alignment: Alignment,
+        spacing: i32,
+        start_y: i32,
+    ) -> Self {
         Self {
             disp,
             font,
@@ -150,13 +156,7 @@ pub async fn display_task(
     spi_config.frequency = 50_000_000;
 
     // Initialize the SPI peripheral
-    let spi = Spi::new_txonly(
-        spi,
-        sck,
-        mosi,
-        dma,
-        spi_config,
-    );
+    let spi = Spi::new_txonly(spi, sck, mosi, dma, spi_config);
 
     let spi_dev = ExclusiveDevice::new(spi, cs, delay.clone()).expect("SPI device creation failed");
     let di = SPIInterface::new(spi_dev, dc);

@@ -3,15 +3,15 @@
 
 mod ui;
 
-use embassy_rp::gpio::{Level, Output};
+use embassy_executor::{Executor, Spawner};
 use embassy_rp::config::Config as RpConfig;
-use embassy_rp::multicore::{spawn_core1, Stack};
-use embassy_time::{Duration, Instant, Timer};
-use embassy_executor::{Spawner, Executor};
+use embassy_rp::gpio::{Level, Output};
+use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_sync::channel::Channel;
+use embassy_time::{Duration, Instant, Timer};
 use static_cell::StaticCell;
 
-use ui::{DisplayData, DisplayChannel, display_task};
+use ui::{DisplayChannel, DisplayData, display_task};
 
 use {defmt_rtt as _, panic_probe as _};
 
@@ -78,16 +78,11 @@ async fn main(spawner: Spawner) {
         move || {
             let executor = EXECUTOR1.init(Executor::new());
             executor.run(|spawner| {
-                spawner.spawn(display_task(
-                    p.SPI0,
-                    p.PIN_22,
-                    p.PIN_23,
-                    p.DMA_CH0,
-                    cs,
-                    dc,
-                    reset,
-                    receiver,
-                )).unwrap();
+                spawner
+                    .spawn(display_task(
+                        p.SPI0, p.PIN_22, p.PIN_23, p.DMA_CH0, cs, dc, reset, receiver,
+                    ))
+                    .unwrap();
             });
         },
     );

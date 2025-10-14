@@ -73,21 +73,25 @@ fn try_main() -> Result<(), DynError> {
             Ok(())
         }),
 
-        Some("clean-build-debug-deploy") => run_task("cargo xtask clean-build-debug-deploy", || {
-            clean()?;
-            build(false)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
+        Some("clean-build-debug-deploy") => {
+            run_task("cargo xtask clean-build-debug-deploy", || {
+                clean()?;
+                build(false)?;
+                analyze()?;
+                deploy()?;
+                Ok(())
+            })
+        }
 
-        Some("clean-build-release-deploy") => run_task("cargo xtask clean-build-release-deploy", || {
-            clean()?;
-            build(true)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
+        Some("clean-build-release-deploy") => {
+            run_task("cargo xtask clean-build-release-deploy", || {
+                clean()?;
+                build(true)?;
+                analyze()?;
+                deploy()?;
+                Ok(())
+            })
+        }
 
         Some("deploy") => run_task("cargo xtask deploy", || {
             deploy()?;
@@ -126,16 +130,62 @@ fn interactive_menu() -> Result<(), DynError> {
     println!();
 
     match choice {
-        "1" => run_task("cargo xtask build-debug", || { build(false)?; analyze()?; Ok(()) }),
-        "2" => run_task("cargo xtask build-release", || { build(true)?; analyze()?; Ok(()) }),
-        "3" => run_task("cargo xtask build-debug-deploy", || { build(false)?; analyze()?; deploy()?; Ok(()) }),
-        "4" => run_task("cargo xtask build-release-deploy", || { build(true)?; analyze()?; deploy()?; Ok(()) }),
-        "5" => run_task("cargo xtask deploy", || { deploy()?; Ok(()) }),
-        "6" => run_task("cargo xtask clean", || { clean()?; Ok(()) }),
-        "7" => run_task("cargo xtask clean-build-debug", || { clean()?; build(false)?; analyze()?; Ok(()) }),
-        "8" => run_task("cargo xtask clean-build-release", || { clean()?; build(true)?; analyze()?; Ok(()) }),
-        "9" => run_task("cargo xtask clean-build-debug-deploy", || { clean()?; build(false)?; analyze()?; deploy()?; Ok(()) }),
-        "10" => run_task("cargo xtask clean-build-release-deploy", || { clean()?; build(true)?; analyze()?; deploy()?; Ok(()) }),
+        "1" => run_task("cargo xtask build-debug", || {
+            build(false)?;
+            analyze()?;
+            Ok(())
+        }),
+        "2" => run_task("cargo xtask build-release", || {
+            build(true)?;
+            analyze()?;
+            Ok(())
+        }),
+        "3" => run_task("cargo xtask build-debug-deploy", || {
+            build(false)?;
+            analyze()?;
+            deploy()?;
+            Ok(())
+        }),
+        "4" => run_task("cargo xtask build-release-deploy", || {
+            build(true)?;
+            analyze()?;
+            deploy()?;
+            Ok(())
+        }),
+        "5" => run_task("cargo xtask deploy", || {
+            deploy()?;
+            Ok(())
+        }),
+        "6" => run_task("cargo xtask clean", || {
+            clean()?;
+            Ok(())
+        }),
+        "7" => run_task("cargo xtask clean-build-debug", || {
+            clean()?;
+            build(false)?;
+            analyze()?;
+            Ok(())
+        }),
+        "8" => run_task("cargo xtask clean-build-release", || {
+            clean()?;
+            build(true)?;
+            analyze()?;
+            Ok(())
+        }),
+        "9" => run_task("cargo xtask clean-build-debug-deploy", || {
+            clean()?;
+            build(false)?;
+            analyze()?;
+            deploy()?;
+            Ok(())
+        }),
+        "10" => run_task("cargo xtask clean-build-release-deploy", || {
+            clean()?;
+            build(true)?;
+            analyze()?;
+            deploy()?;
+            Ok(())
+        }),
         _ => {
             eprintln!("Invalid option. Please select 1–10.");
             std::process::exit(1);
@@ -165,11 +215,7 @@ where
         .map(|a| a.as_ref().to_string_lossy().into_owned())
         .collect();
 
-    println!(
-        "▶ Running: {} {}",
-        program,
-        args_vec.join(" ")
-    );
+    println!("▶ Running: {} {}", program, args_vec.join(" "));
 
     let status = Command::new(program)
         .current_dir(working_dir)
@@ -282,8 +328,14 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
         let mount_points = [
             "/media",
             "/mnt",
-            &format!("/media/{}", env::var("USER").unwrap_or_else(|_| "user".to_string())),
-            &format!("/run/media/{}", env::var("USER").unwrap_or_else(|_| "user".to_string())),
+            &format!(
+                "/media/{}",
+                env::var("USER").unwrap_or_else(|_| "user".to_string())
+            ),
+            &format!(
+                "/run/media/{}",
+                env::var("USER").unwrap_or_else(|_| "user".to_string())
+            ),
         ];
 
         for mount_base in &mount_points {
@@ -445,7 +497,10 @@ fn parse_memory_x(path: &Path) -> Result<Vec<MemoryRegion>, DynError> {
                     continue;
                 }
 
-                match (extract_hex_value(line, "ORIGIN"), extract_size_value(line, "LENGTH")) {
+                match (
+                    extract_hex_value(line, "ORIGIN"),
+                    extract_size_value(line, "LENGTH"),
+                ) {
                     (Ok(origin), Ok(length)) => {
                         regions.push(MemoryRegion {
                             name,
@@ -482,7 +537,8 @@ fn extract_hex_value(line: &str, key: &str) -> Result<u64, DynError> {
                 let token = token.trim();
                 if let Some(hex_str) = token.strip_prefix("0x") {
                     // Take only hex digits
-                    let hex_clean: String = hex_str.chars()
+                    let hex_clean: String = hex_str
+                        .chars()
                         .take_while(|c| c.is_ascii_hexdigit())
                         .collect();
 
@@ -517,13 +573,16 @@ fn extract_size_value(line: &str, key: &str) -> Result<u64, DynError> {
                     if let Ok(num) = num_str.parse::<u64>() {
                         return Ok(num * 1024);
                     }
-                } else if let Some(num_str) = token.strip_suffix('M').or_else(|| token.strip_suffix('m')) {
+                } else if let Some(num_str) =
+                    token.strip_suffix('M').or_else(|| token.strip_suffix('m'))
+                {
                     if let Ok(num) = num_str.parse::<u64>() {
                         return Ok(num * 1024 * 1024);
                     }
                 } else if token.starts_with("0x") {
                     // Hex value
-                    let hex_str: String = token[2..].chars()
+                    let hex_str: String = token[2..]
+                        .chars()
                         .take_while(|c| c.is_ascii_hexdigit())
                         .collect();
                     if !hex_str.is_empty() {
@@ -557,10 +616,7 @@ fn parse_memory_map(path: &Path, regions: &mut Vec<MemoryRegion>) -> Result<(), 
         // We need at least VMA, LMA, and Size (first 3 columns)
         if parts.len() >= 3 {
             // Try to parse VMA (address) and Size
-            if let (Ok(addr), Ok(size)) = (
-                parse_address(parts[0]),
-                parse_address(parts[2])
-            ) {
+            if let (Ok(addr), Ok(size)) = (parse_address(parts[0]), parse_address(parts[2])) {
                 // Only count non-zero sizes
                 if size > 0 {
                     // Find which region this address belongs to
