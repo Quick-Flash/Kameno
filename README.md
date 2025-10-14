@@ -18,6 +18,9 @@ Supren comes from Esperanto meaning upwards.
   - `cargo xtask` Prints help info
   - `cargo xtask build-release` Builds the target in release and runs picotool to make a uf2 file
   - `cargo xtask build-debug` Builds the target in debug and runs picotool to make a uf2 file
+  - `cargo xtask build-release-deploy` Builds the target in release, runs picotool to make a uf2 file and copies that to the RP2350
+  - `cargo xtask build-debug-deploy` Builds the target in debug, runs picotool to make a uf2 file and copies that to the RP2350
+  - `cargo xtask deploy` Copies the supren.uf2 to the rp2350
 
 TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)

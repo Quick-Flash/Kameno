@@ -17,14 +17,27 @@ fn try_main() -> Result<(), DynError> {
     match task.as_deref() {
         Some("build-debug") => {
             build(false)?;
+            analyze()?;
         },
         Some("build-release") => {
             build(true)?;
+            analyze()?;
+        },
+        Some("build-debug-deploy") => {
+            build(false)?;
+            analyze()?;
+            deploy()?;
+        },
+        Some("build-release-deploy") => {
+            build(true)?;
+            analyze()?;
+            deploy()?;
+        },
+        Some("deploy") => {
+            deploy()?;
         },
         _ => print_help(),
     }
-
-    analyze()?;
 
     Ok(())
 }
@@ -32,9 +45,11 @@ fn try_main() -> Result<(), DynError> {
 fn print_help() {
     eprintln!(
         r#"Tasks:
-  build           Build the firmware
-  analyze         Analyze memory usage from existing build
-  build-analyze   Build and then analyze memory
+  build-debug           Build the firmware (debug mode)
+  build-release         Build the firmware (release mode)
+  build-debug-deploy    Build the firmware and deploy (debug mode)
+  build-release-deploy  Build the firmware and release (release mode)
+  deploy                Copy supren.uf2 to RP2350 device
 "#
     )
 }
@@ -125,13 +140,142 @@ fn build(release: bool) -> Result<(), DynError> {
     Ok(())
 }
 
+fn find_rp2350_mount() -> Result<PathBuf, DynError> {
+    #[cfg(target_os = "windows")]
+    {
+        // On Windows, check common drive letters
+        for letter in b'A'..=b'Z' {
+            let drive = format!("{}:\\", letter as char);
+            let path = PathBuf::from(&drive);
+
+            // Check if drive exists and has INFO_UF2.TXT (typical for RP2040/RP2350 in bootloader mode)
+            if path.exists() {
+                let info_file = path.join("INFO_UF2.TXT");
+                if info_file.exists() {
+                    // Read the file to check if it's an RP2350
+                    if let Ok(content) = fs::read_to_string(&info_file) {
+                        if content.contains("RP2350") || content.contains("RP2040") {
+                            return Ok(path);
+                        }
+                    }
+                }
+            }
+        }
+        Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        // On macOS, devices are mounted in /Volumes
+        let volumes = PathBuf::from("/Volumes");
+        if let Ok(entries) = fs::read_dir(volumes) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let info_file = path.join("INFO_UF2.TXT");
+
+                if info_file.exists() {
+                    if let Ok(content) = fs::read_to_string(&info_file) {
+                        if content.contains("RP2350") || content.contains("RP2040") {
+                            return Ok(path);
+                        }
+                    }
+                }
+            }
+        }
+        Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // On Linux, check common mount points
+        let mount_points = [
+            "/media",
+            "/mnt",
+            &format!("/media/{}", env::var("USER").unwrap_or_else(|_| "user".to_string())),
+            &format!("/run/media/{}", env::var("USER").unwrap_or_else(|_| "user".to_string())),
+        ];
+
+        for mount_base in &mount_points {
+            let base_path = PathBuf::from(mount_base);
+            if let Ok(entries) = fs::read_dir(&base_path) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let info_file = path.join("INFO_UF2.TXT");
+
+                    if info_file.exists() {
+                        if let Ok(content) = fs::read_to_string(&info_file) {
+                            if content.contains("RP2350") || content.contains("RP2040") {
+                                return Ok(path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("Unsupported operating system for auto-deploy".into())
+    }
+}
+
+fn deploy() -> Result<(), DynError> {
+    let root = project_root();
+    let uf2_file = root.join("supren.uf2");
+
+    if !uf2_file.exists() {
+        return Err("supren.uf2 not found. Run 'cargo xtask build-debug' or 'cargo xtask build-release' first.".into());
+    }
+
+    println!("🔍 Searching for RP2350 device...");
+    println!("   Put device in BOOTSEL mode:");
+    println!("   (Hold BOOTSEL button while connecting USB");
+    println!("   Or hold RESET and BOOTSEL buttons letting go of RESET first)");
+
+    let timeout = std::time::Duration::from_secs(30);
+    let start = std::time::Instant::now();
+    let check_interval = std::time::Duration::from_millis(500);
+
+    let mount_point = loop {
+        match find_rp2350_mount() {
+            Ok(path) => break path,
+            Err(_) => {
+                if start.elapsed() >= timeout {
+                    return Err("Timeout: Could not find RP2350 device after 30 seconds.\nMake sure the device is in BOOTSEL mode.".into());
+                }
+                // Show a dot every second to indicate we're still searching
+                if start.elapsed().as_millis() % 1000 < 500 {
+                    print!(".");
+                    use std::io::{self, Write};
+                    io::stdout().flush().ok();
+                }
+                std::thread::sleep(check_interval);
+            }
+        }
+    };
+
+    println!("\n✓ Found RP2350 at: {}", mount_point.display());
+
+    let dest = mount_point.join("supren.uf2");
+    println!("▶ Copying {} to {}", uf2_file.display(), dest.display());
+
+    fs::copy(&uf2_file, &dest)?;
+
+    println!("✓ Deploy completed successfully!");
+    println!("  The device should automatically reset and run the new firmware.");
+
+    Ok(())
+}
+
 fn analyze() -> Result<(), DynError> {
     let project_root = project_root();
     let memory_x = project_root.join("supren").join("memory.x");
     let memory_map = project_root.join("memory.map");
 
     if !memory_map.exists() {
-        return Err("memory.map not found. Run 'cargo xtask build' first.".into());
+        return Err("memory.map not found. Run 'cargo xtask build-debug' or 'cargo xtask build-release' first.".into());
     }
 
     if !memory_x.exists() {
