@@ -15,19 +15,17 @@ Supren comes from Esperanto meaning upwards.
 
 ## Building
 - Built using cargo xtask
-  - `cargo xtask` Prints help info
-  - `cargo xtask build-release` Builds the target in release and runs picotool to make a uf2 file
-  - `cargo xtask build-debug` Builds the target in debug and runs picotool to make a uf2 file
-  - `cargo xtask build-release-deploy` Builds the target in release, runs picotool to make a uf2 file and copies that to the RP2350
-  - `cargo xtask build-debug-deploy` Builds the target in debug, runs picotool to make a uf2 file and copies that to the RP2350
-  - `cargo xtask deploy` Copies the supren.uf2 to the rp2350
+  - `cargo xtask` Opens a menu that gives you a few build options
+  - You can skip the menu by doing something like `cargo xtask build-release`
 
-TODO:
+### TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)
   - [ ] Make the buildscripts less hardcoded
   - [x] xtask to simplify building
   - [x] Combine building and running picotool
   - [ ] Automatically flash if possible
+    - [x] Automatically copy the .uf2 file
+    - [ ] Automatically flash via debugger probe
   - [x] Show memory usage on compile like PX4/Betaflight
 - [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
 - [ ] Simple ci/cd

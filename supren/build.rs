@@ -8,7 +8,7 @@
 //! updating `memory.x` ensures a rebuild of the application with the
 //! new memory settings.
 
-use std::env;
+use std::{env, fs};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -28,4 +28,11 @@ fn main() {
     // here, we ensure the build script is only re-run when
     // `memory.x` is changed.
     println!("cargo:rerun-if-changed=memory.x");
+
+
+    // Ensure we always relink to ensure .map file is up to date
+    // Touch a dummy file that always triggers a relink
+    let dummy = out.join("force_relink");
+    fs::write(&dummy, format!("{:?}", std::time::SystemTime::now())).unwrap();
+    println!("cargo:rerun-if-changed={}", dummy.display());
 }

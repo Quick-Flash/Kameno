@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -12,46 +13,136 @@ fn main() {
     }
 }
 
+fn run_task<F>(label: &str, task: F) -> Result<(), DynError>
+where
+    F: FnOnce() -> Result<(), DynError>,
+{
+    println!("▶ Running: {}", label);
+    let result = task();
+    if result.is_ok() {
+        println!("✓ {} completed successfully\n", label);
+    }
+    result
+}
+
 fn try_main() -> Result<(), DynError> {
     let task = env::args().nth(1);
     match task.as_deref() {
-        Some("build-debug") => {
+        Some("build-debug") => run_task("cargo xtask build-debug", || {
             build(false)?;
             analyze()?;
-        },
-        Some("build-release") => {
+            Ok(())
+        }),
+
+        Some("build-release") => run_task("cargo xtask build-release", || {
             build(true)?;
             analyze()?;
-        },
-        Some("build-debug-deploy") => {
+            Ok(())
+        }),
+
+        Some("build-debug-deploy") => run_task("cargo xtask build-debug-deploy", || {
             build(false)?;
             analyze()?;
             deploy()?;
-        },
-        Some("build-release-deploy") => {
+            Ok(())
+        }),
+
+        Some("build-release-deploy") => run_task("cargo xtask build-release-deploy", || {
             build(true)?;
             analyze()?;
             deploy()?;
-        },
-        Some("deploy") => {
+            Ok(())
+        }),
+
+        Some("clean") => run_task("cargo xtask clean", || {
+            clean()?;
+            Ok(())
+        }),
+
+        Some("clean-build-debug") => run_task("cargo xtask clean-build-debug", || {
+            clean()?;
+            build(false)?;
+            analyze()?;
+            Ok(())
+        }),
+
+        Some("clean-build-release") => run_task("cargo xtask clean-build-release", || {
+            clean()?;
+            build(true)?;
+            analyze()?;
+            Ok(())
+        }),
+
+        Some("clean-build-debug-deploy") => run_task("cargo xtask clean-build-debug-deploy", || {
+            clean()?;
+            build(false)?;
+            analyze()?;
             deploy()?;
-        },
-        _ => print_help(),
-    }
+            Ok(())
+        }),
+
+        Some("clean-build-release-deploy") => run_task("cargo xtask clean-build-release-deploy", || {
+            clean()?;
+            build(true)?;
+            analyze()?;
+            deploy()?;
+            Ok(())
+        }),
+
+        Some("deploy") => run_task("cargo xtask deploy", || {
+            deploy()?;
+            Ok(())
+        }),
+
+        _ => Ok(interactive_menu()?),
+    }?;
 
     Ok(())
 }
 
-fn print_help() {
-    eprintln!(
-        r#"Tasks:
-  build-debug           Build the firmware (debug mode)
-  build-release         Build the firmware (release mode)
-  build-debug-deploy    Build the firmware and deploy (debug mode)
-  build-release-deploy  Build the firmware and release (release mode)
-  deploy                Copy supren.uf2 to RP2350 device
-"#
-    )
+fn interactive_menu() -> Result<(), DynError> {
+    println!("\n┌─────────────────────────────────────┐");
+    println!("│         Supren Build Menu           │");
+    println!("└─────────────────────────────────────┘");
+    println!();
+    println!("  1) Build (debug)");
+    println!("  2) Build (release)");
+    println!("  3) Build + Deploy (debug)");
+    println!("  4) Build + Deploy (release)");
+    println!("  5) Deploy only");
+    println!("  6) Clean");
+    println!("  7) Clean + Build (debug)");
+    println!("  8) Clean + Build (release)");
+    println!("  9) Clean + Build + Deploy (debug)");
+    println!(" 10) Clean + Build + Deploy (release)");
+    println!();
+    print!("Select option [1-10]: ");
+    io::stdout().flush()?;
+
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    let choice = input.trim();
+
+    println!();
+
+    match choice {
+        "1" => run_task("cargo xtask build-debug", || { build(false)?; analyze()?; Ok(()) }),
+        "2" => run_task("cargo xtask build-release", || { build(true)?; analyze()?; Ok(()) }),
+        "3" => run_task("cargo xtask build-debug-deploy", || { build(false)?; analyze()?; deploy()?; Ok(()) }),
+        "4" => run_task("cargo xtask build-release-deploy", || { build(true)?; analyze()?; deploy()?; Ok(()) }),
+        "5" => run_task("cargo xtask deploy", || { deploy()?; Ok(()) }),
+        "6" => run_task("cargo xtask clean", || { clean()?; Ok(()) }),
+        "7" => run_task("cargo xtask clean-build-debug", || { clean()?; build(false)?; analyze()?; Ok(()) }),
+        "8" => run_task("cargo xtask clean-build-release", || { clean()?; build(true)?; analyze()?; Ok(()) }),
+        "9" => run_task("cargo xtask clean-build-debug-deploy", || { clean()?; build(false)?; analyze()?; deploy()?; Ok(()) }),
+        "10" => run_task("cargo xtask clean-build-release-deploy", || { clean()?; build(true)?; analyze()?; deploy()?; Ok(()) }),
+        _ => {
+            eprintln!("Invalid option. Please select 1–10.");
+            std::process::exit(1);
+        }
+    }?;
+
+    Ok(())
 }
 
 fn project_root() -> PathBuf {
@@ -75,7 +166,7 @@ where
         .collect();
 
     println!(
-        "\n▶ Running: {} {}",
+        "▶ Running: {} {}",
         program,
         args_vec.join(" ")
     );
@@ -265,6 +356,43 @@ fn deploy() -> Result<(), DynError> {
 
     println!("✓ Deploy completed successfully!");
     println!("  The device should automatically reset and run the new firmware.");
+
+    Ok(())
+}
+
+fn clean() -> Result<(), DynError> {
+    let root = project_root();
+
+    println!("🧹 Cleaning build artifacts...");
+
+    // Remove target folder
+    let release_directory = root.join("target").join("thumbv8m.main-none-eabihf");
+    if release_directory.exists() {
+        fs::remove_dir_all(&release_directory)?;
+        println!("✓ Removed target directory");
+    } else {
+        println!("  (target directory not found, skipping)");
+    }
+
+    // Remove .uf2 file
+    let uf2_file = root.join("supren.uf2");
+    if uf2_file.exists() {
+        fs::remove_file(&uf2_file)?;
+        println!("✓ Removed supren.uf2");
+    } else {
+        println!("  (supren.uf2 not found, skipping)");
+    }
+
+    // Remove .map file
+    let map_file = root.join("memory.map");
+    if map_file.exists() {
+        fs::remove_file(&map_file)?;
+        println!("✓ Removed memory.map");
+    } else {
+        println!("  (memory.map not found, skipping)");
+    }
+
+    println!("✓ Clean completed successfully!");
 
     Ok(())
 }
