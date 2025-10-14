@@ -162,7 +162,7 @@ pub async fn display_task(
     let di = SPIInterface::new(spi_dev, dc);
 
     let raw_disp = Builder::new(oled_async::displays::sh1108::Sh1108_128_160 {})
-        .with_rotation(oled_async::prelude::DisplayRotation::Rotate180)
+        .with_rotation(DisplayRotation::Rotate180)
         .connect(di);
 
     let mut disp: GraphicsMode<_, _> = raw_disp.into();
