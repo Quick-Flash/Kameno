@@ -382,7 +382,7 @@ fn deploy() -> Result<(), DynError> {
         return Err("supren.uf2 not found. Run 'cargo xtask build-debug' or 'cargo xtask build-release' first.".into());
     }
 
-    println!("/n🔍 Searching for RP2350 device...");
+    println!("\n🔍 Searching for RP2350 device...");
     println!("   Put device in BOOTSEL mode:");
     println!("   (Hold BOOTSEL button while connecting USB");
     println!("   Or hold RESET and BOOTSEL buttons letting go of RESET first)");
