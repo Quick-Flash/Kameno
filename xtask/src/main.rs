@@ -126,7 +126,7 @@ fn interactive_menu() -> Result<(), DynError> {
     println!(" 10) Clean + Build + Deploy (release)");
     println!(" 11) Clippy");
     println!();
-    print!("Select option [1-10]: ");
+    print!("Select option [1-11]: ");
     io::stdout().flush()?;
 
     let mut input = String::new();
