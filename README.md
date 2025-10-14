@@ -15,7 +15,7 @@ Supren comes from Esperanto meaning upwards.
 
 ## Building
 - Built using cargo xtask
-  - `cargo xtask help` Prints help info
+  - `cargo xtask` Prints help info
   - `cargo xtask build` Builds the target in release and runs picotool to make a uf2 file
   - `cargo xtask analyze` Analyzes the memory footprint of the build
   - `cargo xtask build-analyze` Runs build and analyze
