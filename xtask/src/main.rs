@@ -1,7 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 type DynError = Box<dyn std::error::Error>;
 
@@ -15,14 +15,17 @@ fn main() {
 fn try_main() -> Result<(), DynError> {
     let task = env::args().nth(1);
     match task.as_deref() {
-        Some("build") => build()?,
-        Some("analyze") => analyze()?,
-        Some("build-analyze") => {
-            build()?;
-            analyze()?;
-        }
+        Some("build-debug") => {
+            build(false)?;
+        },
+        Some("build-release") => {
+            build(true)?;
+        },
         _ => print_help(),
     }
+
+    analyze()?;
+
     Ok(())
 }
 
@@ -36,38 +39,88 @@ fn print_help() {
     )
 }
 
-fn build() -> Result<(), DynError> {
-    let status = Command::new("cargo")
-        .current_dir(project_root())
-        .args(&[
-            "build",
-            "--release",
-            "-p", "supren",
-            "--target", "thumbv8m.main-none-eabihf"
-        ])
+fn project_root() -> PathBuf {
+    Path::new(&env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(1)
+        .unwrap()
+        .to_path_buf()
+}
+
+/// Run a command, print what it's doing, and return an error if it fails.
+fn run_command<I, S>(program: &str, args: I, working_dir: &Path) -> Result<(), DynError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr> + std::fmt::Debug,
+{
+    // Build full command as a string for pretty printing
+    let args_vec: Vec<String> = args
+        .into_iter()
+        .map(|a| a.as_ref().to_string_lossy().into_owned())
+        .collect();
+
+    println!(
+        "\n▶ Running: {} {}",
+        program,
+        args_vec.join(" ")
+    );
+
+    let status = Command::new(program)
+        .current_dir(working_dir)
+        .args(&args_vec)
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
         .status()?;
 
     if !status.success() {
-        return Err("cargo build failed".into());
+        return Err(format!("Command `{}` failed with status {:?}", program, status).into());
     }
 
-    println!("\n✓ Build completed successfully");
+    Ok(())
+}
 
-    let status = Command::new("picotool")
-        .args(&[
-            "uf2", "convert",
-            r".\target\thumbv8m.main-none-eabihf\release\supren",
-            "-t", "elf",
-            "supren.uf2"
-        ])
-        .status()?;
+fn build(release: bool) -> Result<(), DynError> {
+    let root = project_root();
 
-    if !status.success() {
-        return Err("picotool uf2 convert failed".into());
+    // Build args
+    let mut build_args = vec![
+        "build".to_string(),
+        "-p".to_string(),
+        "supren".to_string(),
+        "--target".to_string(),
+        "thumbv8m.main-none-eabihf".to_string(),
+    ];
+    if release {
+        build_args.push("--release".to_string());
     }
-    
-    println!("✓ Picotool uf2 conversion completed successfully");
 
+    // Run cargo build
+    run_command("cargo", build_args, &root)?;
+    println!("✓ Build completed successfully");
+
+    // Determine build output path
+    let elf_path = root
+        .join("target")
+        .join("thumbv8m.main-none-eabihf")
+        .join(if release { "release" } else { "debug" })
+        .join("supren");
+
+    let uf2_output = root.join("supren.uf2");
+
+    // Run picotool uf2 conversion
+    run_command(
+        "picotool",
+        [
+            "uf2",
+            "convert",
+            elf_path.to_str().unwrap(),
+            "-t",
+            "elf",
+            uf2_output.to_str().unwrap(),
+        ],
+        &root,
+    )?;
+    println!("✓ Picotool UF2 conversion completed successfully");
 
     Ok(())
 }
@@ -87,14 +140,6 @@ fn analyze() -> Result<(), DynError> {
 
     print_memory_summary(&memory_x, &memory_map)?;
     Ok(())
-}
-
-fn project_root() -> PathBuf {
-    Path::new(&env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(1)
-        .unwrap()
-        .to_path_buf()
 }
 
 // Memory analysis code below
