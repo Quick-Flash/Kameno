@@ -5,8 +5,9 @@ mod mcp23017;
 mod ui;
 
 use embassy_executor::{Executor, Spawner};
+use embassy_futures;
 use embassy_rp::config::Config as RpConfig;
-use embassy_rp::gpio::{Level, Output};
+use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::I2C1;
 use embassy_rp::{bind_interrupts, i2c};
@@ -78,23 +79,69 @@ async fn main_loop_task() {
 }
 
 #[embassy_executor::task]
-async fn mcp23017_task(i2c: i2c::I2c<'static, I2C1, i2c::Async>) {
+async fn mcp23017_task(
+    i2c: i2c::I2c<'static, I2C1, i2c::Async>,
+    mut inta_pin: Input<'static>, // Interrupt for Port A
+    mut intb_pin: Input<'static>, // Interrupt for Port B
+) {
     let mut expander = Mcp23017::new_default(i2c);
 
-    // Configure as inputs with pull-ups
+    // Configure MCP23017
+    // Set all pins as inputs
     expander.set_direction(0xFFFF).await.unwrap();
+
+    // Enable pull-ups
     expander.set_pullups(0xFFFF).await.unwrap();
+
+    // Configure interrupts on all pins
+    expander.write_register(0x04, 0x7F).await.unwrap(); // GPINTENA - enable on A0-A6 (encoder)
+    expander.write_register(0x05, 0xFF).await.unwrap(); // GPINTENB - enable all port B
+
+    // Configure IOCON register
+    // Bit 1 (INTPOL): 0 = Active-low
+    // Bit 2 (ODR): 0 = Active driver output
+    // Bit 6 (MIRROR): 0 = Independent INTA/INTB
+    expander.configure_iocon(0x00).await.unwrap(); // Independent interrupts
 
     let mut last_state = 0xFFFFu16;
 
+    // Read initial state
+    let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
+    last_state = initial_state;
+    let encoder_value = (initial_state & 0x007F) as u8;
+    ENCODER_STATE.signal(encoder_value);
+
     loop {
+        // Wait for either interrupt pin
+        embassy_futures::select::select(inta_pin.wait_for_low(), intb_pin.wait_for_low()).await;
+
+        // Read which port(s) triggered the interrupt
+        let int_flags = expander.read_int_flags().await.unwrap_or(0);
+
+        // Read GPIO state (this clears the interrupt)
         let state = expander.read_gpio().await.unwrap_or(last_state);
+
         if state != last_state {
-            let encoder_value = (state & 0x007F) as u8;
-            ENCODER_STATE.signal(encoder_value);
+            // Check Port A changes (encoder)
+            let port_a_changed = (int_flags & 0x00FF) != 0;
+            if port_a_changed {
+                let encoder_value = (state & 0x007F) as u8;
+                ENCODER_STATE.signal(encoder_value);
+            }
+
+            // Check Port B changes (if you use them)
+            let port_b_changed = (int_flags & 0xFF00) != 0;
+            if port_b_changed {
+                let port_b_value = ((state >> 8) & 0xFF) as u8;
+                defmt::info!("Port B changed: {:08b}", port_b_value);
+                // Handle port B here if needed
+            }
+
             last_state = state;
         }
-        Timer::after(Duration::from_millis(10)).await;
+
+        // Wait for both interrupt pins to go HIGH
+        embassy_futures::join::join(inta_pin.wait_for_high(), intb_pin.wait_for_high()).await;
     }
 }
 
@@ -125,11 +172,15 @@ async fn main(spawner: Spawner) {
 
                 // MCP23017 task setup
                 let mut i2c_config = i2c::Config::default();
-                i2c_config.frequency = 1_000_000; // 1 Hz (Fast mode plus)
+                i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
 
+                let inta_pin = Input::new(p.PIN_5, Pull::Up);
+                let intb_pin = Input::new(p.PIN_6, Pull::Up);
                 let i2c = i2c::I2c::new_async(p.I2C1, p.PIN_3, p.PIN_2, Irqs, i2c_config);
 
-                spawner.spawn(mcp23017_task(i2c)).unwrap();
+                spawner
+                    .spawn(mcp23017_task(i2c, inta_pin, intb_pin))
+                    .unwrap();
             });
         },
     );
