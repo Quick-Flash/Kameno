@@ -124,12 +124,12 @@ macro_rules! format_array {
 }
 
 // Display update message
-#[derive(Clone, Copy)]
 pub struct DisplayData {
     pub counter: u32,
     pub work_time_us: u32,
     pub target_fps: u32,
     pub target_frame_us: u64,
+    pub encoder_state: u8,
 }
 
 // Channel type for sending display updates
@@ -175,23 +175,94 @@ pub async fn display_task(
         // Wait for new data
         let data = receiver.receive().await;
 
-        // Calculate instantaneous FPS
-        let fps_x10 = 10_000_000 / data.work_time_us;
-        let fps_whole = fps_x10 / 10;
-        let fps_decimal = fps_x10 % 10;
+        // Calculate instantaneous FPS (with safety check)
+        let (fps_whole, fps_decimal) = if data.work_time_us > 0 {
+            let fps_x10 = 10_000_000 / data.work_time_us;
+            (fps_x10 / 10, fps_x10 % 10)
+        } else {
+            (0, 0)
+        };
+
+        // Decode encoder state - showing which positions are active (LOW = pressed)
+        let encoder_binary = format_encoder_binary(data.encoder_state);
+        let encoder_pressed = format_encoder_pressed(data.encoder_state);
 
         // Clear and draw
         disp.clear();
 
-        let mut layout = TextLayout::new(&mut disp, Font::Header, Alignment::Left, 0, 0);
+        let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
 
         layout.text_row(&format_array!("Count: {}", data.counter));
-        layout.text_row(&format_array!("Target: {} us", data.target_frame_us));
-        layout.text_row(&format_array!("Target {} FPS", data.target_fps));
+        layout.text_row(&format_array!("Target: {} FPS", data.target_fps));
         layout.text_row(&format_array!("Work: {} us", data.work_time_us));
-        layout.text_row(&format_array!("Inst. FPS: {}.{}", fps_whole, fps_decimal));
+        layout.text_row(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
+
+        // Display encoder state in binary format
+        layout.text_row(&format_array!("Enc: {}", encoder_binary));
+
+        // Display which positions are pressed
+        if encoder_pressed.len() > 0 {
+            layout.text_row(&format_array!("Pressed: {}", encoder_pressed));
+        } else {
+            layout.text_row(&format_array!("Pressed: None"));
+        }
 
         // Flush to physical display
         disp.flush().await.unwrap();
     }
+}
+
+// Helper function to format encoder state as binary string
+fn format_encoder_binary(state: u8) -> heapless::String<8> {
+    let mut result = heapless::String::<8>::new();
+    for i in (0..7).rev() {
+        if (state & (1 << i)) == 0 {
+            result.push('0').ok(); // LOW = pressed
+        } else {
+            result.push('1').ok(); // HIGH = not pressed
+        }
+    }
+    result
+}
+
+// Helper function to show which encoder positions are pressed
+fn format_encoder_pressed(state: u8) -> heapless::String<16> {
+    let mut result = heapless::String::<16>::new();
+    let mut first = true;
+
+    for i in 0..7 {
+        if (state & (1 << i)) == 0 {
+            // LOW = pressed
+            if !first {
+                result.push(',').ok();
+            }
+            // Convert to char and push
+            let digit = b'0' + i;
+            result.push(digit as char).ok();
+            first = false;
+        }
+    }
+    result
+}
+
+// Alternative: If you want to treat it as a 7-bit binary number
+fn encoder_as_decimal(state: u8) -> u8 {
+    // Invert bits (LOW = 1, HIGH = 0) and mask to 7 bits
+    (!state) & 0x7F
+}
+
+// Alternative display format showing position indicator
+fn format_encoder_visual(state: u8) -> heapless::String<15> {
+    let mut result = heapless::String::<15>::new();
+    for i in 0..7 {
+        if (state & (1 << i)) == 0 {
+            result.push('*').ok(); // Pressed
+        } else {
+            result.push('.').ok(); // Not pressed
+        }
+        if i < 6 {
+            result.push(' ').ok();
+        }
+    }
+    result
 }
