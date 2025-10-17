@@ -27,8 +27,6 @@ use panic_probe as _;
 use led::led::{neopixel_task, LedColor, LED_COLOR, LED_BRIGHTNESS};
 use ui::{DisplayChannel, DisplayData, display_task};
 
-use {defmt_rtt as _, panic_probe as _};
-
 use crate::mcp23017::mcp23017::Mcp23017;
 
 // Bind interrupts
@@ -168,8 +166,6 @@ async fn main(spawner: Spawner) {
         move || {
             let executor = EXECUTOR1.init(Executor::new());
             executor.run(|spawner| {
-                defmt::info!("Core 1 started!");
-
                 // Initialize GPIO pins for display
                 let cs = Output::new(p.PIN_20, Level::High);
                 let dc = Output::new(p.PIN_25, Level::High);
