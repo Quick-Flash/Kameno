@@ -22,7 +22,7 @@ use embassy_rp::{
     peripherals::PIO0,
     pio::{Pio},
 };
-//use panic_probe as _;
+use panic_probe as _;
 
 use neopixel::neopixel::led_task;
 use ui::{DisplayChannel, DisplayData, display_task};
@@ -34,7 +34,7 @@ use crate::mcp23017::mcp23017::Mcp23017;
 // Bind interrupts
 bind_interrupts!(struct Irqs {
     I2C1_IRQ => i2c::InterruptHandler<I2C1>;
-    // PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
+    PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
 });
 
 // Stack for core 1
@@ -168,6 +168,8 @@ async fn main(spawner: Spawner) {
         move || {
             let executor = EXECUTOR1.init(Executor::new());
             executor.run(|spawner| {
+                defmt::info!("Core 1 started!");
+
                 // Initialize GPIO pins for display
                 let cs = Output::new(p.PIN_20, Level::High);
                 let dc = Output::new(p.PIN_25, Level::High);
@@ -191,15 +193,15 @@ async fn main(spawner: Spawner) {
                     .spawn(mcp23017_task(i2c, inta_pin, intb_pin))
                     .unwrap();
 
-                // // Neopixel task setup
-                // let mut led = Output::new(p.PIN_7, Level::Low);
-                // let Pio {
-                //     mut common, sm0, ..
-                // } = Pio::new(p.PIO0, Irqs);
-                //
-                // spawner
-                //     .spawn(led_task(p.PIN_21, p.DMA_CH1, common, sm0, led))
-                //     .unwrap();
+                // Neopixel task setup
+                let mut led = Output::new(p.PIN_7, Level::Low);
+                let Pio {
+                    mut common, sm0, ..
+                } = Pio::new(p.PIO0, Irqs);
+
+                spawner
+                    .spawn(led_task(p.PIN_21, p.DMA_CH1, common, sm0, led))
+                    .unwrap();
             });
         },
     );
