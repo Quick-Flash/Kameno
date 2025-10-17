@@ -2,7 +2,8 @@ MEMORY {
     /*
      * Adafruit RP2350 Boards have 8MB of Flash.
      */
-    FLASH : ORIGIN = 0x10000000, LENGTH = 8192K
+    FLASH : ORIGIN = 0x10000000, LENGTH = 8192K - 256K
+    PERSISTENT_FLASH : ORIGIN = 0x10000000 + 8192K - 16K, LENGTH = 16K
     /*
      * RAM consists of 8 banks, SRAM0-SRAM7, with a striped mapping.
      * This is usually good for performance, as it distributes load on

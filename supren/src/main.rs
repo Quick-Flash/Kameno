@@ -3,6 +3,7 @@
 
 mod mcp23017;
 mod ui;
+mod storage;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
@@ -22,6 +23,7 @@ use ui::{DisplayChannel, DisplayData, display_task};
 use {defmt_rtt as _, panic_probe as _};
 
 use crate::mcp23017::mcp23017::Mcp23017;
+use storage::{init_storage};
 
 // Bind I2C interrupts
 bind_interrupts!(struct Irqs {
@@ -40,9 +42,12 @@ static ENCODER_STATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 async fn main_loop_task() {
     const TARGET_FPS: u32 = 120;
     const TARGET_FRAME_US: Duration = Duration::from_micros((1_000_000 / TARGET_FPS) as u64);
+    const SAVE_INTERVAL: u32 = TARGET_FPS * 10; // Save every 10 seconds
 
     let sender = DISPLAY_CHANNEL.sender();
 
+    // Try to load saved counter
+    // let mut counter: u32 = read_u32(keys::COUNTER).await.unwrap_or(0);
     let mut counter: u32 = 0;
     let mut next_update_instant = Instant::now();
     let mut last_frame_duration_us: u32 = 1000;
@@ -53,10 +58,17 @@ async fn main_loop_task() {
 
         counter = counter.wrapping_add(1);
 
+        // // Periodically save counter to flash
+        // if counter % SAVE_INTERVAL == 0 {
+        //     if write_u32(keys::COUNTER, counter).await.is_err() {
+        //         defmt::warn!("Failed to save counter");
+        //     }
+        // }
+
         if let Some(new_state) = ENCODER_STATE.try_take() {
             encoder_state = new_state;
         }
-        // Send data to display task
+
         let data = DisplayData {
             counter,
             work_time_us: last_frame_duration_us,
@@ -65,19 +77,14 @@ async fn main_loop_task() {
             encoder_state,
         };
 
-        // Try to send, but don't block if channel is full
         sender.try_send(data).ok();
-
-        // Wait for next scheduled instant
         next_update_instant += TARGET_FRAME_US;
         Timer::at(next_update_instant).await;
 
-        // Measure frame time
         let time_spent_us = frame_start_instant.elapsed().as_micros() as u32;
         last_frame_duration_us = time_spent_us.max(1);
     }
 }
-
 #[embassy_executor::task]
 async fn mcp23017_task(
     i2c: i2c::I2c<'static, I2C1, i2c::Async>,
@@ -103,7 +110,7 @@ async fn mcp23017_task(
     // Bit 6 (MIRROR): 0 = Independent INTA/INTB
     expander.configure_iocon(0x00).await.unwrap(); // Independent interrupts
 
-    let mut last_state = 0xFFFFu16;
+    let mut last_state;
 
     // Read initial state
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
@@ -148,6 +155,9 @@ async fn mcp23017_task(
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(RpConfig::default());
+
+    // Initialize persistent storage - use a different DMA channel than display
+    init_storage(p.FLASH, p.DMA_CH2).await;
 
     // Get receiver for display task
     let receiver = DISPLAY_CHANNEL.receiver();
