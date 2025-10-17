@@ -146,7 +146,6 @@ pub async fn display_task(
     mut reset: Output<'static>,
     receiver: Receiver<'static, CriticalSectionRawMutex, DisplayData, 2>,
 ) {
-    defmt::info!("Display task starting on core 1!");
     use embassy_rp::spi::Config as SpiConfig;
     use embassy_time::Delay;
 
