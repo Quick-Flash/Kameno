@@ -3,7 +3,7 @@
 
 mod mcp23017;
 mod ui;
-mod neopixel;
+mod led;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
@@ -24,7 +24,7 @@ use embassy_rp::{
 };
 use panic_probe as _;
 
-use neopixel::neopixel::led_task;
+use led::led::{neopixel_task, LedColor, LED_COLOR, LED_BRIGHTNESS};
 use ui::{DisplayChannel, DisplayData, display_task};
 
 use {defmt_rtt as _, panic_probe as _};
@@ -194,13 +194,13 @@ async fn main(spawner: Spawner) {
                     .unwrap();
 
                 // Neopixel task setup
-                let mut led = Output::new(p.PIN_7, Level::Low);
+                let mut led = Output::new(p.PIN_7, Level::Low); 
                 let Pio {
                     mut common, sm0, ..
                 } = Pio::new(p.PIO0, Irqs);
 
                 spawner
-                    .spawn(led_task(p.PIN_21, p.DMA_CH1, common, sm0, led))
+                    .spawn(neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0, led))
                     .unwrap();
             });
         },
@@ -208,4 +208,8 @@ async fn main(spawner: Spawner) {
 
     // Spawn main loop on core 0
     spawner.spawn(main_loop_task()).unwrap();
+
+    Timer::after_millis(5000).await;
+    LED_COLOR.signal(LedColor::Green);
+    LED_BRIGHTNESS.signal(128);
 }
