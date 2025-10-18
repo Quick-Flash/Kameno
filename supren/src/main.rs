@@ -3,6 +3,7 @@
 
 mod mcp23017;
 mod ui;
+mod led;
 mod storage;
 
 use embassy_executor::{Executor, Spawner};
@@ -18,16 +19,22 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 use static_cell::StaticCell;
 
-use ui::{DisplayChannel, DisplayData, display_task};
+use embassy_rp::{
+    peripherals::PIO0,
+    pio::{Pio},
+};
+use panic_probe as _;
 
-use {defmt_rtt as _, panic_probe as _};
+use led::led::{neopixel_task, LedColor, LED_COLOR, LED_BRIGHTNESS};
+use ui::{DisplayChannel, DisplayData, display_task};
 
 use crate::mcp23017::mcp23017::Mcp23017;
 use storage::{init_storage};
 
-// Bind I2C interrupts
+// Bind interrupts
 bind_interrupts!(struct Irqs {
     I2C1_IRQ => i2c::InterruptHandler<I2C1>;
+    PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
 });
 
 // Stack for core 1
@@ -191,10 +198,24 @@ async fn main(spawner: Spawner) {
                 spawner
                     .spawn(mcp23017_task(i2c, inta_pin, intb_pin))
                     .unwrap();
+
+                // Neopixel task setup
+                let mut led = Output::new(p.PIN_7, Level::Low); 
+                let Pio {
+                    mut common, sm0, ..
+                } = Pio::new(p.PIO0, Irqs);
+
+                spawner
+                    .spawn(neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0, led))
+                    .unwrap();
             });
         },
     );
 
     // Spawn main loop on core 0
     spawner.spawn(main_loop_task()).unwrap();
+
+    Timer::after_millis(5000).await;
+    LED_COLOR.signal(LedColor::Green);
+    LED_BRIGHTNESS.signal(128);
 }
