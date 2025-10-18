@@ -64,7 +64,7 @@ pub async fn neopixel_task(
     mut led: Output<'static>
 ) {
     let mut brightness: u8 = 25;
-    let mut current_color = LedColor::Off;   
+    let mut current_color = LedColor::Red;   
     
     let mut data = [RGB8::default(); 1];
     let program = PioWs2812Program::new(&mut common);
