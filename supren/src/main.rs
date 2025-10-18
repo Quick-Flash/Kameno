@@ -1,10 +1,10 @@
 #![no_std]
 #![no_main]
 
-mod mcp23017;
-mod ui;
 mod led;
+mod mcp23017;
 mod storage;
+mod ui;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
@@ -19,17 +19,15 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 use static_cell::StaticCell;
 
-use embassy_rp::{
-    peripherals::PIO0,
-    pio::{Pio},
-};
+use defmt_rtt as _;
+use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
-use led::led::{neopixel_task, LedColor, LED_COLOR, LED_BRIGHTNESS};
+use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use ui::{DisplayChannel, DisplayData, display_task};
 
 use crate::mcp23017::mcp23017::Mcp23017;
-use storage::{init_storage};
+use storage::init_storage;
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -136,19 +134,17 @@ async fn mcp23017_task(
         let state = expander.read_gpio().await.unwrap_or(last_state);
 
         if state != last_state {
-            // Check Port A changes (encoder)
+            // Check Port A changes
             let port_a_changed = (int_flags & 0x00FF) != 0;
             if port_a_changed {
                 let encoder_value = (state & 0x007F) as u8;
                 ENCODER_STATE.signal(encoder_value);
             }
 
-            // Check Port B changes (if you use them)
+            // Check Port B changes
             let port_b_changed = (int_flags & 0xFF00) != 0;
             if port_b_changed {
-                let port_b_value = ((state >> 8) & 0xFF) as u8;
-                defmt::info!("Port B changed: {:08b}", port_b_value);
-                // Handle port B here if needed
+                // Handle port B here later, need to just send all 16 values and parse later
             }
 
             last_state = state;
@@ -200,13 +196,10 @@ async fn main(spawner: Spawner) {
                     .unwrap();
 
                 // Neopixel task setup
-                let mut led = Output::new(p.PIN_7, Level::Low); 
-                let Pio {
-                    mut common, sm0, ..
-                } = Pio::new(p.PIO0, Irqs);
+                let Pio { common, sm0, .. } = Pio::new(p.PIO0, Irqs);
 
                 spawner
-                    .spawn(neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0, led))
+                    .spawn(neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0))
                     .unwrap();
             });
         },

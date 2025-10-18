@@ -1,15 +1,13 @@
 use embassy_rp::Peri;
-use embassy_time::{Duration, Ticker};
-use embassy_rp::gpio::Output;
+use embassy_rp::peripherals::{DMA_CH1, PIN_21, PIO0};
 use embassy_rp::{
     pio::{Common, StateMachine},
-    pio_programs::ws2812::{PioWs2812, PioWs2812Program}
+    pio_programs::ws2812::{PioWs2812, PioWs2812Program},
 };
-use embassy_rp::peripherals::{PIO0, DMA_CH1, PIN_21};
-use panic_probe as _;
-use smart_leds::RGB8;
-use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Ticker};
+use smart_leds::RGB8;
 
 pub static LED_COLOR: Signal<CriticalSectionRawMutex, LedColor> = Signal::new();
 pub static LED_BRIGHTNESS: Signal<CriticalSectionRawMutex, u8> = Signal::new();
@@ -45,7 +43,7 @@ impl LedColor {
             LedColor::Purple => (128, 0, 128),
             LedColor::Pink => (255, 192, 203),
         };
-        
+
         // Apply brightness scaling
         RGB8::new(
             ((r as u16 * brightness as u16) / 255) as u8,
@@ -61,18 +59,17 @@ pub async fn neopixel_task(
     dma: Peri<'static, DMA_CH1>,
     mut common: Common<'static, PIO0>,
     sm0: StateMachine<'static, PIO0, 0>,
-    mut led: Output<'static>
 ) {
     let mut brightness: u8 = 25;
-    let mut current_color = LedColor::Red;   
-    
+    let mut current_color = LedColor::Red;
+
     let mut data = [RGB8::default(); 1];
     let program = PioWs2812Program::new(&mut common);
     let mut ws2812 = PioWs2812::new(&mut common, sm0, dma, neo, &program);
-
+    ws2812.write(&data).await;
 
     let mut ticker = Ticker::every(Duration::from_millis(100));
-    
+
     loop {
         // Check for color updates
         if let Some(new_color) = LED_COLOR.try_take() {
@@ -80,14 +77,14 @@ pub async fn neopixel_task(
             data[0] = current_color.to_rgb8(brightness);
             ws2812.write(&data).await;
         }
-        
+
         // Check for brightness updates
         if let Some(new_brightness) = LED_BRIGHTNESS.try_take() {
             brightness = new_brightness;
             data[0] = current_color.to_rgb8(brightness);
             ws2812.write(&data).await;
         }
-        
+
         ticker.next().await;
     }
 }

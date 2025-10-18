@@ -1,15 +1,15 @@
 // #![allow(incomplete_features)]
 
-use embassy_rp::{dma, Peri};
-use embassy_rp::flash::{Async, Flash};
-use embassy_rp::peripherals::FLASH;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::mutex::Mutex;
-use sequential_storage::{cache::NoCache, map};
-use serde::{Serialize, Deserialize};
-use postcard::{from_bytes, to_slice};
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use embassy_rp::flash::{Async, Flash};
+use embassy_rp::peripherals::FLASH;
+use embassy_rp::{Peri, dma};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex;
+use postcard::{from_bytes, to_slice};
+use sequential_storage::{cache::NoCache, map};
+use serde::{Deserialize, Serialize};
 
 // ---------- Flash configuration and Driver Global ----------
 const FLASH_SIZE: usize = 8 * 1024 * 1024;
@@ -80,7 +80,6 @@ pub trait CachedData: Serialize + for<'de> Deserialize<'de> + Sized + Default {
     const OFFSET: usize; // Where this item starts in the CACHE_STORAGE array
 }
 
-
 // ---------- Initialization ----------
 pub async fn init_storage<D>(flash_peripheral: Peri<'static, FLASH>, dma: Peri<'static, D>)
 where
@@ -88,11 +87,6 @@ where
 {
     let flash = Flash::<_, Async, { FLASH_SIZE }>::new(flash_peripheral, dma);
     *STORAGE.lock().await = Some(flash);
-    defmt::info!(
-        "Storage initialized ({}KB at 0x{:08X})",
-        STORAGE_SIZE / 1024,
-        STORAGE_START
-    );
     refresh_cache().await;
 }
 
@@ -127,16 +121,12 @@ where
 pub async fn refresh_cache() {
     let _ = update_ram_cache::<GlobalSettings>().await;
     let _ = update_ram_cache::<Profiles>().await;
-    defmt::info!("RAM Cache refreshed.");
 }
 
-
 // ---------- Storage API ----------
-// FIX: Removed the const generics bound
 pub async fn store_value<T>(key: u16, value: &T) -> Result<(), ()>
 where
     T: CachedData,
-// [u8; T::SIZE]: Sized, // Removed this bound
 {
     let mut storage = STORAGE.lock().await;
     if let Some(flash) = storage.as_mut() {
@@ -155,9 +145,9 @@ where
             &mut cache,
             &mut workspace_buffer,
             &key,
-            &bytes
+            &bytes,
         )
-            .await;
+        .await;
 
         if result.is_ok() {
             let _ = update_ram_cache::<T>().await;
@@ -178,9 +168,14 @@ where
         let mut buffer = [0u8; 256];
         let mut cache = NoCache::new();
 
-        if let Ok(Some(bytes)) =
-            map::fetch_item::<u16, &[u8], _>(flash, STORAGE_START..STORAGE_END, &mut cache, &mut buffer, &key)
-                .await
+        if let Ok(Some(bytes)) = map::fetch_item::<u16, &[u8], _>(
+            flash,
+            STORAGE_START..STORAGE_END,
+            &mut cache,
+            &mut buffer,
+            &key,
+        )
+        .await
         {
             from_bytes::<T>(bytes).ok()
         } else {
@@ -199,7 +194,6 @@ where
     let mut temp_buffer = [0u8; CACHE_SIZE];
 
     unsafe {
-        // FIX: Use &raw const to obtain the raw constant pointer safely
         let base_ptr: *const u8 = &raw const CACHE_STORAGE as *const _ as *const u8;
 
         let src_ptr = base_ptr.add(T::OFFSET);
@@ -207,8 +201,7 @@ where
         ptr::copy_nonoverlapping(src_ptr, temp_buffer.as_mut_ptr(), T::SIZE);
     }
 
-    from_bytes(&temp_buffer[..T::SIZE])
-        .unwrap_or_else(|_| T::default())
+    from_bytes(&temp_buffer[..T::SIZE]).unwrap_or_else(|_| T::default())
 }
 
 // ---------- Profile helpers (Updated to use cache) ----------

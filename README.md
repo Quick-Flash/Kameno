@@ -27,6 +27,9 @@ Supren comes from Esperanto meaning upwards.
     - [x] Automatically copy the .uf2 file
     - [ ] Automatically flash via debugger probe
   - [x] Show memory usage on compile like PX4/Betaflight
+- [ ] Buttons and switch support
+- [x] mcp23017 support
+- [ ] button/switch mapping
 - [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
 - [ ] Simple ci/cd
   - [ ] Setup forgejo actions self hosted on a dedicated pc (raspi or something) https://docs.codeberg.org/ci/actions/
