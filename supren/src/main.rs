@@ -27,8 +27,8 @@ use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use ui::{DisplayChannel, DisplayData, display_task};
 
 use crate::mcp23017::mcp23017::Mcp23017;
-use storage::init_storage;
 use crate::storage::{get_cached_global_settings, get_cached_profile, store_profile};
+use storage::init_storage;
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -50,7 +50,7 @@ async fn main_loop_task() {
     let target_frame_us: Duration = Duration::from_micros((1_000_000 / target_fps as u32) as u64);
 
     let save_interval = Duration::from_secs(get_cached_global_settings().auto_save_interval as u64);
-    let mut last_save_instant  = Instant::now();
+    let mut last_save_instant = Instant::now();
 
     let sender = DISPLAY_CHANNEL.sender();
 
@@ -68,10 +68,12 @@ async fn main_loop_task() {
 
         // Periodically save counter to flash
         if last_save_instant.elapsed() >= save_interval {
-            last_save_instant  = Instant::now();
+            last_save_instant = Instant::now();
             let mut updated_profile = get_cached_profile(active_profile).clone();
             updated_profile.counter = counter;
-            store_profile(active_profile, &updated_profile).await.unwrap();
+            store_profile(active_profile, &updated_profile)
+                .await
+                .unwrap();
         }
 
         if let Some(new_state) = ENCODER_STATE.try_take() {

@@ -6,8 +6,8 @@ use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use postcard::{from_bytes, to_slice};
 use postcard::experimental::max_size::MaxSize;
+use postcard::{from_bytes, to_slice};
 use sequential_storage::{cache::NoCache, map};
 use serde::{Deserialize, Serialize};
 
@@ -184,11 +184,13 @@ where
 
     ACTIVE_CACHE_PTR.store(
         &raw const CACHE_BUFFER_A as *const _ as usize,
-        Ordering::Relaxed
+        Ordering::Relaxed,
     );
 
     // Check if storage has correct version
-    let has_correct_version = if let Some(settings) = load_value::<GlobalSettings>(StorageKey::GlobalSettings as u16).await {
+    let has_correct_version = if let Some(settings) =
+        load_value::<GlobalSettings>(StorageKey::GlobalSettings as u16).await
+    {
         settings.version == VERSION
     } else {
         false
@@ -330,7 +332,7 @@ where
             &key,
             &bytes,
         )
-            .await;
+        .await;
 
         if result.is_ok() {
             // Direct cache update for global settings
@@ -363,7 +365,7 @@ where
             &mut buffer,
             &key,
         )
-            .await
+        .await
         {
             from_bytes::<T>(bytes).ok()
         } else {
@@ -420,7 +422,8 @@ pub async fn store_profile(index: usize, profile: &Profile) -> Result<(), ()> {
             &mut workspace,
             &key,
             &bytes,
-        ).await;
+        )
+        .await;
 
         if result.is_ok() {
             // Update just this profile in cache
