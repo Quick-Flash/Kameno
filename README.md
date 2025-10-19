@@ -55,7 +55,7 @@ Supren comes from Esperanto meaning upwards.
 - [ ] ADC support
     - [ ] Stick support
     - [ ] Battery support
-- [ ] Persistent memory
+- [x] Persistent memory (may yet need a much larget effort)
 - [ ] Audio support
 - [ ] Dual core support
 - [ ] Overclocking support
