@@ -28,6 +28,7 @@ use ui::{DisplayChannel, DisplayData, display_task};
 
 use crate::mcp23017::mcp23017::Mcp23017;
 use storage::init_storage;
+use crate::storage::{get_cached_global_settings, get_cached_profile, store_profile};
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -45,15 +46,17 @@ static ENCODER_STATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
 #[embassy_executor::task]
 async fn main_loop_task() {
-    const TARGET_FPS: u32 = 120;
-    const TARGET_FRAME_US: Duration = Duration::from_micros((1_000_000 / TARGET_FPS) as u64);
-    const SAVE_INTERVAL: u32 = TARGET_FPS * 10; // Save every 10 seconds
+    let target_fps = get_cached_global_settings().target_fps;
+    let target_frame_us: Duration = Duration::from_micros((1_000_000 / target_fps as u32) as u64);
+
+    let save_interval = Duration::from_secs(get_cached_global_settings().auto_save_interval as u64);
+    let mut last_save_instant  = Instant::now();
 
     let sender = DISPLAY_CHANNEL.sender();
 
     // Try to load saved counter
-    // let mut counter: u32 = read_u32(keys::COUNTER).await.unwrap_or(0);
-    let mut counter: u32 = 0;
+    let active_profile = get_cached_global_settings().active_profile as usize;
+    let mut counter = get_cached_profile(active_profile).counter;
     let mut next_update_instant = Instant::now();
     let mut last_frame_duration_us: u32 = 1000;
     let mut encoder_state: u8 = 0x7F; // Default all HIGH (not pressed)
@@ -63,12 +66,13 @@ async fn main_loop_task() {
 
         counter = counter.wrapping_add(1);
 
-        // // Periodically save counter to flash
-        // if counter % SAVE_INTERVAL == 0 {
-        //     if write_u32(keys::COUNTER, counter).await.is_err() {
-        //         defmt::warn!("Failed to save counter");
-        //     }
-        // }
+        // Periodically save counter to flash
+        if last_save_instant.elapsed() >= save_interval {
+            last_save_instant  = Instant::now();
+            let mut updated_profile = get_cached_profile(active_profile).clone();
+            updated_profile.counter = counter;
+            store_profile(active_profile, &updated_profile).await.unwrap();
+        }
 
         if let Some(new_state) = ENCODER_STATE.try_take() {
             encoder_state = new_state;
@@ -77,19 +81,20 @@ async fn main_loop_task() {
         let data = DisplayData {
             counter,
             work_time_us: last_frame_duration_us,
-            target_fps: TARGET_FPS,
-            target_frame_us: TARGET_FRAME_US.as_micros(),
+            target_fps,
+            target_frame_us: target_frame_us.as_micros(),
             encoder_state,
         };
 
         sender.try_send(data).ok();
-        next_update_instant += TARGET_FRAME_US;
+        next_update_instant += target_frame_us;
         Timer::at(next_update_instant).await;
 
         let time_spent_us = frame_start_instant.elapsed().as_micros() as u32;
         last_frame_duration_us = time_spent_us.max(1);
     }
 }
+
 #[embassy_executor::task]
 async fn mcp23017_task(
     i2c: i2c::I2c<'static, I2C1, i2c::Async>,

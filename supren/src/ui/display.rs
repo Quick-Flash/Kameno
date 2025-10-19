@@ -127,7 +127,7 @@ macro_rules! format_array {
 pub struct DisplayData {
     pub counter: u32,
     pub work_time_us: u32,
-    pub target_fps: u32,
+    pub target_fps: u16,
     pub target_frame_us: u64,
     pub encoder_state: u8,
 }
