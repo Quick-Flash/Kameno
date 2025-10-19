@@ -27,7 +27,7 @@ use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use ui::{DisplayChannel, DisplayData, display_task};
 
 use crate::mcp23017::mcp23017::Mcp23017;
-use crate::storage::{get_cached_global_settings, get_cached_profile, store_profile};
+use crate::storage::{get_cached_active_profile, get_cached_global_settings, store_profile};
 use storage::init_storage;
 
 // Bind interrupts
@@ -56,7 +56,7 @@ async fn main_loop_task() {
 
     // Try to load saved counter
     let active_profile = get_cached_global_settings().active_profile as usize;
-    let mut counter = get_cached_profile(active_profile).counter;
+    let mut counter = get_cached_active_profile().counter;
     let mut next_update_instant = Instant::now();
     let mut last_frame_duration_us: u32 = 1000;
     let mut encoder_state: u8 = 0x7F; // Default all HIGH (not pressed)
@@ -69,7 +69,7 @@ async fn main_loop_task() {
         // Periodically save counter to flash
         if last_save_instant.elapsed() >= save_interval {
             last_save_instant = Instant::now();
-            let mut updated_profile = get_cached_profile(active_profile).clone();
+            let mut updated_profile = get_cached_active_profile().clone();
             updated_profile.counter = counter;
             store_profile(active_profile, &updated_profile)
                 .await
