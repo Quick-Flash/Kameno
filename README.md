@@ -55,7 +55,10 @@ Supren comes from Esperanto meaning upwards.
 - [ ] ADC support
     - [ ] Stick support
     - [ ] Battery support
-- [x] Persistent memory (may yet need a much larget effort)
+- [ ] Persistent memory
+  - [x] A way to store and read global and profile settings
+  - [ ] A way to show the memory we will be using to store profiles
+  - [ ] Compile time errors if that memory usage is too high
 - [ ] Audio support
 - [ ] Dual core support
 - [ ] Overclocking support
