@@ -98,65 +98,46 @@ async fn main_loop_task() {
 #[embassy_executor::task]
 async fn mcp23017_task(
     i2c: i2c::I2c<'static, I2C1, i2c::Async>,
-    mut inta_pin: Input<'static>, // Interrupt for Port A
-    mut intb_pin: Input<'static>, // Interrupt for Port B
+    mut inta_pin: Input<'static>,
+    mut intb_pin: Input<'static>,
 ) {
     let mut expander = Mcp23017::new_default(i2c);
 
     // Configure MCP23017
-    // Set all pins as inputs
     expander.set_direction(0xFFFF).await.unwrap();
-
-    // Enable pull-ups
     expander.set_pullups(0xFFFF).await.unwrap();
+    expander.write_register(0x04, 0xFF).await.unwrap(); // GPINTENA
+    expander.write_register(0x05, 0xFF).await.unwrap(); // GPINTENB
 
-    // Configure interrupts on all pins
-    expander.write_register(0x04, 0x7F).await.unwrap(); // GPINTENA - enable on A0-A6 (encoder)
-    expander.write_register(0x05, 0xFF).await.unwrap(); // GPINTENB - enable all port B
+    // Set interrupt on change (not compared to DEFVAL)
+    expander.write_register(0x02, 0x00).await.unwrap(); // INTCONA - interrupt on change
+    expander.write_register(0x03, 0x00).await.unwrap(); // INTCONB - interrupt on change
 
-    // Configure IOCON register
-    // Bit 1 (INTPOL): 0 = Active-low
-    // Bit 2 (ODR): 0 = Active driver output
-    // Bit 6 (MIRROR): 0 = Independent INTA/INTB
-    expander.configure_iocon(0x00).await.unwrap(); // Independent interrupts
+    expander.configure_iocon(0x00).await.unwrap();
 
-    let mut last_state;
-
-    // Read initial state
+    // Read initial state to clear any pending interrupts
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
-    last_state = initial_state;
     let encoder_value = (initial_state & 0x007F) as u8;
     ENCODER_STATE.signal(encoder_value);
 
     loop {
-        // Wait for either interrupt pin
+        // Wait for either interrupt pin to go low
         embassy_futures::select::select(inta_pin.wait_for_low(), intb_pin.wait_for_low()).await;
 
-        // Read which port(s) triggered the interrupt
-        let int_flags = expander.read_int_flags().await.unwrap_or(0);
+        // Read INTCAP register to clear interrupt (captures pin state at interrupt time)
+        let intcap_a = expander.read_register(0x10).await.unwrap_or(0); // INTCAPA
+        let intcap_b = expander.read_register(0x11).await.unwrap_or(0); // INTCAPB
+        let captured_state = ((intcap_b as u16) << 8) | (intcap_a as u16);
 
-        // Read GPIO state (this clears the interrupt)
-        let state = expander.read_gpio().await.unwrap_or(last_state);
+        // Also read current GPIO to get latest state
+        let current_state = expander.read_gpio().await.unwrap_or(captured_state);
 
-        if state != last_state {
-            // Check Port A changes
-            let port_a_changed = (int_flags & 0x00FF) != 0;
-            if port_a_changed {
-                let encoder_value = (state & 0x007F) as u8;
-                ENCODER_STATE.signal(encoder_value);
-            }
+        // Extract encoder value
+        let encoder_value = (current_state & 0x007F) as u8;
+        ENCODER_STATE.signal(encoder_value);
 
-            // Check Port B changes
-            let port_b_changed = (int_flags & 0xFF00) != 0;
-            if port_b_changed {
-                // Handle port B here later, need to just send all 16 values and parse later
-            }
-
-            last_state = state;
-        }
-
-        // Wait for both interrupt pins to go HIGH
-        embassy_futures::join::join(inta_pin.wait_for_high(), intb_pin.wait_for_high()).await;
+        // Small delay for debounce
+        Timer::after_micros(500).await;
     }
 }
 
