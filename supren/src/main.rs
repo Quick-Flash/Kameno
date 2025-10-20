@@ -6,6 +6,7 @@ mod mcp23017;
 mod storage;
 mod ui;
 
+use core::fmt::Debug;
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
 use embassy_rp::config::Config as RpConfig;
@@ -106,6 +107,24 @@ async fn mcp23017_task(
 ) {
     let mut expander = Mcp23017::new_default(i2c);
 
+    let mut mcp_exists = false;
+    for _ in 0..10 {
+        match expander.read_register(0x00).await {
+            Ok(_) => {
+                mcp_exists = true;
+                break;
+            }
+            Err(_) => {
+                Timer::after_millis(5).await;
+            }
+        }
+    }
+
+    if !mcp_exists {
+        defmt::warn!("No MCP23017 detected, disabling expander task");
+        return;
+    }
+
     // Configure MCP23017
     expander.set_direction(0xFFFF).await.unwrap();
     expander.set_pullups(0xFFFF).await.unwrap();
@@ -123,17 +142,16 @@ async fn mcp23017_task(
     let encoder_value = (initial_state & 0x007F) as u8;
     ENCODER_STATE.signal(encoder_value);
 
+    let mut previous_state = initial_state;
+
     loop {
         // Wait for either interrupt pin to go low
         embassy_futures::select::select(inta_pin.wait_for_low(), intb_pin.wait_for_low()).await;
 
-        // Read INTCAP register to clear interrupt (captures pin state at interrupt time)
-        let intcap_a = expander.read_register(0x10).await.unwrap_or(0); // INTCAPA
-        let intcap_b = expander.read_register(0x11).await.unwrap_or(0); // INTCAPB
-        let captured_state = ((intcap_b as u16) << 8) | (intcap_a as u16);
-
         // Also read current GPIO to get latest state
-        let current_state = expander.read_gpio().await.unwrap_or(captured_state);
+        let current_state = expander.read_gpio().await.unwrap_or(previous_state);
+
+        previous_state = current_state;
 
         // Extract encoder value
         let encoder_value = (current_state & 0x007F) as u8;
