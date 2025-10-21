@@ -12,6 +12,7 @@ Supren comes from Esperanto meaning upwards.
 ## Hardware
 - Adafruit RP2350 Feather
 - SH1108 128*160 display
+- 2x MCP23017 i2c expanders
 
 ## Building
 - Built using cargo xtask
