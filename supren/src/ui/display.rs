@@ -15,11 +15,12 @@ use oled_async::{Builder, prelude::*};
 
 use core::fmt::Write;
 use embassy_rp::spi::Spi;
+use embassy_time::{Duration, Instant, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
-use embassy_time::Instant;
 
 use crate::led::led::{LED_BRIGHTNESS, LED_COLOR};
+use crate::storage::get_cached_global_settings;
 
 const DISPLAY_WIDTH: usize = 128;
 const DISPLAY_HEIGHT: usize = 160;
@@ -141,20 +142,22 @@ pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
 // UI state machine for menu switching
 #[derive(Clone, Copy)]
 pub enum UIState {
-    Startup {startup_time: Instant},
+    Startup { startup_time: Instant },
     MainMenu,
     Calibration,
-    About
+    About,
 }
 
-struct UIStateMachine { state: UIState }
+struct UIStateMachine {
+    state: UIState,
+}
 
 impl UIStateMachine {
     fn new() -> Self {
-        UIStateMachine { 
-            state: UIState::Startup{
-                startup_time: Instant::now()
-            } 
+        UIStateMachine {
+            state: UIState::Startup {
+                startup_time: Instant::now(),
+            },
         }
     }
 
@@ -165,27 +168,21 @@ impl UIStateMachine {
                 if startup_time.elapsed().as_millis() >= STARTUP_DURATION_MS {
                     self.state = UIState::MainMenu;
                 }
-            },
-            UIState::MainMenu => {
-
-            },
-            UIState::Calibration => {
-
-            },
-            UIState::About => {
-
-            },
+            }
+            UIState::MainMenu => {}
+            UIState::Calibration => {}
+            UIState::About => {}
             _ => {
                 LED_COLOR.signal(crate::led::led::LedColor::Red);
                 LED_BRIGHTNESS.signal(128);
                 defmt::warn!("Invalid UI state.");
-                self.state = UIState::Startup{startup_time: Instant::now()};
+                self.state = UIState::Startup {
+                    startup_time: Instant::now(),
+                };
                 return;
             }
         }
     }
-
-
 }
 
 #[embassy_executor::task]
@@ -225,6 +222,11 @@ pub async fn display_task(
     // Initialize the UI state machine
     let mut ui_state_machine = UIStateMachine::new();
 
+    // TODO allow this to be updated if the settings are updated
+    let target_fps = get_cached_global_settings().target_fps;
+    let target_frame_us: Duration = Duration::from_micros((1_000_000 / target_fps as u32) as u64);
+    let mut next_update_instant = Instant::now();
+
     // Main display loop
     loop {
         // Clear and draw
@@ -238,8 +240,11 @@ pub async fn display_task(
             UIState::Startup { startup_time } => {
                 let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
 
-                layout.text_row(&format_array!("startup?: {}", startup_time.elapsed().as_millis()));
-            },
+                layout.text_row(&format_array!(
+                    "startup?: {}",
+                    startup_time.elapsed().as_millis()
+                ));
+            }
             UIState::MainMenu => {
                 // Wait for new data
                 let data = receiver.receive().await;
@@ -272,20 +277,17 @@ pub async fn display_task(
                 } else {
                     layout.text_row(&format_array!("Pressed: None"));
                 }
-            },
-            UIState::Calibration => {
-
-            },
-            UIState::About => {
-                
             }
-        } 
+            UIState::Calibration => {}
+            UIState::About => {}
+        }
 
         // Flush to physical display
         disp.flush().await.unwrap();
 
-        // Small delay to prevent busy-looping
-        embassy_time::Timer::after_millis(8).await; // ~60 FPS
+        // update at the configured FPS
+        next_update_instant += target_frame_us;
+        Timer::at(next_update_instant).await;
     }
 }
 
