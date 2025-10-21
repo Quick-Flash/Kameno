@@ -17,6 +17,9 @@ use core::fmt::Write;
 use embassy_rp::spi::Spi;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
+use embassy_time::Instant;
+
+use crate::led::led::{LED_BRIGHTNESS, LED_COLOR};
 
 const DISPLAY_WIDTH: usize = 128;
 const DISPLAY_HEIGHT: usize = 160;
@@ -135,6 +138,56 @@ pub struct DisplayData {
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
 
+// UI state machine for menu switching
+#[derive(Clone, Copy)]
+pub enum UIState {
+    Startup {startup_time: Instant},
+    MainMenu,
+    Calibration,
+    About
+}
+
+struct UIStateMachine { state: UIState }
+
+impl UIStateMachine {
+    fn new() -> Self {
+        UIStateMachine { 
+            state: UIState::Startup{
+                startup_time: Instant::now()
+            } 
+        }
+    }
+
+    fn transition(&mut self) {
+        match self.state {
+            UIState::Startup { startup_time } => {
+                const STARTUP_DURATION_MS: u64 = 3000;
+                if startup_time.elapsed().as_millis() >= STARTUP_DURATION_MS {
+                    self.state = UIState::MainMenu;
+                }
+            },
+            UIState::MainMenu => {
+
+            },
+            UIState::Calibration => {
+
+            },
+            UIState::About => {
+
+            },
+            _ => {
+                LED_COLOR.signal(crate::led::led::LedColor::Red);
+                LED_BRIGHTNESS.signal(128);
+                defmt::warn!("Invalid UI state.");
+                self.state = UIState::Startup{startup_time: Instant::now()};
+                return;
+            }
+        }
+    }
+
+
+}
+
 #[embassy_executor::task]
 pub async fn display_task(
     spi: Peri<'static, SPI0>,
@@ -148,7 +201,6 @@ pub async fn display_task(
 ) {
     use embassy_rp::spi::Config as SpiConfig;
     use embassy_time::Delay;
-
     let mut delay = Delay;
 
     // Configure SPI
@@ -170,45 +222,70 @@ pub async fn display_task(
     disp.reset(&mut reset, &mut delay).unwrap();
     disp.init().await.unwrap();
 
+    // Initialize the UI state machine
+    let mut ui_state_machine = UIStateMachine::new();
+
     // Main display loop
     loop {
-        // Wait for new data
-        let data = receiver.receive().await;
-
-        // Calculate instantaneous FPS (with safety check)
-        let (fps_whole, fps_decimal) = if data.work_time_us > 0 {
-            let fps_x10 = 10_000_000 / data.work_time_us;
-            (fps_x10 / 10, fps_x10 % 10)
-        } else {
-            (0, 0)
-        };
-
-        // Decode encoder state - showing which positions are active (LOW = pressed)
-        let encoder_binary = format_encoder_binary(data.encoder_state);
-        let encoder_pressed = format_encoder_pressed(data.encoder_state);
-
         // Clear and draw
         disp.clear();
 
-        let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
+        // Check for transition conditions
+        ui_state_machine.transition();
 
-        layout.text_row(&format_array!("Count: {}", data.counter));
-        layout.text_row(&format_array!("Target: {} FPS", data.target_fps));
-        layout.text_row(&format_array!("Work: {} us", data.work_time_us));
-        layout.text_row(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
+        // Draw state machine UI
+        match ui_state_machine.state {
+            UIState::Startup { startup_time } => {
+                let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
 
-        // Display encoder state in binary format
-        layout.text_row(&format_array!("Enc: {}", encoder_binary));
+                layout.text_row(&format_array!("startup?: {}", startup_time.elapsed().as_millis()));
+            },
+            UIState::MainMenu => {
+                // Wait for new data
+                let data = receiver.receive().await;
 
-        // Display which positions are pressed
-        if encoder_pressed.len() > 0 {
-            layout.text_row(&format_array!("Pressed: {}", encoder_pressed));
-        } else {
-            layout.text_row(&format_array!("Pressed: None"));
-        }
+                // Calculate instantaneous FPS (with safety check)
+                let (fps_whole, fps_decimal) = if data.work_time_us > 0 {
+                    let fps_x10 = 10_000_000 / data.work_time_us;
+                    (fps_x10 / 10, fps_x10 % 10)
+                } else {
+                    (0, 0)
+                };
+
+                // Decode encoder state - showing which positions are active (LOW = pressed)
+                let encoder_binary = format_encoder_binary(data.encoder_state);
+                let encoder_pressed = format_encoder_pressed(data.encoder_state);
+
+                let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
+
+                layout.text_row(&format_array!("Count: {}", data.counter));
+                layout.text_row(&format_array!("Target: {} FPS", data.target_fps));
+                layout.text_row(&format_array!("Work: {} us", data.work_time_us));
+                layout.text_row(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
+
+                // Display encoder state in binary format
+                layout.text_row(&format_array!("Enc: {}", encoder_binary));
+
+                // Display which positions are pressed
+                if encoder_pressed.len() > 0 {
+                    layout.text_row(&format_array!("Pressed: {}", encoder_pressed));
+                } else {
+                    layout.text_row(&format_array!("Pressed: None"));
+                }
+            },
+            UIState::Calibration => {
+
+            },
+            UIState::About => {
+                
+            }
+        } 
 
         // Flush to physical display
         disp.flush().await.unwrap();
+
+        // Small delay to prevent busy-looping
+        embassy_time::Timer::after_millis(8).await; // ~60 FPS
     }
 }
 
