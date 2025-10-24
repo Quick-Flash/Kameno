@@ -37,7 +37,8 @@ Supren comes from Esperanto meaning upwards.
   - [ ] Automatically run unit tests and build before accepting merges
   - [ ] Cargo nexttest for faster testing
 - [ ] Simple UI framework
-    - [ ] Use Embedded Graphics Framebuf for better display performance
+    - [x] Use Embedded Graphics Framebuf for better display performance
+      - [x] Don't use framebuf as it actually runs slower and uses much more RAM
     - [ ] Button navigation
     - [ ] Check boxes
     - [ ] Scrolling pages
