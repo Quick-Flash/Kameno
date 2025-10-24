@@ -9,6 +9,7 @@ mod ui;
 use core::fmt::Debug;
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
+use embassy_rp::clocks::{ClockConfig, CoreVoltage, clk_sys_freq, core_voltage};
 use embassy_rp::config::Config as RpConfig;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::multicore::{Stack, spawn_core1};
@@ -164,7 +165,10 @@ async fn mcp23017_task(
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let p = embassy_rp::init(RpConfig::default());
+    let mut config = RpConfig::new(ClockConfig::system_freq(275_000_000).unwrap());
+    config.clocks.core_voltage = CoreVoltage::V1_15;
+
+    let p = embassy_rp::init(config);
 
     // Initialize persistent storage - use a different DMA channel than display
     init_storage(p.FLASH, p.DMA_CH2).await;

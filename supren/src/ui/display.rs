@@ -1,4 +1,4 @@
-use embassy_rp::Peri;
+use embassy_rp::{spi, Peri};
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::{DMA_CH0, PIN_22, PIN_23, SPI0};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -219,7 +219,9 @@ pub async fn display_task(
 
     // Configure SPI
     let mut spi_config = SpiConfig::default();
-    spi_config.frequency = 50_000_000;
+    spi_config.frequency = 62_500_000;
+    spi_config.phase = spi::Phase::CaptureOnFirstTransition;
+    spi_config.polarity = spi::Polarity::IdleLow;
 
     // Initialize the SPI peripheral
     let spi = Spi::new_txonly(spi, sck, mosi, dma, spi_config);
