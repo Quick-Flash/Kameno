@@ -16,14 +16,15 @@ use oled_async::{Builder, prelude::*};
 use core::fmt::Write;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
+use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::text::{Baseline, TextStyle};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
 
-use crate::led::led::{LED_BRIGHTNESS, LED_COLOR};
 use crate::storage::get_cached_global_settings;
 
-const DISPLAY_WIDTH: usize = 128;
-const DISPLAY_HEIGHT: usize = 160;
+const DISPLAY_WIDTH: i32 = 128;
+const DISPLAY_HEIGHT: i32 = 160;
 
 #[derive(Clone, Copy)]
 pub enum Font {
@@ -65,6 +66,9 @@ pub struct TextLayout<'a, D> {
     spacing: i32,
     y: i32,
     text_color: BinaryColor,
+    // Cached styles
+    char_style: MonoTextStyle<'static, BinaryColor>,
+    text_style: TextStyle,
 }
 
 impl<'a, D> TextLayout<'a, D>
@@ -78,31 +82,43 @@ where
         spacing: i32,
         start_y: i32,
     ) -> Self {
+        let text_color = BinaryColor::On;
+        let char_style = MonoTextStyleBuilder::new()
+            .font(font.get_font())
+            .text_color(text_color)
+            .build();
+
+        let text_style = TextStyleBuilder::new()
+            .alignment(alignment)
+            .baseline(Baseline::Top) // Use a predictable baseline
+            .line_height(LineHeight::Pixels(spacing as u32)) // This only affects multi-line text
+            .build();
+
         Self {
             disp,
             font,
             alignment,
             spacing,
-            y: start_y + 2 + font.line_height(0) / 2,
-            text_color: BinaryColor::On,
+            y: start_y, // Use start_y directly for predictability
+            text_color,
+            char_style,
+            text_style,
         }
     }
 
     pub fn text_row(&mut self, text: &str) {
-        let char_style = MonoTextStyleBuilder::new()
-            .font(self.font.get_font())
-            .text_color(self.text_color)
-            .build();
+        // Use cached styles
+        let anchor = match self.alignment {
+            Alignment::Left => Point::new(0, self.y),
+            Alignment::Center => Point::new(DISPLAY_WIDTH / 2, self.y),
+            Alignment::Right => Point::new(DISPLAY_WIDTH, self.y),
+        };
 
-        let text_style = TextStyleBuilder::new()
-            .alignment(self.alignment)
-            .line_height(LineHeight::Pixels(self.spacing as u32))
-            .build();
-
-        Text::with_text_style(text, Point::new(-1, self.y), char_style, text_style)
+        Text::with_text_style(text, anchor, self.char_style, self.text_style)
             .draw(self.disp)
             .ok();
 
+        // Increment y by font height + spacing
         self.y += self.font.line_height(self.spacing);
     }
 
@@ -112,13 +128,23 @@ where
 
     pub fn set_font(&mut self, font_size: Font) {
         self.font = font_size;
+
+        self.char_style = MonoTextStyleBuilder::new()
+            .font(self.font.get_font())
+            .text_color(self.text_color)
+            .build();
     }
 
     pub fn set_alignment(&mut self, alignment: Alignment) {
         self.alignment = alignment;
+
+        self.text_style = TextStyleBuilder::new()
+            .alignment(self.alignment)
+            .baseline(Baseline::Top)
+            .line_height(LineHeight::Pixels(self.spacing as u32))
+            .build();
     }
 }
-
 macro_rules! format_array {
     ($($arg:tt)*) => {{
         let mut s: String<64> = String::new();
@@ -172,15 +198,6 @@ impl UIStateMachine {
             UIState::MainMenu => {}
             UIState::Calibration => {}
             UIState::About => {}
-            _ => {
-                LED_COLOR.signal(crate::led::led::LedColor::Red);
-                LED_BRIGHTNESS.signal(128);
-                defmt::warn!("Invalid UI state.");
-                self.state = UIState::Startup {
-                    startup_time: Instant::now(),
-                };
-                return;
-            }
         }
     }
 }
@@ -222,6 +239,8 @@ pub async fn display_task(
     // Initialize the UI state machine
     let mut ui_state_machine = UIStateMachine::new();
 
+    let mut data = receiver.receive().await;
+
     // TODO allow this to be updated if the settings are updated
     let target_fps = get_cached_global_settings().target_fps;
     let target_frame_us: Duration = Duration::from_micros((1_000_000 / target_fps as u32) as u64);
@@ -229,6 +248,10 @@ pub async fn display_task(
 
     // Main display loop
     loop {
+        if let Ok(new_data) = receiver.try_receive() {
+            data = new_data;
+        }
+
         // Clear and draw
         disp.clear();
 
@@ -246,9 +269,6 @@ pub async fn display_task(
                 ));
             }
             UIState::MainMenu => {
-                // Wait for new data
-                let data = receiver.receive().await;
-
                 // Calculate instantaneous FPS (with safety check)
                 let (fps_whole, fps_decimal) = if data.work_time_us > 0 {
                     let fps_x10 = 10_000_000 / data.work_time_us;
@@ -319,28 +339,6 @@ fn format_encoder_pressed(state: u8) -> heapless::String<16> {
             let digit = b'0' + i;
             result.push(digit as char).ok();
             first = false;
-        }
-    }
-    result
-}
-
-// Alternative: If you want to treat it as a 7-bit binary number
-fn encoder_as_decimal(state: u8) -> u8 {
-    // Invert bits (LOW = 1, HIGH = 0) and mask to 7 bits
-    (!state) & 0x7F
-}
-
-// Alternative display format showing position indicator
-fn format_encoder_visual(state: u8) -> heapless::String<15> {
-    let mut result = heapless::String::<15>::new();
-    for i in 0..7 {
-        if (state & (1 << i)) == 0 {
-            result.push('*').ok(); // Pressed
-        } else {
-            result.push('.').ok(); // Not pressed
-        }
-        if i < 6 {
-            result.push(' ').ok();
         }
     }
     result
