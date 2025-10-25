@@ -7,7 +7,10 @@ Supren comes from Esperanto meaning upwards.
   - `thumbv8m.main-none-eabihf` target installed
 - picotool
   - Install picotool here https://github.com/raspberrypi/pico-sdk-tools/releases
-  - `For the moment Rusts cargo uf2 does not yet work with the rp2350.`
+  - NOTE: Rusts cargo uf2 tool does not yet work with the rp2350.
+- imagemagick (optional)
+  - used to turn PNG into raw files, run the below command
+  - `convert quetzalcoatlus.png -depth 1 gray:quetzalcoatlus.raw`
 
 ## Hardware
 - Adafruit RP2350 Feather
