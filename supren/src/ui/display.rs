@@ -9,18 +9,21 @@ use embedded_graphics::{
     mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
-    text::{Alignment, LineHeight, Text, TextStyleBuilder},
+    text::{Alignment, Baseline, LineHeight, Text, TextStyleBuilder},
+    image::{Image, ImageRaw}
 };
+use tinytga::Tga;
 use oled_async::{Builder, prelude::*};
 
 use core::fmt::Write;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::text::{Baseline, TextStyle};
+use embedded_graphics::text::TextStyle;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
 
+use crate::led::led::{LED_BRIGHTNESS, LED_COLOR};
 use crate::storage::get_cached_global_settings;
 
 const DISPLAY_WIDTH: i32 = 128;
@@ -63,6 +66,7 @@ pub struct TextLayout<'a, D> {
     disp: &'a mut D,
     font: Font,
     alignment: Alignment,
+    baseline: Baseline,
     spacing: i32,
     y: i32,
     text_color: BinaryColor,
@@ -79,6 +83,7 @@ where
         disp: &'a mut D,
         font: Font,
         alignment: Alignment,
+        baseline: Baseline,
         spacing: i32,
         start_y: i32,
     ) -> Self {
@@ -90,7 +95,7 @@ where
 
         let text_style = TextStyleBuilder::new()
             .alignment(alignment)
-            .baseline(Baseline::Top) // Use a predictable baseline
+            .baseline(baseline)
             .line_height(LineHeight::Pixels(spacing as u32)) // This only affects multi-line text
             .build();
 
@@ -98,6 +103,7 @@ where
             disp,
             font,
             alignment,
+            baseline,
             spacing,
             y: start_y, // Use start_y directly for predictability
             text_color,
@@ -106,7 +112,7 @@ where
         }
     }
 
-    pub fn text_row(&mut self, text: &str) {
+    pub fn text(&mut self, text: &str) {
         // Use cached styles
         let anchor = match self.alignment {
             Alignment::Left => Point::new(0, self.y),
@@ -140,11 +146,12 @@ where
 
         self.text_style = TextStyleBuilder::new()
             .alignment(self.alignment)
-            .baseline(Baseline::Top)
+            .baseline(self.baseline)
             .line_height(LineHeight::Pixels(self.spacing as u32))
             .build();
     }
 }
+
 macro_rules! format_array {
     ($($arg:tt)*) => {{
         let mut s: String<64> = String::new();
@@ -263,12 +270,16 @@ pub async fn display_task(
         // Draw state machine UI
         match ui_state_machine.state {
             UIState::Startup { startup_time } => {
-                let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
+                const IMAGE_WIDTH: u32 = 128;  // Replace with your actual width
+                let raw_image: ImageRaw<BinaryColor> = ImageRaw::new(
+                    include_bytes!("../../../assets/quetzalcoatlus.raw"),
+                    IMAGE_WIDTH
+                );
+                let image = Image::new(&raw_image, Point::new(0, 10));
+                image.draw(&mut disp).ok();
 
-                layout.text_row(&format_array!(
-                    "startup?: {}",
-                    startup_time.elapsed().as_millis()
-                ));
+                let mut layout = TextLayout::new(&mut disp, Font::Header, Alignment::Center, Baseline::Middle, 0, 135);
+                layout.text("SUPREN");
             }
             UIState::MainMenu => {
                 // Calculate instantaneous FPS (with safety check)
@@ -283,21 +294,21 @@ pub async fn display_task(
                 let encoder_binary = format_encoder_binary(data.encoder_state);
                 let encoder_pressed = format_encoder_pressed(data.encoder_state);
 
-                let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, 0, 0);
+                let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, Baseline::Top, 0, 0);
 
-                layout.text_row(&format_array!("Count: {}", data.counter));
-                layout.text_row(&format_array!("Target: {} FPS", data.target_fps));
-                layout.text_row(&format_array!("Work: {} us", data.work_time_us));
-                layout.text_row(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
+                layout.text(&format_array!("Count: {}", data.counter));
+                layout.text(&format_array!("Target: {} FPS", data.target_fps));
+                layout.text(&format_array!("Work: {} us", data.work_time_us));
+                layout.text(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
 
                 // Display encoder state in binary format
-                layout.text_row(&format_array!("Enc: {}", encoder_binary));
+                layout.text(&format_array!("Enc: {}", encoder_binary));
 
                 // Display which positions are pressed
                 if encoder_pressed.len() > 0 {
-                    layout.text_row(&format_array!("Pressed: {}", encoder_pressed));
+                    layout.text(&format_array!("Pressed: {}", encoder_pressed));
                 } else {
-                    layout.text_row(&format_array!("Pressed: None"));
+                    layout.text(&format_array!("Pressed: None"));
                 }
             }
             UIState::Calibration => {}
