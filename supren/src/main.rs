@@ -6,7 +6,6 @@ mod mcp23017;
 mod storage;
 mod ui;
 
-use core::fmt::Debug;
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
 use embassy_rp::clocks::{ClockConfig, CoreVoltage};

@@ -27,10 +27,6 @@ use crate::storage::get_cached_global_settings;
 const DISPLAY_WIDTH: i32 = 128;
 const DISPLAY_HEIGHT: i32 = 160;
 
-// TODO make these a setting
-const STARTUP_DURATION_MS: u64 = 3000;
-const ANIMATION_DURATION_MS: u32 = 2000;
-
 #[derive(Clone, Copy)]
 pub enum Font {
     ExtraExtraSmall,
@@ -199,7 +195,7 @@ impl UIStateMachine {
     fn transition(&mut self) {
         match self.state {
             UIState::Startup { startup_time } => {
-                if startup_time.elapsed().as_millis() >= STARTUP_DURATION_MS {
+                if startup_time.elapsed().as_millis() >= get_cached_global_settings().startup_time_ms as u64 {
                     self.state = UIState::MainMenu;
                 }
             }
@@ -276,7 +272,7 @@ pub async fn display_task(
                 const END_Y: i32 = 10; // Y-coord to end (image top)
                 const TEXT_Y: i32 = 135; // Y-coord for the text
 
-                let animation_us = ANIMATION_DURATION_MS * 1000;
+                let animation_us = get_cached_global_settings().animation_time_ms as u32 * 1000;
 
                 let elapsed_duration = next_update_instant
                     .checked_duration_since(startup_time)

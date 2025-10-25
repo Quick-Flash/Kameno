@@ -38,6 +38,8 @@ pub struct GlobalSettings {
     pub auto_save_interval: u8,
     pub target_fps: u16,
     pub volume: u8,
+    pub startup_time_ms: u16,
+    pub animation_time_ms: u16,
 }
 
 impl GlobalSettings {
@@ -48,6 +50,8 @@ impl GlobalSettings {
             auto_save_interval: 10,
             target_fps: 120,
             volume: 25,
+            startup_time_ms: 3000,
+            animation_time_ms: 2000,
         }
     }
 }
