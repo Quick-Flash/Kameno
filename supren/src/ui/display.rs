@@ -1,18 +1,17 @@
-use embassy_rp::{spi, Peri};
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::{DMA_CH0, PIN_22, PIN_23, SPI0};
+use embassy_rp::{Peri, spi};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver};
 
 use display_interface_spi::SPIInterface;
 use embedded_graphics::{
+    image::{Image, ImageRaw},
     mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
     text::{Alignment, Baseline, LineHeight, Text, TextStyleBuilder},
-    image::{Image, ImageRaw}
 };
-use tinytga::Tga;
 use oled_async::{Builder, prelude::*};
 
 use core::fmt::Write;
@@ -23,11 +22,14 @@ use embedded_graphics::text::TextStyle;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
 
-use crate::led::led::{LED_BRIGHTNESS, LED_COLOR};
 use crate::storage::get_cached_global_settings;
 
 const DISPLAY_WIDTH: i32 = 128;
 const DISPLAY_HEIGHT: i32 = 160;
+
+// TODO make these a setting
+const STARTUP_DURATION_MS: u64 = 3000;
+const ANIMATION_DURATION_MS: u32 = 2000;
 
 #[derive(Clone, Copy)]
 pub enum Font {
@@ -197,7 +199,6 @@ impl UIStateMachine {
     fn transition(&mut self) {
         match self.state {
             UIState::Startup { startup_time } => {
-                const STARTUP_DURATION_MS: u64 = 3000;
                 if startup_time.elapsed().as_millis() >= STARTUP_DURATION_MS {
                     self.state = UIState::MainMenu;
                 }
@@ -270,16 +271,47 @@ pub async fn display_task(
         // Draw state machine UI
         match ui_state_machine.state {
             UIState::Startup { startup_time } => {
-                const IMAGE_WIDTH: u32 = 128;  // Replace with your actual width
+                // Animation Parameters
+                const START_Y: i32 = 164; // Y-coord to start (image bottom)
+                const END_Y: i32 = 10; // Y-coord to end (image top)
+                const TEXT_Y: i32 = 135; // Y-coord for the text
+
+                let animation_us = ANIMATION_DURATION_MS * 1000;
+
+                let elapsed_duration = next_update_instant
+                    .checked_duration_since(startup_time)
+                    .unwrap();
+                let elapsed_us = elapsed_duration.as_micros() as u32;
+
+                let animation_time_us = elapsed_us.min(animation_us);
+
+                let total_movement = START_Y - END_Y;
+                let movement = (total_movement * animation_time_us as i32) / animation_us as i32;
+
+                let current_y = START_Y - movement;
+
+                if current_y <= TEXT_Y - 10 {
+                    let mut layout = TextLayout::new(
+                        &mut disp,
+                        Font::Header,
+                        Alignment::Center,
+                        Baseline::Middle,
+                        0,
+                        TEXT_Y, // Use the constant
+                    );
+                    layout.text("SUPREN");
+                }
+
+                // Load the image data
+                const IMAGE_WIDTH: u32 = 128;
                 let raw_image: ImageRaw<BinaryColor> = ImageRaw::new(
                     include_bytes!("../../../assets/quetzalcoatlus.raw"),
-                    IMAGE_WIDTH
+                    IMAGE_WIDTH,
                 );
-                let image = Image::new(&raw_image, Point::new(0, 10));
-                image.draw(&mut disp).ok();
 
-                let mut layout = TextLayout::new(&mut disp, Font::Header, Alignment::Center, Baseline::Middle, 0, 135);
-                layout.text("SUPREN");
+                let image = Image::new(&raw_image, Point::new(0, current_y));
+
+                image.draw(&mut disp).ok();
             }
             UIState::MainMenu => {
                 // Calculate instantaneous FPS (with safety check)
@@ -294,7 +326,14 @@ pub async fn display_task(
                 let encoder_binary = format_encoder_binary(data.encoder_state);
                 let encoder_pressed = format_encoder_pressed(data.encoder_state);
 
-                let mut layout = TextLayout::new(&mut disp, Font::LargeBold, Alignment::Left, Baseline::Top, 0, 0);
+                let mut layout = TextLayout::new(
+                    &mut disp,
+                    Font::LargeBold,
+                    Alignment::Left,
+                    Baseline::Top,
+                    0,
+                    0,
+                );
 
                 layout.text(&format_array!("Count: {}", data.counter));
                 layout.text(&format_array!("Target: {} FPS", data.target_fps));

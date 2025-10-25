@@ -9,7 +9,7 @@ mod ui;
 use core::fmt::Debug;
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
-use embassy_rp::clocks::{ClockConfig, CoreVoltage, clk_sys_freq, core_voltage};
+use embassy_rp::clocks::{ClockConfig, CoreVoltage};
 use embassy_rp::config::Config as RpConfig;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::multicore::{Stack, spawn_core1};
