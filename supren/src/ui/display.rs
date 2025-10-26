@@ -6,7 +6,7 @@ use embassy_sync::channel::{Channel, Receiver};
 
 use display_interface_spi::SPIInterface;
 use embedded_graphics::{
-    image::{Image, ImageRaw},
+    image::{Image, ImageRaw, ImageDrawable},
     mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
@@ -17,7 +17,9 @@ use oled_async::{Builder, prelude::*};
 use core::fmt::Write;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
+use embedded_graphics::image::GetPixel;
 use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::text::TextStyle;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
@@ -156,6 +158,49 @@ macro_rules! format_array {
         let _ = write!(&mut s, $($arg)*);
         s
     }};
+}
+
+/// A custom drawable that only draws `BinaryColor::On` pixels
+/// from a `ImageRaw<BinaryColor>`, skipping `Off` pixels.
+struct TransparentImage<'a> {
+    raw: &'a ImageRaw<'a, BinaryColor>,
+    pos: Point,
+}
+
+impl<'a> TransparentImage<'a> {
+    fn new(raw: &'a ImageRaw<BinaryColor>, pos: Point) -> Self {
+        Self { raw, pos }
+    }
+}
+
+impl<'a> Drawable for TransparentImage<'a> {
+    type Color = BinaryColor;
+    type Output = ();
+
+    fn draw<D>(&self, target: &mut D) -> Result<Self::Output, D::Error>
+    where
+        D: DrawTarget<Color = Self::Color>,
+    {
+        // Get the image size using the `Image` trait's .size() method
+        let size = self.raw.size();
+
+        // Manually iterate over all X and Y coordinates
+        for y in 0..size.height as i32 {
+            for x in 0..size.width as i32 {
+                let p = Point::new(x, y);
+
+                // Get the pixel color at (x, y) using the `Image` trait
+                // We only draw it if it's `On`
+                if self.raw.pixel(p) == Some(BinaryColor::On) {
+                    // Translate the pixel position to the target's coordinate system
+                    // and draw it.
+                    Pixel(p + self.pos, BinaryColor::On).draw(target)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
 // Display update message
@@ -298,15 +343,22 @@ pub async fn display_task(
                     layout.text("SUPREN");
                 }
 
+                const IMAGE_WIDTH: u32 = 124;
+                const IMAGE_HEIGHT: u32 = 98;
+                // Cover up the text so we can do a nice transition with the text appearing under the logo
+                Rectangle::new(Point::new(2, current_y), Size::new(IMAGE_WIDTH, IMAGE_HEIGHT - 33))
+                    .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
+                    .draw(&mut disp)
+                    .ok();
+
                 // Load the image data
-                const IMAGE_WIDTH: u32 = 128;
                 let raw_image: ImageRaw<BinaryColor> = ImageRaw::new(
-                    include_bytes!("../../../assets/quetzalcoatlus.raw"),
+                    include_bytes!("../../../assets/quetzalcoatlus-v2.raw"),
                     IMAGE_WIDTH,
                 );
 
-                let image = Image::new(&raw_image, Point::new(0, current_y));
-
+                // draw the image
+                let image = TransparentImage::new(&raw_image, Point::new(2, current_y));
                 image.draw(&mut disp).ok();
             }
             UIState::MainMenu => {
