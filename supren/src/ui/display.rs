@@ -6,7 +6,7 @@ use embassy_sync::channel::{Channel, Receiver};
 
 use display_interface_spi::SPIInterface;
 use embedded_graphics::{
-    image::{Image, ImageDrawable, ImageRaw},
+    image::{Image, ImageRaw},
     mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
