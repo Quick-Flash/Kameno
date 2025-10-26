@@ -314,10 +314,13 @@ pub async fn display_task(
         // Draw state machine UI
         match ui_state_machine.state {
             UIState::Startup { startup_time } => {
+                const SUPREN_WIDTH: u32 = 94;
+                const SUPREN_HEIGHT: u32 = 86;
+
                 // Animation Parameters
                 const START_Y: i32 = 164; // Y-coord to start (image bottom)
-                const END_Y: i32 = 10; // Y-coord to end (image top)
-                const TEXT_Y: i32 = 135; // Y-coord for the text
+                const END_Y: i32 = -98; // Y-coord to end (image top)
+                const SUPREN_Y: i32 = (DISPLAY_HEIGHT - SUPREN_HEIGHT as i32) / 2; // Y-coord for the text
 
                 let animation_us = get_cached_global_settings().animation_time_ms as u32 * 1000;
 
@@ -333,38 +336,38 @@ pub async fn display_task(
 
                 let current_y = START_Y - movement;
 
-                if current_y <= TEXT_Y - 10 {
-                    let mut layout = TextLayout::new(
-                        &mut disp,
-                        Font::Header,
-                        Alignment::Center,
-                        Baseline::Middle,
-                        0,
-                        TEXT_Y,
+                if current_y <= SUPREN_Y - 10 {
+                    // Load the image data
+                    let raw_supren: ImageRaw<BinaryColor> = ImageRaw::new(
+                        include_bytes!("../../../assets/Supren-v2.raw"),
+                        SUPREN_WIDTH,
                     );
-                    layout.text("SUPREN");
+
+                    // draw the image
+                    let supren = Image::new(&raw_supren, Point::new((DISPLAY_WIDTH - SUPREN_WIDTH as i32) / 2, SUPREN_Y));
+                    supren.draw(&mut disp).ok();
                 }
 
-                const IMAGE_WIDTH: u32 = 124;
-                const IMAGE_HEIGHT: u32 = 98;
-                // Cover up the text so we can do a nice transition with the text appearing under the logo
+                const QUETZAL_WIDTH: u32 = 124;
+                const QUETZAL_HEIGHT: u32 = 98;
+                // Cover up the Supren text so we can do a nice transition with the text appearing under the logo
                 Rectangle::new(
-                    Point::new(2, current_y),
-                    Size::new(IMAGE_WIDTH, IMAGE_HEIGHT - 33),
+                    Point::new(0, current_y),
+                    Size::new(DISPLAY_WIDTH as u32, QUETZAL_HEIGHT - 33),
                 )
                 .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
                 .draw(&mut disp)
                 .ok();
 
                 // Load the image data
-                let raw_image: ImageRaw<BinaryColor> = ImageRaw::new(
+                let raw_quetzal: ImageRaw<BinaryColor> = ImageRaw::new(
                     include_bytes!("../../../assets/quetzalcoatlus-v2.raw"),
-                    IMAGE_WIDTH,
+                    QUETZAL_WIDTH,
                 );
 
                 // draw the image
-                let image = TransparentImage::new(&raw_image, Point::new(2, current_y));
-                image.draw(&mut disp).ok();
+                let quetzal = TransparentImage::new(&raw_quetzal, Point::new((DISPLAY_WIDTH - QUETZAL_WIDTH as i32) / 2, current_y));
+                quetzal.draw(&mut disp).ok();
             }
             UIState::MainMenu => {
                 // Calculate instantaneous FPS (with safety check)
