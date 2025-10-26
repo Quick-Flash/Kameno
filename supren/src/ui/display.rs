@@ -344,7 +344,10 @@ pub async fn display_task(
                     );
 
                     // draw the image
-                    let supren = Image::new(&raw_supren, Point::new((DISPLAY_WIDTH - SUPREN_WIDTH as i32) / 2, SUPREN_Y));
+                    let supren = Image::new(
+                        &raw_supren,
+                        Point::new((DISPLAY_WIDTH - SUPREN_WIDTH as i32) / 2, SUPREN_Y),
+                    );
                     supren.draw(&mut disp).ok();
                 }
 
@@ -366,7 +369,10 @@ pub async fn display_task(
                 );
 
                 // draw the image
-                let quetzal = TransparentImage::new(&raw_quetzal, Point::new((DISPLAY_WIDTH - QUETZAL_WIDTH as i32) / 2, current_y));
+                let quetzal = TransparentImage::new(
+                    &raw_quetzal,
+                    Point::new((DISPLAY_WIDTH - QUETZAL_WIDTH as i32) / 2, current_y),
+                );
                 quetzal.draw(&mut disp).ok();
             }
             UIState::MainMenu => {
