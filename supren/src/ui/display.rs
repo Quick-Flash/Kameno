@@ -6,7 +6,7 @@ use embassy_sync::channel::{Channel, Receiver};
 
 use display_interface_spi::SPIInterface;
 use embedded_graphics::{
-    image::{Image, ImageRaw, ImageDrawable},
+    image::{Image, ImageDrawable, ImageRaw},
     mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
@@ -240,7 +240,9 @@ impl UIStateMachine {
     fn transition(&mut self) {
         match self.state {
             UIState::Startup { startup_time } => {
-                if startup_time.elapsed().as_millis() >= get_cached_global_settings().startup_time_ms as u64 {
+                if startup_time.elapsed().as_millis()
+                    >= get_cached_global_settings().startup_time_ms as u64
+                {
                     self.state = UIState::MainMenu;
                 }
             }
@@ -338,7 +340,7 @@ pub async fn display_task(
                         Alignment::Center,
                         Baseline::Middle,
                         0,
-                        TEXT_Y, // Use the constant
+                        TEXT_Y,
                     );
                     layout.text("SUPREN");
                 }
@@ -346,10 +348,13 @@ pub async fn display_task(
                 const IMAGE_WIDTH: u32 = 124;
                 const IMAGE_HEIGHT: u32 = 98;
                 // Cover up the text so we can do a nice transition with the text appearing under the logo
-                Rectangle::new(Point::new(2, current_y), Size::new(IMAGE_WIDTH, IMAGE_HEIGHT - 33))
-                    .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
-                    .draw(&mut disp)
-                    .ok();
+                Rectangle::new(
+                    Point::new(2, current_y),
+                    Size::new(IMAGE_WIDTH, IMAGE_HEIGHT - 33),
+                )
+                .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
+                .draw(&mut disp)
+                .ok();
 
                 // Load the image data
                 let raw_image: ImageRaw<BinaryColor> = ImageRaw::new(
