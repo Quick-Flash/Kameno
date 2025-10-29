@@ -32,6 +32,7 @@ pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageFlash>> = Mutex
 
 // --- DATA STRUCTURES ---
 #[derive(Serialize, Deserialize, Debug, Clone, MaxSize)]
+#[repr(C)]
 pub struct GlobalSettings {
     pub version: u16,
     pub active_profile: u8,
@@ -63,6 +64,7 @@ impl Default for GlobalSettings {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, MaxSize)]
+#[repr(C)]
 pub struct Profile {
     pub name: [u8; 16],
     pub counter: u32,
