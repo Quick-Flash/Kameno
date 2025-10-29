@@ -350,25 +350,6 @@ impl Encoder {
     }
 }
 
-#[derive(Copy, Clone)]
-#[repr(u8)]
-enum ButtonId {
-    Left = 0,
-    Up = 1,
-    Right = 2,
-    Down = 3,
-    Center = 4,
-    RollTrimUp = 5,
-    RollTrimDown = 6,
-    PitchTrimUp = 7,
-    PitchTrimDown = 8,
-    YawTrimUp = 9,
-    YawTrimDown = 10,
-    ThrottleTrimUp = 11,
-    ThrottleTrimDown = 12,
-    Count = 13,
-}
-
 // Configuration structs (no state)
 #[derive(Copy, Clone)]
 struct ButtonConfig {
