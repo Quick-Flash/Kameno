@@ -9,6 +9,13 @@ enum Active {
     Low,
 }
 
+impl Active {
+    #[inline]
+    fn is_active(self, bit: bool) -> bool {
+        matches!((self, bit), (Active::High, true) | (Active::Low, false))
+    }
+}
+
 const TAP_WINDOW: Duration = Duration::from_millis(200);
 const HELD_TIME: Duration = Duration::from_millis(500);
 
@@ -501,23 +508,21 @@ impl RadioIO {
         }
     }
 
+    // Unified helper to extract bit and apply active logic
+    #[inline]
+    fn apply_active(io: u32, pin: u8, active: Active) -> bool {
+        let bit = (io >> pin) & 1 != 0;
+        active.is_active(bit)
+    }
+
     #[inline]
     fn decode_button(io: u32, cfg: &ButtonConfig) -> bool {
-        let bit = (io >> cfg.pin) & 1 != 0;
-        match cfg.active {
-            Active::High => bit,
-            Active::Low => !bit,
-        }
+        Self::apply_active(io, cfg.pin, cfg.active)
     }
 
     #[inline]
     fn decode_two_pos(io: u32, cfg: &TwoPosSwitchConfig) -> TwoPosSwitchPosition {
-        let bit = (io >> cfg.pin) & 1 != 0;
-        let active = match cfg.active {
-            Active::High => bit,
-            Active::Low => !bit,
-        };
-        if active {
+        if Self::apply_active(io, cfg.pin, cfg.active) {
             TwoPosSwitchPosition::High
         } else {
             TwoPosSwitchPosition::Low
@@ -526,17 +531,8 @@ impl RadioIO {
 
     #[inline]
     fn decode_three_pos(io: u32, cfg: &ThreePosSwitchConfig) -> ThreePosSwitchPosition {
-        let bit_high = (io >> cfg.pin_high) & 1 != 0;
-        let bit_low = (io >> cfg.pin_low) & 1 != 0;
-
-        let active_high = match cfg.active_high {
-            Active::High => bit_high,
-            Active::Low => !bit_high,
-        };
-        let active_low = match cfg.active_low {
-            Active::High => bit_low,
-            Active::Low => !bit_low,
-        };
+        let active_high = Self::apply_active(io, cfg.pin_high, cfg.active_high);
+        let active_low = Self::apply_active(io, cfg.pin_low, cfg.active_low);
 
         match (active_high, active_low) {
             (true, false) => ThreePosSwitchPosition::High,
@@ -545,106 +541,127 @@ impl RadioIO {
         }
     }
 
-    pub fn update(&mut self, io: u32, io_changed: u32, now: Instant) -> RadioIOState {
-        // Update UI buttons
-        let mut ui_actions = [ButtonAction::None; 5];
-        for (i, (button, cfg)) in self
-            .ui_buttons
-            .iter_mut()
-            .zip(self.config.ui_buttons.iter())
-            .enumerate()
-        {
-            if (io_changed >> cfg.pin) & 1 != 0 {
-                let pressed = Self::decode_button(io, cfg);
-                ui_actions[i] = button.update_input(pressed, now);
+    // Generic button update helper
+    #[inline]
+    fn update_buttons<const N: usize>(
+        buttons: &mut [Button; N],
+        configs: &[ButtonConfig; N],
+        io: u32,
+        io_changed: u32,
+        now: Instant,
+    ) -> [ButtonAction; N] {
+        core::array::from_fn(|i| {
+            if (io_changed >> configs[i].pin) & 1 != 0 {
+                let pressed = Self::decode_button(io, &configs[i]);
+                buttons[i].update_input(pressed, now)
             } else {
-                ui_actions[i] = button.update_time(now);
+                buttons[i].update_time(now)
             }
-        }
+        })
+    }
 
-        // Update encoder
-        let encoder_changed = ((io_changed >> self.config.encoder.pin_a) & 1 != 0)
-            || ((io_changed >> self.config.encoder.pin_b) & 1 != 0);
-        let encoder = if encoder_changed {
-            let encoder_a = Self::decode_button(
-                io,
-                &ButtonConfig {
-                    pin: self.config.encoder.pin_a,
-                    active: self.config.encoder.active_a,
-                },
-            );
-            let encoder_b = Self::decode_button(
-                io,
-                &ButtonConfig {
-                    pin: self.config.encoder.pin_b,
-                    active: self.config.encoder.active_b,
-                },
-            );
-            self.encoder.update(encoder_a, encoder_b)
+    // Encoder update helper
+    #[inline]
+    fn update_encoder(
+        encoder: &mut Encoder,
+        config: &EncoderConfig,
+        io: u32,
+        io_changed: u32,
+    ) -> EncoderAction {
+        let encoder_changed =
+            ((io_changed >> config.pin_a) & 1 != 0) || ((io_changed >> config.pin_b) & 1 != 0);
+
+        if encoder_changed {
+            let encoder_a = Self::apply_active(io, config.pin_a, config.active_a);
+            let encoder_b = Self::apply_active(io, config.pin_b, config.active_b);
+            encoder.update(encoder_a, encoder_b)
         } else {
             EncoderAction::None
-        };
-
-        // Update trim buttons
-        let mut trim_actions = [ButtonAction::None; 8];
-        for (i, (button, cfg)) in self
-            .trim_buttons
-            .iter_mut()
-            .zip(self.config.trim_buttons.iter())
-            .enumerate()
-        {
-            if (io_changed >> cfg.pin) & 1 != 0 {
-                let pressed = Self::decode_button(io, cfg);
-                trim_actions[i] = button.update_input(pressed, now);
-            } else {
-                trim_actions[i] = button.update_time(now);
-            }
         }
+    }
 
-        // Update two-position switches
-        let mut two_pos_switches = [TwoPositionState {
-            position: TwoPosSwitchPosition::Low,
-            action: SwitchAction::None,
-            switched: false,
-        }; TWO_POS_SWITCH_MAX_COUNT];
-
-        for (i, (switch, cfg)) in self
-            .two_pos_switches
-            .iter_mut()
-            .zip(self.config.two_pos_switches.iter())
-            .enumerate()
-        {
+    // Two-position switches update helper
+    #[inline]
+    fn update_two_pos_switches<const N: usize>(
+        switches: &mut [TwoPositionSwitch; N],
+        configs: &[TwoPosSwitchConfig; N],
+        io: u32,
+        io_changed: u32,
+        now: Instant,
+    ) -> [TwoPositionState; N] {
+        core::array::from_fn(|i| {
+            let cfg = &configs[i];
             let position = Self::decode_two_pos(io, cfg);
             let changed = (io_changed >> cfg.pin) & 1 != 0;
-            two_pos_switches[i] = if changed {
-                switch.update_input(position, now)
+            if changed {
+                switches[i].update_input(position, now)
             } else {
-                switch.update_time(now)
-            };
-        }
+                switches[i].update_time(now)
+            }
+        })
+    }
 
-        // Update three-position switches
-        let mut three_pos_switches = [ThreePositionState {
-            position: ThreePosSwitchPosition::Middle,
-            action: SwitchAction::None,
-            switched: false,
-        }; THREE_POS_SWITCH_MAX_COUNT];
-
-        for (i, (switch, cfg)) in self
-            .three_pos_switches
-            .iter_mut()
-            .zip(self.config.three_pos_switches.iter())
-            .enumerate()
-        {
+    // Three-position switches update helper
+    #[inline]
+    fn update_three_pos_switches<const N: usize>(
+        switches: &mut [ThreePosSwitch; N],
+        configs: &[ThreePosSwitchConfig; N],
+        io: u32,
+        io_changed: u32,
+        now: Instant,
+    ) -> [ThreePositionState; N] {
+        core::array::from_fn(|i| {
+            let cfg = &configs[i];
             let position = Self::decode_three_pos(io, cfg);
             let changed =
                 ((io_changed >> cfg.pin_high) & 1 != 0) || ((io_changed >> cfg.pin_low) & 1 != 0);
-            three_pos_switches[i] = if changed {
-                switch.update_input(position, now)
+            if changed {
+                switches[i].update_input(position, now)
             } else {
-                switch.update_time(now)
-            };
-        }
+                switches[i].update_time(now)
+            }
+        })
+    }
+
+    pub fn update(&mut self, io: u32, io_changed: u32, now: Instant) -> RadioIOState {
+        // Update UI buttons
+        let ui_actions = Self::update_buttons(
+            &mut self.ui_buttons,
+            &self.config.ui_buttons,
+            io,
+            io_changed,
+            now,
+        );
+
+        // Update encoder
+        let encoder = Self::update_encoder(&mut self.encoder, &self.config.encoder, io, io_changed);
+
+        // Update trim buttons
+        let trim_actions = Self::update_buttons(
+            &mut self.trim_buttons,
+            &self.config.trim_buttons,
+            io,
+            io_changed,
+            now,
+        );
+
+        // Update two-position switches
+        let two_pos_switches = Self::update_two_pos_switches(
+            &mut self.two_pos_switches,
+            &self.config.two_pos_switches,
+            io,
+            io_changed,
+            now,
+        );
+
+        // Update three-position switches
+        let three_pos_switches = Self::update_three_pos_switches(
+            &mut self.three_pos_switches,
+            &self.config.three_pos_switches,
+            io,
+            io_changed,
+            now,
+        );
 
         RadioIOState {
             ui: UIButtons {
