@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
+mod io;
 mod led;
 mod mcp23017;
 mod storage;
 mod ui;
-mod io;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
