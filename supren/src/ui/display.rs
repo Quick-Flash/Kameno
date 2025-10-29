@@ -209,7 +209,7 @@ pub struct DisplayData {
     pub work_time_us: u32,
     pub target_fps: u16,
     pub target_frame_us: u64,
-    pub encoder_state: u8,
+    pub encoder_state: u16,
 }
 
 // Channel type for sending display updates
@@ -426,9 +426,9 @@ pub async fn display_task(
 }
 
 // Helper function to format encoder state as binary string
-fn format_encoder_binary(state: u8) -> heapless::String<8> {
-    let mut result = heapless::String::<8>::new();
-    for i in (0..7).rev() {
+fn format_encoder_binary(state: u16) -> String<16> {
+    let mut result = String::<16>::new();
+    for i in (0..15).rev() {
         if (state & (1 << i)) == 0 {
             result.push('0').ok(); // LOW = pressed
         } else {
@@ -439,11 +439,11 @@ fn format_encoder_binary(state: u8) -> heapless::String<8> {
 }
 
 // Helper function to show which encoder positions are pressed
-fn format_encoder_pressed(state: u8) -> heapless::String<16> {
-    let mut result = heapless::String::<16>::new();
+fn format_encoder_pressed(state: u16) -> String<16> {
+    let mut result = String::<16>::new();
     let mut first = true;
 
-    for i in 0..7 {
+    for i in 0..15 {
         if (state & (1 << i)) == 0 {
             // LOW = pressed
             if !first {

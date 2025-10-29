@@ -5,6 +5,7 @@ mod led;
 mod mcp23017;
 mod storage;
 mod ui;
+mod io;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_futures;
@@ -45,7 +46,7 @@ static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
 // Static channel for communicating with display task
 static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
-static ENCODER_STATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
+static IO_STATE: Signal<CriticalSectionRawMutex, u16> = Signal::new();
 
 #[embassy_executor::task]
 async fn main_loop_task() {
@@ -61,7 +62,7 @@ async fn main_loop_task() {
     let mut counter = get_cached_active_profile().counter;
     let mut next_update_instant = Instant::now();
     let mut last_frame_duration_us: u32 = 1000;
-    let mut encoder_state: u8 = 0x7F; // Default all HIGH (not pressed)
+    let mut encoder_state: u16 = 0x16F; // Default all HIGH (not pressed)
 
     loop {
         let frame_start_instant = Instant::now();
@@ -78,7 +79,7 @@ async fn main_loop_task() {
             .unwrap();
         }
 
-        if let Some(new_state) = ENCODER_STATE.try_take() {
+        if let Some(new_state) = IO_STATE.try_take() {
             encoder_state = new_state;
         }
 
@@ -139,8 +140,7 @@ async fn mcp23017_task(
 
     // Read initial state to clear any pending interrupts
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
-    let encoder_value = (initial_state & 0x007F) as u8;
-    ENCODER_STATE.signal(encoder_value);
+    IO_STATE.signal(initial_state);
 
     let mut previous_state = initial_state;
 
@@ -153,9 +153,7 @@ async fn mcp23017_task(
 
         previous_state = current_state;
 
-        // Extract encoder value
-        let encoder_value = (current_state & 0x007F) as u8;
-        ENCODER_STATE.signal(encoder_value);
+        IO_STATE.signal(current_state);
 
         // Small delay for debounce
         Timer::after_micros(500).await;
