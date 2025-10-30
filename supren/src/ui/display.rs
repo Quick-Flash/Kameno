@@ -14,6 +14,8 @@ use embedded_graphics::{
 };
 use oled_async::{Builder, prelude::*};
 
+use crate::io::{ButtonAction, RadioIOState};
+use crate::storage::get_cached_global_settings;
 use core::fmt::Write;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
@@ -23,8 +25,6 @@ use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::text::TextStyle;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
-
-use crate::storage::get_cached_global_settings;
 
 const DISPLAY_WIDTH: i32 = 128;
 const DISPLAY_HEIGHT: i32 = 160;
@@ -209,7 +209,7 @@ pub struct DisplayData {
     pub work_time_us: u32,
     pub target_fps: u16,
     pub target_frame_us: u64,
-    pub encoder_state: u16,
+    pub io_state: RadioIOState,
 }
 
 // Channel type for sending display updates
@@ -384,10 +384,6 @@ pub async fn display_task(
                     (0, 0)
                 };
 
-                // Decode encoder state - showing which positions are active (LOW = pressed)
-                let encoder_binary = format_encoder_binary(data.encoder_state);
-                let encoder_pressed = format_encoder_pressed(data.encoder_state);
-
                 let mut layout = TextLayout::new(
                     &mut disp,
                     Font::LargeBold,
@@ -402,14 +398,25 @@ pub async fn display_task(
                 layout.text(&format_array!("Work: {} us", data.work_time_us));
                 layout.text(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
 
-                // Display encoder state in binary format
-                layout.text(&format_array!("Enc: {}", encoder_binary));
-
-                // Display which positions are pressed
-                if encoder_pressed.len() > 0 {
-                    layout.text(&format_array!("Pressed: {}", encoder_pressed));
-                } else {
-                    layout.text(&format_array!("Pressed: None"));
+                match data.io_state.ui.left {
+                    ButtonAction::None => {
+                        layout.text("left none");
+                    }
+                    ButtonAction::Pressed => {
+                        layout.text("left pressed");
+                    }
+                    ButtonAction::Released => {
+                        layout.text("left released");
+                    }
+                    ButtonAction::Tapped => {
+                        layout.text("left tapped");
+                    }
+                    ButtonAction::DoubleTapped => {
+                        layout.text("left double tapped");
+                    }
+                    ButtonAction::Held => {
+                        layout.text("left held");
+                    }
                 }
             }
             UIState::Calibration => {}

@@ -28,6 +28,10 @@ use panic_probe as _;
 use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use ui::{DisplayChannel, DisplayData, display_task};
 
+use crate::io::{
+    Active, RadioIO, RadioIOConfig, RadioIOState, SwitchesConfig, TrimButtonsConfig,
+    UIButtonsConfig,
+};
 use crate::mcp23017::mcp23017::Mcp23017;
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
@@ -46,7 +50,7 @@ static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
 // Static channel for communicating with display task
 static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
-static IO_STATE: Signal<CriticalSectionRawMutex, u16> = Signal::new();
+static IO_STATE: Signal<CriticalSectionRawMutex, RadioIOState> = Signal::new();
 
 #[embassy_executor::task]
 async fn main_loop_task() {
@@ -62,7 +66,7 @@ async fn main_loop_task() {
     let mut counter = get_cached_active_profile().counter;
     let mut next_update_instant = Instant::now();
     let mut last_frame_duration_us: u32 = 1000;
-    let mut encoder_state: u16 = 0x16F; // Default all HIGH (not pressed)
+    let mut io_state: RadioIOState = RadioIOState::empty();
 
     loop {
         let frame_start_instant = Instant::now();
@@ -80,7 +84,7 @@ async fn main_loop_task() {
         }
 
         if let Some(new_state) = IO_STATE.try_take() {
-            encoder_state = new_state;
+            io_state = new_state;
         }
 
         let data = DisplayData {
@@ -88,7 +92,7 @@ async fn main_loop_task() {
             work_time_us: last_frame_duration_us,
             target_fps,
             target_frame_us: target_frame_us.as_micros(),
-            encoder_state,
+            io_state,
         };
 
         sender.try_send(data).ok();
@@ -133,27 +137,74 @@ async fn mcp23017_task(
     expander.write_register(0x05, 0xFF).await.unwrap(); // GPINTENB
 
     // Set interrupt on change (not compared to DEFVAL)
-    expander.write_register(0x02, 0x00).await.unwrap(); // INTCONA - interrupt on change
-    expander.write_register(0x03, 0x00).await.unwrap(); // INTCONB - interrupt on change
+    expander.write_register(0x02, 0x00).await.unwrap(); // INTCONA
+    expander.write_register(0x03, 0x00).await.unwrap(); // INTCONB
 
     expander.configure_iocon(0x00).await.unwrap();
 
     // Read initial state to clear any pending interrupts
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
-    IO_STATE.signal(initial_state);
 
+    // Initialize RadioIO with your configuration
+    let config = RadioIOConfig::new(
+        UIButtonsConfig {
+            left: (0, Active::Low),
+            up: (1, Active::Low),
+            right: (2, Active::Low),
+            down: (3, Active::Low),
+            center: (4, Active::Low),
+        },
+        (5, Active::Low, 6, Active::Low), // encoder
+        TrimButtonsConfig {
+            roll_up: (7, Active::Low),
+            roll_down: (8, Active::Low),
+            pitch_up: (9, Active::Low),
+            pitch_down: (10, Active::Low),
+            yaw_up: (11, Active::Low),
+            yaw_down: (12, Active::Low),
+            throttle_up: (13, Active::Low),
+            throttle_down: (14, Active::Low),
+        },
+        SwitchesConfig {
+            two_pos: [
+                (15, Active::Low),
+                (16, Active::Low),
+                (17, Active::Low),
+                (18, Active::Low),
+            ],
+            three_pos: [
+                (19, Active::Low, 20, Active::Low),
+                (21, Active::Low, 22, Active::Low),
+                (23, Active::Low, 24, Active::Low),
+                (25, Active::Low, 26, Active::Low),
+            ],
+        },
+    );
+
+    let mut radio_io = RadioIO::new(config);
     let mut previous_state = initial_state;
 
     loop {
-        // Wait for either interrupt pin to go low
-        embassy_futures::select::select(inta_pin.wait_for_low(), intb_pin.wait_for_low()).await;
+        // Wait for either interrupt pin to go low or the timer to pass
+        embassy_futures::select::select3(
+            inta_pin.wait_for_low(),
+            intb_pin.wait_for_low(),
+            Timer::after_millis(50),
+        )
+        .await;
 
-        // Also read current GPIO to get latest state
         let current_state = expander.read_gpio().await.unwrap_or(previous_state);
 
-        previous_state = current_state;
+        let io_changed = current_state ^ previous_state;
 
-        IO_STATE.signal(current_state);
+        let now = Instant::now();
+
+        let radio_state = radio_io.update(current_state as u32, io_changed as u32, now);
+
+        // Signal the raw state if other tasks need it
+        IO_STATE.signal(radio_state);
+
+        previous_state = current_state;
 
         // Small delay for debounce
         Timer::after_micros(500).await;

@@ -1,10 +1,10 @@
 use embassy_time::{Duration, Instant};
 
-const TWO_POS_SWITCH_MAX_COUNT: usize = 6;
-const THREE_POS_SWITCH_MAX_COUNT: usize = 6;
+const TWO_POS_SWITCH_MAX_COUNT: usize = 4;
+const THREE_POS_SWITCH_MAX_COUNT: usize = 4;
 
 #[derive(Copy, Clone)]
-enum Active {
+pub enum Active {
     High,
     Low,
 }
@@ -105,6 +105,43 @@ pub struct RadioIOState {
     pub ui: UIButtons,
     pub trims: TrimButtons,
     pub switches: Switches,
+}
+
+impl RadioIOState {
+    pub fn empty() -> RadioIOState {
+        RadioIOState {
+            ui: UIButtons {
+                left: ButtonAction::None,
+                up: ButtonAction::None,
+                right: ButtonAction::None,
+                down: ButtonAction::None,
+                center: ButtonAction::None,
+                encoder: EncoderAction::None,
+            },
+            trims: TrimButtons {
+                roll_up: ButtonAction::None,
+                roll_down: ButtonAction::None,
+                pitch_up: ButtonAction::None,
+                pitch_down: ButtonAction::None,
+                yaw_up: ButtonAction::None,
+                yaw_down: ButtonAction::None,
+                throttle_up: ButtonAction::None,
+                throttle_down: ButtonAction::None,
+            },
+            switches: Switches {
+                two_pos: [TwoPositionState {
+                    position: TwoPosSwitchPosition::Low,
+                    action: SwitchAction::None,
+                    switched: false,
+                }; TWO_POS_SWITCH_MAX_COUNT],
+                three_pos: [ThreePositionState {
+                    position: ThreePosSwitchPosition::Low,
+                    action: SwitchAction::None,
+                    switched: false,
+                }; THREE_POS_SWITCH_MAX_COUNT],
+            },
+        }
+    }
 }
 
 // State-only structs (no config)
