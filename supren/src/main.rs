@@ -28,10 +28,7 @@ use panic_probe as _;
 use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use ui::{DisplayChannel, DisplayData, display_task};
 
-use crate::io::{
-    Active, RadioIO, RadioIOConfig, RadioIOState, SwitchesConfig, TrimButtonsConfig,
-    UIButtonsConfig,
-};
+use crate::io::{RadioIO, RadioIOState};
 use crate::mcp23017::mcp23017::Mcp23017;
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
@@ -145,43 +142,7 @@ async fn mcp23017_task(
     // Read initial state to clear any pending interrupts
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
 
-    // Initialize RadioIO with your configuration
-    let config = RadioIOConfig::new(
-        UIButtonsConfig {
-            left: (0, Active::Low),
-            up: (1, Active::Low),
-            right: (2, Active::Low),
-            down: (3, Active::Low),
-            center: (4, Active::Low),
-        },
-        (5, Active::Low, 6, Active::Low), // encoder
-        TrimButtonsConfig {
-            roll_up: (7, Active::Low),
-            roll_down: (8, Active::Low),
-            pitch_up: (9, Active::Low),
-            pitch_down: (10, Active::Low),
-            yaw_up: (11, Active::Low),
-            yaw_down: (12, Active::Low),
-            throttle_up: (13, Active::Low),
-            throttle_down: (14, Active::Low),
-        },
-        SwitchesConfig {
-            two_pos: [
-                (15, Active::Low),
-                (16, Active::Low),
-                (17, Active::Low),
-                (18, Active::Low),
-            ],
-            three_pos: [
-                (19, Active::Low, 20, Active::Low),
-                (21, Active::Low, 22, Active::Low),
-                (23, Active::Low, 24, Active::Low),
-                (25, Active::Low, 26, Active::Low),
-            ],
-        },
-    );
-
-    let mut radio_io = RadioIO::new(config);
+    let mut radio_io = RadioIO::new(get_cached_global_settings().io_config);
     let mut previous_state = initial_state;
 
     loop {

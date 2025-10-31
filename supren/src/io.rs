@@ -1,9 +1,11 @@
 use embassy_time::{Duration, Instant};
+use postcard::experimental::max_size::MaxSize;
+use serde::{Deserialize, Serialize};
 
 const TWO_POS_SWITCH_MAX_COUNT: usize = 4;
 const THREE_POS_SWITCH_MAX_COUNT: usize = 4;
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
 pub enum Active {
     High,
     Low,
@@ -29,20 +31,20 @@ pub enum ButtonAction {
     Held,
 }
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub enum TwoPosSwitchPosition {
     High,
     Low,
 }
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub enum ThreePosSwitchPosition {
     High,
     Middle,
     Low,
 }
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub enum SwitchAction {
     None,
     Moved,
@@ -50,14 +52,14 @@ pub enum SwitchAction {
     DoubleTapped,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct TwoPositionState {
     pub position: TwoPosSwitchPosition,
     pub action: SwitchAction,
     pub switched: bool,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct ThreePositionState {
     pub position: ThreePosSwitchPosition,
     pub action: SwitchAction,
@@ -94,7 +96,7 @@ pub struct TrimButtons {
     pub throttle_down: ButtonAction,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct Switches {
     pub two_pos: [TwoPositionState; TWO_POS_SWITCH_MAX_COUNT],
     pub three_pos: [ThreePositionState; THREE_POS_SWITCH_MAX_COUNT],
@@ -388,116 +390,78 @@ impl Encoder {
 }
 
 // Configuration structs (no state)
-#[derive(Copy, Clone)]
-struct ButtonConfig {
-    pin: u8,
-    active: Active,
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
+pub struct InputConfig {
+    pub pin: u8,
+    pub active: Active,
 }
 
-#[derive(Copy, Clone)]
-struct TwoPosSwitchConfig {
-    pin: u8,
-    active: Active,
-}
-
-#[derive(Copy, Clone)]
-struct ThreePosSwitchConfig {
-    pin_high: u8,
-    active_high: Active,
-    pin_low: u8,
-    active_low: Active,
-}
-
-#[derive(Copy, Clone)]
-struct EncoderConfig {
-    pin_a: u8,
-    active_a: Active,
-    pin_b: u8,
-    active_b: Active,
-}
-
-// Organized config groups
-#[derive(Copy, Clone)]
+// Organized config groups - now serializable
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
 pub struct UIButtonsConfig {
-    pub left: (u8, Active),
-    pub up: (u8, Active),
-    pub right: (u8, Active),
-    pub down: (u8, Active),
-    pub center: (u8, Active),
+    pub left: InputConfig,
+    pub up: InputConfig,
+    pub right: InputConfig,
+    pub down: InputConfig,
+    pub center: InputConfig,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
 pub struct TrimButtonsConfig {
-    pub roll_up: (u8, Active),
-    pub roll_down: (u8, Active),
-    pub pitch_up: (u8, Active),
-    pub pitch_down: (u8, Active),
-    pub yaw_up: (u8, Active),
-    pub yaw_down: (u8, Active),
-    pub throttle_up: (u8, Active),
-    pub throttle_down: (u8, Active),
+    pub roll_up: InputConfig,
+    pub roll_down: InputConfig,
+    pub pitch_up: InputConfig,
+    pub pitch_down: InputConfig,
+    pub yaw_up: InputConfig,
+    pub yaw_down: InputConfig,
+    pub throttle_up: InputConfig,
+    pub throttle_down: InputConfig,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
+pub struct TwoPosSwitchConfig {
+    pub pin: InputConfig,
+}
+
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
+pub struct ThreePosSwitchConfig {
+    pub high: InputConfig,
+    pub low: InputConfig,
+}
+
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
+pub struct EncoderConfig {
+    pub a: InputConfig,
+    pub b: InputConfig,
+}
+
+#[derive(Copy, Clone, Debug, Serialize, Deserialize, MaxSize)]
 pub struct SwitchesConfig {
-    pub two_pos: [(u8, Active); TWO_POS_SWITCH_MAX_COUNT],
-    pub three_pos: [(u8, Active, u8, Active); THREE_POS_SWITCH_MAX_COUNT],
+    pub two_pos: [TwoPosSwitchConfig; TWO_POS_SWITCH_MAX_COUNT],
+    pub three_pos: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT],
 }
 
-// Consolidated configuration
-#[derive(Copy, Clone)]
+// Consolidated configuration - now uses organized structs directly
+#[derive(Serialize, Deserialize, MaxSize, Copy, Clone, Debug)]
 pub struct RadioIOConfig {
-    ui_buttons: [ButtonConfig; 5],
-    encoder: EncoderConfig,
-    trim_buttons: [ButtonConfig; 8],
-    two_pos_switches: [TwoPosSwitchConfig; TWO_POS_SWITCH_MAX_COUNT],
-    three_pos_switches: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT],
+    pub ui: UIButtonsConfig,
+    pub encoder: EncoderConfig,
+    pub trims: TrimButtonsConfig,
+    pub switches: SwitchesConfig,
 }
 
 impl RadioIOConfig {
-    pub fn new(
+    pub const fn new(
         ui: UIButtonsConfig,
-        encoder: (u8, Active, u8, Active),
+        encoder: EncoderConfig,
         trims: TrimButtonsConfig,
         switches: SwitchesConfig,
     ) -> Self {
-        let btn_cfg = |pin, active| ButtonConfig { pin, active };
-
         RadioIOConfig {
-            ui_buttons: [
-                btn_cfg(ui.left.0, ui.left.1),
-                btn_cfg(ui.up.0, ui.up.1),
-                btn_cfg(ui.right.0, ui.right.1),
-                btn_cfg(ui.down.0, ui.down.1),
-                btn_cfg(ui.center.0, ui.center.1),
-            ],
-            encoder: EncoderConfig {
-                pin_a: encoder.0,
-                active_a: encoder.1,
-                pin_b: encoder.2,
-                active_b: encoder.3,
-            },
-            trim_buttons: [
-                btn_cfg(trims.roll_up.0, trims.roll_up.1),
-                btn_cfg(trims.roll_down.0, trims.roll_down.1),
-                btn_cfg(trims.pitch_up.0, trims.pitch_up.1),
-                btn_cfg(trims.pitch_down.0, trims.pitch_down.1),
-                btn_cfg(trims.yaw_up.0, trims.yaw_up.1),
-                btn_cfg(trims.yaw_down.0, trims.yaw_down.1),
-                btn_cfg(trims.throttle_up.0, trims.throttle_up.1),
-                btn_cfg(trims.throttle_down.0, trims.throttle_down.1),
-            ],
-            two_pos_switches: switches
-                .two_pos
-                .map(|(pin, active)| TwoPosSwitchConfig { pin, active }),
-            three_pos_switches: switches
-                .three_pos
-                .map(|(ph, ah, pl, al)| ThreePosSwitchConfig {
-                    pin_high: ph,
-                    active_high: ah,
-                    pin_low: pl,
-                    active_low: al,
-                }),
+            ui,
+            encoder,
+            trims,
+            switches,
         }
     }
 }
@@ -528,19 +492,19 @@ impl RadioIO {
 
     // Unified helper to extract bit and apply active logic
     #[inline]
-    fn apply_active(io: u32, pin: u8, active: Active) -> bool {
-        let bit = (io >> pin) & 1 != 0;
-        active.is_active(bit)
+    fn apply_active(io: u32, cfg: &InputConfig) -> bool {
+        let bit = (io >> cfg.pin) & 1 != 0;
+        cfg.active.is_active(bit)
     }
 
     #[inline]
-    fn decode_button(io: u32, cfg: &ButtonConfig) -> bool {
-        Self::apply_active(io, cfg.pin, cfg.active)
+    fn decode_button(io: u32, cfg: &InputConfig) -> bool {
+        Self::apply_active(io, cfg)
     }
 
     #[inline]
     fn decode_two_pos(io: u32, cfg: &TwoPosSwitchConfig) -> TwoPosSwitchPosition {
-        if Self::apply_active(io, cfg.pin, cfg.active) {
+        if Self::apply_active(io, &cfg.pin) {
             TwoPosSwitchPosition::High
         } else {
             TwoPosSwitchPosition::Low
@@ -549,8 +513,8 @@ impl RadioIO {
 
     #[inline]
     fn decode_three_pos(io: u32, cfg: &ThreePosSwitchConfig) -> ThreePosSwitchPosition {
-        let active_high = Self::apply_active(io, cfg.pin_high, cfg.active_high);
-        let active_low = Self::apply_active(io, cfg.pin_low, cfg.active_low);
+        let active_high = Self::apply_active(io, &cfg.high);
+        let active_low = Self::apply_active(io, &cfg.low);
 
         match (active_high, active_low) {
             (true, false) => ThreePosSwitchPosition::High,
@@ -563,7 +527,7 @@ impl RadioIO {
     #[inline]
     fn update_buttons<const N: usize>(
         buttons: &mut [Button; N],
-        configs: &[ButtonConfig; N],
+        configs: &[InputConfig; N],
         io: u32,
         io_changed: u32,
         now: Instant,
@@ -587,11 +551,11 @@ impl RadioIO {
         io_changed: u32,
     ) -> EncoderAction {
         let encoder_changed =
-            ((io_changed >> config.pin_a) & 1 != 0) || ((io_changed >> config.pin_b) & 1 != 0);
+            ((io_changed >> config.a.pin) & 1 != 0) || ((io_changed >> config.b.pin) & 1 != 0);
 
         if encoder_changed {
-            let encoder_a = Self::apply_active(io, config.pin_a, config.active_a);
-            let encoder_b = Self::apply_active(io, config.pin_b, config.active_b);
+            let encoder_a = Self::apply_active(io, &config.a);
+            let encoder_b = Self::apply_active(io, &config.b);
             encoder.update(encoder_a, encoder_b)
         } else {
             EncoderAction::None
@@ -610,7 +574,7 @@ impl RadioIO {
         core::array::from_fn(|i| {
             let cfg = &configs[i];
             let position = Self::decode_two_pos(io, cfg);
-            let changed = (io_changed >> cfg.pin) & 1 != 0;
+            let changed = (io_changed >> cfg.pin.pin) & 1 != 0;
             if changed {
                 switches[i].update_input(position, now)
             } else {
@@ -632,7 +596,7 @@ impl RadioIO {
             let cfg = &configs[i];
             let position = Self::decode_three_pos(io, cfg);
             let changed =
-                ((io_changed >> cfg.pin_high) & 1 != 0) || ((io_changed >> cfg.pin_low) & 1 != 0);
+                ((io_changed >> cfg.high.pin) & 1 != 0) || ((io_changed >> cfg.low.pin) & 1 != 0);
             if changed {
                 switches[i].update_input(position, now)
             } else {
@@ -642,31 +606,41 @@ impl RadioIO {
     }
 
     pub fn update(&mut self, io: u32, io_changed: u32, now: Instant) -> RadioIOState {
+        // Convert config structs to arrays for processing
+        let ui_configs = [
+            self.config.ui.left,
+            self.config.ui.up,
+            self.config.ui.right,
+            self.config.ui.down,
+            self.config.ui.center,
+        ];
+
+        let trim_configs = [
+            self.config.trims.roll_up,
+            self.config.trims.roll_down,
+            self.config.trims.pitch_up,
+            self.config.trims.pitch_down,
+            self.config.trims.yaw_up,
+            self.config.trims.yaw_down,
+            self.config.trims.throttle_up,
+            self.config.trims.throttle_down,
+        ];
+
         // Update UI buttons
-        let ui_actions = Self::update_buttons(
-            &mut self.ui_buttons,
-            &self.config.ui_buttons,
-            io,
-            io_changed,
-            now,
-        );
+        let ui_actions =
+            Self::update_buttons(&mut self.ui_buttons, &ui_configs, io, io_changed, now);
 
         // Update encoder
         let encoder = Self::update_encoder(&mut self.encoder, &self.config.encoder, io, io_changed);
 
         // Update trim buttons
-        let trim_actions = Self::update_buttons(
-            &mut self.trim_buttons,
-            &self.config.trim_buttons,
-            io,
-            io_changed,
-            now,
-        );
+        let trim_actions =
+            Self::update_buttons(&mut self.trim_buttons, &trim_configs, io, io_changed, now);
 
         // Update two-position switches
         let two_pos_switches = Self::update_two_pos_switches(
             &mut self.two_pos_switches,
-            &self.config.two_pos_switches,
+            &self.config.switches.two_pos,
             io,
             io_changed,
             now,
@@ -675,7 +649,7 @@ impl RadioIO {
         // Update three-position switches
         let three_pos_switches = Self::update_three_pos_switches(
             &mut self.three_pos_switches,
-            &self.config.three_pos_switches,
+            &self.config.switches.three_pos,
             io,
             io_changed,
             now,
