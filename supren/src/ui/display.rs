@@ -256,6 +256,9 @@ pub async fn display_task(
                     ButtonAction::Held => {
                         layout.text("left held");
                     }
+                    ButtonAction::HeldRepeating => {
+                        layout.text("left held repeating");
+                    }
                 }
 
                 menu_system.draw_menu_overlay(&mut disp);

@@ -142,7 +142,7 @@ async fn mcp23017_task(
     // Read initial state to clear any pending interrupts
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
 
-    let mut radio_io = RadioIO::new(get_cached_global_settings().io_config);
+    let mut radio_io = RadioIO::new();
     let mut previous_state = initial_state;
 
     loop {
@@ -160,7 +160,12 @@ async fn mcp23017_task(
 
         let now = Instant::now();
 
-        let radio_state = radio_io.update(current_state as u32, io_changed as u32, now);
+        let radio_state = radio_io.update(
+            &get_cached_global_settings().io_config,
+            current_state as u32,
+            io_changed as u32,
+            now,
+        );
 
         // Signal the raw state if other tasks need it
         IO_STATE.signal(radio_state);

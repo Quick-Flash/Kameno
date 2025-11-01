@@ -20,6 +20,7 @@ impl Active {
 
 const TAP_WINDOW: Duration = Duration::from_millis(200);
 const HELD_TIME: Duration = Duration::from_millis(500);
+const REPEAT_DELAY: Duration = Duration::from_millis(100);
 
 #[derive(Copy, Clone, PartialEq)]
 pub enum ButtonAction {
@@ -29,6 +30,7 @@ pub enum ButtonAction {
     Tapped,
     DoubleTapped,
     Held,
+    HeldRepeating,
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
@@ -150,6 +152,7 @@ impl RadioIOState {
 struct Button {
     press_start_time: Instant,
     last_release_time: Instant,
+    last_repeat_time: Instant,
     is_pressed: bool,
     held_triggered: bool,
     waiting_for_double_tap: bool,
@@ -160,6 +163,7 @@ impl Button {
         Button {
             press_start_time: Instant::now(),
             last_release_time: Instant::now(),
+            last_repeat_time: Instant::now(),
             is_pressed: false,
             held_triggered: false,
             waiting_for_double_tap: false,
@@ -201,11 +205,19 @@ impl Button {
         if self.is_pressed {
             let press_duration = now.duration_since(self.press_start_time);
             if press_duration >= HELD_TIME {
-                action = ButtonAction::Held;
                 if !self.held_triggered {
+                    action = ButtonAction::Held;
                     self.held_triggered = true;
-                    self.waiting_for_double_tap = false;
+                    self.last_repeat_time = now;
+                } else {
+                    // Check for repeat trigger
+                    let time_since_repeat = now.duration_since(self.last_repeat_time);
+                    if time_since_repeat >= REPEAT_DELAY {
+                        action = ButtonAction::HeldRepeating;
+                        self.last_repeat_time = now;
+                    }
                 }
+                self.waiting_for_double_tap = false;
             }
         } else {
             let time_since_last_release = now.duration_since(self.last_release_time);
@@ -466,10 +478,8 @@ impl RadioIOConfig {
     }
 }
 
-// RadioIO now only holds state + reference to config
+// RadioIO now only holds state
 pub struct RadioIO {
-    config: RadioIOConfig,
-
     // State only - organized same way as output
     ui_buttons: [Button; 5],
     encoder: Encoder,
@@ -479,9 +489,8 @@ pub struct RadioIO {
 }
 
 impl RadioIO {
-    pub fn new(config: RadioIOConfig) -> Self {
+    pub fn new() -> Self {
         RadioIO {
-            config,
             ui_buttons: core::array::from_fn(|_| Button::new()),
             encoder: Encoder::new(),
             trim_buttons: core::array::from_fn(|_| Button::new()),
@@ -605,25 +614,31 @@ impl RadioIO {
         })
     }
 
-    pub fn update(&mut self, io: u32, io_changed: u32, now: Instant) -> RadioIOState {
-        // Convert config structs to arrays for processing
+    pub fn update(
+        &mut self,
+        config: &RadioIOConfig,
+        io: u32,
+        io_changed: u32,
+        now: Instant,
+    ) -> RadioIOState {
+        // Extract config arrays for this update
         let ui_configs = [
-            self.config.ui.left,
-            self.config.ui.up,
-            self.config.ui.right,
-            self.config.ui.down,
-            self.config.ui.center,
+            config.ui.left,
+            config.ui.up,
+            config.ui.right,
+            config.ui.down,
+            config.ui.center,
         ];
 
         let trim_configs = [
-            self.config.trims.roll_up,
-            self.config.trims.roll_down,
-            self.config.trims.pitch_up,
-            self.config.trims.pitch_down,
-            self.config.trims.yaw_up,
-            self.config.trims.yaw_down,
-            self.config.trims.throttle_up,
-            self.config.trims.throttle_down,
+            config.trims.roll_up,
+            config.trims.roll_down,
+            config.trims.pitch_up,
+            config.trims.pitch_down,
+            config.trims.yaw_up,
+            config.trims.yaw_down,
+            config.trims.throttle_up,
+            config.trims.throttle_down,
         ];
 
         // Update UI buttons
@@ -631,7 +646,7 @@ impl RadioIO {
             Self::update_buttons(&mut self.ui_buttons, &ui_configs, io, io_changed, now);
 
         // Update encoder
-        let encoder = Self::update_encoder(&mut self.encoder, &self.config.encoder, io, io_changed);
+        let encoder = Self::update_encoder(&mut self.encoder, &config.encoder, io, io_changed);
 
         // Update trim buttons
         let trim_actions =
@@ -640,7 +655,7 @@ impl RadioIO {
         // Update two-position switches
         let two_pos_switches = Self::update_two_pos_switches(
             &mut self.two_pos_switches,
-            &self.config.switches.two_pos,
+            &config.switches.two_pos,
             io,
             io_changed,
             now,
@@ -649,7 +664,7 @@ impl RadioIO {
         // Update three-position switches
         let three_pos_switches = Self::update_three_pos_switches(
             &mut self.three_pos_switches,
-            &self.config.switches.three_pos,
+            &config.switches.three_pos,
             io,
             io_changed,
             now,
