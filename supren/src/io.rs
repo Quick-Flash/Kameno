@@ -22,7 +22,7 @@ const TAP_WINDOW: Duration = Duration::from_millis(200);
 const HELD_TIME: Duration = Duration::from_millis(500);
 const REPEAT_DELAY: Duration = Duration::from_millis(100);
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub enum ButtonAction {
     None,
     Pressed,
@@ -68,7 +68,7 @@ pub struct ThreePositionState {
     pub switched: bool,
 }
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub enum EncoderAction {
     Clockwise,
     CounterClockwise,
@@ -148,25 +148,83 @@ impl RadioIOState {
     }
 }
 
+// Shared double-tap detector
+struct DoubleTapDetector {
+    last_event_time: Instant,
+    last_return_time: Instant,
+    waiting_for_double_tap: bool,
+}
+
+impl DoubleTapDetector {
+    fn new() -> Self {
+        DoubleTapDetector {
+            last_event_time: Instant::now(),
+            last_return_time: Instant::now(),
+            waiting_for_double_tap: false,
+        }
+    }
+
+    /// Call when an event happens (button release, switch move)
+    /// Returns: (should_start_waiting, is_double_tap)
+    fn on_event(&mut self, now: Instant) -> (bool, bool) {
+        let time_since_last_event = now.duration_since(self.last_event_time);
+        let time_since_last_return = now.duration_since(self.last_return_time);
+
+        let is_double_tap = if time_since_last_event < TAP_WINDOW
+            && self.waiting_for_double_tap
+            && time_since_last_return < TAP_WINDOW
+        {
+            self.waiting_for_double_tap = false;
+            true
+        } else {
+            false
+        };
+
+        let should_start_waiting = !is_double_tap && time_since_last_event < TAP_WINDOW;
+
+        if should_start_waiting {
+            self.last_return_time = now;
+        }
+
+        self.last_event_time = now;
+        (should_start_waiting, is_double_tap)
+    }
+
+    /// Call on timer updates to check if tap window expired
+    /// Returns: is_single_tap
+    fn on_timer(&mut self, now: Instant) -> bool {
+        if self.waiting_for_double_tap {
+            let time_since_last_return = now.duration_since(self.last_return_time);
+            if time_since_last_return >= TAP_WINDOW {
+                self.waiting_for_double_tap = false;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn set_waiting(&mut self, waiting: bool) {
+        self.waiting_for_double_tap = waiting;
+    }
+}
+
 // State-only structs (no config)
 struct Button {
     press_start_time: Instant,
-    last_release_time: Instant,
     last_repeat_time: Instant,
     is_pressed: bool,
     held_triggered: bool,
-    waiting_for_double_tap: bool,
+    tap_detector: DoubleTapDetector,
 }
 
 impl Button {
     fn new() -> Button {
         Button {
             press_start_time: Instant::now(),
-            last_release_time: Instant::now(),
             last_repeat_time: Instant::now(),
             is_pressed: false,
             held_triggered: false,
-            waiting_for_double_tap: false,
+            tap_detector: DoubleTapDetector::new(),
         }
     }
 
@@ -182,17 +240,15 @@ impl Button {
             } else {
                 action = ButtonAction::Released;
                 let press_duration = now.duration_since(self.press_start_time);
-                let time_since_last_release = now.duration_since(self.last_release_time);
 
                 if press_duration < HELD_TIME {
-                    if self.waiting_for_double_tap && time_since_last_release < TAP_WINDOW {
+                    let (should_wait, is_double) = self.tap_detector.on_event(now);
+                    if is_double {
                         action = ButtonAction::DoubleTapped;
-                        self.waiting_for_double_tap = false;
                     } else {
-                        self.waiting_for_double_tap = true;
+                        self.tap_detector.set_waiting(should_wait);
                     }
                 }
-                self.last_release_time = now;
             }
             self.is_pressed = is_pressed;
         }
@@ -210,20 +266,17 @@ impl Button {
                     self.held_triggered = true;
                     self.last_repeat_time = now;
                 } else {
-                    // Check for repeat trigger
                     let time_since_repeat = now.duration_since(self.last_repeat_time);
                     if time_since_repeat >= REPEAT_DELAY {
                         action = ButtonAction::HeldRepeating;
                         self.last_repeat_time = now;
                     }
                 }
-                self.waiting_for_double_tap = false;
+                self.tap_detector.set_waiting(false);
             }
         } else {
-            let time_since_last_release = now.duration_since(self.last_release_time);
-            if self.waiting_for_double_tap && time_since_last_release >= TAP_WINDOW {
+            if self.tap_detector.on_timer(now) {
                 action = ButtonAction::Tapped;
-                self.waiting_for_double_tap = false;
             }
         }
         action
@@ -232,18 +285,14 @@ impl Button {
 
 struct TwoPositionSwitch {
     previous_position: TwoPosSwitchPosition,
-    last_move_time: Instant,
-    last_return_time: Instant,
-    waiting_for_double_tap: bool,
+    tap_detector: DoubleTapDetector,
 }
 
 impl TwoPositionSwitch {
     fn new() -> TwoPositionSwitch {
         TwoPositionSwitch {
             previous_position: TwoPosSwitchPosition::Low,
-            last_move_time: Instant::now(),
-            last_return_time: Instant::now(),
-            waiting_for_double_tap: false,
+            tap_detector: DoubleTapDetector::new(),
         }
     }
 
@@ -256,22 +305,13 @@ impl TwoPositionSwitch {
             switched = true;
             action = SwitchAction::Moved;
 
-            let time_since_last_move = now.duration_since(self.last_move_time);
-            let time_since_last_return = now.duration_since(self.last_return_time);
-
-            if time_since_last_move < TAP_WINDOW {
-                if self.waiting_for_double_tap && time_since_last_return < TAP_WINDOW {
-                    action = SwitchAction::DoubleTapped;
-                    self.waiting_for_double_tap = false;
-                } else {
-                    self.waiting_for_double_tap = true;
-                    self.last_return_time = now;
-                }
+            let (should_wait, is_double) = self.tap_detector.on_event(now);
+            if is_double {
+                action = SwitchAction::DoubleTapped;
             } else {
-                self.waiting_for_double_tap = false;
+                self.tap_detector.set_waiting(should_wait);
             }
 
-            self.last_move_time = now;
             self.previous_position = position;
         }
 
@@ -283,13 +323,11 @@ impl TwoPositionSwitch {
     }
 
     fn update_time(&mut self, now: Instant) -> TwoPositionState {
-        let mut action = SwitchAction::None;
-        let time_since_last_return = now.duration_since(self.last_return_time);
-
-        if self.waiting_for_double_tap && time_since_last_return >= TAP_WINDOW {
-            action = SwitchAction::Tapped;
-            self.waiting_for_double_tap = false;
-        }
+        let action = if self.tap_detector.on_timer(now) {
+            SwitchAction::Tapped
+        } else {
+            SwitchAction::None
+        };
 
         TwoPositionState {
             position: self.previous_position,
@@ -301,20 +339,16 @@ impl TwoPositionSwitch {
 
 struct ThreePosSwitch {
     previous_position: ThreePosSwitchPosition,
-    last_move_time: Instant,
-    last_return_time: Instant,
-    waiting_for_double_tap: bool,
     original_position: ThreePosSwitchPosition,
+    tap_detector: DoubleTapDetector,
 }
 
 impl ThreePosSwitch {
     fn new() -> ThreePosSwitch {
         ThreePosSwitch {
             previous_position: ThreePosSwitchPosition::Middle,
-            last_move_time: Instant::now(),
-            last_return_time: Instant::now(),
-            waiting_for_double_tap: false,
             original_position: ThreePosSwitchPosition::Middle,
+            tap_detector: DoubleTapDetector::new(),
         }
     }
 
@@ -331,23 +365,18 @@ impl ThreePosSwitch {
             switched = true;
             action = SwitchAction::Moved;
 
-            let time_since_last_move = now.duration_since(self.last_move_time);
-            let time_since_last_return = now.duration_since(self.last_return_time);
-
-            if position == self.original_position && time_since_last_move < TAP_WINDOW {
-                if self.waiting_for_double_tap && time_since_last_return < TAP_WINDOW {
+            if position == self.original_position {
+                let (should_wait, is_double) = self.tap_detector.on_event(now);
+                if is_double {
                     action = SwitchAction::DoubleTapped;
-                    self.waiting_for_double_tap = false;
                 } else {
-                    self.waiting_for_double_tap = true;
-                    self.last_return_time = now;
+                    self.tap_detector.set_waiting(should_wait);
                 }
             } else {
-                self.waiting_for_double_tap = false;
+                self.tap_detector.set_waiting(false);
                 self.original_position = previous_pos;
             }
 
-            self.last_move_time = now;
             self.previous_position = position;
         }
 
@@ -359,13 +388,11 @@ impl ThreePosSwitch {
     }
 
     fn update_time(&mut self, now: Instant) -> ThreePositionState {
-        let mut action = SwitchAction::None;
-        let time_since_last_return = now.duration_since(self.last_return_time);
-
-        if self.waiting_for_double_tap && time_since_last_return >= TAP_WINDOW {
-            action = SwitchAction::Tapped;
-            self.waiting_for_double_tap = false;
-        }
+        let action = if self.tap_detector.on_timer(now) {
+            SwitchAction::Tapped
+        } else {
+            SwitchAction::None
+        };
 
         ThreePositionState {
             position: self.previous_position,
@@ -614,13 +641,7 @@ impl RadioIO {
         })
     }
 
-    pub fn update(
-        &mut self,
-        config: &RadioIOConfig,
-        io: u32,
-        io_changed: u32,
-        now: Instant,
-    ) -> RadioIOState {
+    pub fn update(&mut self, config: &RadioIOConfig, io: u32, io_changed: u32, now: Instant) -> RadioIOState {
         // Extract config arrays for this update
         let ui_configs = [
             config.ui.left,
@@ -694,5 +715,11 @@ impl RadioIO {
                 three_pos: three_pos_switches,
             },
         }
+    }
+}
+
+impl Default for RadioIO {
+    fn default() -> Self {
+        Self::new()
     }
 }
