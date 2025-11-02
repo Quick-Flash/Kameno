@@ -7,150 +7,27 @@ use embassy_sync::channel::{Channel, Receiver};
 use display_interface_spi::SPIInterface;
 use embedded_graphics::{
     image::{Image, ImageRaw},
-    mono_font::{MonoFont, MonoTextStyleBuilder, ascii::*},
     pixelcolor::BinaryColor,
     prelude::*,
-    text::{Alignment, Baseline, LineHeight, Text, TextStyleBuilder},
+    text::{Alignment, Baseline},
 };
 use oled_async::{Builder, prelude::*};
-
-use crate::io::{ButtonAction, RadioIOState};
-use crate::storage::get_cached_global_settings;
 use core::fmt::Write;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_graphics::image::GetPixel;
-use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::text::TextStyle;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
 
-const DISPLAY_WIDTH: i32 = 128;
-const DISPLAY_HEIGHT: i32 = 160;
+// Local imports
+use crate::ui::font::{Font, TextLayout};
+use crate::ui::menu::{MenuSystem, MenuState, handle_button_input};
+use crate::io::{ButtonAction, RadioIOState};
+use crate::storage::get_cached_global_settings;
 
-#[derive(Clone, Copy)]
-pub enum Font {
-    ExtraExtraSmall,
-    ExtraSmall,
-    Small,
-    MediumSmall,
-    Medium,
-    MediumLarge,
-    Large,
-    LargeBold,
-    Header,
-}
-
-impl Font {
-    pub fn get_font(&self) -> &'static MonoFont<'static> {
-        match self {
-            Font::ExtraExtraSmall => &FONT_4X6,
-            Font::ExtraSmall => &FONT_5X7,
-            Font::Small => &FONT_5X8,
-            Font::MediumSmall => &FONT_6X9,
-            Font::Medium => &FONT_6X10,
-            Font::MediumLarge => &FONT_6X12,
-            Font::Large => &FONT_6X13,
-            Font::LargeBold => &FONT_6X13_BOLD,
-            Font::Header => &FONT_10X20,
-        }
-    }
-
-    pub fn line_height(&self, spacing: i32) -> i32 {
-        self.get_font().character_size.height as i32 + spacing
-    }
-}
-
-pub struct TextLayout<'a, D> {
-    disp: &'a mut D,
-    font: Font,
-    alignment: Alignment,
-    baseline: Baseline,
-    spacing: i32,
-    y: i32,
-    text_color: BinaryColor,
-    // Cached styles
-    char_style: MonoTextStyle<'static, BinaryColor>,
-    text_style: TextStyle,
-}
-
-impl<'a, D> TextLayout<'a, D>
-where
-    D: DrawTarget<Color = BinaryColor>,
-{
-    pub fn new(
-        disp: &'a mut D,
-        font: Font,
-        alignment: Alignment,
-        baseline: Baseline,
-        spacing: i32,
-        start_y: i32,
-    ) -> Self {
-        let text_color = BinaryColor::On;
-        let char_style = MonoTextStyleBuilder::new()
-            .font(font.get_font())
-            .text_color(text_color)
-            .build();
-
-        let text_style = TextStyleBuilder::new()
-            .alignment(alignment)
-            .baseline(baseline)
-            .line_height(LineHeight::Pixels(spacing as u32)) // This only affects multi-line text
-            .build();
-
-        Self {
-            disp,
-            font,
-            alignment,
-            baseline,
-            spacing,
-            y: start_y, // Use start_y directly for predictability
-            text_color,
-            char_style,
-            text_style,
-        }
-    }
-
-    pub fn text(&mut self, text: &str) {
-        // Use cached styles
-        let anchor = match self.alignment {
-            Alignment::Left => Point::new(0, self.y),
-            Alignment::Center => Point::new(DISPLAY_WIDTH / 2, self.y),
-            Alignment::Right => Point::new(DISPLAY_WIDTH, self.y),
-        };
-
-        Text::with_text_style(text, anchor, self.char_style, self.text_style)
-            .draw(self.disp)
-            .ok();
-
-        // Increment y by font height + spacing
-        self.y += self.font.line_height(self.spacing);
-    }
-
-    pub fn set_spacing(&mut self, spacing: i32) {
-        self.spacing = spacing;
-    }
-
-    pub fn set_font(&mut self, font_size: Font) {
-        self.font = font_size;
-
-        self.char_style = MonoTextStyleBuilder::new()
-            .font(self.font.get_font())
-            .text_color(self.text_color)
-            .build();
-    }
-
-    pub fn set_alignment(&mut self, alignment: Alignment) {
-        self.alignment = alignment;
-
-        self.text_style = TextStyleBuilder::new()
-            .alignment(self.alignment)
-            .baseline(self.baseline)
-            .line_height(LineHeight::Pixels(self.spacing as u32))
-            .build();
-    }
-}
+pub const DISPLAY_WIDTH: i32 = 128;
+pub const DISPLAY_HEIGHT: i32 = 160;
 
 macro_rules! format_array {
     ($($arg:tt)*) => {{
@@ -215,44 +92,6 @@ pub struct DisplayData {
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
 
-// UI state machine for menu switching
-#[derive(Clone, Copy)]
-pub enum UIState {
-    Startup { startup_time: Instant },
-    MainMenu,
-    Calibration,
-    About,
-}
-
-struct UIStateMachine {
-    state: UIState,
-}
-
-impl UIStateMachine {
-    fn new() -> Self {
-        UIStateMachine {
-            state: UIState::Startup {
-                startup_time: Instant::now(),
-            },
-        }
-    }
-
-    fn transition(&mut self) {
-        match self.state {
-            UIState::Startup { startup_time } => {
-                if startup_time.elapsed().as_millis()
-                    >= get_cached_global_settings().startup_time_ms as u64
-                {
-                    self.state = UIState::MainMenu;
-                }
-            }
-            UIState::MainMenu => {}
-            UIState::Calibration => {}
-            UIState::About => {}
-        }
-    }
-}
-
 #[embassy_executor::task]
 pub async fn display_task(
     spi: Peri<'static, SPI0>,
@@ -289,8 +128,8 @@ pub async fn display_task(
     disp.reset(&mut reset, &mut delay).unwrap();
     disp.init().await.unwrap();
 
-    // Initialize the UI state machine
-    let mut ui_state_machine = UIStateMachine::new();
+    // Initialize the menu UI state
+    let mut menu_system = MenuSystem::new();
 
     let mut data = receiver.receive().await;
 
@@ -309,11 +148,11 @@ pub async fn display_task(
         disp.clear();
 
         // Check for transition conditions
-        ui_state_machine.transition();
+        menu_system.transition();
 
         // Draw state machine UI
-        match ui_state_machine.state {
-            UIState::Startup { startup_time } => {
+        match menu_system.current_page {
+            MenuState::Startup { startup_time } => {
                 const SUPREN_WIDTH: u32 = 94;
                 const SUPREN_HEIGHT: u32 = 86;
 
@@ -375,7 +214,7 @@ pub async fn display_task(
                 );
                 quetzal.draw(&mut disp).ok();
             }
-            UIState::MainMenu => {
+            MenuState::MainMenu => {
                 // Calculate instantaneous FPS (with safety check)
                 let (fps_whole, fps_decimal) = if data.work_time_us > 0 {
                     let fps_x10 = 10_000_000 / data.work_time_us;
@@ -418,9 +257,51 @@ pub async fn display_task(
                         layout.text("left held");
                     }
                 }
+
+                menu_system.draw_menu_overlay(&mut disp);
             }
-            UIState::Calibration => {}
-            UIState::About => {}
+            MenuState::Calibration => {
+                let mut layout = TextLayout::new(
+                    &mut disp,
+                    Font::LargeBold,
+                    Alignment::Center,
+                    Baseline::Middle,
+                    0,
+                    50,
+                );
+
+                layout.text("Calibration");
+
+                menu_system.draw_menu_overlay(&mut disp);
+            }
+            MenuState::Settings => {
+                let mut layout = TextLayout::new(
+                    &mut disp,
+                    Font::LargeBold,
+                    Alignment::Center,
+                    Baseline::Middle,
+                    0,
+                    50,
+                );
+
+                layout.text("Settings");
+
+                menu_system.draw_menu_overlay(&mut disp);
+            }
+            MenuState::About => {
+                let mut layout = TextLayout::new(
+                    &mut disp,
+                    Font::LargeBold,
+                    Alignment::Center,
+                    Baseline::Middle,
+                    0,
+                    50,
+                );
+
+                layout.text("About");
+
+                menu_system.draw_menu_overlay(&mut disp);
+            }
         }
 
         // Flush to physical display
@@ -429,6 +310,8 @@ pub async fn display_task(
         // update at the configured FPS
         next_update_instant += target_frame_us;
         Timer::at(next_update_instant).await;
+
+        handle_button_input(&mut menu_system, data.io_state.ui);
     }
 }
 
