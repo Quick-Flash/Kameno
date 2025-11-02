@@ -102,6 +102,10 @@ fn try_main() -> Result<(), DynError> {
             clippy()?;
             Ok(())
         }),
+        Some("test") => run_task("cargo xtask test", || {
+            test()?;
+            Ok(())
+        }),
 
         _ => Ok(interactive_menu()?),
     }?;
@@ -125,8 +129,9 @@ fn interactive_menu() -> Result<(), DynError> {
     println!("  9) Clean + Build + Deploy (debug)");
     println!(" 10) Clean + Build + Deploy (release)");
     println!(" 11) Clippy");
+    println!(" 12) Test");
     println!();
-    print!("Select option [1-11]: ");
+    print!("Select option [1-12]: ");
     io::stdout().flush()?;
 
     let mut input = String::new();
@@ -194,6 +199,10 @@ fn interactive_menu() -> Result<(), DynError> {
         }),
         "11" => run_task("cargo xtask clean-build-release-deploy", || {
             clippy()?;
+            Ok(())
+        }),
+        "12" => run_task("cargo xtask tests", || {
+            test()?;
             Ok(())
         }),
         _ => {
@@ -487,6 +496,21 @@ fn clippy() -> Result<(), DynError> {
     )?;
     Ok(())
 }
+
+fn test() -> Result<(), DynError> {
+    println!("▶ Running tests on supren-core...");
+    run_command(
+        "cargo",
+        [
+            "test",
+            "-p",
+            "supren-core",
+        ],
+        &project_root(),
+    )?;
+    Ok(())
+}
+
 fn analyze() -> Result<(), DynError> {
     let project_root = project_root();
     let memory_x = project_root.join("supren").join("memory.x");

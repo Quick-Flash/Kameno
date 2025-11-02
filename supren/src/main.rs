@@ -12,21 +12,21 @@ use embassy_futures;
 use embassy_rp::clocks::{ClockConfig, CoreVoltage};
 use embassy_rp::config::Config as RpConfig;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
-use embassy_rp::multicore::{Stack, spawn_core1};
+use embassy_rp::multicore::{spawn_core1, Stack};
 use embassy_rp::peripherals::I2C1;
 use embassy_rp::{bind_interrupts, i2c};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Instant, Timer};
 use static_cell::StaticCell;
 
 use defmt_rtt as _;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
-use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
-use ui::{DisplayChannel, DisplayData, display_task};
+use led::led::{neopixel_task, LedColor, LED_BRIGHTNESS, LED_COLOR};
+use ui::{display_task, DisplayChannel, DisplayData};
 
 use crate::io::{RadioIO, RadioIOState};
 use crate::mcp23017::mcp23017::Mcp23017;
@@ -34,6 +34,9 @@ use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
 use storage::init_storage;
+
+// Import from core
+use supren_core::{App, AppConfig};
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -51,53 +54,58 @@ static IO_STATE: Signal<CriticalSectionRawMutex, RadioIOState> = Signal::new();
 
 #[embassy_executor::task]
 async fn main_loop_task() {
-    let target_fps = get_cached_global_settings().target_fps;
-    let target_frame_us: Duration = Duration::from_micros((1_000_000 / target_fps as u32) as u64);
+    // Get settings from storage
+    let settings = get_cached_global_settings();
+    let initial_counter = get_cached_active_profile().counter;
 
-    let save_interval = Duration::from_secs(get_cached_global_settings().auto_save_interval as u64);
-    let mut last_save_instant = Instant::now();
+    // Create app config
+    let config = AppConfig {
+        target_fps: settings.target_fps,
+        auto_save_interval_secs: settings.auto_save_interval as u64,
+    };
+
+    // Create the app (pure business logic)
+    let mut app = App::new(config, initial_counter, Instant::now());
 
     let sender = DISPLAY_CHANNEL.sender();
-
-    // Try to load saved counter
-    let mut counter = get_cached_active_profile().counter;
-    let mut next_update_instant = Instant::now();
-    let mut last_frame_duration_us: u32 = 1000;
     let mut io_state: RadioIOState = RadioIOState::empty();
 
     loop {
-        let frame_start_instant = Instant::now();
+        let frame_start = Instant::now();
 
-        counter = counter.wrapping_add(1);
+        // Update app logic
+        app.update();
 
-        // Periodically save counter to flash
-        if last_save_instant.elapsed() >= save_interval {
-            last_save_instant = Instant::now();
+        // Check if we should save
+        if app.should_save(Instant::now()) {
             update_and_store_active_profile(|profile| {
-                profile.counter = counter;
+                profile.counter = app.counter();
             })
-            .await
-            .unwrap();
+                .await
+                .unwrap();
         }
 
+        // Get latest IO state
         if let Some(new_state) = IO_STATE.try_take() {
             io_state = new_state;
         }
 
+        // Send data to display
         let data = DisplayData {
-            counter,
-            work_time_us: last_frame_duration_us,
-            target_fps,
-            target_frame_us: target_frame_us.as_micros(),
+            counter: app.counter(),
+            work_time_us: app.last_frame_duration_us(),
+            target_fps: app.target_fps(),
+            target_frame_us: app.target_frame_us(),
             io_state,
         };
-
         sender.try_send(data).ok();
-        next_update_instant += target_frame_us;
-        Timer::at(next_update_instant).await;
 
-        let time_spent_us = frame_start_instant.elapsed().as_micros() as u32;
-        last_frame_duration_us = time_spent_us.max(1);
+        // No conversion needed!
+        Timer::after(app.target_frame_duration()).await;
+
+        // Record frame timing
+        let time_spent_us = frame_start.elapsed().as_micros() as u32;
+        app.record_frame_time(time_spent_us);
     }
 }
 
