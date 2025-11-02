@@ -123,11 +123,18 @@ mod tests {
     #[test]
     fn test_should_save() {
         let start = Instant::from_micros(0);
-        let mut app = App::new(AppConfig { auto_save_interval_secs: 10, ..Default::default() }, 0, start);
+        let mut app = App::new(
+            AppConfig {
+                auto_save_interval_secs: 10,
+                ..Default::default()
+            },
+            0,
+            start,
+        );
 
-        assert!(!app.should_save(Instant::from_micros(5_000_000)));  // 5 seconds
-        assert!(app.should_save(app.last_save_instant + Duration::from_micros(10_000_000)));  // 10 seconds
-        assert!(app.should_save(app.last_save_instant + Duration::from_micros(15_000_000)));  // 15 seconds
+        assert!(!app.should_save(Instant::from_micros(5_000_000))); // 5 seconds
+        assert!(app.should_save(app.last_save_instant + Duration::from_micros(10_000_000))); // 10 seconds
+        assert!(app.should_save(app.last_save_instant + Duration::from_micros(15_000_000))); // 15 seconds
     }
 
     #[test]

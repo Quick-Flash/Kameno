@@ -102,7 +102,14 @@ fn try_main() -> Result<(), DynError> {
             clippy()?;
             Ok(())
         }),
+
         Some("test") => run_task("cargo xtask test", || {
+            test()?;
+            Ok(())
+        }),
+
+        Some("pre-commit") => run_task("cargo xtask test", || {
+            fmt()?;
             test()?;
             Ok(())
         }),
@@ -130,8 +137,9 @@ fn interactive_menu() -> Result<(), DynError> {
     println!(" 10) Clean + Build + Deploy (release)");
     println!(" 11) Clippy");
     println!(" 12) Test");
+    println!(" 13) Pre-Commit");
     println!();
-    print!("Select option [1-12]: ");
+    print!("Select option [1-13]: ");
     io::stdout().flush()?;
 
     let mut input = String::new();
@@ -205,8 +213,13 @@ fn interactive_menu() -> Result<(), DynError> {
             test()?;
             Ok(())
         }),
+        "13" => run_task("cargo xtask pre-commit", || {
+            fmt()?;
+            test()?;
+            Ok(())
+        }),
         _ => {
-            eprintln!("Invalid option. Please select 1–11.");
+            eprintln!("Invalid option. Please select 1–13.");
             std::process::exit(1);
         }
     }?;
@@ -499,15 +512,13 @@ fn clippy() -> Result<(), DynError> {
 
 fn test() -> Result<(), DynError> {
     println!("▶ Running tests on supren-core...");
-    run_command(
-        "cargo",
-        [
-            "test",
-            "-p",
-            "supren-core",
-        ],
-        &project_root(),
-    )?;
+    run_command("cargo", ["test", "-p", "supren-core"], &project_root())?;
+    Ok(())
+}
+
+fn fmt() -> Result<(), DynError> {
+    println!("▶ Running cargo fmt...");
+    run_command("cargo", ["fmt"], &project_root())?;
     Ok(())
 }
 

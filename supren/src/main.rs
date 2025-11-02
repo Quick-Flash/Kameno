@@ -12,7 +12,7 @@ use embassy_futures;
 use embassy_rp::clocks::{ClockConfig, CoreVoltage};
 use embassy_rp::config::Config as RpConfig;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
-use embassy_rp::multicore::{spawn_core1, Stack};
+use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::I2C1;
 use embassy_rp::{bind_interrupts, i2c};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -25,8 +25,8 @@ use defmt_rtt as _;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
-use led::led::{neopixel_task, LedColor, LED_BRIGHTNESS, LED_COLOR};
-use ui::{display_task, DisplayChannel, DisplayData};
+use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
+use ui::{DisplayChannel, DisplayData, display_task};
 
 use crate::io::{RadioIO, RadioIOState};
 use crate::mcp23017::mcp23017::Mcp23017;
@@ -81,8 +81,8 @@ async fn main_loop_task() {
             update_and_store_active_profile(|profile| {
                 profile.counter = app.counter();
             })
-                .await
-                .unwrap();
+            .await
+            .unwrap();
         }
 
         // Get latest IO state
