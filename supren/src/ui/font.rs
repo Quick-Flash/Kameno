@@ -1,11 +1,11 @@
 use embedded_graphics::{
     mono_font::{MonoFont, MonoTextStyle, MonoTextStyleBuilder, ascii::*},
-    text::{Alignment, Baseline, LineHeight, Text, TextStyle, TextStyleBuilder},
     pixelcolor::BinaryColor,
-    prelude::*
+    prelude::*,
+    text::{Alignment, Baseline, LineHeight, Text, TextStyle, TextStyleBuilder},
 };
 
-use crate::ui::display::{DISPLAY_WIDTH, DISPLAY_HEIGHT};
+use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 
 #[derive(Clone, Copy)]
 pub enum Font {
@@ -129,7 +129,3 @@ where
             .build();
     }
 }
-
-
-
-

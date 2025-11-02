@@ -4,27 +4,27 @@ use embassy_rp::{Peri, spi};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver};
 
+use core::fmt::Write;
 use display_interface_spi::SPIInterface;
+use embassy_rp::spi::Spi;
+use embassy_time::{Duration, Instant, Timer};
+use embedded_graphics::image::GetPixel;
+use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::{
     image::{Image, ImageRaw},
     pixelcolor::BinaryColor,
     prelude::*,
     text::{Alignment, Baseline},
 };
-use oled_async::{Builder, prelude::*};
-use core::fmt::Write;
-use embassy_rp::spi::Spi;
-use embassy_time::{Duration, Instant, Timer};
-use embedded_graphics::image::GetPixel;
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use heapless::String;
+use oled_async::{Builder, prelude::*};
 
 // Local imports
-use crate::ui::font::{Font, TextLayout};
-use crate::ui::menu::{MenuSystem, MenuState, handle_button_input};
 use crate::io::{ButtonAction, RadioIOState};
 use crate::storage::get_cached_global_settings;
+use crate::ui::font::{Font, TextLayout};
+use crate::ui::menu::{MenuState, MenuSystem, handle_button_input};
 
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;

@@ -641,7 +641,13 @@ impl RadioIO {
         })
     }
 
-    pub fn update(&mut self, config: &RadioIOConfig, io: u32, io_changed: u32, now: Instant) -> RadioIOState {
+    pub fn update(
+        &mut self,
+        config: &RadioIOConfig,
+        io: u32,
+        io_changed: u32,
+        now: Instant,
+    ) -> RadioIOState {
         // Extract config arrays for this update
         let ui_configs = [
             config.ui.left,
