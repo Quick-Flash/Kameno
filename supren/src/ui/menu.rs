@@ -7,9 +7,9 @@ use embedded_graphics::{
     text::{Alignment, Text},
 };
 
-use crate::io::{ButtonAction, RadioIOState, UIButtons};
 use crate::storage::get_cached_global_settings;
 use crate::ui::display::DISPLAY_WIDTH;
+use supren_core::io::{ButtonAction, RadioIOState, UIButtons};
 
 // Color constants for binary display
 const COLOR_TEXT: BinaryColor = BinaryColor::On;

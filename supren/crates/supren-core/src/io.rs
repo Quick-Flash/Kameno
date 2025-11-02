@@ -156,10 +156,10 @@ struct DoubleTapDetector {
 }
 
 impl DoubleTapDetector {
-    fn new() -> Self {
+    fn new(now: Instant) -> Self {
         DoubleTapDetector {
-            last_event_time: Instant::now(),
-            last_return_time: Instant::now(),
+            last_event_time: now,
+            last_return_time: now,
             waiting_for_double_tap: false,
         }
     }
@@ -218,13 +218,13 @@ struct Button {
 }
 
 impl Button {
-    fn new() -> Button {
+    fn new(now: Instant) -> Button {
         Button {
-            press_start_time: Instant::now(),
-            last_repeat_time: Instant::now(),
+            press_start_time: now,
+            last_repeat_time: now,
             is_pressed: false,
             held_triggered: false,
-            tap_detector: DoubleTapDetector::new(),
+            tap_detector: DoubleTapDetector::new(now),
         }
     }
 
@@ -289,10 +289,10 @@ struct TwoPositionSwitch {
 }
 
 impl TwoPositionSwitch {
-    fn new() -> TwoPositionSwitch {
+    fn new(now: Instant) -> TwoPositionSwitch {
         TwoPositionSwitch {
             previous_position: TwoPosSwitchPosition::Low,
-            tap_detector: DoubleTapDetector::new(),
+            tap_detector: DoubleTapDetector::new(now),
         }
     }
 
@@ -344,11 +344,11 @@ struct ThreePosSwitch {
 }
 
 impl ThreePosSwitch {
-    fn new() -> ThreePosSwitch {
+    fn new(now: Instant) -> ThreePosSwitch {
         ThreePosSwitch {
             previous_position: ThreePosSwitchPosition::Middle,
             original_position: ThreePosSwitchPosition::Middle,
-            tap_detector: DoubleTapDetector::new(),
+            tap_detector: DoubleTapDetector::new(now),
         }
     }
 
@@ -516,13 +516,13 @@ pub struct RadioIO {
 }
 
 impl RadioIO {
-    pub fn new() -> Self {
+    pub fn new(now: Instant) -> Self {
         RadioIO {
-            ui_buttons: core::array::from_fn(|_| Button::new()),
+            ui_buttons: core::array::from_fn(|_| Button::new(now)),
             encoder: Encoder::new(),
-            trim_buttons: core::array::from_fn(|_| Button::new()),
-            two_pos_switches: core::array::from_fn(|_| TwoPositionSwitch::new()),
-            three_pos_switches: core::array::from_fn(|_| ThreePosSwitch::new()),
+            trim_buttons: core::array::from_fn(|_| Button::new(now)),
+            two_pos_switches: core::array::from_fn(|_| TwoPositionSwitch::new(now)),
+            three_pos_switches: core::array::from_fn(|_| ThreePosSwitch::new(now)),
         }
     }
 
@@ -724,8 +724,135 @@ impl RadioIO {
     }
 }
 
-impl Default for RadioIO {
-    fn default() -> Self {
-        Self::new()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_button_press_and_release() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // Press button
+        let action = button.update_input(true, now);
+        assert_eq!(action, ButtonAction::Pressed);
+
+        // Release button
+        let action = button.update_input(false, now + Duration::from_millis(100));
+        assert_eq!(action, ButtonAction::Released);
+    }
+
+    #[test]
+    fn test_button_tap() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // Quick press and release
+        button.update_input(true, now);
+        button.update_input(false, now + Duration::from_millis(50));
+
+        // Wait for tap window to expire
+        let action = button.update_time(now + Duration::from_millis(250));
+        assert_eq!(action, ButtonAction::Tapped);
+    }
+
+    #[test]
+    fn test_button_double_tap() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // First tap
+        button.update_input(true, now);
+        button.update_input(false, now + Duration::from_millis(50));
+
+        // Second tap within window
+        button.update_input(true, now + Duration::from_millis(100));
+        let action = button.update_input(false, now + Duration::from_millis(150));
+
+        assert_eq!(action, ButtonAction::DoubleTapped);
+    }
+
+    #[test]
+    fn test_button_held() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // Press button
+        button.update_input(true, now);
+
+        // Hold for more than HELD_TIME
+        let action = button.update_time(now + Duration::from_millis(600));
+        assert_eq!(action, ButtonAction::Held);
+    }
+
+    #[test]
+    fn test_button_held_repeating() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // Press and trigger held
+        button.update_input(true, now);
+        button.update_time(now + Duration::from_millis(600));
+
+        // Wait for repeat
+        let action = button.update_time(now + Duration::from_millis(700));
+        assert_eq!(action, ButtonAction::HeldRepeating);
+    }
+
+    #[test]
+    fn test_encoder_clockwise() {
+        let mut encoder = Encoder::new();
+
+        // Simulate clockwise rotation
+        assert_eq!(encoder.update(false, false), EncoderAction::None);
+        assert_eq!(encoder.update(false, true), EncoderAction::Clockwise);
+        assert_eq!(encoder.update(true, true), EncoderAction::Clockwise);
+        assert_eq!(encoder.update(true, false), EncoderAction::Clockwise);
+        assert_eq!(encoder.update(false, false), EncoderAction::Clockwise);
+    }
+
+    #[test]
+    fn test_encoder_counter_clockwise() {
+        let mut encoder = Encoder::new();
+
+        // Simulate counter-clockwise rotation
+        assert_eq!(encoder.update(false, false), EncoderAction::None);
+        assert_eq!(encoder.update(true, false), EncoderAction::CounterClockwise);
+        assert_eq!(encoder.update(true, true), EncoderAction::CounterClockwise);
+        assert_eq!(encoder.update(false, true), EncoderAction::CounterClockwise);
+        assert_eq!(
+            encoder.update(false, false),
+            EncoderAction::CounterClockwise
+        );
+    }
+
+    #[test]
+    fn test_two_pos_switch_movement() {
+        let now = Instant::from_micros(0);
+        let mut switch = TwoPositionSwitch::new(now);
+
+        let state = switch.update_input(TwoPosSwitchPosition::High, now);
+        assert_eq!(state.position, TwoPosSwitchPosition::High);
+        assert_eq!(state.action, SwitchAction::Moved);
+        assert!(state.switched);
+    }
+
+    #[test]
+    fn test_three_pos_switch_positions() {
+        let now = Instant::from_micros(0);
+        let mut switch = ThreePosSwitch::new(now);
+
+        // Move to high
+        let state = switch.update_input(ThreePosSwitchPosition::High, now);
+        assert_eq!(state.position, ThreePosSwitchPosition::High);
+        assert!(state.switched);
+
+        // Move to low
+        let state = switch.update_input(
+            ThreePosSwitchPosition::Low,
+            now + Duration::from_millis(100),
+        );
+        assert_eq!(state.position, ThreePosSwitchPosition::Low);
+        assert!(state.switched);
     }
 }

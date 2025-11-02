@@ -1,10 +1,6 @@
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::io::{
-    Active, EncoderConfig, InputConfig, RadioIOConfig, SwitchesConfig, ThreePosSwitchConfig,
-    TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
-};
 use embassy_rp::flash::{Async, Flash};
 use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, dma};
@@ -14,6 +10,10 @@ use postcard::experimental::max_size::MaxSize;
 use postcard::{from_bytes, to_slice};
 use sequential_storage::{cache::NoCache, map};
 use serde::{Deserialize, Serialize};
+use supren_core::io::{
+    Active, EncoderConfig, InputConfig, RadioIOConfig, SwitchesConfig, ThreePosSwitchConfig,
+    TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
+};
 
 // --- CONSTANTS AND CONFIGURATION ---
 const VERSION: u16 = 1;

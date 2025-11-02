@@ -1,7 +1,6 @@
 #![no_std]
 #![no_main]
 
-mod io;
 mod led;
 mod mcp23017;
 mod storage;
@@ -28,12 +27,12 @@ use panic_probe as _;
 use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use ui::{DisplayChannel, DisplayData, display_task};
 
-use crate::io::{RadioIO, RadioIOState};
 use crate::mcp23017::mcp23017::Mcp23017;
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
 use storage::init_storage;
+use supren_core::io::{RadioIO, RadioIOState};
 
 // Import from core
 use supren_core::{App, AppConfig};
@@ -150,7 +149,7 @@ async fn mcp23017_task(
     // Read initial state to clear any pending interrupts
     let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
 
-    let mut radio_io = RadioIO::new();
+    let mut radio_io = RadioIO::new(Instant::now());
     let mut previous_state = initial_state;
 
     loop {

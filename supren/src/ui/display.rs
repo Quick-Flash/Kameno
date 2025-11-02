@@ -21,10 +21,10 @@ use heapless::String;
 use oled_async::{Builder, prelude::*};
 
 // Local imports
-use crate::io::{ButtonAction, RadioIOState};
 use crate::storage::get_cached_global_settings;
 use crate::ui::font::{Font, TextLayout};
 use crate::ui::menu::{MenuState, MenuSystem, handle_button_input};
+use supren_core::io::{ButtonAction, RadioIOState};
 
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;
