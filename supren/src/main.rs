@@ -25,7 +25,8 @@ use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
 use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
-use ui::{DisplayChannel, DisplayData, display_task};
+use supren_core::display::DisplayData;
+use ui::{DisplayChannel, display_task};
 
 use crate::mcp23017::mcp23017::Mcp23017;
 use crate::storage::{

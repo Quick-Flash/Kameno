@@ -11,7 +11,7 @@ use postcard::{from_bytes, to_slice};
 use sequential_storage::{cache::NoCache, map};
 use serde::{Deserialize, Serialize};
 
-use supren_core::settings::{GlobalSettings, Profile, AppCache, StorageKey, VERSION, NUM_PROFILES};
+use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
 
 // --- CONSTANTS AND CONFIGURATION ---
 const FLASH_SIZE: usize = 8 * 1024 * 1024;

@@ -7,9 +7,8 @@ use embedded_graphics::{
     text::{Alignment, Text},
 };
 
-use crate::storage::get_cached_global_settings;
-use crate::ui::display::DISPLAY_WIDTH;
-use supren_core::io::{ButtonAction, RadioIOState, UIButtons};
+use crate::display::DISPLAY_WIDTH;
+use crate::io::{ButtonAction, RadioIOState, UIButtons};
 
 // Color constants for binary display
 const COLOR_TEXT: BinaryColor = BinaryColor::On;
@@ -50,12 +49,10 @@ impl MenuSystem {
         }
     }
 
-    pub fn transition(&mut self) {
+    pub fn transition(&mut self, startup_time_ms: u64) {
         match self.current_page {
             MenuState::Startup { startup_time } => {
-                if startup_time.elapsed().as_millis()
-                    >= get_cached_global_settings().startup_time_ms as u64
-                {
+                if startup_time.elapsed().as_millis() >= startup_time_ms {
                     self.current_page = MenuState::MainMenu;
                 }
             }

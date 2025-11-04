@@ -34,49 +34,138 @@ impl GlobalSettings {
             animation_time_ms: 2000,
             io_config: RadioIOConfig::new(
                 UIButtonsConfig {
-                    left: InputConfig { pin: 0, active: Active::Low },
-                    up: InputConfig { pin: 1, active: Active::Low },
-                    right: InputConfig { pin: 2, active: Active::Low },
-                    down: InputConfig { pin: 3, active: Active::Low },
-                    center: InputConfig { pin: 4, active: Active::Low },
+                    left: InputConfig {
+                        pin: 0,
+                        active: Active::Low,
+                    },
+                    up: InputConfig {
+                        pin: 1,
+                        active: Active::Low,
+                    },
+                    right: InputConfig {
+                        pin: 2,
+                        active: Active::Low,
+                    },
+                    down: InputConfig {
+                        pin: 3,
+                        active: Active::Low,
+                    },
+                    center: InputConfig {
+                        pin: 4,
+                        active: Active::Low,
+                    },
                 },
                 EncoderConfig {
-                    a: InputConfig { pin: 5, active: Active::Low },
-                    b: InputConfig { pin: 6, active: Active::Low },
+                    a: InputConfig {
+                        pin: 5,
+                        active: Active::Low,
+                    },
+                    b: InputConfig {
+                        pin: 6,
+                        active: Active::Low,
+                    },
                 },
                 TrimButtonsConfig {
-                    roll_up: InputConfig { pin: 7, active: Active::Low },
-                    roll_down: InputConfig { pin: 8, active: Active::Low },
-                    pitch_up: InputConfig { pin: 9, active: Active::Low },
-                    pitch_down: InputConfig { pin: 10, active: Active::Low },
-                    yaw_up: InputConfig { pin: 11, active: Active::Low },
-                    yaw_down: InputConfig { pin: 12, active: Active::Low },
-                    throttle_up: InputConfig { pin: 13, active: Active::Low },
-                    throttle_down: InputConfig { pin: 14, active: Active::Low },
+                    roll_up: InputConfig {
+                        pin: 7,
+                        active: Active::Low,
+                    },
+                    roll_down: InputConfig {
+                        pin: 8,
+                        active: Active::Low,
+                    },
+                    pitch_up: InputConfig {
+                        pin: 9,
+                        active: Active::Low,
+                    },
+                    pitch_down: InputConfig {
+                        pin: 10,
+                        active: Active::Low,
+                    },
+                    yaw_up: InputConfig {
+                        pin: 11,
+                        active: Active::Low,
+                    },
+                    yaw_down: InputConfig {
+                        pin: 12,
+                        active: Active::Low,
+                    },
+                    throttle_up: InputConfig {
+                        pin: 13,
+                        active: Active::Low,
+                    },
+                    throttle_down: InputConfig {
+                        pin: 14,
+                        active: Active::Low,
+                    },
                 },
                 SwitchesConfig {
                     two_pos: [
-                        TwoPosSwitchConfig { pin: InputConfig { pin: 15, active: Active::Low } },
-                        TwoPosSwitchConfig { pin: InputConfig { pin: 16, active: Active::Low } },
-                        TwoPosSwitchConfig { pin: InputConfig { pin: 17, active: Active::Low } },
-                        TwoPosSwitchConfig { pin: InputConfig { pin: 18, active: Active::Low } },
+                        TwoPosSwitchConfig {
+                            pin: InputConfig {
+                                pin: 15,
+                                active: Active::Low,
+                            },
+                        },
+                        TwoPosSwitchConfig {
+                            pin: InputConfig {
+                                pin: 16,
+                                active: Active::Low,
+                            },
+                        },
+                        TwoPosSwitchConfig {
+                            pin: InputConfig {
+                                pin: 17,
+                                active: Active::Low,
+                            },
+                        },
+                        TwoPosSwitchConfig {
+                            pin: InputConfig {
+                                pin: 18,
+                                active: Active::Low,
+                            },
+                        },
                     ],
                     three_pos: [
                         ThreePosSwitchConfig {
-                            high: InputConfig { pin: 19, active: Active::Low },
-                            low: InputConfig { pin: 20, active: Active::Low },
+                            high: InputConfig {
+                                pin: 19,
+                                active: Active::Low,
+                            },
+                            low: InputConfig {
+                                pin: 20,
+                                active: Active::Low,
+                            },
                         },
                         ThreePosSwitchConfig {
-                            high: InputConfig { pin: 21, active: Active::Low },
-                            low: InputConfig { pin: 22, active: Active::Low },
+                            high: InputConfig {
+                                pin: 21,
+                                active: Active::Low,
+                            },
+                            low: InputConfig {
+                                pin: 22,
+                                active: Active::Low,
+                            },
                         },
                         ThreePosSwitchConfig {
-                            high: InputConfig { pin: 23, active: Active::Low },
-                            low: InputConfig { pin: 24, active: Active::Low },
+                            high: InputConfig {
+                                pin: 23,
+                                active: Active::Low,
+                            },
+                            low: InputConfig {
+                                pin: 24,
+                                active: Active::Low,
+                            },
                         },
                         ThreePosSwitchConfig {
-                            high: InputConfig { pin: 25, active: Active::Low },
-                            low: InputConfig { pin: 26, active: Active::Low },
+                            high: InputConfig {
+                                pin: 25,
+                                active: Active::Low,
+                            },
+                            low: InputConfig {
+                                pin: 26,
+                                active: Active::Low,
+                            },
                         },
                     ],
                 },
@@ -229,6 +318,9 @@ mod tests {
     fn test_storage_key_profile() {
         assert_eq!(StorageKey::profile(0), 2);
         assert_eq!(StorageKey::profile(5), 7);
-        assert_eq!(StorageKey::profile(NUM_PROFILES), StorageKey::ProfilesEnd as u16);
+        assert_eq!(
+            StorageKey::profile(NUM_PROFILES),
+            StorageKey::ProfilesEnd as u16
+        );
     }
 }
