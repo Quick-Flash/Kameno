@@ -36,7 +36,7 @@ use supren_core::io::{RadioIO, RadioIOState};
 
 // Import from core
 use crate::ui::display::DisplayPins;
-use supren_core::{App, AppConfig};
+use supren_core::{App, AppConfig, UIButtons};
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -51,6 +51,7 @@ static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 // Static channel for communicating with display task
 static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
 static IO_STATE: Signal<CriticalSectionRawMutex, RadioIOState> = Signal::new();
+static UI_STATE: Signal<CriticalSectionRawMutex, UIButtons> = Signal::new();
 
 #[embassy_executor::task]
 async fn main_loop_task() {
@@ -179,6 +180,7 @@ async fn mcp23017_task(
 
         // Signal the raw state if other tasks need it
         IO_STATE.signal(radio_state);
+        UI_STATE.signal(radio_state.ui);
 
         previous_state = current_state;
 

@@ -4,6 +4,7 @@ use embassy_rp::{Peri, spi};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver};
 
+use crate::UI_STATE;
 use crate::storage::get_cached_global_settings;
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
@@ -80,15 +81,20 @@ pub async fn display_task(
 
     // Main display loop
     loop {
+        // Handle button input
+        if let Some(ui_state) = UI_STATE.try_take() {
+            handle_button_input(&mut menu_system, ui_state);
+        }
+
         if let Ok(new_data) = receiver.try_receive() {
             data = new_data;
         }
 
-        // Clear display
-        disp.clear();
-
         // Check for transition conditions
         menu_system.transition(get_cached_global_settings().startup_time_ms as u64);
+
+        // Clear display
+        disp.clear();
 
         // Render the current state using core logic
         supren_core::display::render_display(
@@ -109,8 +115,5 @@ pub async fn display_task(
         // Update at the configured FPS
         next_update_instant += target_frame_us;
         Timer::at(next_update_instant).await;
-
-        // Handle button input
-        handle_button_input(&mut menu_system, data.io_state.ui);
     }
 }
