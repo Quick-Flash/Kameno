@@ -157,9 +157,9 @@ async fn update_cache_with_data(new_cache: AppCache) {
     unsafe {
         let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
         let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B as *mut AppCache
+            &raw mut CACHE_BUFFER_B
         } else {
-            &raw mut CACHE_BUFFER_A as *mut AppCache
+            &raw mut CACHE_BUFFER_A
         };
 
         ptr::write(inactive_ptr, new_cache);
@@ -180,9 +180,9 @@ async fn update_cache_direct_settings(new_settings: &GlobalSettings) {
     unsafe {
         let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
         let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B as *mut AppCache
+            &raw mut CACHE_BUFFER_B
         } else {
-            &raw mut CACHE_BUFFER_A as *mut AppCache
+            &raw mut CACHE_BUFFER_A
         };
 
         // Copy only the active_profile field from current cache

@@ -110,6 +110,7 @@ fn try_main() -> Result<(), DynError> {
 
         Some("pre-commit") => run_task("cargo xtask test", || {
             fmt()?;
+            clippy()?;
             test()?;
             Ok(())
         }),
@@ -216,6 +217,7 @@ fn interactive_menu() -> Result<(), DynError> {
         "13" => run_task("cargo xtask pre-commit", || {
             fmt()?;
             test()?;
+            clippy()?;
             Ok(())
         }),
         _ => {
@@ -493,10 +495,9 @@ fn clippy() -> Result<(), DynError> {
             "thumbv8m.main-none-eabihf",
             "--all-features",
             "--no-deps",
-            // TODO fix warnings and enable this :)
-            // "--",
-            // "-D",
-            // "warnings",
+            "--",
+            "-D",
+            "warnings",
         ],
         &project_root(),
     )?;
