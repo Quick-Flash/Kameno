@@ -224,10 +224,16 @@ pub enum MenuAction {
 
 fn menu_selection_state(menu: &mut MenuSystem, button_state: UIButtons) -> MenuAction {
     // Menu is open, handle navigation
-    if button_state.up == ButtonAction::Pressed {
+    if button_state.up == ButtonAction::Pressed
+        || button_state.up == ButtonAction::Held
+        || button_state.up == ButtonAction::HeldRepeating
+    {
         menu.navigate_up();
         MenuAction::None
-    } else if button_state.down == ButtonAction::Pressed {
+    } else if button_state.down == ButtonAction::Pressed
+        || button_state.down == ButtonAction::Held
+        || button_state.down == ButtonAction::HeldRepeating
+    {
         menu.navigate_down();
         MenuAction::None
     } else if button_state.left == ButtonAction::Pressed {
