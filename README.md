@@ -62,7 +62,7 @@ Supren comes from Esperanto meaning upwards.
     - [ ] Battery support
 - [ ] Persistent memory
   - [x] A way to store and read global and profile settings
-  - [ ] A way to show the memory we will be using to store profiles
+  - [x] A way to show the memory we will be using to store profiles
   - [ ] Compile time errors if that memory usage is too high
 - [ ] Audio support
 - [x] Dual core support
