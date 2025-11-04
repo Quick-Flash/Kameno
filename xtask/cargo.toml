@@ -4,4 +4,5 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-
+supren-core = { path = "../supren/crates/supren-core" }
+postcard = { version = "1.0", features = ["experimental-derive"] }

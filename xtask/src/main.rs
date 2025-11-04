@@ -4,6 +4,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
+use postcard::experimental::max_size::MaxSize;
+
 type DynError = Box<dyn std::error::Error>;
 
 fn main() {
@@ -720,6 +723,28 @@ fn parse_address(s: &str) -> Result<u64, std::num::ParseIntError> {
     }
 }
 
+fn estimate_persistent_flash_usage() -> u64 {
+    // Sequential-storage map format overhead per item:
+    // - Item header: key (2 bytes) + data length (2 bytes) = 4 bytes
+    // - CRC: 4 bytes
+    // - Padding to 4-byte alignment
+    const ITEM_OVERHEAD: u64 = 8; // Header + CRC
+    const ALIGNMENT: u64 = 4;
+
+    // Calculate aligned size for each item
+    fn aligned_size(data_size: u64) -> u64 {
+        let total = data_size + ITEM_OVERHEAD;
+        ((total + ALIGNMENT - 1) / ALIGNMENT) * ALIGNMENT
+    }
+
+    let global_settings_size = aligned_size(GlobalSettings::POSTCARD_MAX_SIZE as u64);
+    let single_profile_size = aligned_size(Profile::POSTCARD_MAX_SIZE as u64);
+
+    let total = global_settings_size + (single_profile_size * NUM_PROFILES as u64);
+
+    total
+}
+
 fn format_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{} MB", bytes / (1024 * 1024))
@@ -736,19 +761,32 @@ fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<
 
     println!("\nMemory region         Used Size  Region Size  %age Used");
 
-    for region in &regions {
+    for region in &mut regions {
+        // Special handling for estimating PERSISTENT_FLASH
+        if region.name == "PERSISTENT_FLASH" {
+            let estimated_usage = estimate_persistent_flash_usage();
+            region.used = estimated_usage;
+        }
+
         let percentage = if region.length > 0 {
             (region.used as f64 / region.length as f64) * 100.0
         } else {
             0.0
         };
 
+        let indicator = if region.name == "PERSISTENT_FLASH" {
+            " (estimated)"
+        } else {
+            ""
+        };
+
         println!(
-            "{:>18}: {:>11}  {:>11}  {:>8.2}%",
+            "{:>18}: {:>11}  {:>11}  {:>8.2}%{}",
             region.name,
             format_size(region.used),
             format_size(region.length),
-            percentage
+            percentage,
+            indicator
         );
     }
 
