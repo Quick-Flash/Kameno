@@ -148,67 +148,55 @@ impl RadioIOState {
     }
 }
 
-// Shared double-tap detector
 struct DoubleTapDetector {
-    last_event_time: Instant,
-    last_return_time: Instant,
-    waiting_for_double_tap: bool,
+    last_release_time: Instant,
+    waiting_for_second_tap: bool,
 }
 
 impl DoubleTapDetector {
     fn new(now: Instant) -> Self {
         DoubleTapDetector {
-            last_event_time: now,
-            last_return_time: now,
-            waiting_for_double_tap: false,
+            last_release_time: now,
+            waiting_for_second_tap: false,
         }
     }
 
-    /// Call when an event happens (button release, switch move)
-    /// Returns: (should_start_waiting, is_double_tap)
-    fn on_event(&mut self, now: Instant) -> (bool, bool) {
-        let time_since_last_event = now.duration_since(self.last_event_time);
-        let time_since_last_return = now.duration_since(self.last_return_time);
+    /// Call when a release event happens (button release, switch return to original)
+    /// Returns: (should_wait_for_double, is_double_tap)
+    fn on_release(&mut self, now: Instant) -> (bool, bool) {
+        let time_since_last_release = now.duration_since(self.last_release_time);
 
-        let is_double_tap = if time_since_last_event < TAP_WINDOW
-            && self.waiting_for_double_tap
-            && time_since_last_return < TAP_WINDOW
-        {
-            self.waiting_for_double_tap = false;
-            true
+        if self.waiting_for_second_tap && time_since_last_release < TAP_WINDOW {
+            // This is the second tap - it's a double tap!
+            self.waiting_for_second_tap = false;
+            self.last_release_time = now;
+            (false, true)
         } else {
-            false
-        };
-
-        let should_start_waiting = !is_double_tap && time_since_last_event < TAP_WINDOW;
-
-        if should_start_waiting {
-            self.last_return_time = now;
+            // This is the first tap - start waiting to see if there's a second one
+            self.waiting_for_second_tap = true;
+            self.last_release_time = now;
+            (true, false)
         }
-
-        self.last_event_time = now;
-        (should_start_waiting, is_double_tap)
     }
 
-    /// Call on timer updates to check if tap window expired
+    /// Call on timer updates to check if we should report a single tap
     /// Returns: is_single_tap
     fn on_timer(&mut self, now: Instant) -> bool {
-        if self.waiting_for_double_tap {
-            let time_since_last_return = now.duration_since(self.last_return_time);
-            if time_since_last_return >= TAP_WINDOW {
-                self.waiting_for_double_tap = false;
+        if self.waiting_for_second_tap {
+            let time_since_last_release = now.duration_since(self.last_release_time);
+            if time_since_last_release >= TAP_WINDOW {
+                self.waiting_for_second_tap = false;
                 return true;
             }
         }
         false
     }
 
-    fn set_waiting(&mut self, waiting: bool) {
-        self.waiting_for_double_tap = waiting;
+    fn cancel_waiting(&mut self) {
+        self.waiting_for_second_tap = false;
     }
 }
 
-// State-only structs (no config)
 struct Button {
     press_start_time: Instant,
     last_repeat_time: Instant,
@@ -238,15 +226,15 @@ impl Button {
                 self.press_start_time = now;
                 self.held_triggered = false;
             } else {
+                // Button released
                 action = ButtonAction::Released;
                 let press_duration = now.duration_since(self.press_start_time);
 
+                // Only detect taps if it was a quick press (not held)
                 if press_duration < HELD_TIME {
-                    let (should_wait, is_double) = self.tap_detector.on_event(now);
-                    if is_double {
+                    let (_, is_double_tap) = self.tap_detector.on_release(now);
+                    if is_double_tap {
                         action = ButtonAction::DoubleTapped;
-                    } else {
-                        self.tap_detector.set_waiting(should_wait);
                     }
                 }
             }
@@ -265,6 +253,8 @@ impl Button {
                     action = ButtonAction::Held;
                     self.held_triggered = true;
                     self.last_repeat_time = now;
+                    // Cancel any tap detection since this is a hold
+                    self.tap_detector.cancel_waiting();
                 } else {
                     let time_since_repeat = now.duration_since(self.last_repeat_time);
                     if time_since_repeat >= REPEAT_DELAY {
@@ -272,9 +262,9 @@ impl Button {
                         self.last_repeat_time = now;
                     }
                 }
-                self.tap_detector.set_waiting(false);
             }
         } else {
+            // Check if tap window expired and we should report a single tap
             if self.tap_detector.on_timer(now) {
                 action = ButtonAction::Tapped;
             }
@@ -303,13 +293,18 @@ impl TwoPositionSwitch {
 
         if position != previous_pos {
             switched = true;
-            action = SwitchAction::Moved;
 
-            let (should_wait, is_double) = self.tap_detector.on_event(now);
-            if is_double {
-                action = SwitchAction::DoubleTapped;
+            // Only detect taps on the return to the original position (Low)
+            if position == TwoPosSwitchPosition::Low {
+                let (is_tap, is_double_tap) = self.tap_detector.on_release(now);
+                if is_double_tap {
+                    action = SwitchAction::DoubleTapped;
+                } else if is_tap {
+                    action = SwitchAction::Tapped;
+                }
             } else {
-                self.tap_detector.set_waiting(should_wait);
+                // Just moving away - this is just a Moved action
+                action = SwitchAction::Moved;
             }
 
             self.previous_position = position;
@@ -323,15 +318,11 @@ impl TwoPositionSwitch {
     }
 
     fn update_time(&mut self, now: Instant) -> TwoPositionState {
-        let action = if self.tap_detector.on_timer(now) {
-            SwitchAction::Tapped
-        } else {
-            SwitchAction::None
-        };
+        self.tap_detector.on_timer(now);
 
         TwoPositionState {
             position: self.previous_position,
-            action,
+            action: SwitchAction::None,
             switched: false,
         }
     }
@@ -365,15 +356,17 @@ impl ThreePosSwitch {
             switched = true;
             action = SwitchAction::Moved;
 
+            // Only detect taps when returning to the original position
             if position == self.original_position {
-                let (should_wait, is_double) = self.tap_detector.on_event(now);
-                if is_double {
+                let (is_tap, is_double_tap) = self.tap_detector.on_release(now);
+                if is_double_tap {
                     action = SwitchAction::DoubleTapped;
-                } else {
-                    self.tap_detector.set_waiting(should_wait);
+                } else if is_tap {
+                    action = SwitchAction::Tapped;
                 }
             } else {
-                self.tap_detector.set_waiting(false);
+                // Moving away from original position - reset tap detection
+                self.tap_detector.cancel_waiting();
                 self.original_position = previous_pos;
             }
 
@@ -388,15 +381,11 @@ impl ThreePosSwitch {
     }
 
     fn update_time(&mut self, now: Instant) -> ThreePositionState {
-        let action = if self.tap_detector.on_timer(now) {
-            SwitchAction::Tapped
-        } else {
-            SwitchAction::None
-        };
+        self.tap_detector.on_timer(now);
 
         ThreePositionState {
             position: self.previous_position,
-            action,
+            action: SwitchAction::None,
             switched: false,
         }
     }
