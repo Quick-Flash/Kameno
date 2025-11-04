@@ -26,7 +26,6 @@ pub enum LedColor {
     Orange,
     Purple,
     Pink,
-    // Add more as needed
 }
 
 impl LedColor {
