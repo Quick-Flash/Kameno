@@ -1,5 +1,3 @@
-// src/ui/display.rs
-
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::{DMA_CH0, PIN_22, PIN_23, SPI0};
 use embassy_rp::{Peri, spi};
@@ -10,7 +8,6 @@ use crate::storage::get_cached_global_settings;
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
-use embedded_graphics::prelude::*;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
 use supren_core::display::DisplayData;
@@ -19,17 +16,31 @@ use supren_core::menu::{MenuSystem, handle_button_input};
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
 
+pub struct DisplayPins {
+    pub spi: Peri<'static, SPI0>,
+    pub sck: Peri<'static, PIN_22>,
+    pub mosi: Peri<'static, PIN_23>,
+    pub dma: Peri<'static, DMA_CH0>,
+    pub cs: Output<'static>,
+    pub dc: Output<'static>,
+    pub reset: Output<'static>,
+}
+
 #[embassy_executor::task]
 pub async fn display_task(
-    spi: Peri<'static, SPI0>,
-    sck: Peri<'static, PIN_22>,
-    mosi: Peri<'static, PIN_23>,
-    dma: Peri<'static, DMA_CH0>,
-    cs: Output<'static>,
-    dc: Output<'static>,
-    mut reset: Output<'static>,
+    pins: DisplayPins,
     receiver: Receiver<'static, CriticalSectionRawMutex, DisplayData, 2>,
 ) {
+    let DisplayPins {
+        spi,
+        sck,
+        mosi,
+        dma,
+        cs,
+        dc,
+        mut reset,
+    } = pins;
+
     use embassy_rp::spi::Config as SpiConfig;
     use embassy_time::Delay;
     let mut delay = Delay;
@@ -86,7 +97,7 @@ pub async fn display_task(
             &data,
             next_update_instant.as_micros(),
             startup_instant.as_micros(),
-            &settings,
+            settings,
         );
 
         // Draw menu overlay (if applicable)

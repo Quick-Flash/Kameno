@@ -7,7 +7,6 @@ mod storage;
 mod ui;
 
 use embassy_executor::{Executor, Spawner};
-use embassy_futures;
 use embassy_rp::clocks::{ClockConfig, CoreVoltage};
 use embassy_rp::config::Config as RpConfig;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
@@ -24,11 +23,11 @@ use defmt_rtt as _;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
-use led::led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
+use led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use supren_core::display::DisplayData;
 use ui::{DisplayChannel, display_task};
 
-use crate::mcp23017::mcp23017::Mcp23017;
+use crate::mcp23017::Mcp23017;
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
@@ -36,6 +35,7 @@ use storage::init_storage;
 use supren_core::io::{RadioIO, RadioIOState};
 
 // Import from core
+use crate::ui::display::DisplayPins;
 use supren_core::{App, AppConfig};
 
 // Bind interrupts
@@ -70,6 +70,8 @@ async fn main_loop_task() {
     let sender = DISPLAY_CHANNEL.sender();
     let mut io_state: RadioIOState = RadioIOState::empty();
 
+    let mut next_update_instant = Instant::now();
+
     loop {
         let frame_start = Instant::now();
 
@@ -100,8 +102,8 @@ async fn main_loop_task() {
         };
         sender.try_send(data).ok();
 
-        // No conversion needed!
-        Timer::after(app.target_frame_duration()).await;
+        next_update_instant += app.target_frame_duration();
+        Timer::at(next_update_instant).await;
 
         // Record frame timing
         let time_spent_us = frame_start.elapsed().as_micros() as u32;
@@ -210,11 +212,17 @@ async fn main(spawner: Spawner) {
                 let dc = Output::new(p.PIN_25, Level::High);
                 let reset = Output::new(p.PIN_24, Level::High);
 
-                spawner
-                    .spawn(display_task(
-                        p.SPI0, p.PIN_22, p.PIN_23, p.DMA_CH0, cs, dc, reset, receiver,
-                    ))
-                    .unwrap();
+                let pins = DisplayPins {
+                    spi: p.SPI0,
+                    sck: p.PIN_22,
+                    mosi: p.PIN_23,
+                    dma: p.DMA_CH0,
+                    cs,
+                    dc,
+                    reset,
+                };
+
+                spawner.spawn(display_task(pins, receiver)).unwrap();
 
                 // MCP23017 task setup
                 let mut i2c_config = i2c::Config::default();

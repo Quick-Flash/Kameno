@@ -5,7 +5,7 @@ use embedded_graphics::{
     text::{Alignment, Baseline, LineHeight, Text, TextStyle, TextStyleBuilder},
 };
 
-use crate::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
+use crate::display::DISPLAY_WIDTH;
 
 #[derive(Clone, Copy)]
 pub enum Font {

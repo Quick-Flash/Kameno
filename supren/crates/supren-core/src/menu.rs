@@ -8,12 +8,11 @@ use embedded_graphics::{
 };
 
 use crate::display::DISPLAY_WIDTH;
-use crate::io::{ButtonAction, RadioIOState, UIButtons};
+use crate::io::{ButtonAction, UIButtons};
 
 // Color constants for binary display
 const COLOR_TEXT: BinaryColor = BinaryColor::On;
 const COLOR_HIGHLIGHT: BinaryColor = BinaryColor::On;
-const COLOR_BORDER: BinaryColor = BinaryColor::On;
 const COLOR_BACKGROUND: BinaryColor = BinaryColor::Off;
 
 const MENU_OVERLAY_PADDING: i32 = 10;
