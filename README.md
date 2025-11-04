@@ -31,9 +31,9 @@ Supren comes from Esperanto meaning upwards.
     - [x] Automatically copy the .uf2 file
     - [ ] Automatically flash via debugger probe
   - [x] Show memory usage on compile like PX4/Betaflight
-- [ ] Buttons and switch support
+- [x] Buttons and switch support
 - [x] mcp23017 support
-- [ ] button/switch mapping
+- [x] button/switch mapping
 - [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
 - [ ] Simple ci/cd
   - [ ] Setup forgejo actions self hosted on a dedicated pc (raspi or something) https://docs.codeberg.org/ci/actions/
@@ -65,8 +65,8 @@ Supren comes from Esperanto meaning upwards.
   - [ ] A way to show the memory we will be using to store profiles
   - [ ] Compile time errors if that memory usage is too high
 - [ ] Audio support
-- [ ] Dual core support
-- [ ] Overclocking support
+- [x] Dual core support
+- [x] Overclocking support
 - [ ] ELRS support
 - [ ] CRSF support
 - [ ] Calibration wizard (stick middle, and ends, and which switch is mapped to what)
