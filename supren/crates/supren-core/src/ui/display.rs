@@ -9,10 +9,10 @@ use embedded_graphics::{
 };
 use heapless::String;
 
-use crate::font::{Font, TextLayout};
 use crate::io::RadioIOState;
-use crate::menu::MenuState;
 use crate::settings::GlobalSettings;
+use crate::ui::font::{Font, TextLayout};
+use crate::ui::menu::MenuState;
 
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;
@@ -131,7 +131,7 @@ fn render_startup<D>(
 
     if current_y <= SUPREN_Y - 10 {
         let raw_supren: ImageRaw<BinaryColor> = ImageRaw::new(
-            include_bytes!("../../../../assets/Supren-v2.raw"),
+            include_bytes!("../../../../../assets/Supren-v2.raw"),
             SUPREN_WIDTH,
         );
 
@@ -154,7 +154,7 @@ fn render_startup<D>(
     .ok();
 
     let raw_quetzal: ImageRaw<BinaryColor> = ImageRaw::new(
-        include_bytes!("../../../../assets/quetzalcoatlus-v2.raw"),
+        include_bytes!("../../../../../assets/quetzalcoatlus-v2.raw"),
         QUETZAL_WIDTH,
     );
 

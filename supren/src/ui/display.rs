@@ -11,8 +11,8 @@ use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
-use supren_core::display::DisplayData;
-use supren_core::menu::{MenuSystem, handle_button_input};
+use supren_core::ui::display::DisplayData;
+use supren_core::ui::menu::{MenuSystem, handle_button_input};
 
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
@@ -97,7 +97,7 @@ pub async fn display_task(
         disp.clear();
 
         // Render the current state using core logic
-        supren_core::display::render_display(
+        supren_core::ui::display::render_display(
             &mut disp,
             &menu_system.current_page,
             &data,

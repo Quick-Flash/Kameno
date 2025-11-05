@@ -7,8 +7,8 @@ use embedded_graphics::{
     text::{Alignment, Text},
 };
 
-use crate::display::DISPLAY_WIDTH;
 use crate::io::{ButtonAction, UIButtons};
+use crate::ui::display::DISPLAY_WIDTH;
 
 // Color constants for binary display
 const COLOR_TEXT: BinaryColor = BinaryColor::On;

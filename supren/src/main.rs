@@ -24,7 +24,7 @@ use panic_probe as _;
 
 use driver::mcp23017::Mcp23017;
 use driver::smart_led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
-use supren_core::display::DisplayData;
+use supren_core::ui::display::DisplayData;
 use ui::{DisplayChannel, display_task};
 
 use crate::storage::{
