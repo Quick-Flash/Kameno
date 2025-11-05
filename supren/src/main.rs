@@ -1,8 +1,7 @@
 #![no_std]
 #![no_main]
 
-mod led;
-mod mcp23017;
+mod driver;
 mod storage;
 mod ui;
 
@@ -23,11 +22,11 @@ use defmt_rtt as _;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
-use led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
+use driver::mcp23017::Mcp23017;
+use driver::smart_led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
 use supren_core::display::DisplayData;
 use ui::{DisplayChannel, display_task};
 
-use crate::mcp23017::Mcp23017;
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
