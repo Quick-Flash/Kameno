@@ -4,7 +4,7 @@ use embassy_rp::{Peri, spi};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver};
 
-use crate::UI_STATE;
+use crate::UI_CONTROLS;
 use crate::storage::get_cached_global_settings;
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
@@ -12,7 +12,7 @@ use embassy_time::{Duration, Instant, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
 use supren_core::ui::display::DisplayData;
-use supren_core::ui::menu::{MenuSystem, handle_button_input};
+use supren_core::ui::menu::{MenuSystem, handle_ui_controls};
 
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
@@ -82,8 +82,8 @@ pub async fn display_task(
     // Main display loop
     loop {
         // Handle button input
-        if let Some(ui_state) = UI_STATE.try_take() {
-            handle_button_input(&mut menu_system, ui_state);
+        if let Some(ui_controls) = UI_CONTROLS.try_take() {
+            handle_ui_controls(&mut menu_system, ui_controls);
         }
 
         if let Ok(new_data) = receiver.try_receive() {

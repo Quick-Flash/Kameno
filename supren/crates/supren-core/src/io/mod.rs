@@ -70,14 +70,16 @@ pub struct ThreePositionState {
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum EncoderAction {
-    Clockwise,
-    CounterClockwise,
+    ClockwiseBetween,
+    CounterClockwiseBetween,
+    ClockwiseDetent,
+    CounterClockwiseDetent,
     None,
 }
 
 // Organized state groups
 #[derive(Copy, Clone)]
-pub struct UIButtons {
+pub struct UIControls {
     pub left: ButtonAction,
     pub up: ButtonAction,
     pub right: ButtonAction,
@@ -106,7 +108,7 @@ pub struct Switches {
 
 #[derive(Copy, Clone)]
 pub struct RadioIOState {
-    pub ui: UIButtons,
+    pub ui: UIControls,
     pub trims: TrimButtons,
     pub switches: Switches,
 }
@@ -114,7 +116,7 @@ pub struct RadioIOState {
 impl RadioIOState {
     pub fn empty() -> RadioIOState {
         RadioIOState {
-            ui: UIButtons {
+            ui: UIControls {
                 left: ButtonAction::None,
                 up: ButtonAction::None,
                 right: ButtonAction::None,
@@ -391,28 +393,68 @@ impl ThreePosSwitch {
     }
 }
 
-struct Encoder {
+pub struct Encoder {
     last_state: u8,
+    progress: i8, // -2..2 used to track a full rotation section
 }
 
 impl Encoder {
-    fn new() -> Encoder {
-        Encoder { last_state: 0 }
+    pub fn new() -> Self {
+        Self {
+            last_state: 0,
+            progress: 0,
+        }
     }
 
-    fn update(&mut self, a: bool, b: bool) -> EncoderAction {
-        let current_state = ((a as u8) << 1) | (b as u8);
+    pub fn update(&mut self, a: bool, b: bool) -> EncoderAction {
+        let current = ((a as u8) << 1) | (b as u8);
         let last = self.last_state;
+        self.last_state = current;
 
-        let action = match (last, current_state) {
-            (0b00, 0b01) | (0b01, 0b11) | (0b11, 0b10) | (0b10, 0b00) => EncoderAction::Clockwise,
-            (0b00, 0b10) | (0b10, 0b11) | (0b11, 0b01) | (0b01, 0b00) => {
-                EncoderAction::CounterClockwise
-            }
-            _ => EncoderAction::None,
+        let is_detent = current == 0b00 || current == 0b11;
+
+        let delta = match (last, current) {
+            // CW transitions
+            (0b00, 0b01) | (0b01, 0b11) | (0b11, 0b10) | (0b10, 0b00) => 1,
+
+            // CCW transitions
+            (0b00, 0b10) | (0b10, 0b11) | (0b11, 0b01) | (0b01, 0b00) => -1,
+
+            _ => 0,
         };
 
-        self.last_state = current_state;
+        // No movement ⇒ no event
+        if delta == 0 {
+            return EncoderAction::None;
+        }
+
+        self.progress += delta;
+        // Between-detents events
+        if !is_detent {
+            return if delta > 0 {
+                EncoderAction::ClockwiseBetween
+            } else {
+                EncoderAction::CounterClockwiseBetween
+            };
+        }
+
+        // Only fire a detent if full detent cycle achieved
+        if self.progress >= 2 {
+            self.progress = 0;
+            return EncoderAction::ClockwiseDetent;
+        } else if self.progress <= -2 {
+            self.progress = 0;
+            return EncoderAction::CounterClockwiseDetent;
+        }
+
+        // Return to detent without enough motion → reset progress, no detent event
+        let action = if delta == 1 {
+            EncoderAction::ClockwiseBetween
+        } else {
+            EncoderAction::CounterClockwiseBetween
+        };
+
+        self.progress = 0;
         action
     }
 }
@@ -687,7 +729,7 @@ impl RadioIO {
         );
 
         RadioIOState {
-            ui: UIButtons {
+            ui: UIControls {
                 left: ui_actions[0],
                 up: ui_actions[1],
                 right: ui_actions[2],
@@ -792,26 +834,78 @@ mod tests {
     fn test_encoder_clockwise() {
         let mut encoder = Encoder::new();
 
-        // Simulate clockwise rotation
         assert_eq!(encoder.update(false, false), EncoderAction::None);
-        assert_eq!(encoder.update(false, true), EncoderAction::Clockwise);
-        assert_eq!(encoder.update(true, true), EncoderAction::Clockwise);
-        assert_eq!(encoder.update(true, false), EncoderAction::Clockwise);
-        assert_eq!(encoder.update(false, false), EncoderAction::Clockwise);
+        assert_eq!(encoder.update(false, true), EncoderAction::ClockwiseBetween);
+        assert_eq!(encoder.update(true, true), EncoderAction::ClockwiseDetent);
+        assert_eq!(encoder.update(true, false), EncoderAction::ClockwiseBetween);
+        assert_eq!(encoder.update(false, false), EncoderAction::ClockwiseDetent);
     }
 
     #[test]
     fn test_encoder_counter_clockwise() {
         let mut encoder = Encoder::new();
 
-        // Simulate counter-clockwise rotation
         assert_eq!(encoder.update(false, false), EncoderAction::None);
-        assert_eq!(encoder.update(true, false), EncoderAction::CounterClockwise);
-        assert_eq!(encoder.update(true, true), EncoderAction::CounterClockwise);
-        assert_eq!(encoder.update(false, true), EncoderAction::CounterClockwise);
+        assert_eq!(
+            encoder.update(true, false),
+            EncoderAction::CounterClockwiseBetween
+        );
+        assert_eq!(
+            encoder.update(true, true),
+            EncoderAction::CounterClockwiseDetent
+        );
+        assert_eq!(
+            encoder.update(false, true),
+            EncoderAction::CounterClockwiseBetween
+        );
         assert_eq!(
             encoder.update(false, false),
-            EncoderAction::CounterClockwise
+            EncoderAction::CounterClockwiseDetent
+        );
+    }
+
+    #[test]
+    fn test_encoder_no_partial_detent() {
+        let mut encoder = Encoder::new();
+
+        assert_eq!(encoder.update(false, false), EncoderAction::None); // 00
+        assert_eq!(encoder.update(false, true), EncoderAction::ClockwiseBetween); // 01
+        assert_eq!(
+            encoder.update(false, false),
+            EncoderAction::CounterClockwiseBetween
+        ); // back to 00, no detent
+    }
+
+    #[test]
+    fn test_encoder_reverse_midway() {
+        let mut encoder = Encoder::new();
+
+        assert_eq!(encoder.update(false, false), EncoderAction::None); // 00
+        assert_eq!(encoder.update(false, true), EncoderAction::ClockwiseBetween); // 01
+        assert_eq!(encoder.update(true, true), EncoderAction::ClockwiseDetent); // 11
+
+        // Reverse direction!
+        assert_eq!(
+            encoder.update(false, true),
+            EncoderAction::CounterClockwiseBetween
+        ); // 01
+
+        // Back to detent = no detent event
+        assert_eq!(
+            encoder.update(false, false),
+            EncoderAction::CounterClockwiseDetent
+        );
+    }
+
+    #[test]
+    fn test_encoder_wiggle_between_both() {
+        let mut encoder = Encoder::new();
+
+        assert_eq!(encoder.update(false, false), EncoderAction::None);
+        assert_eq!(encoder.update(false, true), EncoderAction::ClockwiseBetween);
+        assert_eq!(
+            encoder.update(false, false),
+            EncoderAction::CounterClockwiseBetween
         );
     }
 

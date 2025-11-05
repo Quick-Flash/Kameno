@@ -1,3 +1,6 @@
+use crate::EncoderAction;
+use crate::io::{ButtonAction, UIControls};
+use crate::ui::display::DISPLAY_WIDTH;
 use embassy_time::Instant;
 use embedded_graphics::{
     mono_font::{MonoTextStyle, ascii::FONT_6X10},
@@ -6,9 +9,6 @@ use embedded_graphics::{
     primitives::{PrimitiveStyle, Rectangle},
     text::{Alignment, Text},
 };
-
-use crate::io::{ButtonAction, UIButtons};
-use crate::ui::display::DISPLAY_WIDTH;
 
 // Color constants for binary display
 const COLOR_TEXT: BinaryColor = BinaryColor::On;
@@ -222,24 +222,26 @@ pub enum MenuAction {
     Exit,
 }
 
-fn menu_selection_state(menu: &mut MenuSystem, button_state: UIButtons) -> MenuAction {
+fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
     // Menu is open, handle navigation
-    if button_state.up == ButtonAction::Pressed
-        || button_state.up == ButtonAction::Held
-        || button_state.up == ButtonAction::HeldRepeating
+    if ui_controls.up == ButtonAction::Pressed
+        || ui_controls.up == ButtonAction::Held
+        || ui_controls.up == ButtonAction::HeldRepeating
+        || ui_controls.encoder == EncoderAction::ClockwiseDetent
     {
         menu.navigate_up();
         MenuAction::None
-    } else if button_state.down == ButtonAction::Pressed
-        || button_state.down == ButtonAction::Held
-        || button_state.down == ButtonAction::HeldRepeating
+    } else if ui_controls.down == ButtonAction::Pressed
+        || ui_controls.down == ButtonAction::Held
+        || ui_controls.down == ButtonAction::HeldRepeating
+        || ui_controls.encoder == EncoderAction::CounterClockwiseDetent
     {
         menu.navigate_down();
         MenuAction::None
-    } else if button_state.left == ButtonAction::Pressed {
+    } else if ui_controls.left == ButtonAction::Pressed {
         menu.menu_open = false;
         MenuAction::None
-    } else if button_state.center == ButtonAction::Pressed {
+    } else if ui_controls.center == ButtonAction::Pressed {
         menu.select_current();
         MenuAction::None
     } else {
@@ -247,11 +249,11 @@ fn menu_selection_state(menu: &mut MenuSystem, button_state: UIButtons) -> MenuA
     }
 }
 
-pub fn handle_button_input(menu: &mut MenuSystem, button_state: UIButtons) -> MenuAction {
+pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
     match menu.current_page {
         MenuState::Startup { .. } => {
             // During startup, allow skipping to main menu
-            if button_state.center == ButtonAction::Held {
+            if ui_controls.center == ButtonAction::Held {
                 menu.goto_main();
                 MenuAction::GotoPage(MenuState::MainMenu)
             } else {
@@ -260,10 +262,10 @@ pub fn handle_button_input(menu: &mut MenuSystem, button_state: UIButtons) -> Me
         }
         MenuState::MainMenu => {
             if menu.menu_open {
-                menu_selection_state(menu, button_state)
+                menu_selection_state(menu, ui_controls)
             } else {
                 // Menu is closed, only respond to Select to open it
-                if button_state.center == ButtonAction::Held {
+                if ui_controls.center == ButtonAction::Held {
                     menu.toggle_menu();
                     MenuAction::None
                 } else {
@@ -274,10 +276,10 @@ pub fn handle_button_input(menu: &mut MenuSystem, button_state: UIButtons) -> Me
         }
         MenuState::Calibration => {
             if menu.menu_open {
-                menu_selection_state(menu, button_state)
+                menu_selection_state(menu, ui_controls)
             } else {
                 // Menu is closed, only respond to Select to open it
-                if button_state.center == ButtonAction::Held {
+                if ui_controls.center == ButtonAction::Held {
                     menu.toggle_menu();
                     MenuAction::None
                 } else {
@@ -288,10 +290,10 @@ pub fn handle_button_input(menu: &mut MenuSystem, button_state: UIButtons) -> Me
         }
         MenuState::Settings => {
             if menu.menu_open {
-                menu_selection_state(menu, button_state)
+                menu_selection_state(menu, ui_controls)
             } else {
                 // Menu is closed, only respond to Select to open it
-                if button_state.center == ButtonAction::Held {
+                if ui_controls.center == ButtonAction::Held {
                     menu.toggle_menu();
                     MenuAction::None
                 } else {
@@ -302,10 +304,10 @@ pub fn handle_button_input(menu: &mut MenuSystem, button_state: UIButtons) -> Me
         }
         MenuState::About => {
             if menu.menu_open {
-                menu_selection_state(menu, button_state)
+                menu_selection_state(menu, ui_controls)
             } else {
                 // Menu is closed, only respond to Select to open it
-                if button_state.center == ButtonAction::Held {
+                if ui_controls.center == ButtonAction::Held {
                     menu.toggle_menu();
                     MenuAction::None
                 } else {

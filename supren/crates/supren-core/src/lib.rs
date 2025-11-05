@@ -9,7 +9,7 @@ pub mod ui;
 pub use app::{App, AppConfig, AppState};
 pub use io::{
     ButtonAction, EncoderAction, RadioIO, RadioIOConfig, RadioIOState, SwitchAction, Switches,
-    ThreePosSwitchPosition, TrimButtons, TwoPosSwitchPosition, UIButtons,
+    ThreePosSwitchPosition, TrimButtons, TwoPosSwitchPosition, UIControls,
 };
 pub use settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
 pub use ui::display::DisplayData;
