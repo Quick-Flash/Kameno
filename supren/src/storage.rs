@@ -22,6 +22,27 @@ const STORAGE_SIZE: usize = 16 * 1024;
 const STORAGE_START: u32 = (FLASH_SIZE - STORAGE_SIZE) as u32;
 const STORAGE_END: u32 = FLASH_SIZE as u32;
 
+const ESTIMATED_FLASH_USAGE: usize = {
+    const ITEM_OVERHEAD: usize = 8; // Header + CRC
+    const ALIGNMENT: usize = 4;
+
+    // Calculate aligned size for each item
+    const fn aligned_size(data_size: usize) -> usize {
+        let total = data_size + ITEM_OVERHEAD;
+        total.div_ceil(ALIGNMENT) * ALIGNMENT
+    }
+
+    let global_settings_size = aligned_size(GlobalSettings::POSTCARD_MAX_SIZE);
+    let single_profile_size = aligned_size(Profile::POSTCARD_MAX_SIZE);
+
+    global_settings_size + (single_profile_size * NUM_PROFILES)
+};
+
+const _: () = assert!(
+    ESTIMATED_FLASH_USAGE <= STORAGE_SIZE,
+    "Persistent storage overflow! Reduce persistent storage usage!"
+);
+
 // Maximum data size is the larger of GlobalSettings or a single Profile
 const MAX_DATA_SIZE: usize = const {
     let global = GlobalSettings::POSTCARD_MAX_SIZE;

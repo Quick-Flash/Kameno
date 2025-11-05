@@ -4,8 +4,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
 use postcard::experimental::max_size::MaxSize;
+use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
 
 type DynError = Box<dyn std::error::Error>;
 
@@ -508,7 +508,16 @@ fn clippy() -> Result<(), DynError> {
     println!("🧹 Running Clippy on xtask (host)...");
     run_command(
         "cargo",
-        ["clippy", "-p", "xtask", "--", "-D", "warnings"],
+        [
+            "clippy",
+            "-p",
+            "xtask",
+            "--all-features",
+            "--no-deps",
+            "--",
+            "-D",
+            "warnings",
+        ],
         &project_root(),
     )?;
     Ok(())
@@ -734,15 +743,13 @@ fn estimate_persistent_flash_usage() -> u64 {
     // Calculate aligned size for each item
     fn aligned_size(data_size: u64) -> u64 {
         let total = data_size + ITEM_OVERHEAD;
-        ((total + ALIGNMENT - 1) / ALIGNMENT) * ALIGNMENT
+        total.div_ceil(ALIGNMENT) * ALIGNMENT
     }
 
     let global_settings_size = aligned_size(GlobalSettings::POSTCARD_MAX_SIZE as u64);
     let single_profile_size = aligned_size(Profile::POSTCARD_MAX_SIZE as u64);
 
-    let total = global_settings_size + (single_profile_size * NUM_PROFILES as u64);
-
-    total
+    global_settings_size + (single_profile_size * NUM_PROFILES as u64)
 }
 
 fn format_size(bytes: u64) -> String {
