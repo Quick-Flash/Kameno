@@ -1,0 +1,89 @@
+use crate::driver::mcp23017::Mcp23017;
+use crate::storage::get_cached_global_settings;
+use embassy_rp::gpio::Input;
+use embassy_rp::i2c;
+use embassy_rp::peripherals::I2C1;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Instant, Timer};
+use supren_core::{RadioIO, RadioIOState, UIControls};
+
+pub static IO_STATE: Signal<CriticalSectionRawMutex, RadioIOState> = Signal::new();
+pub static UI_CONTROLS: Signal<CriticalSectionRawMutex, UIControls> = Signal::new();
+
+#[embassy_executor::task]
+pub async fn mcp23017_task(
+    i2c: i2c::I2c<'static, I2C1, i2c::Async>,
+    mut inta_pin: Input<'static>,
+    mut intb_pin: Input<'static>,
+) {
+    let mut expander = Mcp23017::new_default(i2c);
+
+    let mut mcp_exists = false;
+    for _ in 0..10 {
+        match expander.read_register(0x00).await {
+            Ok(_) => {
+                mcp_exists = true;
+                break;
+            }
+            Err(_) => {
+                Timer::after_millis(5).await;
+            }
+        }
+    }
+
+    if !mcp_exists {
+        defmt::warn!("No MCP23017 detected, disabling expander task");
+        return;
+    }
+
+    // Configure MCP23017
+    expander.set_direction(0xFFFF).await.unwrap();
+    expander.set_pullups(0xFFFF).await.unwrap();
+    expander.write_register(0x04, 0xFF).await.unwrap(); // GPINTENA
+    expander.write_register(0x05, 0xFF).await.unwrap(); // GPINTENB
+
+    // Set interrupt on change (not compared to DEFVAL)
+    expander.write_register(0x02, 0x00).await.unwrap(); // INTCONA
+    expander.write_register(0x03, 0x00).await.unwrap(); // INTCONB
+
+    expander.configure_iocon(0x00).await.unwrap();
+
+    // Read initial state to clear any pending interrupts
+    let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
+
+    let mut radio_io = RadioIO::new(Instant::now());
+    let mut previous_state = initial_state;
+
+    loop {
+        // Wait for either interrupt pin to go low or the timer to pass
+        embassy_futures::select::select3(
+            inta_pin.wait_for_low(),
+            intb_pin.wait_for_low(),
+            Timer::after_millis(50),
+        )
+        .await;
+
+        let current_state = expander.read_gpio().await.unwrap_or(previous_state);
+
+        let io_changed = current_state ^ previous_state;
+
+        let now = Instant::now();
+
+        let radio_state = radio_io.update(
+            &get_cached_global_settings().io_config,
+            current_state as u32,
+            io_changed as u32,
+            now,
+        );
+
+        // Signal the raw state if other tasks need it
+        IO_STATE.signal(radio_state);
+        UI_CONTROLS.signal(radio_state.ui);
+
+        previous_state = current_state;
+
+        // Small delay for debounce
+        Timer::after_micros(500).await;
+    }
+}

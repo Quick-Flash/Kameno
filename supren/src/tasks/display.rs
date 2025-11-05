@@ -4,8 +4,8 @@ use embassy_rp::{Peri, spi};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Receiver};
 
-use crate::UI_CONTROLS;
 use crate::storage::get_cached_global_settings;
+use crate::tasks::mcp23017::UI_CONTROLS;
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
 use embassy_time::{Duration, Instant, Timer};
