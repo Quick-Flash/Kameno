@@ -1,13 +1,13 @@
 // TODO RENAME/REMOVE THIS
 
-use embassy_sync::channel::Channel;
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
-use embassy_time::{Instant, Timer};
-use supren_core::{App, AppConfig, DisplayData, RadioIOState};
 use crate::tasks::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
+use embassy_sync::channel::Channel;
+use embassy_time::{Instant, Timer};
+use supren_core::{App, AppConfig, DisplayData, RadioIOState};
 
 pub static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
 
