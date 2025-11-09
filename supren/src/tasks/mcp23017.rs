@@ -66,14 +66,11 @@ pub async fn mcp23017_task(
 
         let current_state = expander.read_gpio().await.unwrap_or(previous_state);
 
-        let io_changed = current_state ^ previous_state;
-
         let now = Instant::now();
 
         let radio_state = radio_io.update(
             &get_cached_global_settings().io_config,
             current_state as u32,
-            io_changed as u32,
             now,
         );
 

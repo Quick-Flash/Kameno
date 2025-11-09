@@ -20,6 +20,10 @@ impl Encoder {
         let last = self.last_state;
         self.last_state = current;
 
+        if self.last_state == last {
+            return EncoderAction::None;
+        }
+
         let is_detent = current == 0b00 || current == 0b11;
 
         let delta = match (last, current) {

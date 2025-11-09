@@ -1,21 +1,5 @@
-use crate::io::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
-use crate::{
-    ButtonAction, EncoderAction, SwitchAction, ThreePosSwitchPosition, TwoPosSwitchPosition,
-};
-
-#[derive(Copy, Clone, Debug)]
-pub struct TwoPositionState {
-    pub position: TwoPosSwitchPosition,
-    pub action: SwitchAction,
-    pub switched: bool,
-}
-
-#[derive(Copy, Clone, Debug)]
-pub struct ThreePositionState {
-    pub position: ThreePosSwitchPosition,
-    pub action: SwitchAction,
-    pub switched: bool,
-}
+use crate::io::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT, TrimButtonAction};
+use crate::{ButtonAction, EncoderAction, ThreePosSwitchPosition, TwoPosSwitchPosition};
 
 #[derive(Copy, Clone)]
 pub struct UIControls {
@@ -29,20 +13,20 @@ pub struct UIControls {
 
 #[derive(Copy, Clone)]
 pub struct TrimButtons {
-    pub roll_up: ButtonAction,
-    pub roll_down: ButtonAction,
-    pub pitch_up: ButtonAction,
-    pub pitch_down: ButtonAction,
-    pub yaw_up: ButtonAction,
-    pub yaw_down: ButtonAction,
-    pub throttle_up: ButtonAction,
-    pub throttle_down: ButtonAction,
+    pub roll_up: TrimButtonAction,
+    pub roll_down: TrimButtonAction,
+    pub pitch_up: TrimButtonAction,
+    pub pitch_down: TrimButtonAction,
+    pub yaw_up: TrimButtonAction,
+    pub yaw_down: TrimButtonAction,
+    pub throttle_up: TrimButtonAction,
+    pub throttle_down: TrimButtonAction,
 }
 
 #[derive(Copy, Clone, Debug)]
 pub struct Switches {
-    pub two_pos: [TwoPositionState; TWO_POS_SWITCH_MAX_COUNT],
-    pub three_pos: [ThreePositionState; THREE_POS_SWITCH_MAX_COUNT],
+    pub two_pos: [TwoPosSwitchPosition; TWO_POS_SWITCH_MAX_COUNT],
+    pub three_pos: [ThreePosSwitchPosition; THREE_POS_SWITCH_MAX_COUNT],
 }
 
 #[derive(Copy, Clone)]
@@ -64,26 +48,18 @@ impl RadioIOState {
                 encoder: EncoderAction::None,
             },
             trims: TrimButtons {
-                roll_up: ButtonAction::None,
-                roll_down: ButtonAction::None,
-                pitch_up: ButtonAction::None,
-                pitch_down: ButtonAction::None,
-                yaw_up: ButtonAction::None,
-                yaw_down: ButtonAction::None,
-                throttle_up: ButtonAction::None,
-                throttle_down: ButtonAction::None,
+                roll_up: TrimButtonAction::None,
+                roll_down: TrimButtonAction::None,
+                pitch_up: TrimButtonAction::None,
+                pitch_down: TrimButtonAction::None,
+                yaw_up: TrimButtonAction::None,
+                yaw_down: TrimButtonAction::None,
+                throttle_up: TrimButtonAction::None,
+                throttle_down: TrimButtonAction::None,
             },
             switches: Switches {
-                two_pos: [TwoPositionState {
-                    position: TwoPosSwitchPosition::Low,
-                    action: SwitchAction::None,
-                    switched: false,
-                }; TWO_POS_SWITCH_MAX_COUNT],
-                three_pos: [ThreePositionState {
-                    position: ThreePosSwitchPosition::Low,
-                    action: SwitchAction::None,
-                    switched: false,
-                }; THREE_POS_SWITCH_MAX_COUNT],
+                two_pos: [TwoPosSwitchPosition::Low; TWO_POS_SWITCH_MAX_COUNT],
+                three_pos: [ThreePosSwitchPosition::Low; THREE_POS_SWITCH_MAX_COUNT],
             },
         }
     }

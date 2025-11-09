@@ -10,11 +10,12 @@ pub enum ButtonAction {
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-pub enum SwitchAction {
+pub enum TrimButtonAction {
     None,
-    Moved,
-    Tapped,
-    DoubleTapped,
+    Pressed,
+    Released,
+    Held,
+    HeldRepeating,
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]

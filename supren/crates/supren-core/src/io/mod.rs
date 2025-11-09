@@ -6,6 +6,7 @@ mod encoder;
 mod radio_io;
 mod state;
 mod switch;
+mod trim_button;
 
 pub use actions::*;
 pub use config::*;
