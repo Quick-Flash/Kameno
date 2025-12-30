@@ -17,14 +17,12 @@ impl Default for AppConfig {
 
 pub struct AppState {
     pub counter: u32,
-    pub last_frame_duration_us: u32,
 }
 
 impl AppState {
     pub fn new(initial_counter: u32) -> Self {
         Self {
             counter: initial_counter,
-            last_frame_duration_us: 1000,
         }
     }
 }
@@ -66,21 +64,12 @@ impl App {
         self.state.counter = self.state.counter.wrapping_add(1);
     }
 
-    /// Record how long the last frame took
-    pub fn record_frame_time(&mut self, duration_us: u32) {
-        self.state.last_frame_duration_us = duration_us.max(1);
-    }
-
     pub fn counter(&self) -> u32 {
         self.state.counter
     }
 
     pub fn set_counter(&mut self, counter: u32) {
         self.state.counter = counter;
-    }
-
-    pub fn last_frame_duration_us(&self) -> u32 {
-        self.state.last_frame_duration_us
     }
 
     pub fn target_fps(&self) -> u16 {
@@ -135,18 +124,6 @@ mod tests {
         assert!(!app.should_save(Instant::from_micros(5_000_000))); // 5 seconds
         assert!(app.should_save(app.last_save_instant + Duration::from_micros(10_000_000))); // 10 seconds
         assert!(app.should_save(app.last_save_instant + Duration::from_micros(15_000_000))); // 15 seconds
-    }
-
-    #[test]
-    fn test_frame_time_recording() {
-        let mut app = App::new(AppConfig::default(), 0, Instant::from_micros(0));
-
-        app.record_frame_time(5000);
-        assert_eq!(app.last_frame_duration_us(), 5000);
-
-        // Zero should become 1
-        app.record_frame_time(0);
-        assert_eq!(app.last_frame_duration_us(), 1);
     }
 
     #[test]

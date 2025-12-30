@@ -8,11 +8,13 @@ use crate::storage::get_cached_global_settings;
 use crate::tasks::mcp23017::UI_CONTROLS;
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::Instant;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
 use supren_core::ui::display::DisplayData;
 use supren_core::ui::menu::{MenuSystem, handle_ui_controls};
+use task_runtime::periodic_task;
+use task_runtime::task_handle::TaskHandle;
 
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
@@ -29,6 +31,7 @@ pub struct DisplayPins {
 
 #[embassy_executor::task]
 pub async fn display_task(
+    handle: &'static TaskHandle,
     pins: DisplayPins,
     receiver: Receiver<'static, CriticalSectionRawMutex, DisplayData, 2>,
 ) {
@@ -75,45 +78,44 @@ pub async fn display_task(
     // TODO allow this to be updated if the settings are updated
     let settings = get_cached_global_settings();
     let target_fps = settings.target_fps;
-    let target_frame_us: Duration = Duration::from_micros((1_000_000 / target_fps as u32) as u64);
-    let mut next_update_instant = Instant::now();
+    let target_frame_us = (1_000_000 / target_fps as u32) as u64;
     let startup_instant = Instant::now();
 
     // Main display loop
-    loop {
-        // Handle button input
-        if let Some(ui_controls) = UI_CONTROLS.try_take() {
-            handle_ui_controls(&mut menu_system, ui_controls);
+    periodic_task!(
+        handle: handle,
+        interval_us: target_frame_us,
+        {
+            // Handle button input
+            if let Some(ui_controls) = UI_CONTROLS.try_take() {
+                handle_ui_controls(&mut menu_system, ui_controls);
+            }
+
+            if let Ok(new_data) = receiver.try_receive() {
+                data = new_data;
+            }
+
+            // Check for transition conditions
+            menu_system.transition(get_cached_global_settings().startup_time_ms as u64);
+
+            // Clear display
+            disp.clear();
+
+            // Render the current state using core logic
+            supren_core::ui::display::render_display(
+                &mut disp,
+                &menu_system.current_page,
+                &data,
+                Instant::now().as_micros(),
+                startup_instant.as_micros(),
+                settings,
+            );
+
+            // Draw menu overlay (if applicable)
+            menu_system.draw_menu_overlay(&mut disp);
+
+            // Flush to physical display
+            disp.flush().await.unwrap();
         }
-
-        if let Ok(new_data) = receiver.try_receive() {
-            data = new_data;
-        }
-
-        // Check for transition conditions
-        menu_system.transition(get_cached_global_settings().startup_time_ms as u64);
-
-        // Clear display
-        disp.clear();
-
-        // Render the current state using core logic
-        supren_core::ui::display::render_display(
-            &mut disp,
-            &menu_system.current_page,
-            &data,
-            next_update_instant.as_micros(),
-            startup_instant.as_micros(),
-            settings,
-        );
-
-        // Draw menu overlay (if applicable)
-        menu_system.draw_menu_overlay(&mut disp);
-
-        // Flush to physical display
-        disp.flush().await.unwrap();
-
-        // Update at the configured FPS
-        next_update_instant += target_frame_us;
-        Timer::at(next_update_instant).await;
-    }
+    );
 }

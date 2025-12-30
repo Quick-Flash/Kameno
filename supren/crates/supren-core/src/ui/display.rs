@@ -66,7 +66,6 @@ impl<'a> Drawable for TransparentImage<'a> {
 #[derive(Clone, Copy)]
 pub struct DisplayData {
     pub counter: u32,
-    pub work_time_us: u32,
     pub target_fps: u16,
     pub target_frame_us: u64,
     pub io_state: RadioIOState,
@@ -171,13 +170,6 @@ where
 {
     use crate::io::ButtonAction;
 
-    let (fps_whole, fps_decimal) = if data.work_time_us > 0 {
-        let fps_x10 = 10_000_000 / data.work_time_us;
-        (fps_x10 / 10, fps_x10 % 10)
-    } else {
-        (0, 0)
-    };
-
     let mut layout = TextLayout::new(
         display,
         Font::LargeBold,
@@ -189,8 +181,6 @@ where
 
     layout.text(&format_array!("Count: {}", data.counter));
     layout.text(&format_array!("Target: {} FPS", data.target_fps));
-    layout.text(&format_array!("Work: {} us", data.work_time_us));
-    layout.text(&format_array!("FPS: {}.{}", fps_whole, fps_decimal));
 
     match data.io_state.ui.left {
         ButtonAction::None => layout.text("left none"),

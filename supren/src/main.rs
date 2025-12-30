@@ -19,14 +19,18 @@ use defmt_rtt as _;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
 use panic_probe as _;
 
-use driver::smart_led::{LED_BRIGHTNESS, LED_COLOR, LedColor, neopixel_task};
+use driver::smart_led::LedColor;
 use tasks::{display_task, main_loop_task, mcp23017_task};
+
+use task_runtime::spawn_task;
+use task_runtime::cpu_monitor::cpu_monitor_task;
 
 use storage::init_storage;
 
 // Import from core
 use crate::tasks::display::DisplayPins;
 use crate::tasks::main_loop::DISPLAY_CHANNEL;
+use crate::tasks::neopixel::{neopixel_task, LED_BRIGHTNESS, LED_COLOR};
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -58,6 +62,14 @@ async fn main(spawner: Spawner) {
         move || {
             let executor = EXECUTOR1.init(Executor::new());
             executor.run(|spawner| {
+                // first spawn the CPU task
+                spawn_task!(
+                    spawner = spawner,
+                    core = 1,
+                    name = "CPU_MONITOR",
+                    task = cpu_monitor_task(1_000_000)
+                );
+
                 // Initialize GPIO pins for display
                 let cs = Output::new(p.PIN_20, Level::High);
                 let dc = Output::new(p.PIN_25, Level::High);
@@ -73,8 +85,13 @@ async fn main(spawner: Spawner) {
                     reset,
                 };
 
-                spawner.spawn(display_task(pins, receiver)).unwrap();
-
+                spawn_task!(
+                    spawner = spawner,
+                    core = 1,
+                    name = "DISPLAY",
+                    task = display_task(pins, receiver)
+                );
+                
                 // MCP23017 task setup
                 let mut i2c_config = i2c::Config::default();
                 i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
@@ -83,22 +100,34 @@ async fn main(spawner: Spawner) {
                 let intb_pin = Input::new(p.PIN_6, Pull::Up);
                 let i2c = i2c::I2c::new_async(p.I2C1, p.PIN_3, p.PIN_2, Irqs, i2c_config);
 
-                spawner
-                    .spawn(mcp23017_task(i2c, inta_pin, intb_pin))
-                    .unwrap();
+                spawn_task!(
+                    spawner = spawner,
+                    core = 1,
+                    name = "MCP23017",
+                    task = mcp23017_task(i2c, inta_pin, intb_pin)
+                );
 
                 // Neopixel task setup
                 let Pio { common, sm0, .. } = Pio::new(p.PIO0, Irqs);
 
-                spawner
-                    .spawn(neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0))
-                    .unwrap();
+                spawn_task!(
+                    spawner = spawner,
+                    core = 1,
+                    name = "NEOPIXEL",
+                    task = neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0)
+                );
             });
         },
     );
 
     // Spawn main loop on core 0
-    spawner.spawn(main_loop_task()).unwrap();
+    spawn_task!(
+        spawner = spawner,
+        core = 1,
+        name = "MAIN_LOOP",
+        task = main_loop_task()
+    );
+
 
     Timer::after_millis(5000).await;
     LED_COLOR.signal(LedColor::Green);

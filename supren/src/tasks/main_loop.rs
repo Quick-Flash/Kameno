@@ -6,13 +6,17 @@ use crate::storage::{
 use crate::tasks::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
 use embassy_sync::channel::Channel;
-use embassy_time::{Instant, Timer};
+use embassy_time::Instant;
 use supren_core::{App, AppConfig, DisplayData, RadioIOState};
+use task_runtime::periodic_task;
+use task_runtime::task_handle::TaskHandle;
 
 pub static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
 
 #[embassy_executor::task]
-pub async fn main_loop_task() {
+pub async fn main_loop_task(
+    handle: &'static TaskHandle,
+) {
     // Get settings from storage
     let settings = get_cached_global_settings();
     let initial_counter = get_cached_active_profile().counter;
@@ -29,43 +33,35 @@ pub async fn main_loop_task() {
     let sender = DISPLAY_CHANNEL.sender();
     let mut io_state: RadioIOState = RadioIOState::empty();
 
-    let mut next_update_instant = Instant::now();
+    periodic_task!(
+        handle: handle,
+        interval_us: app.target_frame_us(),
+        {
+            // Update app logic
+            app.update();
 
-    loop {
-        let frame_start = Instant::now();
+            // Check if we should save
+            if app.should_save(Instant::now()) {
+                update_and_store_active_profile(|profile| {
+                    profile.counter = app.counter();
+                })
+                .await
+                .unwrap();
+            }
 
-        // Update app logic
-        app.update();
+            // Get latest IO state
+            if let Some(new_state) = IO_STATE.try_take() {
+                io_state = new_state;
+            }
 
-        // Check if we should save
-        if app.should_save(Instant::now()) {
-            update_and_store_active_profile(|profile| {
-                profile.counter = app.counter();
-            })
-            .await
-            .unwrap();
+            // Send data to display
+            let data = DisplayData {
+                counter: app.counter(),
+                target_fps: app.target_fps(),
+                target_frame_us: app.target_frame_us(),
+                io_state,
+            };
+            sender.try_send(data).ok();
         }
-
-        // Get latest IO state
-        if let Some(new_state) = IO_STATE.try_take() {
-            io_state = new_state;
-        }
-
-        // Send data to display
-        let data = DisplayData {
-            counter: app.counter(),
-            work_time_us: app.last_frame_duration_us(),
-            target_fps: app.target_fps(),
-            target_frame_us: app.target_frame_us(),
-            io_state,
-        };
-        sender.try_send(data).ok();
-
-        next_update_instant += app.target_frame_duration();
-        Timer::at(next_update_instant).await;
-
-        // Record frame timing
-        let time_spent_us = frame_start.elapsed().as_micros() as u32;
-        app.record_frame_time(time_spent_us);
-    }
+    );
 }

@@ -1,6 +1,7 @@
 pub mod display;
 pub mod main_loop;
 pub mod mcp23017;
+pub mod neopixel;
 
 // Re-export commonly used types for convenience
 pub use display::{DisplayChannel, display_task};

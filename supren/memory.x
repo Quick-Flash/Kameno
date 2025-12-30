@@ -33,6 +33,19 @@ SECTIONS {
         KEEP(*(.boot_info));
     } > FLASH
 
+    .tasks.core0 (NOLOAD) : ALIGN(4)
+    {
+        __start___tasks_core0 = .;
+        KEEP(*(.tasks.core0))
+        __stop___tasks_core0 = .;
+    } > SRAM4
+
+    .tasks.core1 (NOLOAD) : ALIGN(4)
+    {
+        __start___tasks_core1 = .;
+        KEEP(*(.tasks.core1))
+        __stop___tasks_core1 = .;
+    } > SRAM5
 } INSERT AFTER .vector_table;
 
 /* move .text to start /after/ the boot info */

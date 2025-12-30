@@ -1,16 +1,4 @@
-use embassy_rp::Peri;
-use embassy_rp::peripherals::{DMA_CH1, PIN_21, PIO0};
-use embassy_rp::{
-    pio::{Common, StateMachine},
-    pio_programs::ws2812::{PioWs2812, PioWs2812Program},
-};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Ticker};
 use smart_leds::RGB8;
-
-pub static LED_COLOR: Signal<CriticalSectionRawMutex, LedColor> = Signal::new();
-pub static LED_BRIGHTNESS: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
@@ -50,41 +38,5 @@ impl LedColor {
             ((g as u16 * brightness as u16) / 255) as u8,
             ((b as u16 * brightness as u16) / 255) as u8,
         )
-    }
-}
-
-#[embassy_executor::task]
-pub async fn neopixel_task(
-    neo: Peri<'static, PIN_21>,
-    dma: Peri<'static, DMA_CH1>,
-    mut common: Common<'static, PIO0>,
-    sm0: StateMachine<'static, PIO0, 0>,
-) {
-    let mut brightness: u8 = 25;
-    let mut current_color = LedColor::Red;
-
-    let mut data = [RGB8::default(); 1];
-    let program = PioWs2812Program::new(&mut common);
-    let mut ws2812 = PioWs2812::new(&mut common, sm0, dma, neo, &program);
-    ws2812.write(&data).await;
-
-    let mut ticker = Ticker::every(Duration::from_millis(100));
-
-    loop {
-        // Check for color updates
-        if let Some(new_color) = LED_COLOR.try_take() {
-            current_color = new_color;
-            data[0] = current_color.to_rgb8(brightness);
-            ws2812.write(&data).await;
-        }
-
-        // Check for brightness updates
-        if let Some(new_brightness) = LED_BRIGHTNESS.try_take() {
-            brightness = new_brightness;
-            data[0] = current_color.to_rgb8(brightness);
-            ws2812.write(&data).await;
-        }
-
-        ticker.next().await;
     }
 }
