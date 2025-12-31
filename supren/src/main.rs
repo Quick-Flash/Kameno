@@ -22,15 +22,15 @@ use panic_probe as _;
 use driver::smart_led::LedColor;
 use tasks::{display_task, main_loop_task, mcp23017_task};
 
-use task_runtime::spawn_task;
 use task_runtime::cpu_monitor::cpu_monitor_task;
+use task_runtime::spawn_task;
 
 use storage::init_storage;
 
 // Import from core
 use crate::tasks::display::DisplayPins;
 use crate::tasks::main_loop::DISPLAY_CHANNEL;
-use crate::tasks::neopixel::{neopixel_task, LED_BRIGHTNESS, LED_COLOR};
+use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR, neopixel_task};
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -91,7 +91,7 @@ async fn main(spawner: Spawner) {
                     name = "DISPLAY",
                     task = display_task(pins, receiver)
                 );
-                
+
                 // MCP23017 task setup
                 let mut i2c_config = i2c::Config::default();
                 i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
@@ -127,7 +127,6 @@ async fn main(spawner: Spawner) {
         name = "MAIN_LOOP",
         task = main_loop_task()
     );
-
 
     Timer::after_millis(5000).await;
     LED_COLOR.signal(LedColor::Green);

@@ -1,3 +1,4 @@
+use crate::driver::smart_led::LedColor;
 use embassy_rp::Peri;
 use embassy_rp::peripherals::{DMA_CH1, PIN_21, PIO0};
 use embassy_rp::pio::{Common, StateMachine};
@@ -7,7 +8,6 @@ use embassy_sync::signal::Signal;
 use smart_leds::RGB8;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
-use crate::driver::smart_led::LedColor;
 
 pub static LED_COLOR: Signal<CriticalSectionRawMutex, LedColor> = Signal::new();
 pub static LED_BRIGHTNESS: Signal<CriticalSectionRawMutex, u8> = Signal::new();

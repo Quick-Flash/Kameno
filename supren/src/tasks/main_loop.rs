@@ -14,9 +14,7 @@ use task_runtime::task_handle::TaskHandle;
 pub static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
 
 #[embassy_executor::task]
-pub async fn main_loop_task(
-    handle: &'static TaskHandle,
-) {
+pub async fn main_loop_task(handle: &'static TaskHandle) {
     // Get settings from storage
     let settings = get_cached_global_settings();
     let initial_counter = get_cached_active_profile().counter;

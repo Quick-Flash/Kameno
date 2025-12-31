@@ -1,6 +1,6 @@
+use core::cell::RefCell;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use core::cell::RefCell;
 
 #[derive(Clone, Copy)]
 pub struct TaskStats {

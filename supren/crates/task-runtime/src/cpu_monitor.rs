@@ -1,8 +1,8 @@
-use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Ticker};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use crate::linker::tasks_for_core;
 use crate::task_handle::TaskHandle;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Instant, Ticker};
 
 pub struct TaskCpuStats {
     pub core: u8,
@@ -15,12 +15,8 @@ pub struct TaskCpuStats {
 pub static CPU_STATE: Signal<CriticalSectionRawMutex, TaskCpuStats> = Signal::new();
 
 #[embassy_executor::task]
-pub async fn cpu_monitor_task(
-    handle: &'static TaskHandle,
-    report_interval_usecs: u64,
-) {
-    let mut ticker =
-        Ticker::every(Duration::from_micros(report_interval_usecs));
+pub async fn cpu_monitor_task(handle: &'static TaskHandle, report_interval_usecs: u64) {
+    let mut ticker = Ticker::every(Duration::from_micros(report_interval_usecs));
 
     loop {
         // Wait for next report interval

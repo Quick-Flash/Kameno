@@ -13,7 +13,10 @@ pub fn tasks_for_core(core: u8) -> &'static [&'static TaskHandle] {
         static CORE1_END: ();
     }
 
-    unsafe fn slice_from_section(start: *const (), end: *const ()) -> &'static [&'static TaskHandle] {
+    unsafe fn slice_from_section(
+        start: *const (),
+        end: *const (),
+    ) -> &'static [&'static TaskHandle] {
         let start = start as *const &'static TaskHandle;
         let end = end as *const &'static TaskHandle;
         unsafe {
