@@ -31,35 +31,31 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
     let sender = DISPLAY_CHANNEL.sender();
     let mut io_state: RadioIOState = RadioIOState::empty();
 
-    periodic_task!(
-        handle: handle,
-        interval_us: app.target_frame_us(),
-        {
-            // Update app logic
-            app.update();
+    periodic_task!(handle = handle, interval_us = app.target_frame_us(), {
+        // Update app logic
+        app.update();
 
-            // Check if we should save
-            if app.should_save(Instant::now()) {
-                update_and_store_active_profile(|profile| {
-                    profile.counter = app.counter();
-                })
-                .await
-                .unwrap();
-            }
-
-            // Get latest IO state
-            if let Some(new_state) = IO_STATE.try_take() {
-                io_state = new_state;
-            }
-
-            // Send data to display
-            let data = DisplayData {
-                counter: app.counter(),
-                target_fps: app.target_fps(),
-                target_frame_us: app.target_frame_us(),
-                io_state,
-            };
-            sender.try_send(data).ok();
+        // Check if we should save
+        if app.should_save(Instant::now()) {
+            update_and_store_active_profile(|profile| {
+                profile.counter = app.counter();
+            })
+            .await
+            .unwrap();
         }
-    );
+
+        // Get latest IO state
+        if let Some(new_state) = IO_STATE.try_take() {
+            io_state = new_state;
+        }
+
+        // Send data to display
+        let data = DisplayData {
+            counter: app.counter(),
+            target_fps: app.target_fps(),
+            target_frame_us: app.target_frame_us(),
+            io_state,
+        };
+        sender.try_send(data).ok();
+    });
 }

@@ -32,21 +32,23 @@ SECTIONS {
         KEEP(*(.start_block));
         KEEP(*(.boot_info));
     } > FLASH
+} INSERT AFTER .vector_table;
 
-    .tasks.core0 (NOLOAD) : ALIGN(4)
+SECTIONS {
+    .tasks.core0 : ALIGN(4)
     {
         __start___tasks_core0 = .;
         KEEP(*(.tasks.core0))
         __stop___tasks_core0 = .;
-    } > SRAM4
+    } > FLASH
 
-    .tasks.core1 (NOLOAD) : ALIGN(4)
+    .tasks.core1 : ALIGN(4)
     {
         __start___tasks_core1 = .;
         KEEP(*(.tasks.core1))
         __stop___tasks_core1 = .;
-    } > SRAM5
-} INSERT AFTER .vector_table;
+    } > FLASH
+} INSERT BEFORE .data;
 
 /* move .text to start /after/ the boot info */
 _stext = ADDR(.start_block) + SIZEOF(.start_block);

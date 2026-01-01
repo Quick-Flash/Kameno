@@ -29,22 +29,18 @@ pub async fn neopixel_task(
     ws2812.write(&data).await;
 
     // Check for color updates
-    periodic_task!(
-        handle: handle,
-        looprate: 10,
-        {
-            if let Some(new_color) = LED_COLOR.try_take() {
-                current_color = new_color;
-                data[0] = current_color.to_rgb8(brightness);
-                ws2812.write(&data).await;
-            }
-
-            // Check for brightness updates
-            if let Some(new_brightness) = LED_BRIGHTNESS.try_take() {
-                brightness = new_brightness;
-                data[0] = current_color.to_rgb8(brightness);
-                ws2812.write(&data).await;
-            }
+    periodic_task!(handle = handle, looprate = 10, {
+        if let Some(new_color) = LED_COLOR.try_take() {
+            current_color = new_color;
+            data[0] = current_color.to_rgb8(brightness);
+            ws2812.write(&data).await;
         }
-    );
+
+        // Check for brightness updates
+        if let Some(new_brightness) = LED_BRIGHTNESS.try_take() {
+            brightness = new_brightness;
+            data[0] = current_color.to_rgb8(brightness);
+            ws2812.write(&data).await;
+        }
+    });
 }

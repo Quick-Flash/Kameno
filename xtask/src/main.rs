@@ -274,6 +274,8 @@ fn build(release: bool) -> Result<(), DynError> {
     // Build args
     let mut build_args = vec![
         "build".to_string(),
+        "-Z".to_string(),
+        "build-std=core".to_string(),
         "-p".to_string(),
         "supren".to_string(),
         "--target".to_string(),

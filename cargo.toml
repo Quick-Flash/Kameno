@@ -1,3 +1,5 @@
+cargo-features = ["panic-immediate-abort"]
+
 [workspace]
 members = ["supren", "supren/crates/supren-core", "xtask"]
 resolver = "2"
@@ -18,7 +20,7 @@ codegen-units = 1
 debug = 0
 strip = true
 overflow-checks = false
-panic = "abort"
+panic = "immediate-abort"
 
 [profile.dev]
 opt-level = "z"

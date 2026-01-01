@@ -17,20 +17,29 @@ use static_cell::StaticCell;
 
 use defmt_rtt as _;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use panic_probe as _;
 
 use driver::smart_led::LedColor;
 use tasks::{display_task, main_loop_task, mcp23017_task};
 
-use task_runtime::cpu_monitor::cpu_monitor_task;
-use task_runtime::spawn_task;
+use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
 use storage::init_storage;
-
+use task_runtime::cpu_monitor::TaskCpuStats;
 // Import from core
 use crate::tasks::display::DisplayPins;
 use crate::tasks::main_loop::DISPLAY_CHANNEL;
 use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR, neopixel_task};
+
+pub const CORE0_TASK_LEN: usize = 1;
+pub const CORE1_TASK_LEN: usize = 4;
+pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
+
+// Generate the task function
+define_cpu_monitor_task!(TOTAL_TASKS);
+pub static CPU_STATE: Signal<CriticalSectionRawMutex, [TaskCpuStats; TOTAL_TASKS]> = Signal::new();
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {
@@ -62,14 +71,6 @@ async fn main(spawner: Spawner) {
         move || {
             let executor = EXECUTOR1.init(Executor::new());
             executor.run(|spawner| {
-                // first spawn the CPU task
-                spawn_task!(
-                    spawner = spawner,
-                    core = 1,
-                    name = "CPU_MONITOR",
-                    task = cpu_monitor_task(1_000_000)
-                );
-
                 // Initialize GPIO pins for display
                 let cs = Output::new(p.PIN_20, Level::High);
                 let dc = Output::new(p.PIN_25, Level::High);
@@ -85,13 +86,6 @@ async fn main(spawner: Spawner) {
                     reset,
                 };
 
-                spawn_task!(
-                    spawner = spawner,
-                    core = 1,
-                    name = "DISPLAY",
-                    task = display_task(pins, receiver)
-                );
-
                 // MCP23017 task setup
                 let mut i2c_config = i2c::Config::default();
                 i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
@@ -100,32 +94,46 @@ async fn main(spawner: Spawner) {
                 let intb_pin = Input::new(p.PIN_6, Pull::Up);
                 let i2c = i2c::I2c::new_async(p.I2C1, p.PIN_3, p.PIN_2, Irqs, i2c_config);
 
-                spawn_task!(
-                    spawner = spawner,
-                    core = 1,
-                    name = "MCP23017",
-                    task = mcp23017_task(i2c, inta_pin, intb_pin)
-                );
-
                 // Neopixel task setup
                 let Pio { common, sm0, .. } = Pio::new(p.PIO0, Irqs);
 
-                spawn_task!(
+                spawn_all_tasks_core!(
                     spawner = spawner,
                     core = 1,
-                    name = "NEOPIXEL",
-                    task = neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0)
+                    task_count = CORE1_TASK_LEN,
+                    tasks = [
+                        {
+                            name = "CPU_MONITOR",
+                            task = cpu_monitor_task(1_000_000, &CPU_STATE)
+                        },
+                        {
+                           name = "DISPLAY",
+                            task = display_task(pins, receiver)
+                        },
+                        {
+                            name = "MCP23017",
+                            task = mcp23017_task(i2c, inta_pin, intb_pin)
+                        },
+                        {
+                            name = "NEOPIXEL",
+                            task = neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0)
+                        },
+                    ]
                 );
             });
         },
     );
 
-    // Spawn main loop on core 0
-    spawn_task!(
+    spawn_all_tasks_core!(
         spawner = spawner,
-        core = 1,
-        name = "MAIN_LOOP",
-        task = main_loop_task()
+        core = 0,
+        task_count = CORE0_TASK_LEN,
+        tasks = [
+            {
+                name = "MAIN_LOOP",
+                task = main_loop_task()
+            },
+        ]
     );
 
     Timer::after_millis(5000).await;

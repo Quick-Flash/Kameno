@@ -82,40 +82,36 @@ pub async fn display_task(
     let startup_instant = Instant::now();
 
     // Main display loop
-    periodic_task!(
-        handle: handle,
-        interval_us: target_frame_us,
-        {
-            // Handle button input
-            if let Some(ui_controls) = UI_CONTROLS.try_take() {
-                handle_ui_controls(&mut menu_system, ui_controls);
-            }
-
-            if let Ok(new_data) = receiver.try_receive() {
-                data = new_data;
-            }
-
-            // Check for transition conditions
-            menu_system.transition(get_cached_global_settings().startup_time_ms as u64);
-
-            // Clear display
-            disp.clear();
-
-            // Render the current state using core logic
-            supren_core::ui::display::render_display(
-                &mut disp,
-                &menu_system.current_page,
-                &data,
-                Instant::now().as_micros(),
-                startup_instant.as_micros(),
-                settings,
-            );
-
-            // Draw menu overlay (if applicable)
-            menu_system.draw_menu_overlay(&mut disp);
-
-            // Flush to physical display
-            disp.flush().await.unwrap();
+    periodic_task!(handle = handle, interval_us = target_frame_us, {
+        // Handle button input
+        if let Some(ui_controls) = UI_CONTROLS.try_take() {
+            handle_ui_controls(&mut menu_system, ui_controls);
         }
-    );
+
+        if let Ok(new_data) = receiver.try_receive() {
+            data = new_data;
+        }
+
+        // Check for transition conditions
+        menu_system.transition(get_cached_global_settings().startup_time_ms as u64);
+
+        // Clear display
+        disp.clear();
+
+        // Render the current state using core logic
+        supren_core::ui::display::render_display(
+            &mut disp,
+            &menu_system.current_page,
+            &data,
+            Instant::now().as_micros(),
+            startup_instant.as_micros(),
+            settings,
+        );
+
+        // Draw menu overlay (if applicable)
+        menu_system.draw_menu_overlay(&mut disp);
+
+        // Flush to physical display
+        disp.flush().await.unwrap();
+    });
 }
