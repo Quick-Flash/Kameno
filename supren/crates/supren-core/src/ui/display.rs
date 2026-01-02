@@ -14,6 +14,8 @@ use crate::settings::GlobalSettings;
 use crate::ui::font::{Font, TextLayout};
 use crate::ui::menu::MenuState;
 
+use task_runtime::cpu_monitor::TaskCpuStats;
+
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;
 
@@ -72,10 +74,11 @@ pub struct DisplayData {
 }
 
 /// Renders the current menu state to the display
-pub fn render_display<D>(
+pub fn render_display<D, const N: usize>(
     display: &mut D,
     menu_state: &MenuState,
     data: &DisplayData,
+    cpu_stats: &[TaskCpuStats; N],
     current_instant_us: u64,
     startup_instant_us: u64,
     settings: &GlobalSettings,
@@ -92,7 +95,7 @@ pub fn render_display<D>(
             );
         }
         MenuState::MainMenu => {
-            render_main_menu(display, data);
+            render_main_menu(display, data, cpu_stats);
         }
         MenuState::Calibration => {
             render_calibration(display);
@@ -164,8 +167,11 @@ fn render_startup<D>(
     quetzal.draw(display).ok();
 }
 
-fn render_main_menu<D>(display: &mut D, data: &DisplayData)
-where
+fn render_main_menu<D, const N: usize>(
+    display: &mut D,
+    data: &DisplayData,
+    cpu_stats: &[TaskCpuStats; N],
+) where
     D: DrawTarget<Color = BinaryColor>,
 {
     use crate::io::ButtonAction;
@@ -178,6 +184,23 @@ where
         0,
         0,
     );
+
+    layout.set_font(Font::ExtraSmall);
+    for stat in cpu_stats.iter() {
+        if stat.run_count == 0 {
+            continue;
+        }
+
+        layout.text(&format_array!("{} [{}]:", stat.name, stat.core,));
+        layout.text(&format_array!(
+            "{:>4.1}% max {} min {}",
+            stat.cpu_percent,
+            stat.max_runtime_ticks,
+            stat.min_runtime_ticks,
+        ));
+    }
+
+    layout.set_font(Font::LargeBold);
 
     layout.text(&format_array!("Count: {}", data.counter));
     layout.text(&format_array!("Target: {} FPS", data.target_fps));

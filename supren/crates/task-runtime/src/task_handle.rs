@@ -1,3 +1,4 @@
+use crate::trace::TaskCpuAccum;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub struct TaskStatsSnapshot {
@@ -43,31 +44,42 @@ impl TaskStats {
 
 pub struct TaskHandle {
     pub name: &'static str,
+    pub core: u8,
+    pub task_id: AtomicU32,
     pub stats: TaskStats,
+    pub cpu_accum: TaskCpuAccum,
 }
 
 impl TaskHandle {
-    pub const fn new(name: &'static str) -> Self {
+    pub const fn new(name: &'static str, core: u8) -> Self {
         Self {
             name,
+            core,
+            task_id: AtomicU32::new(0),
             stats: TaskStats::new(),
+            cpu_accum: TaskCpuAccum::new(),
         }
     }
 }
 
 #[inline]
-pub fn update_stats(handle: &'static TaskHandle, elapsed_ticks: u32) {
+pub fn update_stats(handle: &'static TaskHandle) {
+    let cpu_ticks = handle.cpu_accum.take_and_reset();
+
     handle
         .stats
         .total_runtime_ticks
-        .fetch_add(elapsed_ticks, Ordering::Relaxed);
+        .fetch_add(cpu_ticks, Ordering::Relaxed);
+
     handle.stats.run_count.fetch_add(1, Ordering::Relaxed);
+
     handle
         .stats
         .max_runtime_ticks
-        .fetch_max(elapsed_ticks, Ordering::Relaxed);
+        .fetch_max(cpu_ticks, Ordering::Relaxed);
+
     handle
         .stats
         .min_runtime_ticks
-        .fetch_min(elapsed_ticks, Ordering::Relaxed);
+        .fetch_min(cpu_ticks, Ordering::Relaxed);
 }

@@ -35,18 +35,11 @@ SECTIONS {
 } INSERT AFTER .vector_table;
 
 SECTIONS {
-    .tasks.core0 : ALIGN(4)
+    .task_handles : ALIGN(4)
     {
-        __start___tasks_core0 = .;
-        KEEP(*(.tasks.core0))
-        __stop___tasks_core0 = .;
-    } > FLASH
-
-    .tasks.core1 : ALIGN(4)
-    {
-        __start___tasks_core1 = .;
-        KEEP(*(.tasks.core1))
-        __stop___tasks_core1 = .;
+        __start___task_handles = .;
+        KEEP(*(.task_handles))
+        __stop___task_handles = .;
     } > FLASH
 } INSERT BEFORE .data;
 

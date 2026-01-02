@@ -12,16 +12,10 @@ macro_rules! periodic_task {
     ) => {{
         let interval_us = $crate::macros::looprate_to_interval_us($rate_hz);
         let mut ticker = embassy_time::Ticker::every(embassy_time::Duration::from_micros(interval_us));
-        let mut previous_elapsed = 0;
 
         loop {
-            let start = embassy_time::Instant::now();
-
             $body
-
-            $crate::task_handle::update_stats($handle, previous_elapsed);
-            previous_elapsed = start.elapsed().as_ticks() as u32;
-
+            $crate::task_handle::update_stats($handle);
             ticker.next().await;
         }
     }};
@@ -32,16 +26,10 @@ macro_rules! periodic_task {
         $body:block
     ) => {{
         let mut ticker = embassy_time::Ticker::every(embassy_time::Duration::from_micros($interval_us));
-        let mut previous_elapsed = 0;
 
         loop {
-            let start = embassy_time::Instant::now();
-
             $body
-
-            $crate::task_handle::update_stats($handle, previous_elapsed);
-            previous_elapsed = start.elapsed().as_ticks() as u32;
-
+            $crate::task_handle::update_stats($handle);
             ticker.next().await;
         }
     }};
@@ -54,15 +42,9 @@ macro_rules! event_task {
         handle = $handle:expr,
         $body:block
     ) => {{
-        let mut previous_elapsed = 0;
-
         loop {
-            let start = embassy_time::Instant::now();
-
             $body
-
-            $crate::task_handle::update_stats($handle, previous_elapsed);
-            previous_elapsed = start.elapsed().as_ticks() as u32;
+            $crate::task_handle::update_stats($handle);
         }
     }};
 }
@@ -71,34 +53,26 @@ macro_rules! event_task {
 macro_rules! spawn_task {
     (
         spawner = $spawner:expr,
-        core = 0,
+        core = $core:expr,
         name = $name:expr,
         task = $task_fn:ident ( $( $args:expr ),* $(,)? )
     ) => {{
         static HANDLE: $crate::task_handle::TaskHandle =
-            $crate::task_handle::TaskHandle::new($name);
+            $crate::task_handle::TaskHandle::new($name, $core);
+
+        unsafe {
+            let task = $task_fn(&HANDLE, $( $args ),* );
+            let task_id = task.id();
+
+            HANDLE
+            .task_id
+            .store(task_id, core::sync::atomic::Ordering::Relaxed);
+        $spawner.spawn(task).unwrap();
 
         #[used]
-        #[unsafe(link_section = ".tasks.core0")]
+        #[unsafe(link_section = ".task_handles")]
         static HANDLE_REF: &'static $crate::task_handle::TaskHandle = &HANDLE;
-
-        $spawner.spawn($task_fn(&HANDLE, $( $args ),* )).unwrap();
-    }};
-
-    (
-        spawner = $spawner:expr,
-        core = 1,
-        name = $name:expr,
-        task = $task_fn:ident ( $( $args:expr ),* $(,)? )
-    ) => {{
-        static HANDLE: $crate::task_handle::TaskHandle =
-            $crate::task_handle::TaskHandle::new($name);
-
-        #[used]
-        #[unsafe(link_section = ".tasks.core1")]
-        static HANDLE_REF: &'static $crate::task_handle::TaskHandle = &HANDLE;
-
-        $spawner.spawn($task_fn(&HANDLE, $( $args ),* )).unwrap();
+            }
     }};
 }
 
@@ -112,7 +86,7 @@ macro_rules! __count_tasks {
 macro_rules! spawn_all_tasks_core {
     (
         spawner = $spawner:expr,
-        core = $core:tt,
+        core = $core:expr,
         task_count = $expected:expr,
         tasks = [
             $(

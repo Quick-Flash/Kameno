@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+task-runtime = { path = "../task-runtime" }
+
 embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
 heapless = { workspace = true }

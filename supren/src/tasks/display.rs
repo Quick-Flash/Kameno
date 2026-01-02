@@ -6,6 +6,7 @@ use embassy_sync::channel::{Channel, Receiver};
 
 use crate::storage::get_cached_global_settings;
 use crate::tasks::mcp23017::UI_CONTROLS;
+use crate::{CPU_STATE, TOTAL_TASKS};
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
 use embassy_time::Instant;
@@ -13,6 +14,7 @@ use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
 use supren_core::ui::display::DisplayData;
 use supren_core::ui::menu::{MenuSystem, handle_ui_controls};
+use task_runtime::cpu_monitor::TaskCpuStats;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
@@ -78,11 +80,20 @@ pub async fn display_task(
     // TODO allow this to be updated if the settings are updated
     let settings = get_cached_global_settings();
     let target_fps = settings.target_fps;
-    let target_frame_us = (1_000_000 / target_fps as u32) as u64;
     let startup_instant = Instant::now();
 
+    let mut last_cpu_stats: [TaskCpuStats; TOTAL_TASKS] = [TaskCpuStats {
+        core: 0,
+        name: "",
+        cpu_percent: 0.0,
+        run_count: 0,
+        avg_runtime_ticks: 0,
+        max_runtime_ticks: 0,
+        min_runtime_ticks: 0,
+    }; TOTAL_TASKS];
+
     // Main display loop
-    periodic_task!(handle = handle, interval_us = target_frame_us, {
+    periodic_task!(handle = handle, looprate = target_fps as u32, {
         // Handle button input
         if let Some(ui_controls) = UI_CONTROLS.try_take() {
             handle_ui_controls(&mut menu_system, ui_controls);
@@ -98,11 +109,16 @@ pub async fn display_task(
         // Clear display
         disp.clear();
 
+        let cpu_stats = CPU_STATE.try_take().unwrap_or(last_cpu_stats);
+
+        last_cpu_stats = cpu_stats;
+
         // Render the current state using core logic
-        supren_core::ui::display::render_display(
+        supren_core::ui::display::render_display::<_, TOTAL_TASKS>(
             &mut disp,
             &menu_system.current_page,
             &data,
+            &last_cpu_stats,
             Instant::now().as_micros(),
             startup_instant.as_micros(),
             settings,

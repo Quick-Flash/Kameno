@@ -1,4 +1,4 @@
-use crate::linker::tasks_for_core;
+use crate::linker::all_task_handles;
 use crate::periodic_task;
 use crate::task_handle::TaskHandle;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -30,9 +30,7 @@ impl TaskCpuStats {
     }
 }
 
-pub static CPU_STATE: Signal<CriticalSectionRawMutex, TaskCpuStats> = Signal::new();
-
-// TODO make this also check the CPU load of context switching
+// TODO make this also check the total CPU load
 #[macro_export]
 macro_rules! define_cpu_monitor_task {
     ($n:expr) => {
@@ -65,30 +63,28 @@ pub async fn cpu_monitor_task_impl<const N: usize>(
         let mut stats_array = [TaskCpuStats::default(); N];
         let mut idx = 0;
 
-        for core in [0u8, 1u8] {
-            for &task_handle in tasks_for_core(core) {
-                let stats = task_handle.stats.snapshot();
+        for &task_handle in all_task_handles() {
+            let stats = task_handle.stats.snapshot();
 
-                let cpu_percent = (stats.total_runtime_ticks as f32 / period_ticks as f32) * 100.0;
-                let avg_runtime_us = if stats.run_count > 0 {
-                    stats.total_runtime_ticks / stats.run_count
-                } else {
-                    0
-                };
+            let cpu_percent = (stats.total_runtime_ticks as f32 / period_ticks as f32) * 100.0;
+            let avg_runtime_us = if stats.run_count > 0 {
+                stats.total_runtime_ticks / stats.run_count
+            } else {
+                0
+            };
 
-                stats_array[idx] = TaskCpuStats {
-                    core,
-                    name: task_handle.name,
-                    cpu_percent,
-                    run_count: stats.run_count,
-                    avg_runtime_ticks: avg_runtime_us,
-                    max_runtime_ticks: stats.max_runtime_ticks,
-                    min_runtime_ticks: stats.min_runtime_ticks,
-                };
-                idx += 1;
+            stats_array[idx] = TaskCpuStats {
+                core: task_handle.core,
+                name: task_handle.name,
+                cpu_percent,
+                run_count: stats.run_count,
+                avg_runtime_ticks: avg_runtime_us,
+                max_runtime_ticks: stats.max_runtime_ticks,
+                min_runtime_ticks: stats.min_runtime_ticks,
+            };
+            idx += 1;
 
-                task_handle.stats.reset();
-            }
+            task_handle.stats.reset();
         }
         cpu_state.signal(stats_array);
 
