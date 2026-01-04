@@ -15,7 +15,7 @@ macro_rules! periodic_task {
 
         loop {
             $body
-            $crate::task_handle::update_stats($handle);
+            $handle.update_stats();
             ticker.next().await;
         }
     }};
@@ -29,7 +29,7 @@ macro_rules! periodic_task {
 
         loop {
             $body
-            $crate::task_handle::update_stats($handle);
+            $handle.update_stats();
             ticker.next().await;
         }
     }};
@@ -44,7 +44,7 @@ macro_rules! event_task {
     ) => {{
         loop {
             $body
-            $crate::task_handle::update_stats($handle);
+            $handle.update_stats();
         }
     }};
 }
@@ -57,22 +57,18 @@ macro_rules! spawn_task {
         name = $name:expr,
         task = $task_fn:ident ( $( $args:expr ),* $(,)? )
     ) => {{
-        static HANDLE: $crate::task_handle::TaskHandle =
+        static TASK_HANDLE: $crate::task_handle::TaskHandle =
             $crate::task_handle::TaskHandle::new($name, $core);
 
-        unsafe {
-            let task = $task_fn(&HANDLE, $( $args ),* );
-            let task_id = task.id();
+        let task = $task_fn(&TASK_HANDLE, $( $args ),* );
+        let task_id = task.id();
 
-            HANDLE
-            .task_id
-            .store(task_id, core::sync::atomic::Ordering::Relaxed);
+        TASK_HANDLE.task_id.store(task_id, core::sync::atomic::Ordering::Relaxed);
         $spawner.spawn(task).unwrap();
 
         #[used]
         #[unsafe(link_section = ".task_handles")]
-        static HANDLE_REF: &'static $crate::task_handle::TaskHandle = &HANDLE;
-            }
+        static TASK_HANDLE_REF: &'static $crate::task_handle::TaskHandle = &TASK_HANDLE;
     }};
 }
 

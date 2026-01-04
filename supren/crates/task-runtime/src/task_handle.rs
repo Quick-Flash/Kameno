@@ -60,26 +60,23 @@ impl TaskHandle {
             cpu_accum: TaskCpuAccum::new(),
         }
     }
-}
 
-#[inline]
-pub fn update_stats(handle: &'static TaskHandle) {
-    let cpu_ticks = handle.cpu_accum.take_and_reset();
+    #[inline]
+    pub fn update_stats(&self) {
+        let cpu_ticks = self.cpu_accum.take_and_reset();
 
-    handle
-        .stats
-        .total_runtime_ticks
-        .fetch_add(cpu_ticks, Ordering::Relaxed);
+        self.stats
+            .total_runtime_ticks
+            .fetch_add(cpu_ticks, Ordering::Relaxed);
 
-    handle.stats.run_count.fetch_add(1, Ordering::Relaxed);
+        self.stats.run_count.fetch_add(1, Ordering::Relaxed);
 
-    handle
-        .stats
-        .max_runtime_ticks
-        .fetch_max(cpu_ticks, Ordering::Relaxed);
+        self.stats
+            .max_runtime_ticks
+            .fetch_max(cpu_ticks, Ordering::Relaxed);
 
-    handle
-        .stats
-        .min_runtime_ticks
-        .fetch_min(cpu_ticks, Ordering::Relaxed);
+        self.stats
+            .min_runtime_ticks
+            .fetch_min(cpu_ticks, Ordering::Relaxed);
+    }
 }

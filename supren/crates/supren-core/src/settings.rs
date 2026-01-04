@@ -28,7 +28,7 @@ impl GlobalSettings {
             version: VERSION,
             active_profile: 0,
             auto_save_interval: 10,
-            target_fps: 120,
+            target_fps: 60,
             volume: 25,
             startup_time_ms: 3000,
             animation_time_ms: 2000,

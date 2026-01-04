@@ -27,7 +27,7 @@ use tasks::{display_task, main_loop_task, mcp23017_task};
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
 use storage::init_storage;
-use task_runtime::cpu_monitor::TaskCpuStats;
+use task_runtime::cpu_monitor::CpuStats;
 // Import from core
 use crate::tasks::display::DisplayPins;
 use crate::tasks::main_loop::DISPLAY_CHANNEL;
@@ -36,10 +36,12 @@ use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR, neopixel_task};
 pub const CORE0_TASK_LEN: usize = 1;
 pub const CORE1_TASK_LEN: usize = 4;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
+pub const TOTAL_CORES: usize = 2;
 
 // Generate the task function
-define_cpu_monitor_task!(TOTAL_TASKS);
-pub static CPU_STATE: Signal<CriticalSectionRawMutex, [TaskCpuStats; TOTAL_TASKS]> = Signal::new();
+define_cpu_monitor_task!(task_count = TOTAL_TASKS, core_count = TOTAL_CORES);
+pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTAL_CORES>> =
+    Signal::new();
 
 // Bind interrupts
 bind_interrupts!(struct Irqs {

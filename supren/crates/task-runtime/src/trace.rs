@@ -26,6 +26,11 @@ impl TaskCpuAccum {
     }
 
     #[inline]
+    pub fn add_one(&self) {
+        self.accumulated.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[inline]
     pub fn take_and_reset(&self) -> u32 {
         self.accumulated.swap(0, Ordering::Relaxed)
     }
@@ -36,6 +41,7 @@ mod embassy_trace {
     use crate::linker::all_task_handles;
     use core::sync::atomic::Ordering;
 
+    // start measuring a task
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(_executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
@@ -48,6 +54,7 @@ mod embassy_trace {
         }
     }
 
+    // finish measuring a task
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_end(_executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
@@ -61,13 +68,13 @@ mod embassy_trace {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "Rust" fn _embassy_trace_task_new(_executor_id: u32, _task_id: u32) {}
+    pub extern "Rust" fn _embassy_trace_executor_idle(_executor_id: u32) {}
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_ready_begin(_executor_id: u32, _task_id: u32) {}
+    #[unsafe(no_mangle)]
+    pub extern "Rust" fn _embassy_trace_task_new(_executor_id: u32, _task_id: u32) {}
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_end(_executor_id: u32, _task_id: u32) {}
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_poll_start(_executor_id: u32, _task_id: u32) {}
-    #[unsafe(no_mangle)]
-    pub extern "Rust" fn _embassy_trace_executor_idle(_executor_id: u32) {}
 }

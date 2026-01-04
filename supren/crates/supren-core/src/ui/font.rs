@@ -90,7 +90,7 @@ where
         }
     }
 
-    pub fn text(&mut self, text: &str) {
+    pub fn text_newline(&mut self, text: &str) {
         // Use cached styles
         let anchor = match self.alignment {
             Alignment::Left => Point::new(0, self.y),
@@ -103,6 +103,23 @@ where
             .ok();
 
         // Increment y by font height + spacing
+        self.y += self.font.line_height(self.spacing);
+    }
+
+    pub fn text_no_newline(&mut self, text: &str) {
+        // Use cached styles
+        let anchor = match self.alignment {
+            Alignment::Left => Point::new(0, self.y),
+            Alignment::Center => Point::new(DISPLAY_WIDTH / 2, self.y),
+            Alignment::Right => Point::new(DISPLAY_WIDTH, self.y),
+        };
+
+        Text::with_text_style(text, anchor, self.char_style, self.text_style)
+            .draw(self.disp)
+            .ok();
+    }
+
+    pub fn add_space(&mut self) {
         self.y += self.font.line_height(self.spacing);
     }
 

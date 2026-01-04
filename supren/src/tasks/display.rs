@@ -6,7 +6,7 @@ use embassy_sync::channel::{Channel, Receiver};
 
 use crate::storage::get_cached_global_settings;
 use crate::tasks::mcp23017::UI_CONTROLS;
-use crate::{CPU_STATE, TOTAL_TASKS};
+use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use display_interface_spi::SPIInterface;
 use embassy_rp::spi::Spi;
 use embassy_time::Instant;
@@ -14,7 +14,7 @@ use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
 use supren_core::ui::display::DisplayData;
 use supren_core::ui::menu::{MenuSystem, handle_ui_controls};
-use task_runtime::cpu_monitor::TaskCpuStats;
+use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
@@ -82,15 +82,8 @@ pub async fn display_task(
     let target_fps = settings.target_fps;
     let startup_instant = Instant::now();
 
-    let mut last_cpu_stats: [TaskCpuStats; TOTAL_TASKS] = [TaskCpuStats {
-        core: 0,
-        name: "",
-        cpu_percent: 0.0,
-        run_count: 0,
-        avg_runtime_ticks: 0,
-        max_runtime_ticks: 0,
-        min_runtime_ticks: 0,
-    }; TOTAL_TASKS];
+    let mut last_cpu_stats: CpuStats<TOTAL_TASKS, TOTAL_CORES> =
+        CpuStats::<TOTAL_TASKS, TOTAL_CORES>::new();
 
     // Main display loop
     periodic_task!(handle = handle, looprate = target_fps as u32, {
@@ -114,7 +107,7 @@ pub async fn display_task(
         last_cpu_stats = cpu_stats;
 
         // Render the current state using core logic
-        supren_core::ui::display::render_display::<_, TOTAL_TASKS>(
+        supren_core::ui::display::render_display::<_, TOTAL_TASKS, TOTAL_CORES>(
             &mut disp,
             &menu_system.current_page,
             &data,

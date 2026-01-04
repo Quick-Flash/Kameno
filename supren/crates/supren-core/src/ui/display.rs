@@ -14,7 +14,7 @@ use crate::settings::GlobalSettings;
 use crate::ui::font::{Font, TextLayout};
 use crate::ui::menu::MenuState;
 
-use task_runtime::cpu_monitor::TaskCpuStats;
+use task_runtime::cpu_monitor::CpuStats;
 
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;
@@ -74,11 +74,11 @@ pub struct DisplayData {
 }
 
 /// Renders the current menu state to the display
-pub fn render_display<D, const N: usize>(
+pub fn render_display<D, const TASKS: usize, const CORES: usize>(
     display: &mut D,
     menu_state: &MenuState,
     data: &DisplayData,
-    cpu_stats: &[TaskCpuStats; N],
+    cpu_stats: &CpuStats<TASKS, CORES>,
     current_instant_us: u64,
     startup_instant_us: u64,
     settings: &GlobalSettings,
@@ -167,10 +167,10 @@ fn render_startup<D>(
     quetzal.draw(display).ok();
 }
 
-fn render_main_menu<D, const N: usize>(
+fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
     display: &mut D,
     data: &DisplayData,
-    cpu_stats: &[TaskCpuStats; N],
+    cpu_stats: &CpuStats<TASKS, CORES>,
 ) where
     D: DrawTarget<Color = BinaryColor>,
 {
@@ -178,41 +178,69 @@ fn render_main_menu<D, const N: usize>(
 
     let mut layout = TextLayout::new(
         display,
-        Font::LargeBold,
-        Alignment::Left,
+        Font::Header,
+        Alignment::Center,
         Baseline::Top,
         0,
         0,
     );
 
-    layout.set_font(Font::ExtraSmall);
-    for stat in cpu_stats.iter() {
-        if stat.run_count == 0 {
-            continue;
-        }
+    layout.text_newline(&format_array!("CPU USAGE"));
 
-        layout.text(&format_array!("{} [{}]:", stat.name, stat.core,));
-        layout.text(&format_array!(
-            "{:>4.1}% max {} min {}",
-            stat.cpu_percent,
-            stat.max_runtime_ticks,
-            stat.min_runtime_ticks,
+    layout.set_font(Font::Medium);
+    layout.set_alignment(Alignment::Left);
+
+    layout.text_no_newline(&format_array!("TASK"));
+    layout.set_alignment(Alignment::Right);
+    layout.text_newline(&format_array!("AVG TICKS    % "));
+    layout.set_alignment(Alignment::Left);
+
+    for executor_stat in cpu_stats.executor_stats.iter() {
+        layout.set_font(Font::MediumSmall);
+        layout.text_no_newline(&format_array!("CORE {}: ", executor_stat.core));
+
+        layout.set_alignment(Alignment::Right);
+        layout.text_newline(&format_array!(
+            "{} {:>4.1}%",
+            executor_stat.task_ticks,
+            executor_stat.total_cpu_percent
         ));
+
+        layout.set_alignment(Alignment::Left);
+
+        for task_stat in cpu_stats.task_stats.iter() {
+            if task_stat.core != executor_stat.core {
+                continue;
+            }
+
+            layout.text_no_newline(&format_array!("{}:", task_stat.name));
+
+            layout.set_alignment(Alignment::Right);
+            layout.text_newline(&format_array!(
+                "{} {:>4.1}%",
+                task_stat.avg_runtime_ticks,
+                task_stat.cpu_percent
+            ));
+            layout.set_alignment(Alignment::Left);
+        }
+        layout.text_newline(&format_array!(
+            "Unused Ticks: {}",
+            executor_stat.non_task_ticks
+        ));
+        layout.add_space();
     }
 
-    layout.set_font(Font::LargeBold);
-
-    layout.text(&format_array!("Count: {}", data.counter));
-    layout.text(&format_array!("Target: {} FPS", data.target_fps));
+    layout.text_newline(&format_array!("Count: {}", data.counter));
+    layout.text_newline(&format_array!("Target: {} FPS", data.target_fps));
 
     match data.io_state.ui.left {
-        ButtonAction::None => layout.text("left none"),
-        ButtonAction::Pressed => layout.text("left pressed"),
-        ButtonAction::Released => layout.text("left released"),
-        ButtonAction::Tapped => layout.text("left tapped"),
-        ButtonAction::DoubleTapped => layout.text("left double tapped"),
-        ButtonAction::Held => layout.text("left held"),
-        ButtonAction::HeldRepeating => layout.text("left held repeating"),
+        ButtonAction::None => layout.text_newline("left none"),
+        ButtonAction::Pressed => layout.text_newline("left pressed"),
+        ButtonAction::Released => layout.text_newline("left released"),
+        ButtonAction::Tapped => layout.text_newline("left tapped"),
+        ButtonAction::DoubleTapped => layout.text_newline("left double tapped"),
+        ButtonAction::Held => layout.text_newline("left held"),
+        ButtonAction::HeldRepeating => layout.text_newline("left held repeating"),
     }
 }
 
@@ -229,7 +257,7 @@ where
         50,
     );
 
-    layout.text("Calibration");
+    layout.text_newline("Calibration");
 }
 
 fn render_settings<D>(display: &mut D)
@@ -245,7 +273,7 @@ where
         50,
     );
 
-    layout.text("Settings");
+    layout.text_newline("Settings");
 }
 
 fn render_about<D>(display: &mut D)
@@ -261,5 +289,5 @@ where
         50,
     );
 
-    layout.text("About");
+    layout.text_newline("About");
 }
