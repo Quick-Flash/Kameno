@@ -15,7 +15,7 @@ macro_rules! periodic_task {
 
         loop {
             $body
-            $handle.update_stats();
+            unsafe { $handle.update_stats(); }
             ticker.next().await;
         }
     }};
@@ -29,7 +29,7 @@ macro_rules! periodic_task {
 
         loop {
             $body
-            $handle.update_stats();
+            unsafe { $handle.update_stats(); }
             ticker.next().await;
         }
     }};
@@ -44,7 +44,7 @@ macro_rules! event_task {
     ) => {{
         loop {
             $body
-            $handle.update_stats();
+            unsafe { $handle.update_stats(); }
         }
     }};
 }
@@ -63,7 +63,7 @@ macro_rules! spawn_task {
         let task = $task_fn(&TASK_HANDLE, $( $args ),* );
         let task_id = task.id();
 
-        TASK_HANDLE.task_id.store(task_id, core::sync::atomic::Ordering::Relaxed);
+        unsafe { TASK_HANDLE.set_task_id(task_id); }
         $spawner.spawn(task).unwrap();
 
         #[used]

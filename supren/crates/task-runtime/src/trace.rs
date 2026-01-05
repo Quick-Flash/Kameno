@@ -1,67 +1,96 @@
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::cell::UnsafeCell;
 
 pub struct TaskCpuAccum {
-    current_start: AtomicU32,
-    accumulated: AtomicU32,
+    current_start: UnsafeCell<u32>,
+    accumulated: UnsafeCell<u32>,
+}
+
+unsafe impl Sync for TaskCpuAccum {}
+
+#[unsafe(link_section = ".ram")]
+unsafe fn exec_begin(accum: &TaskCpuAccum, now: u32) {
+    unsafe {
+        *accum.current_start.get() = now;
+    }
+}
+
+#[unsafe(link_section = ".ram")]
+unsafe fn exec_end(accum: &TaskCpuAccum, now: u32) {
+    let start = unsafe { *accum.current_start.get() };
+    let delta = now.wrapping_sub(start);
+    unsafe {
+        *accum.accumulated.get() += delta;
+    }
+}
+
+#[unsafe(link_section = ".ram")]
+unsafe fn take_and_reset(accum: &TaskCpuAccum) -> u32 {
+    let old_accum = unsafe { *accum.accumulated.get() };
+    unsafe {
+        *accum.accumulated.get() = 0;
+    }
+    old_accum
 }
 
 impl TaskCpuAccum {
     pub const fn new() -> Self {
         Self {
-            current_start: AtomicU32::new(0),
-            accumulated: AtomicU32::new(0),
+            current_start: UnsafeCell::new(0),
+            accumulated: UnsafeCell::new(0),
         }
     }
 
     #[inline]
-    pub fn exec_begin(&self, now: u32) {
-        self.current_start.store(now, Ordering::Relaxed);
+    pub unsafe fn exec_begin(&self, now: u32) {
+        unsafe {
+            exec_begin(self, now);
+        }
     }
 
     #[inline]
-    pub fn exec_end(&self, now: u32) {
-        let start = self.current_start.load(Ordering::Relaxed);
-        let delta = now.wrapping_sub(start);
-        self.accumulated.fetch_add(delta, Ordering::Relaxed);
+    pub unsafe fn exec_end(&self, now: u32) {
+        unsafe {
+            exec_end(self, now);
+        }
     }
 
     #[inline]
-    pub fn add_one(&self) {
-        self.accumulated.fetch_add(1, Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub fn take_and_reset(&self) -> u32 {
-        self.accumulated.swap(0, Ordering::Relaxed)
+    pub unsafe fn take_and_reset(&self) -> u32 {
+        unsafe { take_and_reset(self) }
     }
 }
 
 #[cfg(target_os = "none")]
 mod embassy_trace {
     use crate::linker::all_task_handles;
-    use core::sync::atomic::Ordering;
 
     // start measuring a task
+    #[unsafe(link_section = ".ram")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(_executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
 
         for handle in all_task_handles() {
-            if handle.task_id.load(Ordering::Relaxed) == task_id {
-                handle.cpu_accum.exec_begin(now);
+            if handle.task_id() == task_id {
+                unsafe {
+                    handle.cpu_accum.exec_begin(now);
+                }
                 break;
             }
         }
     }
 
     // finish measuring a task
+    #[unsafe(link_section = ".ram")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_end(_executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
 
         for handle in all_task_handles() {
-            if handle.task_id.load(Ordering::Relaxed) == task_id {
-                handle.cpu_accum.exec_end(now);
+            if handle.task_id() == task_id {
+                unsafe {
+                    handle.cpu_accum.exec_end(now);
+                }
                 break;
             }
         }

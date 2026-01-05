@@ -16,8 +16,8 @@ MEMORY {
      * of access times.
      * Example: Separate stacks for core0 and core1.
      */
-    SRAM4 : ORIGIN = 0x20080000, LENGTH = 4K
-    SRAM5 : ORIGIN = 0x20081000, LENGTH = 4K
+    SRAM8 : ORIGIN = 0x20080000, LENGTH = 4K
+    SRAM9 : ORIGIN = 0x20081000, LENGTH = 4K
 }
 
 SECTIONS {
@@ -63,6 +63,29 @@ SECTIONS {
         /* We put this in the header */
         __bi_entries_end = .;
     } > FLASH
+} INSERT AFTER .text;
+
+SECTIONS {
+    .ram : ALIGN(4)
+    {
+        __ram_start = .;
+        *(.ram*)
+        __ram_end = .;
+    } > RAM AT > FLASH
+
+    .fast_core_0_ram : ALIGN(4)
+    {
+        __fast_core_0_ram_start = .;
+        *(.fast_core_0_ram*)
+        __fast_core_0_ram_end = .;
+    } > SRAM8 AT > FLASH
+
+    .fast_core_1_ram : ALIGN(4)
+    {
+        __fast_core_1_ram_start = .;
+        *(.fast_core_1_ram*)
+        __fast_core_1_ram_end = .;
+    } > SRAM9 AT > FLASH
 } INSERT AFTER .text;
 
 SECTIONS {

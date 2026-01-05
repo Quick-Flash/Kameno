@@ -66,14 +66,13 @@ async fn main(spawner: Spawner) {
     // Get receiver for display task
     let receiver = DISPLAY_CHANNEL.receiver();
 
-    // Spawn display task on core 1
     spawn_core1(
         p.CORE1,
         unsafe { &mut *core::ptr::addr_of_mut!(CORE1_STACK) },
         move || {
             let executor = EXECUTOR1.init(Executor::new());
             executor.run(|spawner| {
-                // Initialize GPIO pins for display
+                // Display task setup
                 let cs = Output::new(p.PIN_20, Level::High);
                 let dc = Output::new(p.PIN_25, Level::High);
                 let reset = Output::new(p.PIN_24, Level::High);

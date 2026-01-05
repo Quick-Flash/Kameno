@@ -102,27 +102,29 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
 
         let task_stats_array: [TaskCpuStats; TASKS] = from_fn(|task| {
             let task_handle = all_task_handles()[task];
-            let stats = task_handle.stats.snapshot();
+            let stats = &task_handle.stats;
 
-            let cpu_percent = (stats.total_runtime_ticks as f32 / period_ticks as f32) * 100.0;
-            let avg_runtime_ticks = if stats.run_count > 0 {
-                stats.total_runtime_ticks / stats.run_count
+            let cpu_percent = (stats.total_runtime_ticks() as f32 / period_ticks as f32) * 100.0;
+            let avg_runtime_ticks = if stats.run_count() > 0 {
+                stats.total_runtime_ticks() / stats.run_count()
             } else {
                 0
             };
 
-            total_core_run_ticks[task_handle.core as usize] += stats.total_runtime_ticks;
+            total_core_run_ticks[task_handle.core as usize] += stats.total_runtime_ticks();
 
-            task_handle.stats.reset();
+            unsafe {
+                task_handle.stats.reset();
+            }
 
             TaskCpuStats {
                 core: task_handle.core,
                 name: task_handle.name,
                 cpu_percent,
-                run_count: stats.run_count,
+                run_count: stats.run_count(),
                 avg_runtime_ticks,
-                max_runtime_ticks: stats.max_runtime_ticks,
-                min_runtime_ticks: stats.min_runtime_ticks,
+                max_runtime_ticks: stats.max_runtime_ticks(),
+                min_runtime_ticks: stats.min_runtime_ticks(),
             }
         });
 

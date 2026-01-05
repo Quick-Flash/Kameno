@@ -1,53 +1,87 @@
 use crate::trace::TaskCpuAccum;
-use core::sync::atomic::{AtomicU32, Ordering};
-
-pub struct TaskStatsSnapshot {
-    pub total_runtime_ticks: u32,
-    pub run_count: u32,
-    pub max_runtime_ticks: u32,
-    pub min_runtime_ticks: u32,
-}
+use core::cell::UnsafeCell;
+use core::cmp::{max, min};
 
 pub struct TaskStats {
-    pub total_runtime_ticks: AtomicU32,
-    pub run_count: AtomicU32,
-    pub max_runtime_ticks: AtomicU32,
-    pub min_runtime_ticks: AtomicU32,
+    pub total_runtime_ticks: UnsafeCell<u32>,
+    pub run_count: UnsafeCell<u32>,
+    pub max_runtime_ticks: UnsafeCell<u32>,
+    pub min_runtime_ticks: UnsafeCell<u32>,
+}
+
+#[unsafe(link_section = ".ram")]
+unsafe fn reset(stats: &TaskStats) {
+    unsafe {
+        *stats.total_runtime_ticks.get() = 0;
+        *stats.run_count.get() = 0;
+        *stats.max_runtime_ticks.get() = 0;
+        *stats.min_runtime_ticks.get() = u32::MAX;
+    }
 }
 
 impl TaskStats {
     pub const fn new() -> Self {
         Self {
-            total_runtime_ticks: AtomicU32::new(0),
-            run_count: AtomicU32::new(0),
-            max_runtime_ticks: AtomicU32::new(0),
-            min_runtime_ticks: AtomicU32::new(u32::MAX),
+            total_runtime_ticks: UnsafeCell::new(0),
+            run_count: UnsafeCell::new(0),
+            max_runtime_ticks: UnsafeCell::new(0),
+            min_runtime_ticks: UnsafeCell::new(u32::MAX),
         }
     }
 
-    pub fn reset(&self) {
-        self.total_runtime_ticks.store(0, Ordering::Relaxed);
-        self.run_count.store(0, Ordering::Relaxed);
-        self.max_runtime_ticks.store(0, Ordering::Relaxed);
-        self.min_runtime_ticks.store(u32::MAX, Ordering::Relaxed);
+    #[inline]
+    pub unsafe fn reset(&self) {
+        unsafe {
+            reset(self);
+        }
     }
 
-    pub fn snapshot(&self) -> TaskStatsSnapshot {
-        TaskStatsSnapshot {
-            total_runtime_ticks: self.total_runtime_ticks.load(Ordering::Relaxed),
-            run_count: self.run_count.load(Ordering::Relaxed),
-            max_runtime_ticks: self.max_runtime_ticks.load(Ordering::Relaxed),
-            min_runtime_ticks: self.min_runtime_ticks.load(Ordering::Relaxed),
-        }
+    #[inline]
+    pub fn total_runtime_ticks(&self) -> u32 {
+        unsafe { *self.total_runtime_ticks.get() }
+    }
+
+    #[inline]
+    pub fn run_count(&self) -> u32 {
+        unsafe { *self.run_count.get() }
+    }
+
+    #[inline]
+    pub fn max_runtime_ticks(&self) -> u32 {
+        unsafe { *self.max_runtime_ticks.get() }
+    }
+
+    #[inline]
+    pub fn min_runtime_ticks(&self) -> u32 {
+        unsafe { *self.min_runtime_ticks.get() }
     }
 }
 
 pub struct TaskHandle {
     pub name: &'static str,
     pub core: u8,
-    pub task_id: AtomicU32,
+    pub task_id: UnsafeCell<u32>,
     pub stats: TaskStats,
     pub cpu_accum: TaskCpuAccum,
+}
+
+unsafe impl Sync for TaskHandle {}
+
+#[unsafe(link_section = ".ram")]
+unsafe fn update_stats(handle: &TaskHandle) {
+    unsafe {
+        let cpu_ticks = handle.cpu_accum.take_and_reset();
+
+        *handle.stats.total_runtime_ticks.get() += cpu_ticks;
+
+        *handle.stats.run_count.get() += 1;
+
+        *handle.stats.max_runtime_ticks.get() =
+            max(*handle.stats.max_runtime_ticks.get(), cpu_ticks);
+
+        *handle.stats.min_runtime_ticks.get() =
+            min(*handle.stats.min_runtime_ticks.get(), cpu_ticks);
+    }
 }
 
 impl TaskHandle {
@@ -55,28 +89,28 @@ impl TaskHandle {
         Self {
             name,
             core,
-            task_id: AtomicU32::new(0),
+            task_id: UnsafeCell::new(0),
             stats: TaskStats::new(),
             cpu_accum: TaskCpuAccum::new(),
         }
     }
 
     #[inline]
-    pub fn update_stats(&self) {
-        let cpu_ticks = self.cpu_accum.take_and_reset();
+    pub unsafe fn update_stats(&self) {
+        unsafe {
+            update_stats(self);
+        }
+    }
 
-        self.stats
-            .total_runtime_ticks
-            .fetch_add(cpu_ticks, Ordering::Relaxed);
+    #[inline]
+    pub fn task_id(&self) -> u32 {
+        unsafe { *self.task_id.get() }
+    }
 
-        self.stats.run_count.fetch_add(1, Ordering::Relaxed);
-
-        self.stats
-            .max_runtime_ticks
-            .fetch_max(cpu_ticks, Ordering::Relaxed);
-
-        self.stats
-            .min_runtime_ticks
-            .fetch_min(cpu_ticks, Ordering::Relaxed);
+    #[inline]
+    pub unsafe fn set_task_id(&self, id: u32) {
+        unsafe {
+            *self.task_id.get() = id;
+        }
     }
 }
