@@ -7,31 +7,6 @@ pub struct TaskCpuAccum {
 
 unsafe impl Sync for TaskCpuAccum {}
 
-#[unsafe(link_section = ".ram")]
-unsafe fn exec_begin(accum: &TaskCpuAccum, now: u32) {
-    unsafe {
-        *accum.current_start.get() = now;
-    }
-}
-
-#[unsafe(link_section = ".ram")]
-unsafe fn exec_end(accum: &TaskCpuAccum, now: u32) {
-    let start = unsafe { *accum.current_start.get() };
-    let delta = now.wrapping_sub(start);
-    unsafe {
-        *accum.accumulated.get() += delta;
-    }
-}
-
-#[unsafe(link_section = ".ram")]
-unsafe fn take_and_reset(accum: &TaskCpuAccum) -> u32 {
-    let old_accum = unsafe { *accum.accumulated.get() };
-    unsafe {
-        *accum.accumulated.get() = 0;
-    }
-    old_accum
-}
-
 impl TaskCpuAccum {
     pub const fn new() -> Self {
         Self {
@@ -41,22 +16,31 @@ impl TaskCpuAccum {
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub unsafe fn exec_begin(&self, now: u32) {
         unsafe {
-            exec_begin(self, now);
+            *self.current_start.get() = now;
         }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub unsafe fn exec_end(&self, now: u32) {
+        let start = unsafe { *self.current_start.get() };
+        let delta = now.wrapping_sub(start);
         unsafe {
-            exec_end(self, now);
+            *self.accumulated.get() += delta;
         }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub unsafe fn take_and_reset(&self) -> u32 {
-        unsafe { take_and_reset(self) }
+        let old_accum = unsafe { *self.accumulated.get() };
+        unsafe {
+            *self.accumulated.get() = 0;
+        }
+        old_accum
     }
 }
 

@@ -9,16 +9,6 @@ pub struct TaskStats {
     pub min_runtime_ticks: UnsafeCell<u32>,
 }
 
-#[unsafe(link_section = ".ram")]
-unsafe fn reset(stats: &TaskStats) {
-    unsafe {
-        *stats.total_runtime_ticks.get() = 0;
-        *stats.run_count.get() = 0;
-        *stats.max_runtime_ticks.get() = 0;
-        *stats.min_runtime_ticks.get() = u32::MAX;
-    }
-}
-
 impl TaskStats {
     pub const fn new() -> Self {
         Self {
@@ -30,28 +20,36 @@ impl TaskStats {
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub unsafe fn reset(&self) {
         unsafe {
-            reset(self);
+            *self.total_runtime_ticks.get() = 0;
+            *self.run_count.get() = 0;
+            *self.max_runtime_ticks.get() = 0;
+            *self.min_runtime_ticks.get() = u32::MAX;
         }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub fn total_runtime_ticks(&self) -> u32 {
         unsafe { *self.total_runtime_ticks.get() }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub fn run_count(&self) -> u32 {
         unsafe { *self.run_count.get() }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub fn max_runtime_ticks(&self) -> u32 {
         unsafe { *self.max_runtime_ticks.get() }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub fn min_runtime_ticks(&self) -> u32 {
         unsafe { *self.min_runtime_ticks.get() }
     }

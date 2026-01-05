@@ -1,7 +1,7 @@
 cargo-features = ["panic-immediate-abort"]
 
 [workspace]
-members = ["supren", "supren/crates/supren-core", "xtask"]
+members = ["supren", "supren/crates/supren-core", "supren/crates/task-runtime", "xtask"]
 resolver = "2"
 
 [workspace.dependencies]
