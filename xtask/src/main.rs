@@ -1,3 +1,10 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+mod license_checker;
+use license_checker::check_licenses;
+
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -7,7 +14,7 @@ use std::process::{Command, Stdio};
 use postcard::experimental::max_size::MaxSize;
 use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
 
-type DynError = Box<dyn std::error::Error>;
+pub type DynError = Box<dyn std::error::Error>;
 
 fn main() {
     if let Err(e) = try_main() {
@@ -111,10 +118,30 @@ fn try_main() -> Result<(), DynError> {
             Ok(())
         }),
 
-        Some("pre-commit") => run_task("cargo xtask test", || {
+        Some("check-licenses") => run_task("cargo xtask check-licenses", || {
+            check_licenses()?;
+            Ok(())
+        }),
+
+        Some("pre-commit") => run_task("cargo xtask pre-commit", || {
+            // build debug
+            clean()?;
+            build(false)?;
+            analyze()?;
+
+            // build release
+            build(true)?;
+            analyze()?;
+
+            // test code
+            test()?;
+
+            // format and clippy
             fmt()?;
             clippy()?;
-            test()?;
+
+            // check licenses are correctly applied to each file
+            check_licenses()?;
             Ok(())
         }),
 
@@ -141,9 +168,10 @@ fn interactive_menu() -> Result<(), DynError> {
     println!(" 10) Clean + Build + Deploy (release)");
     println!(" 11) Clippy");
     println!(" 12) Test");
-    println!(" 13) Pre-Commit");
+    println!(" 13) Check Licenses");
+    println!(" 14) Pre-Commit");
     println!();
-    print!("Select option [1-13]: ");
+    print!("Select option [1-14]: ");
     io::stdout().flush()?;
 
     let mut input = String::new();
@@ -217,10 +245,29 @@ fn interactive_menu() -> Result<(), DynError> {
             test()?;
             Ok(())
         }),
-        "13" => run_task("cargo xtask pre-commit", || {
-            fmt()?;
+        "13" => run_task("cargo xtask check-licenses", || {
+            check_licenses()?;
+            Ok(())
+        }),
+        "14" => run_task("cargo xtask pre-commit", || {
+            // build debug
+            clean()?;
+            build(false)?;
+            analyze()?;
+
+            // build release
+            build(true)?;
+            analyze()?;
+
+            // test code
             test()?;
+
+            // format and clippy
+            fmt()?;
             clippy()?;
+
+            // check licenses are correctly applied to each file
+            check_licenses()?;
             Ok(())
         }),
         _ => {

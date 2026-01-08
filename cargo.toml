@@ -1,8 +1,12 @@
 cargo-features = ["panic-immediate-abort"]
 
 [workspace]
-members = ["supren", "supren/crates/supren-core", "supren/crates/task-runtime", "xtask"]
 resolver = "2"
+members = ["supren", "supren/crates/supren-core", "supren/crates/task-runtime", "xtask"]
+
+[workspace.package]
+license = "MPL-2.0"
+edition = "2024"
 
 [workspace.dependencies]
 defmt = "1.0.1"

@@ -1,4 +1,9 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 // TODO RENAME/REMOVE THIS
+// main_loop.rs as it stands now is just filler to help test out embassy internals
 
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,

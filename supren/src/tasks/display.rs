@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::{DMA_CH0, PIN_22, PIN_23, SPI0};
 use embassy_rp::{Peri, spi};

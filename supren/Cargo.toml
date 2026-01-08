@@ -1,7 +1,8 @@
 [package]
 name = "supren"
 version = "0.1.0"
-edition = "2024"
+license.workspace = true
+edition.workspace = true
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }

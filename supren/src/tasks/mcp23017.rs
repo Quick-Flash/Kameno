@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 use crate::driver::mcp23017::Mcp23017;
 use crate::storage::get_cached_global_settings;
 use embassy_rp::gpio::Input;

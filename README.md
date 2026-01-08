@@ -31,6 +31,7 @@ Supren comes from Esperanto meaning upwards.
     - [x] Automatically copy the .uf2 file
     - [ ] Automatically flash via debugger probe
   - [x] Show memory usage on compile like PX4/Betaflight
+    - [ ] Use less hardcoding for the PERSISTENT_FLASH estimated size (look in storage.rs)
 - [x] Buttons and switch support
 - [x] mcp23017 support
 - [x] button/switch mapping
@@ -63,8 +64,8 @@ Supren comes from Esperanto meaning upwards.
 - [ ] Persistent memory
   - [x] A way to store and read global and profile settings
   - [x] A way to show the memory we will be using to store profiles
-  - [ ] Compile time errors if that memory usage is too high
-- [ ] Audio support
+  - [x] Compile time errors if that memory usage is too high
+- [ ] Audio support (DF Player)
 - [x] Dual core support
 - [x] Overclocking support
 - [ ] ELRS support
