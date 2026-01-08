@@ -1,6 +1,13 @@
-use crate::trace::TaskCpuAccum;
 use core::cell::UnsafeCell;
 use core::cmp::{max, min};
+use crate::trace::TaskCpuAccum;
+
+pub struct TaskStatsSnapshot {
+    pub total_runtime_ticks: u32,
+    pub run_count: u32,
+    pub max_runtime_ticks: u32,
+    pub min_runtime_ticks: u32,
+}
 
 pub struct TaskStats {
     pub total_runtime_ticks: UnsafeCell<u32>,
@@ -8,6 +15,8 @@ pub struct TaskStats {
     pub max_runtime_ticks: UnsafeCell<u32>,
     pub min_runtime_ticks: UnsafeCell<u32>,
 }
+
+unsafe impl Sync for TaskStats {}
 
 impl TaskStats {
     pub const fn new() -> Self {
@@ -32,26 +41,15 @@ impl TaskStats {
 
     #[inline]
     #[unsafe(link_section = ".ram")]
-    pub fn total_runtime_ticks(&self) -> u32 {
-        unsafe { *self.total_runtime_ticks.get() }
-    }
-
-    #[inline]
-    #[unsafe(link_section = ".ram")]
-    pub fn run_count(&self) -> u32 {
-        unsafe { *self.run_count.get() }
-    }
-
-    #[inline]
-    #[unsafe(link_section = ".ram")]
-    pub fn max_runtime_ticks(&self) -> u32 {
-        unsafe { *self.max_runtime_ticks.get() }
-    }
-
-    #[inline]
-    #[unsafe(link_section = ".ram")]
-    pub fn min_runtime_ticks(&self) -> u32 {
-        unsafe { *self.min_runtime_ticks.get() }
+    pub fn snapshot(&self) -> TaskStatsSnapshot {
+        unsafe {
+            TaskStatsSnapshot {
+                total_runtime_ticks: *self.total_runtime_ticks.get(),
+                run_count: *self.run_count.get(),
+                max_runtime_ticks: *self.max_runtime_ticks.get(),
+                min_runtime_ticks: *self.min_runtime_ticks.get(),
+            }
+        }
     }
 }
 
@@ -65,23 +63,6 @@ pub struct TaskHandle {
 
 unsafe impl Sync for TaskHandle {}
 
-#[unsafe(link_section = ".ram")]
-unsafe fn update_stats(handle: &TaskHandle) {
-    unsafe {
-        let cpu_ticks = handle.cpu_accum.take_and_reset();
-
-        *handle.stats.total_runtime_ticks.get() += cpu_ticks;
-
-        *handle.stats.run_count.get() += 1;
-
-        *handle.stats.max_runtime_ticks.get() =
-            max(*handle.stats.max_runtime_ticks.get(), cpu_ticks);
-
-        *handle.stats.min_runtime_ticks.get() =
-            min(*handle.stats.min_runtime_ticks.get(), cpu_ticks);
-    }
-}
-
 impl TaskHandle {
     pub const fn new(name: &'static str, core: u8) -> Self {
         Self {
@@ -94,13 +75,19 @@ impl TaskHandle {
     }
 
     #[inline]
-    pub unsafe fn update_stats(&self) {
+    pub fn update_stats(&self) {
         unsafe {
-            update_stats(self);
+            let cpu_ticks = self.cpu_accum.take_and_reset();
+
+            *self.stats.total_runtime_ticks.get() += cpu_ticks;
+            *self.stats.run_count.get() += 1;
+            *self.stats.max_runtime_ticks.get() = max(cpu_ticks, *self.stats.max_runtime_ticks.get());
+            *self.stats.min_runtime_ticks.get() = min(cpu_ticks, *self.stats.min_runtime_ticks.get());
         }
     }
 
     #[inline]
+    #[unsafe(link_section = ".ram")]
     pub fn task_id(&self) -> u32 {
         unsafe { *self.task_id.get() }
     }

@@ -15,7 +15,7 @@ macro_rules! periodic_task {
 
         loop {
             $body
-            unsafe { $handle.update_stats(); }
+            $handle.update_stats();
             ticker.next().await;
         }
     }};
@@ -29,7 +29,7 @@ macro_rules! periodic_task {
 
         loop {
             $body
-            unsafe { $handle.update_stats(); }
+            $handle.update_stats();
             ticker.next().await;
         }
     }};
@@ -44,7 +44,7 @@ macro_rules! event_task {
     ) => {{
         loop {
             $body
-            unsafe { $handle.update_stats(); }
+            $handle.update_stats();
         }
     }};
 }

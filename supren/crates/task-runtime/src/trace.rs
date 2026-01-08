@@ -5,8 +5,6 @@ pub struct TaskCpuAccum {
     accumulated: UnsafeCell<u32>,
 }
 
-unsafe impl Sync for TaskCpuAccum {}
-
 impl TaskCpuAccum {
     pub const fn new() -> Self {
         Self {
@@ -26,9 +24,9 @@ impl TaskCpuAccum {
     #[inline]
     #[unsafe(link_section = ".ram")]
     pub unsafe fn exec_end(&self, now: u32) {
-        let start = unsafe { *self.current_start.get() };
-        let delta = now.wrapping_sub(start);
         unsafe {
+            let start = *self.current_start.get();
+            let delta = now.wrapping_sub(start);
             *self.accumulated.get() += delta;
         }
     }
@@ -36,11 +34,12 @@ impl TaskCpuAccum {
     #[inline]
     #[unsafe(link_section = ".ram")]
     pub unsafe fn take_and_reset(&self) -> u32 {
-        let old_accum = unsafe { *self.accumulated.get() };
         unsafe {
+            let accumulated = *self.accumulated.get();
             *self.accumulated.get() = 0;
+
+            accumulated
         }
-        old_accum
     }
 }
 
@@ -49,32 +48,26 @@ mod embassy_trace {
     use crate::linker::all_task_handles;
 
     // start measuring a task
-    #[unsafe(link_section = ".ram")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(_executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
 
         for handle in all_task_handles() {
             if handle.task_id() == task_id {
-                unsafe {
-                    handle.cpu_accum.exec_begin(now);
-                }
+                unsafe { handle.cpu_accum.exec_begin(now); }
                 break;
             }
         }
     }
 
     // finish measuring a task
-    #[unsafe(link_section = ".ram")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_end(_executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
 
         for handle in all_task_handles() {
             if handle.task_id() == task_id {
-                unsafe {
-                    handle.cpu_accum.exec_end(now);
-                }
+                unsafe { handle.cpu_accum.exec_end(now); }
                 break;
             }
         }
