@@ -54,7 +54,9 @@ mod embassy_trace {
 
         for handle in all_task_handles() {
             if handle.task_id() == task_id {
-                unsafe { handle.cpu_accum.exec_begin(now); }
+                unsafe {
+                    handle.cpu_accum.exec_begin(now);
+                }
                 break;
             }
         }
@@ -67,7 +69,9 @@ mod embassy_trace {
 
         for handle in all_task_handles() {
             if handle.task_id() == task_id {
-                unsafe { handle.cpu_accum.exec_end(now); }
+                unsafe {
+                    handle.cpu_accum.exec_end(now);
+                }
                 break;
             }
         }

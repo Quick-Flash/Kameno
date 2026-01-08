@@ -113,7 +113,9 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
 
             total_core_run_ticks[task_handle.core as usize] += stats.total_runtime_ticks;
 
-            unsafe { task_handle.stats.reset(); }
+            unsafe {
+                task_handle.stats.reset();
+            }
 
             TaskCpuStats {
                 core: task_handle.core,

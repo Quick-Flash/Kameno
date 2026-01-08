@@ -1,6 +1,6 @@
+use crate::trace::TaskCpuAccum;
 use core::cell::UnsafeCell;
 use core::cmp::{max, min};
-use crate::trace::TaskCpuAccum;
 
 pub struct TaskStatsSnapshot {
     pub total_runtime_ticks: u32,
@@ -81,8 +81,10 @@ impl TaskHandle {
 
             *self.stats.total_runtime_ticks.get() += cpu_ticks;
             *self.stats.run_count.get() += 1;
-            *self.stats.max_runtime_ticks.get() = max(cpu_ticks, *self.stats.max_runtime_ticks.get());
-            *self.stats.min_runtime_ticks.get() = min(cpu_ticks, *self.stats.min_runtime_ticks.get());
+            *self.stats.max_runtime_ticks.get() =
+                max(cpu_ticks, *self.stats.max_runtime_ticks.get());
+            *self.stats.min_runtime_ticks.get() =
+                min(cpu_ticks, *self.stats.min_runtime_ticks.get());
         }
     }
 
