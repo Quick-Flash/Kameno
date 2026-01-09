@@ -8,6 +8,7 @@ Supren comes from Esperanto meaning upwards.
 - picotool
   - Install picotool here https://github.com/raspberrypi/pico-sdk-tools/releases
   - NOTE: Rusts cargo uf2 tool does not yet work with the rp2350.
+  - TODO: Checkout https://crates.io/crates/elf2uf2-rs, it looks like it may support the rp2350 now and would simplify things
 - imagemagick (optional)
   - used to turn PNG into raw files, run the below command
   - `convert quetzalcoatlus.png -depth 1 gray:quetzalcoatlus.raw`
