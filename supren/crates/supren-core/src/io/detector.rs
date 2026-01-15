@@ -21,6 +21,7 @@ impl DoubleTapDetector {
 
     /// Call when a release event happens (button release, switch return to original)
     /// Returns: (is_double_tap)
+    #[inline]
     pub fn on_release(&mut self, now: Instant) -> bool {
         let time_since_last_release = now.duration_since(self.last_release_time);
 
@@ -39,6 +40,7 @@ impl DoubleTapDetector {
 
     /// Call on timer updates to check if we should report a single tap
     /// Returns: is_single_tap
+    #[inline]
     pub fn on_timer(&mut self, now: Instant) -> bool {
         if self.waiting_for_second_tap {
             let time_since_last_release = now.duration_since(self.last_release_time);
@@ -50,6 +52,7 @@ impl DoubleTapDetector {
         false
     }
 
+    #[inline]
     pub fn cancel_waiting(&mut self) {
         self.waiting_for_second_tap = false;
     }

@@ -31,6 +31,7 @@ impl TrimButton {
         InputHelper::apply_active(io, cfg)
     }
 
+    #[inline]
     pub fn update(&mut self, is_pressed: bool, now: Instant) -> TrimButtonAction {
         let mut action = TrimButtonAction::None;
 

@@ -32,3 +32,4 @@ lto = "thin"
 codegen-units = 1
 debug = true
 incremental = true
+panic = "abort"

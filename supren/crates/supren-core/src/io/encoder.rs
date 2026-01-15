@@ -17,6 +17,7 @@ impl Encoder {
         }
     }
 
+    #[inline]
     pub fn update(&mut self, a: bool, b: bool) -> EncoderAction {
         let current = ((a as u8) << 1) | (b as u8);
         let last = self.last_state;

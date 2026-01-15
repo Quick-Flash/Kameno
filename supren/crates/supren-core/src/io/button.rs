@@ -35,6 +35,7 @@ impl Button {
         InputHelper::apply_active(io, cfg)
     }
 
+    #[inline]
     pub fn update(&mut self, is_pressed: bool, now: Instant) -> ButtonAction {
         let mut action = ButtonAction::None;
 
@@ -54,6 +55,7 @@ impl Button {
         action
     }
 
+    #[inline]
     fn if_input_changed(&mut self, is_pressed: bool, now: Instant) -> ButtonAction {
         if is_pressed {
             self.press_start_time = now;
@@ -77,6 +79,7 @@ impl Button {
         }
     }
 
+    #[inline]
     fn if_held_pressed(&mut self, now: Instant) -> ButtonAction {
         let mut action = ButtonAction::None;
         let press_duration = now.duration_since(self.press_start_time);

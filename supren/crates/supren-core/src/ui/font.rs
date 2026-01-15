@@ -94,6 +94,7 @@ where
         }
     }
 
+    #[inline]
     pub fn text_newline(&mut self, text: &str) {
         // Use cached styles
         let anchor = match self.alignment {
@@ -110,6 +111,7 @@ where
         self.y += self.font.line_height(self.spacing);
     }
 
+    #[inline]
     pub fn text_no_newline(&mut self, text: &str) {
         // Use cached styles
         let anchor = match self.alignment {
@@ -123,14 +125,17 @@ where
             .ok();
     }
 
+    #[inline]
     pub fn add_space(&mut self) {
         self.y += self.font.line_height(self.spacing);
     }
 
+    #[inline]
     pub fn set_spacing(&mut self, spacing: i32) {
         self.spacing = spacing;
     }
 
+    #[inline]
     pub fn set_font(&mut self, font_size: Font) {
         self.font = font_size;
 
@@ -140,6 +145,7 @@ where
             .build();
     }
 
+    #[inline]
     pub fn set_alignment(&mut self, alignment: Alignment) {
         self.alignment = alignment;
 

@@ -78,6 +78,8 @@ pub struct DisplayData {
 }
 
 /// Renders the current menu state to the display
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 pub fn render_display<D, const TASKS: usize, const CORES: usize>(
     display: &mut D,
     menu_state: &MenuState,
@@ -171,6 +173,7 @@ fn render_startup<D>(
     quetzal.draw(display).ok();
 }
 
+#[inline]
 fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
     display: &mut D,
     data: &DisplayData,

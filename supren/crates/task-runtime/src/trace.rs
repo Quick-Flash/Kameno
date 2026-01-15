@@ -18,7 +18,6 @@ impl TaskCpuAccum {
     }
 
     #[inline]
-    #[unsafe(link_section = ".ram")]
     pub unsafe fn exec_begin(&self, now: u32) {
         unsafe {
             *self.current_start.get() = now;
@@ -26,7 +25,6 @@ impl TaskCpuAccum {
     }
 
     #[inline]
-    #[unsafe(link_section = ".ram")]
     pub unsafe fn exec_end(&self, now: u32) {
         unsafe {
             let start = *self.current_start.get();
@@ -36,7 +34,6 @@ impl TaskCpuAccum {
     }
 
     #[inline]
-    #[unsafe(link_section = ".ram")]
     pub unsafe fn take_and_reset(&self) -> u32 {
         unsafe {
             let accumulated = *self.accumulated.get();

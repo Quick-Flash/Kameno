@@ -21,11 +21,7 @@ MEMORY {
 }
 
 SECTIONS {
-    /* ### Boot ROM info
-     *
-     * Goes after .vector_table, to keep it in the first 4K of flash
-     * where the Boot ROM (and picotool) can find it
-     */
+    /* ### Boot ROM info */
     .start_block : ALIGN(4)
     {
         __start_block_addr = .;
@@ -33,6 +29,20 @@ SECTIONS {
         KEEP(*(.boot_info));
     } > FLASH
 } INSERT AFTER .vector_table;
+
+/* move .text to start /after/ the boot info */
+_stext = ADDR(.start_block) + SIZEOF(.start_block);
+
+SECTIONS {
+    /* ### Picotool 'Binary Info' Entries */
+    .bi_entries : ALIGN(4)
+    {
+        __bi_entries_start = .;
+        KEEP(*(.bi_entries));
+        . = ALIGN(4);
+        __bi_entries_end = .;
+    } > FLASH
+} INSERT AFTER .text;
 
 SECTIONS {
     .task_handles : ALIGN(4)
@@ -43,62 +53,41 @@ SECTIONS {
     } > FLASH
 } INSERT BEFORE .data;
 
-/* move .text to start /after/ the boot info */
-_stext = ADDR(.start_block) + SIZEOF(.start_block);
-
+/* SRAM8 - dedicated bank for core 0 */
 SECTIONS {
-    /* ### Picotool 'Binary Info' Entries
-     *
-     * Picotool looks through this block (as we have pointers to it in our
-     * header) to find interesting information.
-     */
-    .bi_entries : ALIGN(4)
+    .sram8 : ALIGN(4)
     {
-        /* We put this in the header */
-        __bi_entries_start = .;
-        /* Here are the entries */
-        KEEP(*(.bi_entries));
-        /* Keep this block a nice round size */
         . = ALIGN(4);
-        /* We put this in the header */
-        __bi_entries_end = .;
-    } > FLASH
-} INSERT AFTER .text;
-
-SECTIONS {
-    .ram : ALIGN(4)
-    {
-        __ram_start = .;
-        *(.ram*)
-        __ram_end = .;
-    } > RAM AT > FLASH
-
-    .fast_core_0_ram : ALIGN(4)
-    {
-        __fast_core_0_ram_start = .;
-        *(.fast_core_0_ram*)
-        __fast_core_0_ram_end = .;
+        __ssram8 = .;
+        *(.sram8 .sram8.*);
+        . = ALIGN(4);
+        __esram8 = .;
     } > SRAM8 AT > FLASH
 
-    .fast_core_1_ram : ALIGN(4)
+    __sisram8 = LOADADDR(.sram8);
+} INSERT AFTER .bss;
+
+/* SRAM9 - dedicated bank for core 1 */
+SECTIONS {
+    .sram9 : ALIGN(4)
     {
-        __fast_core_1_ram_start = .;
-        *(.fast_core_1_ram*)
-        __fast_core_1_ram_end = .;
+        . = ALIGN(4);
+        __ssram9 = .;
+        *(.sram9 .sram9.*);
+        . = ALIGN(4);
+        __esram9 = .;
     } > SRAM9 AT > FLASH
-} INSERT AFTER .text;
+
+    __sisram9 = LOADADDR(.sram9);
+} INSERT AFTER .sram8;
 
 SECTIONS {
-    /* ### Boot ROM extra info
-     *
-     * Goes after everything in our program, so it can contain a signature.
-     */
+    /* ### Boot ROM extra info */
     .end_block : ALIGN(4)
     {
         __end_block_addr = .;
         KEEP(*(.end_block));
     } > FLASH
-
 } INSERT AFTER .uninit;
 
 PROVIDE(start_to_end = __end_block_addr - __start_block_addr);

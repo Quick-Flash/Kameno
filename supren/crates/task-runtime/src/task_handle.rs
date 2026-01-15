@@ -33,7 +33,6 @@ impl TaskStats {
     }
 
     #[inline]
-    #[unsafe(link_section = ".ram")]
     pub unsafe fn reset(&self) {
         unsafe {
             *self.total_runtime_ticks.get() = 0;
@@ -44,7 +43,6 @@ impl TaskStats {
     }
 
     #[inline]
-    #[unsafe(link_section = ".ram")]
     pub fn snapshot(&self) -> TaskStatsSnapshot {
         unsafe {
             TaskStatsSnapshot {
@@ -78,7 +76,8 @@ impl TaskHandle {
         }
     }
 
-    #[inline]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     pub fn update_stats(&self) {
         unsafe {
             let cpu_ticks = self.cpu_accum.take_and_reset();
@@ -92,13 +91,12 @@ impl TaskHandle {
         }
     }
 
-    #[inline]
-    #[unsafe(link_section = ".ram")]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     pub fn task_id(&self) -> u32 {
         unsafe { *self.task_id.get() }
     }
 
-    #[inline]
     pub unsafe fn set_task_id(&self, id: u32) {
         unsafe {
             *self.task_id.get() = id;

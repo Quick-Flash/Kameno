@@ -50,7 +50,7 @@ pub fn check_licenses() -> Result<(), DynError> {
         return Err("license header check failed".into());
     }
 
-    println!("✅ All relevant files contain the exact MPL-2.0 license header");
+    println!("✓ All relevant files contain the exact MPL-2.0 license header");
     Ok(())
 }
 
