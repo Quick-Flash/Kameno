@@ -5,12 +5,12 @@ Supren comes from Esperanto meaning upwards.
 ## Requirements
 - Rust
   - `thumbv8m.main-none-eabihf` target installed
-- picotool
-  - Install picotool here https://github.com/raspberrypi/pico-sdk-tools/releases
-  - NOTE: Rusts cargo uf2 tool does not yet work with the rp2350.
-  - TODO: Checkout https://crates.io/crates/elf2uf2-rs, it looks like it may support the rp2350 now and would simplify things
+- elf2uf2-rs
+  - Install elf2uf2-rs the repo lives at https://github.com/JoNil/elf2uf2-rs
+  - This is still a WIP tool and we are using a specific commit, TODO when it has a new release move to the release version
+  - `cargo install elf2uf2-rs --git https://github.com/JoNil/elf2uf2-rs --rev f14bf2d981772cd9fbe5bac33b685719caac1add --force`
 - imagemagick (optional)
-  - used to turn PNG into raw files, run the below command
+  - used to turn PNG into raw files, run the below example command
   - `convert quetzalcoatlus.png -depth 1 gray:quetzalcoatlus.raw`
 
 ## Hardware

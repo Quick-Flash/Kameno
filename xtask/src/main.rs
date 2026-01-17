@@ -347,13 +347,12 @@ fn build(release: bool) -> Result<(), DynError> {
 
     // Run picotool uf2 conversion
     run_command(
-        "picotool",
+        "elf2uf2-rs",
         [
-            "uf2",
             "convert",
+            "-f",
+            "rp2xxx-absolute",
             elf_path.to_str().unwrap(),
-            "-t",
-            "elf",
             uf2_output.to_str().unwrap(),
         ],
         &root,

@@ -64,31 +64,70 @@ pub async fn mcp23017_task(
 
     // Use event_task! macro for event-driven behavior with a fallback timer
     event_task!(handle = handle, {
-        // Wait for either interrupt pin to go low or the timer to pass
-        embassy_futures::select::select3(
-            inta_pin.wait_for_low(),
-            intb_pin.wait_for_low(),
-            Timer::after_millis(50),
-        )
+        mcp_loop(&mut inta_pin, &mut intb_pin, &mut expander, &mut previous_state, &mut radio_io).await;
+
+    //     // Wait for either interrupt pin to go low or the timer to pass
+    //     embassy_futures::select::select3(
+    //         inta_pin.wait_for_low(),
+    //         intb_pin.wait_for_low(),
+    //         Timer::after_millis(50),
+    //     )
+    //     .await;
+    //
+    //     let current_state = expander.read_gpio().await.unwrap_or(previous_state);
+    //
+    //     let now = Instant::now();
+    //
+    //     let radio_state = radio_io.update(
+    //         &get_cached_global_settings().io_config,
+    //         current_state as u32,
+    //         now,
+    //     );
+    //
+    //     // Signal the raw state if other tasks need it
+    //     IO_STATE.signal(radio_state);
+    //     UI_CONTROLS.signal(radio_state.ui);
+    //
+    //     previous_state = current_state;
+    //
+    //     // Small delay for debounce
+    //     Timer::after_micros(250).await;
+    });
+}
+
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
+async fn mcp_loop(
+    inta_pin: &mut Input<'static>,
+    intb_pin: &mut Input<'static>,
+    expander: &mut Mcp23017<i2c::I2c<'static, I2C1, i2c::Async>>,
+    previous_state: &mut u16,
+    radio_io: &mut RadioIO,
+) {
+    // Wait for either interrupt pin to go low or the timer to pass
+    embassy_futures::select::select3(
+        inta_pin.wait_for_low(),
+        intb_pin.wait_for_low(),
+        Timer::after_millis(50),
+    )
         .await;
 
-        let current_state = expander.read_gpio().await.unwrap_or(previous_state);
+    let current_state = expander.read_gpio().await.unwrap_or(*previous_state);
 
-        let now = Instant::now();
+    let now = Instant::now();
 
-        let radio_state = radio_io.update(
-            &get_cached_global_settings().io_config,
-            current_state as u32,
-            now,
-        );
+    let radio_state = radio_io.update(
+        &get_cached_global_settings().io_config,
+        current_state as u32,
+        now,
+    );
 
-        // Signal the raw state if other tasks need it
-        IO_STATE.signal(radio_state);
-        UI_CONTROLS.signal(radio_state.ui);
+    // Signal the raw state if other tasks need it
+    IO_STATE.signal(radio_state);
+    UI_CONTROLS.signal(radio_state.ui);
 
-        previous_state = current_state;
+    *previous_state = current_state;
 
-        // Small delay for debounce
-        Timer::after_micros(250).await;
-    });
+    // Small delay for debounce
+    Timer::after_micros(250).await;
 }
