@@ -14,12 +14,13 @@ use embassy_rp::clocks::{ClockConfig, CoreVoltage};
 use embassy_rp::config::Config as RpConfig;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::multicore::{Stack, spawn_core1};
-use embassy_rp::peripherals::I2C1;
+use embassy_rp::peripherals::{I2C1, UART0};
 use embassy_rp::{bind_interrupts, i2c};
 use embassy_time::Timer;
 use static_cell::StaticCell;
 
 use defmt_rtt as _;
+use embassy_rp::uart::BufferedInterruptHandler;
 use embassy_rp::{peripherals::PIO0, pio::Pio};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -30,6 +31,7 @@ use tasks::{display_task, main_loop_task, mcp23017_task};
 
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
+use crate::tasks::dfplayer::dfplayer_task;
 use storage::init_storage;
 use task_runtime::cpu_monitor::CpuStats;
 // Import from core
@@ -38,7 +40,7 @@ use crate::tasks::main_loop::DISPLAY_CHANNEL;
 use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR, neopixel_task};
 
 pub const CORE0_TASK_LEN: usize = 1;
-pub const CORE1_TASK_LEN: usize = 4;
+pub const CORE1_TASK_LEN: usize = 5;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
 pub const TOTAL_CORES: usize = 2;
 
@@ -48,9 +50,10 @@ pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTA
     Signal::new();
 
 // Bind interrupts
-bind_interrupts!(struct Irqs {
+bind_interrupts!(pub struct Irqs {
     I2C1_IRQ => i2c::InterruptHandler<I2C1>;
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
+    UART0_IRQ => BufferedInterruptHandler<UART0>;
 });
 
 // Stack for core 1
@@ -122,6 +125,10 @@ async fn main(spawner: Spawner) {
                         {
                             name = "NEOPIXEL",
                             task = neopixel_task(p.PIN_21, p.DMA_CH1, common, sm0)
+                        },
+                        {
+                            name = "DFPLAYER",
+                            task = dfplayer_task(p.UART0, p.PIN_0, p.PIN_1, p.PIN_8)
                         },
                     ]
                 );

@@ -43,3 +43,4 @@ embassy-futures = "0.1.2"
 sequential-storage = "5.0.1"
 postcard = { workspace = true }
 serde = { workspace = true }
+dfplayer-async  = { version = "0.5.0" }
