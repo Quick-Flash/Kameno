@@ -57,45 +57,8 @@ bind_interrupts!(struct Irqs {
 static mut CORE1_STACK: Stack<4096> = Stack::new();
 static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
-// pub unsafe fn initialise_data(mut start: *mut u32, end: *mut u32, mut source: *const u32) {
-//     unsafe {
-//         while start < end {
-//             let value = source.read_volatile();
-//             start.write_volatile(value);
-//             start = start.offset(1);
-//             source = source.offset(1);
-//         }
-//     }
-// }
-
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    // unsafe {
-    //     // Declare the symbols from the linker script
-    //     unsafe extern "C" {
-    //         static mut __sramfunc: u32;
-    //         static mut __eramfunc: u32;
-    //         static __siramfunc: u32;
-    // 
-    //         static mut __ssram8: u32;
-    //         static mut __esram8: u32;
-    //         static __sisram8: u32;
-    // 
-    //         static mut __ssram9: u32;
-    //         static mut __esram9: u32;
-    //         static __sisram9: u32;
-    //     }
-    // 
-    //     // Copy .ramfunc from FLASH to RAM
-    //     initialise_data(&raw mut __sramfunc, &raw mut __eramfunc, &__siramfunc);
-    // 
-    //     // Copy .sram8 from FLASH to RAM
-    //     initialise_data(&raw mut __ssram8, &raw mut __esram8, &__sisram8);
-    // 
-    //     // Copy .sram9 from FLASH to RAM
-    //     initialise_data(&raw mut __ssram9, &raw mut __esram9, &__sisram9);
-    // }
-
     let mut config = RpConfig::new(ClockConfig::system_freq(275_000_000).unwrap());
     config.clocks.core_voltage = CoreVoltage::V1_15;
 
