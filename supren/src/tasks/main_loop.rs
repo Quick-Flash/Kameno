@@ -8,7 +8,7 @@
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
-use crate::tasks::DisplayChannel;
+use crate::tasks::display::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;

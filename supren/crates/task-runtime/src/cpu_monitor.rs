@@ -68,7 +68,6 @@ impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
     }
 }
 
-// TODO make this also check the total CPU load
 #[macro_export]
 macro_rules! define_cpu_monitor_task {
     (

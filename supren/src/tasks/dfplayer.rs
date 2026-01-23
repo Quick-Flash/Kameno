@@ -2,25 +2,63 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::Irqs;
 use dfplayer_async::{DfPlayer, TimeSource};
 use embassy_rp::Peri;
 use embassy_rp::gpio::{Input, Pull};
-use embassy_rp::peripherals::{PIN_0, PIN_1, PIN_8, UART0};
+use embassy_rp::interrupt::typelevel::Binding;
 use embassy_rp::uart::{BufferedUart, Config as UartConfig, DataBits, Parity, StopBits};
 use embassy_time::{Delay, Duration, Instant, Timer};
 use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-#[embassy_executor::task]
-pub async fn dfplayer_task(
+#[macro_export]
+macro_rules! define_dfplayer_task {
+    (
+        uart = $uart:ty,
+        irq = $irq:ty,
+        uart_tx = $uart_tx:ty,
+        uart_rx = $uart_rx:ty,
+        busy_pin = $busy_pin:ty
+    ) => {
+        #[embassy_executor::task]
+        pub async fn dfplayer_task(
+            handle: &'static task_runtime::task_handle::TaskHandle,
+            uart_peripheral: embassy_rp::Peri<'static, $uart>,
+            uart_tx: embassy_rp::Peri<'static, $uart_tx>,
+            uart_rx: embassy_rp::Peri<'static, $uart_rx>,
+            busy_pin: embassy_rp::Peri<'static, $busy_pin>,
+            _irq: $irq,
+        ) {
+            $crate::tasks::dfplayer::dfplayer_task_impl::<
+                                $uart,
+                                $irq,
+                                $uart_tx,
+                                $uart_rx,
+                                $busy_pin,
+                            >(handle, uart_peripheral, uart_tx, uart_rx, busy_pin, _irq)
+                            .await;
+        }
+    };
+}
+
+pub async fn dfplayer_task_impl<UART, IRQ, UartTx, UartRx, BusyPin>(
     handle: &'static TaskHandle,
-    uart_peripheral: Peri<'static, UART0>,
-    uart_tx: Peri<'static, PIN_0>,
-    uart_rx: Peri<'static, PIN_1>,
-    busy_pin: Peri<'static, PIN_8>,
-) {
+    uart_peripheral: Peri<'static, UART>,
+    uart_tx: Peri<'static, UartTx>,
+    uart_rx: Peri<'static, UartRx>,
+    busy_pin: Peri<'static, BusyPin>,
+    _irq: IRQ,
+) where
+    UART: embassy_rp::uart::Instance,
+    IRQ: Binding<
+            <UART as embassy_rp::uart::Instance>::Interrupt,
+            embassy_rp::uart::BufferedInterruptHandler<UART>,
+        >,
+    UartTx: embassy_rp::uart::TxPin<UART>,
+    UartRx: embassy_rp::uart::RxPin<UART>,
+    BusyPin: embassy_rp::gpio::Pin,
+{
     let mut _busy = Input::new(busy_pin, Pull::None);
 
     // We need a UART port to communicate with the DFPlayer Mini, defaults should be fine. But these valuesHere do work:
@@ -38,7 +76,7 @@ pub async fn dfplayer_task(
         uart_peripheral,
         uart_tx,
         uart_rx,
-        Irqs,
+        _irq,
         tx_buf,
         rx_buf,
         uart_config,
@@ -83,10 +121,16 @@ pub async fn dfplayer_task(
 
     // Wait for the DFPlayer Mini to initialize
     Timer::after(Duration::from_millis(500)).await;
-    dfplayer.set_volume(25).await.expect("its ok");
 
     for _ in 0..10 {
-        match dfplayer.play(1).await {
+        match dfplayer.set_volume(25).await {
+            Ok(_) => break,
+            Err(_) => Timer::after_millis(5).await,
+        }
+    }
+
+    for _ in 0..10 {
+        match dfplayer.play_from_folder(1, 1).await {
             Ok(_) => break,
             Err(_) => Timer::after_millis(5).await,
         }
@@ -94,5 +138,7 @@ pub async fn dfplayer_task(
 
     // TODO!!!
     // Check for audio updates
-    event_task!(handle = handle, {});
+    event_task!(handle = handle, {
+        Timer::after_millis(500).await; // temporary
+    });
 }

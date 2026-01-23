@@ -2,17 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embassy_rp::gpio::Output;
-use embassy_rp::peripherals::{DMA_CH0, PIN_22, PIN_23, SPI0};
-use embassy_rp::{Peri, spi};
+use embassy_rp::spi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::{Channel, Receiver};
+use embassy_sync::channel::Channel;
 
 use crate::storage::get_cached_global_settings;
 use crate::tasks::mcp23017::UI_CONTROLS;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use display_interface_spi::SPIInterface;
+use embassy_rp::gpio::{Level, Output};
+use embassy_rp::spi::Config as SpiConfig;
 use embassy_rp::spi::Spi;
+use embassy_time::Delay;
 use embassy_time::Instant;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
@@ -22,37 +23,60 @@ use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
+use crate::tasks::main_loop::DISPLAY_CHANNEL;
+
 // Channel type for sending display updates
 pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
 
-pub struct DisplayPins {
-    pub spi: Peri<'static, SPI0>,
-    pub sck: Peri<'static, PIN_22>,
-    pub mosi: Peri<'static, PIN_23>,
-    pub dma: Peri<'static, DMA_CH0>,
-    pub cs: Output<'static>,
-    pub dc: Output<'static>,
-    pub reset: Output<'static>,
+#[macro_export]
+macro_rules! define_display_task {
+    (
+        spi   = $spi:ty,
+        sck   = $sck:ty,
+        mosi  = $mosi:ty,
+        dma   = $dma:ty,
+        cs    = $cs:ty,
+        dc    = $dc:ty,
+        reset = $reset:ty
+    ) => {
+        #[embassy_executor::task]
+        pub async fn display_task(
+            handle: &'static task_runtime::task_handle::TaskHandle,
+            spi: embassy_rp::Peri<'static, $spi>,
+            sck: embassy_rp::Peri<'static, $sck>,
+            mosi: embassy_rp::Peri<'static, $mosi>,
+            dma: embassy_rp::Peri<'static, $dma>,
+            cs_pin: embassy_rp::Peri<'static, $cs>,
+            dc_pin: embassy_rp::Peri<'static, $dc>,
+            reset_pin: embassy_rp::Peri<'static, $reset>,
+        ) {
+            $crate::tasks::display::display_task_impl::<$spi, $sck, $mosi, $dma, $cs, $dc, $reset>(
+                handle, spi, sck, mosi, dma, cs_pin, dc_pin, reset_pin,
+            )
+            .await;
+        }
+    };
 }
 
-#[embassy_executor::task]
-pub async fn display_task(
+// #[allow(clippy::too_many_arguments)]
+pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
     handle: &'static TaskHandle,
-    pins: DisplayPins,
-    receiver: Receiver<'static, CriticalSectionRawMutex, DisplayData, 2>,
-) {
-    let DisplayPins {
-        spi,
-        sck,
-        mosi,
-        dma,
-        cs,
-        dc,
-        mut reset,
-    } = pins;
-
-    use embassy_rp::spi::Config as SpiConfig;
-    use embassy_time::Delay;
+    spi: embassy_rp::Peri<'static, SPI>,
+    sck: embassy_rp::Peri<'static, SCK>,
+    mosi: embassy_rp::Peri<'static, MOSI>,
+    dma: embassy_rp::Peri<'static, DMA>,
+    cs_pin: embassy_rp::Peri<'static, CsPin>,
+    dc_pin: embassy_rp::Peri<'static, DcPin>,
+    reset_pin: embassy_rp::Peri<'static, ResetPin>,
+) where
+    SPI: embassy_rp::spi::Instance,
+    SCK: embassy_rp::spi::ClkPin<SPI>,
+    MOSI: embassy_rp::spi::MosiPin<SPI>,
+    DMA: embassy_rp::dma::Channel,
+    CsPin: embassy_rp::gpio::Pin,
+    DcPin: embassy_rp::gpio::Pin,
+    ResetPin: embassy_rp::gpio::Pin,
+{
     let mut delay = Delay;
 
     // Configure SPI
@@ -60,6 +84,10 @@ pub async fn display_task(
     spi_config.frequency = 62_500_000;
     spi_config.phase = spi::Phase::CaptureOnFirstTransition;
     spi_config.polarity = spi::Polarity::IdleLow;
+
+    let cs = Output::new(cs_pin, Level::High);
+    let dc = Output::new(dc_pin, Level::High);
+    let mut reset = Output::new(reset_pin, Level::High);
 
     // Initialize the SPI peripheral
     let spi = Spi::new_txonly(spi, sck, mosi, dma, spi_config);
@@ -79,7 +107,8 @@ pub async fn display_task(
     // Initialize the menu UI state
     let mut menu_system = MenuSystem::new();
 
-    let mut data = receiver.receive().await;
+    let main_loop_receiver = DISPLAY_CHANNEL.receiver();
+    let mut data = main_loop_receiver.receive().await;
 
     // TODO allow this to be updated if the settings are updated
     let settings = get_cached_global_settings();
@@ -96,7 +125,7 @@ pub async fn display_task(
             handle_ui_controls(&mut menu_system, ui_controls);
         }
 
-        if let Ok(new_data) = receiver.try_receive() {
+        if let Ok(new_data) = main_loop_receiver.try_receive() {
             data = new_data;
         }
 
