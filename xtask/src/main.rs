@@ -345,7 +345,7 @@ fn build(release: bool) -> Result<(), DynError> {
 
     let uf2_output = root.join("supren.uf2");
 
-    // Run picotool uf2 conversion
+    // Run elf2uf2-rs uf2 conversion
     run_command(
         "elf2uf2-rs",
         [
@@ -357,7 +357,7 @@ fn build(release: bool) -> Result<(), DynError> {
         ],
         &root,
     )?;
-    println!("✓ Picotool UF2 conversion completed successfully");
+    println!("✓ elf2uf2-rs UF2 conversion completed successfully");
 
     Ok(())
 }
@@ -409,40 +409,28 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
 
     #[cfg(target_os = "linux")]
     {
-        // On Linux, check common mount points
-        let mount_points = [
-            "/media",
-            "/mnt",
-            &format!(
-                "/media/{}",
-                env::var("USER").unwrap_or_else(|_| "user".to_string())
-            ),
-            &format!(
-                "/run/media/{}",
-                env::var("USER").unwrap_or_else(|_| "user".to_string())
-            ),
-        ];
+        let mounts = fs::read_to_string("/proc/self/mounts")?;
 
-        for mount_base in &mount_points {
-            let base_path = PathBuf::from(mount_base);
-            if let Ok(entries) = fs::read_dir(&base_path) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let info_file = path.join("INFO_UF2.TXT");
+        for line in mounts.lines() {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() < 2 {
+                continue;
+            }
 
-                    if info_file.exists() {
-                        if let Ok(content) = fs::read_to_string(&info_file)
-                            && content.contains("RP2350")
-                        {
-                            return Ok(path);
-                        }
-                    }
+            let mount_point = PathBuf::from(parts[1]);
+            let info_file = mount_point.join("INFO_UF2.TXT");
+
+            if info_file.exists() {
+                let content = fs::read_to_string(&info_file)?;
+                if content.contains("RP2350") {
+                    return Ok(mount_point);
                 }
             }
         }
-        Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
-    }
 
+        Err("Could not find RP2350 device. Make sure it's mounted and in BOOTSEL mode.".into())
+    }
+    
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         Err("Unsupported operating system for auto-deploy".into())
