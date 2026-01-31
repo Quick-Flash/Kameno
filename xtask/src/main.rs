@@ -409,6 +409,15 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
 
     #[cfg(target_os = "linux")]
     {
+        // attempt to force a mount first
+        Command::new("udisksctl")
+            .arg("mount")
+            .arg("-b")
+            .arg("/dev/disk/by-label/RP2350")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+
         let mounts = fs::read_to_string("/proc/self/mounts")?;
 
         for line in mounts.lines() {
@@ -430,7 +439,7 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
 
         Err("Could not find RP2350 device. Make sure it's mounted and in BOOTSEL mode.".into())
     }
-    
+
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         Err("Unsupported operating system for auto-deploy".into())

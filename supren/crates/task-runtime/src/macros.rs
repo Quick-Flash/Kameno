@@ -87,7 +87,7 @@ macro_rules! spawn_all_tasks_core {
     (
         spawner = $spawner:expr,
         core = $core:expr,
-        task_count = $expected:expr,
+        task_count = $task_count:expr,
         tasks = [
             $(
                 {
@@ -97,7 +97,7 @@ macro_rules! spawn_all_tasks_core {
             ),* $(,)?
         ]
     ) => {{
-        const _: [(); $expected] = [(); $crate::__count_tasks!($( { $name } )*)];
+        const _: [(); $task_count] = [(); $crate::__count_tasks!($( { $name } )*)];
 
         $(
             spawn_task!(
