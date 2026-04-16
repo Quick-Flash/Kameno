@@ -64,11 +64,11 @@ macro_rules! spawn_task {
         static TASK_HANDLE: $crate::task_handle::TaskHandle =
             $crate::task_handle::TaskHandle::new($name, $core);
 
-        let task = $task_fn(&TASK_HANDLE, $( $args ),* );
+        let task = $task_fn(&TASK_HANDLE, $( $args ),* ).expect("Failed to create task");
         let task_id = task.id();
 
         unsafe { TASK_HANDLE.set_task_id(task_id); }
-        $spawner.spawn(task).unwrap();
+        $spawner.spawn(task);
 
         #[used]
         #[unsafe(link_section = ".task_handles")]
