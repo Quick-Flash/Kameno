@@ -17,4 +17,4 @@ postcard = { workspace = true }
 default = []
 
 [dev-dependencies]
-embassy-time = { version = "0.5.0", features = ["std", "generic-queue-8"] }
+embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
