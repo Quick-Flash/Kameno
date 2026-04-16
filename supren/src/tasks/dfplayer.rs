@@ -31,13 +31,13 @@ macro_rules! define_dfplayer_task {
             _irq: $irq,
         ) {
             $crate::tasks::dfplayer::dfplayer_task_impl::<
-                                $uart,
-                                $irq,
-                                $uart_tx,
-                                $uart_rx,
-                                $busy_pin,
-                            >(handle, uart_peripheral, uart_tx, uart_rx, busy_pin, _irq)
-                            .await;
+                                        $uart,
+                                        $irq,
+                                        $uart_tx,
+                                        $uart_rx,
+                                        $busy_pin,
+                                    >(handle, uart_peripheral, uart_tx, uart_rx, busy_pin, _irq)
+                                    .await;
         }
     };
 }

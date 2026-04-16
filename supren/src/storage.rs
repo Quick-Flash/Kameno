@@ -5,7 +5,6 @@
 #![allow(dead_code)]
 // TODO, Remove this ^
 
-use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use embassy_rp::flash::{Async, Flash};
@@ -15,12 +14,15 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use postcard::experimental::max_size::MaxSize;
 use postcard::{from_bytes, to_slice};
-use sequential_storage::{cache::NoCache, map::{MapStorage, MapConfig}};
+use sequential_storage::{
+    cache::NoCache,
+    map::{MapConfig, MapStorage},
+};
 use serde::{Deserialize, Serialize};
 
 use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
 
-// --- CONSTANTS AND CONFIGURATION ---
+// --- STORAGE CONFIGURATION ---
 const FLASH_SIZE: usize = 8 * 1024 * 1024;
 const STORAGE_SIZE: usize = 16 * 1024;
 const STORAGE_START: u32 = (FLASH_SIZE - STORAGE_SIZE) as u32;
@@ -69,19 +71,6 @@ pub type StorageResult<T> = Result<T, StorageError>;
 pub type StorageFlash = Flash<'static, FLASH, Async, { FLASH_SIZE }>;
 pub type StorageMap = MapStorage<u16, StorageFlash, NoCache>;
 pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageMap>> = Mutex::new(None);
-
-// Helper trait for flash storage
-pub trait CachedData: Serialize + for<'de> Deserialize<'de> + Sized + Default {
-    const KEY: u16;
-}
-
-impl CachedData for GlobalSettings {
-    const KEY: u16 = StorageKey::GlobalSettings as u16;
-}
-
-impl CachedData for Profile {
-    const KEY: u16 = 0; // Key determined at runtime for profiles
-}
 
 // --- CACHING & SYNCHRONIZATION GLOBALS (Double Buffer) ---
 
@@ -142,29 +131,12 @@ where
 
 // --- CACHE UPDATE LOGIC ---
 
-// Loads the profile based on the index in GlobalSettings
-async fn load_active_profile(settings: &GlobalSettings) -> Profile {
-    let index = settings.active_profile as usize;
-
-    if index >= NUM_PROFILES {
-        // If the index is invalid, load profile 0
-        load_value::<Profile>(StorageKey::profile(0))
-            .await
-            .unwrap_or_default()
-    } else {
-        load_value::<Profile>(StorageKey::profile(index))
-            .await
-            .unwrap_or_default()
-    }
-}
-
 // Initial refresh (loads settings, then loads the profile)
 pub async fn refresh_cache() {
     let global_settings = load_value::<GlobalSettings>(StorageKey::GlobalSettings as u16)
         .await
         .unwrap_or_default();
 
-    // Load each profile individually
     let active_profile =
         load_value::<Profile>(StorageKey::profile(global_settings.active_profile as usize))
             .await
@@ -178,88 +150,103 @@ pub async fn refresh_cache() {
     update_cache_with_data(new_cache).await;
 }
 
-// Internal helper to perform the actual cache update with proper memory ordering
+// Generic cache update function.
+// SAFETY invariants that ALL callers must uphold:
+//   1. `updater` must fully initialise every field of `inactive` before returning.
+//      Leaving any field uninitialised is UB when the pointer is swapped to active.
+//   2. `updater` must not retain any pointers to `current` or `inactive` after it returns.
+//      The pointer swap that follows is only safe if no aliases outlive the closure.
+//   3. This function must only be called while holding (or being the sole writer of) WRITE_MUTEX.
+//      It acquires the mutex itself, so callers must NOT already hold it (would deadlock on
+//      CriticalSectionRawMutex). All public API functions that call this satisfy that by design.
+async fn update_cache<F>(updater: F)
+where
+    F: FnOnce(&AppCache, &mut AppCache),
+{
+    let _guard = WRITE_MUTEX.lock().await;
+
+    // SAFETY:
+    // - We hold WRITE_MUTEX, so no other task is writing to either buffer.
+    // - The active buffer is only read (never written) by other cores/tasks via
+    //   get_cached_app_cache(), which uses Acquire ordering. Our Release store below
+    //   ensures those reads see a fully initialised buffer.
+    // - We write to the *inactive* buffer only, which no reader can currently observe.
+    // - After the pointer swap, the previously-active buffer becomes inactive and will
+    //   only be written to in a future update_cache call (again under WRITE_MUTEX).
+    unsafe {
+        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
+        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
+            &raw mut CACHE_BUFFER_B
+        } else {
+            &raw mut CACHE_BUFFER_A
+        };
+
+        let current_cache = &*(current_ptr as *const AppCache);
+        let inactive_cache = &mut *inactive_ptr;
+
+        updater(current_cache, inactive_cache);
+
+        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
+    }
+
+    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+// Full cache replacement — used when both fields are being updated at once (e.g. profile switch).
 async fn update_cache_with_data(new_cache: AppCache) {
-    let _guard = WRITE_MUTEX.lock().await;
-
-    // SAFETY: We hold WRITE_MUTEX ensuring exclusive access to the inactive buffer.
-    // The pointer arithmetic is valid because we're alternating between two static buffers.
-    // Release ordering ensures writes are visible before pointer swap.
-    unsafe {
-        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B
-        } else {
-            &raw mut CACHE_BUFFER_A
-        };
-
-        ptr::write(inactive_ptr, new_cache);
-        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
-    }
-
-    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
+    update_cache(|_, inactive| {
+        // SAFETY: ptr::write moves new_cache into place without reading the old value,
+        // so no drop of partially-initialised data occurs. inactive is exclusively
+        // owned by this closure (guaranteed by WRITE_MUTEX + double-buffer invariant).
+        unsafe { core::ptr::write(inactive, new_cache) };
+    })
+    .await
 }
 
-// Internal cache update for GlobalSettings only
-async fn update_cache_direct_settings(new_settings: &GlobalSettings) {
-    let _guard = WRITE_MUTEX.lock().await;
-
-    // SAFETY: We hold WRITE_MUTEX ensuring exclusive access to the inactive buffer.
-    // The pointer arithmetic is valid because we're alternating between two static buffers.
-    // We only copy the active_profile field and update global_settings to avoid unnecessary cloning.
-    // Release ordering ensures writes are visible before pointer swap.
-    unsafe {
-        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B
-        } else {
-            &raw mut CACHE_BUFFER_A
-        };
-
-        // Copy only the active_profile field from current cache
-        (*inactive_ptr).active_profile = (*(current_ptr as *const AppCache)).active_profile.clone();
-
-        // Update just the global settings
-        (*inactive_ptr).global_settings = new_settings.clone();
-
-        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
-    }
-
-    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
+// Updates only GlobalSettings, copying active_profile bytes from the current buffer.
+// Avoids cloning Profile — copies its bytes directly from the active buffer into inactive.
+async fn update_cache_direct_settings(new_settings: GlobalSettings) {
+    update_cache(|current, inactive| {
+        // SAFETY:
+        // - `current` and `inactive` point to different static buffers (CACHE_BUFFER_A /
+        //   CACHE_BUFFER_B), so they never alias — ptr::copy_nonoverlapping is valid.
+        // - We hold WRITE_MUTEX so `current` (the active buffer) is stable for the
+        //   duration of this closure; no writer can swap it away beneath us.
+        // - After this closure, `inactive` is fully initialised (both fields written),
+        //   satisfying the invariant required by update_cache.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                &current.active_profile,
+                &mut inactive.active_profile,
+                1,
+            );
+            core::ptr::write(&mut inactive.global_settings, new_settings);
+        }
+    })
+    .await
 }
 
-// Internal cache update for the ACTIVE profile only
-async fn update_active_profile_in_cache(profile: &Profile) {
-    let _guard = WRITE_MUTEX.lock().await;
-
-    // SAFETY: We hold WRITE_MUTEX ensuring exclusive access to the inactive buffer.
-    // The pointer arithmetic is valid because we're alternating between two static buffers.
-    // We only copy the global_settings field and update active_profile to avoid unnecessary cloning.
-    // Release ordering ensures writes are visible before pointer swap.
-    unsafe {
-        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B
-        } else {
-            &raw mut CACHE_BUFFER_A
-        };
-
-        // Copy only the global_settings field from current cache
-        (*inactive_ptr).global_settings =
-            (*(current_ptr as *const AppCache)).global_settings.clone();
-
-        // Update just the active profile
-        (*inactive_ptr).active_profile = profile.clone();
-
-        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
-    }
-
-    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
+// Updates only the active Profile, copying global_settings bytes from the current buffer.
+// Avoids cloning GlobalSettings — copies its bytes directly from the active buffer into inactive.
+async fn update_active_profile_in_cache(profile: Profile) {
+    update_cache(|current, inactive| {
+        // SAFETY: same as update_cache_direct_settings — distinct non-aliasing buffers,
+        // stable current buffer under WRITE_MUTEX, inactive fully initialised on exit.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                &current.global_settings,
+                &mut inactive.global_settings,
+                1,
+            );
+            core::ptr::write(&mut inactive.active_profile, profile);
+        }
+    })
+    .await
 }
 
 // --- LOW-LEVEL STORAGE API (Writes to Flash) ---
 
-// Generic store function, but does not handle cache updates
+// Generic store function — does NOT update the cache.
 pub async fn store_value<T>(key: u16, value: &T) -> StorageResult<()>
 where
     T: Serialize,
@@ -267,8 +254,8 @@ where
     let mut storage = STORAGE.lock().await;
     if let Some(map_storage) = storage.as_mut() {
         let mut serialize_buffer = [0u8; MAX_DATA_SIZE];
-        let bytes: &[u8] =
-            to_slice(value, &mut serialize_buffer).map_err(|_| StorageError::SerializationFailed)?;
+        let bytes: &[u8] = to_slice(value, &mut serialize_buffer)
+            .map_err(|_| StorageError::SerializationFailed)?;
 
         let mut storage_buffer = [0u8; MAX_DATA_SIZE];
         map_storage
@@ -288,10 +275,7 @@ where
     if let Some(map_storage) = storage.as_mut() {
         let mut buffer = [0u8; MAX_DATA_SIZE];
 
-        if let Ok(Some(bytes)) = map_storage
-            .fetch_item::<&[u8]>(&mut buffer, &key)
-            .await
-        {
+        if let Ok(Some(bytes)) = map_storage.fetch_item::<&[u8]>(&mut buffer, &key).await {
             from_bytes::<T>(bytes).ok()
         } else {
             None
@@ -314,132 +298,135 @@ pub fn cache_version() -> usize {
 
 // --- HIGH-LEVEL PROFILE API ---
 
-/// Get a reference to the currently active cached profile
+/// Get a reference to the currently active cached profile.
 pub fn get_cached_active_profile() -> &'static Profile {
     &get_cached_app_cache().active_profile
 }
 
 /// Stores a single profile to flash at the given index.
-/// If the index is the active one, it also updates the cache.
+/// If the index matches the currently active profile, also updates the cache.
 pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()> {
-    if index >= NUM_PROFILES {
-        return Err(StorageError::InvalidProfileIndex);
-    }
+    validate_profile_index(index)?;
 
     let key = StorageKey::profile(index);
-
-    // Store profile to flash
     let result = store_value(key, profile).await;
 
     if result.is_ok() {
-        // If the stored profile is the active one, update the cache
         let active_index = get_cached_app_cache().global_settings.active_profile as usize;
         if index == active_index {
-            update_active_profile_in_cache(profile).await;
+            update_active_profile_in_cache(profile.clone()).await;
         }
     }
     result
 }
 
+/// Private — writes a profile to flash without touching the cache.
+/// Use only when a full cache update is about to follow (e.g. set_active_profile),
+/// to avoid a spurious intermediate cache swap.
+async fn store_profile_raw(index: usize, profile: &Profile) -> StorageResult<()> {
+    validate_profile_index(index)?;
+    store_value(StorageKey::profile(index), profile).await
+}
+
 /// Updates the current active profile by applying a modification function,
 /// updates the in-memory cache, and then saves the result to flash.
-/// This uses the single necessary clone internally for thread-safe mutation.
 pub async fn update_and_store_active_profile<F>(updater: F) -> StorageResult<()>
 where
     F: FnOnce(&mut Profile),
 {
-    // 1. Get a mutable copy of the current active profile (single necessary clone).
+    // Single necessary clone — we need a mutable local copy to apply the closure,
+    // since the cache is a shared static that can only be read, not mutated in place.
     let mut updated_profile = get_cached_active_profile().clone();
 
-    // 2. Apply the modification
     updater(&mut updated_profile);
 
     let active_index = get_cached_global_settings().active_profile as usize;
-
-    // 3. Store the modified profile. store_profile handles both flash write and cache update.
     store_profile(active_index, &updated_profile).await
 }
 
 // --- HIGH-LEVEL GLOBAL SETTINGS API ---
 
-/// Get a reference to cached global settings
+/// Get a reference to cached global settings.
 pub fn get_cached_global_settings() -> &'static GlobalSettings {
     &get_cached_app_cache().global_settings
 }
 
-/// Stores global settings to flash. Triggers cache update on success.
-pub async fn store_global_settings(settings: &GlobalSettings) -> StorageResult<()> {
-    // Validate before storing
-    if settings.active_profile as usize >= NUM_PROFILES {
-        return Err(StorageError::InvalidProfileIndex);
+/// Validates profile index to prevent out-of-bounds errors.
+fn validate_profile_index(index: usize) -> StorageResult<()> {
+    if index >= NUM_PROFILES {
+        Err(StorageError::InvalidProfileIndex)
+    } else {
+        Ok(())
     }
+}
 
-    // Store settings to flash
+/// Stores global settings to flash. Triggers a cache update on success.
+pub async fn store_global_settings(settings: &GlobalSettings) -> StorageResult<()> {
+    validate_profile_index(settings.active_profile as usize)?;
+
     let result = store_value(StorageKey::GlobalSettings as u16, settings).await;
 
     if result.is_ok() {
-        // Always update the cache immediately after successful flash write
-        update_cache_direct_settings(settings).await;
+        update_cache_direct_settings(settings.clone()).await;
     }
     result
 }
 
 /// Updates global settings by applying a modification function,
-/// updates the in-memory cache, and then saves the result to flash.
-/// This uses the single necessary clone internally for thread-safe mutation.
+/// updates the in-memory cache, and saves the result to flash.
 pub async fn update_and_store_global_settings<F>(updater: F) -> StorageResult<()>
 where
     F: FnOnce(&mut GlobalSettings),
 {
-    // 1. Get a mutable copy of the current settings (single necessary clone).
+    // Single necessary clone — same rationale as update_and_store_active_profile.
     let mut updated_settings = get_cached_global_settings().clone();
 
-    // 2. Apply the modification
     updater(&mut updated_settings);
 
-    // 3. Store the modified settings. store_global_settings handles both flash write and cache update.
     store_global_settings(&updated_settings).await
 }
 
-// --- Active Profile Switching (Fixed race condition) ---
+// --- Active Profile Switching ---
 
 /// Change the active profile to a new index.
 /// This will:
 /// 1. Save the current active profile (from cache) to flash.
 /// 2. Load the new profile from flash.
 /// 3. Update GlobalSettings with the new index and save to flash.
-/// 4. Atomically update the cache with both new settings and new profile.
+/// 4. Atomically update the cache with both new settings and new profile in a
+///    single mutex acquisition — no intermediate state is ever visible to readers.
 pub async fn set_active_profile(new_index: u8) -> StorageResult<()> {
-    if new_index as usize >= NUM_PROFILES {
-        return Err(StorageError::InvalidProfileIndex);
-    }
+    validate_profile_index(new_index as usize)?;
 
     let current_cache = get_cached_app_cache();
     let old_index = current_cache.global_settings.active_profile;
 
-    // 1. Save the current active profile back to flash.
-    store_profile(old_index as usize, &current_cache.active_profile).await?;
+    // 1. Save current active profile to flash.
+    //    Use store_profile_raw to skip the intermediate cache update — we're about
+    //    to replace the entire cache atomically below, so the extra swap would be
+    //    spurious and waste a WRITE_MUTEX acquisition + atomic pointer swap.
+    store_profile_raw(old_index as usize, &current_cache.active_profile).await?;
 
-    // 2. Load the new profile BEFORE updating settings (avoids race condition)
+    // 2. Load the new profile before updating settings (avoids any race window).
     let new_profile = load_value::<Profile>(StorageKey::profile(new_index as usize))
         .await
         .unwrap_or_default();
 
-    // 3. Create new settings with updated index
+    // 3. Build updated settings.
     let mut new_settings = current_cache.global_settings.clone();
     new_settings.active_profile = new_index;
 
-    // 4. Store new settings to flash
+    // 4. Store new settings to flash.
     store_value(StorageKey::GlobalSettings as u16, &new_settings).await?;
 
-    // 5. Create complete new cache with both updated settings and new profile
-    let new_cache = AppCache {
+    // 5. Single atomic cache update — one WRITE_MUTEX acquisition, one pointer swap.
+    //    Both fields are updated together so there is no window where the active_profile
+    //    index and the cached profile are mismatched.
+    update_cache_with_data(AppCache {
         global_settings: new_settings,
         active_profile: new_profile,
-    };
-
-    // 6. Update cache atomically (no window where index and profile are mismatched)
-    update_cache_with_data(new_cache).await;
+    })
+    .await;
 
     Ok(())
 }
