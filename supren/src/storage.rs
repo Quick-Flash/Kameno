@@ -15,7 +15,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use postcard::experimental::max_size::MaxSize;
 use postcard::{from_bytes, to_slice};
-use sequential_storage::{cache::NoCache, map};
+use sequential_storage::{cache::NoCache, map::{MapStorage, MapConfig}};
 use serde::{Deserialize, Serialize};
 
 use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
@@ -67,7 +67,8 @@ pub type StorageResult<T> = Result<T, StorageError>;
 
 // --- DRIVER GLOBALS ---
 pub type StorageFlash = Flash<'static, FLASH, Async, { FLASH_SIZE }>;
-pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageFlash>> = Mutex::new(None);
+pub type StorageMap = MapStorage<u16, StorageFlash, NoCache>;
+pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageMap>> = Mutex::new(None);
 
 // Helper trait for flash storage
 pub trait CachedData: Serialize + for<'de> Deserialize<'de> + Sized + Default {
@@ -102,7 +103,12 @@ where
     D: dma::Channel + 'static,
 {
     let flash = Flash::<_, Async, { FLASH_SIZE }>::new(flash_peripheral, dma);
-    *STORAGE.lock().await = Some(flash);
+    let storage = MapStorage::new(
+        flash,
+        const { MapConfig::new(STORAGE_START..STORAGE_END) },
+        NoCache::new(),
+    );
+    *STORAGE.lock().await = Some(storage);
 
     ACTIVE_CACHE_PTR.store(
         &raw const CACHE_BUFFER_A as *const _ as usize,
@@ -259,24 +265,16 @@ where
     T: Serialize,
 {
     let mut storage = STORAGE.lock().await;
-    if let Some(flash) = storage.as_mut() {
-        let mut buffer = [0u8; MAX_DATA_SIZE];
+    if let Some(map_storage) = storage.as_mut() {
+        let mut serialize_buffer = [0u8; MAX_DATA_SIZE];
         let bytes: &[u8] =
-            to_slice(value, &mut buffer).map_err(|_| StorageError::SerializationFailed)?;
+            to_slice(value, &mut serialize_buffer).map_err(|_| StorageError::SerializationFailed)?;
 
-        let mut workspace_buffer = [0u8; MAX_DATA_SIZE];
-        let mut cache = NoCache::new();
-
-        map::store_item(
-            flash,
-            STORAGE_START..STORAGE_END,
-            &mut cache,
-            &mut workspace_buffer,
-            &key,
-            &bytes,
-        )
-        .await
-        .map_err(|_| StorageError::StorageFailed)
+        let mut storage_buffer = [0u8; MAX_DATA_SIZE];
+        map_storage
+            .store_item(&mut storage_buffer, &key, &bytes)
+            .await
+            .map_err(|_| StorageError::StorageFailed)
     } else {
         Err(StorageError::FlashNotInitialized)
     }
@@ -287,18 +285,12 @@ where
     T: for<'de> Deserialize<'de>,
 {
     let mut storage = STORAGE.lock().await;
-    if let Some(flash) = storage.as_mut() {
+    if let Some(map_storage) = storage.as_mut() {
         let mut buffer = [0u8; MAX_DATA_SIZE];
-        let mut cache = NoCache::new();
 
-        if let Ok(Some(bytes)) = map::fetch_item::<u16, &[u8], _>(
-            flash,
-            STORAGE_START..STORAGE_END,
-            &mut cache,
-            &mut buffer,
-            &key,
-        )
-        .await
+        if let Ok(Some(bytes)) = map_storage
+            .fetch_item::<&[u8]>(&mut buffer, &key)
+            .await
         {
             from_bytes::<T>(bytes).ok()
         } else {
