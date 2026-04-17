@@ -41,7 +41,6 @@
 //!         false,          // feedback_enable
 //!         1000,           // timeout_ms
 //!         MyTimeSource,   // time source
-//!         Delay,          // delay provider
 //!         None,           // reset_duration_override
 //!     ).await.expect("Failed to initialize DFPlayer");
 //!
@@ -55,7 +54,7 @@
 
 #![allow(dead_code)]
 
-use embedded_hal_async::delay::DelayNs;
+use embassy_time::Timer;
 use embedded_io_async::{Read, ReadReady, Write};
 
 #[cfg(feature = "dfplayer-debug")]
@@ -432,11 +431,10 @@ pub fn checksum(buffer: &[u8]) -> u16 {
 }
 
 /// Main driver for interfacing with DFPlayer Mini modules
-pub struct DfPlayer<'a, S, T, D>
+pub struct DfPlayer<'a, S, T>
 where
     S: Read + Write + ReadReady,
     T: TimeSource,
-    D: DelayNs,
 {
     port: &'a mut S,
     feedback_enable: bool,
@@ -445,15 +443,13 @@ where
     last_cmd_acknowledged: bool,
     timeout_ms: u64,
     time_source: T,
-    delay: D,
 }
 
 /// Structure for interacting with the device
-impl<'a, S, T, D> DfPlayer<'a, S, T, D>
+impl<'a, S, T> DfPlayer<'a, S, T>
 where
     S: Read + Write + ReadReady,
     T: TimeSource,
-    D: DelayNs,
 {
     /// Create a new DFPlayer interface
     ///
@@ -474,14 +470,12 @@ where
     /// * `feedback_enable` - Whether to enable command acknowledgement (set to false if you're having reliability issues)
     /// * `timeout_ms` - Timeout for operations in milliseconds
     /// * `time_source` - Source of time for timeout tracking
-    /// * `delay` - Delay provider for timing operations
     /// * `reset_duration_override` - Optional override for reset delay duration (ms)
     pub async fn new(
         port: &'a mut S,
         feedback_enable: bool,
         timeout_ms: u64,
         time_source: T,
-        delay: D,
         reset_duration_override: Option<u64>,
     ) -> Result<Self, Error<S::Error>> {
         #[cfg(feature = "dfplayer-debug")]
@@ -494,7 +488,6 @@ where
             last_cmd_acknowledged: false,
             timeout_ms,
             time_source,
-            delay,
         };
 
         // Clear any pending data in the receive buffer first
@@ -525,7 +518,7 @@ where
         let wait_ms = reset_duration_override.unwrap_or(1500);
         #[cfg(feature = "dfplayer-debug")]
         info!("Waiting {}ms for device reset", wait_ms);
-        player.delay.delay_ms(wait_ms as u32).await;
+        Timer::after_millis(wait_ms).await;
         #[cfg(feature = "dfplayer-debug")]
         info!("Reset delay completed");
 
@@ -573,7 +566,7 @@ where
         // Add a delay after source selection
         #[cfg(feature = "dfplayer-debug")]
         info!("Adding 200ms delay after source selection");
-        player.delay.delay_ms(200).await;
+        Timer::after_millis(200).await;
         #[cfg(feature = "dfplayer-debug")]
         info!("Source selection delay completed");
 
@@ -633,7 +626,7 @@ where
                     Err(_e) => {
                         #[cfg(feature = "dfplayer-debug")]
                         info!("Read error, will retry: {:?}", Debug2Format(&_e));
-                        self.delay.delay_ms(10).await;
+                        Timer::after_millis(10).await;
                         continue;
                     }
                 },
@@ -644,7 +637,7 @@ where
                         Ok(n) => {
                             if n == 0 {
                                 // No data available, wait briefly and retry
-                                self.delay.delay_ms(10).await;
+                                Timer::after_millis(10).await;
                                 continue;
                             }
                             n
@@ -652,7 +645,7 @@ where
                         Err(_e) => {
                             #[cfg(feature = "dfplayer-debug")]
                             info!("Read error: {:?}", Debug2Format(&_e));
-                            self.delay.delay_ms(10).await;
+                            Timer::after_millis(10).await;
                             continue;
                         }
                     }
@@ -831,7 +824,7 @@ where
             info!("Skipping response wait during initialization (feedback disabled)");
 
             // Still need a small delay to let the command be processed
-            self.delay.delay_ms(50).await;
+            Timer::after_millis(50).await;
             return Ok(());
         }
 
@@ -940,7 +933,7 @@ where
                         info!("Reading data response after ACK for query");
 
                         // Read the data response - use a short delay if needed
-                        self.delay.delay_ms(20).await;
+                        Timer::after_millis(20).await;
 
                         match self.read_last_message().await {
                             Ok(_) => {
@@ -970,7 +963,7 @@ where
 
             if is_query_command {
                 // Wait a bit longer for the device to respond
-                self.delay.delay_ms(100).await;
+                Timer::after_millis(100).await;
 
                 // Try to read the complete response with retries for fragmented messages
                 let mut attempts = 0;
@@ -989,7 +982,7 @@ where
                             if attempts == max_attempts {
                                 return Err(Error::SerialPort(e));
                             }
-                            self.delay.delay_ms(50).await;
+                            Timer::after_millis(50).await;
                             continue;
                         }
                     };
@@ -1045,7 +1038,7 @@ where
 
                     // If we didn't get a complete message, wait and try again
                     if attempts < max_attempts {
-                        self.delay.delay_ms(50).await;
+                        Timer::after_millis(50).await;
                     }
                 }
 
@@ -1154,7 +1147,7 @@ where
 
         // Wait for the device to complete the reset
         let wait_ms = reset_duration_override.unwrap_or(1500); // Default timeout based on typical M16P init time
-        self.delay.delay_ms(wait_ms as u32).await;
+        Timer::after_millis(wait_ms).await;
 
         // Try to read a response (though one may not come after reset)
         let _ = self.read_last_message().await;
@@ -1185,7 +1178,7 @@ where
 
         // Wait for the module to initialize the source
         // This delay is needed regardless of command success
-        self.delay.delay_ms(200).await;
+        Timer::after_millis(200).await;
 
         cmd_result
     }

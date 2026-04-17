@@ -7,7 +7,7 @@ use embassy_rp::Peri;
 use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Binding;
 use embassy_rp::uart::{BufferedUart, Config as UartConfig, DataBits, Parity, StopBits};
-use embassy_time::{Delay, Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
@@ -85,7 +85,6 @@ pub async fn dfplayer_task_impl<UART, IRQ, UartTx, UartRx, BusyPin>(
     // now we can create the DFPlayer Mini instance. See driver documentation for more information on the parameters.
     let feedback_enable = true;
     let timeout_ms = 1000;
-    let delay = Delay;
     let reset_duration_override = None;
 
     struct MyTimeSource;
@@ -107,7 +106,6 @@ pub async fn dfplayer_task_impl<UART, IRQ, UartTx, UartRx, BusyPin>(
         feedback_enable,
         timeout_ms,
         MyTimeSource,
-        delay,
         reset_duration_override,
     )
     .await
