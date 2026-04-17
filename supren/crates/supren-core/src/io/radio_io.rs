@@ -6,11 +6,12 @@ use embassy_time::Instant;
 
 use crate::io::{EncoderConfig, ThreePosSwitchConfig, TwoPosSwitchConfig};
 use crate::{
-    io::actions::{ButtonAction, ThreePosSwitchPosition, TrimButtonAction, TwoPosSwitchPosition},
+    EncoderAction,
+    io::actions::{ThreePosSwitchPosition, TwoPosSwitchPosition},
     io::button::Button,
     io::config::{InputConfig, RadioIOConfig},
     io::encoder::Encoder,
-    io::state::{RadioIOState, Switches, TrimButtons, UIControls},
+    io::state::{RadioIOState, TrimButtons, UIControls},
     io::switch::{ThreePositionSwitch, TwoPositionSwitch},
     io::trim_button::TrimButton,
 };
@@ -19,6 +20,7 @@ pub struct RadioIO {
     ui_buttons: [Button; 5],
     encoder: Encoder,
     trim_buttons: [TrimButton; 8],
+    state: RadioIOState,
 }
 
 impl RadioIO {
@@ -27,41 +29,46 @@ impl RadioIO {
             ui_buttons: core::array::from_fn(|_| Button::new(now)),
             encoder: Encoder::new(),
             trim_buttons: core::array::from_fn(|_| TrimButton::new(now)),
+            state: RadioIOState::empty(),
         }
+    }
+
+    pub fn state(&self) -> &RadioIOState {
+        &self.state
     }
 
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
-    pub fn update(&mut self, config: &RadioIOConfig, io: u32, now: Instant) -> RadioIOState {
-        // Extract config arrays for this update
-        let ui_configs = [
-            config.ui.left,
-            config.ui.up,
-            config.ui.right,
-            config.ui.down,
-            config.ui.center,
+    pub fn update(&mut self, config: &RadioIOConfig, io: u32, now: Instant) {
+        // Create slices of references to avoid copying config data
+        let ui_config_refs = [
+            &config.ui.left,
+            &config.ui.up,
+            &config.ui.right,
+            &config.ui.down,
+            &config.ui.center,
         ];
 
-        let trim_configs = [
-            config.trims.roll_up,
-            config.trims.roll_down,
-            config.trims.pitch_up,
-            config.trims.pitch_down,
-            config.trims.yaw_up,
-            config.trims.yaw_down,
-            config.trims.throttle_up,
-            config.trims.throttle_down,
+        let trim_config_refs = [
+            &config.trims.roll_up,
+            &config.trims.roll_down,
+            &config.trims.pitch_up,
+            &config.trims.pitch_down,
+            &config.trims.yaw_up,
+            &config.trims.yaw_down,
+            &config.trims.throttle_up,
+            &config.trims.throttle_down,
         ];
 
         // Update UI buttons
-        let ui_actions = InputHelper::update_buttons(&mut self.ui_buttons, &ui_configs, io, now);
+        let mut ui = InputHelper::update_buttons(&mut self.ui_buttons, &ui_config_refs, io, now);
 
         // Update encoder
-        let encoder = InputHelper::update_encoder(&mut self.encoder, &config.encoder, io);
+        ui.encoder = InputHelper::update_encoder(&mut self.encoder, &config.encoder, io);
 
         // Update trim buttons
-        let trim_actions =
-            InputHelper::update_trim_buttons(&mut self.trim_buttons, &trim_configs, io, now);
+        let trims =
+            InputHelper::update_trim_buttons(&mut self.trim_buttons, &trim_config_refs, io, now);
 
         // Update two-position switches
         let two_pos_switches = InputHelper::update_two_pos_switches(&config.switches.two_pos, io);
@@ -70,30 +77,10 @@ impl RadioIO {
         let three_pos_switches =
             InputHelper::update_three_pos_switches(&config.switches.three_pos, io);
 
-        RadioIOState {
-            ui: UIControls {
-                left: ui_actions[0],
-                up: ui_actions[1],
-                right: ui_actions[2],
-                down: ui_actions[3],
-                center: ui_actions[4],
-                encoder,
-            },
-            trims: TrimButtons {
-                roll_up: trim_actions[0],
-                roll_down: trim_actions[1],
-                pitch_up: trim_actions[2],
-                pitch_down: trim_actions[3],
-                yaw_up: trim_actions[4],
-                yaw_down: trim_actions[5],
-                throttle_up: trim_actions[6],
-                throttle_down: trim_actions[7],
-            },
-            switches: Switches {
-                two_pos: two_pos_switches,
-                three_pos: three_pos_switches,
-            },
-        }
+        self.state.ui = ui;
+        self.state.trims = trims;
+        self.state.switches.two_pos = two_pos_switches;
+        self.state.switches.three_pos = three_pos_switches;
     }
 }
 
@@ -108,29 +95,40 @@ impl InputHelper {
     }
 
     #[inline]
-    fn update_buttons<const N: usize>(
-        buttons: &mut [Button; N],
-        configs: &[InputConfig; N],
+    fn update_buttons(
+        buttons: &mut [Button; 5],
+        configs: &[&InputConfig; 5],
         io: u32,
         now: Instant,
-    ) -> [ButtonAction; N] {
-        core::array::from_fn(|i| {
-            let pressed = Button::decode(io, &configs[i]);
-            buttons[i].update(pressed, now)
-        })
+    ) -> UIControls {
+        let encoder = EncoderAction::None; // Placeholder, will be overwritten
+        UIControls {
+            left: buttons[0].update(Button::decode(io, configs[0]), now),
+            up: buttons[1].update(Button::decode(io, configs[1]), now),
+            right: buttons[2].update(Button::decode(io, configs[2]), now),
+            down: buttons[3].update(Button::decode(io, configs[3]), now),
+            center: buttons[4].update(Button::decode(io, configs[4]), now),
+            encoder,
+        }
     }
 
     #[inline]
-    fn update_trim_buttons<const N: usize>(
-        trims: &mut [TrimButton; N],
-        configs: &[InputConfig; N],
+    fn update_trim_buttons(
+        trims: &mut [TrimButton; 8],
+        configs: &[&InputConfig; 8],
         io: u32,
         now: Instant,
-    ) -> [TrimButtonAction; N] {
-        core::array::from_fn(|i| {
-            let pressed = TrimButton::decode(io, &configs[i]);
-            trims[i].update(pressed, now)
-        })
+    ) -> TrimButtons {
+        TrimButtons {
+            roll_up: trims[0].update(TrimButton::decode(io, configs[0]), now),
+            roll_down: trims[1].update(TrimButton::decode(io, configs[1]), now),
+            pitch_up: trims[2].update(TrimButton::decode(io, configs[2]), now),
+            pitch_down: trims[3].update(TrimButton::decode(io, configs[3]), now),
+            yaw_up: trims[4].update(TrimButton::decode(io, configs[4]), now),
+            yaw_down: trims[5].update(TrimButton::decode(io, configs[5]), now),
+            throttle_up: trims[6].update(TrimButton::decode(io, configs[6]), now),
+            throttle_down: trims[7].update(TrimButton::decode(io, configs[7]), now),
+        }
     }
 
     #[inline]

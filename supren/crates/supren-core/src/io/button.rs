@@ -64,18 +64,17 @@ impl Button {
             ButtonAction::Pressed
         } else {
             // Button released
-            let mut action = ButtonAction::Released;
             let press_duration = now.duration_since(self.press_start_time);
 
             // Only detect taps if it was a quick press (not held)
             if press_duration < HELD_TIME {
                 let is_double_tap = self.tap_detector.on_release(now);
                 if is_double_tap {
-                    action = ButtonAction::DoubleTapped;
+                    return ButtonAction::DoubleTapped;
                 }
             }
 
-            action
+            ButtonAction::Released
         }
     }
 
@@ -272,5 +271,26 @@ mod tests {
         // Should still detect tap
         let action = button.update(false, now + Duration::from_millis(700));
         assert_eq!(action, ButtonAction::Tapped);
+    }
+
+    #[test]
+    fn test_button_double_tap_returns_immediately() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // First tap
+        button.update(true, now);
+        button.update(false, now + Duration::from_millis(50));
+
+        // Second tap within window - should return DoubleTapped immediately
+        button.update(true, now + Duration::from_millis(100));
+        let action = button.update(false, now + Duration::from_millis(150));
+
+        // Verify it's DoubleTapped, not Released
+        assert_eq!(action, ButtonAction::DoubleTapped);
+
+        // Ensure tap detector is reset (no subsequent tap reported)
+        let action = button.update(false, now + Duration::from_millis(400));
+        assert_eq!(action, ButtonAction::None);
     }
 }
