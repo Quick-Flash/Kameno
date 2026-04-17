@@ -4,8 +4,26 @@
 
 #![allow(dead_code)]
 
-use bit_field::BitField;
 use embedded_hal_async::i2c::I2c;
+
+trait BitOps {
+    fn set_bit(&mut self, bit: usize, value: bool);
+    fn get_bit(&self, bit: usize) -> bool;
+}
+
+impl BitOps for u8 {
+    fn set_bit(&mut self, bit: usize, value: bool) {
+        if value {
+            *self |= 1 << bit;
+        } else {
+            *self &= !(1 << bit);
+        }
+    }
+
+    fn get_bit(&self, bit: usize) -> bool {
+        (*self >> bit) & 1 == 1
+    }
+}
 
 /// MCP23017 register addresses (IOCON.BANK = 0 mapping)
 const IODIRA: u8 = 0x00;
