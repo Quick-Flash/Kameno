@@ -30,7 +30,7 @@ macro_rules! define_neopixel_task {
             neo: embassy_rp::Peri<'static, $pin>,
             dma: embassy_rp::Peri<'static, $dma>,
             pio: embassy_rp::Peri<'static, $pio>,
-            irq: crate::Irqs,
+            irq: $crate::Irqs,
         ) {
             $crate::tasks::neopixel::neopixel_task_impl::<$pin, $dma, $pio, $sm>(
                 handle, neo, dma, pio, irq,
@@ -50,8 +50,14 @@ pub async fn neopixel_task_impl<PIN, DMA, PIO, const SM: usize>(
     PIN: embassy_rp::pio::PioPin,
     DMA: embassy_rp::dma::ChannelInstance,
     PIO: embassy_rp::pio::Instance,
-    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<PIO as embassy_rp::pio::Instance>::Interrupt, embassy_rp::pio::InterruptHandler<PIO>>,
-    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<DMA as embassy_rp::dma::ChannelInstance>::Interrupt, embassy_rp::dma::InterruptHandler<DMA>>,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<
+            <PIO as embassy_rp::pio::Instance>::Interrupt,
+            embassy_rp::pio::InterruptHandler<PIO>,
+        >,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<
+            <DMA as embassy_rp::dma::ChannelInstance>::Interrupt,
+            embassy_rp::dma::InterruptHandler<DMA>,
+        >,
 {
     let Pio {
         mut common, sm0, ..

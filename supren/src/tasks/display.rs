@@ -46,7 +46,7 @@ macro_rules! define_display_task {
             sck: embassy_rp::Peri<'static, $sck>,
             mosi: embassy_rp::Peri<'static, $mosi>,
             dma: embassy_rp::Peri<'static, $dma>,
-            _irq: crate::Irqs,
+            _irq: $crate::Irqs,
             cs_pin: embassy_rp::Peri<'static, $cs>,
             dc_pin: embassy_rp::Peri<'static, $dc>,
             reset_pin: embassy_rp::Peri<'static, $reset>,
@@ -78,7 +78,10 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
     CsPin: embassy_rp::gpio::Pin,
     DcPin: embassy_rp::gpio::Pin,
     ResetPin: embassy_rp::gpio::Pin,
-    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<DMA as embassy_rp::dma::ChannelInstance>::Interrupt, embassy_rp::dma::InterruptHandler<DMA>>,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<
+            <DMA as embassy_rp::dma::ChannelInstance>::Interrupt,
+            embassy_rp::dma::InterruptHandler<DMA>,
+        >,
 {
     let mut delay = Delay;
 
