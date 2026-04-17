@@ -30,41 +30,39 @@ macro_rules! define_neopixel_task {
             neo: embassy_rp::Peri<'static, $pin>,
             dma: embassy_rp::Peri<'static, $dma>,
             pio: embassy_rp::Peri<'static, $pio>,
-            _irq: $irq,
+            irq: crate::Irqs,
         ) {
-            $crate::tasks::neopixel::neopixel_task_impl::<$pin, $dma, $pio, $sm, $irq>(
-                handle, neo, dma, pio, _irq,
+            $crate::tasks::neopixel::neopixel_task_impl::<$pin, $dma, $pio, $sm>(
+                handle, neo, dma, pio, irq,
             )
             .await;
         }
     };
 }
 
-pub async fn neopixel_task_impl<PIN, DMA, PIO, const SM: usize, IRQ>(
+pub async fn neopixel_task_impl<PIN, DMA, PIO, const SM: usize>(
     handle: &'static TaskHandle,
     neo: Peri<'static, PIN>,
     dma: Peri<'static, DMA>,
     pio: Peri<'static, PIO>,
-    _irq: IRQ,
+    irq: crate::Irqs,
 ) where
     PIN: embassy_rp::pio::PioPin,
-    DMA: embassy_rp::dma::Channel,
+    DMA: embassy_rp::dma::ChannelInstance,
     PIO: embassy_rp::pio::Instance,
-    IRQ: embassy_rp::interrupt::typelevel::Binding<
-            <PIO as embassy_rp::pio::Instance>::Interrupt,
-            embassy_rp::pio::InterruptHandler<PIO>,
-        >,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<PIO as embassy_rp::pio::Instance>::Interrupt, embassy_rp::pio::InterruptHandler<PIO>>,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<DMA as embassy_rp::dma::ChannelInstance>::Interrupt, embassy_rp::dma::InterruptHandler<DMA>>,
 {
     let Pio {
         mut common, sm0, ..
-    } = Pio::new(pio, _irq);
+    } = Pio::new(pio, irq);
 
     let mut brightness: u8 = 25;
     let mut current_color = LedColor::Red;
 
     let mut data = [RGB8::default(); 1];
     let program = PioWs2812Program::new(&mut common);
-    let mut ws2812 = PioWs2812::new(&mut common, sm0, dma, neo, &program);
+    let mut ws2812 = PioWs2812::new(&mut common, sm0, dma, irq, neo, &program);
     ws2812.write(&data).await;
 
     event_task!(handle = handle, {

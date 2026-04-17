@@ -87,11 +87,12 @@ static WRITE_MUTEX: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 pub static CACHE_UPDATE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 // --- INITIALIZATION ---
-pub async fn init_storage<D>(flash_peripheral: Peri<'static, FLASH>, dma: Peri<'static, D>)
+pub async fn init_storage<D>(flash_peripheral: Peri<'static, FLASH>, dma: Peri<'static, D>, _irq: crate::Irqs)
 where
-    D: dma::Channel + 'static,
+    D: dma::ChannelInstance + 'static,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<D as dma::ChannelInstance>::Interrupt, embassy_rp::dma::InterruptHandler<D>>,
 {
-    let flash = Flash::<_, Async, { FLASH_SIZE }>::new(flash_peripheral, dma);
+    let flash = Flash::<_, Async, { FLASH_SIZE }>::new(flash_peripheral, dma, _irq);
     let storage = MapStorage::new(
         flash,
         const { MapConfig::new(STORAGE_START..STORAGE_END) },

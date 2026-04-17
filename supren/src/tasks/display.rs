@@ -46,12 +46,13 @@ macro_rules! define_display_task {
             sck: embassy_rp::Peri<'static, $sck>,
             mosi: embassy_rp::Peri<'static, $mosi>,
             dma: embassy_rp::Peri<'static, $dma>,
+            _irq: crate::Irqs,
             cs_pin: embassy_rp::Peri<'static, $cs>,
             dc_pin: embassy_rp::Peri<'static, $dc>,
             reset_pin: embassy_rp::Peri<'static, $reset>,
         ) {
             $crate::tasks::display::display_task_impl::<$spi, $sck, $mosi, $dma, $cs, $dc, $reset>(
-                handle, spi, sck, mosi, dma, cs_pin, dc_pin, reset_pin,
+                handle, spi, sck, mosi, dma, _irq, cs_pin, dc_pin, reset_pin,
             )
             .await;
         }
@@ -65,6 +66,7 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
     sck: embassy_rp::Peri<'static, SCK>,
     mosi: embassy_rp::Peri<'static, MOSI>,
     dma: embassy_rp::Peri<'static, DMA>,
+    _irq: crate::Irqs,
     cs_pin: embassy_rp::Peri<'static, CsPin>,
     dc_pin: embassy_rp::Peri<'static, DcPin>,
     reset_pin: embassy_rp::Peri<'static, ResetPin>,
@@ -72,10 +74,11 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
     SPI: embassy_rp::spi::Instance,
     SCK: embassy_rp::spi::ClkPin<SPI>,
     MOSI: embassy_rp::spi::MosiPin<SPI>,
-    DMA: embassy_rp::dma::Channel,
+    DMA: embassy_rp::dma::ChannelInstance,
     CsPin: embassy_rp::gpio::Pin,
     DcPin: embassy_rp::gpio::Pin,
     ResetPin: embassy_rp::gpio::Pin,
+    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<<DMA as embassy_rp::dma::ChannelInstance>::Interrupt, embassy_rp::dma::InterruptHandler<DMA>>,
 {
     let mut delay = Delay;
 
@@ -90,7 +93,7 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
     let mut reset = Output::new(reset_pin, Level::High);
 
     // Initialize the SPI peripheral
-    let spi = Spi::new_txonly(spi, sck, mosi, dma, spi_config);
+    let spi = Spi::new_txonly(spi, sck, mosi, dma, _irq, spi_config);
 
     let spi_dev = ExclusiveDevice::new(spi, cs, delay.clone()).expect("SPI device creation failed");
     let di = SPIInterface::new(spi_dev, dc);
