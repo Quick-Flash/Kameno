@@ -124,6 +124,11 @@ fn try_main() -> Result<(), DynError> {
         }),
 
         Some("pre-commit") => run_task("cargo xtask pre-commit", || {
+            // quick checks first
+            fmt()?;
+            clippy()?;
+            test()?;
+
             // build debug
             clean()?;
             build(false)?;
@@ -132,13 +137,6 @@ fn try_main() -> Result<(), DynError> {
             // build release
             build(true)?;
             analyze()?;
-
-            // test code
-            test()?;
-
-            // format and clippy
-            fmt()?;
-            clippy()?;
 
             // check licenses are correctly applied to each file
             check_licenses()?;
@@ -250,6 +248,11 @@ fn interactive_menu() -> Result<(), DynError> {
             Ok(())
         }),
         "14" => run_task("cargo xtask pre-commit", || {
+            // quick checks first
+            fmt()?;
+            clippy()?;
+            test()?;
+
             // build debug
             clean()?;
             build(false)?;
@@ -258,13 +261,6 @@ fn interactive_menu() -> Result<(), DynError> {
             // build release
             build(true)?;
             analyze()?;
-
-            // test code
-            test()?;
-
-            // format and clippy
-            fmt()?;
-            clippy()?;
 
             // check licenses are correctly applied to each file
             check_licenses()?;
@@ -288,7 +284,12 @@ fn project_root() -> PathBuf {
 }
 
 /// Run a command, print what it's doing, and return an error if it fails.
-fn run_command<I, S>(program: &str, args: I, working_dir: &Path) -> Result<(), DynError>
+fn run_command<I, S>(
+    program: &str,
+    args: I,
+    working_dir: &Path,
+    env_vars: &[(&str, &str)],
+) -> Result<(), DynError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<std::ffi::OsStr> + std::fmt::Debug,
@@ -299,14 +300,27 @@ where
         .map(|a| a.as_ref().to_string_lossy().into_owned())
         .collect();
 
+    // Print environment variables if set
+    if !env_vars.is_empty() {
+        let env_str: Vec<String> = env_vars
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect();
+        println!("▶ Environment: {}", env_str.join(" "));
+    }
     println!("▶ Running: {} {}", program, args_vec.join(" "));
 
-    let status = Command::new(program)
-        .current_dir(working_dir)
+    let mut cmd = Command::new(program);
+    cmd.current_dir(working_dir)
         .args(&args_vec)
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()?;
+        .stderr(Stdio::inherit());
+
+    for (key, value) in env_vars {
+        cmd.env(key, value);
+    }
+
+    let status = cmd.status()?;
 
     if !status.success() {
         return Err(format!("Command `{}` failed with status {:?}", program, status).into());
@@ -333,7 +347,7 @@ fn build(release: bool) -> Result<(), DynError> {
     }
 
     // Run cargo build
-    run_command("cargo", build_args, &root)?;
+    run_command("cargo", build_args, &root, &[])?;
     println!("✓ Build completed successfully");
 
     // Determine build output path
@@ -356,6 +370,7 @@ fn build(release: bool) -> Result<(), DynError> {
             uf2_output.to_str().unwrap(),
         ],
         &root,
+        &[],
     )?;
     println!("✓ elf2uf2-rs UF2 conversion completed successfully");
 
@@ -532,6 +547,8 @@ fn clean() -> Result<(), DynError> {
 }
 
 fn clippy() -> Result<(), DynError> {
+    let deny_warnings = &[("RUSTFLAGS", "-D warnings")];
+
     println!("🧹 Running Clippy on supren (embedded)...");
     run_command(
         "cargo",
@@ -548,6 +565,7 @@ fn clippy() -> Result<(), DynError> {
             "warnings",
         ],
         &project_root(),
+        deny_warnings,
     )?;
 
     println!("🧹 Running Clippy on xtask (host)...");
@@ -564,19 +582,20 @@ fn clippy() -> Result<(), DynError> {
             "warnings",
         ],
         &project_root(),
+        deny_warnings,
     )?;
     Ok(())
 }
 
 fn test() -> Result<(), DynError> {
     println!("▶ Running tests on supren-core...");
-    run_command("cargo", ["test", "-p", "supren-core"], &project_root())?;
+    run_command("cargo", ["test", "-p", "supren-core"], &project_root(), &[])?;
     Ok(())
 }
 
 fn fmt() -> Result<(), DynError> {
     println!("▶ Running cargo fmt...");
-    run_command("cargo", ["fmt"], &project_root())?;
+    run_command("cargo", ["fmt"], &project_root(), &[])?;
     Ok(())
 }
 
