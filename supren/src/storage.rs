@@ -23,10 +23,8 @@ use serde::{Deserialize, Serialize};
 use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
 
 // --- STORAGE CONFIGURATION ---
-const FLASH_SIZE: usize = 8 * 1024 * 1024;
-const STORAGE_SIZE: usize = 16 * 1024;
-const STORAGE_START: u32 = (FLASH_SIZE - STORAGE_SIZE) as u32;
-const STORAGE_END: u32 = FLASH_SIZE as u32;
+// Auto-generated from memory.x by build.rs
+include!(concat!(env!("OUT_DIR"), "/storage_config.rs"));
 
 const ESTIMATED_FLASH_USAGE: usize = {
     const ITEM_OVERHEAD: usize = 8; // Header + CRC
