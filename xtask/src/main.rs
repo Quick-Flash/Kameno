@@ -149,27 +149,158 @@ fn try_main() -> Result<(), DynError> {
     Ok(())
 }
 
+struct MenuItem {
+    label: &'static str,
+    handler: fn() -> Result<(), DynError>,
+}
+
+fn build_debug() -> Result<(), DynError> {
+    build(false)?;
+    analyze()?;
+    Ok(())
+}
+
+fn build_release() -> Result<(), DynError> {
+    build(true)?;
+    analyze()?;
+    Ok(())
+}
+
+fn build_debug_deploy() -> Result<(), DynError> {
+    build(false)?;
+    analyze()?;
+    deploy()?;
+    Ok(())
+}
+
+fn build_release_deploy() -> Result<(), DynError> {
+    build(true)?;
+    analyze()?;
+    deploy()?;
+    Ok(())
+}
+
+fn clean_build_debug() -> Result<(), DynError> {
+    clean()?;
+    build(false)?;
+    analyze()?;
+    Ok(())
+}
+
+fn clean_build_release() -> Result<(), DynError> {
+    clean()?;
+    build(true)?;
+    analyze()?;
+    Ok(())
+}
+
+fn clean_build_debug_deploy() -> Result<(), DynError> {
+    clean()?;
+    build(false)?;
+    analyze()?;
+    deploy()?;
+    Ok(())
+}
+
+fn clean_build_release_deploy() -> Result<(), DynError> {
+    clean()?;
+    build(true)?;
+    analyze()?;
+    deploy()?;
+    Ok(())
+}
+
+fn pre_commit() -> Result<(), DynError> {
+    // quick checks first
+    fmt()?;
+    clippy()?;
+    test()?;
+
+    // build debug
+    clean()?;
+    build(false)?;
+    analyze()?;
+
+    // build release
+    build(true)?;
+    analyze()?;
+
+    // check licenses are correctly applied to each file
+    check_licenses()?;
+    Ok(())
+}
+
+const MENU_ITEMS: &[MenuItem] = &[
+    MenuItem {
+        label: "Build (debug)",
+        handler: build_debug,
+    },
+    MenuItem {
+        label: "Build (release)",
+        handler: build_release,
+    },
+    MenuItem {
+        label: "Build + Deploy (debug)",
+        handler: build_debug_deploy,
+    },
+    MenuItem {
+        label: "Build + Deploy (release)",
+        handler: build_release_deploy,
+    },
+    MenuItem {
+        label: "Deploy only",
+        handler: deploy,
+    },
+    MenuItem {
+        label: "Clean",
+        handler: clean,
+    },
+    MenuItem {
+        label: "Clean + Build (debug)",
+        handler: clean_build_debug,
+    },
+    MenuItem {
+        label: "Clean + Build (release)",
+        handler: clean_build_release,
+    },
+    MenuItem {
+        label: "Clean + Build + Deploy (debug)",
+        handler: clean_build_debug_deploy,
+    },
+    MenuItem {
+        label: "Clean + Build + Deploy (release)",
+        handler: clean_build_release_deploy,
+    },
+    MenuItem {
+        label: "Clippy",
+        handler: clippy,
+    },
+    MenuItem {
+        label: "Test",
+        handler: test,
+    },
+    MenuItem {
+        label: "Check Licenses",
+        handler: check_licenses,
+    },
+    MenuItem {
+        label: "Pre-Commit",
+        handler: pre_commit,
+    },
+];
+
 fn interactive_menu() -> Result<(), DynError> {
     println!("\n┌─────────────────────────────────────┐");
     println!("│         Supren Build Menu           │");
     println!("└─────────────────────────────────────┘");
     println!();
-    println!("  1) Build (debug)");
-    println!("  2) Build (release)");
-    println!("  3) Build + Deploy (debug)");
-    println!("  4) Build + Deploy (release)");
-    println!("  5) Deploy only");
-    println!("  6) Clean");
-    println!("  7) Clean + Build (debug)");
-    println!("  8) Clean + Build (release)");
-    println!("  9) Clean + Build + Deploy (debug)");
-    println!(" 10) Clean + Build + Deploy (release)");
-    println!(" 11) Clippy");
-    println!(" 12) Test");
-    println!(" 13) Check Licenses");
-    println!(" 14) Pre-Commit");
+
+    for (i, item) in MENU_ITEMS.iter().enumerate() {
+        println!("  {:2}) {}", i + 1, item.label);
+    }
+
     println!();
-    print!("Select option [1-14]: ");
+    print!("Select option [1-{}]: ", MENU_ITEMS.len());
     io::stdout().flush()?;
 
     let mut input = String::new();
@@ -178,99 +309,20 @@ fn interactive_menu() -> Result<(), DynError> {
 
     println!();
 
-    match choice {
-        "1" => run_task("cargo xtask build-debug", || {
-            build(false)?;
-            analyze()?;
-            Ok(())
-        }),
-        "2" => run_task("cargo xtask build-release", || {
-            build(true)?;
-            analyze()?;
-            Ok(())
-        }),
-        "3" => run_task("cargo xtask build-debug-deploy", || {
-            build(false)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
-        "4" => run_task("cargo xtask build-release-deploy", || {
-            build(true)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
-        "5" => run_task("cargo xtask deploy", || {
-            deploy()?;
-            Ok(())
-        }),
-        "6" => run_task("cargo xtask clean", || {
-            clean()?;
-            Ok(())
-        }),
-        "7" => run_task("cargo xtask clean-build-debug", || {
-            clean()?;
-            build(false)?;
-            analyze()?;
-            Ok(())
-        }),
-        "8" => run_task("cargo xtask clean-build-release", || {
-            clean()?;
-            build(true)?;
-            analyze()?;
-            Ok(())
-        }),
-        "9" => run_task("cargo xtask clean-build-debug-deploy", || {
-            clean()?;
-            build(false)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
-        "10" => run_task("cargo xtask clean-build-release-deploy", || {
-            clean()?;
-            build(true)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
-        "11" => run_task("cargo xtask clean-build-release-deploy", || {
-            clippy()?;
-            Ok(())
-        }),
-        "12" => run_task("cargo xtask tests", || {
-            test()?;
-            Ok(())
-        }),
-        "13" => run_task("cargo xtask check-licenses", || {
-            check_licenses()?;
-            Ok(())
-        }),
-        "14" => run_task("cargo xtask pre-commit", || {
-            // quick checks first
-            fmt()?;
-            clippy()?;
-            test()?;
-
-            // build debug
-            clean()?;
-            build(false)?;
-            analyze()?;
-
-            // build release
-            build(true)?;
-            analyze()?;
-
-            // check licenses are correctly applied to each file
-            check_licenses()?;
-            Ok(())
-        }),
+    match choice.parse::<usize>() {
+        Ok(index) if index >= 1 && index <= MENU_ITEMS.len() => {
+            let item = &MENU_ITEMS[index - 1];
+            let task_name = format!(
+                "cargo xtask {}",
+                item.label.to_lowercase().replace(' ', "-")
+            );
+            run_task(&task_name, || (item.handler)())?;
+        }
         _ => {
-            eprintln!("Invalid option. Please select 1–13.");
+            eprintln!("Invalid option. Please select 1-{}.", MENU_ITEMS.len());
             std::process::exit(1);
         }
-    }?;
+    }
 
     Ok(())
 }
