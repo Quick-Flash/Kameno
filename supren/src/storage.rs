@@ -210,43 +210,52 @@ async fn update_cache_with_data(new_cache: AppCache) {
 
 // Updates only GlobalSettings, copying active_profile bytes from the current buffer.
 // Avoids cloning Profile — copies its bytes directly from the active buffer into inactive.
-async fn update_cache_direct_settings(new_settings: GlobalSettings) {
-    update_cache(|current, inactive| {
-        // SAFETY:
-        // - `current` and `inactive` point to different static buffers (CACHE_BUFFER_A /
-        //   CACHE_BUFFER_B), so they never alias — ptr::copy_nonoverlapping is valid.
-        // - We hold WRITE_MUTEX so `current` (the active buffer) is stable for the
-        //   duration of this closure; no writer can swap it away beneath us.
-        // - After this closure, `inactive` is fully initialised (both fields written),
-        //   satisfying the invariant required by update_cache.
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                &current.active_profile,
-                &mut inactive.active_profile,
-                1,
-            );
-            core::ptr::write(&mut inactive.global_settings, new_settings);
-        }
-    })
-    .await
+async fn update_cache_direct_settings(new_settings: &GlobalSettings) {
+    let _guard = WRITE_MUTEX.lock().await;
+
+    unsafe {
+        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
+        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
+            &raw mut CACHE_BUFFER_B
+        } else {
+            &raw mut CACHE_BUFFER_A
+        };
+
+        // Copy only the active_profile field from current cache
+        (*inactive_ptr).active_profile = (*(current_ptr as *const AppCache)).active_profile.clone();
+
+        // Update just the global settings
+        (*inactive_ptr).global_settings = new_settings.clone();
+
+        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
+    }
+
+    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
 }
 
 // Updates only the active Profile, copying global_settings bytes from the current buffer.
 // Avoids cloning GlobalSettings — copies its bytes directly from the active buffer into inactive.
-async fn update_active_profile_in_cache(profile: Profile) {
-    update_cache(|current, inactive| {
-        // SAFETY: same as update_cache_direct_settings — distinct non-aliasing buffers,
-        // stable current buffer under WRITE_MUTEX, inactive fully initialised on exit.
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                &current.global_settings,
-                &mut inactive.global_settings,
-                1,
-            );
-            core::ptr::write(&mut inactive.active_profile, profile);
-        }
-    })
-    .await
+async fn update_active_profile_in_cache(profile: &Profile) {
+    let _guard = WRITE_MUTEX.lock().await;
+
+    unsafe {
+        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
+        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
+            &raw mut CACHE_BUFFER_B
+        } else {
+            &raw mut CACHE_BUFFER_A
+        };
+
+        // Copy only the global_settings field from current cache
+        (*inactive_ptr).global_settings = (*(current_ptr as *const AppCache)).global_settings.clone();
+
+        // Update just the active profile
+        (*inactive_ptr).active_profile = profile.clone();
+
+        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
+    }
+
+    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
 }
 
 // --- LOW-LEVEL STORAGE API (Writes to Flash) ---
@@ -319,7 +328,7 @@ pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()>
     if result.is_ok() {
         let active_index = get_cached_app_cache().global_settings.active_profile as usize;
         if index == active_index {
-            update_active_profile_in_cache(profile.clone()).await;
+            update_active_profile_in_cache(profile).await;
         }
     }
     result
@@ -372,7 +381,7 @@ pub async fn store_global_settings(settings: &GlobalSettings) -> StorageResult<(
     let result = store_value(StorageKey::GlobalSettings as u16, settings).await;
 
     if result.is_ok() {
-        update_cache_direct_settings(settings.clone()).await;
+        update_cache_direct_settings(settings).await;
     }
     result
 }
