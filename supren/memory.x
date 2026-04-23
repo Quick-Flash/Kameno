@@ -1,6 +1,15 @@
+/*
+ * Memory configuration for build.rs parsing:
+ * Ensure it stays updated to stay accurate
+ * FLASH_SIZE = 8192K
+ * BOOTLOADER_SIZE = 256K
+ * STORAGE_SIZE = 16K
+ */
+
 MEMORY {
     /*
      * Adafruit RP2350 Boards have 8MB of Flash.
+     * Note: First 256K reserved for boot2 bootloader.
      */
     FLASH : ORIGIN = 0x10000000, LENGTH = 8192K - 256K
     PERSISTENT_FLASH : ORIGIN = 0x10000000 + 8192K - 16K, LENGTH = 16K

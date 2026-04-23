@@ -5,6 +5,7 @@
       <sourceFolder url="file://$MODULE_DIR$/supren/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/xtask/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-core/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/task-runtime/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />
