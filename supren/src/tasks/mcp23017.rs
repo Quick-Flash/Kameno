@@ -122,15 +122,15 @@ pub async fn mcp23017_task_impl<I2C, SCL, SDA, IntA, IntB, IRQ>(
 
         let now = Instant::now();
 
-        radio_io.update(
+        let radio_state = radio_io.update(
             &get_cached_global_settings().io_config,
             current_state as u32,
             now,
         );
 
         // Signal the raw state if other tasks need it
-        IO_STATE.signal(*radio_io.state());
-        UI_CONTROLS.signal(radio_io.state().ui);
+        IO_STATE.signal(radio_state);
+        UI_CONTROLS.signal(radio_state.ui);
 
         previous_state = current_state;
 
