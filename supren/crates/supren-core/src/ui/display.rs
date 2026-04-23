@@ -23,10 +23,24 @@ use task_runtime::cpu_monitor::CpuStats;
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;
 
-macro_rules! format_array {
+
+// Specialized fast formatter for decimal percentages (e.g., "45.6%")
+macro_rules! format_percent {
+    ($value:expr) => {{
+        let tenths = ($value * 10.0) as i32;
+        let mut s: String<8> = String::new();
+        let whole = tenths / 10;
+        let frac = tenths % 10;
+        let _ = write!(s, "{}.{}%", whole, frac);
+        s
+    }};
+}
+
+// Specialized fast formatter for simple integers
+macro_rules! format_int {
     ($($arg:tt)*) => {{
-        let mut s: String<64> = String::new();
-        let _ = write!(&mut s, $($arg)*);
+        let mut s: String<16> = String::new();
+        let _ = write!(s, $($arg)*);
         s
     }};
 }
@@ -192,26 +206,22 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
         0,
     );
 
-    layout.text_newline(&format_array!("CPU USAGE"));
+    layout.text_newline("CPU USAGE");
 
     layout.set_font(Font::Medium);
     layout.set_alignment(Alignment::Left);
 
-    layout.text_no_newline(&format_array!("TASK"));
+    layout.text_no_newline("TASK");
     layout.set_alignment(Alignment::Right);
-    layout.text_newline(&format_array!("AVG TICKS    % "));
+    layout.text_newline("AVG TICKS    % ");
     layout.set_alignment(Alignment::Left);
 
     for executor_stat in cpu_stats.executor_stats.iter() {
         layout.set_font(Font::MediumSmall);
-        layout.text_no_newline(&format_array!("CORE {}: ", executor_stat.core));
+        layout.text_no_newline(&format_int!("CORE {}: ", executor_stat.core));
 
         layout.set_alignment(Alignment::Right);
-        layout.text_newline(&format_array!(
-            "{} {:>4.1}%",
-            executor_stat.task_ticks,
-            executor_stat.total_cpu_percent
-        ));
+        layout.text_newline(&format_percent!(executor_stat.total_cpu_percent));
 
         layout.set_alignment(Alignment::Left);
 
@@ -220,25 +230,19 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
                 continue;
             }
 
-            layout.text_no_newline(&format_array!("{}:", task_stat.name));
+            layout.text_no_newline(task_stat.name);
+            layout.text_no_newline(":");
 
             layout.set_alignment(Alignment::Right);
-            layout.text_newline(&format_array!(
-                "{} {:>4.1}%",
-                task_stat.avg_runtime_ticks,
-                task_stat.cpu_percent
-            ));
+            layout.text_newline(&format_percent!(task_stat.cpu_percent));
             layout.set_alignment(Alignment::Left);
         }
-        layout.text_newline(&format_array!(
-            "Unused Ticks: {}",
-            executor_stat.non_task_ticks
-        ));
+        layout.text_newline(&format_int!("Unused Ticks: {}", executor_stat.non_task_ticks));
         layout.add_space();
     }
 
-    layout.text_newline(&format_array!("Count: {}", data.counter));
-    layout.text_newline(&format_array!("Target: {} FPS", data.target_fps));
+    layout.text_newline(&format_int!("Count: {}", data.counter));
+    layout.text_newline(&format_int!("Target: {} FPS", data.target_fps));
 
     match data.io_state.ui.left {
         ButtonAction::None => layout.text_newline("left none"),
