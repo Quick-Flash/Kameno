@@ -5,8 +5,6 @@
 use crate::trace::TaskCpuAccum;
 use core::cell::UnsafeCell;
 use core::cmp::{max, min};
-use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 pub struct TaskStatsSnapshot {
     pub total_runtime_ticks: u32,
@@ -20,8 +18,6 @@ pub struct TaskStats {
     pub run_count: UnsafeCell<u32>,
     pub max_runtime_ticks: UnsafeCell<u32>,
     pub min_runtime_ticks: UnsafeCell<u32>,
-    // Mutex to protect cross-core reads in snapshot()
-    _lock: Mutex<CriticalSectionRawMutex, ()>,
 }
 
 unsafe impl Sync for TaskStats {}
@@ -33,7 +29,6 @@ impl TaskStats {
             run_count: UnsafeCell::new(0),
             max_runtime_ticks: UnsafeCell::new(0),
             min_runtime_ticks: UnsafeCell::new(u32::MAX),
-            _lock: Mutex::new(()),
         }
     }
 
@@ -49,17 +44,16 @@ impl TaskStats {
 
     #[inline]
     pub fn snapshot(&self) -> TaskStatsSnapshot {
-        // Use embassy_sync mutex for safe cross-core reads
-        // This protects against race conditions when cpu_monitor (core 0)
-        // reads stats while another core is updating them
-        self._lock.lock(|_| unsafe {
+        // Relaxed consistency: accepts potential torn reads for monitoring purposes.
+        // Stats are reset periodically, so inconsistencies are short-lived and acceptable.
+        unsafe {
             TaskStatsSnapshot {
                 total_runtime_ticks: *self.total_runtime_ticks.get(),
                 run_count: *self.run_count.get(),
                 max_runtime_ticks: *self.max_runtime_ticks.get(),
                 min_runtime_ticks: *self.min_runtime_ticks.get(),
             }
-        })
+        }
     }
 }
 
