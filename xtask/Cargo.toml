@@ -7,3 +7,4 @@ edition.workspace = true
 [dependencies]
 supren-core = { path = "../supren/crates/supren-core" }
 postcard = { workspace = true }
+serialport = "4.2"

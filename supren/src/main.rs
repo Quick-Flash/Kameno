@@ -17,9 +17,9 @@ use embassy_rp::config::Config as RpConfig;
 use embassy_rp::multicore::{Stack, spawn_core1};
 use embassy_rp::peripherals::{
     DMA_CH0, I2C1, PIN_0, PIN_1, PIN_2, PIN_3, PIN_5, PIN_6, PIN_8, PIN_20, PIN_22, PIN_23, PIN_24,
-    PIN_25, SPI0, UART0,
+    PIN_25, SPI0, UART0, USB,
 };
-use embassy_rp::{bind_interrupts, dma, i2c, uart};
+use embassy_rp::{bind_interrupts, dma, i2c, uart, usb};
 use embassy_time::Timer;
 use static_cell::StaticCell;
 
@@ -40,7 +40,7 @@ use task_runtime::cpu_monitor::CpuStats;
 use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
 
 pub const CORE0_TASK_LEN: usize = 1;
-pub const CORE1_TASK_LEN: usize = 5;
+pub const CORE1_TASK_LEN: usize = 6;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
 pub const TOTAL_CORES: usize = 2;
 
@@ -80,12 +80,15 @@ define_mcp23017_task!(
 
 define_neopixel_task!(pin = PIN_21, dma = DMA_CH1, pio = PIO0, sm = 0, irq = Irqs);
 
+define_usb_task!(usb = USB, irq = Irqs);
+
 // Bind interrupts
 bind_interrupts!(pub struct Irqs {
     I2C1_IRQ => i2c::InterruptHandler<I2C1>;
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
     DMA_IRQ_0 => dma::InterruptHandler<embassy_rp::peripherals::DMA_CH0>, dma::InterruptHandler<embassy_rp::peripherals::DMA_CH1>, dma::InterruptHandler<embassy_rp::peripherals::DMA_CH2>;
     UART0_IRQ => uart::BufferedInterruptHandler<embassy_rp::peripherals::UART0>;
+    USBCTRL_IRQ => usb::InterruptHandler<embassy_rp::peripherals::USB>;
 });
 
 // Stack for core 1
@@ -132,6 +135,10 @@ async fn main(spawner: Spawner) {
                         {
                             name = "DFPLAYER",
                             task = dfplayer_task(p.UART0, p.PIN_0, p.PIN_1, p.PIN_8, Irqs)
+                        },
+                        {
+                            name = "USB",
+                            task = usb_task(p.USB, Irqs)
                         },
                     ]
                 );

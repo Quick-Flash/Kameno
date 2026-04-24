@@ -7,6 +7,7 @@ pub mod display;
 pub mod main_loop;
 pub mod mcp23017;
 pub mod neopixel;
+pub mod usb_serial;
 
 // Re-export commonly used types for convenience
 pub use main_loop::main_loop_task;
