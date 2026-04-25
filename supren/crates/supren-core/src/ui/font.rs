@@ -50,6 +50,7 @@ pub struct TextLayout<'a, D> {
     alignment: Alignment,
     baseline: Baseline,
     spacing: i32,
+    x: i32,
     y: i32,
     text_color: BinaryColor,
     // Cached styles
@@ -87,6 +88,7 @@ where
             alignment,
             baseline,
             spacing,
+            x: 0,
             y: start_y, // Use start_y directly for predictability
             text_color,
             char_style,
@@ -107,7 +109,8 @@ where
             .draw(self.disp)
             .ok();
 
-        // Increment y by font height + spacing
+        // Reset X and increment Y
+        self.x = 0;
         self.y += self.font.line_height(self.spacing);
     }
 
@@ -115,7 +118,7 @@ where
     pub fn text_no_newline(&mut self, text: &str) {
         // Use cached styles
         let anchor = match self.alignment {
-            Alignment::Left => Point::new(0, self.y),
+            Alignment::Left => Point::new(self.x, self.y),
             Alignment::Center => Point::new(DISPLAY_WIDTH / 2, self.y),
             Alignment::Right => Point::new(DISPLAY_WIDTH, self.y),
         };
@@ -123,6 +126,9 @@ where
         Text::with_text_style(text, anchor, self.char_style, self.text_style)
             .draw(self.disp)
             .ok();
+
+        // Advance X cursor by text width
+        self.x += self.font.get_font().character_size.width as i32 * text.len() as i32;
     }
 
     #[inline]

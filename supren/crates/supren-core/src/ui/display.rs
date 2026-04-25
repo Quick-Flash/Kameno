@@ -27,7 +27,7 @@ pub const DISPLAY_HEIGHT: i32 = 160;
 macro_rules! format_percent {
     ($value:expr) => {{
         let tenths = ($value * 10.0) as i32;
-        let mut s: String<8> = String::new();
+        let mut s: String<4> = String::new();
         let whole = tenths / 10;
         let frac = tenths % 10;
         let _ = write!(s, "{}.{}%", whole, frac);
@@ -35,10 +35,20 @@ macro_rules! format_percent {
     }};
 }
 
+// Formatter for ticks + percentage
+macro_rules! format_ticks_percent {
+    ($ticks:expr, $percent:expr) => {{
+        let percent_str = format_percent!($percent);
+        let mut s: String<16> = String::new();
+        let _ = write!(s, "{} {}", $ticks, percent_str);
+        s
+    }};
+}
+
 // Specialized fast formatter for simple integers
 macro_rules! format_int {
     ($($arg:tt)*) => {{
-        let mut s: String<16> = String::new();
+        let mut s: String<12> = String::new();
         let _ = write!(s, $($arg)*);
         s
     }};
@@ -220,7 +230,10 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
         layout.text_no_newline(&format_int!("CORE {}: ", executor_stat.core));
 
         layout.set_alignment(Alignment::Right);
-        layout.text_newline(&format_percent!(executor_stat.total_cpu_percent));
+        layout.text_newline(&format_ticks_percent!(
+            executor_stat.task_ticks,
+            executor_stat.total_cpu_percent
+        ));
 
         layout.set_alignment(Alignment::Left);
 
@@ -233,11 +246,14 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
             layout.text_no_newline(":");
 
             layout.set_alignment(Alignment::Right);
-            layout.text_newline(&format_percent!(task_stat.cpu_percent));
+            layout.text_newline(&format_ticks_percent!(
+                task_stat.avg_runtime_ticks,
+                task_stat.cpu_percent
+            ));
             layout.set_alignment(Alignment::Left);
         }
         layout.text_newline(&format_int!(
-            "Unused Ticks: {}",
+            "Idle: {}",
             executor_stat.non_task_ticks
         ));
         layout.add_space();
