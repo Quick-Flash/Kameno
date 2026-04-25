@@ -27,10 +27,23 @@ pub const DISPLAY_HEIGHT: i32 = 160;
 macro_rules! format_percent {
     ($value:expr) => {{
         let tenths = ($value * 10.0) as i32;
-        let mut s: String<4> = String::new();
         let whole = tenths / 10;
         let frac = tenths % 10;
-        let _ = write!(s, "{}.{}%", whole, frac);
+        let mut s: String<4> = String::new();
+        // Manual formatting to avoid write! overhead
+        if whole >= 100 {
+            let _ = s.push((b'0' + (whole / 100) as u8) as char);
+            let _ = s.push((b'0' + ((whole / 10) % 10) as u8) as char);
+            let _ = s.push((b'0' + (whole % 10) as u8) as char);
+        } else if whole >= 10 {
+            let _ = s.push((b'0' + (whole / 10) as u8) as char);
+            let _ = s.push((b'0' + (whole % 10) as u8) as char);
+        } else {
+            let _ = s.push((b'0' + whole as u8) as char);
+        }
+        let _ = s.push('.');
+        let _ = s.push((b'0' + frac as u8) as char);
+        let _ = s.push('%');
         s
     }};
 }
@@ -40,7 +53,31 @@ macro_rules! format_ticks_percent {
     ($ticks:expr, $percent:expr) => {{
         let percent_str = format_percent!($percent);
         let mut s: String<16> = String::new();
-        let _ = write!(s, "{} {}", $ticks, percent_str);
+        // Manual integer formatting for ticks
+        let mut ticks = $ticks;
+        let mut buf = [0u8; 10];
+        let mut len = 0;
+        if ticks == 0 {
+            buf[len] = b'0';
+            len += 1;
+        } else {
+            while ticks > 0 {
+                buf[len] = b'0' + (ticks % 10) as u8;
+                len += 1;
+                ticks /= 10;
+            }
+            // Reverse the buffer
+            for i in 0..len / 2 {
+                buf.swap(i, len - 1 - i);
+            }
+        }
+        for i in 0..len {
+            let _ = s.push(buf[i] as char);
+        }
+        let _ = s.push(' ');
+        for c in percent_str.chars() {
+            let _ = s.push(c);
+        }
         s
     }};
 }
