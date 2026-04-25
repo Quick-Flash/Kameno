@@ -39,6 +39,13 @@ pub async fn usb_task_impl<USB, IRQ>(
         InterruptHandler<USB>,
     >,
 {
+    // Delay USB initialization to avoid UI freeze on RP2350
+    // Without this delay, the USB task causes the UI to freeze immediately on startup.
+    // The exact cause is unclear - possibly USB peripheral needs time to stabilize,
+    // or there's a race condition with interrupt setup. 100ms crashes, 101ms works,
+    // suggesting a timing-dependent race condition. 200ms provides safety margin.
+    embassy_time::Timer::after_millis(200).await;
+
     let driver = Driver::new(usb_peripheral, _irq);
 
     let mut config = Config::new(0x16c0, 0x27dd);
@@ -86,11 +93,11 @@ async fn handle_serial_commands<'d, D: embassy_usb::driver::Driver<'d>>(
 
     event_task!(handle = handle, {
         class.wait_connection().await;
-        defmt::info!("USB: Connected");
+        // USB: Connected
 
         let _ = serial_loop(&mut class, &mut buf, &mut cmd_buf, &mut cmd_len).await;
         
-        defmt::info!("USB: Disconnected");
+        // USB: Disconnected
     });
 }
 
@@ -102,10 +109,6 @@ async fn serial_loop<'d, D: embassy_usb::driver::Driver<'d>>(
 ) -> Result<(), ()> {
     loop {
         let n = class.read_packet(buf).await.map_err(|_| ())?;
-        
-        if n == 0 {
-            continue;
-        }
 
         for &byte in &buf[..n] {
             if byte == b'\n' || byte == b'\r' {
@@ -132,13 +135,11 @@ async fn handle_command<'d, D: embassy_usb::driver::Driver<'d>>(
 ) {
     match cmd {
         "BOOTLOADER" | "bootloader" | "RESET" | "reset" => {
-            defmt::info!("USB: Entering bootloader mode...");
             send_response(class, "Entering bootloader mode...\r\n").await;
             embassy_time::Timer::after_millis(100).await;
             rom_data::reset_to_usb_boot(0, 0);
         }
         "INFO" | "info" => {
-            defmt::info!("USB: Info requested");
             send_response(class, "Supren Radio Controller v0.1.0\r\n").await;
         }
         "HELP" | "help" => {
@@ -151,7 +152,6 @@ async fn handle_command<'d, D: embassy_usb::driver::Driver<'d>>(
             // Ignore empty commands
         }
         _ => {
-            defmt::debug!("USB: Unknown command: {}", cmd);
             send_response(class, "Unknown command. Type HELP for commands.\r\n").await;
         }
     }
