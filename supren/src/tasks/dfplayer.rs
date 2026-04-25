@@ -121,7 +121,7 @@ pub async fn dfplayer_task_impl<UART, IRQ, UartTx, UartRx, BusyPin>(
     Timer::after(Duration::from_millis(500)).await;
 
     for _ in 0..10 {
-        match dfplayer.set_volume(25).await {
+        match dfplayer.set_volume(12).await {
             Ok(_) => break,
             Err(_) => Timer::after_millis(5).await,
         }

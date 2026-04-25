@@ -63,7 +63,6 @@ fn parse_memory_regions(content: &str) -> Result<(usize, u32, usize), String> {
     // /*
     //  * Memory configuration for build.rs parsing:
     //  * FLASH_SIZE = 8192K
-    //  * BOOTLOADER_SIZE = 256K
     //  * STORAGE_SIZE = 16K
     //  */
     let mut flash_size = None;
