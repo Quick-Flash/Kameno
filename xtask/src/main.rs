@@ -13,9 +13,19 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use postcard::experimental::max_size::MaxSize;
+use serialport;
 use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
 
 pub type DynError = Box<dyn std::error::Error>;
+
+// Constants
+const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
+const USB_VID: u16 = 0x16c0;
+const USB_PID: u16 = 0x27dd;
+const BOOTLOADER_TIMEOUT_MS: u64 = 100;
+const DEPLOY_RESET_DELAY_MS: u64 = 50;
+const DEVICE_SEARCH_TIMEOUT_SECS: u64 = 30;
+const DEVICE_SEARCH_INTERVAL_MS: u64 = 500;
 
 fn main() {
     if let Err(e) = try_main() {
@@ -122,8 +132,10 @@ fn pre_commit() -> Result<(), DynError> {
     clippy()?;
     test()?;
 
-    // build debug
+    // clean once at the start to ensure fresh build
     clean()?;
+
+    // build debug
     build(false)?;
     analyze()?;
 
@@ -309,7 +321,7 @@ fn build(release: bool) -> Result<(), DynError> {
         "-p".to_string(),
         "supren".to_string(),
         "--target".to_string(),
-        "thumbv8m.main-none-eabihf".to_string(),
+        TARGET_TRIPLE.to_string(),
     ];
     if release {
         build_args.push("--release".to_string());
@@ -322,7 +334,7 @@ fn build(release: bool) -> Result<(), DynError> {
     // Determine build output path
     let elf_path = root
         .join("target")
-        .join("thumbv8m.main-none-eabihf")
+        .join(TARGET_TRIPLE)
         .join(if release { "release" } else { "debug" })
         .join("supren");
 
@@ -346,6 +358,17 @@ fn build(release: bool) -> Result<(), DynError> {
     Ok(())
 }
 
+/// Check if a path contains an RP2350 device by looking for INFO_UF2.TXT
+fn is_rp2350_device(path: &Path) -> bool {
+    let info_file = path.join("INFO_UF2.TXT");
+    if info_file.exists() {
+        if let Ok(content) = fs::read_to_string(&info_file) {
+            return content.contains("RP2350");
+        }
+    }
+    false
+}
+
 fn find_rp2350_mount() -> Result<PathBuf, DynError> {
     #[cfg(target_os = "windows")]
     {
@@ -354,17 +377,8 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
             let drive = format!("{}:\\", letter as char);
             let path = PathBuf::from(&drive);
 
-            // Check if drive exists and has INFO_UF2.TXT (typical for RP2040/RP2350 in bootloader mode)
-            if path.exists() {
-                let info_file = path.join("INFO_UF2.TXT");
-                if info_file.exists() {
-                    // Read the file to check if it's an RP2350
-                    if let Ok(content) = fs::read_to_string(&info_file)
-                        && content.contains("RP2350")
-                    {
-                        return Ok(path);
-                    }
-                }
+            if path.exists() && is_rp2350_device(&path) {
+                return Ok(path);
             }
         }
         Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
@@ -377,14 +391,8 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
         if let Ok(entries) = fs::read_dir(volumes) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                let info_file = path.join("INFO_UF2.TXT");
-
-                if info_file.exists() {
-                    if let Ok(content) = fs::read_to_string(&info_file)
-                        && content.contains("RP2350")
-                    {
-                        return Ok(path);
-                    }
+                if is_rp2350_device(&path) {
+                    return Ok(path);
                 }
             }
         }
@@ -411,13 +419,8 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
             }
 
             let mount_point = PathBuf::from(parts[1]);
-            let info_file = mount_point.join("INFO_UF2.TXT");
-
-            if info_file.exists() {
-                let content = fs::read_to_string(&info_file)?;
-                if content.contains("RP2350") {
-                    return Ok(mount_point);
-                }
+            if is_rp2350_device(&mount_point) {
+                return Ok(mount_point);
             }
         }
 
@@ -430,18 +433,16 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
     }
 }
 
-/// Attempts to trigger bootloader mode via USB serial command
+/// Attempts to trigger bootloader mode via USB serial command (immediate check)
 fn try_usb_bootloader() -> Result<(), DynError> {
-    println!("🔌 Attempting to trigger bootloader via USB...");
-
     // Try to find Supren device on available serial ports
     let ports = serialport::available_ports()?;
 
-    for port_info in ports {
+    for port_info in &ports {
         // Look for common USB serial identifiers
-        // The VID/PID we set was 0x16c0/0x27dd
+        // The VID/PID we set was USB_VID/USB_PID
         let is_candidate = match &port_info.port_type {
-            serialport::SerialPortType::UsbPort(info) => info.vid == 0x16c0 && info.pid == 0x27dd,
+            serialport::SerialPortType::UsbPort(info) => info.vid == USB_VID && info.pid == USB_PID,
             _ => {
                 // On some systems, USB serial shows up without detailed info
                 // Try any port that looks like it could be our device
@@ -453,19 +454,15 @@ fn try_usb_bootloader() -> Result<(), DynError> {
             continue;
         }
 
-        println!("   Found potential device at: {}", port_info.port_name);
+        println!("\n🔌 Found device at {}, triggering bootloader...", port_info.port_name);
 
         // Try to open and send command
         if let Ok(mut port) = serialport::new(&port_info.port_name, 115200)
-            .timeout(Duration::from_millis(1000))
+            .timeout(Duration::from_millis(BOOTLOADER_TIMEOUT_MS))
             .open()
         {
-            println!("   Sending BOOTLOADER command...");
-
             // Send the bootloader command
             if port.write_all(b"BOOTLOADER\n").is_ok() {
-                // Wait a moment for response and device reset
-                std::thread::sleep(Duration::from_millis(500));
                 println!("✓ Bootloader command sent successfully!");
                 return Ok(());
             }
@@ -483,44 +480,46 @@ fn deploy() -> Result<(), DynError> {
         return Err("supren.uf2 not found. Run 'cargo xtask build-debug' or 'cargo xtask build-release' first.".into());
     }
 
-    // First, try to trigger bootloader via USB serial
-    match try_usb_bootloader() {
-        Ok(_) => {
-            println!("   Device should be entering bootloader mode...");
-            // Give it a moment to reset
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        Err(e) => {
-            println!("⚠ USB bootloader trigger failed: {}", e);
-            println!("   Falling back to manual BOOTSEL mode...");
-        }
-    }
-
     println!("\n🔍 Searching for RP2350 device...");
-    println!("   If device didn't auto-reset, put it in BOOTSEL mode:");
+    println!("   Will attempt to trigger bootloader if device is found via USB serial");
+    println!("   Or you can put it in BOOTSEL mode manually:");
     println!("   (Hold BOOTSEL button while connecting USB");
     println!("   Or hold RESET and BOOTSEL buttons letting go of RESET first)");
 
-    let timeout = std::time::Duration::from_secs(30);
+    let timeout = std::time::Duration::from_secs(DEVICE_SEARCH_TIMEOUT_SECS);
     let start = std::time::Instant::now();
-    let check_interval = std::time::Duration::from_millis(500);
+    let check_interval = std::time::Duration::from_millis(DEVICE_SEARCH_INTERVAL_MS);
+    let mut bootloader_triggered = false;
 
     let mount_point = loop {
-        match find_rp2350_mount() {
-            Ok(path) => break path,
-            Err(_) => {
-                if start.elapsed() >= timeout {
-                    return Err("Timeout: Could not find RP2350 device after 30 seconds.\nMake sure the device is in BOOTSEL mode.".into());
-                }
-                // Show a dot every second to indicate we're still searching
-                if start.elapsed().as_millis() % 1000 < 500 {
-                    print!(".");
-                    use std::io::{self, Write};
-                    io::stdout().flush().ok();
-                }
-                std::thread::sleep(check_interval);
+        // First check if device is already in bootloader mode
+        if let Ok(path) = find_rp2350_mount() {
+            break path;
+        }
+
+        // If not found, try to trigger bootloader via USB serial
+        if !bootloader_triggered {
+            if try_usb_bootloader().is_ok() {
+                bootloader_triggered = true;
+                println!("   Waiting for device to enter bootloader mode...");
+                // Give it a moment to reset
+                std::thread::sleep(Duration::from_millis(DEPLOY_RESET_DELAY_MS));
+                continue;
             }
         }
+
+        // Check timeout
+        if start.elapsed() >= timeout {
+            return Err("Timeout: Could not find RP2350 device after 30 seconds.\nMake sure the device is in BOOTSEL mode.".into());
+        }
+
+        // Show a dot every second to indicate we're still searching
+        if start.elapsed().as_millis() % 1000 < 500 {
+            print!(".");
+            use std::io::{self, Write};
+            io::stdout().flush().ok();
+        }
+        std::thread::sleep(check_interval);
     };
 
     println!("\n✓ Found RP2350 at: {}", mount_point.display());
@@ -542,7 +541,7 @@ fn clean() -> Result<(), DynError> {
     println!("🧹 Cleaning build artifacts...");
 
     // Remove target folder
-    let release_directory = root.join("target").join("thumbv8m.main-none-eabihf");
+    let release_directory = root.join("target").join(TARGET_TRIPLE);
     if release_directory.exists() {
         fs::remove_dir_all(&release_directory)?;
         println!("✓ Removed target directory");
@@ -584,7 +583,7 @@ fn clippy() -> Result<(), DynError> {
             "-p",
             "supren",
             "--target",
-            "thumbv8m.main-none-eabihf",
+            TARGET_TRIPLE,
             "--all-features",
             "--no-deps",
             "--",
