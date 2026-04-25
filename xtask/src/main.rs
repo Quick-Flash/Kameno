@@ -39,118 +39,23 @@ where
 fn try_main() -> Result<(), DynError> {
     let task = env::args().nth(1);
     match task.as_deref() {
-        Some("build-debug") => run_task("cargo xtask build-debug", || {
-            build(false)?;
-            analyze()?;
-            Ok(())
-        }),
-
-        Some("build-release") => run_task("cargo xtask build-release", || {
-            build(true)?;
-            analyze()?;
-            Ok(())
-        }),
-
-        Some("build-debug-deploy") => run_task("cargo xtask build-debug-deploy", || {
-            build(false)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
-
-        Some("build-release-deploy") => run_task("cargo xtask build-release-deploy", || {
-            build(true)?;
-            analyze()?;
-            deploy()?;
-            Ok(())
-        }),
-
-        Some("clean") => run_task("cargo xtask clean", || {
-            clean()?;
-            Ok(())
-        }),
-
-        Some("clean-build-debug") => run_task("cargo xtask clean-build-debug", || {
-            clean()?;
-            build(false)?;
-            analyze()?;
-            Ok(())
-        }),
-
-        Some("clean-build-release") => run_task("cargo xtask clean-build-release", || {
-            clean()?;
-            build(true)?;
-            analyze()?;
-            Ok(())
-        }),
-
-        Some("clean-build-debug-deploy") => {
-            run_task("cargo xtask clean-build-debug-deploy", || {
-                clean()?;
-                build(false)?;
-                analyze()?;
-                deploy()?;
-                Ok(())
-            })
+        Some(command) => {
+            if let Some(task) = TASKS.iter().find(|t| t.command == command) {
+                run_task(&format!("cargo xtask {}", command), task.handler)?;
+            } else {
+                eprintln!("Unknown command: {}", command);
+                eprintln!("Run without arguments to see the interactive menu.");
+                return Err(format!("Unknown command: {}", command).into());
+            }
         }
-
-        Some("clean-build-release-deploy") => {
-            run_task("cargo xtask clean-build-release-deploy", || {
-                clean()?;
-                build(true)?;
-                analyze()?;
-                deploy()?;
-                Ok(())
-            })
-        }
-
-        Some("deploy") => run_task("cargo xtask deploy", || {
-            deploy()?;
-            Ok(())
-        }),
-
-        Some("clippy") => run_task("cargo xtask clippy", || {
-            clippy()?;
-            Ok(())
-        }),
-
-        Some("test") => run_task("cargo xtask test", || {
-            test()?;
-            Ok(())
-        }),
-
-        Some("check-licenses") => run_task("cargo xtask check-licenses", || {
-            check_licenses()?;
-            Ok(())
-        }),
-
-        Some("pre-commit") => run_task("cargo xtask pre-commit", || {
-            // quick checks first
-            fmt()?;
-            clippy()?;
-            test()?;
-
-            // build debug
-            clean()?;
-            build(false)?;
-            analyze()?;
-
-            // build release
-            build(true)?;
-            analyze()?;
-
-            // check licenses are correctly applied to each file
-            check_licenses()?;
-            Ok(())
-        }),
-
-        _ => Ok(interactive_menu()?),
-    }?;
+        None => interactive_menu()?,
+    }
 
     Ok(())
 }
 
-struct MenuItem {
+struct Task {
+    command: &'static str,
     label: &'static str,
     handler: fn() -> Result<(), DynError>,
 }
@@ -231,60 +136,74 @@ fn pre_commit() -> Result<(), DynError> {
     Ok(())
 }
 
-const MENU_ITEMS: &[MenuItem] = &[
-    MenuItem {
+const TASKS: &[Task] = &[
+    Task {
+        command: "build-debug",
         label: "Build (debug)",
         handler: build_debug,
     },
-    MenuItem {
+    Task {
+        command: "build-release",
         label: "Build (release)",
         handler: build_release,
     },
-    MenuItem {
+    Task {
+        command: "build-debug-deploy",
         label: "Build + Deploy (debug)",
         handler: build_debug_deploy,
     },
-    MenuItem {
+    Task {
+        command: "build-release-deploy",
         label: "Build + Deploy (release)",
         handler: build_release_deploy,
     },
-    MenuItem {
+    Task {
+        command: "deploy",
         label: "Deploy only",
         handler: deploy,
     },
-    MenuItem {
+    Task {
+        command: "clean",
         label: "Clean",
         handler: clean,
     },
-    MenuItem {
+    Task {
+        command: "clean-build-debug",
         label: "Clean + Build (debug)",
         handler: clean_build_debug,
     },
-    MenuItem {
+    Task {
+        command: "clean-build-release",
         label: "Clean + Build (release)",
         handler: clean_build_release,
     },
-    MenuItem {
+    Task {
+        command: "clean-build-debug-deploy",
         label: "Clean + Build + Deploy (debug)",
         handler: clean_build_debug_deploy,
     },
-    MenuItem {
+    Task {
+        command: "clean-build-release-deploy",
         label: "Clean + Build + Deploy (release)",
         handler: clean_build_release_deploy,
     },
-    MenuItem {
+    Task {
+        command: "clippy",
         label: "Clippy",
         handler: clippy,
     },
-    MenuItem {
+    Task {
+        command: "test",
         label: "Test",
         handler: test,
     },
-    MenuItem {
+    Task {
+        command: "check-licenses",
         label: "Check Licenses",
         handler: check_licenses,
     },
-    MenuItem {
+    Task {
+        command: "pre-commit",
         label: "Pre-Commit",
         handler: pre_commit,
     },
@@ -296,12 +215,12 @@ fn interactive_menu() -> Result<(), DynError> {
     println!("└─────────────────────────────────────┘");
     println!();
 
-    for (i, item) in MENU_ITEMS.iter().enumerate() {
-        println!("  {:2}) {}", i + 1, item.label);
+    for (i, task) in TASKS.iter().enumerate() {
+        println!("  {:2}) {}", i + 1, task.label);
     }
 
     println!();
-    print!("Select option [1-{}]: ", MENU_ITEMS.len());
+    print!("Select option [1-{}]: ", TASKS.len());
     io::stdout().flush()?;
 
     let mut input = String::new();
@@ -311,16 +230,13 @@ fn interactive_menu() -> Result<(), DynError> {
     println!();
 
     match choice.parse::<usize>() {
-        Ok(index) if index >= 1 && index <= MENU_ITEMS.len() => {
-            let item = &MENU_ITEMS[index - 1];
-            let task_name = format!(
-                "cargo xtask {}",
-                item.label.to_lowercase().replace(' ', "-")
-            );
-            run_task(&task_name, || (item.handler)())?;
+        Ok(index) if index >= 1 && index <= TASKS.len() => {
+            let task = &TASKS[index - 1];
+            let task_name = format!("cargo xtask {}", task.command);
+            run_task(&task_name, task.handler)?;
         }
         _ => {
-            eprintln!("Invalid option. Please select 1-{}.", MENU_ITEMS.len());
+            eprintln!("Invalid option. Please select 1-{}.", TASKS.len());
             std::process::exit(1);
         }
     }
@@ -517,38 +433,35 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
 /// Attempts to trigger bootloader mode via USB serial command
 fn try_usb_bootloader() -> Result<(), DynError> {
     println!("🔌 Attempting to trigger bootloader via USB...");
-    
+
     // Try to find Supren device on available serial ports
     let ports = serialport::available_ports()?;
-    
+
     for port_info in ports {
         // Look for common USB serial identifiers
         // The VID/PID we set was 0x16c0/0x27dd
         let is_candidate = match &port_info.port_type {
-            serialport::SerialPortType::UsbPort(info) => {
-                info.vid == 0x16c0 && info.pid == 0x27dd
-            }
+            serialport::SerialPortType::UsbPort(info) => info.vid == 0x16c0 && info.pid == 0x27dd,
             _ => {
                 // On some systems, USB serial shows up without detailed info
                 // Try any port that looks like it could be our device
-                port_info.port_name.contains("ACM") || 
-                port_info.port_name.contains("USB")
+                port_info.port_name.contains("ACM") || port_info.port_name.contains("USB")
             }
         };
-        
+
         if !is_candidate {
             continue;
         }
-        
+
         println!("   Found potential device at: {}", port_info.port_name);
-        
+
         // Try to open and send command
         if let Ok(mut port) = serialport::new(&port_info.port_name, 115200)
             .timeout(Duration::from_millis(1000))
             .open()
         {
             println!("   Sending BOOTLOADER command...");
-            
+
             // Send the bootloader command
             if port.write_all(b"BOOTLOADER\n").is_ok() {
                 // Wait a moment for response and device reset
@@ -558,7 +471,7 @@ fn try_usb_bootloader() -> Result<(), DynError> {
             }
         }
     }
-    
+
     Err("No Supren device found on USB serial ports".into())
 }
 

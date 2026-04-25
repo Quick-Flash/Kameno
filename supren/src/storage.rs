@@ -247,7 +247,8 @@ async fn update_active_profile_in_cache(profile: &Profile) {
         };
 
         // Copy only the global_settings field from current cache
-        (*inactive_ptr).global_settings = (*(current_ptr as *const AppCache)).global_settings.clone();
+        (*inactive_ptr).global_settings =
+            (*(current_ptr as *const AppCache)).global_settings.clone();
 
         // Update just the active profile
         (*inactive_ptr).active_profile = profile.clone();

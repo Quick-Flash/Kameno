@@ -23,7 +23,6 @@ use task_runtime::cpu_monitor::CpuStats;
 pub const DISPLAY_WIDTH: i32 = 128;
 pub const DISPLAY_HEIGHT: i32 = 160;
 
-
 // Specialized fast formatter for decimal percentages (e.g., "45.6%")
 macro_rules! format_percent {
     ($value:expr) => {{
@@ -237,7 +236,10 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
             layout.text_newline(&format_percent!(task_stat.cpu_percent));
             layout.set_alignment(Alignment::Left);
         }
-        layout.text_newline(&format_int!("Unused Ticks: {}", executor_stat.non_task_ticks));
+        layout.text_newline(&format_int!(
+            "Unused Ticks: {}",
+            executor_stat.non_task_ticks
+        ));
         layout.add_space();
     }
 

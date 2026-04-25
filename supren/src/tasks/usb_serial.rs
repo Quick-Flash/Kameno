@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use embassy_rp::Peri;
 use embassy_rp::rom_data;
 use embassy_rp::usb::{Driver, InterruptHandler};
-use embassy_rp::Peri;
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::{Builder, Config};
 use static_cell::StaticCell;
@@ -35,9 +35,9 @@ pub async fn usb_task_impl<USB, IRQ>(
 ) where
     USB: embassy_rp::usb::Instance,
     IRQ: embassy_rp::interrupt::typelevel::Binding<
-        <USB as embassy_rp::usb::Instance>::Interrupt,
-        InterruptHandler<USB>,
-    >,
+            <USB as embassy_rp::usb::Instance>::Interrupt,
+            InterruptHandler<USB>,
+        >,
 {
     // Delay USB initialization to avoid UI freeze on RP2350
     // Without this delay, the USB task causes the UI to freeze immediately on startup.
@@ -96,7 +96,7 @@ async fn handle_serial_commands<'d, D: embassy_usb::driver::Driver<'d>>(
         // USB: Connected
 
         let _ = serial_loop(&mut class, &mut buf, &mut cmd_buf, &mut cmd_len).await;
-        
+
         // USB: Disconnected
     });
 }
