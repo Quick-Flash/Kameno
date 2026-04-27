@@ -289,10 +289,7 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
             ));
             layout.set_alignment(Alignment::Left);
         }
-        layout.text_newline(&format_int!(
-            "Idle: {}",
-            executor_stat.non_task_ticks
-        ));
+        layout.text_newline(&format_int!("Idle: {}", executor_stat.non_task_ticks));
         layout.add_space();
     }
 

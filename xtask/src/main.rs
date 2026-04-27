@@ -454,7 +454,10 @@ fn try_usb_bootloader() -> Result<(), DynError> {
             continue;
         }
 
-        println!("\n🔌 Found device at {}, triggering bootloader...", port_info.port_name);
+        println!(
+            "\n🔌 Found device at {}, triggering bootloader...",
+            port_info.port_name
+        );
 
         // Try to open and send command
         if let Ok(mut port) = serialport::new(&port_info.port_name, 115200)

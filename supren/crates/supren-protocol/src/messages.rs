@@ -1,0 +1,119 @@
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageType {
+    HelloReq = 0x01,
+    HelloResp = 0x02,
+
+    GetSchemaReq = 0x10,
+    EntityInfo = 0x11,
+    SchemaDone = 0x12,
+
+    DescribeReq = 0x20,
+    DescribeResp = 0x21,
+
+    GetReq = 0x30,
+    GetResp = 0x31,
+
+    SetReq = 0x40,
+    SetResp = 0x41,
+
+    ReadReq = 0x50,
+    ReadResp = 0x51,
+
+    SubReq = 0x60,
+    SubResp = 0x61,
+    UnsubReq = 0x62,
+    ListSubsReq = 0x63,
+    ListSubsResp = 0x64,
+    Event = 0x65,
+
+    Error = 0xFF,
+}
+
+impl MessageType {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0x01 => Some(Self::HelloReq),
+            0x02 => Some(Self::HelloResp),
+            0x10 => Some(Self::GetSchemaReq),
+            0x11 => Some(Self::EntityInfo),
+            0x12 => Some(Self::SchemaDone),
+            0x20 => Some(Self::DescribeReq),
+            0x21 => Some(Self::DescribeResp),
+            0x30 => Some(Self::GetReq),
+            0x31 => Some(Self::GetResp),
+            0x40 => Some(Self::SetReq),
+            0x41 => Some(Self::SetResp),
+            0x50 => Some(Self::ReadReq),
+            0x51 => Some(Self::ReadResp),
+            0x60 => Some(Self::SubReq),
+            0x61 => Some(Self::SubResp),
+            0x62 => Some(Self::UnsubReq),
+            0x63 => Some(Self::ListSubsReq),
+            0x64 => Some(Self::ListSubsResp),
+            0x65 => Some(Self::Event),
+            0xFF => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Request {
+    Hello,
+    GetSchema,
+    Describe {
+        id: u16,
+    },
+    Get {
+        id: u16,
+    },
+    Set {
+        id: u16,
+        value: [u8; 64],
+        len: usize,
+    },
+    Read {
+        id: u16,
+    },
+    Subscribe {
+        id: u16,
+        rate_hz: u16,
+    },
+    Unsubscribe {
+        id: u16,
+    },
+    ListSubscriptions,
+}
+
+#[derive(Debug)]
+pub enum Response {
+    Hello {
+        device_id: u32,
+        fw_version: u32,
+        schema_hash: u32,
+    },
+    Error {
+        code: u8,
+        id: Option<u16>,
+    },
+    GetResp {
+        id: u16,
+        value: [u8; 64],
+        len: usize,
+    },
+    SetResp {
+        status: u8,
+    },
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy)]
+pub enum ErrorCode {
+    UnknownMessage = 1,
+    InvalidEntity = 2,
+    ReadOnly = 3,
+    WriteOnly = 4,
+    OutOfRange = 5,
+    NotSubscribable = 6,
+}
