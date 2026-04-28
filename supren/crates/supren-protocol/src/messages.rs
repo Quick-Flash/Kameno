@@ -31,6 +31,14 @@ pub enum MessageType {
     ListSubsResp = 0x64,
     Event = 0x65,
 
+    GetAllSettingsReq = 0x70,
+    GetAllTelemetryReq = 0x71,
+    ValueChunk = 0x72,
+    GetAllDone = 0x73,
+
+    SetMultipleReq = 0x74,
+    SetMultipleResp = 0x75,
+
     Error = 0xFF,
 }
 
@@ -56,6 +64,12 @@ impl MessageType {
             0x63 => Some(Self::ListSubsReq),
             0x64 => Some(Self::ListSubsResp),
             0x65 => Some(Self::Event),
+            0x70 => Some(Self::GetAllSettingsReq),
+            0x71 => Some(Self::GetAllTelemetryReq),
+            0x72 => Some(Self::ValueChunk),
+            0x73 => Some(Self::GetAllDone),
+            0x74 => Some(Self::SetMultipleReq),
+            0x75 => Some(Self::SetMultipleResp),
             0xFF => Some(Self::Error),
             _ => None,
         }
@@ -88,6 +102,13 @@ pub enum Request {
         id: u16,
     },
     ListSubscriptions,
+    GetAllSettings,
+    GetAllTelemetry,
+    SetMultiple {
+        count: u8,
+        // Array of (id, value_len, value_bytes)
+        items: [(u16, u8, [u8; 8]); 16],
+    },
 }
 
 #[derive(Debug)]
@@ -107,7 +128,21 @@ pub enum Response {
         len: usize,
     },
     SetResp {
-        status: u8,
+        id: u16,    // Echo back which setting was set
+        status: u8, // 0 = success, error code otherwise
+    },
+    SetMultipleResp {
+        success_count: u8,
+        failed_count: u8,
+        // Bitmap of which items failed (bit N = item N)
+        failed_mask: u16,
+    },
+    ValueChunk {
+        count: u8,
+        values: [(u16, [u8; 8]); 16],
+    },
+    GetAllDone {
+        total_count: u16,
     },
 }
 
@@ -120,4 +155,5 @@ pub enum ErrorCode {
     WriteOnly = 4,
     OutOfRange = 5,
     NotSubscribable = 6,
+    BufferOverflow = 7,
 }

@@ -229,8 +229,8 @@ pub enum SettingDescriptor {
         min: Option<u8>,
         max: Option<u8>,
         default: u8,
-        getter: fn() -> u8,
-        setter: fn(u8) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> u8,
+        setter: fn(Option<u16>, u8) -> Result<(), ()>,
         instance: Option<u16>,
     },
     U16 {
@@ -238,8 +238,8 @@ pub enum SettingDescriptor {
         min: Option<u16>,
         max: Option<u16>,
         default: u16,
-        getter: fn() -> u16,
-        setter: fn(u16) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> u16,
+        setter: fn(Option<u16>, u16) -> Result<(), ()>,
         instance: Option<u16>,
     },
     U32 {
@@ -247,8 +247,8 @@ pub enum SettingDescriptor {
         min: Option<u32>,
         max: Option<u32>,
         default: u32,
-        getter: fn() -> u32,
-        setter: fn(u32) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> u32,
+        setter: fn(Option<u16>, u32) -> Result<(), ()>,
         instance: Option<u16>,
     },
     U64 {
@@ -256,8 +256,8 @@ pub enum SettingDescriptor {
         min: Option<u64>,
         max: Option<u64>,
         default: u64,
-        getter: fn() -> u64,
-        setter: fn(u64) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> u64,
+        setter: fn(Option<u16>, u64) -> Result<(), ()>,
         instance: Option<u16>,
     },
     I8 {
@@ -265,8 +265,8 @@ pub enum SettingDescriptor {
         min: Option<i8>,
         max: Option<i8>,
         default: i8,
-        getter: fn() -> i8,
-        setter: fn(i8) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> i8,
+        setter: fn(Option<u16>, i8) -> Result<(), ()>,
         instance: Option<u16>,
     },
     I16 {
@@ -274,8 +274,8 @@ pub enum SettingDescriptor {
         min: Option<i16>,
         max: Option<i16>,
         default: i16,
-        getter: fn() -> i16,
-        setter: fn(i16) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> i16,
+        setter: fn(Option<u16>, i16) -> Result<(), ()>,
         instance: Option<u16>,
     },
     I32 {
@@ -283,8 +283,8 @@ pub enum SettingDescriptor {
         min: Option<i32>,
         max: Option<i32>,
         default: i32,
-        getter: fn() -> i32,
-        setter: fn(i32) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> i32,
+        setter: fn(Option<u16>, i32) -> Result<(), ()>,
         instance: Option<u16>,
     },
     I64 {
@@ -292,8 +292,8 @@ pub enum SettingDescriptor {
         min: Option<i64>,
         max: Option<i64>,
         default: i64,
-        getter: fn() -> i64,
-        setter: fn(i64) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> i64,
+        setter: fn(Option<u16>, i64) -> Result<(), ()>,
         instance: Option<u16>,
     },
     F32 {
@@ -301,8 +301,8 @@ pub enum SettingDescriptor {
         min: Option<f32>,
         max: Option<f32>,
         default: f32,
-        getter: fn() -> f32,
-        setter: fn(f32) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> f32,
+        setter: fn(Option<u16>, f32) -> Result<(), ()>,
         instance: Option<u16>,
     },
     F64 {
@@ -310,30 +310,30 @@ pub enum SettingDescriptor {
         min: Option<f64>,
         max: Option<f64>,
         default: f64,
-        getter: fn() -> f64,
-        setter: fn(f64) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> f64,
+        setter: fn(Option<u16>, f64) -> Result<(), ()>,
         instance: Option<u16>,
     },
     Bool {
         info: EntityInfo,
         default: bool,
-        getter: fn() -> bool,
-        setter: fn(bool) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> bool,
+        setter: fn(Option<u16>, bool) -> Result<(), ()>,
         instance: Option<u16>,
     },
     Enum {
         info: EntityInfo,
         variants: &'static [EnumVariant],
         default: u8,
-        getter: fn() -> u8,
-        setter: fn(u8) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> u8,
+        setter: fn(Option<u16>, u8) -> Result<(), ()>,
         instance: Option<u16>,
     },
     Bytes {
         info: EntityInfo,
         max_len: usize,
-        getter: fn() -> &'static [u8],
-        setter: fn(&[u8]) -> Result<(), ()>,
+        getter: fn(Option<u16>) -> &'static [u8],
+        setter: fn(Option<u16>, &[u8]) -> Result<(), ()>,
         instance: Option<u16>,
     },
 }
@@ -355,6 +355,252 @@ impl SettingDescriptor {
             Self::Bool { info, .. } => info,
             Self::Enum { info, .. } => info,
             Self::Bytes { info, .. } => info,
+        }
+    }
+
+    /// Validate and set a value from bytes
+    ///
+    /// This validates the value against min/max constraints BEFORE calling the setter.
+    /// Use this in protocol handlers to ensure incoming values are valid.
+    pub fn validate_and_set(&self, instance: Option<u16>, bytes: &[u8]) -> Result<(), ()> {
+        match self {
+            Self::U8 {
+                min, max, setter, ..
+            } => {
+                let value = bytes.first().copied().ok_or(())?;
+
+                // Validate against constraints
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(()); // Below minimum
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(()); // Above maximum
+                    }
+                }
+
+                // Call setter with validated value
+                setter(instance, value)
+            }
+            Self::U16 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    u16::from_le_bytes(bytes.get(..2).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::U32 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    u32::from_le_bytes(bytes.get(..4).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::U64 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    u64::from_le_bytes(bytes.get(..8).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::I8 {
+                min, max, setter, ..
+            } => {
+                let value = bytes.first().copied().ok_or(())? as i8;
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::I16 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    i16::from_le_bytes(bytes.get(..2).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::I32 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    i32::from_le_bytes(bytes.get(..4).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::I64 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    i64::from_le_bytes(bytes.get(..8).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::F32 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    f32::from_le_bytes(bytes.get(..4).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::F64 {
+                min, max, setter, ..
+            } => {
+                let value =
+                    f64::from_le_bytes(bytes.get(..8).ok_or(())?.try_into().map_err(|_| ())?);
+
+                if let Some(min) = min {
+                    if value < *min {
+                        return Err(());
+                    }
+                }
+                if let Some(max) = max {
+                    if value > *max {
+                        return Err(());
+                    }
+                }
+
+                setter(instance, value)
+            }
+            Self::Bool { setter, .. } => {
+                let value = bytes.first().copied().ok_or(())? != 0;
+                setter(instance, value)
+            }
+            Self::Enum {
+                variants, setter, ..
+            } => {
+                let value = bytes.first().copied().ok_or(())?;
+
+                // Validate enum variant is in range
+                if value >= variants.len() as u8 {
+                    return Err(()); // Invalid variant
+                }
+
+                setter(instance, value)
+            }
+            Self::Bytes {
+                max_len, setter, ..
+            } => {
+                // Validate length
+                if bytes.len() > *max_len {
+                    return Err(()); // Too long
+                }
+
+                setter(instance, bytes)
+            }
+        }
+    }
+
+    /// Get a value by calling the getter
+    ///
+    /// Use this in protocol handlers to read current value.
+    pub fn get_value(&self, instance: Option<u16>) -> EntityValue {
+        match self {
+            Self::U8 { getter, .. } => EntityValue::U8(getter(instance)),
+            Self::U16 { getter, .. } => EntityValue::U16(getter(instance)),
+            Self::U32 { getter, .. } => EntityValue::U32(getter(instance)),
+            Self::U64 { getter, .. } => EntityValue::U64(getter(instance)),
+            Self::I8 { getter, .. } => EntityValue::I8(getter(instance)),
+            Self::I16 { getter, .. } => EntityValue::I16(getter(instance)),
+            Self::I32 { getter, .. } => EntityValue::I32(getter(instance)),
+            Self::I64 { getter, .. } => EntityValue::I64(getter(instance)),
+            Self::F32 { getter, .. } => EntityValue::F32(getter(instance)),
+            Self::F64 { getter, .. } => EntityValue::F64(getter(instance)),
+            Self::Bool { getter, .. } => EntityValue::Bool(getter(instance)),
+            Self::Enum { getter, .. } => EntityValue::Enum(getter(instance)),
+            Self::Bytes { getter, .. } => EntityValue::Bytes(getter(instance)),
         }
     }
 }

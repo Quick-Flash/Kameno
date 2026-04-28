@@ -4,9 +4,10 @@
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use syn::{
-    Attribute, Data, DeriveInput, Expr, ExprLit, Fields, Lit, Meta, Type, TypeArray, TypePath,
-    parse_macro_input,
+    Attribute, Data, DeriveInput, Fields, Lit, Type, TypeArray, TypePath, parse_macro_input,
 };
 
 struct ProtocolAttrs {
@@ -103,6 +104,7 @@ enum FieldKind {
     Nested(String),
 }
 
+#[derive(Clone)]
 struct EntityInfo {
     id: u16,
     field_name: String,
@@ -228,6 +230,69 @@ impl EntityBuilder {
     }
 }
 
+/// Compute schema hash for this type
+///
+/// Hash includes: struct name, protocol kind, entity IDs, names, types, and constraints.
+/// This automatically changes whenever the schema changes.
+fn compute_schema_hash(struct_name: &syn::Ident, kind: &str, entities: &[EntityInfo]) -> u32 {
+    let mut hasher = DefaultHasher::new();
+
+    // Hash struct name
+    struct_name.to_string().hash(&mut hasher);
+
+    // Hash protocol kind
+    kind.hash(&mut hasher);
+
+    // Hash entities in ID order for determinism
+    let mut sorted_entities = entities.to_vec();
+    sorted_entities.sort_by_key(|e| e.id);
+
+    for entity in sorted_entities {
+        // Hash entity ID
+        entity.id.hash(&mut hasher);
+
+        // Hash field name
+        entity.field_name.hash(&mut hasher);
+
+        // Hash field type discriminant
+        match &entity.field_type {
+            FieldKind::U8 => "U8".hash(&mut hasher),
+            FieldKind::U16 => "U16".hash(&mut hasher),
+            FieldKind::U32 => "U32".hash(&mut hasher),
+            FieldKind::U64 => "U64".hash(&mut hasher),
+            FieldKind::I8 => "I8".hash(&mut hasher),
+            FieldKind::I16 => "I16".hash(&mut hasher),
+            FieldKind::I32 => "I32".hash(&mut hasher),
+            FieldKind::I64 => "I64".hash(&mut hasher),
+            FieldKind::F32 => "F32".hash(&mut hasher),
+            FieldKind::F64 => "F64".hash(&mut hasher),
+            FieldKind::Bool => "Bool".hash(&mut hasher),
+            FieldKind::Enum(name) => {
+                "Enum".hash(&mut hasher);
+                name.hash(&mut hasher);
+            }
+            FieldKind::Bytes(len) => {
+                "Bytes".hash(&mut hasher);
+                len.hash(&mut hasher);
+            }
+            FieldKind::Nested(name) => {
+                "Nested".hash(&mut hasher);
+                name.hash(&mut hasher);
+            }
+        }
+
+        // Hash constraints
+        entity.range_min.hash(&mut hasher);
+        entity.range_max.hash(&mut hasher);
+
+        // Hash instance number
+        entity.instance.hash(&mut hasher);
+    }
+
+    // Return 32-bit hash
+    (hasher.finish() & 0xFFFFFFFF) as u32
+}
+
 fn generate_datatype_token(kind: &FieldKind) -> proc_macro2::TokenStream {
     match kind {
         FieldKind::U8 => quote! { supren_protocol::entity::DataType::U8 },
@@ -266,6 +331,137 @@ fn generate_entity_value(
         FieldKind::Enum(_) => quote! { supren_protocol::entity::EntityValue::Enum(#value_expr) },
         FieldKind::Bytes(_) => quote! { supren_protocol::entity::EntityValue::Bytes(#value_expr) },
         FieldKind::Nested(_) => quote! { supren_protocol::entity::EntityValue::U8(0) },
+    }
+}
+
+/// Generate getter function that reads from ProtocolType::protocol_ref()
+/// Accepts Option<u16> instance parameter for replicated settings support
+fn generate_getter(
+    struct_name: &syn::Ident,
+    field_ident: &proc_macro2::Ident,
+    field_type: &FieldKind,
+) -> proc_macro2::TokenStream {
+    match field_type {
+        FieldKind::U8 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::U16 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::U32 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::U64 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::I8 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::I16 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::I32 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::I64 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::F32 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::F64 => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::Bool => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
+        },
+        FieldKind::Enum(_) => quote! {
+            |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident as u8 }
+        },
+        _ => quote! { |_instance| { 0 } },
+    }
+}
+
+/// Generate setter function that updates via ProtocolType::protocol_update()
+/// Accepts Option<u16> instance parameter for replicated settings support
+fn generate_setter(
+    struct_name: &syn::Ident,
+    field_ident: &proc_macro2::Ident,
+    field_type: &FieldKind,
+) -> proc_macro2::TokenStream {
+    match field_type {
+        FieldKind::U8
+        | FieldKind::U16
+        | FieldKind::U32
+        | FieldKind::U64
+        | FieldKind::I8
+        | FieldKind::I16
+        | FieldKind::I32
+        | FieldKind::I64
+        | FieldKind::F32
+        | FieldKind::F64
+        | FieldKind::Bool
+        | FieldKind::Enum(_) => quote! {
+            |_instance, value| {
+                supren_protocol::protocol_update!(#struct_name, |settings| {
+                    settings.#field_ident = value;
+                })
+            }
+        },
+        _ => quote! { |_instance, _value| { Ok(()) } },
+    }
+}
+
+/// Generate descriptor for numeric/bool types
+fn generate_numeric_descriptor(
+    struct_name: &syn::Ident,
+    field_ident: &proc_macro2::Ident,
+    entity: &EntityInfo,
+    info_tokens: &proc_macro2::TokenStream,
+    instance_tokens: &proc_macro2::TokenStream,
+    kind_str: &str,
+    type_variant: &str,
+    rust_type: &str,
+) -> proc_macro2::TokenStream {
+    let type_ident = format_ident!("{}", type_variant);
+    let rust_type_ident = format_ident!("{}", rust_type);
+    let min = entity
+        .range_min
+        .map(|v| {
+            let lit = syn::LitInt::new(&format!("{}", v), proc_macro2::Span::call_site());
+            quote! { Some(#lit as #rust_type_ident) }
+        })
+        .unwrap_or(quote! { None });
+    let max = entity
+        .range_max
+        .map(|v| {
+            let lit = syn::LitInt::new(&format!("{}", v), proc_macro2::Span::call_site());
+            quote! { Some(#lit as #rust_type_ident) }
+        })
+        .unwrap_or(quote! { None });
+
+    if kind_str == "telemetry" {
+        let getter = generate_getter(struct_name, field_ident, &entity.field_type);
+        quote! {
+            supren_protocol::TelemetryDescriptor::#type_ident {
+                info: #info_tokens,
+                getter: #getter
+            }
+        }
+    } else {
+        let getter = generate_getter(struct_name, field_ident, &entity.field_type);
+        let setter = generate_setter(struct_name, field_ident, &entity.field_type);
+        quote! {
+            supren_protocol::SettingDescriptor::#type_ident {
+                info: #info_tokens,
+                min: #min,
+                max: #max,
+                default: Default::default(),
+                getter: #getter,
+                setter: #setter,
+                instance: #instance_tokens,
+            }
+        }
     }
 }
 
@@ -359,172 +555,127 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
             };
 
             // Generate type-specific descriptor
+            let field_ident = format_ident!("{}", &entity.field_name);
+
             match &entity.field_type {
-                FieldKind::U8 => {
-                    let min = entity
-                        .range_min
-                        .map(|v| quote! { Some(#v as u8) })
-                        .unwrap_or(quote! { None });
-                    let max = entity
-                        .range_max
-                        .map(|v| quote! { Some(#v as u8) })
-                        .unwrap_or(quote! { None });
-                    if kind_str == "telemetry" {
-                        quote! {
-                            supren_protocol::TelemetryDescriptor::U8 {
-                                info: #info,
-                                getter: || { 0 } // TODO: Generate actual getter
-                            }
-                        }
-                    } else {
-                        quote! {
-                            supren_protocol::SettingDescriptor::U8 {
-                                info: #info,
-                                min: #min,
-                                max: #max,
-                                default: 0, // TODO: Get from struct
-                                getter: || { 0 }, // TODO: Generate actual getter
-                                setter: |_v| { Ok(()) }, // TODO: Generate actual setter
-                                instance: #instance,
-                            }
-                        }
-                    }
-                }
-                FieldKind::U16 => {
-                    let min = entity
-                        .range_min
-                        .map(|v| quote! { Some(#v as u16) })
-                        .unwrap_or(quote! { None });
-                    let max = entity
-                        .range_max
-                        .map(|v| quote! { Some(#v as u16) })
-                        .unwrap_or(quote! { None });
-                    if kind_str == "telemetry" {
-                        quote! {
-                            supren_protocol::TelemetryDescriptor::U16 {
-                                info: #info,
-                                getter: || { 0 }
-                            }
-                        }
-                    } else {
-                        quote! {
-                            supren_protocol::SettingDescriptor::U16 {
-                                info: #info,
-                                min: #min,
-                                max: #max,
-                                default: 0,
-                                getter: || { 0 },
-                                setter: |_v| { Ok(()) },
-                                instance: #instance,
-                            }
-                        }
-                    }
-                }
-                FieldKind::U32 => {
-                    let min = entity
-                        .range_min
-                        .map(|v| quote! { Some(#v as u32) })
-                        .unwrap_or(quote! { None });
-                    let max = entity
-                        .range_max
-                        .map(|v| quote! { Some(#v as u32) })
-                        .unwrap_or(quote! { None });
-                    if kind_str == "telemetry" {
-                        quote! {
-                            supren_protocol::TelemetryDescriptor::U32 {
-                                info: #info,
-                                getter: || { 0 }
-                            }
-                        }
-                    } else {
-                        quote! {
-                            supren_protocol::SettingDescriptor::U32 {
-                                info: #info,
-                                min: #min,
-                                max: #max,
-                                default: 0,
-                                getter: || { 0 },
-                                setter: |_v| { Ok(()) },
-                                instance: #instance,
-                            }
-                        }
-                    }
-                }
-                FieldKind::U64 => {
-                    let min = entity
-                        .range_min
-                        .map(|v| quote! { Some(#v as u64) })
-                        .unwrap_or(quote! { None });
-                    let max = entity
-                        .range_max
-                        .map(|v| quote! { Some(#v as u64) })
-                        .unwrap_or(quote! { None });
-                    if kind_str == "telemetry" {
-                        quote! {
-                            supren_protocol::TelemetryDescriptor::U64 {
-                                info: #info,
-                                getter: || { 0 }
-                            }
-                        }
-                    } else {
-                        quote! {
-                            supren_protocol::SettingDescriptor::U64 {
-                                info: #info,
-                                min: #min,
-                                max: #max,
-                                default: 0,
-                                getter: || { 0 },
-                                setter: |_v| { Ok(()) },
-                                instance: #instance,
-                            }
-                        }
-                    }
-                }
-                FieldKind::F32 => {
-                    if kind_str == "telemetry" {
-                        quote! {
-                            supren_protocol::TelemetryDescriptor::F32 {
-                                info: #info,
-                                getter: || { 0.0 }
-                            }
-                        }
-                    } else {
-                        let min = entity
-                            .range_min
-                            .map(|v| quote! { Some(#v as f32) })
-                            .unwrap_or(quote! { None });
-                        let max = entity
-                            .range_max
-                            .map(|v| quote! { Some(#v as f32) })
-                            .unwrap_or(quote! { None });
-                        quote! {
-                            supren_protocol::SettingDescriptor::F32 {
-                                info: #info,
-                                min: #min,
-                                max: #max,
-                                default: 0.0,
-                                getter: || { 0.0 },
-                                setter: |_v| { Ok(()) },
-                                instance: #instance,
-                            }
-                        }
-                    }
-                }
+                FieldKind::U8 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "U8",
+                    "u8",
+                ),
+                FieldKind::U16 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "U16",
+                    "u16",
+                ),
+                FieldKind::U32 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "U32",
+                    "u32",
+                ),
+                FieldKind::U64 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "U64",
+                    "u64",
+                ),
+                FieldKind::I8 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "I8",
+                    "i8",
+                ),
+                FieldKind::I16 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "I16",
+                    "i16",
+                ),
+                FieldKind::I32 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "I32",
+                    "i32",
+                ),
+                FieldKind::I64 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "I64",
+                    "i64",
+                ),
+                FieldKind::F32 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "F32",
+                    "f32",
+                ),
+                FieldKind::F64 => generate_numeric_descriptor(
+                    name,
+                    &field_ident,
+                    entity,
+                    &info,
+                    &instance,
+                    &kind_str,
+                    "F64",
+                    "f64",
+                ),
                 FieldKind::Bool => {
                     if kind_str == "telemetry" {
+                        let getter = generate_getter(name, &field_ident, &entity.field_type);
                         quote! {
                             supren_protocol::TelemetryDescriptor::Bool {
                                 info: #info,
-                                getter: || { false }
+                                getter: #getter
                             }
                         }
                     } else {
+                        let getter = generate_getter(name, &field_ident, &entity.field_type);
+                        let setter = generate_setter(name, &field_ident, &entity.field_type);
                         quote! {
                             supren_protocol::SettingDescriptor::Bool {
                                 info: #info,
                                 default: false,
-                                getter: || { false },
-                                setter: |_v| { Ok(()) },
+                                getter: #getter,
+                                setter: #setter,
                                 instance: #instance,
                             }
                         }
@@ -533,30 +684,30 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                 FieldKind::Enum(enum_type) => {
                     let enum_ident = format_ident!("{}", enum_type);
                     if kind_str == "telemetry" {
-                        // Telemetry can't be enum (read-only u8 instead)
+                        let getter = generate_getter(name, &field_ident, &entity.field_type);
                         quote! {
                             supren_protocol::TelemetryDescriptor::U8 {
                                 info: #info,
-                                getter: || { 0 }
+                                getter: #getter
                             }
                         }
                     } else {
+                        let getter = generate_getter(name, &field_ident, &entity.field_type);
+                        let setter = generate_setter(name, &field_ident, &entity.field_type);
                         let default_val = entity.range_min.unwrap_or(0) as u8;
                         quote! {
                             supren_protocol::SettingDescriptor::Enum {
                                 info: #info,
                                 variants: &#enum_ident::PROTOCOL_VARIANTS,
                                 default: #default_val,
-                                getter: || { 0 },
-                                setter: |_v| { Ok(()) },
+                                getter: #getter,
+                                setter: #setter,
                                 instance: #instance,
                             }
                         }
                     }
                 }
-                // TODO: Add I8, I16, I32, I64, F64, Bytes
                 _ => {
-                    // Unsupported type - generate a placeholder comment
                     quote! {}
                 }
             }
@@ -564,6 +715,10 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
         .collect();
 
     let entity_count = all_entities.len();
+
+    // Compute schema hash
+    let schema_hash = compute_schema_hash(name, &kind_str, &all_entities);
+    let schema_hash_lit = proc_macro2::Literal::u32_suffixed(schema_hash);
 
     let expanded = quote! {
         impl supren_protocol::#trait_name for #name {
@@ -573,6 +728,20 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                 ];
                 &DESCRIPTORS
             }
+        }
+
+        impl #name {
+            /// Schema hash contribution for this type
+            ///
+            /// This hash automatically changes whenever:
+            /// - Fields are added/removed
+            /// - Field names change
+            /// - Field types change
+            /// - Constraints (min/max) change
+            /// - Field IDs change
+            ///
+            /// Use this to detect schema changes between device and client.
+            pub const SCHEMA_HASH_CONTRIBUTION: u32 = #schema_hash_lit;
         }
     };
 

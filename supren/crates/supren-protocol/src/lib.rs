@@ -4,10 +4,16 @@
 
 #![no_std]
 
+pub mod bulk;
 pub mod codec;
 pub mod entity;
 pub mod frame;
 pub mod messages;
+pub mod profile_access;
+pub mod protocol_type;
+pub mod replicated;
+pub mod storage_helpers;
+pub mod validated_access;
 
 pub use supren_protocol_derive::Protocol;
 
