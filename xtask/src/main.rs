@@ -13,7 +13,6 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use postcard::experimental::max_size::MaxSize;
-use serialport;
 use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
 
 pub type DynError = Box<dyn std::error::Error>;
@@ -361,10 +360,10 @@ fn build(release: bool) -> Result<(), DynError> {
 /// Check if a path contains an RP2350 device by looking for INFO_UF2.TXT
 fn is_rp2350_device(path: &Path) -> bool {
     let info_file = path.join("INFO_UF2.TXT");
-    if info_file.exists() {
-        if let Ok(content) = fs::read_to_string(&info_file) {
-            return content.contains("RP2350");
-        }
+    if info_file.exists()
+        && let Ok(content) = fs::read_to_string(&info_file)
+    {
+        return content.contains("RP2350");
     }
     false
 }
@@ -501,14 +500,12 @@ fn deploy() -> Result<(), DynError> {
         }
 
         // If not found, try to trigger bootloader via USB serial
-        if !bootloader_triggered {
-            if try_usb_bootloader().is_ok() {
-                bootloader_triggered = true;
-                println!("   Waiting for device to enter bootloader mode...");
-                // Give it a moment to reset
-                std::thread::sleep(Duration::from_millis(DEPLOY_RESET_DELAY_MS));
-                continue;
-            }
+        if !bootloader_triggered && try_usb_bootloader().is_ok() {
+            bootloader_triggered = true;
+            println!("   Waiting for device to enter bootloader mode...");
+            // Give it a moment to reset
+            std::thread::sleep(Duration::from_millis(DEPLOY_RESET_DELAY_MS));
+            continue;
         }
 
         // Check timeout
