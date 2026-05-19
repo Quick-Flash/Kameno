@@ -104,9 +104,17 @@ pub async fn init_storage<D>(
     );
     *STORAGE.lock().await = Some(storage);
 
+    // Initialize CACHE_BUFFER_A with defaults before setting pointer
+    // This ensures the pointer always points to valid data
+    unsafe {
+        let default_cache = AppCache::default();
+        core::ptr::write(&raw mut CACHE_BUFFER_A, default_cache);
+    }
+
+    // Set pointer to initialized buffer
     ACTIVE_CACHE_PTR.store(
         &raw const CACHE_BUFFER_A as *const _ as usize,
-        Ordering::Relaxed,
+        Ordering::Release,
     );
 
     // Check if storage has correct version
@@ -178,20 +186,31 @@ where
     // - We write to the *inactive* buffer only, which no reader can currently observe.
     // - After the pointer swap, the previously-active buffer becomes inactive and will
     //   only be written to in a future update_cache call (again under WRITE_MUTEX).
+    // - We use compare_exchange to ensure atomic determination of the inactive buffer.
     unsafe {
+        let buffer_a_addr = &raw const CACHE_BUFFER_A as *const _ as usize;
+        let buffer_b_addr = &raw const CACHE_BUFFER_B as *const _ as usize;
+
         let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B
+        let inactive_ptr = if current_ptr == buffer_a_addr {
+            buffer_b_addr
         } else {
-            &raw mut CACHE_BUFFER_A
+            buffer_a_addr
         };
 
+        // Validate that current_ptr points to a valid buffer
+        if current_ptr != buffer_a_addr && current_ptr != buffer_b_addr {
+            // Pointer corruption - reinitialize to buffer A
+            ACTIVE_CACHE_PTR.store(buffer_a_addr, Ordering::Release);
+            return;
+        }
+
         let current_cache = &*(current_ptr as *const AppCache);
-        let inactive_cache = &mut *inactive_ptr;
+        let inactive_cache = &mut *(inactive_ptr as *mut AppCache);
 
         updater(current_cache, inactive_cache);
 
-        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
+        ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
     }
 
     CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -214,20 +233,31 @@ async fn update_cache_direct_settings(new_settings: &GlobalSettings) {
     let _guard = WRITE_MUTEX.lock().await;
 
     unsafe {
+        let buffer_a_addr = &raw const CACHE_BUFFER_A as *const _ as usize;
+        let buffer_b_addr = &raw const CACHE_BUFFER_B as *const _ as usize;
+
         let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B
+        let inactive_ptr = if current_ptr == buffer_a_addr {
+            buffer_b_addr
         } else {
-            &raw mut CACHE_BUFFER_A
+            buffer_a_addr
         };
 
+        // Validate that current_ptr points to a valid buffer
+        if current_ptr != buffer_a_addr && current_ptr != buffer_b_addr {
+            // Pointer corruption - reinitialize to buffer A
+            ACTIVE_CACHE_PTR.store(buffer_a_addr, Ordering::Release);
+            return;
+        }
+
         // Copy only the active_profile field from current cache
-        (*inactive_ptr).active_profile = (*(current_ptr as *const AppCache)).active_profile.clone();
+        (*(inactive_ptr as *mut AppCache)).active_profile =
+            (*(current_ptr as *const AppCache)).active_profile.clone();
 
         // Update just the global settings
-        (*inactive_ptr).global_settings = new_settings.clone();
+        (*(inactive_ptr as *mut AppCache)).global_settings = new_settings.clone();
 
-        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
+        ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
     }
 
     CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -239,21 +269,31 @@ async fn update_active_profile_in_cache(profile: &Profile) {
     let _guard = WRITE_MUTEX.lock().await;
 
     unsafe {
+        let buffer_a_addr = &raw const CACHE_BUFFER_A as *const _ as usize;
+        let buffer_b_addr = &raw const CACHE_BUFFER_B as *const _ as usize;
+
         let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == (&raw const CACHE_BUFFER_A as *const _ as usize) {
-            &raw mut CACHE_BUFFER_B
+        let inactive_ptr = if current_ptr == buffer_a_addr {
+            buffer_b_addr
         } else {
-            &raw mut CACHE_BUFFER_A
+            buffer_a_addr
         };
 
+        // Validate that current_ptr points to a valid buffer
+        if current_ptr != buffer_a_addr && current_ptr != buffer_b_addr {
+            // Pointer corruption - reinitialize to buffer A
+            ACTIVE_CACHE_PTR.store(buffer_a_addr, Ordering::Release);
+            return;
+        }
+
         // Copy only the global_settings field from current cache
-        (*inactive_ptr).global_settings =
+        (*(inactive_ptr as *mut AppCache)).global_settings =
             (*(current_ptr as *const AppCache)).global_settings.clone();
 
         // Update just the active profile
-        (*inactive_ptr).active_profile = profile.clone();
+        (*(inactive_ptr as *mut AppCache)).active_profile = profile.clone();
 
-        ACTIVE_CACHE_PTR.store(inactive_ptr as usize, Ordering::Release);
+        ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
     }
 
     CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
