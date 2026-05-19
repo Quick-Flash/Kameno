@@ -87,7 +87,7 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
 
     // Configure SPI
     let mut spi_config = SpiConfig::default();
-    spi_config.frequency = 62_500_000;
+    spi_config.frequency = 40_000_000; // Lower frequency for better compatibility across clock speeds
     spi_config.phase = spi::Phase::CaptureOnFirstTransition;
     spi_config.polarity = spi::Polarity::IdleLow;
 
