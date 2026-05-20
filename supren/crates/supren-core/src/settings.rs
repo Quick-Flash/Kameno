@@ -10,7 +10,7 @@ use crate::io::{
     TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
 };
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 0;
 pub const NUM_PROFILES: usize = 64;
 
 #[derive(Serialize, Deserialize, Debug, Clone, MaxSize)]
@@ -32,7 +32,7 @@ impl GlobalSettings {
             version: VERSION,
             active_profile: 0,
             auto_save_interval: 10,
-            target_fps: 60,
+            target_fps: 30,
             volume: 25,
             startup_time_ms: 3000,
             animation_time_ms: 2000,
