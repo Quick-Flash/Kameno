@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_protocol::{Protocol, ProtocolEnum, ProtocolSettings, SettingDescriptor};
+use supren_protocol::protocol_type::ProtocolType;
 
 // Define an enum with Protocol
 #[derive(Protocol)]
@@ -35,6 +36,29 @@ struct DeviceSettings {
 
     #[protocol(enum_type = "RadioMode")]
     pub radio: u8,
+}
+
+static mut DEVICE_SETTINGS_MOCK: DeviceSettings = DeviceSettings {
+    enabled: true,
+    mode: 0,
+    brightness: 128,
+    radio: 1,
+};
+
+impl ProtocolType for DeviceSettings {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(DEVICE_SETTINGS_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(DEVICE_SETTINGS_MOCK));
+            Ok(())
+        }
+    }
 }
 
 #[test]

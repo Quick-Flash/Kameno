@@ -8,6 +8,7 @@
 //! 3. Protocol handler with validation
 
 use supren_protocol::Protocol;
+use supren_protocol::protocol_type::ProtocolType;
 use supren_protocol::codec::{
     decode_request, encode_hello_resp, encode_set_multiple_resp, encode_set_resp,
 };
@@ -28,6 +29,28 @@ struct GlobalSettings {
     pub brightness: u8,
 }
 
+static mut GLOBAL_SETTINGS_MOCK: GlobalSettings = GlobalSettings {
+    target_fps: 60,
+    volume: 50,
+    brightness: 128,
+};
+
+impl ProtocolType for GlobalSettings {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(GLOBAL_SETTINGS_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(GLOBAL_SETTINGS_MOCK));
+            Ok(())
+        }
+    }
+}
+
 #[derive(Protocol, Clone, Debug)]
 #[protocol(kind = "setting")]
 struct Profile {
@@ -38,6 +61,28 @@ struct Profile {
     pub contrast: u8,
 
     pub gamma: f32,
+}
+
+static mut PROFILE_MOCK: Profile = Profile {
+    brightness: 128,
+    contrast: 128,
+    gamma: 2.2,
+};
+
+impl ProtocolType for Profile {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(PROFILE_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(PROFILE_MOCK));
+            Ok(())
+        }
+    }
 }
 
 // Application constants

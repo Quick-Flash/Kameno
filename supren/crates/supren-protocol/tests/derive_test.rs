@@ -4,6 +4,7 @@
 
 use supren_protocol::Protocol;
 use supren_protocol::{ProtocolSettings, ProtocolTelemetry};
+use supren_protocol::protocol_type::ProtocolType;
 
 // Note: #[derive(Protocol)] is metadata-only!
 // It does NOT change your struct layout or storage format.
@@ -17,6 +18,29 @@ struct SimpleSettings {
     pub brightness: u16,
 }
 
+// Mock ProtocolType implementation for testing
+static mut SIMPLE_SETTINGS_MOCK: SimpleSettings = SimpleSettings {
+    enabled: false,
+    volume: 50,
+    brightness: 128,
+};
+
+impl ProtocolType for SimpleSettings {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(SIMPLE_SETTINGS_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(SIMPLE_SETTINGS_MOCK));
+            Ok(())
+        }
+    }
+}
+
 #[derive(Protocol)]
 #[protocol(kind = "telemetry")]
 struct SystemStats {
@@ -24,10 +48,46 @@ struct SystemStats {
     pub heap_free: u32,
 }
 
+static mut SYSTEM_STATS_MOCK: SystemStats = SystemStats {
+    cpu_usage: 0,
+    heap_free: 0,
+};
+
+impl ProtocolType for SystemStats {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(SYSTEM_STATS_MOCK) }
+    }
+    
+    fn protocol_update<F>(_f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        Err(()) // Telemetry is read-only
+    }
+}
+
 #[derive(Protocol)]
 #[protocol(kind = "setting", replicate = 4)]
 struct Profile {
     pub value: u8,
+}
+
+static mut PROFILE_MOCK: Profile = Profile { value: 0 };
+
+impl ProtocolType for Profile {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(PROFILE_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(PROFILE_MOCK));
+            Ok(())
+        }
+    }
 }
 
 #[test]

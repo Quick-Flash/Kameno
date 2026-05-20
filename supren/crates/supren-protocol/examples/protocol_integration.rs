@@ -53,7 +53,7 @@ mod mock {
     static mut MOCK_CACHE: Option<AppCache> = None;
 
     pub fn get_cached_app_cache() -> &'static AppCache {
-        unsafe { MOCK_CACHE.as_ref().unwrap() }
+        unsafe { (*core::ptr::addr_of!(MOCK_CACHE)).as_ref().unwrap() }
     }
 
     pub fn init_mock_cache() {

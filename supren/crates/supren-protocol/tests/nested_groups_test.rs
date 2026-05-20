@@ -4,6 +4,7 @@
 
 use supren_protocol::Protocol;
 use supren_protocol::ProtocolSettings;
+use supren_protocol::protocol_type::ProtocolType;
 
 // Example: Profile replication with nested groups
 // Note: Nested struct traversal is not yet implemented in the proc macro
@@ -18,6 +19,27 @@ struct Profile {
     // "io" with instance 0, 1, 2, 3
 }
 
+static mut PROFILE_MOCK: Profile = Profile {
+    brightness: 128,
+    contrast: 128,
+};
+
+impl ProtocolType for Profile {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(PROFILE_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(PROFILE_MOCK));
+            Ok(())
+        }
+    }
+}
+
 #[derive(Protocol)]
 #[protocol(kind = "setting")]
 struct GlobalSettings {
@@ -25,6 +47,27 @@ struct GlobalSettings {
     pub volume: u8,
     // If this had a nested IOConfig field, it would create:
     // group "io" with fields "mode" and "rate"
+}
+
+static mut GLOBAL_SETTINGS_MOCK: GlobalSettings = GlobalSettings {
+    version: 1,
+    volume: 50,
+};
+
+impl ProtocolType for GlobalSettings {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(GLOBAL_SETTINGS_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(GLOBAL_SETTINGS_MOCK));
+            Ok(())
+        }
+    }
 }
 
 #[test]

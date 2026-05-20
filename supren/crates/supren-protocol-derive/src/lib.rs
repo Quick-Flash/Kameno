@@ -13,12 +13,14 @@ use syn::{
 struct ProtocolAttrs {
     kind: Option<String>,
     replicate: Option<usize>,
+    compact: bool,
 }
 
 impl ProtocolAttrs {
     fn parse(attrs: &[Attribute]) -> Self {
         let mut kind = None;
         let mut replicate = None;
+        let mut compact = false;
 
         for attr in attrs {
             if !attr.path().is_ident("protocol") {
@@ -32,12 +34,14 @@ impl ProtocolAttrs {
                 } else if meta.path.is_ident("replicate") {
                     let value: syn::LitInt = meta.value()?.parse()?;
                     replicate = value.base10_parse().ok();
+                } else if meta.path.is_ident("compact") {
+                    compact = true;
                 }
                 Ok(())
             });
         }
 
-        Self { kind, replicate }
+        Self { kind, replicate, compact }
     }
 }
 
@@ -46,6 +50,7 @@ struct FieldAttrs {
     range_min: Option<i64>,
     range_max: Option<i64>,
     enum_type: Option<String>,
+    replicated: Option<usize>,
 }
 
 impl FieldAttrs {
@@ -54,6 +59,7 @@ impl FieldAttrs {
         let mut range_min = None;
         let mut range_max = None;
         let mut enum_type = None;
+        let mut replicated = None;
 
         for attr in attrs {
             if !attr.path().is_ident("protocol") {
@@ -72,6 +78,9 @@ impl FieldAttrs {
                 } else if meta.path.is_ident("enum_type") {
                     let value: syn::LitStr = meta.value()?.parse()?;
                     enum_type = Some(value.value());
+                } else if meta.path.is_ident("replicated") {
+                    let value: syn::LitInt = meta.value()?.parse()?;
+                    replicated = value.base10_parse().ok();
                 }
                 Ok(())
             });
@@ -82,6 +91,7 @@ impl FieldAttrs {
             range_min,
             range_max,
             enum_type,
+            replicated,
         }
     }
 }
@@ -215,15 +225,24 @@ impl EntityBuilder {
                     self.current_id += 1;
                     accessor.pop();
                 } else {
-                    // Nested struct - traverse recursively
-                    group_path.push(field_name.clone());
+                    // Nested struct - add to entities for later expansion
+                    // NOTE: Nested fields DON'T get their own ID - only their expanded descriptors do
                     accessor.push(field_name.clone());
-
-                    // Note: In a real implementation, we'd need type resolution
-                    // For now, we mark it as nested and expect manual handling
-
+                    
+                    self.entities.push(EntityInfo {
+                        id: self.current_id,  // This will be used as the starting ID for nested expansion
+                        field_name: field_name.clone(),
+                        field_type: kind,  // FieldKind::Nested(type_name)
+                        group_path: group_path.clone(),
+                        readonly: field_attrs.readonly,
+                        range_min: None,
+                        range_max: None,
+                        accessor: accessor.clone(),
+                        instance,
+                    });
+                    
+                    // Don't increment current_id - nested field is not a descriptor itself
                     accessor.pop();
-                    group_path.pop();
                 }
             }
         }
@@ -335,12 +354,22 @@ fn generate_entity_value(
 }
 
 /// Generate getter function that reads from ProtocolType::protocol_ref()
-/// Accepts Option<u16> instance parameter for replicated settings support
+/// For settings: takes Option<u16> instance parameter for replicated settings support
+/// For telemetry: takes no arguments (read-only, no replication)
 fn generate_getter(
     struct_name: &syn::Ident,
     field_ident: &proc_macro2::Ident,
     field_type: &FieldKind,
+    is_telemetry: bool,
 ) -> proc_macro2::TokenStream {
+    let access = quote! { supren_protocol::protocol_ref!(#struct_name).#field_ident };
+    
+    if is_telemetry {
+        // Telemetry: fn() -> T (no instance parameter)
+        return quote! { || { #access } };
+    }
+    
+    // Settings: fn(Option<u16>) -> T (with instance parameter)
     match field_type {
         FieldKind::U8 => quote! {
             |_instance| { supren_protocol::protocol_ref!(#struct_name).#field_ident }
@@ -440,8 +469,11 @@ fn generate_numeric_descriptor(
         })
         .unwrap_or(quote! { None });
 
+    // Use explicit zero value instead of Default::default() for const context
+    let default_value = quote! { 0 as #rust_type_ident };
+
     if kind_str == "telemetry" {
-        let getter = generate_getter(struct_name, field_ident, &entity.field_type);
+        let getter = generate_getter(struct_name, field_ident, &entity.field_type, true);
         quote! {
             supren_protocol::TelemetryDescriptor::#type_ident {
                 info: #info_tokens,
@@ -449,14 +481,14 @@ fn generate_numeric_descriptor(
             }
         }
     } else {
-        let getter = generate_getter(struct_name, field_ident, &entity.field_type);
+        let getter = generate_getter(struct_name, field_ident, &entity.field_type, false);
         let setter = generate_setter(struct_name, field_ident, &entity.field_type);
         quote! {
             supren_protocol::SettingDescriptor::#type_ident {
                 info: #info_tokens,
                 min: #min,
                 max: #max,
-                default: Default::default(),
+                default: #default_value,
                 getter: #getter,
                 setter: #setter,
                 instance: #instance_tokens,
@@ -479,6 +511,12 @@ pub fn derive_protocol(input: TokenStream) -> TokenStream {
 fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenStream {
     let name = &input.ident;
     let attrs = ProtocolAttrs::parse(&input.attrs);
+
+    // Check if compact descriptors should be used
+    if attrs.compact {
+        // Use compact descriptor generation
+        return generate_compact_descriptors_simple(name, data).into();
+    }
 
     // Start IDs at 1 (sequential across all fields)
     let base_id = 1u16;
@@ -528,7 +566,19 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
         _ => format_ident!("SettingDescriptor"),
     };
 
-    let entity_descriptors: Vec<_> = all_entities
+    // Separate nested and non-nested entities for expansion
+    let nested_entities: Vec<_> = all_entities
+        .iter()
+        .filter(|entity| matches!(entity.field_type, FieldKind::Nested(_)))
+        .collect();
+    
+    let direct_entities: Vec<_> = all_entities
+        .iter()
+        .filter(|entity| !matches!(entity.field_type, FieldKind::Nested(_)))
+        .collect();
+    
+    // Generate descriptors for direct (non-nested) fields
+    let entity_descriptors: Vec<_> = direct_entities
         .iter()
         .map(|entity| {
             let id = entity.id;
@@ -660,7 +710,7 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                 ),
                 FieldKind::Bool => {
                     if kind_str == "telemetry" {
-                        let getter = generate_getter(name, &field_ident, &entity.field_type);
+                        let getter = generate_getter(name, &field_ident, &entity.field_type, true);
                         quote! {
                             supren_protocol::TelemetryDescriptor::Bool {
                                 info: #info,
@@ -668,7 +718,7 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                             }
                         }
                     } else {
-                        let getter = generate_getter(name, &field_ident, &entity.field_type);
+                        let getter = generate_getter(name, &field_ident, &entity.field_type, false);
                         let setter = generate_setter(name, &field_ident, &entity.field_type);
                         quote! {
                             supren_protocol::SettingDescriptor::Bool {
@@ -684,7 +734,7 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                 FieldKind::Enum(enum_type) => {
                     let enum_ident = format_ident!("{}", enum_type);
                     if kind_str == "telemetry" {
-                        let getter = generate_getter(name, &field_ident, &entity.field_type);
+                        let getter = generate_getter(name, &field_ident, &entity.field_type, true);
                         quote! {
                             supren_protocol::TelemetryDescriptor::U8 {
                                 info: #info,
@@ -692,7 +742,7 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                             }
                         }
                     } else {
-                        let getter = generate_getter(name, &field_ident, &entity.field_type);
+                        let getter = generate_getter(name, &field_ident, &entity.field_type, false);
                         let setter = generate_setter(name, &field_ident, &entity.field_type);
                         let default_val = entity.range_min.unwrap_or(0) as u8;
                         quote! {
@@ -707,6 +757,38 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
                         }
                     }
                 }
+                FieldKind::Bytes(len) => {
+                    let len_lit = proc_macro2::Literal::usize_unsuffixed(*len);
+                    if kind_str == "telemetry" {
+                        // Telemetry: read-only byte array
+                        quote! {
+                            supren_protocol::TelemetryDescriptor::Bytes {
+                                info: #info,
+                                max_len: #len_lit,
+                                getter: || {
+                                    &supren_protocol::protocol_ref!(#name).#(#accessor_tokens).*[..]
+                                }
+                            }
+                        }
+                    } else {
+                        // Setting: read-write byte array
+                        quote! {
+                            supren_protocol::SettingDescriptor::Bytes {
+                                info: #info,
+                                max_len: #len_lit,
+                                getter: |_instance| {
+                                    &supren_protocol::protocol_ref!(#name).#(#accessor_tokens).*[..]
+                                },
+                                setter: |_instance, value| {
+                                    supren_protocol::protocol_update!(#name, |settings| {
+                                        settings.#(#accessor_tokens).*.copy_from_slice(value);
+                                    })
+                                },
+                                instance: #instance,
+                            }
+                        }
+                    }
+                }
                 _ => {
                     quote! {}
                 }
@@ -714,34 +796,335 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
         })
         .collect();
 
-    let entity_count = all_entities.len();
+    let entity_count = direct_entities.len();
 
     // Compute schema hash
     let schema_hash = compute_schema_hash(name, &kind_str, &all_entities);
     let schema_hash_lit = proc_macro2::Literal::u32_suffixed(schema_hash);
 
-    let expanded = quote! {
-        impl supren_protocol::#trait_name for #name {
-            fn #method_name() -> &'static [supren_protocol::#descriptor_type] {
-                static DESCRIPTORS: [supren_protocol::#descriptor_type; #entity_count] = [
-                    #(#entity_descriptors),*
-                ];
-                &DESCRIPTORS
+    // Generate validated setter methods for settings (only for non-readonly fields)
+    let validated_setters: Vec<_> = if kind_str == "setting" {
+        direct_entities
+            .iter()
+            .enumerate()
+            .filter(|(_, entity)| !entity.readonly)
+            .map(|(idx, entity)| {
+                let field_name = &entity.field_name;
+                let method_name = format_ident!("set_{}_validated", field_name);
+                let field_ident = format_ident!("{}", field_name);
+                
+                match &entity.field_type {
+                    FieldKind::U8 | FieldKind::U16 | FieldKind::U32 | FieldKind::U64 |
+                    FieldKind::I8 | FieldKind::I16 | FieldKind::I32 | FieldKind::I64 |
+                    FieldKind::F32 | FieldKind::F64 => {
+                        let rust_type = match &entity.field_type {
+                            FieldKind::U8 => quote! { u8 },
+                            FieldKind::U16 => quote! { u16 },
+                            FieldKind::U32 => quote! { u32 },
+                            FieldKind::U64 => quote! { u64 },
+                            FieldKind::I8 => quote! { i8 },
+                            FieldKind::I16 => quote! { i16 },
+                            FieldKind::I32 => quote! { i32 },
+                            FieldKind::I64 => quote! { i64 },
+                            FieldKind::F32 => quote! { f32 },
+                            FieldKind::F64 => quote! { f64 },
+                            _ => quote! { () },
+                        };
+                        
+                        let has_min = entity.range_min.is_some();
+                        let has_max = entity.range_max.is_some();
+                        
+                        if has_min || has_max {
+                            // Inline the actual constraint values for zero-overhead validation
+                            let min_check = if let Some(min_val) = entity.range_min {
+                                // Cast i64 to target type for comparison
+                                let min_lit = proc_macro2::Literal::i64_unsuffixed(min_val);
+                                quote! {
+                                    if value < (#min_lit as #rust_type) {
+                                        return Err("value below minimum");
+                                    }
+                                }
+                            } else {
+                                quote! {}
+                            };
+                            
+                            let max_check = if let Some(max_val) = entity.range_max {
+                                let max_lit = proc_macro2::Literal::i64_unsuffixed(max_val);
+                                quote! {
+                                    if value > (#max_lit as #rust_type) {
+                                        return Err("value above maximum");
+                                    }
+                                }
+                            } else {
+                                quote! {}
+                            };
+                            
+                            quote! {
+                                /// Validated setter - checks protocol constraints before setting
+                                /// Zero-overhead: constraints are inlined, no descriptor lookup
+                                #[inline]
+                                pub fn #method_name(&mut self, value: #rust_type) -> Result<(), &'static str> {
+                                    #min_check
+                                    #max_check
+                                    self.#field_ident = value;
+                                    Ok(())
+                                }
+                            }
+                        } else {
+                            // No constraints, direct assignment is fine
+                            quote! {}
+                        }
+                    }
+                    FieldKind::Bool => {
+                        quote! {
+                            /// Validated setter - updates field (bool has no constraints)
+                            #[inline]
+                            pub fn #method_name(&mut self, value: bool) {
+                                self.#field_ident = value;
+                            }
+                        }
+                    }
+                    _ => quote! {}, // Skip enum, bytes, nested for now
+                }
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+
+    // Generate implementation based on whether we have nested structs
+    let expanded = if nested_entities.is_empty() {
+        // Simple case: no nested structs, use static array
+        quote! {
+            impl supren_protocol::#trait_name for #name {
+                const DESCRIPTOR_COUNT: usize = #entity_count;
+                
+                fn #method_name() -> &'static [supren_protocol::#descriptor_type] {
+                    // Maximum descriptors per struct
+                    const MAX_DESCRIPTORS: usize = 32;
+                    
+                    // Compile-time check: ensure we don't exceed the limit
+                    const _: () = {
+                        if #entity_count > MAX_DESCRIPTORS {
+                            panic!("Too many descriptors: struct has more than 32 fields");
+                        }
+                    };
+                    
+                    static DESCRIPTORS: [supren_protocol::#descriptor_type; #entity_count] = [
+                        #(#entity_descriptors),*
+                    ];
+                    &DESCRIPTORS
+                }
+            }
+
+            impl #name {
+                /// Schema hash contribution for this type
+                ///
+                /// This hash automatically changes whenever:
+                /// - Fields are added/removed
+                /// - Field names change
+                /// - Field types change
+                /// - Constraints (min/max) change
+                /// - Field IDs change
+                ///
+                /// Use this to detect schema changes between device and client.
+                pub const SCHEMA_HASH_CONTRIBUTION: u32 = #schema_hash_lit;
+                
+                // Validated setters for internal use (zero protocol overhead)
+                #(#validated_setters)*
             }
         }
+    } else {
+        // Complex case: has nested structs - need runtime composition
+        
+        // Calculate exact storage size using nested types' DESCRIPTOR_COUNT
+        let storage_size_calculation = {
+            let mut parts = vec![quote! { #entity_count }]; // Direct field count
+            
+            for entity in &nested_entities {
+                if let FieldKind::Nested(nested_type_name) = &entity.field_type {
+                    let nested_type = format_ident!("{}", nested_type_name);
+                    parts.push(quote! { #nested_type::DESCRIPTOR_COUNT });
+                }
+            }
+            
+            quote! { #(#parts)+* }
+        };
+        
+        // Generate code to expand nested descriptors
+        let nested_expansion_code: Vec<_> = nested_entities
+            .iter()
+            .map(|entity| {
+                if let FieldKind::Nested(nested_type_name) = &entity.field_type {
+                    let nested_type = format_ident!("{}", nested_type_name);
+                    let group_prefix = &entity.field_name;
+                    
+                    quote! {
+                        // Expand nested descriptors from #nested_type
+                        for nested_desc in #nested_type::#method_name() {
+                            let mut new_desc = nested_desc.clone();
+                            
+                            // Update info with new group prefix and sequential ID
+                            match &mut new_desc {
+                                supren_protocol::#descriptor_type::U8 { info, .. } |
+                                supren_protocol::#descriptor_type::U16 { info, .. } |
+                                supren_protocol::#descriptor_type::U32 { info, .. } |
+                                supren_protocol::#descriptor_type::U64 { info, .. } |
+                                supren_protocol::#descriptor_type::I8 { info, .. } |
+                                supren_protocol::#descriptor_type::I16 { info, .. } |
+                                supren_protocol::#descriptor_type::I32 { info, .. } |
+                                supren_protocol::#descriptor_type::I64 { info, .. } |
+                                supren_protocol::#descriptor_type::F32 { info, .. } |
+                                supren_protocol::#descriptor_type::F64 { info, .. } |
+                                supren_protocol::#descriptor_type::Bool { info, .. } |
+                                supren_protocol::#descriptor_type::Enum { info, .. } |
+                                supren_protocol::#descriptor_type::Bytes { info, .. } => {
+                                    // Prepend group prefix
+                                    let new_group = if info.group.is_empty() {
+                                        #group_prefix
+                                    } else {
+                                        // TODO: Concatenate groups - need alloc
+                                        info.group
+                                    };
+                                    
+                                    *info = supren_protocol::entity::EntityInfo {
+                                        id: next_id,
+                                        name: info.name,
+                                        group: new_group,
+                                    };
+                                    next_id += 1;
+                                }
+                            }
+                            
+                            if *count >= STORAGE_SIZE {
+                                panic!("Descriptor storage exceeded during nested expansion");
+                            }
+                            descriptors[*count] = MaybeUninit::new(new_desc);
+                            *count += 1;
+                        }
+                    }
+                } else {
+                    quote! {}
+                }
+            })
+            .collect();
+        
+        quote! {
+            impl supren_protocol::#trait_name for #name {
+                // Exact descriptor count (direct + all nested expansions)
+                const DESCRIPTOR_COUNT: usize = #storage_size_calculation;
+                
+                fn #method_name() -> &'static [supren_protocol::#descriptor_type] {
+                    use core::sync::atomic::{AtomicBool, Ordering};
+                    use core::cell::UnsafeCell;
+                    use core::mem::MaybeUninit;
+                    
+                    // Use EXACT storage size - no waste!
+                    const STORAGE_SIZE: usize = #name::DESCRIPTOR_COUNT;
+                    
+                    // Compile-time check: ensure we don't exceed the limit
+                    const _: () = {
+                        if STORAGE_SIZE > 32 {
+                            panic!("Too many descriptors: count exceeds 32 (including nested expansion)");
+                        }
+                    };
+                    
+                    // Helper to create uninit array without requiring Copy
+                    const fn uninit_array<T, const N: usize>() -> [MaybeUninit<T>; N] {
+                        // SAFETY: An array of MaybeUninit does not need initialization
+                        unsafe { MaybeUninit::<[MaybeUninit<T>; N]>::uninit().assume_init() }
+                    }
+                    
+                    struct DescriptorStorage {
+                        descriptors: UnsafeCell<[MaybeUninit<supren_protocol::#descriptor_type>; STORAGE_SIZE]>,
+                        count: UnsafeCell<usize>,
+                        initialized: AtomicBool,
+                    }
+                    
+                    unsafe impl Sync for DescriptorStorage {}
+                    
+                    static STORAGE: DescriptorStorage = DescriptorStorage {
+                        descriptors: UnsafeCell::new(uninit_array::<supren_protocol::#descriptor_type, STORAGE_SIZE>()),
+                        count: UnsafeCell::new(0),
+                        initialized: AtomicBool::new(false),
+                    };
+                    
+                    if !STORAGE.initialized.load(Ordering::Acquire) {
+                        unsafe {
+                            let descriptors = &mut *STORAGE.descriptors.get();
+                            let count = &mut *STORAGE.count.get();
+                            let mut next_id: u16 = 1;  // Track next available ID
+                            
+                            // Add direct (non-nested) descriptors with sequential IDs
+                            let direct_descs = [
+                                #(#entity_descriptors),*
+                            ];
+                            
+                            for mut desc in direct_descs.into_iter() {
+                                // Reassign ID to ensure sequential numbering
+                                match &mut desc {
+                                    supren_protocol::#descriptor_type::U8 { info, .. } |
+                                    supren_protocol::#descriptor_type::U16 { info, .. } |
+                                    supren_protocol::#descriptor_type::U32 { info, .. } |
+                                    supren_protocol::#descriptor_type::U64 { info, .. } |
+                                    supren_protocol::#descriptor_type::I8 { info, .. } |
+                                    supren_protocol::#descriptor_type::I16 { info, .. } |
+                                    supren_protocol::#descriptor_type::I32 { info, .. } |
+                                    supren_protocol::#descriptor_type::I64 { info, .. } |
+                                    supren_protocol::#descriptor_type::F32 { info, .. } |
+                                    supren_protocol::#descriptor_type::F64 { info, .. } |
+                                    supren_protocol::#descriptor_type::Bool { info, .. } |
+                                    supren_protocol::#descriptor_type::Enum { info, .. } |
+                                    supren_protocol::#descriptor_type::Bytes { info, .. } => {
+                                        *info = supren_protocol::entity::EntityInfo {
+                                            id: next_id,
+                                            name: info.name,
+                                            group: info.group,
+                                        };
+                                        next_id += 1;
+                                    }
+                                }
+                                if *count >= STORAGE_SIZE {
+                                    panic!("Descriptor storage exceeded - increase STORAGE_SIZE");
+                                }
+                                descriptors[*count] = MaybeUninit::new(desc);
+                                *count += 1;
+                            }
+                            
+                            // Expand nested descriptors with sequential IDs
+                            #(#nested_expansion_code)*
+                            
+                            STORAGE.initialized.store(true, Ordering::Release);
+                        }
+                    }
+                    
+                    unsafe {
+                        let descriptors = &*STORAGE.descriptors.get();
+                        let count = *STORAGE.count.get();
+                        core::slice::from_raw_parts(
+                            descriptors.as_ptr() as *const supren_protocol::#descriptor_type,
+                            count
+                        )
+                    }
+                }
+            }
 
-        impl #name {
-            /// Schema hash contribution for this type
-            ///
-            /// This hash automatically changes whenever:
-            /// - Fields are added/removed
-            /// - Field names change
-            /// - Field types change
-            /// - Constraints (min/max) change
-            /// - Field IDs change
-            ///
-            /// Use this to detect schema changes between device and client.
-            pub const SCHEMA_HASH_CONTRIBUTION: u32 = #schema_hash_lit;
+            impl #name {
+                /// Schema hash contribution for this type
+                ///
+                /// This hash automatically changes whenever:
+                /// - Fields are added/removed
+                /// - Field names change
+                /// - Field types change
+                /// - Constraints (min/max) change
+                /// - Field IDs change
+                ///
+                /// Use this to detect schema changes between device and client.
+                pub const SCHEMA_HASH_CONTRIBUTION: u32 = #schema_hash_lit;
+                
+                // Validated setters for internal use (zero protocol overhead)
+                #(#validated_setters)*
+            }
         }
     };
 
@@ -833,4 +1216,355 @@ fn derive_protocol_enum(input: &DeriveInput, data: &syn::DataEnum) -> TokenStrea
     };
 
     TokenStream::from(expanded)
+}
+
+// ============================================================================
+// Compact Descriptor Generation
+// ============================================================================
+
+/// Check if a type is a nested struct (not a primitive)
+fn is_nested_struct(ty: &Type) -> bool {
+    if let Type::Path(type_path) = ty {
+        let last_segment = type_path.path.segments.last().unwrap();
+        let ident = &last_segment.ident;
+        let name = ident.to_string();
+        
+        // Not a primitive type
+        !matches!(name.as_str(), 
+            "u8" | "u16" | "u32" | "u64" | 
+            "i8" | "i16" | "i32" | "i64" | 
+            "f32" | "f64" | "bool")
+    } else {
+        false
+    }
+}
+
+/// Parse field type into FieldKind
+fn parse_field_type_simple(ty: &Type) -> Option<FieldKind> {
+    // Check for array types [T; N]
+    if let Type::Array(arr) = ty {
+        // Check if it's [u8; N] (byte array)
+        if let Type::Path(elem_type_path) = &*arr.elem {
+            if let Some(segment) = elem_type_path.path.segments.last() {
+                if segment.ident == "u8" {
+                    // Extract array length
+                    if let syn::Expr::Lit(expr_lit) = &arr.len {
+                        if let syn::Lit::Int(lit_int) = &expr_lit.lit {
+                            if let Ok(len) = lit_int.base10_parse::<usize>() {
+                                return Some(FieldKind::Bytes(len));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    }
+    
+    if let Type::Path(type_path) = ty {
+        let last_segment = type_path.path.segments.last()?;
+        let ident = &last_segment.ident;
+        
+        Some(match ident.to_string().as_str() {
+            "u8" => FieldKind::U8,
+            "u16" => FieldKind::U16,
+            "u32" => FieldKind::U32,
+            "u64" => FieldKind::U64,
+            "i8" => FieldKind::I8,
+            "i16" => FieldKind::I16,
+            "i32" => FieldKind::I32,
+            "i64" => FieldKind::I64,
+            "f32" => FieldKind::F32,
+            "f64" => FieldKind::F64,
+            "bool" => FieldKind::Bool,
+            _ => return None,
+        })
+    } else {
+        None
+    }
+}
+
+/// Generate compact descriptors with nested struct support
+fn generate_compact_descriptors_simple(
+    struct_name: &syn::Ident,
+    data: &syn::DataStruct,
+) -> proc_macro2::TokenStream {
+    let mut descriptor_defs = Vec::new();
+    let mut group_defs = Vec::new();
+    let mut next_group_id = 0u8;
+    
+    // Root group (id 0)
+    group_defs.push(quote! {
+        supren_protocol::entity::GroupInfo {
+            name: "",
+            base_offset: 0,
+            stride: 0,
+            instance_count: 0,
+            id: #next_group_id,
+        }
+    });
+    next_group_id += 1;
+    
+    // Only handle named fields
+    if let syn::Fields::Named(fields) = &data.fields {
+        for field in &fields.named {
+            let field_name = field.ident.as_ref().unwrap();
+            let field_attrs = FieldAttrs::parse(&field.attrs);
+            
+            // Check if this is an array (potentially instanced or byte array)
+            if let Type::Array(arr) = &field.ty {
+                if field_attrs.replicated.is_some() {
+                    // Instanced array group
+                    let group_name = field_name.to_string();
+                    let group_id = next_group_id;
+                    next_group_id += 1;
+                    let instance_count = field_attrs.replicated.unwrap() as u8;
+                    
+                    // Get element type
+                    if let Type::Path(elem_type_path) = &*arr.elem {
+                        let elem_type = &elem_type_path.path.segments.last().unwrap().ident;
+                        
+                        // Add group for instanced array
+                        group_defs.push(quote! {
+                            supren_protocol::entity::GroupInfo {
+                                name: #group_name,
+                                base_offset: memoffset::offset_of!(#struct_name, #field_name) as u16,
+                                stride: core::mem::size_of::<#elem_type>() as u16,
+                                instance_count: #instance_count,
+                                id: #group_id,
+                            }
+                        });
+                        
+                        // TODO: Generate descriptors for element type fields
+                    }
+                } else if let Some(field_kind) = parse_field_type_simple(&field.ty) {
+                    // Non-instanced byte array (e.g., [u8; 32])
+                    // Generate descriptor for it
+                    let name = field_name.to_string();
+                    let type_bits: u8 = match &field_kind {
+                        FieldKind::Bytes(_) => 12,
+                        _ => 0,
+                    };
+                    
+                    let readonly = if field_attrs.readonly { 0b00000010u8 } else { 0 };
+                    let flags = (type_bits << 4) | readonly;
+                    let constraints = generate_constraints_array(&field_kind, field_attrs.range_min, field_attrs.range_max);
+                    
+                    descriptor_defs.push(quote! {
+                        supren_protocol::entity::CompactSettingDescriptor {
+                            name: #name,
+                            group_id: 0,
+                            flags: #flags,
+                            validator_id: 0,
+                            field_offset: memoffset::offset_of!(#struct_name, #field_name) as u8,
+                            constraints: #constraints,
+                        }
+                    });
+                }
+            }
+            // Check if this is a nested struct
+            else if is_nested_struct(&field.ty) {
+                // Non-instanced nested group
+                let group_name = field_name.to_string();
+                let group_id = next_group_id;
+                next_group_id += 1;
+                
+                // Get nested struct type
+                if let Type::Path(type_path) = &field.ty {
+                    let nested_type = &type_path.path.segments.last().unwrap().ident;
+                    
+                    // Add group for nested struct
+                    group_defs.push(quote! {
+                        supren_protocol::entity::GroupInfo {
+                            name: #group_name,
+                            base_offset: memoffset::offset_of!(#struct_name, #field_name) as u16,
+                            stride: 0,
+                            instance_count: 0,
+                            id: #group_id,
+                        }
+                    });
+                    
+                    // TODO: Recursively process nested struct fields
+                    // For now, we'll need the nested type definition
+                }
+            } else if let Some(mut field_kind) = parse_field_type_simple(&field.ty) {
+                // Check if enum_type attribute is present (override U8 -> Enum)
+                if field_attrs.enum_type.is_some() {
+                    if matches!(field_kind, FieldKind::U8) {
+                        field_kind = FieldKind::Enum(field_attrs.enum_type.clone().unwrap());
+                    }
+                }
+                
+                // Regular primitive field in root group
+                let name = field_name.to_string();
+                
+                // Calculate type bits (upper 4 bits of flags)
+                let type_bits: u8 = match &field_kind {
+                    FieldKind::U8 => 0,
+                    FieldKind::U16 => 1,
+                    FieldKind::U32 => 2,
+                    FieldKind::U64 => 3,
+                    FieldKind::I8 => 4,
+                    FieldKind::I16 => 5,
+                    FieldKind::I32 => 6,
+                    FieldKind::I64 => 7,
+                    FieldKind::F32 => 8,
+                    FieldKind::F64 => 9,
+                    FieldKind::Bool => 10,
+                    FieldKind::Enum(_) => 11,
+                    FieldKind::Bytes(_) => 12,
+                    _ => 0,
+                };
+                
+                // Calculate flag bits (lower 4 bits)
+                let has_min = if field_attrs.range_min.is_some() { 0b00000100u8 } else { 0 };
+                let has_max = if field_attrs.range_max.is_some() { 0b00001000u8 } else { 0 };
+                let readonly = if field_attrs.readonly { 0b00000010u8 } else { 0 };
+                
+                let flags = (type_bits << 4) | has_max | has_min | readonly;
+                
+                // Generate constraints array
+                let constraints = generate_constraints_array(&field_kind, field_attrs.range_min, field_attrs.range_max);
+                
+                descriptor_defs.push(quote! {
+                    supren_protocol::entity::CompactSettingDescriptor {
+                        name: #name,
+                        group_id: 0,  // Root group
+                        flags: #flags,
+                        validator_id: 0,
+                        field_offset: memoffset::offset_of!(#struct_name, #field_name) as u8,
+                        constraints: #constraints,
+                    }
+                });
+            }
+        }
+    }
+    
+    let descriptor_count = descriptor_defs.len();
+    let group_count = group_defs.len();
+    
+    quote! {
+        impl supren_protocol::ProtocolSettings for #struct_name {
+            const DESCRIPTOR_COUNT: usize = #descriptor_count;
+            
+            fn settings() -> &'static [supren_protocol::entity::SettingDescriptor] {
+                // Stub: return empty for now
+                static DESCRIPTORS: [supren_protocol::entity::SettingDescriptor; 0] = [];
+                &DESCRIPTORS
+            }
+            
+            fn compact_settings() -> &'static [supren_protocol::entity::CompactSettingDescriptor] {
+                static DESCRIPTORS: [supren_protocol::entity::CompactSettingDescriptor; #descriptor_count] = [
+                    #(#descriptor_defs),*
+                ];
+                &DESCRIPTORS
+            }
+            
+            fn compact_groups() -> &'static [supren_protocol::entity::GroupInfo] {
+                static GROUPS: [supren_protocol::entity::GroupInfo; #group_count] = [
+                    #(#group_defs),*
+                ];
+                &GROUPS
+            }
+            
+            fn settings_in_group(group: &str) -> impl Iterator<Item = &'static supren_protocol::entity::SettingDescriptor> {
+                [].iter()
+            }
+            
+            fn setting_by_id(id: u16) -> Option<&'static supren_protocol::entity::SettingDescriptor> {
+                None
+            }
+        }
+    }
+}
+
+/// Generate constraints array bytes for compact descriptor
+fn generate_constraints_array(
+    field_kind: &FieldKind,
+    min: Option<i64>,
+    max: Option<i64>,
+) -> proc_macro2::TokenStream {
+    let mut bytes = vec![0u8; 16];
+    
+    match field_kind {
+        FieldKind::F32 => {
+            if let Some(min_val) = min {
+                let min_f32 = min_val as f32;
+                let min_bytes = min_f32.to_le_bytes();
+                bytes[0..4].copy_from_slice(&min_bytes);
+            }
+            if let Some(max_val) = max {
+                let max_f32 = max_val as f32;
+                let max_bytes = max_f32.to_le_bytes();
+                bytes[4..8].copy_from_slice(&max_bytes);
+            }
+        }
+        FieldKind::F64 => {
+            if let Some(min_val) = min {
+                let min_f64 = min_val as f64;
+                let min_bytes = min_f64.to_le_bytes();
+                bytes[0..8].copy_from_slice(&min_bytes);
+            }
+            if let Some(max_val) = max {
+                let max_f64 = max_val as f64;
+                let max_bytes = max_f64.to_le_bytes();
+                bytes[8..16].copy_from_slice(&max_bytes);
+            }
+        }
+        FieldKind::U8 | FieldKind::I8 => {
+            if let Some(min_val) = min {
+                bytes[0] = min_val as u8;
+            }
+            if let Some(max_val) = max {
+                bytes[1] = max_val as u8;
+            }
+        }
+        FieldKind::U16 | FieldKind::I16 => {
+            if let Some(min_val) = min {
+                let min_bytes = (min_val as u16).to_le_bytes();
+                bytes[0..2].copy_from_slice(&min_bytes);
+            }
+            if let Some(max_val) = max {
+                let max_bytes = (max_val as u16).to_le_bytes();
+                bytes[2..4].copy_from_slice(&max_bytes);
+            }
+        }
+        FieldKind::U32 | FieldKind::I32 => {
+            if let Some(min_val) = min {
+                let min_bytes = (min_val as u32).to_le_bytes();
+                bytes[0..4].copy_from_slice(&min_bytes);
+            }
+            if let Some(max_val) = max {
+                let max_bytes = (max_val as u32).to_le_bytes();
+                bytes[4..8].copy_from_slice(&max_bytes);
+            }
+        }
+        FieldKind::U64 | FieldKind::I64 => {
+            if let Some(min_val) = min {
+                let min_bytes = (min_val as u64).to_le_bytes();
+                bytes[0..8].copy_from_slice(&min_bytes);
+            }
+            if let Some(max_val) = max {
+                let max_bytes = (max_val as u64).to_le_bytes();
+                bytes[8..16].copy_from_slice(&max_bytes);
+            }
+        }
+        FieldKind::Enum(_) => {
+            // Enums are stored as u8, use same encoding
+            if let Some(min_val) = min {
+                bytes[0] = min_val as u8;
+            }
+            if let Some(max_val) = max {
+                bytes[1] = max_val as u8;
+            }
+        }
+        FieldKind::Bytes(len) => {
+            // Store array length in first 2 bytes (little-endian)
+            let len_bytes = (*len as u16).to_le_bytes();
+            bytes[0..2].copy_from_slice(&len_bytes);
+        }
+        _ => {}
+    }
+    
+    quote! { [#(#bytes),*] }
 }

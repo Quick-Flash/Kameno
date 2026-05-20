@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_time::Timer;
-use heapless::Vec;
 use supren_protocol::{
     codec::{decode_request, encode_entity_info, encode_hello_resp, encode_set_resp, encode_value_resp},
     entity::EntityDescriptor,

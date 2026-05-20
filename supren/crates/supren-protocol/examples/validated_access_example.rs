@@ -88,7 +88,7 @@ fn main() {
     ];
 
     println!("All settings:");
-    for (name, constraint) in constraints {
+    for (name, constraint) in &constraints {
         match constraint {
             SettingConstraints::U8 { min, max } => {
                 println!("  {}: u8 [{:?} - {:?}]", name, min, max);

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_protocol::{Protocol, ProtocolSettings, SettingDescriptor};
+use supren_protocol::protocol_type::ProtocolType;
 
 #[derive(Protocol)]
 #[protocol(kind = "setting")]
@@ -17,6 +18,29 @@ struct ConstrainedSettings {
     pub rate: u32,
 
     pub enabled: bool, // No min/max for bool
+}
+
+static mut CONSTRAINED_SETTINGS_MOCK: ConstrainedSettings = ConstrainedSettings {
+    volume: 50,
+    fps: 60,
+    rate: 3000,
+    enabled: true,
+};
+
+impl ProtocolType for ConstrainedSettings {
+    fn protocol_ref() -> &'static Self {
+        unsafe { &*core::ptr::addr_of!(CONSTRAINED_SETTINGS_MOCK) }
+    }
+    
+    fn protocol_update<F>(f: F) -> Result<(), ()>
+    where
+        F: FnOnce(&mut Self),
+    {
+        unsafe {
+            f(&mut *core::ptr::addr_of_mut!(CONSTRAINED_SETTINGS_MOCK));
+            Ok(())
+        }
+    }
 }
 
 #[test]
@@ -64,6 +88,24 @@ fn test_no_constraints() {
     #[protocol(kind = "setting")]
     struct UnconstrainedSettings {
         pub value: u32, // No min/max specified
+    }
+    
+    static mut UNCONSTRAINED_MOCK: UnconstrainedSettings = UnconstrainedSettings { value: 0 };
+    
+    impl ProtocolType for UnconstrainedSettings {
+        fn protocol_ref() -> &'static Self {
+            unsafe { &*core::ptr::addr_of!(UNCONSTRAINED_MOCK) }
+        }
+        
+        fn protocol_update<F>(f: F) -> Result<(), ()>
+        where
+            F: FnOnce(&mut Self),
+        {
+            unsafe {
+                f(&mut *core::ptr::addr_of_mut!(UNCONSTRAINED_MOCK));
+                Ok(())
+            }
+        }
     }
 
     let settings = UnconstrainedSettings::settings();

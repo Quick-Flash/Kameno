@@ -9,6 +9,7 @@ heapless = { workspace = true }
 postcard = { workspace = true }
 serde = { workspace = true }
 cobs = { version = "0.2", default-features = false }
+memoffset = "0.9"
 
 # Re-export the derive macro
 supren-protocol-derive = { path = "../supren-protocol-derive" }

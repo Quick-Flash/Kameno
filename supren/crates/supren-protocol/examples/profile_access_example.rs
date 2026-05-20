@@ -33,7 +33,7 @@ fn get_active_profile_index() -> u8 {
 }
 
 fn get_active_profile() -> &'static Profile {
-    unsafe { ACTIVE_PROFILE_CACHE.as_ref().unwrap() }
+    unsafe { (*core::ptr::addr_of!(ACTIVE_PROFILE_CACHE)).as_ref().unwrap() }
 }
 
 // Blocking profile loader (for non-active profiles)
@@ -99,39 +99,43 @@ impl ProfileAccess for Profile {
 // ============================================================================
 // Approach 2: Read-All with Blocking (Slower, Complete Access)
 // ============================================================================
+// 
+// NOTE: This would be a second implementation of ProfileAccess for Profile
+// In practice, you'd choose one strategy per type. Commented out to avoid
+// conflicting implementations.
 
-struct ProfileWithBlockingReads;
-
-impl ProfileAccess for ProfileWithBlockingReads {
-    fn get_instance(instance: Option<u16>) -> Option<&'static Profile> {
-        match instance {
-            // Active profile - fast path (from cache)
-            None => Some(Profile::protocol_ref()),
-            Some(idx) if idx == get_active_profile_index() as u16 => Some(Profile::protocol_ref()),
-
-            // Non-active profile - slow path (blocking flash read)
-            Some(idx) if idx < 64 => {
-                // WARNING: This blocks! Only call when:
-                // - Not in critical path
-                // - System can tolerate 5-10ms delay
-                load_profile_blocking(idx)
-            }
-
-            Some(_) => None, // Out of range
-        }
-    }
-
-    fn instance_count() -> u16 {
-        64
-    }
-
-    fn is_active_instance(instance: Option<u16>) -> bool {
-        match instance {
-            None => true,
-            Some(idx) => idx == get_active_profile_index() as u16,
-        }
-    }
-}
+// Alternative ProfileAccess implementation that supports blocking reads:
+//
+// impl ProfileAccess for Profile {
+//     fn get_instance(instance: Option<u16>) -> Option<&'static Self> {
+//         match instance {
+//             // Active profile - fast path (from cache)
+//             None => Some(Self::protocol_ref()),
+//             Some(idx) if idx == get_active_profile_index() as u16 => Some(Self::protocol_ref()),
+//
+//             // Non-active profile - slow path (blocking flash read)
+//             Some(idx) if idx < 64 => {
+//                 // WARNING: This blocks! Only call when:
+//                 // - Not in critical path
+//                 // - System can tolerate 5-10ms delay
+//                 load_profile_blocking(idx)
+//             }
+//
+//             Some(_) => None, // Out of range
+//         }
+//     }
+//
+//     fn instance_count() -> u16 {
+//         64
+//     }
+//
+//     fn is_active_instance(instance: Option<u16>) -> bool {
+//         match instance {
+//             None => true,
+//             Some(idx) => idx == get_active_profile_index() as u16,
+//         }
+//     }
+// }
 
 // ============================================================================
 // Usage in Protocol Handler
@@ -143,11 +147,11 @@ fn handle_profile_get_request(profile_id: u16) -> Result<Profile, ()> {
         return Ok(profile.clone());
     }
 
-    // Approach 2: With blocking reads
+    // Approach 2: With blocking reads (see commented implementation above)
     // WARNING: This may block for 5-10ms on flash read!
-    if let Some(profile) = ProfileWithBlockingReads::get_instance(Some(profile_id)) {
-        return Ok(profile.clone());
-    }
+    // if let Some(profile) = Profile::get_instance(Some(profile_id)) {
+    //     return Ok(profile.clone());
+    // }
 
     Err(()) // Profile not found
 }
