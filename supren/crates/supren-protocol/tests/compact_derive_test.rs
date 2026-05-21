@@ -2,12 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use supren_protocol::entity::{CompactSettingDescriptor, GroupInfo};
-
 // Simple test struct with compact descriptors
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct SimpleSettings {
     pub volume: f32,
     pub brightness: u8,
@@ -18,11 +16,11 @@ fn test_simple_compact_generation() {
     use supren_protocol::ProtocolSettings;
     
     // Verify compact descriptors are generated
-    let descriptors = SimpleSettings::compact_settings();
+    let descriptors = SimpleSettings::settings();
     assert_eq!(descriptors.len(), 2, "Should have 2 descriptors");
     
     // Verify groups
-    let groups = SimpleSettings::compact_groups();
+    let groups = SimpleSettings::groups();
     assert_eq!(groups.len(), 1, "Should have 1 group (root)");
     assert_eq!(groups[0].name, "", "Root group name should be empty");
     assert_eq!(groups[0].instance_count, 0, "Root group not instanced");
@@ -50,7 +48,7 @@ fn test_compact_with_constraints() {
     
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct ConstrainedSettings {
         #[protocol(min = 0, max = 100)]
         pub volume: f32,
@@ -59,7 +57,7 @@ fn test_compact_with_constraints() {
         pub version: u16,
     }
     
-    let descriptors = ConstrainedSettings::compact_settings();
+    let descriptors = ConstrainedSettings::settings();
     
     // Check volume constraints
     let volume_desc = &descriptors[0];
@@ -87,7 +85,7 @@ struct DisplayConfig {
 
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct SettingsWithNested {
     pub master_volume: f32,
     pub display: DisplayConfig,
@@ -98,7 +96,7 @@ fn test_nested_struct_generation() {
     use supren_protocol::ProtocolSettings;
     
     // Verify groups are generated
-    let groups = SettingsWithNested::compact_groups();
+    let groups = SettingsWithNested::groups();
     assert_eq!(groups.len(), 2, "Should have 2 groups (root + display)");
     
     // Verify root group
@@ -114,7 +112,7 @@ fn test_nested_struct_generation() {
     assert_eq!(groups[1].stride, 0, "Non-instanced has no stride");
     
     // Verify master_volume is in root group
-    let descriptors = SettingsWithNested::compact_settings();
+    let descriptors = SettingsWithNested::settings();
     assert_eq!(descriptors.len(), 1, "Only master_volume for now (nested fields TODO)");
     assert_eq!(descriptors[0].name, "master_volume");
     assert_eq!(descriptors[0].group_id, 0);
@@ -131,7 +129,7 @@ struct Profile {
 
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct SettingsWithInstances {
     pub master_volume: f32,
     
@@ -144,7 +142,7 @@ fn test_instanced_group_generation() {
     use supren_protocol::ProtocolSettings;
     
     // Verify groups are generated
-    let groups = SettingsWithInstances::compact_groups();
+    let groups = SettingsWithInstances::groups();
     assert_eq!(groups.len(), 2, "Should have 2 groups (root + profiles)");
     
     // Verify root group
@@ -164,7 +162,7 @@ fn test_instanced_group_generation() {
     assert!(groups[1].is_instanced(), "Should be instanced");
     
     // Verify master_volume is in root group
-    let descriptors = SettingsWithInstances::compact_settings();
+    let descriptors = SettingsWithInstances::settings();
     assert_eq!(descriptors.len(), 1, "Only master_volume for now (array fields TODO)");
     assert_eq!(descriptors[0].name, "master_volume");
     assert_eq!(descriptors[0].group_id, 0);

@@ -11,7 +11,7 @@ use supren_protocol::entity::{get_setting, set_setting};
 // Nested struct that will be embedded
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct DisplayConfig {
     #[protocol(min = 0, max = 255)]
     pub brightness: u8,
@@ -25,7 +25,7 @@ struct DisplayConfig {
 // Parent struct containing nested struct
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct Settings {
     #[protocol(min = 0, max = 100)]
     pub master_volume: f32,
@@ -39,8 +39,8 @@ struct Settings {
 #[test]
 fn test_nested_struct_both_have_descriptors() {
     // Both structs should have their own compact descriptors
-    let display_descriptors = DisplayConfig::compact_settings();
-    let settings_descriptors = Settings::compact_settings();
+    let display_descriptors = DisplayConfig::settings();
+    let settings_descriptors = Settings::settings();
     
     // DisplayConfig should have 3 fields
     assert_eq!(display_descriptors.len(), 3, "DisplayConfig has 3 fields");
@@ -54,7 +54,7 @@ fn test_nested_struct_both_have_descriptors() {
 
 #[test]
 fn test_nested_struct_has_group() {
-    let groups = Settings::compact_groups();
+    let groups = Settings::groups();
     
     // Should have root + display groups
     assert_eq!(groups.len(), 2);
@@ -104,8 +104,8 @@ fn test_access_nested_via_compact_descriptors() {
     };
     
     // Get DisplayConfig's descriptors
-    let display_descriptors = DisplayConfig::compact_settings();
-    let display_groups = DisplayConfig::compact_groups();
+    let display_descriptors = DisplayConfig::settings();
+    let display_groups = DisplayConfig::groups();
     
     // Find brightness descriptor
     let brightness_desc = display_descriptors.iter()
@@ -144,7 +144,7 @@ fn test_access_nested_via_compact_descriptors() {
 
 #[test]
 fn test_nested_field_constraints() {
-    let display_descriptors = DisplayConfig::compact_settings();
+    let display_descriptors = DisplayConfig::settings();
     
     let brightness_desc = display_descriptors.iter()
         .find(|d| d.name == "brightness")
@@ -165,7 +165,7 @@ fn test_nested_field_constraints() {
 
 #[test]
 fn test_protocol_access_nested_with_offset() {
-    let mut settings = Settings {
+    let settings = Settings {
         master_volume: 50.0,
         sample_rate: 48000,
         display: DisplayConfig {
@@ -179,9 +179,8 @@ fn test_protocol_access_nested_with_offset() {
     // 1. Settings group table (to find display offset)
     // 2. DisplayConfig descriptors (for field within display)
     
-    let settings_groups = Settings::compact_groups();
-    let display_descriptors = DisplayConfig::compact_settings();
-    let display_groups = DisplayConfig::compact_groups();
+    let settings_groups = Settings::groups();
+    let display_descriptors = DisplayConfig::settings();
     
     // Find display group in Settings
     let display_group = settings_groups.iter()
@@ -217,7 +216,7 @@ fn test_deeply_nested_structs() {
     // Level 3 nesting
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct Color {
         pub red: u8,
         pub green: u8,
@@ -226,7 +225,7 @@ fn test_deeply_nested_structs() {
     
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct Theme {
         pub background: Color,
         pub foreground: Color,
@@ -234,24 +233,24 @@ fn test_deeply_nested_structs() {
     
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct AppSettings {
         pub volume: f32,
         pub theme: Theme,
     }
     
     // Each level generates its own descriptors
-    let color_descs = Color::compact_settings();
-    let theme_descs = Theme::compact_settings();
-    let app_descs = AppSettings::compact_settings();
+    let color_descs = Color::settings();
+    let theme_descs = Theme::settings();
+    let app_descs = AppSettings::settings();
     
     assert_eq!(color_descs.len(), 3, "Color has 3 fields");
     assert_eq!(theme_descs.len(), 0, "Theme has 0 primitive fields (2 nested)");
     assert_eq!(app_descs.len(), 1, "AppSettings has 1 primitive field");
     
     // Groups are created for nesting
-    let theme_groups = Theme::compact_groups();
-    let app_groups = AppSettings::compact_groups();
+    let theme_groups = Theme::groups();
+    let app_groups = AppSettings::groups();
     
     assert_eq!(theme_groups.len(), 3, "root + background + foreground");
     assert_eq!(app_groups.len(), 2, "root + theme");
@@ -265,14 +264,13 @@ fn test_nested_struct_discovery() {
     // 1. Parent's groups (to find nested struct offsets)
     // 2. Each nested struct's descriptors
     
-    let settings_groups = Settings::compact_groups();
-    let display_descriptors = DisplayConfig::compact_settings();
+    let display_descriptors = DisplayConfig::settings();
     
     // Build complete discovery including nested fields
     let mut all_fields = Vec::new();
     
     // Add root fields
-    for desc in Settings::compact_settings() {
+    for desc in Settings::settings() {
         all_fields.push(format!("{}", desc.name));
     }
     

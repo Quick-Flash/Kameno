@@ -5,13 +5,13 @@
 //! Full end-to-end integration test for compact descriptors
 //! Tests the complete flow: derive → discovery → get/set → validation
 
-use supren_protocol::entity::{calculate_offset, get_setting, set_setting};
+use supren_protocol::entity::{get_setting, set_setting};
 use supren_protocol::ProtocolSettings;
 
 // Realistic test case: Audio processor with 4 EQ profiles
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct AudioProcessor {
     // Root-level settings
     #[protocol(min = 0, max = 100)]
@@ -38,8 +38,8 @@ struct EQProfile {
 #[test]
 fn test_end_to_end_generation() {
     // Verify code generation worked
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     
     assert_eq!(descriptors.len(), 3, "3 root fields");
     assert_eq!(groups.len(), 2, "root + eq_profiles groups");
@@ -58,8 +58,8 @@ fn test_end_to_end_generation() {
 
 #[test]
 fn test_end_to_end_discovery() {
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     
     // Simulate discovery request
     let mut discovery_response = Vec::new();
@@ -117,8 +117,8 @@ fn test_end_to_end_get_set_root() {
         ],
     };
     
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
     
     // Find master_volume descriptor
@@ -170,8 +170,8 @@ fn test_end_to_end_constraint_validation() {
         ],
     };
     
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
     
     let volume_desc = descriptors.iter()
@@ -237,7 +237,7 @@ fn test_end_to_end_constraint_validation() {
 
 #[test]
 fn test_end_to_end_readonly_enforcement() {
-    let mut processor = AudioProcessor {
+    let processor = AudioProcessor {
         master_volume: 50.0,
         sample_rate: 44100,
         firmware_version: 100,
@@ -249,8 +249,8 @@ fn test_end_to_end_readonly_enforcement() {
         ],
     };
     
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     
     let fw_desc = descriptors.iter()
         .find(|d| d.name == "firmware_version")
@@ -291,8 +291,8 @@ fn test_end_to_end_multiple_operations() {
         ],
     };
     
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
     
     // Operation 1: SET master_volume = 65.0
@@ -352,20 +352,9 @@ fn test_end_to_end_multiple_operations() {
 
 #[test]
 fn test_end_to_end_memory_layout() {
-    let processor = AudioProcessor {
-        master_volume: 75.0,
-        sample_rate: 48000,
-        firmware_version: 100,
-        eq_profiles: [
-            EQProfile { volume: 10.0, bass: 5.0, treble: 3.0, enabled: true },
-            EQProfile { volume: 20.0, bass: 10.0, treble: 6.0, enabled: false },
-            EQProfile { volume: 30.0, bass: 15.0, treble: 9.0, enabled: true },
-            EQProfile { volume: 40.0, bass: 20.0, treble: 12.0, enabled: false },
-        ],
-    };
     
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     
     // Verify memory layout matches expectations
     let master_offset = memoffset::offset_of!(AudioProcessor, master_volume);
@@ -399,7 +388,7 @@ fn test_end_to_end_all_types() {
     // Test with struct using various types
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct AllTypes {
         pub f32_field: f32,
         pub f64_field: f64,
@@ -418,7 +407,7 @@ fn test_end_to_end_all_types() {
         pub bool_field: bool,
     }
     
-    let descriptors = AllTypes::compact_settings();
+    let descriptors = AllTypes::settings();
     
     // Verify all types are correctly encoded
     let types_found: Vec<_> = descriptors.iter()
@@ -444,11 +433,11 @@ fn test_end_to_end_all_types() {
 #[test]
 fn test_end_to_end_performance_check() {
     // Verify compact descriptors are actually smaller
-    let descriptor_size = core::mem::size_of::<supren_protocol::entity::CompactSettingDescriptor>();
+    let descriptor_size = core::mem::size_of::<supren_protocol::entity::SettingDescriptor>();
     let group_size = core::mem::size_of::<supren_protocol::entity::GroupInfo>();
     
-    let descriptors = AudioProcessor::compact_settings();
-    let groups = AudioProcessor::compact_groups();
+    let descriptors = AudioProcessor::settings();
+    let groups = AudioProcessor::groups();
     
     let total_size = (descriptors.len() * descriptor_size) + (groups.len() * group_size);
     
@@ -468,7 +457,7 @@ fn test_end_to_end_performance_check() {
     assert!(total_size < legacy_size, "Compact should be smaller than legacy");
     
     // Verify descriptor size is smaller
-    assert!(descriptor_size < 82, "CompactSettingDescriptor should be < 82 bytes");
+    assert!(descriptor_size < 82, "SettingDescriptor should be < 82 bytes");
     
     println!("✅ End-to-end performance validated (root fields only)");
 }

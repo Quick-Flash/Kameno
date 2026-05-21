@@ -4,29 +4,28 @@
 
 //! Comprehensive tests for compact descriptor get/set operations
 
-use supren_protocol::entity::{calculate_offset, get_setting, set_setting, CompactSettingDescriptor, GroupInfo};
+use supren_protocol::entity::{calculate_offset, get_setting, set_setting, SettingDescriptor, GroupInfo};
 
 // Test struct with known layout
 #[repr(C)]
 struct TestSettings {
     pub volume: f32,        // offset 0, size 4
     pub brightness: u8,     // offset 4, size 1
-    _pad: [u8; 3],          // offset 5-7, padding
+                            // (Rust adds 3 bytes padding here automatically)
     pub sample_rate: u32,   // offset 8, size 4
 }
 
 #[test]
 fn test_get_root_field_f32() {
     // Create test data
-    let mut settings = TestSettings {
+    let settings = TestSettings {
         volume: 75.5,
         brightness: 200,
-        _pad: [0; 3],
         sample_rate: 48000,
     };
     
     // Create descriptor for volume
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10000000,  // F32 type
@@ -63,11 +62,10 @@ fn test_set_root_field_f32() {
     let mut settings = TestSettings {
         volume: 0.0,
         brightness: 0,
-        _pad: [0; 3],
         sample_rate: 0,
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10000000,  // F32 type
@@ -107,11 +105,10 @@ fn test_get_root_field_u8() {
     let settings = TestSettings {
         volume: 0.0,
         brightness: 150,
-        _pad: [0; 3],
         sample_rate: 0,
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "brightness",
         group_id: 0,
         flags: 0b00000000,  // U8 type
@@ -146,11 +143,10 @@ fn test_set_root_field_u32() {
     let mut settings = TestSettings {
         volume: 0.0,
         brightness: 0,
-        _pad: [0; 3],
         sample_rate: 0,
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "sample_rate",
         group_id: 0,
         flags: 0b00100000,  // U32 type
@@ -189,12 +185,11 @@ fn test_set_with_constraints_valid() {
     let mut settings = TestSettings {
         volume: 0.0,
         brightness: 0,
-        _pad: [0; 3],
         sample_rate: 0,
     };
     
     // Descriptor with min=0, max=100
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10001100,  // F32 type + has_min + has_max
@@ -241,11 +236,10 @@ fn test_set_with_constraints_below_min() {
     let mut settings = TestSettings {
         volume: 50.0,
         brightness: 0,
-        _pad: [0; 3],
         sample_rate: 0,
     };
     
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10001100,  // F32 type + has_min + has_max
@@ -292,11 +286,10 @@ fn test_set_with_constraints_above_max() {
     let mut settings = TestSettings {
         volume: 50.0,
         brightness: 0,
-        _pad: [0; 3],
         sample_rate: 0,
     };
     
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10001100,  // F32 type + has_min + has_max
@@ -349,7 +342,7 @@ struct InstancedSettings {
 struct Profile {
     pub volume: f32,    // offset 0 within Profile
     pub enabled: bool,  // offset 4 within Profile
-    _pad: [u8; 3],      // offset 5-7, padding
+                        // (Rust adds 3 bytes padding here automatically)
 }
 // sizeof(Profile) = 8
 
@@ -358,15 +351,15 @@ fn test_get_instanced_field() {
     let settings = InstancedSettings {
         master_volume: 100.0,
         profiles: [
-            Profile { volume: 10.0, enabled: true, _pad: [0; 3] },
-            Profile { volume: 20.0, enabled: false, _pad: [0; 3] },
-            Profile { volume: 30.0, enabled: true, _pad: [0; 3] },
-            Profile { volume: 40.0, enabled: false, _pad: [0; 3] },
+            Profile { volume: 10.0, enabled: true },
+            Profile { volume: 20.0, enabled: false },
+            Profile { volume: 30.0, enabled: true },
+            Profile { volume: 40.0, enabled: false },
         ],
     };
     
     // Descriptor for profile.volume (shared across all instances)
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,  // profiles group
         flags: 0b10000000,  // F32 type
@@ -424,14 +417,14 @@ fn test_set_instanced_field() {
     let mut settings = InstancedSettings {
         master_volume: 100.0,
         profiles: [
-            Profile { volume: 10.0, enabled: true, _pad: [0; 3] },
-            Profile { volume: 20.0, enabled: false, _pad: [0; 3] },
-            Profile { volume: 30.0, enabled: true, _pad: [0; 3] },
-            Profile { volume: 40.0, enabled: false, _pad: [0; 3] },
+            Profile { volume: 10.0, enabled: true },
+            Profile { volume: 20.0, enabled: false },
+            Profile { volume: 30.0, enabled: true },
+            Profile { volume: 40.0, enabled: false },
         ],
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,
         flags: 0b10000000,  // F32 type
@@ -481,7 +474,7 @@ fn test_set_instanced_field() {
 
 #[test]
 fn test_offset_calculation_instanced() {
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,
         flags: 0b10000000,
@@ -522,14 +515,14 @@ fn test_all_instances_independent() {
     let mut settings = InstancedSettings {
         master_volume: 100.0,
         profiles: [
-            Profile { volume: 0.0, enabled: false, _pad: [0; 3] },
-            Profile { volume: 0.0, enabled: false, _pad: [0; 3] },
-            Profile { volume: 0.0, enabled: false, _pad: [0; 3] },
-            Profile { volume: 0.0, enabled: false, _pad: [0; 3] },
+            Profile { volume: 0.0, enabled: false },
+            Profile { volume: 0.0, enabled: false },
+            Profile { volume: 0.0, enabled: false },
+            Profile { volume: 0.0, enabled: false },
         ],
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,
         flags: 0b10000000,

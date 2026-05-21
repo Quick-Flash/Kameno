@@ -9,7 +9,7 @@ use supren_protocol::ProtocolSettings;
 // Realistic settings structure
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct AudioSettings {
     // Root-level settings
     pub master_volume: f32,
@@ -31,8 +31,8 @@ struct EqualizerBand {
 #[test]
 fn test_compact_memory_savings() {
     // Get compact descriptors
-    let descriptors = AudioSettings::compact_settings();
-    let groups = AudioSettings::compact_groups();
+    let descriptors = AudioSettings::settings();
+    let groups = AudioSettings::groups();
     
     // Calculate memory usage
     let descriptor_size = core::mem::size_of_val(descriptors);
@@ -43,7 +43,7 @@ fn test_compact_memory_savings() {
     println!("Descriptors: {} bytes ({} × {})", 
         descriptor_size, 
         descriptors.len(),
-        core::mem::size_of::<supren_protocol::entity::CompactSettingDescriptor>()
+        core::mem::size_of::<supren_protocol::entity::SettingDescriptor>()
     );
     println!("Groups: {} bytes ({} × {})", 
         group_size,
@@ -80,7 +80,7 @@ fn test_compact_memory_savings() {
 
 #[test]
 fn test_group_structure() {
-    let groups = AudioSettings::compact_groups();
+    let groups = AudioSettings::groups();
     
     // Should have root + eq_bands groups
     assert_eq!(groups.len(), 2);
@@ -103,7 +103,7 @@ fn test_group_structure() {
 
 #[test]
 fn test_descriptor_count() {
-    let descriptors = AudioSettings::compact_settings();
+    let descriptors = AudioSettings::settings();
     
     // Should only have root-level field descriptors
     // (nested field descriptors TODO in future phases)

@@ -67,7 +67,7 @@ pub fn encode_frame(frame: Frame, output: &mut [u8]) -> Result<usize, FrameError
 /// Decode a COBS-encoded frame (in-place)
 /// Input buffer must contain a complete COBS frame (terminated by 0)
 /// Returns Frame with borrowed payload from the decoded buffer
-pub fn decode_frame(buffer: &mut [u8]) -> Result<Frame, FrameError> {
+pub fn decode_frame(buffer: &mut [u8]) -> Result<Frame<'_>, FrameError> {
     // Find delimiter
     let encoded_len = buffer
         .iter()

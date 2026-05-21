@@ -163,7 +163,7 @@ pub fn encode_error(code: u8, id: Option<u16>, buf: &mut [u8]) -> usize {
 }
 
 /// Encode VALUE_CHUNK (bulk get response)
-/// Format: [count:u8, (id:u16, len:u8, value[8]:u8)...]
+/// Format: \[count:u8, (id:u16, len:u8, value\[8\]:u8)...\]
 pub fn encode_value_chunk(values: &[(u16, &[u8])], buf: &mut [u8]) -> usize {
     if values.is_empty() || values.len() > 16 {
         return 0;

@@ -10,6 +10,7 @@ use supren_protocol::entity::{get_setting, set_setting, DataType};
 // Test enum type
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(dead_code)]
 enum DisplayMode {
     Off = 0,
     Auto = 1,
@@ -19,7 +20,7 @@ enum DisplayMode {
 // Test struct with enum and byte array
 #[repr(C)]
 #[derive(supren_protocol::Protocol)]
-#[protocol(kind = "setting", compact)]
+#[protocol(kind = "setting")]
 struct Settings {
     // Enum field (should encode as Enum type, not U8)
     #[protocol(enum_type = "DisplayMode")]
@@ -37,7 +38,7 @@ struct Settings {
 
 #[test]
 fn test_enum_field_has_correct_type() {
-    let descriptors = Settings::compact_settings();
+    let descriptors = Settings::settings();
     
     let mode_desc = descriptors.iter()
         .find(|d| d.name == "mode")
@@ -51,7 +52,7 @@ fn test_enum_field_has_correct_type() {
 
 #[test]
 fn test_byte_array_has_correct_type() {
-    let descriptors = Settings::compact_settings();
+    let descriptors = Settings::settings();
     
     let name_desc = descriptors.iter()
         .find(|d| d.name == "device_name")
@@ -72,8 +73,8 @@ fn test_enum_get_set() {
         volume: 50.0,
     };
     
-    let descriptors = Settings::compact_settings();
-    let groups = Settings::compact_groups();
+    let descriptors = Settings::settings();
+    let groups = Settings::groups();
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
     
     let mode_desc = descriptors.iter().find(|d| d.name == "mode").unwrap();
@@ -135,7 +136,7 @@ fn test_byte_array_get_set() {
 
 #[test]
 fn test_enum_discovery_includes_type() {
-    let descriptors = Settings::compact_settings();
+    let descriptors = Settings::settings();
     
     let mode_desc = descriptors.iter().find(|d| d.name == "mode").unwrap();
     
@@ -156,7 +157,7 @@ fn test_enum_discovery_includes_type() {
 
 #[test]
 fn test_byte_array_discovery_includes_length() {
-    let descriptors = Settings::compact_settings();
+    let descriptors = Settings::settings();
     
     let name_desc = descriptors.iter().find(|d| d.name == "device_name").unwrap();
     
@@ -179,13 +180,13 @@ fn test_enum_with_constraints() {
     // Enums should support min/max to validate range
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct ValidatedSettings {
         #[protocol(enum_type = "DisplayMode", min = 0, max = 2)]
         pub mode: u8,
     }
     
-    let descriptors = ValidatedSettings::compact_settings();
+    let descriptors = ValidatedSettings::settings();
     let mode_desc = &descriptors[0];
     
     assert_eq!(mode_desc.data_type(), DataType::Enum);
@@ -205,7 +206,7 @@ fn test_enum_with_constraints() {
 fn test_protocol_knows_enum_vs_generic_u8() {
     #[repr(C)]
     #[derive(supren_protocol::Protocol)]
-    #[protocol(kind = "setting", compact)]
+    #[protocol(kind = "setting")]
     struct MixedSettings {
         #[protocol(enum_type = "DisplayMode")]
         pub mode: u8,  // Enum type
@@ -213,7 +214,7 @@ fn test_protocol_knows_enum_vs_generic_u8() {
         pub brightness: u8,  // U8 type
     }
     
-    let descriptors = MixedSettings::compact_settings();
+    let descriptors = MixedSettings::settings();
     
     let mode_desc = descriptors.iter().find(|d| d.name == "mode").unwrap();
     let brightness_desc = descriptors.iter().find(|d| d.name == "brightness").unwrap();

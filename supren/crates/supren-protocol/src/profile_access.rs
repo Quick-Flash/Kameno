@@ -78,6 +78,7 @@ pub trait ProfileLoader {
 /// Async variant for non-blocking profile access
 ///
 /// This is preferred when you have an async context available.
+#[allow(async_fn_in_trait)]
 pub trait ProfileAccessAsync: ProtocolType
 where
     Self: 'static,

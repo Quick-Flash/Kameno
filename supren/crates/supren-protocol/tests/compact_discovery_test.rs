@@ -4,7 +4,7 @@
 
 //! Tests for protocol discovery with compact descriptors
 
-use supren_protocol::entity::{CompactSettingDescriptor, GroupInfo, DataType};
+use supren_protocol::entity::{SettingDescriptor, GroupInfo, DataType};
 
 #[test]
 fn test_descriptor_type_extraction() {
@@ -24,7 +24,7 @@ fn test_descriptor_type_extraction() {
     ];
     
     for (flags, expected_type) in test_cases {
-        let descriptor = CompactSettingDescriptor {
+        let descriptor = SettingDescriptor {
             name: "test",
             group_id: 0,
             flags,
@@ -42,7 +42,7 @@ fn test_descriptor_type_extraction() {
 #[test]
 fn test_descriptor_flag_extraction() {
     // Test has_min flag
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "test",
         group_id: 0,
         flags: 0b00000100,  // has_min set
@@ -55,7 +55,7 @@ fn test_descriptor_flag_extraction() {
     assert!(!descriptor.is_readonly());
     
     // Test has_max flag
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "test",
         group_id: 0,
         flags: 0b00001000,  // has_max set
@@ -68,7 +68,7 @@ fn test_descriptor_flag_extraction() {
     assert!(!descriptor.is_readonly());
     
     // Test readonly flag
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "test",
         group_id: 0,
         flags: 0b00000010,  // readonly set
@@ -81,7 +81,7 @@ fn test_descriptor_flag_extraction() {
     assert!(descriptor.is_readonly());
     
     // Test all flags set
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "test",
         group_id: 0,
         flags: 0b00001110,  // has_min + has_max + readonly
@@ -98,7 +98,7 @@ fn test_descriptor_flag_extraction() {
 
 #[test]
 fn test_constraint_extraction_f32() {
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10001100,  // F32 + has_min + has_max
@@ -124,7 +124,7 @@ fn test_constraint_extraction_f32() {
 
 #[test]
 fn test_constraint_extraction_u8() {
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "brightness",
         group_id: 0,
         flags: 0b00001100,  // U8 + has_min + has_max
@@ -148,7 +148,7 @@ fn test_constraint_extraction_u8() {
 
 #[test]
 fn test_constraint_extraction_u32() {
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "sample_rate",
         group_id: 0,
         flags: 0b00101100,  // U32 + has_min + has_max
@@ -203,7 +203,7 @@ fn test_group_info_flags() {
 fn test_discovery_root_fields() {
     // Simulate discovery for root-level fields
     let descriptors = [
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "volume",
             group_id: 0,
             flags: 0b10001100,  // F32 + has_min + has_max
@@ -211,7 +211,7 @@ fn test_discovery_root_fields() {
             field_offset: 0,
             constraints: [0; 16],
         },
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "brightness",
             group_id: 0,
             flags: 0b00000010,  // U8 + readonly
@@ -262,7 +262,7 @@ fn test_discovery_root_fields() {
 fn test_discovery_instanced_fields() {
     // Simulate discovery for instanced array
     let descriptors = [
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "master_volume",
             group_id: 0,
             flags: 0b10000000,  // F32
@@ -270,7 +270,7 @@ fn test_discovery_instanced_fields() {
             field_offset: 0,
             constraints: [0; 16],
         },
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "volume",
             group_id: 1,  // profiles group
             flags: 0b10000000,  // F32
@@ -320,18 +320,6 @@ fn test_discovery_instanced_fields() {
 #[test]
 fn test_discovery_nested_groups() {
     // Simulate discovery with nested structs
-    let descriptors = [
-        CompactSettingDescriptor {
-            name: "master_volume",
-            group_id: 0,
-            flags: 0b10000000,  // F32
-            validator_id: 0,
-            field_offset: 0,
-            constraints: [0; 16],
-        },
-        // Note: nested struct fields would be here in full implementation
-    ];
-    
     let groups = [
         GroupInfo {
             name: "",
@@ -374,7 +362,7 @@ fn test_discovery_nested_groups() {
 fn test_full_discovery_response_format() {
     // This test verifies the data needed for a discovery response
     let descriptors = [
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "volume",
             group_id: 0,
             flags: 0b10001100,  // F32 + has_min + has_max

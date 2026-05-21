@@ -5,7 +5,7 @@
 //! Tests for codec integration with compact descriptors
 //! This tests encoding/decoding protocol messages using compact descriptors
 
-use supren_protocol::entity::{set_setting, get_setting, CompactSettingDescriptor, GroupInfo, DataType};
+use supren_protocol::entity::{set_setting, get_setting, SettingDescriptor, GroupInfo, DataType};
 
 // Test struct
 #[repr(C)]
@@ -65,7 +65,7 @@ fn test_set_from_bytes_f32() {
         _pad: [0; 3],
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10000000,  // F32
@@ -113,7 +113,7 @@ fn test_get_to_bytes_f32() {
         _pad: [0; 3],
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10000000,  // F32
@@ -158,7 +158,7 @@ fn test_set_from_bytes_u8() {
         _pad: [0; 3],
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "brightness",
         group_id: 0,
         flags: 0b00000000,  // U8
@@ -243,7 +243,7 @@ fn test_instanced_codec() {
         ],
     };
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,
         flags: 0b10000000,  // F32
@@ -315,7 +315,7 @@ fn test_constraint_validation_in_codec() {
         _pad: [0; 3],
     };
     
-    let mut descriptor = CompactSettingDescriptor {
+    let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10001100,  // F32 + has_min + has_max
@@ -391,7 +391,7 @@ fn test_protocol_message_simulation() {
     };
     
     let descriptors = [
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "volume",
             group_id: 0,
             flags: 0b10000000,  // F32
@@ -399,7 +399,7 @@ fn test_protocol_message_simulation() {
             field_offset: 0,
             constraints: [0; 16],
         },
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "brightness",
             group_id: 0,
             flags: 0b00000000,  // U8
@@ -465,7 +465,7 @@ fn test_batch_operations() {
     };
     
     let descriptors = [
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "volume",
             group_id: 0,
             flags: 0b10000000,  // F32
@@ -473,7 +473,7 @@ fn test_batch_operations() {
             field_offset: 0,
             constraints: [0; 16],
         },
-        CompactSettingDescriptor {
+        SettingDescriptor {
             name: "brightness",
             group_id: 0,
             flags: 0b00000000,  // U8

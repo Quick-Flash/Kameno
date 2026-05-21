@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_protocol::entity::{
-    CompactSettingDescriptor, GroupInfo, calculate_offset, validate_constraints,
+    SettingDescriptor, GroupInfo, calculate_offset, validate_constraints,
     get_setting, set_setting,
 };
 
@@ -27,25 +27,25 @@ struct Profile {
 #[test]
 fn test_compact_descriptor_sizes() {
     // Verify compact descriptor sizes
-    let descriptor_size = core::mem::size_of::<CompactSettingDescriptor>();
+    let descriptor_size = core::mem::size_of::<SettingDescriptor>();
     let group_size = core::mem::size_of::<GroupInfo>();
     
     #[cfg(target_pointer_width = "32")]
     {
         // On 32-bit systems (embedded targets) - &str is 8 bytes
-        assert_eq!(descriptor_size, 28, "CompactSettingDescriptor should be 28 bytes on 32-bit");
+        assert_eq!(descriptor_size, 28, "SettingDescriptor should be 28 bytes on 32-bit");
         assert_eq!(group_size, 14, "GroupInfo should be 14 bytes on 32-bit");
     }
     
     #[cfg(target_pointer_width = "64")]
     {
         // On 64-bit systems - &str is 16 bytes
-        assert_eq!(descriptor_size, 40, "CompactSettingDescriptor should be 40 bytes on 64-bit");
+        assert_eq!(descriptor_size, 40, "SettingDescriptor should be 40 bytes on 64-bit");
         assert_eq!(group_size, 24, "GroupInfo should be 24 bytes on 64-bit (16 + 2 + 2 + 1 + 1 + 2 padding)");
     }
     
     println!("✓ Compact descriptor sizes correct:");
-    println!("  CompactSettingDescriptor: {} bytes", descriptor_size);
+    println!("  SettingDescriptor: {} bytes", descriptor_size);
     println!("  GroupInfo: {} bytes", group_size);
 }
 
@@ -61,7 +61,7 @@ fn test_offset_calculation_non_instanced() {
     }];
     
     // Descriptor for master_volume (non-instanced)
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "master_volume",
         group_id: 0,
         flags: 0b10000000,  // F32 (type = 8)
@@ -98,7 +98,7 @@ fn test_offset_calculation_instanced() {
     ];
     
     // Descriptor for brightness (instanced)
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "brightness",
         group_id: 1,
         flags: 0b00000000,  // U8 (type = 0)
@@ -129,7 +129,7 @@ fn test_constraint_validation() {
     constraints[0..4].copy_from_slice(&0.0f32.to_le_bytes());
     constraints[4..8].copy_from_slice(&100.0f32.to_le_bytes());
     
-    let descriptor = CompactSettingDescriptor {
+    let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
         flags: 0b10001100,  // F32, has_min, has_max
@@ -181,7 +181,7 @@ fn test_get_set_operations() {
     ];
     
     // Descriptor for master_volume
-    let master_desc = CompactSettingDescriptor {
+    let master_desc = SettingDescriptor {
         name: "master_volume",
         group_id: 0,
         flags: 0b10000000,  // F32
@@ -191,7 +191,7 @@ fn test_get_set_operations() {
     };
     
     // Descriptor for brightness
-    let brightness_desc = CompactSettingDescriptor {
+    let brightness_desc = SettingDescriptor {
         name: "brightness",
         group_id: 1,
         flags: 0b00000000,  // U8
@@ -239,7 +239,7 @@ fn test_memory_savings() {
     const OLD_DESCRIPTOR_SIZE: usize = 82;
     
     // New compact descriptor
-    let compact_size = size_of::<CompactSettingDescriptor>();
+    let compact_size = size_of::<SettingDescriptor>();
     
     // For 8 profiles × 50 settings
     let old_total = OLD_DESCRIPTOR_SIZE * 8 * 50;
