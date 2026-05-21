@@ -4,6 +4,7 @@
 
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use supren_protocol::storage::StorageEntity;
 
 use crate::io::{
     Active, EncoderConfig, InputConfig, RadioIOConfig, SwitchesConfig, ThreePosSwitchConfig,
@@ -13,8 +14,9 @@ use crate::io::{
 pub const VERSION: u16 = 0;
 pub const NUM_PROFILES: usize = 64;
 
-#[derive(Serialize, Deserialize, Debug, Clone, MaxSize)]
+#[derive(Serialize, Deserialize, Debug, Clone, MaxSize, supren_protocol::Protocol)]
 #[repr(C)]
+#[protocol(kind = "setting")]
 pub struct GlobalSettings {
     pub version: u16,
     pub active_profile: u8,
@@ -206,8 +208,9 @@ impl Default for GlobalSettings {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, MaxSize, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, MaxSize, PartialEq, supren_protocol::Protocol)]
 #[repr(C)]
+#[protocol(kind = "setting")]
 pub struct Profile {
     pub name: [u8; 16],
     pub counter: u32,
@@ -272,22 +275,22 @@ impl Default for AppCache {
     }
 }
 
-#[repr(u16)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StorageKey {
-    GlobalSettings = 1,
-    ProfilesStart = 2,
-    ProfilesEnd = 65,
+// Storage keys are automatically managed by the protocol system via StorageEntity trait.
+// GlobalSettings: key 1 (non-instanced)
+// Profile: keys 2-65 (instanced, 64 profiles)
+//
+// Use supren_protocol::storage::entity_key::<T>(instance) to get the storage key for any entity.
+
+// Implement StorageEntity for GlobalSettings (non-instanced)
+impl StorageEntity for GlobalSettings {
+    const STORAGE_KEY: u16 = 1; // Storage key 1 for global settings
 }
 
-impl StorageKey {
-    pub const fn profile(index: usize) -> u16 {
-        if index >= NUM_PROFILES {
-            Self::ProfilesEnd as u16
-        } else {
-            (Self::ProfilesStart as u16) + (index as u16)
-        }
-    }
+// Implement StorageEntity for Profile (instanced with 64 profiles)
+impl StorageEntity for Profile {
+    const STORAGE_KEY: u16 = 2; // Storage keys 2-65 for 64 profile instances
+    const IS_INSTANCED: bool = true;
+    const INSTANCE_COUNT: usize = NUM_PROFILES;
 }
 
 #[cfg(test)]
@@ -320,11 +323,11 @@ mod tests {
 
     #[test]
     fn test_storage_key_profile() {
-        assert_eq!(StorageKey::profile(0), 2);
-        assert_eq!(StorageKey::profile(5), 7);
-        assert_eq!(
-            StorageKey::profile(NUM_PROFILES),
-            StorageKey::ProfilesEnd as u16
-        );
+        use supren_protocol::storage::entity_key;
+        // Test protocol-based automatic storage keys
+        assert_eq!(entity_key::<GlobalSettings>(None), 1);
+        assert_eq!(entity_key::<Profile>(Some(0)), 2);
+        assert_eq!(entity_key::<Profile>(Some(5)), 7);
+        assert_eq!(entity_key::<Profile>(Some(63)), 65);
     }
 }

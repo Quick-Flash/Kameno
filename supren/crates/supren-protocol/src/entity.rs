@@ -193,20 +193,20 @@ pub type ValidatorFn = fn(*const u8, u16, &[u8]) -> Result<(), &'static str>;
 pub struct GroupInfo {
     /// Group name (for discovery)
     pub name: &'static str,
-    
+
     /// Base offset where this group/array starts in parent struct
     /// For instanced: offset_of!(Parent, array_field)
     /// For non-instanced: 0 (field_offset is absolute)
     pub base_offset: u16,
-    
+
     /// Stride between instances (`size_of::<Element>()`)
     /// For instanced arrays: size of each array element
     /// For non-instanced: 0
     pub stride: u16,
-    
+
     /// Number of instances (0 = not instanced, 1-255 = instance count)
     pub instance_count: u8,
-    
+
     /// Group ID
     pub id: u8,
 }
@@ -226,21 +226,21 @@ impl GroupInfo {
 pub struct SettingDescriptor {
     /// Field name (for discovery/debugging)
     pub name: &'static str,
-    
+
     /// Group ID (index into group table)
     pub group_id: u8,
-    
+
     /// Packed flags: [type:4, has_max:1, has_min:1, readonly:1, reserved:1]
     pub flags: u8,
-    
+
     /// Validator ID (0 = none, 1-255 = index in validator table)
     pub validator_id: u8,
-    
+
     /// Offset of field within struct/instance
     /// For instanced: offset WITHIN instance struct
     /// For non-instanced: absolute offset in parent struct
     pub field_offset: u8,
-    
+
     /// Min/max constraints (type-specific interpretation)
     /// Layout depends on type:
     /// - u8:  [min:1, max:1, unused:14]
@@ -273,39 +273,37 @@ impl SettingDescriptor {
             _ => DataType::U8, // Fallback
         }
     }
-    
+
     /// Check if this field has a minimum constraint
     #[inline]
     pub const fn has_min(&self) -> bool {
         (self.flags & 0b00000100) != 0
     }
-    
+
     /// Check if this field has a maximum constraint
     #[inline]
     pub const fn has_max(&self) -> bool {
         (self.flags & 0b00001000) != 0
     }
-    
+
     /// Check if this field is readonly
     #[inline]
     pub const fn is_readonly(&self) -> bool {
         (self.flags & 0b00000010) != 0
     }
-    
+
     /// Check if this field has a custom validator
     #[inline]
     pub const fn has_validator(&self) -> bool {
         self.validator_id != 0
     }
-    
+
     /// Get minimum constraint value for a specific type
     #[inline]
     pub fn get_min<T: Copy>(&self) -> T {
-        unsafe {
-            core::ptr::read(self.constraints.as_ptr() as *const T)
-        }
+        unsafe { core::ptr::read(self.constraints.as_ptr() as *const T) }
     }
-    
+
     /// Get maximum constraint value for a specific type
     #[inline]
     pub fn get_max<T: Copy>(&self) -> T {
@@ -314,7 +312,7 @@ impl SettingDescriptor {
             core::ptr::read(self.constraints.as_ptr().add(offset) as *const T)
         }
     }
-    
+
     /// Get byte array length (for Bytes type)
     /// Length is stored in first 2 bytes of constraints array
     #[inline]
@@ -331,7 +329,7 @@ pub fn calculate_offset(
     instance: Option<u8>,
 ) -> u16 {
     let group = &group_table[descriptor.group_id as usize];
-    
+
     if group.is_instanced() {
         // Instanced: base + (instance × stride) + field_offset
         let instance_id = instance.unwrap_or(0);
@@ -356,19 +354,19 @@ pub fn validate_constraints<T: Copy + PartialOrd>(
             return Err("value below minimum");
         }
     }
-    
+
     if descriptor.has_max() {
         let max = descriptor.get_max::<T>();
         if value > max {
             return Err("value above maximum");
         }
     }
-    
+
     Ok(())
 }
 
 /// Get a setting value using compact descriptor
-/// 
+///
 /// # Safety
 /// - base_ptr must point to a valid struct instance
 /// - offset must be valid within the struct
@@ -388,7 +386,7 @@ pub unsafe fn get_setting<T: Copy>(
 }
 
 /// Set a setting value using compact descriptor with validation
-/// 
+///
 /// # Safety
 /// - base_ptr must point to a valid struct instance
 /// - offset must be valid within the struct
@@ -403,27 +401,24 @@ pub unsafe fn set_setting<T: Copy + PartialOrd>(
 ) -> Result<(), &'static str> {
     // Standard constraint validation
     validate_constraints(descriptor, value)?;
-    
+
     // Custom validator if present
     if descriptor.has_validator() {
         let validator = validator_table[descriptor.validator_id as usize - 1];
         let offset = calculate_offset(descriptor, group_table, instance);
         let value_bytes = unsafe {
-            core::slice::from_raw_parts(
-                &value as *const T as *const u8,
-                core::mem::size_of::<T>(),
-            )
+            core::slice::from_raw_parts(&value as *const T as *const u8, core::mem::size_of::<T>())
         };
         validator(base_ptr as *const u8, offset, value_bytes)?;
     }
-    
+
     // Write value
     let offset = calculate_offset(descriptor, group_table, instance);
     unsafe {
         let field_ptr = base_ptr.add(offset as usize);
         *(field_ptr as *mut T) = value;
     }
-    
+
     Ok(())
 }
 
@@ -431,13 +426,13 @@ pub unsafe fn set_setting<T: Copy + PartialOrd>(
 pub trait ProtocolSettings {
     /// Number of setting descriptors
     const DESCRIPTOR_COUNT: usize;
-    
+
     /// Get setting descriptors
     fn settings() -> &'static [SettingDescriptor];
-    
+
     /// Get group table (for instanced arrays and nested structs)
     fn groups() -> &'static [GroupInfo];
-    
+
     /// Get validator function table
     /// Validators are indexed by validator_id (1-based, 0 = no validator)
     /// Returns empty slice if no validators defined

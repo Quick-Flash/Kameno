@@ -4,15 +4,17 @@
 
 //! Comprehensive tests for compact descriptor get/set operations
 
-use supren_protocol::entity::{calculate_offset, get_setting, set_setting, SettingDescriptor, GroupInfo};
+use supren_protocol::entity::{
+    GroupInfo, SettingDescriptor, calculate_offset, get_setting, set_setting,
+};
 
 // Test struct with known layout
 #[repr(C)]
 struct TestSettings {
-    pub volume: f32,        // offset 0, size 4
-    pub brightness: u8,     // offset 4, size 1
-                            // (Rust adds 3 bytes padding here automatically)
-    pub sample_rate: u32,   // offset 8, size 4
+    pub volume: f32,    // offset 0, size 4
+    pub brightness: u8, // offset 4, size 1
+    // (Rust adds 3 bytes padding here automatically)
+    pub sample_rate: u32, // offset 8, size 4
 }
 
 #[test]
@@ -23,17 +25,17 @@ fn test_get_root_field_f32() {
         brightness: 200,
         sample_rate: 48000,
     };
-    
+
     // Create descriptor for volume
     let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
-        flags: 0b10000000,  // F32 type
+        flags: 0b10000000, // F32 type
         validator_id: 0,
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     // Create group table (root only)
     let groups = [GroupInfo {
         name: "",
@@ -42,7 +44,7 @@ fn test_get_root_field_f32() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     // Get value
     let value: f32 = unsafe {
         get_setting(
@@ -52,7 +54,7 @@ fn test_get_root_field_f32() {
             None,
         )
     };
-    
+
     assert_eq!(value, 75.5);
     println!("✅ Get F32 root field works");
 }
@@ -64,16 +66,16 @@ fn test_set_root_field_f32() {
         brightness: 0,
         sample_rate: 0,
     };
-    
+
     let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
-        flags: 0b10000000,  // F32 type
+        flags: 0b10000000, // F32 type
         validator_id: 0,
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     let groups = [GroupInfo {
         name: "",
         base_offset: 0,
@@ -81,9 +83,9 @@ fn test_set_root_field_f32() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     // Set value
     unsafe {
         set_setting(
@@ -93,9 +95,10 @@ fn test_set_root_field_f32() {
             validators,
             None,
             85.5f32,
-        ).expect("set should succeed");
+        )
+        .expect("set should succeed");
     }
-    
+
     assert_eq!(settings.volume, 85.5);
     println!("✅ Set F32 root field works");
 }
@@ -107,16 +110,16 @@ fn test_get_root_field_u8() {
         brightness: 150,
         sample_rate: 0,
     };
-    
+
     let descriptor = SettingDescriptor {
         name: "brightness",
         group_id: 0,
-        flags: 0b00000000,  // U8 type
+        flags: 0b00000000, // U8 type
         validator_id: 0,
         field_offset: 4,
         constraints: [0; 16],
     };
-    
+
     let groups = [GroupInfo {
         name: "",
         base_offset: 0,
@@ -124,7 +127,7 @@ fn test_get_root_field_u8() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     let value: u8 = unsafe {
         get_setting(
             &settings as *const _ as *const u8,
@@ -133,7 +136,7 @@ fn test_get_root_field_u8() {
             None,
         )
     };
-    
+
     assert_eq!(value, 150);
     println!("✅ Get U8 root field works");
 }
@@ -145,16 +148,16 @@ fn test_set_root_field_u32() {
         brightness: 0,
         sample_rate: 0,
     };
-    
+
     let descriptor = SettingDescriptor {
         name: "sample_rate",
         group_id: 0,
-        flags: 0b00100000,  // U32 type
+        flags: 0b00100000, // U32 type
         validator_id: 0,
         field_offset: 8,
         constraints: [0; 16],
     };
-    
+
     let groups = [GroupInfo {
         name: "",
         base_offset: 0,
@@ -162,9 +165,9 @@ fn test_set_root_field_u32() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     unsafe {
         set_setting(
             &mut settings as *mut _ as *mut u8,
@@ -173,9 +176,10 @@ fn test_set_root_field_u32() {
             validators,
             None,
             96000u32,
-        ).expect("set should succeed");
+        )
+        .expect("set should succeed");
     }
-    
+
     assert_eq!(settings.sample_rate, 96000);
     println!("✅ Set U32 root field works");
 }
@@ -187,23 +191,23 @@ fn test_set_with_constraints_valid() {
         brightness: 0,
         sample_rate: 0,
     };
-    
+
     // Descriptor with min=0, max=100
     let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
-        flags: 0b10001100,  // F32 type + has_min + has_max
+        flags: 0b10001100, // F32 type + has_min + has_max
         validator_id: 0,
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     // Encode min=0.0, max=100.0
     let min_bytes = 0.0f32.to_le_bytes();
     let max_bytes = 100.0f32.to_le_bytes();
     descriptor.constraints[0..4].copy_from_slice(&min_bytes);
     descriptor.constraints[4..8].copy_from_slice(&max_bytes);
-    
+
     let groups = [GroupInfo {
         name: "",
         base_offset: 0,
@@ -211,9 +215,9 @@ fn test_set_with_constraints_valid() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     // Set valid value
     let result = unsafe {
         set_setting(
@@ -225,7 +229,7 @@ fn test_set_with_constraints_valid() {
             50.0f32,
         )
     };
-    
+
     assert!(result.is_ok());
     assert_eq!(settings.volume, 50.0);
     println!("✅ Set with valid constraints works");
@@ -238,22 +242,22 @@ fn test_set_with_constraints_below_min() {
         brightness: 0,
         sample_rate: 0,
     };
-    
+
     let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
-        flags: 0b10001100,  // F32 type + has_min + has_max
+        flags: 0b10001100, // F32 type + has_min + has_max
         validator_id: 0,
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     // Encode min=0.0, max=100.0
     let min_bytes = 0.0f32.to_le_bytes();
     let max_bytes = 100.0f32.to_le_bytes();
     descriptor.constraints[0..4].copy_from_slice(&min_bytes);
     descriptor.constraints[4..8].copy_from_slice(&max_bytes);
-    
+
     let groups = [GroupInfo {
         name: "",
         base_offset: 0,
@@ -261,9 +265,9 @@ fn test_set_with_constraints_below_min() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     // Try to set below min
     let result = unsafe {
         set_setting(
@@ -275,7 +279,7 @@ fn test_set_with_constraints_below_min() {
             -10.0f32,
         )
     };
-    
+
     assert!(result.is_err());
     assert_eq!(settings.volume, 50.0, "Value should not change");
     println!("✅ Set below min rejected correctly");
@@ -288,22 +292,22 @@ fn test_set_with_constraints_above_max() {
         brightness: 0,
         sample_rate: 0,
     };
-    
+
     let mut descriptor = SettingDescriptor {
         name: "volume",
         group_id: 0,
-        flags: 0b10001100,  // F32 type + has_min + has_max
+        flags: 0b10001100, // F32 type + has_min + has_max
         validator_id: 0,
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     // Encode min=0.0, max=100.0
     let min_bytes = 0.0f32.to_le_bytes();
     let max_bytes = 100.0f32.to_le_bytes();
     descriptor.constraints[0..4].copy_from_slice(&min_bytes);
     descriptor.constraints[4..8].copy_from_slice(&max_bytes);
-    
+
     let groups = [GroupInfo {
         name: "",
         base_offset: 0,
@@ -311,9 +315,9 @@ fn test_set_with_constraints_above_max() {
         instance_count: 0,
         id: 0,
     }];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     // Try to set above max
     let result = unsafe {
         set_setting(
@@ -325,7 +329,7 @@ fn test_set_with_constraints_above_max() {
             150.0f32,
         )
     };
-    
+
     assert!(result.is_err());
     assert_eq!(settings.volume, 50.0, "Value should not change");
     println!("✅ Set above max rejected correctly");
@@ -334,15 +338,15 @@ fn test_set_with_constraints_above_max() {
 // Test instanced array access
 #[repr(C)]
 struct InstancedSettings {
-    pub master_volume: f32,    // offset 0
+    pub master_volume: f32,     // offset 0
     pub profiles: [Profile; 4], // offset 4
 }
 
 #[repr(C)]
 struct Profile {
-    pub volume: f32,    // offset 0 within Profile
-    pub enabled: bool,  // offset 4 within Profile
-                        // (Rust adds 3 bytes padding here automatically)
+    pub volume: f32, // offset 0 within Profile
+    pub enabled: bool, // offset 4 within Profile
+                     // (Rust adds 3 bytes padding here automatically)
 }
 // sizeof(Profile) = 8
 
@@ -351,23 +355,35 @@ fn test_get_instanced_field() {
     let settings = InstancedSettings {
         master_volume: 100.0,
         profiles: [
-            Profile { volume: 10.0, enabled: true },
-            Profile { volume: 20.0, enabled: false },
-            Profile { volume: 30.0, enabled: true },
-            Profile { volume: 40.0, enabled: false },
+            Profile {
+                volume: 10.0,
+                enabled: true,
+            },
+            Profile {
+                volume: 20.0,
+                enabled: false,
+            },
+            Profile {
+                volume: 30.0,
+                enabled: true,
+            },
+            Profile {
+                volume: 40.0,
+                enabled: false,
+            },
         ],
     };
-    
+
     // Descriptor for profile.volume (shared across all instances)
     let descriptor = SettingDescriptor {
         name: "volume",
-        group_id: 1,  // profiles group
-        flags: 0b10000000,  // F32 type
+        group_id: 1,       // profiles group
+        flags: 0b10000000, // F32 type
         validator_id: 0,
-        field_offset: 0,  // Offset WITHIN Profile
+        field_offset: 0, // Offset WITHIN Profile
         constraints: [0; 16],
     };
-    
+
     let groups = [
         GroupInfo {
             name: "",
@@ -378,13 +394,13 @@ fn test_get_instanced_field() {
         },
         GroupInfo {
             name: "profiles",
-            base_offset: 4,  // offset_of!(InstancedSettings, profiles)
-            stride: 8,       // size_of::<Profile>()
+            base_offset: 4, // offset_of!(InstancedSettings, profiles)
+            stride: 8,      // size_of::<Profile>()
             instance_count: 4,
             id: 1,
         },
     ];
-    
+
     // Get instance 2 (30.0)
     let value: f32 = unsafe {
         get_setting(
@@ -394,9 +410,9 @@ fn test_get_instanced_field() {
             Some(2),
         )
     };
-    
+
     assert_eq!(value, 30.0);
-    
+
     // Get instance 0 (10.0)
     let value: f32 = unsafe {
         get_setting(
@@ -406,9 +422,9 @@ fn test_get_instanced_field() {
             Some(0),
         )
     };
-    
+
     assert_eq!(value, 10.0);
-    
+
     println!("✅ Get instanced field works");
 }
 
@@ -417,22 +433,34 @@ fn test_set_instanced_field() {
     let mut settings = InstancedSettings {
         master_volume: 100.0,
         profiles: [
-            Profile { volume: 10.0, enabled: true },
-            Profile { volume: 20.0, enabled: false },
-            Profile { volume: 30.0, enabled: true },
-            Profile { volume: 40.0, enabled: false },
+            Profile {
+                volume: 10.0,
+                enabled: true,
+            },
+            Profile {
+                volume: 20.0,
+                enabled: false,
+            },
+            Profile {
+                volume: 30.0,
+                enabled: true,
+            },
+            Profile {
+                volume: 40.0,
+                enabled: false,
+            },
         ],
     };
-    
+
     let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,
-        flags: 0b10000000,  // F32 type
+        flags: 0b10000000, // F32 type
         validator_id: 0,
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     let groups = [
         GroupInfo {
             name: "",
@@ -449,9 +477,9 @@ fn test_set_instanced_field() {
             id: 1,
         },
     ];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     // Set instance 1 to 99.5
     unsafe {
         set_setting(
@@ -461,14 +489,15 @@ fn test_set_instanced_field() {
             validators,
             Some(1),
             99.5f32,
-        ).expect("set should succeed");
+        )
+        .expect("set should succeed");
     }
-    
+
     assert_eq!(settings.profiles[0].volume, 10.0, "Instance 0 unchanged");
     assert_eq!(settings.profiles[1].volume, 99.5, "Instance 1 changed");
     assert_eq!(settings.profiles[2].volume, 30.0, "Instance 2 unchanged");
     assert_eq!(settings.profiles[3].volume, 40.0, "Instance 3 unchanged");
-    
+
     println!("✅ Set instanced field works");
 }
 
@@ -479,10 +508,10 @@ fn test_offset_calculation_instanced() {
         group_id: 1,
         flags: 0b10000000,
         validator_id: 0,
-        field_offset: 0,  // Offset within Profile
+        field_offset: 0, // Offset within Profile
         constraints: [0; 16],
     };
-    
+
     let groups = [
         GroupInfo {
             name: "",
@@ -493,20 +522,20 @@ fn test_offset_calculation_instanced() {
         },
         GroupInfo {
             name: "profiles",
-            base_offset: 4,   // profiles array starts at offset 4
-            stride: 8,        // each Profile is 8 bytes
+            base_offset: 4, // profiles array starts at offset 4
+            stride: 8,      // each Profile is 8 bytes
             instance_count: 4,
             id: 1,
         },
     ];
-    
+
     // Calculate offsets for each instance
     // Formula: base_offset + (instance × stride) + field_offset
-    assert_eq!(calculate_offset(&descriptor, &groups, Some(0)), 4);   // 4 + 0×8 + 0
-    assert_eq!(calculate_offset(&descriptor, &groups, Some(1)), 12);  // 4 + 1×8 + 0
-    assert_eq!(calculate_offset(&descriptor, &groups, Some(2)), 20);  // 4 + 2×8 + 0
-    assert_eq!(calculate_offset(&descriptor, &groups, Some(3)), 28);  // 4 + 3×8 + 0
-    
+    assert_eq!(calculate_offset(&descriptor, &groups, Some(0)), 4); // 4 + 0×8 + 0
+    assert_eq!(calculate_offset(&descriptor, &groups, Some(1)), 12); // 4 + 1×8 + 0
+    assert_eq!(calculate_offset(&descriptor, &groups, Some(2)), 20); // 4 + 2×8 + 0
+    assert_eq!(calculate_offset(&descriptor, &groups, Some(3)), 28); // 4 + 3×8 + 0
+
     println!("✅ Offset calculation for instanced fields correct");
 }
 
@@ -515,13 +544,25 @@ fn test_all_instances_independent() {
     let mut settings = InstancedSettings {
         master_volume: 100.0,
         profiles: [
-            Profile { volume: 0.0, enabled: false },
-            Profile { volume: 0.0, enabled: false },
-            Profile { volume: 0.0, enabled: false },
-            Profile { volume: 0.0, enabled: false },
+            Profile {
+                volume: 0.0,
+                enabled: false,
+            },
+            Profile {
+                volume: 0.0,
+                enabled: false,
+            },
+            Profile {
+                volume: 0.0,
+                enabled: false,
+            },
+            Profile {
+                volume: 0.0,
+                enabled: false,
+            },
         ],
     };
-    
+
     let descriptor = SettingDescriptor {
         name: "volume",
         group_id: 1,
@@ -530,7 +571,7 @@ fn test_all_instances_independent() {
         field_offset: 0,
         constraints: [0; 16],
     };
-    
+
     let groups = [
         GroupInfo {
             name: "",
@@ -547,9 +588,9 @@ fn test_all_instances_independent() {
             id: 1,
         },
     ];
-    
+
     let validators: &[fn(*const u8, u16, &[u8]) -> Result<(), &'static str>] = &[];
-    
+
     // Set different values for each instance
     for i in 0..4 {
         let value = (i + 1) as f32 * 10.0;
@@ -561,15 +602,16 @@ fn test_all_instances_independent() {
                 validators,
                 Some(i),
                 value,
-            ).expect("set should succeed");
+            )
+            .expect("set should succeed");
         }
     }
-    
+
     // Verify all instances have correct values
     assert_eq!(settings.profiles[0].volume, 10.0);
     assert_eq!(settings.profiles[1].volume, 20.0);
     assert_eq!(settings.profiles[2].volume, 30.0);
     assert_eq!(settings.profiles[3].volume, 40.0);
-    
+
     println!("✅ All instances are independent");
 }

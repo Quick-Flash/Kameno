@@ -4,18 +4,23 @@
 
 #![no_std]
 
+// For testing, we need alloc
+#[cfg(test)]
+extern crate alloc;
+
 pub mod codec;
 pub mod entity;
 pub mod frame;
 pub mod messages;
 pub mod profile_access;
 pub mod protocol_type;
+pub mod storage;
 
 pub use supren_protocol_derive::Protocol;
 
 pub use entity::{
-    SettingDescriptor, DataType, GroupInfo, ValidatorFn,
-    ProtocolSettings, ProtocolEnum, EnumVariant,
+    DataType, EnumVariant, GroupInfo, ProtocolEnum, ProtocolSettings, SettingDescriptor,
+    ValidatorFn,
 };
 pub use frame::{Frame, decode_frame, encode_frame};
 pub use messages::{MessageType, Request, Response};

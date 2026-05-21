@@ -9,6 +9,7 @@ dfplayer-debug = []
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }
+supren-protocol = { path = "crates/supren-protocol" }
 task-runtime = { path = "crates/task-runtime" }
 
 cortex-m-rt = "0.7.5"

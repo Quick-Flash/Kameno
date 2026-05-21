@@ -616,10 +616,15 @@ fn clippy() -> Result<(), DynError> {
 fn test() -> Result<(), DynError> {
     println!("▶ Running tests on supren-core...");
     run_command("cargo", ["test", "-p", "supren-core"], &project_root(), &[])?;
-    
+
     println!("▶ Running tests on supren-protocol...");
-    run_command("cargo", ["test", "-p", "supren-protocol"], &project_root(), &[])?;
-    
+    run_command(
+        "cargo",
+        ["test", "-p", "supren-protocol"],
+        &project_root(),
+        &[],
+    )?;
+
     Ok(())
 }
 

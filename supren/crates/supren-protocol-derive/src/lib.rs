@@ -4,9 +4,7 @@
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{
-    Attribute, DeriveInput, Type,
-};
+use syn::{Attribute, DeriveInput, Type};
 
 #[proc_macro_derive(Protocol, attributes(protocol))]
 pub fn derive_protocol(input: TokenStream) -> TokenStream {
@@ -129,12 +127,12 @@ fn derive_protocol_struct(input: &DeriveInput, data: &syn::DataStruct) -> TokenS
 
     // Use compact descriptors for settings, legacy for telemetry/other types
     let kind_str = attrs.kind.as_deref().unwrap_or("setting");
-    
+
     if kind_str == "setting" {
         // Always use compact descriptor generation for settings
         return generate_compact_descriptors_simple(name, data).into();
     }
-    
+
     // Fall back to legacy for telemetry and other types
     // Note: This will cause a compile error since legacy code was removed
     // For now, only settings are supported with compact descriptors
@@ -243,12 +241,12 @@ fn is_nested_struct(ty: &Type) -> bool {
         let last_segment = type_path.path.segments.last().unwrap();
         let ident = &last_segment.ident;
         let name = ident.to_string();
-        
+
         // Not a primitive type
-        !matches!(name.as_str(), 
-            "u8" | "u16" | "u32" | "u64" | 
-            "i8" | "i16" | "i32" | "i64" | 
-            "f32" | "f64" | "bool")
+        !matches!(
+            name.as_str(),
+            "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "bool"
+        )
     } else {
         false
     }
@@ -275,11 +273,11 @@ fn parse_field_type_simple(ty: &Type) -> Option<FieldKind> {
         }
         return None;
     }
-    
+
     if let Type::Path(type_path) = ty {
         let last_segment = type_path.path.segments.last()?;
         let ident = &last_segment.ident;
-        
+
         Some(match ident.to_string().as_str() {
             "u8" => FieldKind::U8,
             "u16" => FieldKind::U16,
@@ -307,11 +305,11 @@ fn generate_compact_descriptors_simple(
     let mut descriptor_defs = Vec::new();
     let mut group_defs = Vec::new();
     let mut next_group_id = 0u8;
-    
+
     // Collect all unique validators and assign IDs
     let mut validators = std::collections::HashMap::new();
     let mut next_validator_id = 1u8; // 0 = no validator
-    
+
     if let syn::Fields::Named(fields) = &data.fields {
         for field in &fields.named {
             let field_attrs = FieldAttrs::parse(&field.attrs);
@@ -323,7 +321,7 @@ fn generate_compact_descriptors_simple(
             }
         }
     }
-    
+
     // Root group (id 0)
     group_defs.push(quote! {
         supren_protocol::entity::GroupInfo {
@@ -335,13 +333,13 @@ fn generate_compact_descriptors_simple(
         }
     });
     next_group_id += 1;
-    
+
     // Only handle named fields
     if let syn::Fields::Named(fields) = &data.fields {
         for field in &fields.named {
             let field_name = field.ident.as_ref().unwrap();
             let field_attrs = FieldAttrs::parse(&field.attrs);
-            
+
             // Check if this is an array (potentially instanced or byte array)
             if let Type::Array(arr) = &field.ty {
                 if field_attrs.replicated.is_some() {
@@ -350,11 +348,11 @@ fn generate_compact_descriptors_simple(
                     let group_id = next_group_id;
                     next_group_id += 1;
                     let instance_count = field_attrs.replicated.unwrap() as u8;
-                    
+
                     // Get element type
                     if let Type::Path(elem_type_path) = &*arr.elem {
                         let elem_type = &elem_type_path.path.segments.last().unwrap().ident;
-                        
+
                         // Add group for instanced array
                         group_defs.push(quote! {
                             supren_protocol::entity::GroupInfo {
@@ -365,7 +363,7 @@ fn generate_compact_descriptors_simple(
                                 id: #group_id,
                             }
                         });
-                        
+
                         // TODO: Generate descriptors for element type fields
                     }
                 } else if let Some(field_kind) = parse_field_type_simple(&field.ty) {
@@ -376,18 +374,26 @@ fn generate_compact_descriptors_simple(
                         FieldKind::Bytes(_) => 12,
                         _ => 0,
                     };
-                    
-                    let readonly = if field_attrs.readonly { 0b00000010u8 } else { 0 };
+
+                    let readonly = if field_attrs.readonly {
+                        0b00000010u8
+                    } else {
+                        0
+                    };
                     let flags = (type_bits << 4) | readonly;
-                    let constraints = generate_constraints_array(&field_kind, field_attrs.range_min, field_attrs.range_max);
-                    
+                    let constraints = generate_constraints_array(
+                        &field_kind,
+                        field_attrs.range_min,
+                        field_attrs.range_max,
+                    );
+
                     // Get validator ID
                     let validator_id = if let Some(ref validator_name) = field_attrs.validator {
                         *validators.get(validator_name).unwrap_or(&0)
                     } else {
                         0
                     };
-                    
+
                     descriptor_defs.push(quote! {
                         supren_protocol::entity::SettingDescriptor {
                             name: #name,
@@ -406,17 +412,17 @@ fn generate_compact_descriptors_simple(
                 let group_name = field_name.to_string();
                 let group_id = next_group_id;
                 next_group_id += 1;
-                
+
                 // Add group for nested struct
                 group_defs.push(quote! {
-                        supren_protocol::entity::GroupInfo {
-                            name: #group_name,
-                            base_offset: memoffset::offset_of!(#struct_name, #field_name) as u16,
-                            stride: 0,
-                            instance_count: 0,
-                            id: #group_id,
-                        }
-                    });
+                    supren_protocol::entity::GroupInfo {
+                        name: #group_name,
+                        base_offset: memoffset::offset_of!(#struct_name, #field_name) as u16,
+                        stride: 0,
+                        instance_count: 0,
+                        id: #group_id,
+                    }
+                });
             } else if let Some(mut field_kind) = parse_field_type_simple(&field.ty) {
                 // Check if enum_type attribute is present (override U8 -> Enum)
                 if field_attrs.enum_type.is_some() {
@@ -424,10 +430,10 @@ fn generate_compact_descriptors_simple(
                         field_kind = FieldKind::Enum;
                     }
                 }
-                
+
                 // Regular primitive field in root group
                 let name = field_name.to_string();
-                
+
                 // Calculate type bits (upper 4 bits of flags)
                 let type_bits: u8 = match &field_kind {
                     FieldKind::U8 => 0,
@@ -444,24 +450,40 @@ fn generate_compact_descriptors_simple(
                     FieldKind::Enum => 11,
                     FieldKind::Bytes(_) => 12,
                 };
-                
+
                 // Calculate flag bits (lower 4 bits)
-                let has_min = if field_attrs.range_min.is_some() { 0b00000100u8 } else { 0 };
-                let has_max = if field_attrs.range_max.is_some() { 0b00001000u8 } else { 0 };
-                let readonly = if field_attrs.readonly { 0b00000010u8 } else { 0 };
-                
+                let has_min = if field_attrs.range_min.is_some() {
+                    0b00000100u8
+                } else {
+                    0
+                };
+                let has_max = if field_attrs.range_max.is_some() {
+                    0b00001000u8
+                } else {
+                    0
+                };
+                let readonly = if field_attrs.readonly {
+                    0b00000010u8
+                } else {
+                    0
+                };
+
                 let flags = (type_bits << 4) | has_max | has_min | readonly;
-                
+
                 // Generate constraints array
-                let constraints = generate_constraints_array(&field_kind, field_attrs.range_min, field_attrs.range_max);
-                
+                let constraints = generate_constraints_array(
+                    &field_kind,
+                    field_attrs.range_min,
+                    field_attrs.range_max,
+                );
+
                 // Get validator ID
                 let validator_id = if let Some(ref validator_name) = field_attrs.validator {
                     *validators.get(validator_name).unwrap_or(&0)
                 } else {
                     0
                 };
-                
+
                 descriptor_defs.push(quote! {
                     supren_protocol::entity::SettingDescriptor {
                         name: #name,
@@ -475,21 +497,24 @@ fn generate_compact_descriptors_simple(
             }
         }
     }
-    
+
     let descriptor_count = descriptor_defs.len();
     let group_count = group_defs.len();
-    
+
     // Generate validator table
     // Sort validators by ID for consistent ordering
     let mut validator_vec: Vec<_> = validators.into_iter().collect();
     validator_vec.sort_by_key(|(_, id)| *id);
-    
+
     let validator_count = validator_vec.len();
-    let validator_fns: Vec<_> = validator_vec.iter().map(|(name, _)| {
-        let fn_name = format_ident!("{}", name);
-        quote! { #fn_name }
-    }).collect();
-    
+    let validator_fns: Vec<_> = validator_vec
+        .iter()
+        .map(|(name, _)| {
+            let fn_name = format_ident!("{}", name);
+            quote! { #fn_name }
+        })
+        .collect();
+
     let validators_impl = if validator_count > 0 {
         quote! {
             fn validators() -> &'static [supren_protocol::entity::ValidatorFn] {
@@ -506,25 +531,25 @@ fn generate_compact_descriptors_simple(
             }
         }
     };
-    
+
     quote! {
         impl supren_protocol::ProtocolSettings for #struct_name {
             const DESCRIPTOR_COUNT: usize = #descriptor_count;
-            
+
             fn settings() -> &'static [supren_protocol::entity::SettingDescriptor] {
                 static DESCRIPTORS: [supren_protocol::entity::SettingDescriptor; #descriptor_count] = [
                     #(#descriptor_defs),*
                 ];
                 &DESCRIPTORS
             }
-            
+
             fn groups() -> &'static [supren_protocol::entity::GroupInfo] {
                 static GROUPS: [supren_protocol::entity::GroupInfo; #group_count] = [
                     #(#group_defs),*
                 ];
                 &GROUPS
             }
-            
+
             #validators_impl
         }
     }
@@ -537,7 +562,7 @@ fn generate_constraints_array(
     max: Option<i64>,
 ) -> proc_macro2::TokenStream {
     let mut bytes = vec![0u8; 16];
-    
+
     match field_kind {
         FieldKind::F32 => {
             if let Some(min_val) = min {
@@ -617,6 +642,6 @@ fn generate_constraints_array(
         }
         _ => {}
     }
-    
+
     quote! { [#(#bytes),*] }
 }

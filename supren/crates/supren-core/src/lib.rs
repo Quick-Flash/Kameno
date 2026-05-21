@@ -15,5 +15,5 @@ pub use io::{
     ButtonAction, EncoderAction, RadioIO, RadioIOConfig, RadioIOState, Switches,
     ThreePosSwitchPosition, TrimButtons, TwoPosSwitchPosition, UIControls,
 };
-pub use settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
+pub use settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, VERSION};
 pub use ui::display::DisplayData;

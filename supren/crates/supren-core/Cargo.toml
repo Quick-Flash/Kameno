@@ -6,12 +6,14 @@ edition.workspace = true
 
 [dependencies]
 task-runtime = { path = "../task-runtime" }
+supren-protocol = { path = "../supren-protocol" }
 
 embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
 heapless = { workspace = true }
 serde = { workspace = true }
 postcard = { workspace = true }
+memoffset = { workspace = true }
 
 [features]
 default = []

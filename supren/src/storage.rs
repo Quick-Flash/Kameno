@@ -20,7 +20,9 @@ use sequential_storage::{
 };
 use serde::{Deserialize, Serialize};
 
-use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, StorageKey, VERSION};
+use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, VERSION};
+use supren_protocol::storage::backend::StorageBackend;
+use supren_protocol::storage::StorageEntity; // Trait for automatic storage key management
 
 // --- STORAGE CONFIGURATION ---
 // Auto-generated from memory.x by build.rs
@@ -64,6 +66,67 @@ pub enum StorageError {
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
+
+// --- PROTOCOL BACKEND ADAPTER ---
+
+/// FlashBackend adapts the existing storage system to the protocol's StorageBackend trait.
+/// This provides integration between the protocol system and the flash storage infrastructure.
+///
+/// # Implementation Note
+/// The protocol's StorageBackend trait is synchronous, but our flash storage operations are async.
+/// This adapter is designed to be used within protocol operations that have access to an async
+/// executor context (e.g., through embassy tasks or async handlers).
+///
+/// # Usage
+/// For async contexts, use `store_protocol_entity` and `load_protocol_entity` directly.
+/// The FlashBackend trait implementation is provided for protocol compatibility.
+pub struct FlashBackend;
+
+/// Stores a protocol entity to flash using the async storage system.
+/// This is the async version that should be used from embassy tasks.
+pub async fn store_protocol_entity<T>(entity: &T, instance: Option<usize>) -> supren_protocol::storage::StorageResult<()>
+where
+    T: StorageEntity + Serialize,
+{
+    let key = supren_protocol::storage::entity_key::<T>(instance);
+    store_value(key, entity)
+        .await
+        .map_err(|_| supren_protocol::storage::StorageError::StorageFailed)
+}
+
+/// Loads a protocol entity from flash using the async storage system.
+/// This is the async version that should be used from embassy tasks.
+pub async fn load_protocol_entity<T>(instance: Option<usize>) -> supren_protocol::storage::StorageResult<Option<T>>
+where
+    T: StorageEntity + for<'de> Deserialize<'de>,
+{
+    let key = supren_protocol::storage::entity_key::<T>(instance);
+    Ok(load_value::<T>(key).await)
+}
+
+impl StorageBackend for FlashBackend {
+    fn store(&mut self, key: u16, data: &[u8]) -> supren_protocol::storage::StorageResult<()> {
+        // SYNC BRIDGE: This requires an async executor context.
+        // For actual usage, call store_protocol_entity from an async context instead.
+        // This trait implementation exists for protocol compatibility but should not be
+        // called directly - use the async functions above from embassy tasks.
+        let _ = (key, data);
+        Err(supren_protocol::storage::StorageError::StorageFailed)
+    }
+
+    fn load(
+        &mut self,
+        key: u16,
+        buffer: &mut [u8],
+    ) -> supren_protocol::storage::StorageResult<Option<usize>> {
+        // SYNC BRIDGE: This requires an async executor context.
+        // For actual usage, call load_protocol_entity from an async context instead.
+        // This trait implementation exists for protocol compatibility but should not be
+        // called directly - use the async functions above from embassy tasks.
+        let _ = (key, buffer);
+        Err(supren_protocol::storage::StorageError::StorageFailed)
+    }
+}
 
 // --- DRIVER GLOBALS ---
 pub type StorageFlash = Flash<'static, FLASH, Async, { FLASH_SIZE }>;
@@ -119,7 +182,7 @@ pub async fn init_storage<D>(
 
     // Check if storage has correct version
     let has_correct_version = if let Some(settings) =
-        load_value::<GlobalSettings>(StorageKey::GlobalSettings as u16).await
+        load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None)).await
     {
         settings.version == VERSION
     } else {
@@ -146,12 +209,12 @@ pub async fn init_storage<D>(
 
 // Initial refresh (loads settings, then loads the profile)
 pub async fn refresh_cache() {
-    let global_settings = load_value::<GlobalSettings>(StorageKey::GlobalSettings as u16)
+    let global_settings = load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None))
         .await
         .unwrap_or_default();
 
     let active_profile =
-        load_value::<Profile>(StorageKey::profile(global_settings.active_profile as usize))
+        load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(Some(global_settings.active_profile as usize)))
             .await
             .unwrap_or_default();
 
@@ -363,8 +426,7 @@ pub fn get_cached_active_profile() -> &'static Profile {
 pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()> {
     validate_profile_index(index)?;
 
-    let key = StorageKey::profile(index);
-    let result = store_value(key, profile).await;
+    let result = store_value(supren_protocol::storage::entity_key::<Profile>(Some(index)), profile).await;
 
     if result.is_ok() {
         let active_index = get_cached_app_cache().global_settings.active_profile as usize;
@@ -380,7 +442,7 @@ pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()>
 /// to avoid a spurious intermediate cache swap.
 async fn store_profile_raw(index: usize, profile: &Profile) -> StorageResult<()> {
     validate_profile_index(index)?;
-    store_value(StorageKey::profile(index), profile).await
+    store_value(supren_protocol::storage::entity_key::<Profile>(Some(index)), profile).await
 }
 
 /// Updates the current active profile by applying a modification function,
@@ -419,7 +481,7 @@ fn validate_profile_index(index: usize) -> StorageResult<()> {
 pub async fn store_global_settings(settings: &GlobalSettings) -> StorageResult<()> {
     validate_profile_index(settings.active_profile as usize)?;
 
-    let result = store_value(StorageKey::GlobalSettings as u16, settings).await;
+    let result = store_value(supren_protocol::storage::entity_key::<GlobalSettings>(None), settings).await;
 
     if result.is_ok() {
         update_cache_direct_settings(settings).await;
@@ -463,7 +525,7 @@ pub async fn set_active_profile(new_index: u8) -> StorageResult<()> {
     store_profile_raw(old_index as usize, &current_cache.active_profile).await?;
 
     // 2. Load the new profile before updating settings (avoids any race window).
-    let new_profile = load_value::<Profile>(StorageKey::profile(new_index as usize))
+    let new_profile = load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(Some(new_index as usize)))
         .await
         .unwrap_or_default();
 
@@ -472,7 +534,7 @@ pub async fn set_active_profile(new_index: u8) -> StorageResult<()> {
     new_settings.active_profile = new_index;
 
     // 4. Store new settings to flash.
-    store_value(StorageKey::GlobalSettings as u16, &new_settings).await?;
+    store_value(supren_protocol::storage::entity_key::<GlobalSettings>(None), &new_settings).await?;
 
     // 5. Single atomic cache update — one WRITE_MUTEX acquisition, one pointer swap.
     //    Both fields are updated together so there is no window where the active_profile
