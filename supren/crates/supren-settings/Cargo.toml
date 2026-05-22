@@ -1,0 +1,10 @@
+[package]
+name = "supren-settings"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# No dependencies - just declarative macros
+
+[dev-dependencies]
+# For comprehensive testing

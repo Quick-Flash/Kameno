@@ -8,6 +8,8 @@ members = [
     "supren/crates/task-runtime",
     "supren/crates/supren-protocol",
     "supren/crates/supren-protocol-derive",
+    "supren/crates/supren-settings",
+    "supren/crates/supren-settings-macros",
     "xtask"
 ]
 

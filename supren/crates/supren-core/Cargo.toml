@@ -7,6 +7,8 @@ edition.workspace = true
 [dependencies]
 task-runtime = { path = "../task-runtime" }
 supren-protocol = { path = "../supren-protocol" }
+supren-settings = { path = "../supren-settings" }
+supren-settings-macros = { path = "../supren-settings-macros" }
 
 embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
@@ -20,3 +22,5 @@ default = []
 
 [dev-dependencies]
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
+supren-settings = { path = "../supren-settings" }
+supren-settings-macros = { path = "../supren-settings-macros" }

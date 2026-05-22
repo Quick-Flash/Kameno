@@ -2,9 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use postcard::experimental::max_size::MaxSize;
-use serde::{Deserialize, Serialize};
-use supren_protocol::storage::StorageEntity;
+use supren_settings_macros::protocol_settings;
 
 use crate::io::{
     Active, EncoderConfig, InputConfig, RadioIOConfig, SwitchesConfig, ThreePosSwitchConfig,
@@ -14,224 +12,190 @@ use crate::io::{
 pub const VERSION: u16 = 0;
 pub const NUM_PROFILES: usize = 64;
 
-#[derive(Serialize, Deserialize, Debug, Clone, MaxSize, supren_protocol::Protocol)]
-#[repr(C)]
-#[protocol(kind = "setting")]
-pub struct GlobalSettings {
-    pub version: u16,
-    pub active_profile: u8,
-    pub auto_save_interval: u8,
-    pub target_fps: u16,
-    pub volume: u8,
-    pub startup_time_ms: u16,
-    pub animation_time_ms: u16,
-    pub io_config: RadioIOConfig,
-}
-
-impl GlobalSettings {
-    pub const fn const_default() -> Self {
-        Self {
-            version: VERSION,
-            active_profile: 0,
-            auto_save_interval: 10,
-            target_fps: 30,
-            volume: 25,
-            startup_time_ms: 3000,
-            animation_time_ms: 2000,
-            io_config: RadioIOConfig::new(
-                UIButtonsConfig {
-                    left: InputConfig {
-                        pin: 0,
-                        active: Active::Low,
-                    },
-                    up: InputConfig {
-                        pin: 1,
-                        active: Active::Low,
-                    },
-                    right: InputConfig {
-                        pin: 2,
-                        active: Active::Low,
-                    },
-                    down: InputConfig {
-                        pin: 3,
-                        active: Active::Low,
-                    },
-                    center: InputConfig {
-                        pin: 4,
-                        active: Active::Low,
-                    },
+supren_settings_macros::protocol_defaults! {
+    pub struct GlobalSettings {
+        pub version: readOnly!(type = u16, value = VERSION),
+        pub active_profile: constraint!(type = u8, default = 0, min = 0, max = 63),
+        pub auto_save_interval: constraint!(type = u8, default = 10, min = 0, max = 60),
+        pub target_fps: constraint!(type = u16, default = 60, min = 10, max = 240),
+        pub volume: constraint!(type = u8, default = 25, min = 0, max = 100),
+        pub startup_time_ms: constraint!(type = u16, default = 3000, min = 0, max = 10000),
+        pub animation_time_ms: constraint!(type = u16, default = 2000, min = 0, max = 5000),
+        pub io_config: RadioIOConfig {
+            ui: UIButtonsConfig {
+                left: InputConfig {
+                    pin: constraint!(type = u8, default = 0, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
                 },
-                EncoderConfig {
-                    a: InputConfig {
-                        pin: 5,
-                        active: Active::Low,
-                    },
-                    b: InputConfig {
-                        pin: 6,
-                        active: Active::Low,
-                    },
+                up: InputConfig {
+                    pin: constraint!(type = u8, default = 1, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
                 },
-                TrimButtonsConfig {
-                    roll_up: InputConfig {
-                        pin: 7,
-                        active: Active::Low,
-                    },
-                    roll_down: InputConfig {
-                        pin: 8,
-                        active: Active::Low,
-                    },
-                    pitch_up: InputConfig {
-                        pin: 9,
-                        active: Active::Low,
-                    },
-                    pitch_down: InputConfig {
-                        pin: 10,
-                        active: Active::Low,
-                    },
-                    yaw_up: InputConfig {
-                        pin: 11,
-                        active: Active::Low,
-                    },
-                    yaw_down: InputConfig {
-                        pin: 12,
-                        active: Active::Low,
-                    },
-                    throttle_up: InputConfig {
-                        pin: 13,
-                        active: Active::Low,
-                    },
-                    throttle_down: InputConfig {
-                        pin: 14,
-                        active: Active::Low,
-                    },
+                right: InputConfig {
+                    pin: constraint!(type = u8, default = 2, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
                 },
-                SwitchesConfig {
-                    two_pos: [
-                        TwoPosSwitchConfig {
-                            pin: InputConfig {
-                                pin: 15,
-                                active: Active::Low,
-                            },
-                        },
-                        TwoPosSwitchConfig {
-                            pin: InputConfig {
-                                pin: 16,
-                                active: Active::Low,
-                            },
-                        },
-                        TwoPosSwitchConfig {
-                            pin: InputConfig {
-                                pin: 17,
-                                active: Active::Low,
-                            },
-                        },
-                        TwoPosSwitchConfig {
-                            pin: InputConfig {
-                                pin: 18,
-                                active: Active::Low,
-                            },
-                        },
-                    ],
-                    three_pos: [
-                        ThreePosSwitchConfig {
-                            high: InputConfig {
-                                pin: 19,
-                                active: Active::Low,
-                            },
-                            low: InputConfig {
-                                pin: 20,
-                                active: Active::Low,
-                            },
-                        },
-                        ThreePosSwitchConfig {
-                            high: InputConfig {
-                                pin: 21,
-                                active: Active::Low,
-                            },
-                            low: InputConfig {
-                                pin: 22,
-                                active: Active::Low,
-                            },
-                        },
-                        ThreePosSwitchConfig {
-                            high: InputConfig {
-                                pin: 23,
-                                active: Active::Low,
-                            },
-                            low: InputConfig {
-                                pin: 24,
-                                active: Active::Low,
-                            },
-                        },
-                        ThreePosSwitchConfig {
-                            high: InputConfig {
-                                pin: 25,
-                                active: Active::Low,
-                            },
-                            low: InputConfig {
-                                pin: 26,
-                                active: Active::Low,
-                            },
-                        },
-                    ],
+                down: InputConfig {
+                    pin: constraint!(type = u8, default = 3, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
                 },
-            ),
-        }
-    }
-
-    /// Validate settings and return a corrected version if needed
-    pub fn validate(&self) -> Self {
-        let mut validated = self.clone();
-
-        // Clamp active profile to valid range
-        if validated.active_profile as usize >= NUM_PROFILES {
-            validated.active_profile = 0;
-        }
-
-        // Ensure reasonable FPS range
-        if validated.target_fps < 10 || validated.target_fps > 240 {
-            validated.target_fps = 60;
-        }
-
-        // Clamp volume
-        if validated.volume > 100 {
-            validated.volume = 100;
-        }
-
-        validated
+                center: InputConfig {
+                    pin: constraint!(type = u8, default = 4, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+            },
+            encoder: EncoderConfig {
+                a: InputConfig {
+                    pin: constraint!(type = u8, default = 5, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                b: InputConfig {
+                    pin: constraint!(type = u8, default = 6, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+            },
+            trims: TrimButtonsConfig {
+                roll_up: InputConfig {
+                    pin: constraint!(type = u8, default = 7, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                roll_down: InputConfig {
+                    pin: constraint!(type = u8, default = 8, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                pitch_up: InputConfig {
+                    pin: constraint!(type = u8, default = 9, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                pitch_down: InputConfig {
+                    pin: constraint!(type = u8, default = 10, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                yaw_up: InputConfig {
+                    pin: constraint!(type = u8, default = 11, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                yaw_down: InputConfig {
+                    pin: constraint!(type = u8, default = 12, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                throttle_up: InputConfig {
+                    pin: constraint!(type = u8, default = 13, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+                throttle_down: InputConfig {
+                    pin: constraint!(type = u8, default = 14, min = 0, max = 31),
+                    active: enumDefault!(type = Active, default = Active::Low),
+                },
+            },
+            switches: SwitchesConfig {
+                two_pos: [
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: constraint!(type = u8, default = 15, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: constraint!(type = u8, default = 16, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: constraint!(type = u8, default = 17, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: constraint!(type = u8, default = 18, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                ],
+                three_pos: [
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: constraint!(type = u8, default = 19, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                        low: InputConfig {
+                            pin: constraint!(type = u8, default = 20, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: constraint!(type = u8, default = 21, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                        low: InputConfig {
+                            pin: constraint!(type = u8, default = 22, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: constraint!(type = u8, default = 23, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                        low: InputConfig {
+                            pin: constraint!(type = u8, default = 24, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: constraint!(type = u8, default = 25, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                        low: InputConfig {
+                            pin: constraint!(type = u8, default = 26, min = 0, max = 31),
+                            active: enumDefault!(type = Active, default = Active::Low),
+                        },
+                    },
+                ],
+            },
+        },
     }
 }
 
-impl Default for GlobalSettings {
-    fn default() -> Self {
-        Self::const_default()
+// const_default() is auto-generated by #[protocol_defaults] macro
+// RadioIOConfig::const_default() provides the hardware pin configuration
+
+// validate() method is auto-generated by protocol_defaults! macro
+// It automatically clamps all constraint fields to their min/max ranges
+
+// Default implementation is auto-generated by protocol_defaults! macro
+
+supren_settings_macros::protocol_defaults! {
+    pub struct Profile {
+        pub name: textDefault!(type = [u8; 16], text = ""),
+        pub counter: constraint!(type = u32, default = 0, min = 0, max = 4294967295),
+        pub brightness: constraint!(type = u8, default = 128, min = 0, max = 255),
+        pub contrast: constraint!(type = u8, default = 128, min = 0, max = 255),
+        pub gamma: constraint!(type = f32, default = 2.2, min = 0.5, max = 5.0),
+        pub pixel_clock: constraint!(type = u32, default = 25000000, min = 0, max = 100000000),
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, MaxSize, PartialEq, supren_protocol::Protocol)]
-#[repr(C)]
-#[protocol(kind = "setting")]
-pub struct Profile {
-    pub name: [u8; 16],
-    pub counter: u32,
-    pub brightness: u8,
-    pub contrast: u8,
-    pub gamma: f32,
-    pub pixel_clock: u32,
+// Add PartialEq for tests (macro already generates the other derives)
+impl PartialEq for Profile {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.counter == other.counter
+            && self.brightness == other.brightness
+            && self.contrast == other.contrast
+            && self.gamma == other.gamma
+            && self.pixel_clock == other.pixel_clock
+    }
 }
+
+// const_default() is auto-generated by #[protocol_defaults] macro
 
 impl Profile {
-    pub const fn const_default() -> Self {
-        Self {
-            name: [0; 16],
-            counter: 0,
-            brightness: 0,
-            contrast: 0,
-            gamma: 0.0,
-            pixel_clock: 0,
-        }
-    }
-
     /// Set profile name from a string slice
     pub fn set_name(&mut self, name: &str) {
         let bytes = name.as_bytes();
@@ -248,50 +212,30 @@ impl Profile {
     }
 }
 
-impl Default for Profile {
-    fn default() -> Self {
-        Self::const_default()
-    }
+// Default implementation is auto-generated by #[protocol_defaults]
+
+// Use protocol_settings to auto-generate StorageEntity implementations and AppCache
+#[protocol_settings]
+pub struct Settings {
+    #[protocol(instances = 1)]
+    global_settings: GlobalSettings,
+
+    #[protocol(instances = 64)]
+    profiles: Profile,
 }
 
-#[derive(Debug, Clone)]
-pub struct AppCache {
-    pub global_settings: GlobalSettings,
-    pub active_profile: Profile,
-}
-
-impl AppCache {
-    pub const fn const_default() -> Self {
-        Self {
-            global_settings: GlobalSettings::const_default(),
-            active_profile: Profile::const_default(),
-        }
-    }
-}
-
-impl Default for AppCache {
-    fn default() -> Self {
-        AppCache::const_default()
-    }
-}
-
-// Storage keys are automatically managed by the protocol system via StorageEntity trait.
-// GlobalSettings: key 1 (non-instanced)
-// Profile: keys 2-65 (instanced, 64 profiles)
+// AppCache is auto-generated by protocol_settings with these fields:
+// - global_settings: GlobalSettings (non-instanced)
+// - active_profiles: Profile (instanced, note the "active_" prefix)
 //
-// Use supren_protocol::storage::entity_key::<T>(instance) to get the storage key for any entity.
+// Default implementation is also auto-generated
 
-// Implement StorageEntity for GlobalSettings (non-instanced)
-impl StorageEntity for GlobalSettings {
-    const STORAGE_KEY: u16 = 1; // Storage key 1 for global settings
-}
-
-// Implement StorageEntity for Profile (instanced with 64 profiles)
-impl StorageEntity for Profile {
-    const STORAGE_KEY: u16 = 2; // Storage keys 2-65 for 64 profile instances
-    const IS_INSTANCED: bool = true;
-    const INSTANCE_COUNT: usize = NUM_PROFILES;
-}
+// StorageEntity implementations are auto-generated by #[protocol_settings]
+//
+// GlobalSettings: storage_key = 1 (non-instanced, single global config)
+// Profile: storage_key = 2, instances = 64 (instanced, keys 2-65 for 64 profiles)
+//
+// Access via: supren_protocol::storage::entity_key::<T>(instance_opt)
 
 #[cfg(test)]
 mod tests {
@@ -300,14 +244,36 @@ mod tests {
     #[test]
     fn test_settings_validation() {
         let mut settings = GlobalSettings::default();
-        settings.active_profile = 200; // Invalid
-        settings.target_fps = 500; // Too high
+        settings.active_profile = 200; // Invalid - over max
+        settings.target_fps = 250; // Too high
         settings.volume = 150; // Too high
 
         let validated = settings.validate();
-        assert_eq!(validated.active_profile, 0);
-        assert_eq!(validated.target_fps, 60);
-        assert_eq!(validated.volume, 100);
+        // Auto-generated validate() clamps to constraint bounds
+        assert_eq!(validated.active_profile, 63); // Clamped to max
+        assert_eq!(validated.target_fps, 240); // Clamped to max
+        assert_eq!(validated.volume, 100); // Clamped to max
+    }
+
+    #[test]
+    fn test_settings_validated_setters() {
+        let mut settings = GlobalSettings::default();
+
+        // Auto-generated setters clamp to valid ranges automatically
+        settings.set_volume(200); // Over max
+        assert_eq!(settings.volume, 100); // Clamped to max
+
+        settings.set_volume(50); // Valid
+        assert_eq!(settings.volume, 50);
+
+        settings.set_target_fps(500); // Way over max
+        assert_eq!(settings.target_fps, 240); // Clamped to max
+
+        settings.set_target_fps(5); // Under min
+        assert_eq!(settings.target_fps, 10); // Clamped to min
+
+        settings.set_active_profile(100); // Over max
+        assert_eq!(settings.active_profile, 63); // Clamped to max
     }
 
     #[test]

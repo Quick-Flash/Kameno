@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 // TODO, Remove this ^
 
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use embassy_rp::flash::{Async, Flash};
@@ -21,8 +22,8 @@ use sequential_storage::{
 use serde::{Deserialize, Serialize};
 
 use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, VERSION};
-use supren_protocol::storage::backend::StorageBackend;
-use supren_protocol::storage::StorageEntity; // Trait for automatic storage key management
+use supren_protocol::storage::StorageEntity;
+use supren_protocol::storage::backend::StorageBackend; // Trait for automatic storage key management
 
 // --- STORAGE CONFIGURATION ---
 // Auto-generated from memory.x by build.rs
@@ -84,7 +85,10 @@ pub struct FlashBackend;
 
 /// Stores a protocol entity to flash using the async storage system.
 /// This is the async version that should be used from embassy tasks.
-pub async fn store_protocol_entity<T>(entity: &T, instance: Option<usize>) -> supren_protocol::storage::StorageResult<()>
+pub async fn store_protocol_entity<T>(
+    entity: &T,
+    instance: Option<usize>,
+) -> supren_protocol::storage::StorageResult<()>
 where
     T: StorageEntity + Serialize,
 {
@@ -96,7 +100,9 @@ where
 
 /// Loads a protocol entity from flash using the async storage system.
 /// This is the async version that should be used from embassy tasks.
-pub async fn load_protocol_entity<T>(instance: Option<usize>) -> supren_protocol::storage::StorageResult<Option<T>>
+pub async fn load_protocol_entity<T>(
+    instance: Option<usize>,
+) -> supren_protocol::storage::StorageResult<Option<T>>
 where
     T: StorageEntity + for<'de> Deserialize<'de>,
 {
@@ -135,8 +141,9 @@ pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageMap>> = Mutex::
 
 // --- CACHING & SYNCHRONIZATION GLOBALS (Double Buffer) ---
 
-static mut CACHE_BUFFER_A: AppCache = AppCache::const_default();
-static mut CACHE_BUFFER_B: AppCache = AppCache::const_default();
+// Initialize with zeroed memory - will be properly initialized on mount
+static mut CACHE_BUFFER_A: AppCache = unsafe { MaybeUninit::zeroed().assume_init() };
+static mut CACHE_BUFFER_B: AppCache = unsafe { MaybeUninit::zeroed().assume_init() };
 
 // Atomic pointer to the currently active cache buffer.
 pub static ACTIVE_CACHE_PTR: AtomicUsize = AtomicUsize::new(0);
@@ -182,7 +189,8 @@ pub async fn init_storage<D>(
 
     // Check if storage has correct version
     let has_correct_version = if let Some(settings) =
-        load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None)).await
+        load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None))
+            .await
     {
         settings.version == VERSION
     } else {
@@ -209,18 +217,20 @@ pub async fn init_storage<D>(
 
 // Initial refresh (loads settings, then loads the profile)
 pub async fn refresh_cache() {
-    let global_settings = load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None))
-        .await
-        .unwrap_or_default();
-
-    let active_profile =
-        load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(Some(global_settings.active_profile as usize)))
+    let global_settings =
+        load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None))
             .await
             .unwrap_or_default();
 
+    let active_profile = load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(
+        Some(global_settings.active_profile as usize),
+    ))
+    .await
+    .unwrap_or_default();
+
     let new_cache = AppCache {
         global_settings,
-        active_profile,
+        active_profiles: active_profile,
     };
 
     update_cache_with_data(new_cache).await;
@@ -313,12 +323,12 @@ async fn update_cache_direct_settings(new_settings: &GlobalSettings) {
             return;
         }
 
-        // Copy only the active_profile field from current cache
-        (*(inactive_ptr as *mut AppCache)).active_profile =
-            (*(current_ptr as *const AppCache)).active_profile.clone();
+        // Copy only the active_profiles field from current cache
+        (*(inactive_ptr as *mut AppCache)).active_profiles =
+            (*(current_ptr as *const AppCache)).active_profiles;
 
         // Update just the global settings
-        (*(inactive_ptr as *mut AppCache)).global_settings = new_settings.clone();
+        (*(inactive_ptr as *mut AppCache)).global_settings = *new_settings;
 
         ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
     }
@@ -351,10 +361,10 @@ async fn update_active_profile_in_cache(profile: &Profile) {
 
         // Copy only the global_settings field from current cache
         (*(inactive_ptr as *mut AppCache)).global_settings =
-            (*(current_ptr as *const AppCache)).global_settings.clone();
+            (*(current_ptr as *const AppCache)).global_settings;
 
         // Update just the active profile
-        (*(inactive_ptr as *mut AppCache)).active_profile = profile.clone();
+        (*(inactive_ptr as *mut AppCache)).active_profiles = *profile;
 
         ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
     }
@@ -418,7 +428,7 @@ pub fn cache_version() -> usize {
 
 /// Get a reference to the currently active cached profile.
 pub fn get_cached_active_profile() -> &'static Profile {
-    &get_cached_app_cache().active_profile
+    &get_cached_app_cache().active_profiles
 }
 
 /// Stores a single profile to flash at the given index.
@@ -426,7 +436,11 @@ pub fn get_cached_active_profile() -> &'static Profile {
 pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()> {
     validate_profile_index(index)?;
 
-    let result = store_value(supren_protocol::storage::entity_key::<Profile>(Some(index)), profile).await;
+    let result = store_value(
+        supren_protocol::storage::entity_key::<Profile>(Some(index)),
+        profile,
+    )
+    .await;
 
     if result.is_ok() {
         let active_index = get_cached_app_cache().global_settings.active_profile as usize;
@@ -442,7 +456,11 @@ pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()>
 /// to avoid a spurious intermediate cache swap.
 async fn store_profile_raw(index: usize, profile: &Profile) -> StorageResult<()> {
     validate_profile_index(index)?;
-    store_value(supren_protocol::storage::entity_key::<Profile>(Some(index)), profile).await
+    store_value(
+        supren_protocol::storage::entity_key::<Profile>(Some(index)),
+        profile,
+    )
+    .await
 }
 
 /// Updates the current active profile by applying a modification function,
@@ -453,7 +471,7 @@ where
 {
     // Single necessary clone — we need a mutable local copy to apply the closure,
     // since the cache is a shared static that can only be read, not mutated in place.
-    let mut updated_profile = get_cached_active_profile().clone();
+    let mut updated_profile = *get_cached_active_profile();
 
     updater(&mut updated_profile);
 
@@ -481,7 +499,11 @@ fn validate_profile_index(index: usize) -> StorageResult<()> {
 pub async fn store_global_settings(settings: &GlobalSettings) -> StorageResult<()> {
     validate_profile_index(settings.active_profile as usize)?;
 
-    let result = store_value(supren_protocol::storage::entity_key::<GlobalSettings>(None), settings).await;
+    let result = store_value(
+        supren_protocol::storage::entity_key::<GlobalSettings>(None),
+        settings,
+    )
+    .await;
 
     if result.is_ok() {
         update_cache_direct_settings(settings).await;
@@ -496,7 +518,7 @@ where
     F: FnOnce(&mut GlobalSettings),
 {
     // Single necessary clone — same rationale as update_and_store_active_profile.
-    let mut updated_settings = get_cached_global_settings().clone();
+    let mut updated_settings = *get_cached_global_settings();
 
     updater(&mut updated_settings);
 
@@ -522,26 +544,32 @@ pub async fn set_active_profile(new_index: u8) -> StorageResult<()> {
     //    Use store_profile_raw to skip the intermediate cache update — we're about
     //    to replace the entire cache atomically below, so the extra swap would be
     //    spurious and waste a WRITE_MUTEX acquisition + atomic pointer swap.
-    store_profile_raw(old_index as usize, &current_cache.active_profile).await?;
+    store_profile_raw(old_index as usize, &current_cache.active_profiles).await?;
 
     // 2. Load the new profile before updating settings (avoids any race window).
-    let new_profile = load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(Some(new_index as usize)))
-        .await
-        .unwrap_or_default();
+    let new_profile = load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(Some(
+        new_index as usize,
+    )))
+    .await
+    .unwrap_or_default();
 
     // 3. Build updated settings.
-    let mut new_settings = current_cache.global_settings.clone();
+    let mut new_settings = current_cache.global_settings;
     new_settings.active_profile = new_index;
 
     // 4. Store new settings to flash.
-    store_value(supren_protocol::storage::entity_key::<GlobalSettings>(None), &new_settings).await?;
+    store_value(
+        supren_protocol::storage::entity_key::<GlobalSettings>(None),
+        &new_settings,
+    )
+    .await?;
 
     // 5. Single atomic cache update — one WRITE_MUTEX acquisition, one pointer swap.
-    //    Both fields are updated together so there is no window where the active_profile
+    //    Both fields are updated together so there is no window where the active_profiles
     //    index and the cached profile are mismatched.
     update_cache_with_data(AppCache {
         global_settings: new_settings,
-        active_profile: new_profile,
+        active_profiles: new_profile,
     })
     .await;
 
