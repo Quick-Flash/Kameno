@@ -27,11 +27,19 @@ impl Active {
     }
 }
 
-supren_settings_macros::protocol_defaults! {
-    pub struct InputConfig {
-        pub pin: constraint!(type = u8, default = 0, min = 0, max = 31),
-        pub active: enumDefault!(type = Active, default = Active::Low),
-    }
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+    supren_protocol::Protocol,
+)]
+#[repr(C)]
+pub struct InputConfig {
+    pub pin: u8,
+    pub active: Active,
 }
 
 // Simple flat structs - no macro needed for these

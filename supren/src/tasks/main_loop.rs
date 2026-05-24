@@ -2,14 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// TODO RENAME/REMOVE THIS
-// main_loop.rs as it stands now is just filler to help test out embassy internals
-
 use crate::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
 };
 use crate::tasks::display::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
+use crate::telemetry::update_system_telemetry;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
 use supren_core::{App, AppConfig, DisplayData, RadioIOState};
@@ -37,6 +35,8 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
     let mut io_state: RadioIOState = RadioIOState::empty();
 
     periodic_task!(handle = handle, interval_us = app.target_frame_us(), {
+        update_system_telemetry();
+
         // Update app logic
         app.update();
 

@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::driver::dfplayer::{DfPlayer, TimeSource};
+use crate::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
+use core::sync::atomic::Ordering;
 use embassy_rp::Peri;
 use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::interrupt::typelevel::Binding;
@@ -134,9 +136,25 @@ pub async fn dfplayer_task_impl<UART, IRQ, UartTx, UartRx, BusyPin>(
         }
     }
 
-    // TODO!!!
-    // Check for audio updates
+    let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
+    let mut last_volume = get_cached_global_settings().volume;
+
     event_task!(handle = handle, {
-        Timer::after_millis(500).await; // temporary
+        Timer::after_millis(500).await;
+
+        let current_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
+        if current_version != last_cache_version {
+            last_cache_version = current_version;
+            let new_volume = get_cached_global_settings().volume;
+            if new_volume != last_volume {
+                last_volume = new_volume;
+                for _ in 0..3 {
+                    match dfplayer.set_volume(new_volume).await {
+                        Ok(_) => break,
+                        Err(_) => Timer::after_millis(5).await,
+                    }
+                }
+            }
+        }
     });
 }

@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub const MAX_ENTITY_NAME_LEN: usize = 64;
-pub const MAX_GROUP_LEN: usize = 128;
 pub const MAX_ENUM_VARIANTS: usize = 32;
 pub const MAX_BYTES_LEN: usize = 64;
 
@@ -36,17 +35,14 @@ pub enum DataType {
 impl DataType {
     pub const fn size(&self) -> Option<usize> {
         match self {
-            DataType::U8 | DataType::I8 | DataType::Bool => Some(1),
+            DataType::U8 | DataType::I8 | DataType::Bool | DataType::Enum => Some(1),
             DataType::U16 | DataType::I16 => Some(2),
             DataType::U32 | DataType::I32 | DataType::F32 => Some(4),
             DataType::U64 | DataType::I64 | DataType::F64 => Some(8),
-            DataType::Enum => Some(1),
             DataType::Bytes => None,
         }
     }
 }
-
-// EntityFlags removed - was part of legacy descriptor system
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnumVariant {
@@ -54,8 +50,7 @@ pub struct EnumVariant {
     pub name: &'static str,
 }
 
-/// EntityValue - zero-copy value representation for telemetry
-/// For settings, this can involve copies, but for telemetry it must be zero-cost
+/// Zero-copy value representation for protocol responses.
 #[derive(Debug, Clone)]
 pub enum EntityValue<'a> {
     U8(u8),
@@ -74,7 +69,6 @@ pub enum EntityValue<'a> {
 }
 
 impl<'a> EntityValue<'a> {
-    /// Serialize to bytes (little-endian)
     pub fn to_bytes(&self, buf: &mut [u8]) -> usize {
         match self {
             EntityValue::U8(v) => {
@@ -133,7 +127,6 @@ impl<'a> EntityValue<'a> {
         }
     }
 
-    /// Deserialize from bytes (little-endian)
     pub fn from_bytes(datatype: DataType, bytes: &'a [u8]) -> Option<Self> {
         match datatype {
             DataType::U8 => Some(EntityValue::U8(bytes.first().copied()?)),
@@ -169,91 +162,48 @@ impl<'a> EntityValue<'a> {
     }
 }
 
-/// Common fields for all entity types
-#[derive(Debug, Clone, Copy)]
-pub struct EntityInfo {
-    pub id: u16,
-    pub name: &'static str,
-    pub group: &'static str,
-}
-
 // ============================================================================
-// Compact Descriptor System (Optimized for Memory)
+// Compact Setting Descriptor
 // ============================================================================
 
-/// Custom validator function signature
-/// Takes base pointer, calculated offset, and value bytes
-/// Returns Ok(()) if valid, Err with message if invalid
-pub type ValidatorFn = fn(*const u8, u16, &[u8]) -> Result<(), &'static str>;
+/// flags byte layout: [data_type:4 | has_max:1 | has_min:1 | readonly:1 | reserved:1]
+pub const FLAG_READONLY: u8 = 0b0000_0010;
+pub const FLAG_HAS_MIN: u8 = 0b0000_0100;
+pub const FLAG_HAS_MAX: u8 = 0b0000_1000;
 
-/// Group metadata - stores instance information
-/// Groups can be instanced (arrays) or non-instanced (regular fields)
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct GroupInfo {
-    /// Group name (for discovery)
-    pub name: &'static str,
-
-    /// Base offset where this group/array starts in parent struct
-    /// For instanced: offset_of!(Parent, array_field)
-    /// For non-instanced: 0 (field_offset is absolute)
-    pub base_offset: u16,
-
-    /// Stride between instances (`size_of::<Element>()`)
-    /// For instanced arrays: size of each array element
-    /// For non-instanced: 0
-    pub stride: u16,
-
-    /// Number of instances (0 = not instanced, 1-255 = instance count)
-    pub instance_count: u8,
-
-    /// Group ID
-    pub id: u8,
-}
-
-impl GroupInfo {
-    /// Check if this group is instanced (has multiple copies)
-    #[inline]
-    pub const fn is_instanced(&self) -> bool {
-        self.instance_count > 0
-    }
-}
-
-/// Setting descriptor - optimized for minimal memory usage
-/// Size: 28 bytes (vs 82 bytes for legacy enum-based descriptor)
+/// constraints layout depends on DataType:
+///   u8/i8/Enum : [min:1, max:1, unused:14]
+///   u16/i16    : [min:2, max:2, unused:12]
+///   u32/i32/f32: [min:4, max:4, unused:8]
+///   u64/i64/f64: [min:8, max:8, unused:0]
+///   Bytes      : [len:2, unused:14]
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SettingDescriptor {
-    /// Field name (for discovery/debugging)
+    /// Globally unique protocol ID for this setting.
+    pub id: u16,
+
+    /// Human-readable name; dot-qualified for nested fields (e.g. "io_config.ui.left.pin").
     pub name: &'static str,
 
-    /// Group ID (index into group table)
-    pub group_id: u8,
+    /// Index into the entity group table — identifies which root struct owns this field.
+    pub entity_group: u8,
 
-    /// Packed flags: [type:4, has_max:1, has_min:1, readonly:1, reserved:1]
+    /// Packed flags: [data_type:4 | has_max:1 | has_min:1 | readonly:1 | reserved:1]
     pub flags: u8,
 
-    /// Validator ID (0 = none, 1-255 = index in validator table)
-    pub validator_id: u8,
+    /// Byte offset of this field within its entity struct. u16 allows structs up to 65535 bytes.
+    pub field_offset: u16,
 
-    /// Offset of field within struct/instance
-    /// For instanced: offset WITHIN instance struct
-    /// For non-instanced: absolute offset in parent struct
-    pub field_offset: u8,
-
-    /// Min/max constraints (type-specific interpretation)
-    /// Layout depends on type:
-    /// - u8:  [min:1, max:1, unused:14]
-    /// - u16: [min:2, max:2, unused:12]
-    /// - u32: [min:4, max:4, unused:8]
-    /// - u64: [min:8, max:8, unused:0]
-    /// - f32: [min:4, max:4, unused:8]
-    /// - f64: [min:8, max:8, unused:0]
+    /// Packed min/max constraints; layout is type-dependent (see above).
     pub constraints: [u8; 16],
+
+    /// Variant table for Enum fields; None for all other types.
+    /// Option<fn()> is pointer-sized with null = None (niche optimization).
+    pub enum_variants: Option<fn() -> &'static [EnumVariant]>,
 }
 
 impl SettingDescriptor {
-    /// Extract data type from flags
     #[inline]
     pub const fn data_type(&self) -> DataType {
         match (self.flags >> 4) & 0x0F {
@@ -270,178 +220,261 @@ impl SettingDescriptor {
             10 => DataType::Bool,
             11 => DataType::Enum,
             12 => DataType::Bytes,
-            _ => DataType::U8, // Fallback
+            _ => DataType::U8,
         }
     }
 
-    /// Check if this field has a minimum constraint
-    #[inline]
-    pub const fn has_min(&self) -> bool {
-        (self.flags & 0b00000100) != 0
-    }
-
-    /// Check if this field has a maximum constraint
-    #[inline]
-    pub const fn has_max(&self) -> bool {
-        (self.flags & 0b00001000) != 0
-    }
-
-    /// Check if this field is readonly
     #[inline]
     pub const fn is_readonly(&self) -> bool {
-        (self.flags & 0b00000010) != 0
+        (self.flags & FLAG_READONLY) != 0
+    }
+    #[inline]
+    pub const fn has_min(&self) -> bool {
+        (self.flags & FLAG_HAS_MIN) != 0
+    }
+    #[inline]
+    pub const fn has_max(&self) -> bool {
+        (self.flags & FLAG_HAS_MAX) != 0
     }
 
-    /// Check if this field has a custom validator
+    /// For Bytes fields: declared byte-array length stored in constraints[0..2].
     #[inline]
-    pub const fn has_validator(&self) -> bool {
-        self.validator_id != 0
-    }
-
-    /// Get minimum constraint value for a specific type
-    #[inline]
-    pub fn get_min<T: Copy>(&self) -> T {
-        unsafe { core::ptr::read(self.constraints.as_ptr() as *const T) }
-    }
-
-    /// Get maximum constraint value for a specific type
-    #[inline]
-    pub fn get_max<T: Copy>(&self) -> T {
-        unsafe {
-            let offset = core::mem::size_of::<T>();
-            core::ptr::read(self.constraints.as_ptr().add(offset) as *const T)
-        }
-    }
-
-    /// Get byte array length (for Bytes type)
-    /// Length is stored in first 2 bytes of constraints array
-    #[inline]
-    pub fn get_bytes_length(&self) -> u16 {
+    pub fn bytes_len(&self) -> u16 {
         u16::from_le_bytes([self.constraints[0], self.constraints[1]])
     }
-}
 
-/// Calculate final offset for a field, handling instanced groups
-#[inline]
-pub fn calculate_offset(
-    descriptor: &SettingDescriptor,
-    group_table: &[GroupInfo],
-    instance: Option<u8>,
-) -> u16 {
-    let group = &group_table[descriptor.group_id as usize];
+    /// Validate raw bytes against this descriptor's constraints.
+    /// Returns Err if the value violates readonly, range, or enum membership.
+    pub fn validate_bytes(&self, bytes: &[u8]) -> Result<(), &'static str> {
+        use crate::storage::StorageError;
 
-    if group.is_instanced() {
-        // Instanced: base + (instance × stride) + field_offset
-        let instance_id = instance.unwrap_or(0);
-        if instance_id >= group.instance_count {
-            panic!("instance out of bounds");
+        if self.is_readonly() {
+            return Err("read-only field");
         }
-        group.base_offset + (instance_id as u16 * group.stride) + descriptor.field_offset as u16
-    } else {
-        // Non-instanced: field_offset is absolute
-        descriptor.field_offset as u16
-    }
-}
 
-/// Validate a value against descriptor constraints
-pub fn validate_constraints<T: Copy + PartialOrd>(
-    descriptor: &SettingDescriptor,
-    value: T,
-) -> Result<(), &'static str> {
-    if descriptor.has_min() {
-        let min = descriptor.get_min::<T>();
-        if value < min {
-            return Err("value below minimum");
+        match self.data_type() {
+            DataType::U8 | DataType::Bool => {
+                let v = *bytes.first().ok_or("too short")?;
+                if self.has_min() && v < self.constraints[0] {
+                    return Err("below minimum");
+                }
+                if self.has_max() && v > self.constraints[1] {
+                    return Err("above maximum");
+                }
+            }
+            DataType::I8 => {
+                let v = *bytes.first().ok_or("too short")? as i8;
+                if self.has_min() && v < self.constraints[0] as i8 {
+                    return Err("below minimum");
+                }
+                if self.has_max() && v > self.constraints[1] as i8 {
+                    return Err("above maximum");
+                }
+            }
+            DataType::U16 => {
+                if bytes.len() < 2 {
+                    return Err("too short");
+                }
+                let v = u16::from_le_bytes([bytes[0], bytes[1]]);
+                if self.has_min() {
+                    let min = u16::from_le_bytes([self.constraints[0], self.constraints[1]]);
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = u16::from_le_bytes([self.constraints[2], self.constraints[3]]);
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::I16 => {
+                if bytes.len() < 2 {
+                    return Err("too short");
+                }
+                let v = i16::from_le_bytes([bytes[0], bytes[1]]);
+                if self.has_min() {
+                    let min = i16::from_le_bytes([self.constraints[0], self.constraints[1]]);
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = i16::from_le_bytes([self.constraints[2], self.constraints[3]]);
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::U32 => {
+                if bytes.len() < 4 {
+                    return Err("too short");
+                }
+                let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if self.has_min() {
+                    let min = u32::from_le_bytes(self.constraints[..4].try_into().unwrap());
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = u32::from_le_bytes(self.constraints[4..8].try_into().unwrap());
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::I32 => {
+                if bytes.len() < 4 {
+                    return Err("too short");
+                }
+                let v = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if self.has_min() {
+                    let min = i32::from_le_bytes(self.constraints[..4].try_into().unwrap());
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = i32::from_le_bytes(self.constraints[4..8].try_into().unwrap());
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::U64 => {
+                if bytes.len() < 8 {
+                    return Err("too short");
+                }
+                let v = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+                if self.has_min() {
+                    let min = u64::from_le_bytes(self.constraints[..8].try_into().unwrap());
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = u64::from_le_bytes(self.constraints[8..16].try_into().unwrap());
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::I64 => {
+                if bytes.len() < 8 {
+                    return Err("too short");
+                }
+                let v = i64::from_le_bytes(bytes[..8].try_into().unwrap());
+                if self.has_min() {
+                    let min = i64::from_le_bytes(self.constraints[..8].try_into().unwrap());
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = i64::from_le_bytes(self.constraints[8..16].try_into().unwrap());
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::F32 => {
+                if bytes.len() < 4 {
+                    return Err("too short");
+                }
+                let v = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if self.has_min() {
+                    let min = f32::from_le_bytes(self.constraints[..4].try_into().unwrap());
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = f32::from_le_bytes(self.constraints[4..8].try_into().unwrap());
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::F64 => {
+                if bytes.len() < 8 {
+                    return Err("too short");
+                }
+                let v = f64::from_le_bytes(bytes[..8].try_into().unwrap());
+                if self.has_min() {
+                    let min = f64::from_le_bytes(self.constraints[..8].try_into().unwrap());
+                    if v < min {
+                        return Err("below minimum");
+                    }
+                }
+                if self.has_max() {
+                    let max = f64::from_le_bytes(self.constraints[8..16].try_into().unwrap());
+                    if v > max {
+                        return Err("above maximum");
+                    }
+                }
+            }
+            DataType::Enum => {
+                let byte = *bytes.first().ok_or("too short")?;
+                let variants = self.enum_variants.ok_or("enum has no variant table")?();
+                if !variants.iter().any(|v| v.value == byte) {
+                    return Err("invalid enum variant");
+                }
+            }
+            DataType::Bytes => {
+                let max_len = self.bytes_len() as usize;
+                if bytes.len() > max_len {
+                    return Err("bytes too long");
+                }
+            }
         }
-    }
 
-    if descriptor.has_max() {
-        let max = descriptor.get_max::<T>();
-        if value > max {
-            return Err("value above maximum");
-        }
-    }
-
-    Ok(())
-}
-
-/// Get a setting value using compact descriptor
-///
-/// # Safety
-/// - base_ptr must point to a valid struct instance
-/// - offset must be valid within the struct
-/// - T must match the actual field type
-#[inline]
-pub unsafe fn get_setting<T: Copy>(
-    base_ptr: *const u8,
-    descriptor: &SettingDescriptor,
-    group_table: &[GroupInfo],
-    instance: Option<u8>,
-) -> T {
-    let offset = calculate_offset(descriptor, group_table, instance);
-    unsafe {
-        let field_ptr = base_ptr.add(offset as usize);
-        *(field_ptr as *const T)
+        let _ = StorageError::ReadOnly; // ensure import is used
+        Ok(())
     }
 }
 
-/// Set a setting value using compact descriptor with validation
-///
-/// # Safety
-/// - base_ptr must point to a valid struct instance
-/// - offset must be valid within the struct
-/// - T must match the actual field type
-pub unsafe fn set_setting<T: Copy + PartialOrd>(
-    base_ptr: *mut u8,
-    descriptor: &SettingDescriptor,
-    group_table: &[GroupInfo],
-    validator_table: &[ValidatorFn],
-    instance: Option<u8>,
-    value: T,
-) -> Result<(), &'static str> {
-    // Standard constraint validation
-    validate_constraints(descriptor, value)?;
+// ============================================================================
+// Group metadata (for schema discovery)
+// ============================================================================
 
-    // Custom validator if present
-    if descriptor.has_validator() {
-        let validator = validator_table[descriptor.validator_id as usize - 1];
-        let offset = calculate_offset(descriptor, group_table, instance);
-        let value_bytes = unsafe {
-            core::slice::from_raw_parts(&value as *const T as *const u8, core::mem::size_of::<T>())
-        };
-        validator(base_ptr as *const u8, offset, value_bytes)?;
-    }
-
-    // Write value
-    let offset = calculate_offset(descriptor, group_table, instance);
-    unsafe {
-        let field_ptr = base_ptr.add(offset as usize);
-        *(field_ptr as *mut T) = value;
-    }
-
-    Ok(())
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GroupInfo {
+    pub name: &'static str,
+    pub base_offset: u16,
+    pub stride: u16,
+    pub instance_count: u8,
+    pub id: u8,
 }
 
-/// Trait for types that can expose settings
+impl GroupInfo {
+    #[inline]
+    pub const fn is_instanced(&self) -> bool {
+        self.instance_count > 0
+    }
+}
+
+// ============================================================================
+// ProtocolSettings trait
+// ============================================================================
+
 pub trait ProtocolSettings {
-    /// Number of setting descriptors
     const DESCRIPTOR_COUNT: usize;
-
-    /// Get setting descriptors
     fn settings() -> &'static [SettingDescriptor];
-
-    /// Get group table (for instanced arrays and nested structs)
     fn groups() -> &'static [GroupInfo];
-
-    /// Get validator function table
-    /// Validators are indexed by validator_id (1-based, 0 = no validator)
-    /// Returns empty slice if no validators defined
     fn validators() -> &'static [ValidatorFn] {
         &[]
     }
 }
 
-/// Trait for enums that can be used in the protocol
+pub type ValidatorFn = fn(*const u8, u16, &[u8]) -> Result<(), &'static str>;
+
+// ============================================================================
+// ProtocolEnum trait (for #[repr(u8)] enums used as settings)
+// ============================================================================
+
 pub trait ProtocolEnum {
     fn variants() -> &'static [EnumVariant];
 }

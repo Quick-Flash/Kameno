@@ -6,9 +6,10 @@ use embassy_rp::spi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
-use crate::storage::get_cached_global_settings;
+use crate::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
 use crate::tasks::mcp23017::UI_CONTROLS;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
+use core::sync::atomic::Ordering;
 use display_interface_spi::SPIInterface;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::spi::Config as SpiConfig;
@@ -20,7 +21,7 @@ use oled_async::{Builder, prelude::*};
 use supren_core::ui::display::DisplayData;
 use supren_core::ui::menu::{MenuSystem, handle_ui_controls};
 use task_runtime::cpu_monitor::CpuStats;
-use task_runtime::periodic_task;
+use task_runtime::macros::looprate_to_interval_us;
 use task_runtime::task_handle::TaskHandle;
 
 use crate::tasks::main_loop::DISPLAY_CHANNEL;
@@ -116,16 +117,18 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
     let main_loop_receiver = DISPLAY_CHANNEL.receiver();
     let mut data = main_loop_receiver.receive().await;
 
-    // TODO allow this to be updated if the settings are updated
-    let settings = get_cached_global_settings();
-    let target_fps = settings.target_fps;
     let startup_instant = Instant::now();
-
     let mut last_cpu_stats: CpuStats<TOTAL_TASKS, TOTAL_CORES> =
         CpuStats::<TOTAL_TASKS, TOTAL_CORES>::new();
 
+    let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
+    let mut settings = get_cached_global_settings();
+    let mut ticker = embassy_time::Ticker::every(embassy_time::Duration::from_micros(
+        looprate_to_interval_us(settings.target_fps as u32),
+    ));
+
     // Main display loop
-    periodic_task!(handle = handle, looprate = target_fps as u32, {
+    loop {
         // Handle button input
         if let Some(ui_controls) = UI_CONTROLS.try_take() {
             handle_ui_controls(&mut menu_system, ui_controls);
@@ -136,13 +139,12 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
         }
 
         // Check for transition conditions
-        menu_system.transition(get_cached_global_settings().startup_time_ms as u64);
+        menu_system.transition(settings.startup_time_ms as u64);
 
         // Clear display
         disp.clear();
 
         let cpu_stats = CPU_STATE.try_take().unwrap_or(last_cpu_stats);
-
         last_cpu_stats = cpu_stats;
 
         // Render the current state using core logic
@@ -161,5 +163,22 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
 
         // Flush to physical display
         disp.flush().await.unwrap();
-    });
+
+        handle.update_stats();
+
+        // Rebuild ticker if target_fps changed
+        let current_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
+        if current_version != last_cache_version {
+            last_cache_version = current_version;
+            let new_settings = get_cached_global_settings();
+            if new_settings.target_fps != settings.target_fps {
+                ticker = embassy_time::Ticker::every(embassy_time::Duration::from_micros(
+                    looprate_to_interval_us(new_settings.target_fps as u32),
+                ));
+            }
+            settings = new_settings;
+        }
+
+        ticker.next().await;
+    }
 }

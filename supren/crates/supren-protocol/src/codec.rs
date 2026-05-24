@@ -119,9 +119,59 @@ pub fn encode_hello_resp(
     12
 }
 
-// TODO: encode_entity_info needs to be redesigned for new descriptor types
-// For now, schema encoding will need to be handled separately for
-// SettingDescriptor, TelemetryDescriptor, and CommandDescriptor
+/// Encode a SettingDescriptor as an EntityInfo payload.
+///
+/// Wire format:
+///   [id:2][flags:1][entity_group:1][field_offset:2][constraints:16][name_len:1][name:N]
+///   followed by variant block if Enum:
+///   [variant_count:1]([value:1][name_len:1][name:N])...
+///
+/// Returns bytes written. Caller must ensure buf is large enough (128+ bytes recommended).
+pub fn encode_entity_info(desc: &crate::entity::SettingDescriptor, buf: &mut [u8]) -> usize {
+    let mut off = 0;
+
+    buf[off..off + 2].copy_from_slice(&desc.id.to_le_bytes());
+    off += 2;
+    buf[off] = desc.flags;
+    off += 1;
+    buf[off] = desc.entity_group;
+    off += 1;
+    buf[off..off + 2].copy_from_slice(&desc.field_offset.to_le_bytes());
+    off += 2;
+    buf[off..off + 16].copy_from_slice(&desc.constraints);
+    off += 16;
+
+    // Name (length-prefixed)
+    let name = desc.name.as_bytes();
+    let name_len = name.len().min(63);
+    buf[off] = name_len as u8;
+    off += 1;
+    buf[off..off + name_len].copy_from_slice(&name[..name_len]);
+    off += name_len;
+
+    // Enum variant block
+    if let Some(variants_fn) = desc.enum_variants {
+        let variants = variants_fn();
+        let count = variants.len().min(32);
+        buf[off] = count as u8;
+        off += 1;
+        for v in &variants[..count] {
+            buf[off] = v.value;
+            off += 1;
+            let vname = v.name.as_bytes();
+            let vname_len = vname.len().min(31);
+            buf[off] = vname_len as u8;
+            off += 1;
+            buf[off..off + vname_len].copy_from_slice(&vname[..vname_len]);
+            off += vname_len;
+        }
+    } else {
+        buf[off] = 0;
+        off += 1; // 0 variants
+    }
+
+    off
+}
 
 /// Encode GET_RESP or READ_RESP
 pub fn encode_value_resp(id: u16, value: &[u8], buf: &mut [u8]) -> usize {

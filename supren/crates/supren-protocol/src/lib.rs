@@ -12,15 +12,13 @@ pub mod codec;
 pub mod entity;
 pub mod frame;
 pub mod messages;
-pub mod profile_access;
-pub mod protocol_type;
 pub mod storage;
 
 pub use supren_protocol_derive::Protocol;
 
 pub use entity::{
-    DataType, EnumVariant, GroupInfo, ProtocolEnum, ProtocolSettings, SettingDescriptor,
-    ValidatorFn,
+    DataType, EntityKind, EntityValue, EnumVariant, FLAG_HAS_MAX, FLAG_HAS_MIN, FLAG_READONLY,
+    GroupInfo, ProtocolEnum, ProtocolSettings, SettingDescriptor, ValidatorFn,
 };
 pub use frame::{Frame, decode_frame, encode_frame};
 pub use messages::{MessageType, Request, Response};

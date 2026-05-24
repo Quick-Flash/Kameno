@@ -2,20 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Generic storage system for Protocol-derived entities.
+//! Storage key management for protocol entities.
 //!
-//! This module provides a flexible storage abstraction that works with any
-//! struct that implements both `Protocol` and serialization traits. It handles:
-//! - Type-safe entity registration via `StorageEntity` trait
-//! - Generic load/store operations
-//! - Automatic storage key management for instanced entities
-//! - Cache management with active instance tracking
-//!
-//! The storage backend is abstracted via the `StorageBackend` trait, allowing
-//! different implementations (flash, RAM, file system, etc.).
+//! Provides `StorageEntity` trait, `entity_key()` helper, and `StorageBackend`
+//! abstraction used by the firmware's flash storage layer.
 
 pub mod backend;
-pub mod cache;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +29,10 @@ pub enum StorageError {
     InvalidInstance,
     /// Entity not found
     NotFound,
+    /// Field is read-only
+    ReadOnly,
+    /// Value failed constraint validation
+    InvalidValue,
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;

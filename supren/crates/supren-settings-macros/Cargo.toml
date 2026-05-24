@@ -12,8 +12,6 @@ quote = "1.0"
 proc-macro2 = "1.0"
 
 [dev-dependencies]
-trybuild = "1.0"
-supren-settings = { path = "../supren-settings" }
 supren-protocol = { path = "../supren-protocol" }
 serde = { workspace = true }
 postcard = { workspace = true }

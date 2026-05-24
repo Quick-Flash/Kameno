@@ -4,12 +4,13 @@
 
 #![no_std]
 #![no_main]
-// TODO remove #![allow(clippy::too_many_arguments)] and handle all tasks better
 #![allow(clippy::too_many_arguments)]
 
 mod driver;
+mod protocol_handler;
 mod storage;
 mod tasks;
+mod telemetry;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_rp::clocks::{ClockConfig, CoreVoltage};

@@ -2,9 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-#![allow(dead_code)]
-// TODO, Remove this ^
-
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -22,8 +19,6 @@ use sequential_storage::{
 use serde::{Deserialize, Serialize};
 
 use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, VERSION};
-use supren_protocol::storage::StorageEntity;
-use supren_protocol::storage::backend::StorageBackend; // Trait for automatic storage key management
 
 // --- STORAGE CONFIGURATION ---
 // Auto-generated from memory.x by build.rs
@@ -67,72 +62,6 @@ pub enum StorageError {
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
-
-// --- PROTOCOL BACKEND ADAPTER ---
-
-/// FlashBackend adapts the existing storage system to the protocol's StorageBackend trait.
-/// This provides integration between the protocol system and the flash storage infrastructure.
-///
-/// # Implementation Note
-/// The protocol's StorageBackend trait is synchronous, but our flash storage operations are async.
-/// This adapter is designed to be used within protocol operations that have access to an async
-/// executor context (e.g., through embassy tasks or async handlers).
-///
-/// # Usage
-/// For async contexts, use `store_protocol_entity` and `load_protocol_entity` directly.
-/// The FlashBackend trait implementation is provided for protocol compatibility.
-pub struct FlashBackend;
-
-/// Stores a protocol entity to flash using the async storage system.
-/// This is the async version that should be used from embassy tasks.
-pub async fn store_protocol_entity<T>(
-    entity: &T,
-    instance: Option<usize>,
-) -> supren_protocol::storage::StorageResult<()>
-where
-    T: StorageEntity + Serialize,
-{
-    let key = supren_protocol::storage::entity_key::<T>(instance);
-    store_value(key, entity)
-        .await
-        .map_err(|_| supren_protocol::storage::StorageError::StorageFailed)
-}
-
-/// Loads a protocol entity from flash using the async storage system.
-/// This is the async version that should be used from embassy tasks.
-pub async fn load_protocol_entity<T>(
-    instance: Option<usize>,
-) -> supren_protocol::storage::StorageResult<Option<T>>
-where
-    T: StorageEntity + for<'de> Deserialize<'de>,
-{
-    let key = supren_protocol::storage::entity_key::<T>(instance);
-    Ok(load_value::<T>(key).await)
-}
-
-impl StorageBackend for FlashBackend {
-    fn store(&mut self, key: u16, data: &[u8]) -> supren_protocol::storage::StorageResult<()> {
-        // SYNC BRIDGE: This requires an async executor context.
-        // For actual usage, call store_protocol_entity from an async context instead.
-        // This trait implementation exists for protocol compatibility but should not be
-        // called directly - use the async functions above from embassy tasks.
-        let _ = (key, data);
-        Err(supren_protocol::storage::StorageError::StorageFailed)
-    }
-
-    fn load(
-        &mut self,
-        key: u16,
-        buffer: &mut [u8],
-    ) -> supren_protocol::storage::StorageResult<Option<usize>> {
-        // SYNC BRIDGE: This requires an async executor context.
-        // For actual usage, call load_protocol_entity from an async context instead.
-        // This trait implementation exists for protocol compatibility but should not be
-        // called directly - use the async functions above from embassy tasks.
-        let _ = (key, buffer);
-        Err(supren_protocol::storage::StorageError::StorageFailed)
-    }
-}
 
 // --- DRIVER GLOBALS ---
 pub type StorageFlash = Flash<'static, FLASH, Async, { FLASH_SIZE }>;
@@ -418,10 +347,6 @@ pub fn get_cached_app_cache() -> &'static AppCache {
     let ptr_usize = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
     let ptr = ptr_usize as *const AppCache;
     unsafe { &*ptr }
-}
-
-pub fn cache_version() -> usize {
-    CACHE_UPDATE_COUNT.load(Ordering::Relaxed)
 }
 
 // --- HIGH-LEVEL PROFILE API ---
