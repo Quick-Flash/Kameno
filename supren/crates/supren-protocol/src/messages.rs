@@ -39,6 +39,15 @@ pub enum MessageType {
     SetMultipleReq = 0x74,
     SetMultipleResp = 0x75,
 
+    ResetReq = 0x80,
+    ResetResp = 0x81,
+
+    SyncReq = 0x90,
+    SyncResp = 0x91,
+
+    ResetAllReq = 0x82,
+    ResetAllResp = 0x83,
+
     Error = 0xFF,
 }
 
@@ -70,6 +79,12 @@ impl MessageType {
             0x73 => Some(Self::GetAllDone),
             0x74 => Some(Self::SetMultipleReq),
             0x75 => Some(Self::SetMultipleResp),
+            0x80 => Some(Self::ResetReq),
+            0x81 => Some(Self::ResetResp),
+            0x82 => Some(Self::ResetAllReq),
+            0x83 => Some(Self::ResetAllResp),
+            0x90 => Some(Self::SyncReq),
+            0x91 => Some(Self::SyncResp),
             0xFF => Some(Self::Error),
             _ => None,
         }
@@ -88,7 +103,7 @@ pub enum Request {
     },
     Set {
         id: u16,
-        value: [u8; 64],
+        value: [u8; crate::entity::MAX_BYTES_LEN],
         len: usize,
     },
     Read {
@@ -109,6 +124,11 @@ pub enum Request {
         // Array of (id, value_len, value_bytes)
         items: [(u16, u8, [u8; 8]); 16],
     },
+    Reset {
+        id: u16,
+    },
+    ResetAll,
+    Sync,
 }
 
 #[derive(Debug)]
@@ -124,12 +144,11 @@ pub enum Response {
     },
     GetResp {
         id: u16,
-        value: [u8; 64],
+        value: [u8; crate::entity::MAX_BYTES_LEN],
         len: usize,
     },
     SetResp {
-        id: u16,    // Echo back which setting was set
-        status: u8, // 0 = success, error code otherwise
+        id: u16,
     },
     SetMultipleResp {
         success_count: u8,
@@ -156,4 +175,7 @@ pub enum ErrorCode {
     OutOfRange = 5,
     NotSubscribable = 6,
     BufferOverflow = 7,
+    StorageFailed = 8,
+    DuplicateRequest = 9,
+    QueueFull = 10,
 }

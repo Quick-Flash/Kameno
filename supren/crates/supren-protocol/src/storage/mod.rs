@@ -73,15 +73,6 @@ pub trait StorageEntity: ProtocolSettings + Clone + Sized + 'static {
     /// Number of instances (if instanced).
     /// Must be > 0 if IS_INSTANCED is true.
     const INSTANCE_COUNT: usize = 1;
-
-    /// Optional: Provide a const default value for initialization.
-    /// If not overridden, uses Clone of Default if available.
-    fn const_default() -> Self
-    where
-        Self: Default,
-    {
-        Self::default()
-    }
 }
 
 /// Calculate the storage key for a given entity and optional instance.

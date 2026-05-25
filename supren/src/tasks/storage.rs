@@ -2,55 +2,37 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use embassy_rp::flash::{Async, Flash};
 use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
-use postcard::experimental::max_size::MaxSize;
 use postcard::{from_bytes, to_slice};
 use sequential_storage::{
     cache::NoCache,
     map::{MapConfig, MapStorage},
 };
 use serde::{Deserialize, Serialize};
+use task_runtime::task_handle::TaskHandle;
 
-use supren_core::settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, VERSION};
+use supren_core::settings::{
+    AppCache, ESTIMATED_STORAGE_USAGE, GlobalSettings, MAX_ENTITY_SIZE, NUM_PROFILES, Profile,
+    VERSION,
+};
 
 // --- STORAGE CONFIGURATION ---
 // Auto-generated from memory.x by build.rs
 include!(concat!(env!("OUT_DIR"), "/storage_config.rs"));
 
-const ESTIMATED_FLASH_USAGE: usize = {
-    const ITEM_OVERHEAD: usize = 8; // Header + CRC
-    const ALIGNMENT: usize = 4;
-
-    // Calculate aligned size for each item
-    const fn aligned_size(data_size: usize) -> usize {
-        let total = data_size + ITEM_OVERHEAD;
-        total.div_ceil(ALIGNMENT) * ALIGNMENT
-    }
-
-    let global_settings_size = aligned_size(GlobalSettings::POSTCARD_MAX_SIZE);
-    let single_profile_size = aligned_size(Profile::POSTCARD_MAX_SIZE);
-
-    global_settings_size + (single_profile_size * NUM_PROFILES)
-};
-
 const _: () = assert!(
-    ESTIMATED_FLASH_USAGE <= STORAGE_SIZE,
+    ESTIMATED_STORAGE_USAGE <= STORAGE_SIZE,
     "Persistent storage overflow! Reduce persistent storage usage!"
 );
 
-// Maximum data size is the larger of GlobalSettings or a single Profile
-const MAX_DATA_SIZE: usize = const {
-    let global = GlobalSettings::POSTCARD_MAX_SIZE;
-    let profile = Profile::POSTCARD_MAX_SIZE;
-    if global > profile { global } else { profile }
-};
+use MAX_ENTITY_SIZE as MAX_DATA_SIZE;
 
 // --- ERROR TYPES ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +41,7 @@ pub enum StorageError {
     SerializationFailed,
     StorageFailed,
     InvalidProfileIndex,
+    QueueFull,
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
@@ -70,9 +53,8 @@ pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageMap>> = Mutex::
 
 // --- CACHING & SYNCHRONIZATION GLOBALS (Double Buffer) ---
 
-// Initialize with zeroed memory - will be properly initialized on mount
-static mut CACHE_BUFFER_A: AppCache = unsafe { MaybeUninit::zeroed().assume_init() };
-static mut CACHE_BUFFER_B: AppCache = unsafe { MaybeUninit::zeroed().assume_init() };
+static mut CACHE_BUFFER_A: AppCache = AppCache::const_default();
+static mut CACHE_BUFFER_B: AppCache = AppCache::const_default();
 
 // Atomic pointer to the currently active cache buffer.
 pub static ACTIVE_CACHE_PTR: AtomicUsize = AtomicUsize::new(0);
@@ -82,6 +64,51 @@ static WRITE_MUTEX: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
 // Atomic counter to track when the cache is updated.
 pub static CACHE_UPDATE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+// --- FLASH WRITE QUEUE ---
+// All persistent writes are offloaded here so the USB task never blocks on flash I/O.
+//
+// SINGLE-WRITER INVARIANT: only one task must call update_cache* / update_and_queue_* /
+// set_active_profile at a time. WRITE_MUTEX serialises the double-buffer swap, but a reader
+// that obtained a &'static AppCache pointer can race with a subsequent update_cache call that
+// reuses the same buffer. The caller must snapshot the cache (copy it to the stack) before
+// any await point to avoid holding a reference across a potential buffer reuse.
+
+struct FlashRequest {
+    key: u16,
+    data: [u8; MAX_DATA_SIZE],
+    len: usize,
+}
+
+impl FlashRequest {
+    fn new<T: serde::Serialize>(key: u16, value: &T) -> Option<Self> {
+        let mut data = [0u8; MAX_DATA_SIZE];
+        let bytes = to_slice(value, &mut data).ok()?;
+        Some(Self { key, len: bytes.len(), data })
+    }
+}
+
+const FLASH_QUEUE_DEPTH: usize = 8;
+static FLASH_QUEUE: Channel<CriticalSectionRawMutex, FlashRequest, FLASH_QUEUE_DEPTH> =
+    Channel::new();
+
+pub async fn run_storage_task(handle: &'static TaskHandle) {
+    use task_runtime::event_task;
+    event_task!(handle = handle, {
+        let req = FLASH_QUEUE.receive().await;
+        store_raw(req.key, &req.data[..req.len]).await.ok();
+    });
+}
+
+#[macro_export]
+macro_rules! define_storage_task {
+    () => {
+        #[embassy_executor::task]
+        pub async fn storage_task(handle: &'static task_runtime::task_handle::TaskHandle) {
+            $crate::tasks::storage::run_storage_task(handle).await;
+        }
+    };
+}
 
 // --- INITIALIZATION ---
 pub async fn init_storage<D>(
@@ -103,14 +130,6 @@ pub async fn init_storage<D>(
     );
     *STORAGE.lock().await = Some(storage);
 
-    // Initialize CACHE_BUFFER_A with defaults before setting pointer
-    // This ensures the pointer always points to valid data
-    unsafe {
-        let default_cache = AppCache::default();
-        core::ptr::write(&raw mut CACHE_BUFFER_A, default_cache);
-    }
-
-    // Set pointer to initialized buffer
     ACTIVE_CACHE_PTR.store(
         &raw const CACHE_BUFFER_A as *const _ as usize,
         Ordering::Release,
@@ -127,15 +146,27 @@ pub async fn init_storage<D>(
     };
 
     if !has_correct_version {
-        // First boot - initialize with defaults
-        // Store default global settings
+        // Write defaults directly to flash, bypassing dirty tracking.
+        // store_global_settings / store_profile skip the write when the cache already
+        // matches — which it does on startup (cache = const_default). Using store_value
+        // directly ensures old flash contents are always overwritten on first boot or
+        // after a firmware version change.
         let default_settings = GlobalSettings::default();
-        store_global_settings(&default_settings).await.ok();
+        store_value(
+            supren_protocol::storage::entity_key::<GlobalSettings>(None),
+            &default_settings,
+        )
+        .await
+        .ok();
 
-        // Store default profiles
         for i in 0..NUM_PROFILES {
             let default_profile = Profile::default();
-            store_profile(i, &default_profile).await.ok();
+            store_value(
+                supren_protocol::storage::entity_key::<Profile>(Some(i)),
+                &default_profile,
+            )
+            .await
+            .ok();
         }
     }
 
@@ -149,13 +180,15 @@ pub async fn refresh_cache() {
     let global_settings =
         load_value::<GlobalSettings>(supren_protocol::storage::entity_key::<GlobalSettings>(None))
             .await
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .validate();
 
     let active_profile = load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(
         Some(global_settings.active_profile as usize),
     ))
     .await
-    .unwrap_or_default();
+    .unwrap_or_default()
+    .validate();
 
     let new_cache = AppCache {
         global_settings,
@@ -229,91 +262,31 @@ async fn update_cache_with_data(new_cache: AppCache) {
     .await
 }
 
-// Updates only GlobalSettings, copying active_profile bytes from the current buffer.
-// Avoids cloning Profile — copies its bytes directly from the active buffer into inactive.
+// Updates only GlobalSettings, preserving the cached profile from the active buffer.
 async fn update_cache_direct_settings(new_settings: &GlobalSettings) {
-    let _guard = WRITE_MUTEX.lock().await;
-
-    unsafe {
-        let buffer_a_addr = &raw const CACHE_BUFFER_A as *const _ as usize;
-        let buffer_b_addr = &raw const CACHE_BUFFER_B as *const _ as usize;
-
-        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == buffer_a_addr {
-            buffer_b_addr
-        } else {
-            buffer_a_addr
-        };
-
-        // Validate that current_ptr points to a valid buffer
-        if current_ptr != buffer_a_addr && current_ptr != buffer_b_addr {
-            // Pointer corruption - reinitialize to buffer A
-            ACTIVE_CACHE_PTR.store(buffer_a_addr, Ordering::Release);
-            return;
-        }
-
-        // Copy only the active_profiles field from current cache
-        (*(inactive_ptr as *mut AppCache)).active_profiles =
-            (*(current_ptr as *const AppCache)).active_profiles;
-
-        // Update just the global settings
-        (*(inactive_ptr as *mut AppCache)).global_settings = *new_settings;
-
-        ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
-    }
-
-    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
+    let settings = *new_settings;
+    update_cache(|current, inactive| {
+        inactive.global_settings = settings;
+        inactive.active_profiles = current.active_profiles;
+    })
+    .await
 }
 
-// Updates only the active Profile, copying global_settings bytes from the current buffer.
-// Avoids cloning GlobalSettings — copies its bytes directly from the active buffer into inactive.
+// Updates only the active Profile, preserving global settings from the active buffer.
 async fn update_active_profile_in_cache(profile: &Profile) {
-    let _guard = WRITE_MUTEX.lock().await;
-
-    unsafe {
-        let buffer_a_addr = &raw const CACHE_BUFFER_A as *const _ as usize;
-        let buffer_b_addr = &raw const CACHE_BUFFER_B as *const _ as usize;
-
-        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == buffer_a_addr {
-            buffer_b_addr
-        } else {
-            buffer_a_addr
-        };
-
-        // Validate that current_ptr points to a valid buffer
-        if current_ptr != buffer_a_addr && current_ptr != buffer_b_addr {
-            // Pointer corruption - reinitialize to buffer A
-            ACTIVE_CACHE_PTR.store(buffer_a_addr, Ordering::Release);
-            return;
-        }
-
-        // Copy only the global_settings field from current cache
-        (*(inactive_ptr as *mut AppCache)).global_settings =
-            (*(current_ptr as *const AppCache)).global_settings;
-
-        // Update just the active profile
-        (*(inactive_ptr as *mut AppCache)).active_profiles = *profile;
-
-        ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
-    }
-
-    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
+    let profile = *profile;
+    update_cache(|current, inactive| {
+        inactive.global_settings = current.global_settings;
+        inactive.active_profiles = profile;
+    })
+    .await
 }
 
 // --- LOW-LEVEL STORAGE API (Writes to Flash) ---
 
-// Generic store function — does NOT update the cache.
-pub async fn store_value<T>(key: u16, value: &T) -> StorageResult<()>
-where
-    T: Serialize,
-{
+async fn store_raw(key: u16, bytes: &[u8]) -> StorageResult<()> {
     let mut storage = STORAGE.lock().await;
     if let Some(map_storage) = storage.as_mut() {
-        let mut serialize_buffer = [0u8; MAX_DATA_SIZE];
-        let bytes: &[u8] = to_slice(value, &mut serialize_buffer)
-            .map_err(|_| StorageError::SerializationFailed)?;
-
         let mut storage_buffer = [0u8; MAX_DATA_SIZE];
         map_storage
             .store_item(&mut storage_buffer, &key, &bytes)
@@ -322,6 +295,16 @@ where
     } else {
         Err(StorageError::FlashNotInitialized)
     }
+}
+
+// Serialize + store. Used only during init (not the queue path).
+pub async fn store_value<T>(key: u16, value: &T) -> StorageResult<()>
+where
+    T: Serialize,
+{
+    let mut buf = [0u8; MAX_DATA_SIZE];
+    let bytes = to_slice(value, &mut buf).map_err(|_| StorageError::SerializationFailed)?;
+    store_raw(key, bytes).await
 }
 
 pub async fn load_value<T>(key: u16) -> Option<T>
@@ -342,9 +325,28 @@ where
     }
 }
 
+// --- QUEUE INSPECTION ---
+
+pub fn flash_queue_len() -> usize {
+    FLASH_QUEUE.len()
+}
+
+/// Yields until the flash write queue is fully drained.
+pub async fn wait_for_flash_queue_empty() {
+    loop {
+        if FLASH_QUEUE.is_empty() {
+            return;
+        }
+        embassy_time::Timer::after_millis(5).await;
+    }
+}
+
 // --- ZERO-COST READER API ---
 pub fn get_cached_app_cache() -> &'static AppCache {
     let ptr_usize = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
+    // Zero pointer means init_storage has not run. Panic in both debug and release — a null
+    // deref here is UB; a panic at least gives a defined failure mode.
+    assert!(ptr_usize != 0, "get_cached_app_cache called before init_storage");
     let ptr = ptr_usize as *const AppCache;
     unsafe { &*ptr }
 }
@@ -356,52 +358,24 @@ pub fn get_cached_active_profile() -> &'static Profile {
     &get_cached_app_cache().active_profiles
 }
 
-/// Stores a single profile to flash at the given index.
-/// If the index matches the currently active profile, also updates the cache.
-pub async fn store_profile(index: usize, profile: &Profile) -> StorageResult<()> {
-    validate_profile_index(index)?;
-
-    let result = store_value(
-        supren_protocol::storage::entity_key::<Profile>(Some(index)),
-        profile,
-    )
-    .await;
-
-    if result.is_ok() {
-        let active_index = get_cached_app_cache().global_settings.active_profile as usize;
-        if index == active_index {
-            update_active_profile_in_cache(profile).await;
-        }
-    }
-    result
-}
-
-/// Private — writes a profile to flash without touching the cache.
-/// Use only when a full cache update is about to follow (e.g. set_active_profile),
-/// to avoid a spurious intermediate cache swap.
-async fn store_profile_raw(index: usize, profile: &Profile) -> StorageResult<()> {
-    validate_profile_index(index)?;
-    store_value(
-        supren_protocol::storage::entity_key::<Profile>(Some(index)),
-        profile,
-    )
-    .await
-}
-
-/// Updates the current active profile by applying a modification function,
-/// updates the in-memory cache, and then saves the result to flash.
-pub async fn update_and_store_active_profile<F>(updater: F) -> StorageResult<()>
+/// Updates the active profile in-memory and enqueues a flash write.
+/// Enqueues before updating the cache so that a full queue leaves state fully consistent.
+/// Returns immediately after the cache update; flash I/O happens in the storage task.
+pub async fn update_and_queue_active_profile<F>(updater: F) -> StorageResult<()>
 where
     F: FnOnce(&mut Profile),
 {
-    // Single necessary clone — we need a mutable local copy to apply the closure,
-    // since the cache is a shared static that can only be read, not mutated in place.
-    let mut updated_profile = *get_cached_active_profile();
-
-    updater(&mut updated_profile);
-
+    let mut updated = *get_cached_active_profile();
+    updater(&mut updated);
+    if updated == *get_cached_active_profile() {
+        return Ok(());
+    }
     let active_index = get_cached_global_settings().active_profile as usize;
-    store_profile(active_index, &updated_profile).await
+    let req = FlashRequest::new(supren_protocol::storage::entity_key::<Profile>(Some(active_index)), &updated)
+        .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE.try_send(req).map_err(|_| StorageError::QueueFull)?;
+    update_active_profile_in_cache(&updated).await;
+    Ok(())
 }
 
 // --- HIGH-LEVEL GLOBAL SETTINGS API ---
@@ -420,83 +394,109 @@ fn validate_profile_index(index: usize) -> StorageResult<()> {
     }
 }
 
-/// Stores global settings to flash. Triggers a cache update on success.
-pub async fn store_global_settings(settings: &GlobalSettings) -> StorageResult<()> {
-    validate_profile_index(settings.active_profile as usize)?;
-
-    let result = store_value(
-        supren_protocol::storage::entity_key::<GlobalSettings>(None),
-        settings,
-    )
-    .await;
-
-    if result.is_ok() {
-        update_cache_direct_settings(settings).await;
-    }
-    result
-}
-
-/// Updates global settings by applying a modification function,
-/// updates the in-memory cache, and saves the result to flash.
-pub async fn update_and_store_global_settings<F>(updater: F) -> StorageResult<()>
+/// Updates global settings in-memory and enqueues a flash write.
+/// Enqueues before updating the cache so that a full queue leaves state fully consistent.
+/// Returns immediately after the cache update; flash I/O happens in the storage task.
+pub async fn update_and_queue_global_settings<F>(updater: F) -> StorageResult<()>
 where
     F: FnOnce(&mut GlobalSettings),
 {
-    // Single necessary clone — same rationale as update_and_store_active_profile.
-    let mut updated_settings = *get_cached_global_settings();
+    let mut updated = *get_cached_global_settings();
+    updater(&mut updated);
+    validate_profile_index(updated.active_profile as usize)?;
+    if updated == *get_cached_global_settings() {
+        return Ok(());
+    }
+    let req = FlashRequest::new(supren_protocol::storage::entity_key::<GlobalSettings>(None), &updated)
+        .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE.try_send(req).map_err(|_| StorageError::QueueFull)?;
+    update_cache_direct_settings(&updated).await;
+    Ok(())
+}
 
-    updater(&mut updated_settings);
+// --- Factory Reset ---
 
-    store_global_settings(&updated_settings).await
+/// Reset GlobalSettings and the active Profile to firmware defaults.
+/// Enqueues two flash writes (settings + active profile). Requires 2 free queue slots.
+pub async fn reset_all_to_defaults() -> StorageResult<()> {
+    let default_settings = GlobalSettings::default();
+    let default_profile = Profile::default();
+
+    if FLASH_QUEUE.len() + 2 > FLASH_QUEUE_DEPTH {
+        return Err(StorageError::QueueFull);
+    }
+
+    let active_index = get_cached_global_settings().active_profile as usize;
+
+    let req_s = FlashRequest::new(supren_protocol::storage::entity_key::<GlobalSettings>(None), &default_settings)
+        .ok_or(StorageError::SerializationFailed)?;
+    let req_p = FlashRequest::new(supren_protocol::storage::entity_key::<Profile>(Some(active_index)), &default_profile)
+        .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE.try_send(req_s).map_err(|_| StorageError::QueueFull)?;
+    FLASH_QUEUE.try_send(req_p).map_err(|_| StorageError::QueueFull)?;
+
+    update_cache_with_data(AppCache {
+        global_settings: default_settings,
+        active_profiles: default_profile,
+    })
+    .await;
+
+    Ok(())
 }
 
 // --- Active Profile Switching ---
 
 /// Change the active profile to a new index.
-/// This will:
-/// 1. Save the current active profile (from cache) to flash.
-/// 2. Load the new profile from flash.
-/// 3. Update GlobalSettings with the new index and save to flash.
-/// 4. Atomically update the cache with both new settings and new profile in a
-///    single mutex acquisition — no intermediate state is ever visible to readers.
+/// Loads the new profile from flash, atomically updates the cache, then enqueues
+/// two flash writes (old profile flush, then settings commit) in the correct order.
 pub async fn set_active_profile(new_index: u8) -> StorageResult<()> {
     validate_profile_index(new_index as usize)?;
 
-    let current_cache = get_cached_app_cache();
-    let old_index = current_cache.global_settings.active_profile;
+    // Require 2 free slots before touching the cache: if the queue is too full we would
+    // be forced to block or leave the cache/flash in an inconsistent state.
+    // The USB task is the sole writer, so no concurrent producer can fill the gap between
+    // this check and the try_send calls below.
+    if FLASH_QUEUE.len() + 2 > FLASH_QUEUE_DEPTH {
+        return Err(StorageError::QueueFull);
+    }
 
-    // 1. Save current active profile to flash.
-    //    Use store_profile_raw to skip the intermediate cache update — we're about
-    //    to replace the entire cache atomically below, so the extra swap would be
-    //    spurious and waste a WRITE_MUTEX acquisition + atomic pointer swap.
-    store_profile_raw(old_index as usize, &current_cache.active_profiles).await?;
+    // Snapshot current state before any await point to avoid holding a stale reference.
+    let old_index;
+    let old_profile;
+    {
+        let snap = get_cached_app_cache();
+        old_index = snap.global_settings.active_profile as usize;
+        old_profile = snap.active_profiles;
+    }
 
-    // 2. Load the new profile before updating settings (avoids any race window).
+    // Load the new profile from flash (read-only, does not modify cache).
     let new_profile = load_value::<Profile>(supren_protocol::storage::entity_key::<Profile>(Some(
         new_index as usize,
     )))
     .await
-    .unwrap_or_default();
+    .unwrap_or_default()
+    .validate();
 
-    // 3. Build updated settings.
-    let mut new_settings = current_cache.global_settings;
+    // Re-read settings after the await in case another task updated them.
+    let mut new_settings = *get_cached_global_settings();
     new_settings.active_profile = new_index;
 
-    // 4. Store new settings to flash.
-    store_value(
-        supren_protocol::storage::entity_key::<GlobalSettings>(None),
-        &new_settings,
-    )
-    .await?;
-
-    // 5. Single atomic cache update — one WRITE_MUTEX acquisition, one pointer swap.
-    //    Both fields are updated together so there is no window where the active_profiles
-    //    index and the cached profile are mismatched.
+    // Single atomic cache update — one WRITE_MUTEX acquisition, one pointer swap.
     update_cache_with_data(AppCache {
         global_settings: new_settings,
         active_profiles: new_profile,
     })
     .await;
+
+    // Enqueue flash writes in commit order: old profile before settings.
+    // The storage task processes these in FIFO order, so the old profile is always
+    // persisted before the settings record that changes the active index.
+    let req_old = FlashRequest::new(supren_protocol::storage::entity_key::<Profile>(Some(old_index)), &old_profile)
+        .ok_or(StorageError::SerializationFailed)?;
+    let req_new = FlashRequest::new(supren_protocol::storage::entity_key::<GlobalSettings>(None), &new_settings)
+        .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE.try_send(req_old).map_err(|_| StorageError::QueueFull)?;
+    FLASH_QUEUE.try_send(req_new).map_err(|_| StorageError::QueueFull)?;
 
     Ok(())
 }

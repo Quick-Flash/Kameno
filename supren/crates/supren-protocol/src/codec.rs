@@ -4,6 +4,100 @@
 
 use crate::messages::{MessageType, Request};
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{Frame, MAX_FRAME_SIZE, MAX_PAYLOAD_SIZE, decode_frame, encode_frame};
+
+    #[test]
+    fn test_encode_value_chunk_count_correct() {
+        let values: &[(u16, &[u8])] = &[(1, &[10u8]), (2, &[20u8, 21u8]), (3, &[30u8])];
+        let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
+        encode_value_chunk(values, &mut buf);
+        assert_eq!(buf[0], 3);
+    }
+
+    #[test]
+    fn test_encode_value_chunk_trailing_slot_bytes_zeroed() {
+        let values: &[(u16, &[u8])] = &[(42, &[1u8, 2u8, 3u8])];
+        let mut buf = [0xFFu8; VALUE_CHUNK_MAX_SIZE];
+        encode_value_chunk(values, &mut buf);
+        // slot at offset=1: id(2)+len(1)+value(3)+padding(5) = 11 bytes
+        assert_eq!(&buf[7..12], &[0u8; 5]);
+    }
+
+    #[test]
+    fn test_encode_value_chunk_empty_returns_zero() {
+        let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
+        assert_eq!(encode_value_chunk(&[], &mut buf), 0);
+    }
+
+    #[test]
+    fn test_encode_value_chunk_max_items() {
+        let data = [0u8; 8];
+        let pairs: [(u16, &[u8]); VALUE_CHUNK_MAX_ITEMS] =
+            core::array::from_fn(|i| (i as u16 + 1, data.as_slice()));
+        let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
+        let len = encode_value_chunk(&pairs, &mut buf);
+        assert_eq!(buf[0], VALUE_CHUNK_MAX_ITEMS as u8);
+        assert_eq!(len, 1 + VALUE_CHUNK_MAX_ITEMS * 11);
+    }
+
+    #[test]
+    fn test_encode_event_max_value() {
+        let value = [1u8; 8];
+        let mut buf = [0u8; EVENT_MAX_SIZE];
+        let len = encode_event(42, &value, &mut buf);
+        assert_eq!(len, 11);
+        assert_eq!(buf[2], 8);
+        assert_eq!(&buf[3..11], &[1u8; 8]);
+    }
+
+    #[test]
+    fn test_encode_event_partial_value() {
+        let value = [5u8, 6u8, 7u8];
+        let mut buf = [0u8; EVENT_MAX_SIZE];
+        let len = encode_event(99, &value, &mut buf);
+        assert_eq!(len, 6);
+        assert_eq!(buf[2], 3);
+        assert_eq!(&buf[3..6], &[5u8, 6u8, 7u8]);
+    }
+
+    #[test]
+    fn test_frame_roundtrip() {
+        let payload = [1u8, 2u8, 3u8, 4u8, 5u8];
+        let frame = Frame::new(0x42, 0x07, &payload);
+        let mut out = [0u8; MAX_FRAME_SIZE];
+        let len = encode_frame(frame, &mut out).unwrap();
+        let decoded = decode_frame(&mut out[..len]).unwrap();
+        assert_eq!(decoded.msg_type, 0x42);
+        assert_eq!(decoded.seq, 0x07);
+        assert_eq!(decoded.payload, &payload);
+    }
+
+    #[test]
+    fn test_frame_max_payload_fits() {
+        let payload = [0xABu8; MAX_PAYLOAD_SIZE];
+        let frame = Frame::new(0x01, 0x00, &payload);
+        let mut out = [0u8; MAX_FRAME_SIZE];
+        let len = encode_frame(frame, &mut out)
+            .expect("max payload must encode without overflow");
+        assert!(len <= MAX_FRAME_SIZE);
+    }
+}
+
+/// Exact buffer size required by `encode_event`: id(2) + len(1) + value(8).
+pub const EVENT_MAX_SIZE: usize = 11;
+
+/// Upper bound for `encode_entity_info`:
+///   base(22) + name_len(1) + name(63) + variant_count(1) + variants(32 × (value:1 + name_len:1 + name:31))
+pub const ENTITY_INFO_MAX_SIZE: usize = 22 + 1 + 63 + 1 + 32 * (1 + 1 + 31);
+
+/// Maximum items per `encode_value_chunk` call.
+pub const VALUE_CHUNK_MAX_ITEMS: usize = 16;
+/// Exact buffer size required by `encode_value_chunk`: count(1) + items(N × 11).
+pub const VALUE_CHUNK_MAX_SIZE: usize = 1 + VALUE_CHUNK_MAX_ITEMS * 11;
+
 /// Decode request from frame payload
 pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
     let msg_type = MessageType::from_u8(msg_type)?;
@@ -31,7 +125,10 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
             }
             let id = u16::from_le_bytes([payload[0], payload[1]]);
             let value_len = payload.len() - 2;
-            let mut value = [0u8; 64];
+            if value_len > crate::entity::MAX_BYTES_LEN {
+                return None;
+            }
+            let mut value = [0u8; crate::entity::MAX_BYTES_LEN];
             value[..value_len].copy_from_slice(&payload[2..]);
             Some(Request::Set {
                 id,
@@ -64,6 +161,15 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         MessageType::ListSubsReq => Some(Request::ListSubscriptions),
         MessageType::GetAllSettingsReq => Some(Request::GetAllSettings),
         MessageType::GetAllTelemetryReq => Some(Request::GetAllTelemetry),
+        MessageType::ResetReq => {
+            if payload.len() < 2 {
+                return None;
+            }
+            let id = u16::from_le_bytes([payload[0], payload[1]]);
+            Some(Request::Reset { id })
+        }
+        MessageType::SyncReq => Some(Request::Sync),
+        MessageType::ResetAllReq => Some(Request::ResetAll),
         MessageType::SetMultipleReq => {
             if payload.is_empty() {
                 return None;
@@ -181,10 +287,10 @@ pub fn encode_value_resp(id: u16, value: &[u8], buf: &mut [u8]) -> usize {
     2 + len
 }
 
-/// Encode SET_RESP
-pub fn encode_set_resp(id: u16, status: u8, buf: &mut [u8]) -> usize {
+/// Encode SET_RESP — status byte is always 0 (errors are sent as Error frames instead).
+pub fn encode_set_resp(id: u16, buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&id.to_le_bytes());
-    buf[2] = status;
+    buf[2] = 0;
     3
 }
 
@@ -212,34 +318,71 @@ pub fn encode_error(code: u8, id: Option<u16>, buf: &mut [u8]) -> usize {
     }
 }
 
-/// Encode VALUE_CHUNK (bulk get response)
-/// Format: \[count:u8, (id:u16, len:u8, value\[8\]:u8)...\]
-pub fn encode_value_chunk(values: &[(u16, &[u8])], buf: &mut [u8]) -> usize {
-    if values.is_empty() || values.len() > 16 {
+/// Encode VALUE_CHUNK (bulk get response).
+/// Format: [count:u8, (id:u16, len:u8, value[8]:u8)...]
+/// The typed buffer guarantees it can always hold up to `VALUE_CHUNK_MAX_ITEMS` items.
+pub fn encode_value_chunk(values: &[(u16, &[u8])], buf: &mut [u8; VALUE_CHUNK_MAX_SIZE]) -> usize {
+    if values.is_empty() {
         return 0;
     }
-
-    buf[0] = values.len() as u8;
+    let count = values.len().min(VALUE_CHUNK_MAX_ITEMS);
+    buf[0] = count as u8;
     let mut offset = 1;
-
-    for (id, value) in values {
-        if offset + 11 > buf.len() {
-            break;
-        }
-
+    for (id, value) in &values[..count] {
         buf[offset..offset + 2].copy_from_slice(&id.to_le_bytes());
         let len = value.len().min(8);
         buf[offset + 2] = len as u8;
         buf[offset + 3..offset + 3 + len].copy_from_slice(&value[..len]);
-
+        buf[offset + 3 + len..offset + 11].fill(0);
         offset += 11;
     }
-
     offset
+}
+
+/// Encode RESET_ALL_RESP: [status:1]  (0 = ok)
+pub fn encode_reset_all_resp(status: u8, buf: &mut [u8]) -> usize {
+    buf[0] = status;
+    1
+}
+
+/// Encode SYNC_RESP: [queue_len:1]
+pub fn encode_sync_resp(queue_len: u8, buf: &mut [u8]) -> usize {
+    buf[0] = queue_len;
+    1
 }
 
 /// Encode GET_ALL_DONE
 pub fn encode_get_all_done(total_count: u16, buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&total_count.to_le_bytes());
     2
+}
+
+/// Encode SUB_RESP: [id:2][status:1]
+pub fn encode_sub_resp(id: u16, status: u8, buf: &mut [u8]) -> usize {
+    buf[0..2].copy_from_slice(&id.to_le_bytes());
+    buf[2] = status;
+    3
+}
+
+/// Encode LIST_SUBS_RESP: [count:1, (id:u16, rate_hz:u16)...]
+pub fn encode_list_subs_resp(subs: &[(u16, u16)], buf: &mut [u8]) -> usize {
+    let count = subs.len().min(16);
+    buf[0] = count as u8;
+    let mut off = 1;
+    for (id, rate_hz) in &subs[..count] {
+        buf[off..off + 2].copy_from_slice(&id.to_le_bytes());
+        buf[off + 2..off + 4].copy_from_slice(&rate_hz.to_le_bytes());
+        off += 4;
+    }
+    off
+}
+
+/// Encode EVENT: [id:2][len:1][value:N]
+/// The typed buffer guarantees the 11-byte capacity needed for a full event.
+pub fn encode_event(id: u16, value: &[u8], buf: &mut [u8; EVENT_MAX_SIZE]) -> usize {
+    buf[0..2].copy_from_slice(&id.to_le_bytes());
+    let len = value.len().min(8);
+    buf[2] = len as u8;
+    buf[3..3 + len].copy_from_slice(&value[..len]);
+    3 + len
 }

@@ -42,10 +42,6 @@ impl ProtocolSettings for SimpleSettings {
 
 impl StorageEntity for SimpleSettings {
     const STORAGE_KEY: u16 = 1;
-
-    fn const_default() -> Self {
-        Self::const_default()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,10 +76,6 @@ impl StorageEntity for ProfileData {
     const STORAGE_KEY: u16 = 100;
     const IS_INSTANCED: bool = true;
     const INSTANCE_COUNT: usize = 4;
-
-    fn const_default() -> Self {
-        Self::const_default()
-    }
 }
 
 // Tests

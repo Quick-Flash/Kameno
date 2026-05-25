@@ -7,8 +7,8 @@
 #![allow(clippy::too_many_arguments)]
 
 mod driver;
+mod panic_handler;
 mod protocol_handler;
-mod storage;
 mod tasks;
 mod telemetry;
 
@@ -28,24 +28,23 @@ use defmt_rtt as _;
 use embassy_rp::peripherals::PIO0;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use panic_probe as _;
 
 use driver::smart_led::LedColor;
 use tasks::main_loop_task;
 
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
-use storage::init_storage;
+use tasks::storage::init_storage;
 use task_runtime::cpu_monitor::CpuStats;
-// Import from core
 use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
 
-pub const CORE0_TASK_LEN: usize = 1;
-pub const CORE1_TASK_LEN: usize = 6;
+// Core 0: UI + storage (display, buttons, flash, USB, audio).
+// Core 1: app logic now; radio stack (stick reading, mixing, ELRS) later.
+pub const CORE0_TASK_LEN: usize = 7;
+pub const CORE1_TASK_LEN: usize = 1;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
 pub const TOTAL_CORES: usize = 2;
 
-// Generate the task function
 define_cpu_monitor_task!(task_count = TOTAL_TASKS, core_count = TOTAL_CORES);
 pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTAL_CORES>> =
     Signal::new();
@@ -82,8 +81,11 @@ define_mcp23017_task!(
 define_neopixel_task!(pin = PIN_21, dma = DMA_CH1, pio = PIO0, sm = 0, irq = Irqs);
 
 define_usb_task!(usb = USB, irq = Irqs);
+define_storage_task!();
 
-// Bind interrupts
+static mut CORE1_STACK: Stack<4096> = Stack::new();
+static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
+
 bind_interrupts!(pub struct Irqs {
     I2C1_IRQ => i2c::InterruptHandler<I2C1>;
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
@@ -92,10 +94,6 @@ bind_interrupts!(pub struct Irqs {
     USBCTRL_IRQ => usb::InterruptHandler<embassy_rp::peripherals::USB>;
 });
 
-// Stack for core 1
-static mut CORE1_STACK: Stack<4096> = Stack::new();
-static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
-
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let mut config = RpConfig::new(ClockConfig::system_freq(275_000_000).unwrap());
@@ -103,8 +101,11 @@ async fn main(spawner: Spawner) {
 
     let p = embassy_rp::init(config);
 
-    // Initialize persistent storage - use a different DMA channel than display
+    let (crash_count, crash_info) = panic_handler::read_crash_record();
+
     init_storage(p.FLASH, p.DMA_CH2, Irqs).await;
+
+    telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
 
     spawn_core1(
         p.CORE1,
@@ -118,28 +119,8 @@ async fn main(spawner: Spawner) {
                     task_count = CORE1_TASK_LEN,
                     tasks = [
                         {
-                            name = "CPU_MONITOR",
-                            task = cpu_monitor_task(1_000_000, &CPU_STATE)
-                        },
-                        {
-                           name = "DISPLAY",
-                            task = display_task(p.SPI0, p.PIN_22, p.PIN_23, p.DMA_CH0, Irqs, p.PIN_20, p.PIN_25, p.PIN_24)
-                        },
-                        {
-                            name = "MCP23017",
-                            task = mcp23017_task(p.I2C1, p.PIN_3, p.PIN_2, p.PIN_5, p.PIN_6, Irqs)
-                        },
-                        {
-                            name = "NEOPIXEL",
-                            task = neopixel_task(p.PIN_21, p.DMA_CH1, p.PIO0, Irqs)
-                        },
-                        {
-                            name = "DFPLAYER",
-                            task = dfplayer_task(p.UART0, p.PIN_0, p.PIN_1, p.PIN_8, Irqs)
-                        },
-                        {
-                            name = "USB",
-                            task = usb_task(p.USB, Irqs)
+                            name = "MAIN_LOOP",
+                            task = main_loop_task()
                         },
                     ]
                 );
@@ -153,8 +134,32 @@ async fn main(spawner: Spawner) {
         task_count = CORE0_TASK_LEN,
         tasks = [
             {
-                name = "MAIN_LOOP",
-                task = main_loop_task()
+                name = "CPU_MONITOR",
+                task = cpu_monitor_task(1_000_000, &CPU_STATE)
+            },
+            {
+                name = "DISPLAY",
+                task = display_task(p.SPI0, p.PIN_22, p.PIN_23, p.DMA_CH0, Irqs, p.PIN_20, p.PIN_25, p.PIN_24)
+            },
+            {
+                name = "MCP23017",
+                task = mcp23017_task(p.I2C1, p.PIN_3, p.PIN_2, p.PIN_5, p.PIN_6, Irqs)
+            },
+            {
+                name = "NEOPIXEL",
+                task = neopixel_task(p.PIN_21, p.DMA_CH1, p.PIO0, Irqs)
+            },
+            {
+                name = "DFPLAYER",
+                task = dfplayer_task(p.UART0, p.PIN_0, p.PIN_1, p.PIN_8, Irqs)
+            },
+            {
+                name = "USB",
+                task = usb_task(p.USB, Irqs)
+            },
+            {
+                name = "STORAGE",
+                task = storage_task()
             },
         ]
     );

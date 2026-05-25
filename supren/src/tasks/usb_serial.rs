@@ -10,15 +10,27 @@ use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-use supren_core::settings::{all_setting_descriptors, dispatch_get};
+use supren_core::settings::{
+    all_setting_descriptors, dispatch_get, find_setting_descriptor,
+};
 use supren_protocol::{
-    codec::{decode_request, encode_entity_info, encode_get_all_done, encode_value_chunk},
+    codec::{
+        decode_request, encode_entity_info, encode_error, encode_event, encode_get_all_done,
+        encode_list_subs_resp, encode_reset_all_resp, encode_sub_resp, encode_sync_resp,
+        encode_value_chunk, encode_value_resp, ENTITY_INFO_MAX_SIZE, EVENT_MAX_SIZE,
+        VALUE_CHUNK_MAX_SIZE,
+    },
     frame::{CobsDecoder, MAX_FRAME_SIZE, decode_frame, encode_frame},
-    messages::MessageType,
+    messages::{ErrorCode, MessageType},
+    DataType,
 };
 
+use embassy_time::Instant;
+
 use crate::protocol_handler::handle_request;
-use crate::storage::get_cached_app_cache;
+use crate::tasks::storage::{
+    flash_queue_len, get_cached_app_cache, reset_all_to_defaults, wait_for_flash_queue_empty,
+};
 use crate::telemetry::SYSTEM_TELEMETRY;
 
 #[macro_export]
@@ -93,6 +105,67 @@ pub async fn usb_task_impl<USB, IRQ>(
     embassy_futures::join::join(usb_fut, serial_fut).await;
 }
 
+// ── Subscription tracking ─────────────────────────────────────────────────────
+
+const MAX_SUBS: usize = 16;
+
+#[derive(Copy, Clone)]
+struct Sub {
+    id: u16,
+    rate_hz: u16,
+    last_value: [u8; 8],
+    last_len: usize,
+    last_event_at: Instant,
+    pending_initial: bool,
+}
+
+struct Subs {
+    entries: [Option<Sub>; MAX_SUBS],
+}
+
+impl Subs {
+    const fn new() -> Self {
+        Self {
+            entries: [None; MAX_SUBS],
+        }
+    }
+
+    fn add(&mut self, id: u16, rate_hz: u16) -> bool {
+        // Update rate_hz if already subscribed; re-arm initial event so host gets current value.
+        if let Some(sub) = self.entries.iter_mut().flatten().find(|s| s.id == id) {
+            sub.rate_hz = rate_hz;
+            sub.pending_initial = true;
+            return true;
+        }
+
+        if let Some(slot) = self.entries.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(Sub {
+                id,
+                rate_hz,
+                last_value: [0u8; 8],
+                last_len: 0,
+                last_event_at: Instant::now(),
+                pending_initial: true,
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    fn remove(&mut self, id: u16) {
+        if let Some(slot) = self.entries.iter_mut().find(|s| s.is_some_and(|e| e.id == id)) {
+            *slot = None;
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.entries.iter().filter(|s| s.is_some()).count()
+    }
+}
+
+// ── Protocol loop ─────────────────────────────────────────────────────────────
+
 async fn run_protocol<'d, D: embassy_usb::driver::Driver<'d>>(
     handle: &'static TaskHandle,
     mut class: CdcAcmClass<'d, D>,
@@ -112,60 +185,197 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
     rx_buf: &mut [u8; 64],
     decoder: &mut CobsDecoder,
 ) -> Result<(), ()> {
+    let mut subs = Subs::new();
+    let mut last_write_seq: Option<u8> = None;
+
     loop {
-        let n = class.read_packet(rx_buf).await.map_err(|_| ())?;
+        use embassy_futures::select::{Either, select};
 
-        for &byte in &rx_buf[..n] {
-            if let Some(_frame_len) = decoder.feed(byte) {
-                let frame_buf = decoder.buffer_mut();
-                if let Ok(frame) = decode_frame(frame_buf) {
-                    let msg_type = frame.msg_type;
-                    let seq = frame.seq;
-                    let payload = frame.payload;
-
-                    if let Some(request) = decode_request(msg_type, payload) {
-                        dispatch_request(class, request, seq).await?;
+        match select(class.read_packet(rx_buf), embassy_time::Timer::after_millis(50)).await {
+            Either::First(Ok(n)) => {
+                for &byte in &rx_buf[..n] {
+                    if decoder.feed(byte).is_some() {
+                        let frame_buf = decoder.buffer_mut();
+                        if let Ok(frame) = decode_frame(frame_buf) {
+                            let seq = frame.seq;
+                            let req = decode_request(frame.msg_type, frame.payload);
+                            // frame is last used above; borrow of frame_buf ends here.
+                            if let Some(req) = req {
+                                dispatch_request(class, req, seq, &mut subs, &mut last_write_seq)
+                                    .await?;
+                            } else {
+                                let mut err_buf = [0u8; 8];
+                                let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                                let err_len = encode_error(
+                                    ErrorCode::UnknownMessage as u8,
+                                    None,
+                                    &mut err_buf,
+                                );
+                                send_frame(
+                                    class,
+                                    MessageType::Error,
+                                    seq,
+                                    &err_buf[..err_len],
+                                    &mut out_buf,
+                                )
+                                .await?;
+                            }
+                        }
+                        decoder.clear();
                     }
                 }
-                decoder.clear();
+            }
+            Either::First(Err(_)) => break,
+            Either::Second(_) => {
+                if class.line_coding().data_rate() == 1200 {
+                    embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+                }
+                check_and_send_events(class, &mut subs).await?;
             }
         }
     }
+    Ok(())
 }
 
 async fn dispatch_request<'d, D: embassy_usb::driver::Driver<'d>>(
     class: &mut CdcAcmClass<'d, D>,
     request: supren_protocol::messages::Request,
     seq: u8,
+    subs: &mut Subs,
+    last_write_seq: &mut Option<u8>,
 ) -> Result<(), ()> {
     use supren_protocol::messages::Request;
 
     match request {
-        Request::GetSchema => {
-            send_schema(class, seq).await?;
+        Request::Subscribe { id, rate_hz } => {
+            let status = match find_setting_descriptor(id) {
+                None => ErrorCode::InvalidEntity as u8,
+                Some(desc) if desc.data_type() == DataType::Bytes => {
+                    ErrorCode::NotSubscribable as u8
+                }
+                Some(_) => {
+                    if subs.add(id, rate_hz) { 0u8 } else { 1u8 }
+                }
+            };
+            let mut payload_buf = [0u8; 8];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let payload_len = encode_sub_resp(id, status, &mut payload_buf);
+            send_frame(class, MessageType::SubResp, seq, &payload_buf[..payload_len], &mut out_buf).await?;
         }
-        Request::GetAllSettings => {
-            send_all_settings(class, seq).await?;
+
+        Request::Unsubscribe { id } => {
+            subs.remove(id);
+            // Fire-and-forget: no response
         }
-        Request::GetAllTelemetry => {
-            send_all_telemetry(class, seq).await?;
+
+        Request::ListSubscriptions => {
+            let mut pairs: heapless::Vec<(u16, u16), MAX_SUBS> = heapless::Vec::new();
+            for sub in subs.entries.iter().flatten() {
+                let _ = pairs.push((sub.id, sub.rate_hz));
+            }
+            let mut payload_buf = [0u8; 128];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let payload_len = encode_list_subs_resp(&pairs, &mut payload_buf);
+            send_frame(class, MessageType::ListSubsResp, seq, &payload_buf[..payload_len], &mut out_buf).await?;
         }
+
+        Request::GetSchema => send_schema(class, seq).await?,
+        Request::GetAllSettings => send_all_settings(class, seq).await?,
+        Request::GetAllTelemetry => send_all_telemetry(class, seq).await?,
+
+        Request::Sync => {
+            wait_for_flash_queue_empty().await;
+            let mut payload_buf = [0u8; 4];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let payload_len = encode_sync_resp(flash_queue_len() as u8, &mut payload_buf);
+            send_frame(class, MessageType::SyncResp, seq, &payload_buf[..payload_len], &mut out_buf)
+                .await?;
+        }
+
+        Request::ResetAll => {
+            let mut payload_buf = [0u8; 4];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let status = match reset_all_to_defaults().await {
+                Ok(()) => 0u8,
+                Err(_) => 1u8,
+            };
+            let payload_len = encode_reset_all_resp(status, &mut payload_buf);
+            send_frame(
+                class,
+                MessageType::ResetAllResp,
+                seq,
+                &payload_buf[..payload_len],
+                &mut out_buf,
+            )
+            .await?;
+        }
+
         other => {
+            let is_write =
+                matches!(other, Request::Set { .. } | Request::SetMultiple { .. } | Request::Reset { .. });
+            if is_write {
+                if *last_write_seq == Some(seq) {
+                    let mut err_buf = [0u8; 8];
+                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                    let err_len = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut err_buf);
+                    return send_frame(class, MessageType::Error, seq, &err_buf[..err_len], &mut out_buf)
+                        .await;
+                }
+                *last_write_seq = Some(seq);
+            }
             let mut response_buf = [0u8; 128];
             let mut out_buf = [0u8; MAX_FRAME_SIZE];
             if let Some((msg_type, payload_len)) = handle_request(other, &mut response_buf).await {
-                send_frame(
-                    class,
-                    msg_type,
-                    seq,
-                    &response_buf[..payload_len],
-                    &mut out_buf,
-                )
-                .await?;
+                send_frame(class, msg_type, seq, &response_buf[..payload_len], &mut out_buf).await?;
             }
         }
     }
 
+    Ok(())
+}
+
+async fn check_and_send_events<'d, D: embassy_usb::driver::Driver<'d>>(
+    class: &mut CdcAcmClass<'d, D>,
+    subs: &mut Subs,
+) -> Result<(), ()> {
+    if subs.count() == 0 {
+        return Ok(());
+    }
+
+    // Snapshot cache to a local copy. Holding a &'static AppCache across awaits creates
+    // a data race window: a concurrent update_cache call on the other core can reuse the
+    // buffer this reference points to. A stack copy is safe regardless of cache swaps.
+    let cache = *get_cached_app_cache();
+    let now = Instant::now();
+    let mut payload_buf = [0u8; EVENT_MAX_SIZE];
+    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+
+    for slot in subs.entries.iter_mut() {
+        let Some(sub) = slot else { continue };
+
+        // Enforce rate_hz: skip if minimum interval hasn't elapsed since last event.
+        // rate_hz = 0 means no rate limiting.
+        if sub.rate_hz > 0 {
+            let min_interval_ms = 1000u64 / sub.rate_hz as u64;
+            if (now - sub.last_event_at).as_millis() < min_interval_ms {
+                continue;
+            }
+        }
+
+        let Some(val) = dispatch_get(sub.id, &cache) else { continue };
+        let mut new_bytes = [0u8; 8];
+        let new_len = val.to_bytes(&mut new_bytes).min(8);
+
+        let changed = new_len != sub.last_len || new_bytes[..new_len] != sub.last_value[..sub.last_len];
+        if sub.pending_initial || changed {
+            sub.last_value = new_bytes;
+            sub.last_len = new_len;
+            sub.last_event_at = now;
+            sub.pending_initial = false;
+            let payload_len = encode_event(sub.id, &new_bytes[..new_len], &mut payload_buf);
+            send_frame(class, MessageType::Event, 0, &payload_buf[..payload_len], &mut out_buf).await?;
+        }
+    }
     Ok(())
 }
 
@@ -174,7 +384,7 @@ async fn send_schema<'d, D: embassy_usb::driver::Driver<'d>>(
     seq: u8,
 ) -> Result<(), ()> {
     let descriptors = all_setting_descriptors();
-    let mut payload_buf = [0u8; 128];
+    let mut payload_buf = [0u8; ENTITY_INFO_MAX_SIZE];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     for desc in descriptors {
@@ -198,30 +408,45 @@ async fn send_all_settings<'d, D: embassy_usb::driver::Driver<'d>>(
     seq: u8,
 ) -> Result<(), ()> {
     let descriptors = all_setting_descriptors();
-    let cache = get_cached_app_cache();
+    // Snapshot cache: same rationale as check_and_send_events — avoids holding a
+    // &'static across send_frame awaits while the other core may reuse the buffer.
+    let cache = *get_cached_app_cache();
     let total = descriptors.len() as u16;
 
     let mut chunk: heapless::Vec<(u16, heapless::Vec<u8, 8>), 16> = heapless::Vec::new();
-    let mut payload_buf = [0u8; 256];
+    // Only needs to hold encode_value_resp (2+64) or encode_get_all_done (2) output.
+    let mut payload_buf = [0u8; 68];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     for desc in descriptors {
-        if let Some(value) = dispatch_get(desc.id, cache) {
-            let mut val_bytes = [0u8; 8];
-            let val_len = value.to_bytes(&mut val_bytes).min(8);
-            let mut hv: heapless::Vec<u8, 8> = heapless::Vec::new();
-            let _ = hv.extend_from_slice(&val_bytes[..val_len]);
-            let _ = chunk.push((desc.id, hv));
+        if let Some(value) = dispatch_get(desc.id, &cache) {
+            if desc.data_type() == DataType::Bytes {
+                // Bytes fields exceed the 8-byte chunk slot; send individually as GetResp.
+                if !chunk.is_empty() {
+                    flush_chunk(class, seq, &chunk, &mut out_buf).await?;
+                    chunk.clear();
+                }
+                let mut val_buf = [0u8; supren_protocol::entity::MAX_BYTES_LEN];
+                let val_len = value.to_bytes(&mut val_buf);
+                let resp_len = encode_value_resp(desc.id, &val_buf[..val_len], &mut payload_buf);
+                send_frame(class, MessageType::GetResp, seq, &payload_buf[..resp_len], &mut out_buf).await?;
+            } else {
+                let mut val_bytes = [0u8; 8];
+                let val_len = value.to_bytes(&mut val_bytes);
+                let mut hv: heapless::Vec<u8, 8> = heapless::Vec::new();
+                let _ = hv.extend_from_slice(&val_bytes[..val_len]);
+                let _ = chunk.push((desc.id, hv));
 
-            if chunk.is_full() {
-                flush_chunk(class, seq, &chunk, &mut payload_buf, &mut out_buf).await?;
-                chunk.clear();
+                if chunk.is_full() {
+                    flush_chunk(class, seq, &chunk, &mut out_buf).await?;
+                    chunk.clear();
+                }
             }
         }
     }
 
     if !chunk.is_empty() {
-        flush_chunk(class, seq, &chunk, &mut payload_buf, &mut out_buf).await?;
+        flush_chunk(class, seq, &chunk, &mut out_buf).await?;
     }
 
     // GetAllDone
@@ -239,6 +464,8 @@ async fn send_all_settings<'d, D: embassy_usb::driver::Driver<'d>>(
 // Telemetry IDs live above the settings ID space (settings use 1..=N).
 const TELEMETRY_ID_UPTIME_MS: u16 = 0x8001;
 const TELEMETRY_ID_FRAME_COUNT: u16 = 0x8002;
+const TELEMETRY_ID_CRASH_COUNT: u16 = 0x8003;
+const TELEMETRY_ID_CRASH_INFO: u16 = 0x8004;
 
 async fn send_all_telemetry<'d, D: embassy_usb::driver::Driver<'d>>(
     class: &mut CdcAcmClass<'d, D>,
@@ -246,13 +473,17 @@ async fn send_all_telemetry<'d, D: embassy_usb::driver::Driver<'d>>(
 ) -> Result<(), ()> {
     let uptime = SYSTEM_TELEMETRY.uptime_ms().to_le_bytes();
     let frame_count = SYSTEM_TELEMETRY.frame_count().to_le_bytes();
+    let crash_count = SYSTEM_TELEMETRY.crash_count().to_le_bytes();
+    let crash_info = SYSTEM_TELEMETRY.crash_info().to_le_bytes();
 
-    let pairs: [(u16, &[u8]); 2] = [
+    let pairs: [(u16, &[u8]); 4] = [
         (TELEMETRY_ID_UPTIME_MS, &uptime),
         (TELEMETRY_ID_FRAME_COUNT, &frame_count),
+        (TELEMETRY_ID_CRASH_COUNT, &crash_count),
+        (TELEMETRY_ID_CRASH_INFO, &crash_info),
     ];
 
-    let mut payload_buf = [0u8; 64];
+    let mut payload_buf = [0u8; VALUE_CHUNK_MAX_SIZE];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     let payload_len = encode_value_chunk(&pairs, &mut payload_buf);
@@ -280,20 +511,13 @@ async fn flush_chunk<'d, D: embassy_usb::driver::Driver<'d>>(
     class: &mut CdcAcmClass<'d, D>,
     seq: u8,
     chunk: &heapless::Vec<(u16, heapless::Vec<u8, 8>), 16>,
-    payload_buf: &mut [u8],
     out_buf: &mut [u8],
 ) -> Result<(), ()> {
     let pairs: heapless::Vec<(u16, &[u8]), 16> =
         chunk.iter().map(|(id, v)| (*id, v.as_slice())).collect();
-    let payload_len = encode_value_chunk(pairs.as_slice(), payload_buf);
-    send_frame(
-        class,
-        MessageType::ValueChunk,
-        seq,
-        &payload_buf[..payload_len],
-        out_buf,
-    )
-    .await
+    let mut payload_buf = [0u8; VALUE_CHUNK_MAX_SIZE];
+    let payload_len = encode_value_chunk(pairs.as_slice(), &mut payload_buf);
+    send_frame(class, MessageType::ValueChunk, seq, &payload_buf[..payload_len], out_buf).await
 }
 
 async fn send_frame<'d, D: embassy_usb::driver::Driver<'d>>(

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use proc_macro2::TokenStream;
+use proc_macro2::{TokenStream, TokenTree};
 use quote::{format_ident, quote};
 use syn::{Expr, Ident, Path, Result, Token, Type, Visibility, parse::Parse, parse::ParseStream};
 
@@ -23,6 +23,7 @@ pub fn define_settings_impl(input: TokenStream) -> TokenStream {
 
 struct MacroInput {
     structs: Vec<StructDef>,
+    extra_impls: Vec<TokenStream>,
     registry: RegistryDef,
 }
 
@@ -35,13 +36,16 @@ struct StructDef {
 struct FieldDef {
     readonly: bool,
     name: Ident,
-    kind: FieldKind,
+    spec: FieldSpec,
 }
 
-enum FieldKind {
+enum FieldSpec {
     Primitive {
         prim: PrimType,
         default: Expr,
+        /// Per-element increment: element i gets `default + i * step`.
+        /// None means all elements share the same default.
+        step: Option<usize>,
         min: Option<Expr>,
         max: Option<Expr>,
     },
@@ -53,8 +57,19 @@ enum FieldKind {
         len: usize,
         default_text: String,
     },
-    Opaque {
-        ty: Type,
+    /// Nested external struct — leaf fields described recursively for offsets/descriptors.
+    Nested {
+        ty: Path,
+        fields: Vec<FieldDef>,
+    },
+    /// Fixed-size array of an external struct type.
+    /// `count` is the literal value used for codegen iteration.
+    /// `count_ts` is the token stream for the field type (may be a const name).
+    Array {
+        elem_ty: Path,
+        count: usize,
+        count_ts: TokenStream,
+        fields: Vec<FieldDef>,
     },
 }
 
@@ -74,7 +89,6 @@ enum PrimType {
 }
 
 struct RegistryDef {
-    name: Ident,
     entries: Vec<RegistryEntry>,
 }
 
@@ -85,19 +99,56 @@ struct RegistryEntry {
 }
 
 // ============================================================================
+// Leaf descriptor info — flattened view of all leaves in a struct
+// ============================================================================
+
+/// A path segment in a leaf's full path from the struct root.
+#[derive(Clone)]
+enum PathSegment {
+    Field(Ident),
+    ArrayElem { field: Ident, elem_ty: Path, index: usize },
+}
+
+struct LeafInfo {
+    /// Full path from struct root, e.g. [Field(io_config), Field(ui), Field(left), Field(pin)]
+    /// or [Field(io_config), Field(switches), ArrayElem(two_pos, ..., 0), Field(pin), Field(pin)]
+    path: Vec<PathSegment>,
+    readonly: bool,
+    spec: LeafSpec,
+}
+
+enum LeafSpec {
+    Primitive {
+        prim: PrimType,
+        min: Option<Expr>,
+        max: Option<Expr>,
+    },
+    Enum {
+        ty: Path,
+    },
+    Bytes {
+        len: usize,
+        is_utf8: bool,
+    },
+}
+
+// ============================================================================
 // Parse
 // ============================================================================
 
 impl Parse for MacroInput {
     fn parse(input: ParseStream) -> Result<Self> {
         let mut structs = Vec::new();
+        let mut extra_impls = Vec::new();
         let mut registry_def: Option<RegistryDef> = None;
 
         while !input.is_empty() {
-            // Peek ahead (skip visibility) to decide struct vs registry
+            if input.peek(Token![impl]) {
+                extra_impls.push(parse_extra_impl(input)?);
+                continue;
+            }
             let fork = input.fork();
             let _ = fork.parse::<Visibility>();
-
             if fork.peek(Token![struct]) {
                 structs.push(input.parse::<StructDef>()?);
             } else {
@@ -107,8 +158,24 @@ impl Parse for MacroInput {
         }
 
         let registry = registry_def.ok_or_else(|| input.error("expected `registry` block"))?;
-        Ok(MacroInput { structs, registry })
+        Ok(MacroInput { structs, extra_impls, registry })
     }
+}
+
+fn parse_extra_impl(input: ParseStream) -> Result<TokenStream> {
+    input.parse::<Token![impl]>()?;
+    let mut before_brace = TokenStream::new();
+    while !input.peek(syn::token::Brace) {
+        if input.is_empty() {
+            return Err(input.error("expected `{` in impl block"));
+        }
+        let tt: TokenTree = input.parse()?;
+        before_brace.extend(core::iter::once(tt));
+    }
+    let body;
+    syn::braced!(body in input);
+    let body_tokens: TokenStream = body.parse()?;
+    Ok(quote! { impl #before_brace { #body_tokens } })
 }
 
 impl Parse for StructDef {
@@ -122,7 +189,7 @@ impl Parse for StructDef {
 
         let mut fields = Vec::new();
         while !content.is_empty() {
-            fields.push(content.parse::<FieldDef>()?);
+            fields.push(parse_field_def(&content)?);
             if content.peek(Token![,]) {
                 content.parse::<Token![,]>()?;
             }
@@ -132,92 +199,110 @@ impl Parse for StructDef {
     }
 }
 
-impl Parse for FieldDef {
-    fn parse(input: ParseStream) -> Result<Self> {
-        // Parse outer attrs: #[readonly] / #[opaque]
-        let attrs = input.call(syn::Attribute::parse_outer)?;
-        let mut readonly = false;
-        let mut opaque = false;
-        for attr in &attrs {
-            if attr.path().is_ident("readonly") {
-                readonly = true;
-            } else if attr.path().is_ident("opaque") {
-                opaque = true;
-            }
+fn parse_field_def(input: ParseStream) -> Result<FieldDef> {
+    let attrs = input.call(syn::Attribute::parse_outer)?;
+    let mut readonly = false;
+    for attr in &attrs {
+        if attr.path().is_ident("readonly") {
+            readonly = true;
         }
+    }
+    let _vis: Visibility = input.parse()?;
+    let name: Ident = input.parse()?;
+    input.parse::<Token![:]>()?;
+    let spec = parse_field_spec(input)?;
+    Ok(FieldDef { readonly, name, spec })
+}
 
-        // Field visibility (ignored — we always emit `pub`)
-        let _vis: Visibility = input.parse()?;
-        let name: Ident = input.parse()?;
-        input.parse::<Token![:]>()?;
-
-        let kind = if opaque {
-            let ty: Type = input.parse()?;
-            FieldKind::Opaque { ty }
-        } else if input.peek(syn::token::Bracket) {
-            // [u8; N] = "text"
-            let bracket_content;
-            syn::bracketed!(bracket_content in input);
-            let elem_ty: Ident = bracket_content.parse()?;
-            if elem_ty != "u8" {
-                return Err(syn::Error::new(
-                    elem_ty.span(),
-                    "only [u8; N] byte arrays are supported",
-                ));
-            }
-            bracket_content.parse::<Token![;]>()?;
-            let len_expr: Expr = bracket_content.parse()?;
-            let len: usize = match &len_expr {
-                Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Int(n),
-                    ..
-                }) => n.base10_parse()?,
-                _ => {
-                    return Err(syn::Error::new_spanned(
-                        len_expr,
-                        "array length must be a literal integer",
-                    ));
-                }
-            };
-            input.parse::<Token![=]>()?;
-            let text_lit: syn::LitStr = input.parse()?;
-            FieldKind::Bytes {
-                len,
-                default_text: text_lit.value(),
-            }
+fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
+    if input.peek(syn::token::Bracket) {
+        let bracket_content;
+        syn::bracketed!(bracket_content in input);
+        let elem_ty_path: Path = bracket_content.parse()?;
+        bracket_content.parse::<Token![;]>()?;
+        // Count: either a literal `4`, or `MY_CONST = 4` (const name for the type, literal for codegen).
+        let (len, count_ts): (usize, TokenStream) = if bracket_content.peek(syn::LitInt) {
+            let n: syn::LitInt = bracket_content.parse()?;
+            let v = n.base10_parse()?;
+            (v, quote! { #n })
         } else {
-            let ty: Type = input.parse()?;
-            if let Some(prim) = primitive_type(&ty) {
-                input.parse::<Token![=]>()?;
-                let default: Expr = input.parse()?;
-                let (min, max) = if input.peek(Token![in]) {
-                    input.parse::<Token![in]>()?;
-                    let range: Expr = input.parse()?;
-                    decompose_range(range)?
-                } else {
-                    (None, None)
-                };
-                FieldKind::Primitive {
-                    prim,
-                    default,
-                    min,
-                    max,
-                }
-            } else {
-                // Enum or other named type
-                input.parse::<Token![=]>()?;
-                let default: Expr = input.parse()?;
-                let path = type_to_path(ty)?;
-                FieldKind::Enum { ty: path, default }
-            }
+            let const_path: syn::Path = bracket_content.parse()?;
+            bracket_content.parse::<Token![=]>().map_err(|_| {
+                syn::Error::new_spanned(&const_path, "non-literal count requires `CONST_NAME = literal_value`")
+            })?;
+            let hint: syn::LitInt = bracket_content.parse()?;
+            let v = hint.base10_parse()?;
+            (v, quote! { #const_path })
         };
 
-        Ok(FieldDef {
-            readonly,
-            name,
-            kind,
-        })
+        if elem_ty_path.is_ident("u8") {
+            // Bytes: [u8; N] = "default text"
+            input.parse::<Token![=]>()?;
+            let text_lit: syn::LitStr = input.parse()?;
+            return Ok(FieldSpec::Bytes { len, default_text: text_lit.value() });
+        } else {
+            // Array of external struct: [ElemTy; N] { template_fields... }
+            let content;
+            syn::braced!(content in input);
+            let mut fields = Vec::new();
+            while !content.is_empty() {
+                fields.push(parse_field_def(&content)?);
+                if content.peek(Token![,]) {
+                    content.parse::<Token![,]>()?;
+                }
+            }
+            return Ok(FieldSpec::Array { elem_ty: elem_ty_path, count: len, count_ts, fields });
+        }
     }
+
+    let ty: Type = input.parse()?;
+
+    // Nested struct: TypeName { fields... }
+    if input.peek(syn::token::Brace) {
+        let ty_path = type_to_path(ty)?;
+        let content;
+        syn::braced!(content in input);
+        let mut fields = Vec::new();
+        while !content.is_empty() {
+            fields.push(parse_field_def(&content)?);
+            if content.peek(Token![,]) {
+                content.parse::<Token![,]>()?;
+            }
+        }
+        return Ok(FieldSpec::Nested { ty: ty_path, fields });
+    }
+
+    // Leaf: = default [step N] [in min..=max]
+    if let Some(prim) = primitive_type(&ty) {
+        input.parse::<Token![=]>()?;
+        let default: Expr = input.parse()?;
+        let step = if input.peek(syn::Ident) {
+            let fork = input.fork();
+            let id: syn::Ident = fork.parse()?;
+            if id == "step" {
+                input.parse::<syn::Ident>()?; // consume "step"
+                let n: syn::LitInt = input.parse()?;
+                Some(n.base10_parse::<usize>()?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let (min, max) = if input.peek(Token![in]) {
+            input.parse::<Token![in]>()?;
+            decompose_range(input.parse::<Expr>()?)?
+        } else {
+            (None, None)
+        };
+        return Ok(FieldSpec::Primitive { prim, default, step, min, max });
+    }
+
+    // Enum: TypePath = DefaultExpr
+    let path = type_to_path(ty)?;
+    input.parse::<Token![=]>()?;
+    let default: Expr = input.parse()?;
+    Ok(FieldSpec::Enum { ty: path, default })
 }
 
 impl Parse for RegistryDef {
@@ -226,7 +311,10 @@ impl Parse for RegistryDef {
         if kw != "registry" {
             return Err(syn::Error::new(kw.span(), "expected `registry`"));
         }
-        let name: Ident = input.parse()?;
+        // Optional name — parsed and discarded; kept for syntax compatibility but unused.
+        if !input.peek(syn::token::Brace) {
+            let _: Ident = input.parse()?;
+        }
 
         let content;
         syn::braced!(content in input);
@@ -238,8 +326,7 @@ impl Parse for RegistryDef {
                 content.parse::<Token![,]>()?;
             }
         }
-
-        Ok(RegistryDef { name, entries })
+        Ok(RegistryDef { entries })
     }
 }
 
@@ -248,7 +335,6 @@ impl Parse for RegistryEntry {
         let field_name: Ident = input.parse()?;
         input.parse::<Token![:]>()?;
         let ty: Path = input.parse()?;
-
         let instances = if input.peek(syn::token::Bracket) {
             let bracket_content;
             syn::bracketed!(bracket_content in input);
@@ -257,17 +343,12 @@ impl Parse for RegistryEntry {
         } else {
             1
         };
-
-        Ok(RegistryEntry {
-            field_name,
-            ty,
-            instances,
-        })
+        Ok(RegistryEntry { field_name, ty, instances })
     }
 }
 
 // ============================================================================
-// Helpers
+// Helpers — type classification
 // ============================================================================
 
 fn primitive_type(ty: &Type) -> Option<PrimType> {
@@ -295,10 +376,7 @@ fn primitive_type(ty: &Type) -> Option<PrimType> {
 fn type_to_path(ty: Type) -> Result<Path> {
     match ty {
         Type::Path(tp) => Ok(tp.path),
-        other => Err(syn::Error::new_spanned(
-            other,
-            "expected a type path for enum field",
-        )),
+        other => Err(syn::Error::new_spanned(other, "expected a type path")),
     }
 }
 
@@ -310,10 +388,7 @@ fn decompose_range(range: Expr) -> Result<(Option<Expr>, Option<Expr>)> {
             limits: syn::RangeLimits::Closed(_),
             ..
         }) => Ok((start.map(|b| *b), end.map(|b| *b))),
-        other => Err(syn::Error::new_spanned(
-            other,
-            "expected inclusive range `min..=max`",
-        )),
+        other => Err(syn::Error::new_spanned(other, "expected inclusive range `min..=max`")),
     }
 }
 
@@ -351,154 +426,489 @@ fn prim_type_tokens(p: PrimType) -> TokenStream {
 
 fn eval_as_i128(expr: &Expr) -> Option<i128> {
     match expr {
-        Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Int(n),
-            ..
-        }) => n.base10_parse::<i128>().ok(),
-        Expr::Unary(syn::ExprUnary {
-            op: syn::UnOp::Neg(_),
-            expr,
-            ..
-        }) => Some(-eval_as_i128(expr)?),
+        Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) => n.base10_parse::<i128>().ok(),
+        Expr::Unary(syn::ExprUnary { op: syn::UnOp::Neg(_), expr, .. }) => {
+            Some(-eval_as_i128(expr)?)
+        }
         _ => None,
     }
 }
 
 fn eval_as_f64(expr: &Expr) -> Option<f64> {
     match expr {
-        Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Float(f),
-            ..
-        }) => f.base10_parse::<f64>().ok(),
-        Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Int(n),
-            ..
-        }) => n.base10_parse::<i128>().ok().map(|v| v as f64),
-        Expr::Unary(syn::ExprUnary {
-            op: syn::UnOp::Neg(_),
-            expr,
-            ..
-        }) => Some(-eval_as_f64(expr)?),
+        Expr::Lit(syn::ExprLit { lit: syn::Lit::Float(f), .. }) => f.base10_parse::<f64>().ok(),
+        Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) => {
+            n.base10_parse::<i128>().ok().map(|v| v as f64)
+        }
+        Expr::Unary(syn::ExprUnary { op: syn::UnOp::Neg(_), expr, .. }) => {
+            Some(-eval_as_f64(expr)?)
+        }
         _ => None,
     }
 }
 
-fn constraints_bytes(kind: &FieldKind) -> [u8; 16] {
+// ============================================================================
+// Validation — macro-time checks on field specs
+// ============================================================================
+
+fn validate_struct_fields(fields: &[FieldDef]) -> Result<()> {
+    for f in fields {
+        validate_spec(&f.spec, None)?;
+    }
+    Ok(())
+}
+
+fn validate_spec(spec: &FieldSpec, array_count: Option<usize>) -> Result<()> {
+    match spec {
+        FieldSpec::Primitive { default, step, max, .. } => {
+            if let (Some(count), Some(step)) = (array_count, step) {
+                if let (Some(base), Some(max_val)) = (eval_as_i128(default), max.as_ref().and_then(eval_as_i128)) {
+                    let last = base + (count as i128 - 1) * (*step as i128);
+                    if last > max_val {
+                        return Err(syn::Error::new_spanned(
+                            default,
+                            format!("step {step} with {count} elements: last element default {last} exceeds max {max_val}"),
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+        FieldSpec::Nested { fields, .. } => {
+            for f in fields { validate_spec(&f.spec, array_count)?; }
+            Ok(())
+        }
+        FieldSpec::Array { count, fields, .. } => {
+            for f in fields { validate_spec(&f.spec, Some(*count))?; }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+// ============================================================================
+// Leaf flattening
+// ============================================================================
+
+fn collect_leaves(field: &FieldDef) -> Vec<LeafInfo> {
+    let path = vec![PathSegment::Field(field.name.clone())];
+    collect_spec_leaves(path, field.readonly, &field.spec)
+}
+
+fn collect_spec_leaves(path: Vec<PathSegment>, readonly: bool, spec: &FieldSpec) -> Vec<LeafInfo> {
+    match spec {
+        FieldSpec::Primitive { prim, min, max, .. } => vec![LeafInfo {
+            path,
+            readonly,
+            spec: LeafSpec::Primitive { prim: *prim, min: min.clone(), max: max.clone() },
+        }],
+        FieldSpec::Enum { ty, .. } => vec![LeafInfo {
+            path,
+            readonly,
+            spec: LeafSpec::Enum { ty: ty.clone() },
+        }],
+        FieldSpec::Bytes { len, .. } => vec![LeafInfo {
+            path,
+            readonly,
+            // Fields declared with [u8; N] = "..." syntax are display strings — enforce UTF-8.
+            spec: LeafSpec::Bytes { len: *len, is_utf8: true },
+        }],
+        FieldSpec::Nested { fields, .. } => fields
+            .iter()
+            .flat_map(|child| {
+                let mut child_path = path.clone();
+                child_path.push(PathSegment::Field(child.name.clone()));
+                collect_spec_leaves(child_path, child.readonly, &child.spec)
+            })
+            .collect(),
+        FieldSpec::Array { elem_ty, count, fields, .. } => {
+            // The last segment is Field(array_field_name); replace with ArrayElem per element.
+            let array_field = match path.last() {
+                Some(PathSegment::Field(id)) => id.clone(),
+                _ => panic!("array field must follow plain field segments"),
+            };
+            let prefix = path[..path.len() - 1].to_vec();
+            let mut result = Vec::new();
+
+            for i in 0..*count {
+                let mut elem_base = prefix.clone();
+                elem_base.push(PathSegment::ArrayElem {
+                    field: array_field.clone(),
+                    elem_ty: elem_ty.clone(),
+                    index: i,
+                });
+                for child in fields {
+                    let mut child_path = elem_base.clone();
+                    child_path.push(PathSegment::Field(child.name.clone()));
+                    result.extend(collect_spec_leaves(child_path, child.readonly, &child.spec));
+                }
+            }
+            result
+        }
+    }
+}
+
+// ============================================================================
+// Descriptor helpers — work on LeafInfo
+// ============================================================================
+
+fn leaf_flags_byte(leaf: &LeafInfo) -> u8 {
+    let type_bits: u8 = match &leaf.spec {
+        LeafSpec::Primitive { prim, .. } => prim_type_bits(*prim),
+        LeafSpec::Enum { .. } => 11,
+        LeafSpec::Bytes { .. } => 12,
+    };
+    let has_min: u8 = if matches!(&leaf.spec, LeafSpec::Primitive { min, .. } if min.is_some()) {
+        0b0000_0100
+    } else {
+        0
+    };
+    let has_max: u8 = if matches!(&leaf.spec, LeafSpec::Primitive { max, .. } if max.is_some()) {
+        0b0000_1000
+    } else {
+        0
+    };
+    let readonly: u8 = if leaf.readonly { 0b0000_0010 } else { 0 };
+    let utf8: u8 = if matches!(&leaf.spec, LeafSpec::Bytes { is_utf8: true, .. }) {
+        0b0000_0001
+    } else {
+        0
+    };
+    (type_bits << 4) | has_max | has_min | readonly | utf8
+}
+
+fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
     let mut bytes = [0u8; 16];
-    if let FieldKind::Primitive { prim, min, max, .. } = kind {
-        match prim {
-            PrimType::F32 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_f64) {
-                    bytes[0..4].copy_from_slice(&(v as f32).to_le_bytes());
+    match &leaf.spec {
+        LeafSpec::Primitive { prim, min, max } => {
+            match prim {
+                PrimType::F32 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_f64) {
+                        bytes[0..4].copy_from_slice(&(v as f32).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_f64) {
+                        bytes[4..8].copy_from_slice(&(v as f32).to_le_bytes());
+                    }
                 }
-                if let Some(v) = max.as_ref().and_then(eval_as_f64) {
-                    bytes[4..8].copy_from_slice(&(v as f32).to_le_bytes());
+                PrimType::F64 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_f64) {
+                        bytes[0..8].copy_from_slice(&v.to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_f64) {
+                        bytes[8..16].copy_from_slice(&v.to_le_bytes());
+                    }
                 }
-            }
-            PrimType::F64 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_f64) {
-                    bytes[0..8].copy_from_slice(&v.to_le_bytes());
+                PrimType::U8 | PrimType::Bool => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) { bytes[0] = v as u8; }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) { bytes[1] = v as u8; }
                 }
-                if let Some(v) = max.as_ref().and_then(eval_as_f64) {
-                    bytes[8..16].copy_from_slice(&v.to_le_bytes());
+                PrimType::I8 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) { bytes[0] = v as i8 as u8; }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) { bytes[1] = v as i8 as u8; }
                 }
-            }
-            PrimType::U8 | PrimType::Bool => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0] = v as u8;
+                PrimType::U16 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                        bytes[0..2].copy_from_slice(&(v as u16).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                        bytes[2..4].copy_from_slice(&(v as u16).to_le_bytes());
+                    }
                 }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[1] = v as u8;
+                PrimType::I16 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                        bytes[0..2].copy_from_slice(&(v as i16).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                        bytes[2..4].copy_from_slice(&(v as i16).to_le_bytes());
+                    }
                 }
-            }
-            PrimType::I8 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0] = v as i8 as u8;
+                PrimType::U32 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                        bytes[0..4].copy_from_slice(&(v as u32).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                        bytes[4..8].copy_from_slice(&(v as u32).to_le_bytes());
+                    }
                 }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[1] = v as i8 as u8;
+                PrimType::I32 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                        bytes[0..4].copy_from_slice(&(v as i32).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                        bytes[4..8].copy_from_slice(&(v as i32).to_le_bytes());
+                    }
                 }
-            }
-            PrimType::U16 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0..2].copy_from_slice(&(v as u16).to_le_bytes());
+                PrimType::U64 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                        bytes[0..8].copy_from_slice(&(v as u64).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                        bytes[8..16].copy_from_slice(&(v as u64).to_le_bytes());
+                    }
                 }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[2..4].copy_from_slice(&(v as u16).to_le_bytes());
-                }
-            }
-            PrimType::I16 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0..2].copy_from_slice(&(v as i16).to_le_bytes());
-                }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[2..4].copy_from_slice(&(v as i16).to_le_bytes());
-                }
-            }
-            PrimType::U32 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0..4].copy_from_slice(&(v as u32).to_le_bytes());
-                }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[4..8].copy_from_slice(&(v as u32).to_le_bytes());
-                }
-            }
-            PrimType::I32 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0..4].copy_from_slice(&(v as i32).to_le_bytes());
-                }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[4..8].copy_from_slice(&(v as i32).to_le_bytes());
-                }
-            }
-            PrimType::U64 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0..8].copy_from_slice(&(v as u64).to_le_bytes());
-                }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[8..16].copy_from_slice(&(v as u64).to_le_bytes());
-                }
-            }
-            PrimType::I64 => {
-                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                    bytes[0..8].copy_from_slice(&(v as i64).to_le_bytes());
-                }
-                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                    bytes[8..16].copy_from_slice(&(v as i64).to_le_bytes());
+                PrimType::I64 => {
+                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                        bytes[0..8].copy_from_slice(&(v as i64).to_le_bytes());
+                    }
+                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                        bytes[8..16].copy_from_slice(&(v as i64).to_le_bytes());
+                    }
                 }
             }
         }
-    } else if let FieldKind::Bytes { len, .. } = kind {
-        bytes[0..2].copy_from_slice(&(*len as u16).to_le_bytes());
+        LeafSpec::Bytes { len, .. } => {
+            bytes[0..2].copy_from_slice(&(*len as u16).to_le_bytes());
+        }
+        LeafSpec::Enum { .. } => {}
     }
     bytes
 }
 
-fn flags_byte(field: &FieldDef) -> u8 {
-    let type_bits: u8 = match &field.kind {
-        FieldKind::Primitive { prim, .. } => prim_type_bits(*prim),
-        FieldKind::Enum { .. } => 11,
-        FieldKind::Bytes { .. } => 12,
-        FieldKind::Opaque { .. } => return 0,
-    };
-    let has_min: u8 = match &field.kind {
-        FieldKind::Primitive { min, .. } if min.is_some() => 0b0000_0100,
-        _ => 0,
-    };
-    let has_max: u8 = match &field.kind {
-        FieldKind::Primitive { max, .. } if max.is_some() => 0b0000_1000,
-        _ => 0,
-    };
-    let readonly: u8 = if field.readonly { 0b0000_0010 } else { 0 };
-    (type_bits << 4) | has_max | has_min | readonly
+// ============================================================================
+// Path helpers — name strings, access tokens, offset expressions
+// ============================================================================
+
+fn leaf_name_str(path: &[PathSegment]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for seg in path {
+        match seg {
+            PathSegment::Field(id) => parts.push(id.to_string()),
+            PathSegment::ArrayElem { field, index, .. } => {
+                parts.push(format!("{}[{}]", field, index));
+            }
+        }
+    }
+    parts.join(".")
+}
+
+/// Token stream for field access: `field_a.field_b.arr[0].field_c`
+/// Prepend `self.` or `validated.` at call site.
+fn path_access_ts(path: &[PathSegment]) -> TokenStream {
+    if path.is_empty() {
+        return quote! {};
+    }
+    let mut parts: Vec<TokenStream> = Vec::new();
+    for seg in path {
+        match seg {
+            PathSegment::Field(id) => parts.push(quote! { #id }),
+            PathSegment::ArrayElem { field, index, .. } => parts.push(quote! { #field[#index] }),
+        }
+    }
+    let first = &parts[0];
+    let rest = &parts[1..];
+    quote! { #first #(.#rest)* }
+}
+
+/// Byte-offset expression for a leaf, as `u16`.
+/// For arrays uses: `offset_of!(Struct, arr_path) + i * size_of::<ElemTy>() + offset_of!(ElemTy, inner_path)`
+fn generate_leaf_offset(struct_ident: &Ident, path: &[PathSegment]) -> TokenStream {
+    let array_pos = path.iter().position(|s| matches!(s, PathSegment::ArrayElem { .. }));
+
+    if let Some(arr_pos) = array_pos {
+        let prefix_idents: Vec<Ident> = path[..arr_pos].iter().map(|s| match s {
+            PathSegment::Field(id) => id.clone(),
+            PathSegment::ArrayElem { .. } => panic!("nested arrays not supported"),
+        }).collect();
+
+        let (array_field, elem_ty, index) = match &path[arr_pos] {
+            PathSegment::ArrayElem { field, elem_ty, index } => (field, elem_ty, *index),
+            _ => unreachable!(),
+        };
+
+        let suffix_idents: Vec<Ident> = path[arr_pos + 1..].iter().map(|s| match s {
+            PathSegment::Field(id) => id.clone(),
+            PathSegment::ArrayElem { .. } => panic!("nested arrays not supported"),
+        }).collect();
+
+        // offset_of!(Struct, prefix.arr_field)
+        let arr_path_idents: Vec<Ident> = prefix_idents.iter()
+            .chain(std::iter::once(array_field))
+            .cloned()
+            .collect();
+
+        let base_offset = quote! {
+            core::mem::offset_of!(#struct_ident, #(#arr_path_idents).*)
+        };
+
+        let elem_inner_offset = if suffix_idents.is_empty() {
+            quote! { 0usize }
+        } else {
+            quote! { core::mem::offset_of!(#elem_ty, #(#suffix_idents).*) }
+        };
+
+        quote! {
+            (#base_offset + #index * core::mem::size_of::<#elem_ty>() + #elem_inner_offset) as u16
+        }
+    } else {
+        let path_idents: Vec<Ident> = path.iter().map(|s| match s {
+            PathSegment::Field(id) => id.clone(),
+            PathSegment::ArrayElem { .. } => unreachable!(),
+        }).collect();
+        quote! {
+            core::mem::offset_of!(#struct_ident, #(#path_idents).*) as u16
+        }
+    }
 }
 
 // ============================================================================
-// Code generation
+// Code generation — default expressions
 // ============================================================================
 
+/// Default expression for a field spec when generating element `elem_idx` of an array.
+/// Primitives with `step` use `default + elem_idx * step`; without step, same default for all.
+/// Pass `elem_idx = 0` for non-array contexts.
+fn spec_default_for_elem(spec: &FieldSpec, elem_idx: usize) -> TokenStream {
+    match spec {
+        FieldSpec::Primitive { default, step, .. } => {
+            let offset = elem_idx * step.unwrap_or(0);
+            if offset == 0 {
+                quote! { #default }
+            } else {
+                let offset_lit = proc_macro2::Literal::usize_unsuffixed(offset);
+                quote! { #default + #offset_lit }
+            }
+        }
+        FieldSpec::Enum { default, .. } => quote! { #default },
+        FieldSpec::Bytes { len, default_text } => {
+            let text_bytes: Vec<u8> = default_text.bytes().collect();
+            let actual_len = text_bytes.len().min(*len);
+            if actual_len == 0 {
+                quote! { [0u8; #len] }
+            } else {
+                let tb = &text_bytes[..actual_len];
+                quote! {{
+                    let mut arr = [0u8; #len];
+                    let src = [#(#tb),*];
+                    let mut i = 0usize;
+                    while i < src.len() { arr[i] = src[i]; i += 1; }
+                    arr
+                }}
+            }
+        }
+        FieldSpec::Nested { ty, fields } => {
+            let inits = fields.iter().map(|f| {
+                let name = &f.name;
+                let val = spec_default_for_elem(&f.spec, elem_idx);
+                quote! { #name: #val }
+            });
+            quote! { #ty { #(#inits),* } }
+        }
+        FieldSpec::Array { elem_ty, count, fields, .. } => {
+            let elems = (0..*count).map(|i| {
+                let inits = fields.iter().map(|f| {
+                    let name = &f.name;
+                    let val = spec_default_for_elem(&f.spec, i);
+                    quote! { #name: #val }
+                });
+                quote! { #elem_ty { #(#inits),* } }
+            });
+            quote! { [#(#elems),*] }
+        }
+    }
+}
+
+fn spec_default_expr(spec: &FieldSpec) -> TokenStream {
+    spec_default_for_elem(spec, 0)
+}
+
+fn spec_field_type(spec: &FieldSpec) -> TokenStream {
+    match spec {
+        FieldSpec::Primitive { prim, .. } => prim_type_tokens(*prim),
+        FieldSpec::Enum { ty, .. } => quote! { #ty },
+        FieldSpec::Bytes { len, .. } => quote! { [u8; #len] },
+        FieldSpec::Nested { ty, .. } => quote! { #ty },
+        FieldSpec::Array { elem_ty, count_ts, .. } => quote! { [#elem_ty; #count_ts] },
+    }
+}
+
+// ============================================================================
+// Code generation — main
+// ============================================================================
+
+/// Collect `const _: () = assert!(COUNT_TS == literal)` tokens for every Array spec
+/// that used the `[T; CONST_NAME = literal]` form, so a mismatch is caught with a clear error.
+fn collect_count_assertions(fields: &[FieldDef]) -> Vec<TokenStream> {
+    let mut out = Vec::new();
+    for f in fields {
+        collect_spec_count_assertions(&f.spec, &mut out);
+    }
+    out
+}
+
+fn collect_spec_count_assertions(spec: &FieldSpec, out: &mut Vec<TokenStream>) {
+    match spec {
+        FieldSpec::Array { count, count_ts, fields, .. } => {
+            let lit = proc_macro2::Literal::usize_unsuffixed(*count);
+            out.push(quote! {
+                const _: () = assert!(
+                    #count_ts == #lit,
+                    "array count hint in define_settings! does not match the constant value; update the literal"
+                );
+            });
+            for f in fields { collect_spec_count_assertions(&f.spec, out); }
+        }
+        FieldSpec::Nested { fields, .. } => {
+            for f in fields { collect_spec_count_assertions(&f.spec, out); }
+        }
+        _ => {}
+    }
+}
+
+// ============================================================================
+// Naming helpers and schema hash
+// ============================================================================
+
+fn to_screaming_snake(s: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        for u in c.to_uppercase() {
+            out.push(u);
+        }
+    }
+    out
+}
+
+fn fnv1a_feed(hash: &mut u32, byte: u8) {
+    *hash ^= byte as u32;
+    *hash = hash.wrapping_mul(0x01000193);
+}
+
+/// FNV-1a hash of all descriptor data — IDs, entity groups, flags, constraints, names.
+/// Computed at macro expansion time so the result is a compile-time constant.
+fn compute_schema_hash(meta_list: &[(String, u8, u16, usize, usize)], structs: &[StructDef]) -> u32 {
+    let mut hash: u32 = 0x811c9dc5;
+    for (ty_name, entity_group, first_id, ..) in meta_list {
+        let s = structs.iter().find(|s| s.name == ty_name).unwrap();
+        let mut current_id = *first_id;
+        for field in &s.fields {
+            for leaf in collect_leaves(field) {
+                let id = current_id;
+                current_id += 1;
+                let flags = leaf_flags_byte(&leaf);
+                let cbs = leaf_constraints_bytes(&leaf);
+                let name_str = leaf_name_str(&leaf.path);
+                fnv1a_feed(&mut hash, (id & 0xFF) as u8);
+                fnv1a_feed(&mut hash, (id >> 8) as u8);
+                fnv1a_feed(&mut hash, *entity_group);
+                fnv1a_feed(&mut hash, flags);
+                for &b in &cbs { fnv1a_feed(&mut hash, b); }
+                fnv1a_feed(&mut hash, name_str.len().min(255) as u8);
+                for b in name_str.bytes() { fnv1a_feed(&mut hash, b); }
+            }
+        }
+    }
+    hash
+}
+
 fn generate(input: MacroInput) -> Result<TokenStream> {
-    // Validate: every registry entry must have a matching struct.
+    // Macro-time validation: step overflow, etc.
+    for s in &input.structs {
+        validate_struct_fields(&s.fields)?;
+    }
+
     for entry in &input.registry.entries {
         let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
         if !input.structs.iter().any(|s| s.name == ty_name) {
@@ -509,7 +919,6 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         }
     }
 
-    // (struct_name, entity_group, first_id, leaf_count, start_idx_in_global_array)
     type StructMeta = (String, u8, u16, usize, usize);
     let mut meta_list: Vec<StructMeta> = Vec::new();
     let mut next_id: u16 = 1;
@@ -518,11 +927,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     for (group_idx, entry) in input.registry.entries.iter().enumerate() {
         let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
         let s = input.structs.iter().find(|s| s.name == ty_name).unwrap();
-        let leaf_count = s
-            .fields
-            .iter()
-            .filter(|f| !matches!(f.kind, FieldKind::Opaque { .. }))
-            .count();
+        let leaf_count: usize = s.fields.iter().map(|f| collect_leaves(f).len()).sum();
         meta_list.push((ty_name, group_idx as u8, next_id, leaf_count, cumulative));
         next_id += leaf_count as u16;
         cumulative += leaf_count;
@@ -530,7 +935,28 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
 
     let total_descriptor_count = cumulative;
 
-    // Generate global descriptor static (ordered by registry / entity_group)
+    // Setting ID constants for single-leaf fields (usable by callers without string comparisons)
+    let mut id_constants: Vec<TokenStream> = Vec::new();
+    for (ty_name, _, first_id, _, _) in &meta_list {
+        let s = input.structs.iter().find(|s| s.name == ty_name).unwrap();
+        let struct_prefix = to_screaming_snake(ty_name);
+        let mut current_id = *first_id;
+        for field in &s.fields {
+            let leaves = collect_leaves(field);
+            if leaves.len() == 1 {
+                let field_upper = field.name.to_string().to_uppercase();
+                let const_ident = format_ident!("{}_{}_{}", struct_prefix, field_upper, "SETTING_ID");
+                id_constants.push(quote! { pub const #const_ident: u16 = #current_id; });
+            }
+            current_id += leaves.len() as u16;
+        }
+    }
+
+    // Schema hash: FNV-1a over all descriptor data, computed at macro expansion time
+    let schema_hash = compute_schema_hash(&meta_list, &input.structs);
+    let schema_hash_const = quote! { pub const SCHEMA_HASH: u32 = #schema_hash; };
+
+    // Global descriptor static
     let mut all_descriptor_tokens: Vec<TokenStream> = Vec::new();
     for (ty_name, entity_group, first_id, _, _) in &meta_list {
         let s = input.structs.iter().find(|s| s.name == ty_name).unwrap();
@@ -538,34 +964,33 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         let mut current_id = *first_id;
 
         for field in &s.fields {
-            if matches!(field.kind, FieldKind::Opaque { .. }) {
-                continue;
+            for leaf in collect_leaves(field) {
+                let id = current_id;
+                current_id += 1;
+                let flags = leaf_flags_byte(&leaf);
+                let cbs = leaf_constraints_bytes(&leaf);
+                let name_str = leaf_name_str(&leaf.path);
+                let offset_ts = generate_leaf_offset(struct_ident, &leaf.path);
+
+                let enum_variants_expr: TokenStream = match &leaf.spec {
+                    LeafSpec::Enum { ty } => quote! {
+                        Some(<#ty as supren_protocol::ProtocolEnum>::variants)
+                    },
+                    _ => quote! { None },
+                };
+
+                all_descriptor_tokens.push(quote! {
+                    supren_protocol::SettingDescriptor {
+                        id: #id,
+                        name: #name_str,
+                        entity_group: #entity_group,
+                        flags: #flags,
+                        field_offset: #offset_ts,
+                        constraints: [#(#cbs),*],
+                        enum_variants: #enum_variants_expr,
+                    }
+                });
             }
-            let field_name = &field.name;
-            let name_str = field_name.to_string();
-            let id = current_id;
-            current_id += 1;
-            let flags = flags_byte(field);
-            let cbs = constraints_bytes(&field.kind);
-
-            let enum_variants_expr: TokenStream = match &field.kind {
-                FieldKind::Enum { ty, .. } => quote! {
-                    Some(<#ty as supren_protocol::ProtocolEnum>::variants)
-                },
-                _ => quote! { None },
-            };
-
-            all_descriptor_tokens.push(quote! {
-                supren_protocol::SettingDescriptor {
-                    id: #id,
-                    name: #name_str,
-                    entity_group: #entity_group,
-                    flags: #flags,
-                    field_offset: core::mem::offset_of!(#struct_ident, #field_name) as u16,
-                    constraints: [#(#cbs),*],
-                    enum_variants: #enum_variants_expr,
-                }
-            });
         }
     }
 
@@ -575,13 +1000,13 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         ];
     };
 
-    // Generate struct definitions + impls
+    // Struct definitions
     let mut struct_tokens: Vec<TokenStream> = Vec::new();
     for s in &input.structs {
         struct_tokens.push(generate_struct(s)?);
     }
 
-    // Generate ProtocolSettings impls (each struct slices the global static)
+    // ProtocolSettings impls
     let mut protocol_impls: Vec<TokenStream> = Vec::new();
     for (ty_name, _group, _first_id, leaf_count, start_idx) in &meta_list {
         let struct_ident = format_ident!("{}", ty_name);
@@ -599,10 +1024,12 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         });
     }
 
-    // Generate StorageEntity impls and AppCache
+    // StorageEntity impls + AppCache + storage size constants
     let mut storage_impls: Vec<TokenStream> = Vec::new();
     let mut cache_fields: Vec<TokenStream> = Vec::new();
     let mut cache_defaults: Vec<TokenStream> = Vec::new();
+    let mut max_size_stmts: Vec<TokenStream> = Vec::new();
+    let mut usage_terms: Vec<TokenStream> = Vec::new();
     let mut storage_key: u16 = 1;
 
     for entry in &input.registry.entries {
@@ -632,37 +1059,67 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             cache_defaults.push(quote! { #active_name: #ty::const_default() });
             storage_key += instances as u16;
         }
+
+        max_size_stmts.push(quote! {
+            { let s = <#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE; if s > __max { __max = s; } }
+        });
+        usage_terms.push(quote! {
+            + __aligned(<#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE) * #instances
+        });
     }
 
+    let storage_size_consts = quote! {
+        /// Maximum serialized size of any single storage entity. Used as the flash buffer size.
+        pub const MAX_ENTITY_SIZE: usize = {
+            let mut __max = 0usize;
+            #(#max_size_stmts)*
+            __max
+        };
+
+        /// Estimated total flash usage across all storage entities and their instances.
+        pub const ESTIMATED_STORAGE_USAGE: usize = {
+            const __OVERHEAD: usize = 8;
+            const __ALIGN: usize = 4;
+            const fn __aligned(n: usize) -> usize {
+                (n + __OVERHEAD).div_ceil(__ALIGN) * __ALIGN
+            }
+            0usize #(#usage_terms)*
+        };
+    };
+
     let app_cache = quote! {
+        #[derive(Copy, Clone)]
         pub struct AppCache {
             #(#cache_fields),*
         }
-
         impl AppCache {
-            pub fn const_default() -> Self {
+            pub const fn const_default() -> Self {
                 Self { #(#cache_defaults),* }
             }
         }
-
         impl Default for AppCache {
             fn default() -> Self { Self::const_default() }
         }
     };
 
-    // Generate dispatch functions
     let dispatch = generate_dispatch(&input.registry)?;
+    let extra_impls = &input.extra_impls;
 
-    let registry_name = &input.registry.name;
-    let registry_struct = quote! { pub struct #registry_name; };
+    let count_assertions: Vec<TokenStream> = input.structs.iter()
+        .flat_map(|s| collect_count_assertions(&s.fields))
+        .collect();
 
     Ok(quote! {
         #(#struct_tokens)*
+        #(#extra_impls)*
+        #(#count_assertions)*
         #all_descriptors_static
         #(#protocol_impls)*
         #(#storage_impls)*
+        #storage_size_consts
         #app_cache
-        #registry_struct
+        #(#id_constants)*
+        #schema_hash_const
         #dispatch
     })
 }
@@ -675,81 +1132,78 @@ fn generate_struct(s: &StructDef) -> Result<TokenStream> {
     let mut default_inits: Vec<TokenStream> = Vec::new();
     let mut validation_stmts: Vec<TokenStream> = Vec::new();
     let mut setters: Vec<TokenStream> = Vec::new();
+    let mut eq_comparisons: Vec<TokenStream> = Vec::new();
 
     for field in &s.fields {
         let fname = &field.name;
-
-        let (field_type_ts, default_init_ts) = match &field.kind {
-            FieldKind::Primitive { prim, default, .. } => {
-                let ty_ts = prim_type_tokens(*prim);
-                (ty_ts, quote! { #default })
-            }
-            FieldKind::Enum { ty, default } => (quote! { #ty }, quote! { #default }),
-            FieldKind::Bytes { len, default_text } => {
-                let text_bytes: Vec<u8> = default_text.bytes().collect();
-                let actual_len = text_bytes.len().min(*len);
-                let init = if actual_len == 0 {
-                    quote! { [0u8; #len] }
-                } else {
-                    let tb = &text_bytes[..actual_len];
-                    quote! {{
-                        let mut arr = [0u8; #len];
-                        let src: &[u8] = &[#(#tb),*];
-                        let mut i = 0usize;
-                        while i < src.len() { arr[i] = src[i]; i += 1; }
-                        arr
-                    }}
-                };
-                (quote! { [u8; #len] }, init)
-            }
-            FieldKind::Opaque { ty } => (quote! { #ty }, quote! { <#ty as Default>::default() }),
-        };
+        let field_type_ts = spec_field_type(&field.spec);
+        let default_init_ts = spec_default_expr(&field.spec);
 
         field_defs.push(quote! { pub #fname: #field_type_ts });
         default_inits.push(quote! { #fname: #default_init_ts });
+        // One comparison per field; external struct types must implement PartialEq.
+        eq_comparisons.push(quote! { self.#fname == other.#fname });
 
-        // Constrained non-readonly primitives get validate + setter
-        if let FieldKind::Primitive { min, max, .. } = &field.kind {
-            if !field.readonly {
-                if let Some(mn) = min {
-                    validation_stmts.push(quote! {
-                        if validated.#fname < #mn { validated.#fname = #mn; }
-                    });
-                }
-                if let Some(mx) = max {
-                    validation_stmts.push(quote! {
-                        if validated.#fname > #mx { validated.#fname = #mx; }
-                    });
-                }
-                if min.is_some() || max.is_some() {
-                    let setter_name = format_ident!("set_{}", fname);
-                    let min_clamp = min
-                        .as_ref()
-                        .map(|mn| {
-                            quote! {
-                                if value < #mn { self.#fname = #mn; return; }
+        for leaf in collect_leaves(field) {
+            let full_path = path_access_ts(&leaf.path);
+
+            match &leaf.spec {
+                LeafSpec::Primitive { prim, min, max } if !leaf.readonly => {
+                    if let Some(mn) = min {
+                        validation_stmts.push(quote! {
+                            if validated.#full_path < #mn { validated.#full_path = #mn; }
+                        });
+                    }
+                    if let Some(mx) = max {
+                        validation_stmts.push(quote! {
+                            if validated.#full_path > #mx { validated.#full_path = #mx; }
+                        });
+                    }
+                    // Setters only for top-level single-field leaves with bounds
+                    if leaf.path.len() == 1 && (min.is_some() || max.is_some()) {
+                        let setter_name = format_ident!("set_{}", fname);
+                        let ty_ts = prim_type_tokens(*prim);
+                        let min_clamp = min.as_ref().map(|mn| quote! {
+                            if value < #mn { self.#full_path = #mn; return; }
+                        }).unwrap_or_default();
+                        let max_clamp = max.as_ref().map(|mx| quote! {
+                            if value > #mx { self.#full_path = #mx; return; }
+                        }).unwrap_or_default();
+                        setters.push(quote! {
+                            pub fn #setter_name(&mut self, value: #ty_ts) {
+                                #min_clamp
+                                #max_clamp
+                                self.#full_path = value;
                             }
-                        })
-                        .unwrap_or_default();
-                    let max_clamp = max
-                        .as_ref()
-                        .map(|mx| {
-                            quote! {
-                                if value > #mx { self.#fname = #mx; return; }
-                            }
-                        })
-                        .unwrap_or_default();
+                        });
+                    }
+                }
+                LeafSpec::Bytes { len, .. } if leaf.path.len() == 1 => {
+                    let set_fn = format_ident!("set_{}", fname);
+                    let str_fn = format_ident!("{}_str", fname);
                     setters.push(quote! {
-                        pub fn #setter_name(&mut self, value: #field_type_ts) {
-                            #min_clamp
-                            #max_clamp
-                            self.#fname = value;
+                        pub fn #set_fn(&mut self, s: &str) {
+                            let bytes = s.as_bytes();
+                            let copy_len = bytes.len().min(#len);
+                            self.#fname[..copy_len].copy_from_slice(&bytes[..copy_len]);
+                            self.#fname[copy_len..].fill(0);
+                        }
+                        pub fn #str_fn(&self) -> &str {
+                            let len = self.#fname.iter().position(|&c| c == 0).unwrap_or(#len);
+                            core::str::from_utf8(&self.#fname[..len]).unwrap_or("")
                         }
                     });
                 }
+                _ => {}
             }
         }
     }
+
+    let eq_body = if eq_comparisons.is_empty() {
+        quote! { true }
+    } else {
+        quote! { #(#eq_comparisons)&&* }
+    };
 
     Ok(quote! {
         #[derive(
@@ -766,7 +1220,7 @@ fn generate_struct(s: &StructDef) -> Result<TokenStream> {
         }
 
         impl #name {
-            pub fn const_default() -> Self {
+            pub const fn const_default() -> Self {
                 Self { #(#default_inits),* }
             }
 
@@ -782,19 +1236,37 @@ fn generate_struct(s: &StructDef) -> Result<TokenStream> {
         impl Default for #name {
             fn default() -> Self { Self::const_default() }
         }
+
+        impl PartialEq for #name {
+            fn eq(&self, other: &Self) -> bool {
+                #eq_body
+            }
+        }
     })
 }
 
 fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
-    // meta_list items need entity_group and name — rebuild from registry
     let mut get_arms: Vec<TokenStream> = Vec::new();
+    let mut default_arms: Vec<TokenStream> = Vec::new();
     let mut apply_fns: Vec<TokenStream> = Vec::new();
+    let mut static_defaults: Vec<TokenStream> = Vec::new();
+    let mut group_constants: Vec<TokenStream> = Vec::new();
 
     for (group_idx, entry) in registry.entries.iter().enumerate() {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
         let group_idx = group_idx as u8;
         let instances = entry.instances;
+
+        let default_static_name =
+            format_ident!("DEFAULT_{}", field_name.to_string().to_uppercase());
+        static_defaults.push(quote! {
+            static #default_static_name: #ty = #ty::const_default();
+        });
+
+        let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
+        let group_const_ident = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
+        group_constants.push(quote! { pub const #group_const_ident: u8 = #group_idx; });
 
         let cache_field = if instances == 1 {
             quote! { cache.#field_name }
@@ -814,6 +1286,17 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
             }
         });
 
+        default_arms.push(quote! {
+            #group_idx => {
+                let offset = desc.field_offset as usize;
+                let dt = desc.data_type();
+                let size = dt.size().unwrap_or_else(|| desc.bytes_len() as usize);
+                let base = &#default_static_name as *const #ty as *const u8;
+                let bytes = unsafe { core::slice::from_raw_parts(base.add(offset), size) };
+                supren_protocol::EntityValue::from_bytes(dt, bytes)
+            }
+        });
+
         let apply_fn_name = format_ident!("apply_{}_setting", field_name);
         apply_fns.push(quote! {
             pub fn #apply_fn_name(id: u16, bytes: &[u8], target: &mut #ty) -> bool {
@@ -821,14 +1304,20 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
                     Some(d) if d.entity_group == #group_idx => d,
                     _ => return false,
                 };
+                if desc.validate_bytes(bytes).is_err() {
+                    return false;
+                }
                 let offset = desc.field_offset as usize;
                 let dt = desc.data_type();
-                let size = dt.size().unwrap_or_else(|| desc.bytes_len() as usize);
-                let size = size.min(bytes.len());
-                if size > 0 {
+                let full_size = dt.size().unwrap_or_else(|| desc.bytes_len() as usize);
+                let copy_size = full_size.min(bytes.len());
+                if copy_size > 0 {
                     unsafe {
                         let dest = (target as *mut #ty as *mut u8).add(offset);
-                        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, size);
+                        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, copy_size);
+                        if copy_size < full_size {
+                            dest.add(copy_size).write_bytes(0, full_size - copy_size);
+                        }
                     }
                 }
                 true
@@ -837,8 +1326,17 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
     }
 
     Ok(quote! {
+        #(#group_constants)*
+        #(#static_defaults)*
+
         pub fn find_setting_descriptor(id: u16) -> Option<&'static supren_protocol::SettingDescriptor> {
-            ALL_SETTING_DESCRIPTORS.iter().find(|d| d.id == id)
+            let idx = id.wrapping_sub(1) as usize;
+            let result = ALL_SETTING_DESCRIPTORS.get(idx);
+            debug_assert!(
+                result.map_or(true, |d| d.id == id),
+                "descriptor id/index mismatch — define_settings! ordering is broken"
+            );
+            result
         }
 
         pub fn all_setting_descriptors() -> &'static [supren_protocol::SettingDescriptor] {
@@ -849,6 +1347,14 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
             let desc = find_setting_descriptor(id)?;
             match desc.entity_group {
                 #(#get_arms)*
+                _ => None,
+            }
+        }
+
+        pub fn dispatch_get_default(id: u16) -> Option<supren_protocol::EntityValue<'static>> {
+            let desc = find_setting_descriptor(id)?;
+            match desc.entity_group {
+                #(#default_arms)*
                 _ => None,
             }
         }

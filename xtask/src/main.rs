@@ -22,7 +22,7 @@ const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
 const USB_VID: u16 = 0x16c0;
 const USB_PID: u16 = 0x27dd;
 const BOOTLOADER_TIMEOUT_MS: u64 = 100;
-const DEPLOY_RESET_DELAY_MS: u64 = 50;
+const DEPLOY_RESET_DELAY_MS: u64 = 1500;
 const DEVICE_SEARCH_TIMEOUT_SECS: u64 = 30;
 const DEVICE_SEARCH_INTERVAL_MS: u64 = 500;
 
@@ -432,42 +432,33 @@ fn find_rp2350_mount() -> Result<PathBuf, DynError> {
     }
 }
 
-/// Attempts to trigger bootloader mode via USB serial command (immediate check)
+/// Triggers bootloader mode via the 1200-baud CDC trick.
+/// Opening the port at 1200 baud sends SET_LINE_CODING(1200) which the firmware
+/// detects and responds to by calling reset_to_usb_boot().
 fn try_usb_bootloader() -> Result<(), DynError> {
-    // Try to find Supren device on available serial ports
     let ports = serialport::available_ports()?;
 
     for port_info in &ports {
-        // Look for common USB serial identifiers
-        // The VID/PID we set was USB_VID/USB_PID
         let is_candidate = match &port_info.port_type {
             serialport::SerialPortType::UsbPort(info) => info.vid == USB_VID && info.pid == USB_PID,
-            _ => {
-                // On some systems, USB serial shows up without detailed info
-                // Try any port that looks like it could be our device
-                port_info.port_name.contains("ACM") || port_info.port_name.contains("USB")
-            }
+            _ => port_info.port_name.contains("ACM") || port_info.port_name.contains("USB"),
         };
 
         if !is_candidate {
             continue;
         }
 
-        println!(
-            "\n🔌 Found device at {}, triggering bootloader...",
-            port_info.port_name
-        );
+        println!("\n🔌 Found device at {}, triggering bootloader...", port_info.port_name);
 
-        // Try to open and send command
-        if let Ok(mut port) = serialport::new(&port_info.port_name, 115200)
+        // Open at 1200 baud — the firmware polls line_coding and calls reset_to_usb_boot on match.
+        // The port open itself sends SET_LINE_CODING(1200); we don't need to write anything.
+        if serialport::new(&port_info.port_name, 1200)
             .timeout(Duration::from_millis(BOOTLOADER_TIMEOUT_MS))
             .open()
+            .is_ok()
         {
-            // Send the bootloader command
-            if port.write_all(b"BOOTLOADER\n").is_ok() {
-                println!("✓ Bootloader command sent successfully!");
-                return Ok(());
-            }
+            println!("✓ 1200-baud trigger sent.");
+            return Ok(());
         }
     }
 

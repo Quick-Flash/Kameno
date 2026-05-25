@@ -8,13 +8,13 @@ use crate::io::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
     supren_protocol::Protocol,
 )]
 #[repr(u8)]
-#[protocol(kind = "setting")]
 pub enum Active {
     High = 0,
     Low = 1,
@@ -31,10 +31,10 @@ impl Active {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct InputConfig {
@@ -47,10 +47,10 @@ pub struct InputConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct UIButtonsConfig {
@@ -65,10 +65,10 @@ pub struct UIButtonsConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct TrimButtonsConfig {
@@ -86,10 +86,10 @@ pub struct TrimButtonsConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct TwoPosSwitchConfig {
@@ -100,10 +100,10 @@ pub struct TwoPosSwitchConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct ThreePosSwitchConfig {
@@ -115,10 +115,10 @@ pub struct ThreePosSwitchConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct EncoderConfig {
@@ -130,10 +130,10 @@ pub struct EncoderConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct SwitchesConfig {
@@ -145,10 +145,10 @@ pub struct SwitchesConfig {
     Copy,
     Clone,
     Debug,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
 #[repr(C)]
 pub struct RadioIOConfig {
@@ -156,147 +156,4 @@ pub struct RadioIOConfig {
     pub encoder: EncoderConfig,
     pub trims: TrimButtonsConfig,
     pub switches: SwitchesConfig,
-}
-
-impl Default for RadioIOConfig {
-    fn default() -> Self {
-        Self {
-            ui: UIButtonsConfig {
-                left: InputConfig {
-                    pin: 0,
-                    active: Active::Low,
-                },
-                up: InputConfig {
-                    pin: 1,
-                    active: Active::Low,
-                },
-                right: InputConfig {
-                    pin: 2,
-                    active: Active::Low,
-                },
-                down: InputConfig {
-                    pin: 3,
-                    active: Active::Low,
-                },
-                center: InputConfig {
-                    pin: 4,
-                    active: Active::Low,
-                },
-            },
-            encoder: EncoderConfig {
-                a: InputConfig {
-                    pin: 5,
-                    active: Active::Low,
-                },
-                b: InputConfig {
-                    pin: 6,
-                    active: Active::Low,
-                },
-            },
-            trims: TrimButtonsConfig {
-                roll_up: InputConfig {
-                    pin: 7,
-                    active: Active::Low,
-                },
-                roll_down: InputConfig {
-                    pin: 8,
-                    active: Active::Low,
-                },
-                pitch_up: InputConfig {
-                    pin: 9,
-                    active: Active::Low,
-                },
-                pitch_down: InputConfig {
-                    pin: 10,
-                    active: Active::Low,
-                },
-                yaw_up: InputConfig {
-                    pin: 11,
-                    active: Active::Low,
-                },
-                yaw_down: InputConfig {
-                    pin: 12,
-                    active: Active::Low,
-                },
-                throttle_up: InputConfig {
-                    pin: 13,
-                    active: Active::Low,
-                },
-                throttle_down: InputConfig {
-                    pin: 14,
-                    active: Active::Low,
-                },
-            },
-            switches: SwitchesConfig {
-                two_pos: [
-                    TwoPosSwitchConfig {
-                        pin: InputConfig {
-                            pin: 15,
-                            active: Active::Low,
-                        },
-                    },
-                    TwoPosSwitchConfig {
-                        pin: InputConfig {
-                            pin: 16,
-                            active: Active::Low,
-                        },
-                    },
-                    TwoPosSwitchConfig {
-                        pin: InputConfig {
-                            pin: 17,
-                            active: Active::Low,
-                        },
-                    },
-                    TwoPosSwitchConfig {
-                        pin: InputConfig {
-                            pin: 18,
-                            active: Active::Low,
-                        },
-                    },
-                ],
-                three_pos: [
-                    ThreePosSwitchConfig {
-                        high: InputConfig {
-                            pin: 19,
-                            active: Active::Low,
-                        },
-                        low: InputConfig {
-                            pin: 20,
-                            active: Active::Low,
-                        },
-                    },
-                    ThreePosSwitchConfig {
-                        high: InputConfig {
-                            pin: 21,
-                            active: Active::Low,
-                        },
-                        low: InputConfig {
-                            pin: 22,
-                            active: Active::Low,
-                        },
-                    },
-                    ThreePosSwitchConfig {
-                        high: InputConfig {
-                            pin: 23,
-                            active: Active::Low,
-                        },
-                        low: InputConfig {
-                            pin: 24,
-                            active: Active::Low,
-                        },
-                    },
-                    ThreePosSwitchConfig {
-                        high: InputConfig {
-                            pin: 25,
-                            active: Active::Low,
-                        },
-                        low: InputConfig {
-                            pin: 26,
-                            active: Active::Low,
-                        },
-                    },
-                ],
-            },
-        }
-    }
 }

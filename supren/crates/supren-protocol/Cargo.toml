@@ -12,8 +12,8 @@ cobs = { version = "0.2", default-features = false }
 memoffset = "0.9"
 paste = "1.0"
 
-# Re-export the derive macro
-supren-protocol-derive = { path = "../supren-protocol-derive" }
+# Re-export the Protocol derive macro (lives in the unified macros crate)
+supren-settings-macros = { path = "../supren-settings-macros" }
 
 [features]
 default = []

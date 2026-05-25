@@ -7,6 +7,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 pub struct SystemTelemetry {
     pub uptime_ms: AtomicU32,
     pub frame_count: AtomicU32,
+    pub crash_count: AtomicU32,
+    pub crash_info: AtomicU32,
 }
 
 impl SystemTelemetry {
@@ -14,6 +16,8 @@ impl SystemTelemetry {
         Self {
             uptime_ms: AtomicU32::new(0),
             frame_count: AtomicU32::new(0),
+            crash_count: AtomicU32::new(0),
+            crash_info: AtomicU32::new(0),
         }
     }
 
@@ -23,6 +27,19 @@ impl SystemTelemetry {
 
     pub fn frame_count(&self) -> u32 {
         self.frame_count.load(Ordering::Relaxed)
+    }
+
+    pub fn crash_count(&self) -> u32 {
+        self.crash_count.load(Ordering::Relaxed)
+    }
+
+    pub fn crash_info(&self) -> u32 {
+        self.crash_info.load(Ordering::Relaxed)
+    }
+
+    pub fn init_from_crash_record(&self, count: u32, info: u32) {
+        self.crash_count.store(count, Ordering::Relaxed);
+        self.crash_info.store(info, Ordering::Relaxed);
     }
 }
 

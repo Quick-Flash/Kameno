@@ -6,7 +6,10 @@ use cobs::decode_in_place;
 use heapless::Vec;
 
 pub const MAX_FRAME_SIZE: usize = 256;
-pub const MAX_PAYLOAD_SIZE: usize = MAX_FRAME_SIZE - 4;
+// COBS worst case for N bytes = N + ceil(N/254). Frame = 4 header + payload.
+// Need frame + ceil(frame/254) <= MAX_FRAME_SIZE - 1 (1 byte for delimiter).
+// At payload=250: frame=254, COBS=255, total=256. Payload=252 would produce COBS=258. Overflow.
+pub const MAX_PAYLOAD_SIZE: usize = MAX_FRAME_SIZE - 6;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
@@ -110,19 +113,26 @@ impl CobsDecoder {
         Self { buffer: Vec::new() }
     }
 
-    /// Feed a byte into the decoder
-    /// Returns Some(frame_len) when a complete frame is received (including delimiter)
+    /// Feed a byte into the decoder.
+    /// Returns Some(frame_len) when a complete frame is received (including delimiter).
+    /// Clears the buffer on overflow so the decoder stays live after a bad frame.
     pub fn feed(&mut self, byte: u8) -> Option<usize> {
         if byte == 0 {
-            // End of frame
             if self.buffer.is_empty() {
                 return None;
             }
             let len = self.buffer.len();
-            self.buffer.push(0).ok()?;
+            if self.buffer.push(0).is_err() {
+                // Overlong frame hit the delimiter — discard and reset.
+                self.buffer.clear();
+                return None;
+            }
             Some(len + 1)
         } else {
-            self.buffer.push(byte).ok()?;
+            if self.buffer.push(byte).is_err() {
+                // Frame exceeded MAX_FRAME_SIZE without a delimiter — discard and reset.
+                self.buffer.clear();
+            }
             None
         }
     }

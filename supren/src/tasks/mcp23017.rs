@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::driver::mcp23017::Mcp23017;
-use crate::storage::get_cached_global_settings;
+use crate::tasks::storage::get_cached_global_settings;
 use embassy_rp::gpio::{Input, Pull};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;

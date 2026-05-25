@@ -166,7 +166,8 @@ impl<'a> EntityValue<'a> {
 // Compact Setting Descriptor
 // ============================================================================
 
-/// flags byte layout: [data_type:4 | has_max:1 | has_min:1 | readonly:1 | reserved:1]
+/// flags byte layout: [data_type:4 | has_max:1 | has_min:1 | readonly:1 | utf8:1]
+pub const FLAG_UTF8: u8 = 0b0000_0001;
 pub const FLAG_READONLY: u8 = 0b0000_0010;
 pub const FLAG_HAS_MIN: u8 = 0b0000_0100;
 pub const FLAG_HAS_MAX: u8 = 0b0000_1000;
@@ -225,6 +226,11 @@ impl SettingDescriptor {
     }
 
     #[inline]
+    pub const fn is_utf8(&self) -> bool {
+        (self.flags & FLAG_UTF8) != 0
+    }
+
+    #[inline]
     pub const fn is_readonly(&self) -> bool {
         (self.flags & FLAG_READONLY) != 0
     }
@@ -246,7 +252,6 @@ impl SettingDescriptor {
     /// Validate raw bytes against this descriptor's constraints.
     /// Returns Err if the value violates readonly, range, or enum membership.
     pub fn validate_bytes(&self, bytes: &[u8]) -> Result<(), &'static str> {
-        use crate::storage::StorageError;
 
         if self.is_readonly() {
             return Err("read-only field");
@@ -384,6 +389,9 @@ impl SettingDescriptor {
                     return Err("too short");
                 }
                 let v = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if !v.is_finite() {
+                    return Err("non-finite value");
+                }
                 if self.has_min() {
                     let min = f32::from_le_bytes(self.constraints[..4].try_into().unwrap());
                     if v < min {
@@ -402,6 +410,9 @@ impl SettingDescriptor {
                     return Err("too short");
                 }
                 let v = f64::from_le_bytes(bytes[..8].try_into().unwrap());
+                if !v.is_finite() {
+                    return Err("non-finite value");
+                }
                 if self.has_min() {
                     let min = f64::from_le_bytes(self.constraints[..8].try_into().unwrap());
                     if v < min {
@@ -427,10 +438,12 @@ impl SettingDescriptor {
                 if bytes.len() > max_len {
                     return Err("bytes too long");
                 }
+                if self.is_utf8() && core::str::from_utf8(bytes).is_err() {
+                    return Err("invalid UTF-8");
+                }
             }
         }
 
-        let _ = StorageError::ReadOnly; // ensure import is used
         Ok(())
     }
 }

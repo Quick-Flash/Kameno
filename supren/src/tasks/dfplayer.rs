@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::driver::dfplayer::{DfPlayer, TimeSource};
-use crate::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
+use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
 use core::sync::atomic::Ordering;
 use embassy_rp::Peri;
 use embassy_rp::gpio::{Input, Pull};

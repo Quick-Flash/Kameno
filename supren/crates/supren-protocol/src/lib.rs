@@ -14,7 +14,7 @@ pub mod frame;
 pub mod messages;
 pub mod storage;
 
-pub use supren_protocol_derive::Protocol;
+pub use supren_settings_macros::Protocol;
 
 pub use entity::{
     DataType, EntityKind, EntityValue, EnumVariant, FLAG_HAS_MAX, FLAG_HAS_MIN, FLAG_READONLY,

@@ -6,7 +6,7 @@ use embassy_rp::spi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
-use crate::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
+use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
 use crate::tasks::mcp23017::UI_CONTROLS;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;

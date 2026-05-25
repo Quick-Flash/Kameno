@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::storage::{
-    get_cached_active_profile, get_cached_global_settings, update_and_store_active_profile,
+use crate::tasks::storage::{
+    get_cached_active_profile, get_cached_global_settings, update_and_queue_active_profile,
 };
 use crate::tasks::display::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
@@ -42,7 +42,7 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
 
         // Check if we should save
         if app.should_save(Instant::now()) {
-            update_and_store_active_profile(|profile| {
+            update_and_queue_active_profile(|profile| {
                 profile.counter = app.counter();
             })
             .await
