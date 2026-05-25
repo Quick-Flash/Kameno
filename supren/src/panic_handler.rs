@@ -31,7 +31,9 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 
     // Disable all maskable interrupts to prevent ISR re-entry.
-    unsafe { core::arch::asm!("cpsid i", options(nomem, nostack)); }
+    unsafe {
+        core::arch::asm!("cpsid i", options(nomem, nostack));
+    }
 
     let info_word = if let Some(loc) = info.location() {
         let file_hash = fnv16(loc.file().as_bytes());
@@ -62,7 +64,9 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 
     loop {
-        unsafe { core::arch::asm!("bkpt #0", options(nomem, nostack)); }
+        unsafe {
+            core::arch::asm!("bkpt #0", options(nomem, nostack));
+        }
     }
 }
 
@@ -81,6 +85,10 @@ fn fnv16(data: &[u8]) -> u16 {
 pub fn read_crash_record() -> (u32, u32) {
     unsafe {
         let r = (core::ptr::addr_of!(CRASH_RECORD) as *const CrashRecord).read();
-        if r.magic == CRASH_MAGIC { (r.count, r.info) } else { (0, 0) }
+        if r.magic == CRASH_MAGIC {
+            (r.count, r.info)
+        } else {
+            (0, 0)
+        }
     }
 }

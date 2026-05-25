@@ -4,6 +4,7 @@
 
 use crate::EncoderAction;
 
+#[derive(Default)]
 pub struct Encoder {
     last_state: u8,
     progress: i8, // -2..2 used to track a full rotation section
@@ -11,10 +12,7 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new() -> Self {
-        Self {
-            last_state: 0,
-            progress: 0,
-        }
+        Self::default()
     }
 
     #[inline]

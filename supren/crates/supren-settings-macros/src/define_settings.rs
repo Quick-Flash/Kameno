@@ -39,6 +39,7 @@ struct FieldDef {
     spec: FieldSpec,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum FieldSpec {
     Primitive {
         prim: PrimType,
@@ -106,7 +107,11 @@ struct RegistryEntry {
 #[derive(Clone)]
 enum PathSegment {
     Field(Ident),
-    ArrayElem { field: Ident, elem_ty: Path, index: usize },
+    ArrayElem {
+        field: Ident,
+        elem_ty: Path,
+        index: usize,
+    },
 }
 
 struct LeafInfo {
@@ -117,6 +122,7 @@ struct LeafInfo {
     spec: LeafSpec,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum LeafSpec {
     Primitive {
         prim: PrimType,
@@ -158,7 +164,11 @@ impl Parse for MacroInput {
         }
 
         let registry = registry_def.ok_or_else(|| input.error("expected `registry` block"))?;
-        Ok(MacroInput { structs, extra_impls, registry })
+        Ok(MacroInput {
+            structs,
+            extra_impls,
+            registry,
+        })
     }
 }
 
@@ -211,7 +221,11 @@ fn parse_field_def(input: ParseStream) -> Result<FieldDef> {
     let name: Ident = input.parse()?;
     input.parse::<Token![:]>()?;
     let spec = parse_field_spec(input)?;
-    Ok(FieldDef { readonly, name, spec })
+    Ok(FieldDef {
+        readonly,
+        name,
+        spec,
+    })
 }
 
 fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
@@ -228,7 +242,10 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
         } else {
             let const_path: syn::Path = bracket_content.parse()?;
             bracket_content.parse::<Token![=]>().map_err(|_| {
-                syn::Error::new_spanned(&const_path, "non-literal count requires `CONST_NAME = literal_value`")
+                syn::Error::new_spanned(
+                    &const_path,
+                    "non-literal count requires `CONST_NAME = literal_value`",
+                )
             })?;
             let hint: syn::LitInt = bracket_content.parse()?;
             let v = hint.base10_parse()?;
@@ -239,7 +256,10 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
             // Bytes: [u8; N] = "default text"
             input.parse::<Token![=]>()?;
             let text_lit: syn::LitStr = input.parse()?;
-            return Ok(FieldSpec::Bytes { len, default_text: text_lit.value() });
+            return Ok(FieldSpec::Bytes {
+                len,
+                default_text: text_lit.value(),
+            });
         } else {
             // Array of external struct: [ElemTy; N] { template_fields... }
             let content;
@@ -251,7 +271,12 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
                     content.parse::<Token![,]>()?;
                 }
             }
-            return Ok(FieldSpec::Array { elem_ty: elem_ty_path, count: len, count_ts, fields });
+            return Ok(FieldSpec::Array {
+                elem_ty: elem_ty_path,
+                count: len,
+                count_ts,
+                fields,
+            });
         }
     }
 
@@ -269,7 +294,10 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
                 content.parse::<Token![,]>()?;
             }
         }
-        return Ok(FieldSpec::Nested { ty: ty_path, fields });
+        return Ok(FieldSpec::Nested {
+            ty: ty_path,
+            fields,
+        });
     }
 
     // Leaf: = default [step N] [in min..=max]
@@ -295,7 +323,13 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
         } else {
             (None, None)
         };
-        return Ok(FieldSpec::Primitive { prim, default, step, min, max });
+        return Ok(FieldSpec::Primitive {
+            prim,
+            default,
+            step,
+            min,
+            max,
+        });
     }
 
     // Enum: TypePath = DefaultExpr
@@ -343,7 +377,11 @@ impl Parse for RegistryEntry {
         } else {
             1
         };
-        Ok(RegistryEntry { field_name, ty, instances })
+        Ok(RegistryEntry {
+            field_name,
+            ty,
+            instances,
+        })
     }
 }
 
@@ -352,23 +390,24 @@ impl Parse for RegistryEntry {
 // ============================================================================
 
 fn primitive_type(ty: &Type) -> Option<PrimType> {
-    if let Type::Path(tp) = ty {
-        if tp.qself.is_none() && tp.path.segments.len() == 1 {
-            return match tp.path.segments[0].ident.to_string().as_str() {
-                "u8" => Some(PrimType::U8),
-                "u16" => Some(PrimType::U16),
-                "u32" => Some(PrimType::U32),
-                "u64" => Some(PrimType::U64),
-                "i8" => Some(PrimType::I8),
-                "i16" => Some(PrimType::I16),
-                "i32" => Some(PrimType::I32),
-                "i64" => Some(PrimType::I64),
-                "f32" => Some(PrimType::F32),
-                "f64" => Some(PrimType::F64),
-                "bool" => Some(PrimType::Bool),
-                _ => None,
-            };
-        }
+    if let Type::Path(tp) = ty
+        && tp.qself.is_none()
+        && tp.path.segments.len() == 1
+    {
+        return match tp.path.segments[0].ident.to_string().as_str() {
+            "u8" => Some(PrimType::U8),
+            "u16" => Some(PrimType::U16),
+            "u32" => Some(PrimType::U32),
+            "u64" => Some(PrimType::U64),
+            "i8" => Some(PrimType::I8),
+            "i16" => Some(PrimType::I16),
+            "i32" => Some(PrimType::I32),
+            "i64" => Some(PrimType::I64),
+            "f32" => Some(PrimType::F32),
+            "f64" => Some(PrimType::F64),
+            "bool" => Some(PrimType::Bool),
+            _ => None,
+        };
     }
     None
 }
@@ -388,7 +427,10 @@ fn decompose_range(range: Expr) -> Result<(Option<Expr>, Option<Expr>)> {
             limits: syn::RangeLimits::Closed(_),
             ..
         }) => Ok((start.map(|b| *b), end.map(|b| *b))),
-        other => Err(syn::Error::new_spanned(other, "expected inclusive range `min..=max`")),
+        other => Err(syn::Error::new_spanned(
+            other,
+            "expected inclusive range `min..=max`",
+        )),
     }
 }
 
@@ -426,23 +468,34 @@ fn prim_type_tokens(p: PrimType) -> TokenStream {
 
 fn eval_as_i128(expr: &Expr) -> Option<i128> {
     match expr {
-        Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) => n.base10_parse::<i128>().ok(),
-        Expr::Unary(syn::ExprUnary { op: syn::UnOp::Neg(_), expr, .. }) => {
-            Some(-eval_as_i128(expr)?)
-        }
+        Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(n),
+            ..
+        }) => n.base10_parse::<i128>().ok(),
+        Expr::Unary(syn::ExprUnary {
+            op: syn::UnOp::Neg(_),
+            expr,
+            ..
+        }) => Some(-eval_as_i128(expr)?),
         _ => None,
     }
 }
 
 fn eval_as_f64(expr: &Expr) -> Option<f64> {
     match expr {
-        Expr::Lit(syn::ExprLit { lit: syn::Lit::Float(f), .. }) => f.base10_parse::<f64>().ok(),
-        Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) => {
-            n.base10_parse::<i128>().ok().map(|v| v as f64)
-        }
-        Expr::Unary(syn::ExprUnary { op: syn::UnOp::Neg(_), expr, .. }) => {
-            Some(-eval_as_f64(expr)?)
-        }
+        Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Float(f),
+            ..
+        }) => f.base10_parse::<f64>().ok(),
+        Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(n),
+            ..
+        }) => n.base10_parse::<i128>().ok().map(|v| v as f64),
+        Expr::Unary(syn::ExprUnary {
+            op: syn::UnOp::Neg(_),
+            expr,
+            ..
+        }) => Some(-eval_as_f64(expr)?),
         _ => None,
     }
 }
@@ -460,26 +513,35 @@ fn validate_struct_fields(fields: &[FieldDef]) -> Result<()> {
 
 fn validate_spec(spec: &FieldSpec, array_count: Option<usize>) -> Result<()> {
     match spec {
-        FieldSpec::Primitive { default, step, max, .. } => {
-            if let (Some(count), Some(step)) = (array_count, step) {
-                if let (Some(base), Some(max_val)) = (eval_as_i128(default), max.as_ref().and_then(eval_as_i128)) {
-                    let last = base + (count as i128 - 1) * (*step as i128);
-                    if last > max_val {
-                        return Err(syn::Error::new_spanned(
-                            default,
-                            format!("step {step} with {count} elements: last element default {last} exceeds max {max_val}"),
-                        ));
-                    }
+        FieldSpec::Primitive {
+            default, step, max, ..
+        } => {
+            if let (Some(count), Some(step)) = (array_count, step)
+                && let (Some(base), Some(max_val)) =
+                    (eval_as_i128(default), max.as_ref().and_then(eval_as_i128))
+            {
+                let last = base + (count as i128 - 1) * (*step as i128);
+                if last > max_val {
+                    return Err(syn::Error::new_spanned(
+                        default,
+                        format!(
+                            "step {step} with {count} elements: last element default {last} exceeds max {max_val}"
+                        ),
+                    ));
                 }
             }
             Ok(())
         }
         FieldSpec::Nested { fields, .. } => {
-            for f in fields { validate_spec(&f.spec, array_count)?; }
+            for f in fields {
+                validate_spec(&f.spec, array_count)?;
+            }
             Ok(())
         }
         FieldSpec::Array { count, fields, .. } => {
-            for f in fields { validate_spec(&f.spec, Some(*count))?; }
+            for f in fields {
+                validate_spec(&f.spec, Some(*count))?;
+            }
             Ok(())
         }
         _ => Ok(()),
@@ -500,7 +562,11 @@ fn collect_spec_leaves(path: Vec<PathSegment>, readonly: bool, spec: &FieldSpec)
         FieldSpec::Primitive { prim, min, max, .. } => vec![LeafInfo {
             path,
             readonly,
-            spec: LeafSpec::Primitive { prim: *prim, min: min.clone(), max: max.clone() },
+            spec: LeafSpec::Primitive {
+                prim: *prim,
+                min: min.clone(),
+                max: max.clone(),
+            },
         }],
         FieldSpec::Enum { ty, .. } => vec![LeafInfo {
             path,
@@ -511,7 +577,10 @@ fn collect_spec_leaves(path: Vec<PathSegment>, readonly: bool, spec: &FieldSpec)
             path,
             readonly,
             // Fields declared with [u8; N] = "..." syntax are display strings — enforce UTF-8.
-            spec: LeafSpec::Bytes { len: *len, is_utf8: true },
+            spec: LeafSpec::Bytes {
+                len: *len,
+                is_utf8: true,
+            },
         }],
         FieldSpec::Nested { fields, .. } => fields
             .iter()
@@ -521,7 +590,12 @@ fn collect_spec_leaves(path: Vec<PathSegment>, readonly: bool, spec: &FieldSpec)
                 collect_spec_leaves(child_path, child.readonly, &child.spec)
             })
             .collect(),
-        FieldSpec::Array { elem_ty, count, fields, .. } => {
+        FieldSpec::Array {
+            elem_ty,
+            count,
+            fields,
+            ..
+        } => {
             // The last segment is Field(array_field_name); replace with ArrayElem per element.
             let array_field = match path.last() {
                 Some(PathSegment::Field(id)) => id.clone(),
@@ -580,82 +654,88 @@ fn leaf_flags_byte(leaf: &LeafInfo) -> u8 {
 fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
     let mut bytes = [0u8; 16];
     match &leaf.spec {
-        LeafSpec::Primitive { prim, min, max } => {
-            match prim {
-                PrimType::F32 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_f64) {
-                        bytes[0..4].copy_from_slice(&(v as f32).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_f64) {
-                        bytes[4..8].copy_from_slice(&(v as f32).to_le_bytes());
-                    }
+        LeafSpec::Primitive { prim, min, max } => match prim {
+            PrimType::F32 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_f64) {
+                    bytes[0..4].copy_from_slice(&(v as f32).to_le_bytes());
                 }
-                PrimType::F64 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_f64) {
-                        bytes[0..8].copy_from_slice(&v.to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_f64) {
-                        bytes[8..16].copy_from_slice(&v.to_le_bytes());
-                    }
-                }
-                PrimType::U8 | PrimType::Bool => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) { bytes[0] = v as u8; }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) { bytes[1] = v as u8; }
-                }
-                PrimType::I8 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) { bytes[0] = v as i8 as u8; }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) { bytes[1] = v as i8 as u8; }
-                }
-                PrimType::U16 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                        bytes[0..2].copy_from_slice(&(v as u16).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                        bytes[2..4].copy_from_slice(&(v as u16).to_le_bytes());
-                    }
-                }
-                PrimType::I16 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                        bytes[0..2].copy_from_slice(&(v as i16).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                        bytes[2..4].copy_from_slice(&(v as i16).to_le_bytes());
-                    }
-                }
-                PrimType::U32 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                        bytes[0..4].copy_from_slice(&(v as u32).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                        bytes[4..8].copy_from_slice(&(v as u32).to_le_bytes());
-                    }
-                }
-                PrimType::I32 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                        bytes[0..4].copy_from_slice(&(v as i32).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                        bytes[4..8].copy_from_slice(&(v as i32).to_le_bytes());
-                    }
-                }
-                PrimType::U64 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                        bytes[0..8].copy_from_slice(&(v as u64).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                        bytes[8..16].copy_from_slice(&(v as u64).to_le_bytes());
-                    }
-                }
-                PrimType::I64 => {
-                    if let Some(v) = min.as_ref().and_then(eval_as_i128) {
-                        bytes[0..8].copy_from_slice(&(v as i64).to_le_bytes());
-                    }
-                    if let Some(v) = max.as_ref().and_then(eval_as_i128) {
-                        bytes[8..16].copy_from_slice(&(v as i64).to_le_bytes());
-                    }
+                if let Some(v) = max.as_ref().and_then(eval_as_f64) {
+                    bytes[4..8].copy_from_slice(&(v as f32).to_le_bytes());
                 }
             }
-        }
+            PrimType::F64 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_f64) {
+                    bytes[0..8].copy_from_slice(&v.to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_f64) {
+                    bytes[8..16].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+            PrimType::U8 | PrimType::Bool => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0] = v as u8;
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[1] = v as u8;
+                }
+            }
+            PrimType::I8 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0] = v as i8 as u8;
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[1] = v as i8 as u8;
+                }
+            }
+            PrimType::U16 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0..2].copy_from_slice(&(v as u16).to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[2..4].copy_from_slice(&(v as u16).to_le_bytes());
+                }
+            }
+            PrimType::I16 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0..2].copy_from_slice(&(v as i16).to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[2..4].copy_from_slice(&(v as i16).to_le_bytes());
+                }
+            }
+            PrimType::U32 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0..4].copy_from_slice(&(v as u32).to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[4..8].copy_from_slice(&(v as u32).to_le_bytes());
+                }
+            }
+            PrimType::I32 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0..4].copy_from_slice(&(v as i32).to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[4..8].copy_from_slice(&(v as i32).to_le_bytes());
+                }
+            }
+            PrimType::U64 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0..8].copy_from_slice(&(v as u64).to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[8..16].copy_from_slice(&(v as u64).to_le_bytes());
+                }
+            }
+            PrimType::I64 => {
+                if let Some(v) = min.as_ref().and_then(eval_as_i128) {
+                    bytes[0..8].copy_from_slice(&(v as i64).to_le_bytes());
+                }
+                if let Some(v) = max.as_ref().and_then(eval_as_i128) {
+                    bytes[8..16].copy_from_slice(&(v as i64).to_le_bytes());
+                }
+            }
+        },
         LeafSpec::Bytes { len, .. } => {
             bytes[0..2].copy_from_slice(&(*len as u16).to_le_bytes());
         }
@@ -702,26 +782,39 @@ fn path_access_ts(path: &[PathSegment]) -> TokenStream {
 /// Byte-offset expression for a leaf, as `u16`.
 /// For arrays uses: `offset_of!(Struct, arr_path) + i * size_of::<ElemTy>() + offset_of!(ElemTy, inner_path)`
 fn generate_leaf_offset(struct_ident: &Ident, path: &[PathSegment]) -> TokenStream {
-    let array_pos = path.iter().position(|s| matches!(s, PathSegment::ArrayElem { .. }));
+    let array_pos = path
+        .iter()
+        .position(|s| matches!(s, PathSegment::ArrayElem { .. }));
 
     if let Some(arr_pos) = array_pos {
-        let prefix_idents: Vec<Ident> = path[..arr_pos].iter().map(|s| match s {
-            PathSegment::Field(id) => id.clone(),
-            PathSegment::ArrayElem { .. } => panic!("nested arrays not supported"),
-        }).collect();
+        let prefix_idents: Vec<Ident> = path[..arr_pos]
+            .iter()
+            .map(|s| match s {
+                PathSegment::Field(id) => id.clone(),
+                PathSegment::ArrayElem { .. } => panic!("nested arrays not supported"),
+            })
+            .collect();
 
         let (array_field, elem_ty, index) = match &path[arr_pos] {
-            PathSegment::ArrayElem { field, elem_ty, index } => (field, elem_ty, *index),
+            PathSegment::ArrayElem {
+                field,
+                elem_ty,
+                index,
+            } => (field, elem_ty, *index),
             _ => unreachable!(),
         };
 
-        let suffix_idents: Vec<Ident> = path[arr_pos + 1..].iter().map(|s| match s {
-            PathSegment::Field(id) => id.clone(),
-            PathSegment::ArrayElem { .. } => panic!("nested arrays not supported"),
-        }).collect();
+        let suffix_idents: Vec<Ident> = path[arr_pos + 1..]
+            .iter()
+            .map(|s| match s {
+                PathSegment::Field(id) => id.clone(),
+                PathSegment::ArrayElem { .. } => panic!("nested arrays not supported"),
+            })
+            .collect();
 
         // offset_of!(Struct, prefix.arr_field)
-        let arr_path_idents: Vec<Ident> = prefix_idents.iter()
+        let arr_path_idents: Vec<Ident> = prefix_idents
+            .iter()
             .chain(std::iter::once(array_field))
             .cloned()
             .collect();
@@ -740,10 +833,13 @@ fn generate_leaf_offset(struct_ident: &Ident, path: &[PathSegment]) -> TokenStre
             (#base_offset + #index * core::mem::size_of::<#elem_ty>() + #elem_inner_offset) as u16
         }
     } else {
-        let path_idents: Vec<Ident> = path.iter().map(|s| match s {
-            PathSegment::Field(id) => id.clone(),
-            PathSegment::ArrayElem { .. } => unreachable!(),
-        }).collect();
+        let path_idents: Vec<Ident> = path
+            .iter()
+            .map(|s| match s {
+                PathSegment::Field(id) => id.clone(),
+                PathSegment::ArrayElem { .. } => unreachable!(),
+            })
+            .collect();
         quote! {
             core::mem::offset_of!(#struct_ident, #(#path_idents).*) as u16
         }
@@ -793,7 +889,12 @@ fn spec_default_for_elem(spec: &FieldSpec, elem_idx: usize) -> TokenStream {
             });
             quote! { #ty { #(#inits),* } }
         }
-        FieldSpec::Array { elem_ty, count, fields, .. } => {
+        FieldSpec::Array {
+            elem_ty,
+            count,
+            fields,
+            ..
+        } => {
             let elems = (0..*count).map(|i| {
                 let inits = fields.iter().map(|f| {
                     let name = &f.name;
@@ -817,7 +918,9 @@ fn spec_field_type(spec: &FieldSpec) -> TokenStream {
         FieldSpec::Enum { ty, .. } => quote! { #ty },
         FieldSpec::Bytes { len, .. } => quote! { [u8; #len] },
         FieldSpec::Nested { ty, .. } => quote! { #ty },
-        FieldSpec::Array { elem_ty, count_ts, .. } => quote! { [#elem_ty; #count_ts] },
+        FieldSpec::Array {
+            elem_ty, count_ts, ..
+        } => quote! { [#elem_ty; #count_ts] },
     }
 }
 
@@ -837,7 +940,12 @@ fn collect_count_assertions(fields: &[FieldDef]) -> Vec<TokenStream> {
 
 fn collect_spec_count_assertions(spec: &FieldSpec, out: &mut Vec<TokenStream>) {
     match spec {
-        FieldSpec::Array { count, count_ts, fields, .. } => {
+        FieldSpec::Array {
+            count,
+            count_ts,
+            fields,
+            ..
+        } => {
             let lit = proc_macro2::Literal::usize_unsuffixed(*count);
             out.push(quote! {
                 const _: () = assert!(
@@ -845,10 +953,14 @@ fn collect_spec_count_assertions(spec: &FieldSpec, out: &mut Vec<TokenStream>) {
                     "array count hint in define_settings! does not match the constant value; update the literal"
                 );
             });
-            for f in fields { collect_spec_count_assertions(&f.spec, out); }
+            for f in fields {
+                collect_spec_count_assertions(&f.spec, out);
+            }
         }
         FieldSpec::Nested { fields, .. } => {
-            for f in fields { collect_spec_count_assertions(&f.spec, out); }
+            for f in fields {
+                collect_spec_count_assertions(&f.spec, out);
+            }
         }
         _ => {}
     }
@@ -878,7 +990,10 @@ fn fnv1a_feed(hash: &mut u32, byte: u8) {
 
 /// FNV-1a hash of all descriptor data — IDs, entity groups, flags, constraints, names.
 /// Computed at macro expansion time so the result is a compile-time constant.
-fn compute_schema_hash(meta_list: &[(String, u8, u16, usize, usize)], structs: &[StructDef]) -> u32 {
+fn compute_schema_hash(
+    meta_list: &[(String, u8, u16, usize, usize)],
+    structs: &[StructDef],
+) -> u32 {
     let mut hash: u32 = 0x811c9dc5;
     for (ty_name, entity_group, first_id, ..) in meta_list {
         let s = structs.iter().find(|s| s.name == ty_name).unwrap();
@@ -894,9 +1009,13 @@ fn compute_schema_hash(meta_list: &[(String, u8, u16, usize, usize)], structs: &
                 fnv1a_feed(&mut hash, (id >> 8) as u8);
                 fnv1a_feed(&mut hash, *entity_group);
                 fnv1a_feed(&mut hash, flags);
-                for &b in &cbs { fnv1a_feed(&mut hash, b); }
+                for &b in &cbs {
+                    fnv1a_feed(&mut hash, b);
+                }
                 fnv1a_feed(&mut hash, name_str.len().min(255) as u8);
-                for b in name_str.bytes() { fnv1a_feed(&mut hash, b); }
+                for b in name_str.bytes() {
+                    fnv1a_feed(&mut hash, b);
+                }
             }
         }
     }
@@ -945,7 +1064,8 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             let leaves = collect_leaves(field);
             if leaves.len() == 1 {
                 let field_upper = field.name.to_string().to_uppercase();
-                let const_ident = format_ident!("{}_{}_{}", struct_prefix, field_upper, "SETTING_ID");
+                let const_ident =
+                    format_ident!("{}_{}_{}", struct_prefix, field_upper, "SETTING_ID");
                 id_constants.push(quote! { pub const #const_ident: u16 = #current_id; });
             }
             current_id += leaves.len() as u16;
@@ -1105,7 +1225,9 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     let dispatch = generate_dispatch(&input.registry)?;
     let extra_impls = &input.extra_impls;
 
-    let count_assertions: Vec<TokenStream> = input.structs.iter()
+    let count_assertions: Vec<TokenStream> = input
+        .structs
+        .iter()
         .flat_map(|s| collect_count_assertions(&s.fields))
         .collect();
 
@@ -1149,31 +1271,39 @@ fn generate_struct(s: &StructDef) -> Result<TokenStream> {
 
             match &leaf.spec {
                 LeafSpec::Primitive { prim, min, max } if !leaf.readonly => {
-                    if let Some(mn) = min {
-                        validation_stmts.push(quote! {
+                    match (min.as_ref(), max.as_ref()) {
+                        (Some(mn), Some(mx)) => validation_stmts.push(quote! {
+                            validated.#full_path = validated.#full_path.clamp(#mn, #mx);
+                        }),
+                        (Some(mn), None) => validation_stmts.push(quote! {
                             if validated.#full_path < #mn { validated.#full_path = #mn; }
-                        });
-                    }
-                    if let Some(mx) = max {
-                        validation_stmts.push(quote! {
+                        }),
+                        (None, Some(mx)) => validation_stmts.push(quote! {
                             if validated.#full_path > #mx { validated.#full_path = #mx; }
-                        });
+                        }),
+                        (None, None) => {}
                     }
                     // Setters only for top-level single-field leaves with bounds
                     if leaf.path.len() == 1 && (min.is_some() || max.is_some()) {
                         let setter_name = format_ident!("set_{}", fname);
                         let ty_ts = prim_type_tokens(*prim);
-                        let min_clamp = min.as_ref().map(|mn| quote! {
-                            if value < #mn { self.#full_path = #mn; return; }
-                        }).unwrap_or_default();
-                        let max_clamp = max.as_ref().map(|mx| quote! {
-                            if value > #mx { self.#full_path = #mx; return; }
-                        }).unwrap_or_default();
+                        let setter_body = match (min.as_ref(), max.as_ref()) {
+                            (Some(mn), Some(mx)) => quote! {
+                                self.#full_path = value.clamp(#mn, #mx);
+                            },
+                            (Some(mn), None) => quote! {
+                                if value < #mn { self.#full_path = #mn; return; }
+                                self.#full_path = value;
+                            },
+                            (None, Some(mx)) => quote! {
+                                if value > #mx { self.#full_path = #mx; return; }
+                                self.#full_path = value;
+                            },
+                            (None, None) => unreachable!(),
+                        };
                         setters.push(quote! {
                             pub fn #setter_name(&mut self, value: #ty_ts) {
-                                #min_clamp
-                                #max_clamp
-                                self.#full_path = value;
+                                #setter_body
                             }
                         });
                     }

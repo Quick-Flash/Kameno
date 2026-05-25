@@ -84,7 +84,11 @@ impl FlashRequest {
     fn new<T: serde::Serialize>(key: u16, value: &T) -> Option<Self> {
         let mut data = [0u8; MAX_DATA_SIZE];
         let bytes = to_slice(value, &mut data).ok()?;
-        Some(Self { key, len: bytes.len(), data })
+        Some(Self {
+            key,
+            len: bytes.len(),
+            data,
+        })
     }
 }
 
@@ -346,7 +350,10 @@ pub fn get_cached_app_cache() -> &'static AppCache {
     let ptr_usize = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
     // Zero pointer means init_storage has not run. Panic in both debug and release — a null
     // deref here is UB; a panic at least gives a defined failure mode.
-    assert!(ptr_usize != 0, "get_cached_app_cache called before init_storage");
+    assert!(
+        ptr_usize != 0,
+        "get_cached_app_cache called before init_storage"
+    );
     let ptr = ptr_usize as *const AppCache;
     unsafe { &*ptr }
 }
@@ -371,9 +378,14 @@ where
         return Ok(());
     }
     let active_index = get_cached_global_settings().active_profile as usize;
-    let req = FlashRequest::new(supren_protocol::storage::entity_key::<Profile>(Some(active_index)), &updated)
-        .ok_or(StorageError::SerializationFailed)?;
-    FLASH_QUEUE.try_send(req).map_err(|_| StorageError::QueueFull)?;
+    let req = FlashRequest::new(
+        supren_protocol::storage::entity_key::<Profile>(Some(active_index)),
+        &updated,
+    )
+    .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE
+        .try_send(req)
+        .map_err(|_| StorageError::QueueFull)?;
     update_active_profile_in_cache(&updated).await;
     Ok(())
 }
@@ -407,9 +419,14 @@ where
     if updated == *get_cached_global_settings() {
         return Ok(());
     }
-    let req = FlashRequest::new(supren_protocol::storage::entity_key::<GlobalSettings>(None), &updated)
-        .ok_or(StorageError::SerializationFailed)?;
-    FLASH_QUEUE.try_send(req).map_err(|_| StorageError::QueueFull)?;
+    let req = FlashRequest::new(
+        supren_protocol::storage::entity_key::<GlobalSettings>(None),
+        &updated,
+    )
+    .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE
+        .try_send(req)
+        .map_err(|_| StorageError::QueueFull)?;
     update_cache_direct_settings(&updated).await;
     Ok(())
 }
@@ -428,12 +445,22 @@ pub async fn reset_all_to_defaults() -> StorageResult<()> {
 
     let active_index = get_cached_global_settings().active_profile as usize;
 
-    let req_s = FlashRequest::new(supren_protocol::storage::entity_key::<GlobalSettings>(None), &default_settings)
-        .ok_or(StorageError::SerializationFailed)?;
-    let req_p = FlashRequest::new(supren_protocol::storage::entity_key::<Profile>(Some(active_index)), &default_profile)
-        .ok_or(StorageError::SerializationFailed)?;
-    FLASH_QUEUE.try_send(req_s).map_err(|_| StorageError::QueueFull)?;
-    FLASH_QUEUE.try_send(req_p).map_err(|_| StorageError::QueueFull)?;
+    let req_s = FlashRequest::new(
+        supren_protocol::storage::entity_key::<GlobalSettings>(None),
+        &default_settings,
+    )
+    .ok_or(StorageError::SerializationFailed)?;
+    let req_p = FlashRequest::new(
+        supren_protocol::storage::entity_key::<Profile>(Some(active_index)),
+        &default_profile,
+    )
+    .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE
+        .try_send(req_s)
+        .map_err(|_| StorageError::QueueFull)?;
+    FLASH_QUEUE
+        .try_send(req_p)
+        .map_err(|_| StorageError::QueueFull)?;
 
     update_cache_with_data(AppCache {
         global_settings: default_settings,
@@ -491,12 +518,22 @@ pub async fn set_active_profile(new_index: u8) -> StorageResult<()> {
     // Enqueue flash writes in commit order: old profile before settings.
     // The storage task processes these in FIFO order, so the old profile is always
     // persisted before the settings record that changes the active index.
-    let req_old = FlashRequest::new(supren_protocol::storage::entity_key::<Profile>(Some(old_index)), &old_profile)
-        .ok_or(StorageError::SerializationFailed)?;
-    let req_new = FlashRequest::new(supren_protocol::storage::entity_key::<GlobalSettings>(None), &new_settings)
-        .ok_or(StorageError::SerializationFailed)?;
-    FLASH_QUEUE.try_send(req_old).map_err(|_| StorageError::QueueFull)?;
-    FLASH_QUEUE.try_send(req_new).map_err(|_| StorageError::QueueFull)?;
+    let req_old = FlashRequest::new(
+        supren_protocol::storage::entity_key::<Profile>(Some(old_index)),
+        &old_profile,
+    )
+    .ok_or(StorageError::SerializationFailed)?;
+    let req_new = FlashRequest::new(
+        supren_protocol::storage::entity_key::<GlobalSettings>(None),
+        &new_settings,
+    )
+    .ok_or(StorageError::SerializationFailed)?;
+    FLASH_QUEUE
+        .try_send(req_old)
+        .map_err(|_| StorageError::QueueFull)?;
+    FLASH_QUEUE
+        .try_send(req_new)
+        .map_err(|_| StorageError::QueueFull)?;
 
     Ok(())
 }

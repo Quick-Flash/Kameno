@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use postcard::experimental::max_size::MaxSize;
-use supren_core::settings::{GlobalSettings, NUM_PROFILES, Profile};
+use supren_core::settings::ESTIMATED_STORAGE_USAGE;
 
 pub type DynError = Box<dyn std::error::Error>;
 
@@ -448,7 +447,10 @@ fn try_usb_bootloader() -> Result<(), DynError> {
             continue;
         }
 
-        println!("\n🔌 Found device at {}, triggering bootloader...", port_info.port_name);
+        println!(
+            "\n🔌 Found device at {}, triggering bootloader...",
+            port_info.port_name
+        );
 
         // Open at 1200 baud — the firmware polls line_coding and calls reset_to_usb_boot on match.
         // The port open itself sends SET_LINE_CODING(1200); we don't need to write anything.
@@ -531,13 +533,22 @@ fn clean() -> Result<(), DynError> {
 
     println!("🧹 Cleaning build artifacts...");
 
-    // Remove target folder
-    let release_directory = root.join("target").join(TARGET_TRIPLE);
-    if release_directory.exists() {
-        fs::remove_dir_all(&release_directory)?;
-        println!("✓ Removed target directory");
+    // Remove embedded target artifacts
+    let embedded_dir = root.join("target").join(TARGET_TRIPLE);
+    if embedded_dir.exists() {
+        fs::remove_dir_all(&embedded_dir)?;
+        println!("✓ Removed embedded target directory");
     } else {
-        println!("  (target directory not found, skipping)");
+        println!("  (embedded target directory not found, skipping)");
+    }
+
+    // Remove host target artifacts (debug + release, but not the xtask binary itself)
+    for profile in &["debug", "release"] {
+        let host_dir = root.join("target").join(profile);
+        if host_dir.exists() {
+            fs::remove_dir_all(&host_dir)?;
+            println!("✓ Removed target/{}", profile);
+        }
     }
 
     // Remove .uf2 file
@@ -585,22 +596,29 @@ fn clippy() -> Result<(), DynError> {
         deny_warnings,
     )?;
 
-    println!("🧹 Running Clippy on xtask (host)...");
-    run_command(
-        "cargo",
-        [
-            "clippy",
-            "-p",
-            "xtask",
-            "--all-features",
-            "--no-deps",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        &project_root(),
-        deny_warnings,
-    )?;
+    for pkg in &[
+        "supren-core",
+        "supren-protocol",
+        "supren-settings-macros",
+        "xtask",
+    ] {
+        println!("🧹 Running Clippy on {} (host)...", pkg);
+        run_command(
+            "cargo",
+            [
+                "clippy",
+                "-p",
+                pkg,
+                "--all-features",
+                "--no-deps",
+                "--",
+                "-D",
+                "warnings",
+            ],
+            &project_root(),
+            deny_warnings,
+        )?;
+    }
     Ok(())
 }
 
@@ -822,26 +840,6 @@ fn parse_address(s: &str) -> Result<u64, std::num::ParseIntError> {
     }
 }
 
-fn estimate_persistent_flash_usage() -> u64 {
-    // Sequential-storage map format overhead per item:
-    // - Item header: key (2 bytes) + data length (2 bytes) = 4 bytes
-    // - CRC: 4 bytes
-    // - Padding to 4-byte alignment
-    const ITEM_OVERHEAD: u64 = 8; // Header + CRC
-    const ALIGNMENT: u64 = 4;
-
-    // Calculate aligned size for each item
-    fn aligned_size(data_size: u64) -> u64 {
-        let total = data_size + ITEM_OVERHEAD;
-        total.div_ceil(ALIGNMENT) * ALIGNMENT
-    }
-
-    let global_settings_size = aligned_size(GlobalSettings::POSTCARD_MAX_SIZE as u64);
-    let single_profile_size = aligned_size(Profile::POSTCARD_MAX_SIZE as u64);
-
-    global_settings_size + (single_profile_size * NUM_PROFILES as u64)
-}
-
 fn format_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{} MB", bytes / (1024 * 1024))
@@ -861,8 +859,7 @@ fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<
     for region in &mut regions {
         // Special handling for estimating PERSISTENT_FLASH
         if region.name == "PERSISTENT_FLASH" {
-            let estimated_usage = estimate_persistent_flash_usage();
-            region.used = estimated_usage;
+            region.used = ESTIMATED_STORAGE_USAGE as u64;
         }
 
         let percentage = if region.length > 0 {

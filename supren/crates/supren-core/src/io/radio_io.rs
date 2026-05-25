@@ -63,8 +63,7 @@ impl RadioIO {
         let trim_actions =
             InputHelper::update_trim_buttons(&mut self.trim_buttons, &trim_configs, io, now);
 
-        let two_pos_switches =
-            InputHelper::update_two_pos_switches(&config.switches.two_pos, io);
+        let two_pos_switches = InputHelper::update_two_pos_switches(&config.switches.two_pos, io);
         let three_pos_switches =
             InputHelper::update_three_pos_switches(&config.switches.three_pos, io);
 

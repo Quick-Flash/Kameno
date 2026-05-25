@@ -2,14 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::tasks::display::DisplayChannel;
+use crate::tasks::mcp23017::IO_STATE;
 use crate::tasks::storage::{
     get_cached_active_profile, get_cached_global_settings, update_and_queue_active_profile,
 };
-use crate::tasks::display::DisplayChannel;
-use crate::tasks::mcp23017::IO_STATE;
-use supren_core::telemetry::update_system_telemetry;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
+use supren_core::telemetry::update_system_telemetry;
 use supren_core::{App, AppConfig, DisplayData, RadioIOState};
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;

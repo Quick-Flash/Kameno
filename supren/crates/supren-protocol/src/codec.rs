@@ -80,8 +80,7 @@ mod tests {
         let payload = [0xABu8; MAX_PAYLOAD_SIZE];
         let frame = Frame::new(0x01, 0x00, &payload);
         let mut out = [0u8; MAX_FRAME_SIZE];
-        let len = encode_frame(frame, &mut out)
-            .expect("max payload must encode without overflow");
+        let len = encode_frame(frame, &mut out).expect("max payload must encode without overflow");
         assert!(len <= MAX_FRAME_SIZE);
     }
 }

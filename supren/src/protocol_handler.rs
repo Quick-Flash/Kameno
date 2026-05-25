@@ -3,13 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::tasks::storage::{
-    get_cached_app_cache, set_active_profile, update_and_queue_active_profile,
-    update_and_queue_global_settings, StorageError,
+    StorageError, get_cached_app_cache, set_active_profile, update_and_queue_active_profile,
+    update_and_queue_global_settings,
 };
 use supren_core::settings::{
-    apply_global_settings_setting, apply_profiles_setting, dispatch_get, dispatch_get_default,
-    find_setting_descriptor, GLOBAL_SETTINGS_ACTIVE_PROFILE_SETTING_ID,
-    GLOBAL_SETTINGS_ENTITY_GROUP, PROFILE_ENTITY_GROUP, SCHEMA_HASH,
+    GLOBAL_SETTINGS_ACTIVE_PROFILE_SETTING_ID, GLOBAL_SETTINGS_ENTITY_GROUP, PROFILE_ENTITY_GROUP,
+    SCHEMA_HASH, apply_global_settings_setting, apply_profiles_setting, dispatch_get,
+    dispatch_get_default, find_setting_descriptor,
 };
 use supren_protocol::{
     codec::{
@@ -126,7 +126,8 @@ pub async fn handle_request(
                     Some((MessageType::Error, err_len))
                 }
                 Err(_) => {
-                    let err_len = encode_error(ErrorCode::StorageFailed as u8, Some(id), response_buf);
+                    let err_len =
+                        encode_error(ErrorCode::StorageFailed as u8, Some(id), response_buf);
                     Some((MessageType::Error, err_len))
                 }
             }
@@ -175,7 +176,8 @@ pub async fn handle_request(
                     Some((MessageType::Error, err_len))
                 }
                 Err(_) => {
-                    let err_len = encode_error(ErrorCode::StorageFailed as u8, Some(id), response_buf);
+                    let err_len =
+                        encode_error(ErrorCode::StorageFailed as u8, Some(id), response_buf);
                     Some((MessageType::Error, err_len))
                 }
             }
@@ -196,8 +198,8 @@ pub async fn handle_request(
             for i in 0..count {
                 let (id, len, value) = items[i];
                 let bytes = &value[..len as usize];
-                let ok = find_setting_descriptor(id)
-                    .is_some_and(|d| d.validate_bytes(bytes).is_ok());
+                let ok =
+                    find_setting_descriptor(id).is_some_and(|d| d.validate_bytes(bytes).is_ok());
                 if ok {
                     active[i] = true;
                 } else {
@@ -215,7 +217,10 @@ pub async fn handle_request(
                 let Some(desc) = find_setting_descriptor(id) else {
                     continue;
                 };
-                if desc.entity_group == GLOBAL_SETTINGS_ENTITY_GROUP && id == GLOBAL_SETTINGS_ACTIVE_PROFILE_SETTING_ID && len > 0 {
+                if desc.entity_group == GLOBAL_SETTINGS_ENTITY_GROUP
+                    && id == GLOBAL_SETTINGS_ACTIVE_PROFILE_SETTING_ID
+                    && len > 0
+                {
                     active[i] = false;
                     if set_active_profile(value[0]).await.is_ok() {
                         success_count += 1;

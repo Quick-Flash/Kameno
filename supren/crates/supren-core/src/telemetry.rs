@@ -43,6 +43,12 @@ impl SystemTelemetry {
     }
 }
 
+impl Default for SystemTelemetry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub static SYSTEM_TELEMETRY: SystemTelemetry = SystemTelemetry::new();
 
 pub fn update_system_telemetry() {

@@ -10,19 +10,17 @@ use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-use supren_core::settings::{
-    all_setting_descriptors, dispatch_get, find_setting_descriptor,
-};
+use supren_core::settings::{all_setting_descriptors, dispatch_get, find_setting_descriptor};
 use supren_protocol::{
+    DataType,
     codec::{
-        decode_request, encode_entity_info, encode_error, encode_event, encode_get_all_done,
-        encode_list_subs_resp, encode_reset_all_resp, encode_sub_resp, encode_sync_resp,
-        encode_value_chunk, encode_value_resp, ENTITY_INFO_MAX_SIZE, EVENT_MAX_SIZE,
-        VALUE_CHUNK_MAX_SIZE,
+        ENTITY_INFO_MAX_SIZE, EVENT_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, decode_request,
+        encode_entity_info, encode_error, encode_event, encode_get_all_done, encode_list_subs_resp,
+        encode_reset_all_resp, encode_sub_resp, encode_sync_resp, encode_value_chunk,
+        encode_value_resp,
     },
     frame::{CobsDecoder, MAX_FRAME_SIZE, decode_frame, encode_frame},
     messages::{ErrorCode, MessageType},
-    DataType,
 };
 
 use embassy_time::Instant;
@@ -154,7 +152,11 @@ impl Subs {
     }
 
     fn remove(&mut self, id: u16) {
-        if let Some(slot) = self.entries.iter_mut().find(|s| s.is_some_and(|e| e.id == id)) {
+        if let Some(slot) = self
+            .entries
+            .iter_mut()
+            .find(|s| s.is_some_and(|e| e.id == id))
+        {
             *slot = None;
         }
     }
@@ -191,7 +193,12 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
     loop {
         use embassy_futures::select::{Either, select};
 
-        match select(class.read_packet(rx_buf), embassy_time::Timer::after_millis(50)).await {
+        match select(
+            class.read_packet(rx_buf),
+            embassy_time::Timer::after_millis(50),
+        )
+        .await
+        {
             Either::First(Ok(n)) => {
                 for &byte in &rx_buf[..n] {
                     if decoder.feed(byte).is_some() {
@@ -254,13 +261,24 @@ async fn dispatch_request<'d, D: embassy_usb::driver::Driver<'d>>(
                     ErrorCode::NotSubscribable as u8
                 }
                 Some(_) => {
-                    if subs.add(id, rate_hz) { 0u8 } else { 1u8 }
+                    if subs.add(id, rate_hz) {
+                        0u8
+                    } else {
+                        1u8
+                    }
                 }
             };
             let mut payload_buf = [0u8; 8];
             let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let payload_len = encode_sub_resp(id, status, &mut payload_buf);
-            send_frame(class, MessageType::SubResp, seq, &payload_buf[..payload_len], &mut out_buf).await?;
+            send_frame(
+                class,
+                MessageType::SubResp,
+                seq,
+                &payload_buf[..payload_len],
+                &mut out_buf,
+            )
+            .await?;
         }
 
         Request::Unsubscribe { id } => {
@@ -276,7 +294,14 @@ async fn dispatch_request<'d, D: embassy_usb::driver::Driver<'d>>(
             let mut payload_buf = [0u8; 128];
             let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let payload_len = encode_list_subs_resp(&pairs, &mut payload_buf);
-            send_frame(class, MessageType::ListSubsResp, seq, &payload_buf[..payload_len], &mut out_buf).await?;
+            send_frame(
+                class,
+                MessageType::ListSubsResp,
+                seq,
+                &payload_buf[..payload_len],
+                &mut out_buf,
+            )
+            .await?;
         }
 
         Request::GetSchema => send_schema(class, seq).await?,
@@ -288,8 +313,14 @@ async fn dispatch_request<'d, D: embassy_usb::driver::Driver<'d>>(
             let mut payload_buf = [0u8; 4];
             let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let payload_len = encode_sync_resp(flash_queue_len() as u8, &mut payload_buf);
-            send_frame(class, MessageType::SyncResp, seq, &payload_buf[..payload_len], &mut out_buf)
-                .await?;
+            send_frame(
+                class,
+                MessageType::SyncResp,
+                seq,
+                &payload_buf[..payload_len],
+                &mut out_buf,
+            )
+            .await?;
         }
 
         Request::ResetAll => {
@@ -311,22 +342,38 @@ async fn dispatch_request<'d, D: embassy_usb::driver::Driver<'d>>(
         }
 
         other => {
-            let is_write =
-                matches!(other, Request::Set { .. } | Request::SetMultiple { .. } | Request::Reset { .. });
+            let is_write = matches!(
+                other,
+                Request::Set { .. } | Request::SetMultiple { .. } | Request::Reset { .. }
+            );
             if is_write {
                 if *last_write_seq == Some(seq) {
                     let mut err_buf = [0u8; 8];
                     let mut out_buf = [0u8; MAX_FRAME_SIZE];
-                    let err_len = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut err_buf);
-                    return send_frame(class, MessageType::Error, seq, &err_buf[..err_len], &mut out_buf)
-                        .await;
+                    let err_len =
+                        encode_error(ErrorCode::DuplicateRequest as u8, None, &mut err_buf);
+                    return send_frame(
+                        class,
+                        MessageType::Error,
+                        seq,
+                        &err_buf[..err_len],
+                        &mut out_buf,
+                    )
+                    .await;
                 }
                 *last_write_seq = Some(seq);
             }
             let mut response_buf = [0u8; 128];
             let mut out_buf = [0u8; MAX_FRAME_SIZE];
             if let Some((msg_type, payload_len)) = handle_request(other, &mut response_buf).await {
-                send_frame(class, msg_type, seq, &response_buf[..payload_len], &mut out_buf).await?;
+                send_frame(
+                    class,
+                    msg_type,
+                    seq,
+                    &response_buf[..payload_len],
+                    &mut out_buf,
+                )
+                .await?;
             }
         }
     }
@@ -362,18 +409,28 @@ async fn check_and_send_events<'d, D: embassy_usb::driver::Driver<'d>>(
             }
         }
 
-        let Some(val) = dispatch_get(sub.id, &cache) else { continue };
+        let Some(val) = dispatch_get(sub.id, &cache) else {
+            continue;
+        };
         let mut new_bytes = [0u8; 8];
         let new_len = val.to_bytes(&mut new_bytes).min(8);
 
-        let changed = new_len != sub.last_len || new_bytes[..new_len] != sub.last_value[..sub.last_len];
+        let changed =
+            new_len != sub.last_len || new_bytes[..new_len] != sub.last_value[..sub.last_len];
         if sub.pending_initial || changed {
             sub.last_value = new_bytes;
             sub.last_len = new_len;
             sub.last_event_at = now;
             sub.pending_initial = false;
             let payload_len = encode_event(sub.id, &new_bytes[..new_len], &mut payload_buf);
-            send_frame(class, MessageType::Event, 0, &payload_buf[..payload_len], &mut out_buf).await?;
+            send_frame(
+                class,
+                MessageType::Event,
+                0,
+                &payload_buf[..payload_len],
+                &mut out_buf,
+            )
+            .await?;
         }
     }
     Ok(())
@@ -429,7 +486,14 @@ async fn send_all_settings<'d, D: embassy_usb::driver::Driver<'d>>(
                 let mut val_buf = [0u8; supren_protocol::entity::MAX_BYTES_LEN];
                 let val_len = value.to_bytes(&mut val_buf);
                 let resp_len = encode_value_resp(desc.id, &val_buf[..val_len], &mut payload_buf);
-                send_frame(class, MessageType::GetResp, seq, &payload_buf[..resp_len], &mut out_buf).await?;
+                send_frame(
+                    class,
+                    MessageType::GetResp,
+                    seq,
+                    &payload_buf[..resp_len],
+                    &mut out_buf,
+                )
+                .await?;
             } else {
                 let mut val_bytes = [0u8; 8];
                 let val_len = value.to_bytes(&mut val_bytes);
@@ -517,7 +581,14 @@ async fn flush_chunk<'d, D: embassy_usb::driver::Driver<'d>>(
         chunk.iter().map(|(id, v)| (*id, v.as_slice())).collect();
     let mut payload_buf = [0u8; VALUE_CHUNK_MAX_SIZE];
     let payload_len = encode_value_chunk(pairs.as_slice(), &mut payload_buf);
-    send_frame(class, MessageType::ValueChunk, seq, &payload_buf[..payload_len], out_buf).await
+    send_frame(
+        class,
+        MessageType::ValueChunk,
+        seq,
+        &payload_buf[..payload_len],
+        out_buf,
+    )
+    .await
 }
 
 async fn send_frame<'d, D: embassy_usb::driver::Driver<'d>>(

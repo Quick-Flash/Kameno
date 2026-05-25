@@ -37,7 +37,7 @@ impl TrimButton {
 
         if self.is_pressed != is_pressed {
             self.is_pressed = is_pressed;
-            if is_pressed == true {
+            if is_pressed {
                 action = TrimButtonAction::Pressed;
                 self.press_start_time = now;
                 self.held_triggered = false;

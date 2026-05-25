@@ -51,15 +51,20 @@ impl MenuSystem {
             menu_items: ["Main", "Calibration", "Settings", "About", "Exit"],
         }
     }
+}
 
+impl Default for MenuSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MenuSystem {
     pub fn transition(&mut self, startup_time_ms: u64) {
-        match self.current_page {
-            MenuState::Startup { startup_time } => {
-                if startup_time.elapsed().as_millis() >= startup_time_ms {
-                    self.current_page = MenuState::MainMenu;
-                }
-            }
-            _ => {}
+        if let MenuState::Startup { startup_time } = self.current_page
+            && startup_time.elapsed().as_millis() >= startup_time_ms
+        {
+            self.current_page = MenuState::MainMenu;
         }
     }
 

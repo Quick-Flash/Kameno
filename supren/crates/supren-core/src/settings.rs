@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::io::{
-    Active, EncoderConfig, InputConfig, RadioIOConfig, SwitchesConfig, ThreePosSwitchConfig,
-    TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig, THREE_POS_SWITCH_MAX_COUNT,
-    TWO_POS_SWITCH_MAX_COUNT,
+    Active, EncoderConfig, InputConfig, RadioIOConfig, SwitchesConfig, THREE_POS_SWITCH_MAX_COUNT,
+    TWO_POS_SWITCH_MAX_COUNT, ThreePosSwitchConfig, TrimButtonsConfig, TwoPosSwitchConfig,
+    UIButtonsConfig,
 };
 use supren_settings_macros::define_settings;
 

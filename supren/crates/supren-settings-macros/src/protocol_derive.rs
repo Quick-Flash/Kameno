@@ -56,16 +56,10 @@ fn derive_protocol_enum(input: &DeriveInput, data: &syn::DataEnum) -> proc_macro
             continue;
         }
 
-        let discriminant = if let Some((_, expr)) = &variant.discriminant {
-            if let syn::Expr::Lit(expr_lit) = expr {
-                if let syn::Lit::Int(lit_int) = &expr_lit.lit {
-                    lit_int.base10_parse::<u8>().unwrap_or(next_discriminant)
-                } else {
-                    next_discriminant
-                }
-            } else {
-                next_discriminant
-            }
+        let discriminant = if let Some((_, syn::Expr::Lit(expr_lit))) = &variant.discriminant
+            && let syn::Lit::Int(lit_int) = &expr_lit.lit
+        {
+            lit_int.base10_parse::<u8>().unwrap_or(next_discriminant)
         } else {
             next_discriminant
         };

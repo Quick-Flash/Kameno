@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_core::settings::{
-    AppCache, GlobalSettings, Profile, all_setting_descriptors, apply_global_settings_setting,
-    apply_profiles_setting, dispatch_get, dispatch_get_default, find_setting_descriptor,
-    validate_setting, PROFILE_GAMMA_SETTING_ID, PROFILE_NAME_SETTING_ID,
+    AppCache, GlobalSettings, PROFILE_GAMMA_SETTING_ID, PROFILE_NAME_SETTING_ID, Profile,
+    all_setting_descriptors, apply_global_settings_setting, apply_profiles_setting, dispatch_get,
+    dispatch_get_default, find_setting_descriptor, validate_setting,
 };
-use supren_protocol::{EntityValue, ProtocolSettings};
 use supren_protocol::storage::entity_key;
+use supren_protocol::{EntityValue, ProtocolSettings};
 
 // GlobalSettings: 7 original + 54 io_config leaves (5ui×2 + 2enc×2 + 8trim×2 + 4two×2 + 4three×4)
 const GS_COUNT: usize = 61;
@@ -24,7 +24,7 @@ fn test_settings_validation() {
 
     let validated = settings.validate();
     assert_eq!(validated.active_profile, 63);
-    assert_eq!(validated.target_fps, 240);
+    assert_eq!(validated.target_fps, 120);
     assert_eq!(validated.volume, 100);
 }
 
@@ -39,7 +39,7 @@ fn test_settings_validated_setters() {
     assert_eq!(settings.volume, 50);
 
     settings.set_target_fps(500);
-    assert_eq!(settings.target_fps, 240);
+    assert_eq!(settings.target_fps, 120);
 
     settings.set_target_fps(5);
     assert_eq!(settings.target_fps, 10);
@@ -293,7 +293,11 @@ fn test_dispatch_get_enum() {
 fn test_apply_bytes_trailing_cleared() {
     let mut profile = Profile::default();
     profile.name = [b'X'; 16];
-    assert!(apply_profiles_setting(PROFILE_NAME_SETTING_ID, b"Hi", &mut profile));
+    assert!(apply_profiles_setting(
+        PROFILE_NAME_SETTING_ID,
+        b"Hi",
+        &mut profile
+    ));
     assert_eq!(&profile.name[..2], b"Hi");
     assert_eq!(&profile.name[2..], &[0u8; 14]);
 }

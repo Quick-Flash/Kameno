@@ -33,9 +33,9 @@ use tasks::main_loop_task;
 
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
-use tasks::storage::init_storage;
-use task_runtime::cpu_monitor::CpuStats;
 use crate::tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
+use task_runtime::cpu_monitor::CpuStats;
+use tasks::storage::init_storage;
 
 // Core 0: UI + storage (display, buttons, flash, USB, audio).
 // Core 1: app logic now; radio stack (stick reading, mixing, ELRS) later.

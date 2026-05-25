@@ -252,7 +252,6 @@ impl SettingDescriptor {
     /// Validate raw bytes against this descriptor's constraints.
     /// Returns Err if the value violates readonly, range, or enum membership.
     pub fn validate_bytes(&self, bytes: &[u8]) -> Result<(), &'static str> {
-
         if self.is_readonly() {
             return Err("read-only field");
         }
