@@ -6,6 +6,11 @@
       <sourceFolder url="file://$MODULE_DIR$/xtask/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-core/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/task-runtime/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-core/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-protocol/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-protocol/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-settings-macros/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-settings-macros/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

@@ -7,6 +7,7 @@
 pub mod app;
 pub mod io;
 pub mod settings;
+pub mod telemetry;
 pub mod ui;
 
 // Re-export key types
@@ -15,5 +16,5 @@ pub use io::{
     ButtonAction, EncoderAction, RadioIO, RadioIOConfig, RadioIOState, Switches,
     ThreePosSwitchPosition, TrimButtons, TwoPosSwitchPosition, UIControls,
 };
-pub use settings::{AppCache, GlobalSettings, NUM_PROFILES, Profile, VERSION};
+pub use settings::*;
 pub use ui::display::DisplayData;

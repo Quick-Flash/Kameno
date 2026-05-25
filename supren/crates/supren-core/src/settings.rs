@@ -7,17 +7,18 @@ use crate::io::{
     TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig, THREE_POS_SWITCH_MAX_COUNT,
     TWO_POS_SWITCH_MAX_COUNT,
 };
+use supren_settings_macros::define_settings;
 
 pub const VERSION: u16 = 0;
 pub const NUM_PROFILES: usize = 64;
 
-supren_settings_macros::define_settings! {
+define_settings! {
     pub struct GlobalSettings {
         #[readonly]
         version: u16 = VERSION,
         active_profile: u8 = 0 in 0..=63,
         auto_save_interval: u8 = 10 in 0..=60,
-        target_fps: u16 = 60 in 10..=60,
+        target_fps: u16 = 60 in 10..=120,
         volume: u8 = 25 in 0..=100,
         startup_time_ms: u16 = 3000 in 0..=10000,
         animation_time_ms: u16 = 2000 in 0..=5000,

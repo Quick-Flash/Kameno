@@ -10,7 +10,6 @@ mod driver;
 mod panic_handler;
 mod protocol_handler;
 mod tasks;
-mod telemetry;
 
 use embassy_executor::{Executor, Spawner};
 use embassy_rp::clocks::{ClockConfig, CoreVoltage};
@@ -105,7 +104,7 @@ async fn main(spawner: Spawner) {
 
     init_storage(p.FLASH, p.DMA_CH2, Irqs).await;
 
-    telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
+    supren_core::telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
 
     spawn_core1(
         p.CORE1,

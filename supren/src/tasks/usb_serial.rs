@@ -31,7 +31,7 @@ use crate::protocol_handler::handle_request;
 use crate::tasks::storage::{
     flash_queue_len, get_cached_app_cache, reset_all_to_defaults, wait_for_flash_queue_empty,
 };
-use crate::telemetry::SYSTEM_TELEMETRY;
+use supren_core::telemetry::SYSTEM_TELEMETRY;
 
 #[macro_export]
 macro_rules! define_usb_task {

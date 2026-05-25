@@ -7,7 +7,7 @@ use crate::tasks::storage::{
 };
 use crate::tasks::display::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
-use crate::telemetry::update_system_telemetry;
+use supren_core::telemetry::update_system_telemetry;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
 use supren_core::{App, AppConfig, DisplayData, RadioIOState};
