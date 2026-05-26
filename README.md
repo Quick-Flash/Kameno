@@ -25,18 +25,18 @@ Supren comes from Esperanto meaning upwards.
 
 ### TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)
-  - [ ] Make the buildscripts less hardcoded
+  - [x] Make the buildscripts less hardcoded
   - [x] xtask to simplify building
   - [x] Combine building and running picotool
   - [ ] Automatically flash if possible
     - [x] Automatically copy the .uf2 file
     - [ ] Automatically flash via debugger probe
   - [x] Show memory usage on compile like PX4/Betaflight
-    - [ ] Use less hardcoding for the PERSISTENT_FLASH estimated size (look in storage.rs)
+    - [x] Use less hardcoding for the PERSISTENT_FLASH estimated size (look in storage.rs)
 - [x] Buttons and switch support
 - [x] mcp23017 support
 - [x] button/switch mapping
-- [ ] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
+- [x] Make pins non-hardcoded (allow for compile time or runtime changing of pins used for various things)
 - [ ] Simple ci/cd
   - [ ] Setup forgejo actions self hosted on a dedicated pc (raspi or something) https://docs.codeberg.org/ci/actions/
   - [ ] Automatically run unit tests and build before accepting merges
@@ -67,12 +67,19 @@ Supren comes from Esperanto meaning upwards.
   - [x] A way to show the memory we will be using to store profiles
   - [x] Compile time errors if that memory usage is too high
 - [ ] Audio support (DF Player)
+  - [x] DF Player support
+  - [ ] Audio system for sounds, etc 
 - [x] Dual core support
 - [x] Overclocking support
 - [ ] ELRS support
 - [ ] CRSF support
 - [ ] Calibration wizard (stick middle, and ends, and which switch is mapped to what)
+  - [ ] Calibration button wizard
+  - [ ] Calibration stick wizard
 - [ ] Output mixer
 - [ ] ADC filtering
-- [ ] USB HID support
-- [ ] USB support (for saving and storing your configuration)
+- [ ] USB
+  - [ ] USB HID support
+  - [x] USB CDC support
+  - [x] Serial Protocol
+  - [ ] UI for updating/changing settings
