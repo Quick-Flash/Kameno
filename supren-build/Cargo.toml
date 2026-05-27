@@ -1,0 +1,9 @@
+[package]
+name = "supren-build"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+supren-core = { path = "../supren/crates/supren-core" }
+serialport = "4.2"

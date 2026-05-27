@@ -3,25 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::DynError;
+use crate::build::DynError;
 
 const MPL_HEADER: &str = r#"/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */"#;
 
-pub fn check_licenses() -> Result<(), DynError> {
-    let root = workspace_root();
+pub fn check_licenses(project_root: &Path) -> Result<(), DynError> {
     let mut failures = Vec::new();
 
-    visit_rs_files(&root, &mut |path| {
+    visit_rs_files(project_root, &mut |path| {
         let contents = match fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) => {
                 failures.push(format!(
                     "{} (could not read file: {})",
-                    path.strip_prefix(&root).unwrap_or(path).display(),
+                    path.strip_prefix(project_root).unwrap_or(path).display(),
                     e
                 ));
                 return;
@@ -33,7 +32,7 @@ pub fn check_licenses() -> Result<(), DynError> {
 
         if !normalized.starts_with(MPL_HEADER) {
             failures.push(
-                path.strip_prefix(&root)
+                path.strip_prefix(project_root)
                     .unwrap_or(path)
                     .display()
                     .to_string(),
@@ -84,19 +83,47 @@ fn should_skip(path: &Path) -> bool {
     })
 }
 
-fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
 
-    loop {
-        let manifest = dir.join("Cargo.toml");
-        if let Ok(contents) = fs::read_to_string(&manifest)
-            && contents.contains("[workspace]")
-        {
-            return dir;
-        }
+    #[test]
+    fn test_should_skip_target_dir() {
+        assert!(should_skip(&PathBuf::from("project/target/debug")));
+        assert!(should_skip(&PathBuf::from("target/release")));
+    }
 
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
+    #[test]
+    fn test_should_skip_git_dir() {
+        assert!(should_skip(&PathBuf::from("project/.git/objects")));
+        assert!(should_skip(&PathBuf::from(".git")));
+    }
+
+    #[test]
+    fn test_should_skip_cargo_dir() {
+        assert!(should_skip(&PathBuf::from(".cargo/registry")));
+    }
+
+    #[test]
+    fn test_should_skip_build_dir() {
+        assert!(should_skip(&PathBuf::from("target/debug/build/foo")));
+        assert!(should_skip(&PathBuf::from("out/artifacts")));
+    }
+
+    #[test]
+    fn test_should_not_skip_normal_paths() {
+        assert!(!should_skip(&PathBuf::from("src/main.rs")));
+        assert!(!should_skip(&PathBuf::from("project/crates/foo/lib.rs")));
+        assert!(!should_skip(&PathBuf::from("tests/integration.rs")));
+    }
+
+    #[test]
+    fn test_mpl_header_constant() {
+        // Verify the MPL header is properly formatted
+        assert!(MPL_HEADER.contains("Mozilla Public"));
+        assert!(MPL_HEADER.contains("License, v. 2.0"));
+        assert!(MPL_HEADER.starts_with("/*"));
+        assert!(MPL_HEADER.ends_with("*/"));
     }
 }

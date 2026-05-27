@@ -2,28 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-mod license_checker;
-use license_checker::check_licenses;
-
 use std::env;
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use supren_core::settings::ESTIMATED_STORAGE_USAGE;
-
-pub type DynError = Box<dyn std::error::Error>;
-
-// Constants
-const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
-const USB_VID: u16 = 0x16c0;
-const USB_PID: u16 = 0x27dd;
-const BOOTLOADER_TIMEOUT_MS: u64 = 100;
-const DEPLOY_RESET_DELAY_MS: u64 = 1500;
-const DEVICE_SEARCH_TIMEOUT_SECS: u64 = 30;
-const DEVICE_SEARCH_INTERVAL_MS: u64 = 500;
+use supren_build::{DynError, analyze, build, check_licenses, clean, clippy, deploy, fmt, test};
 
 fn main() {
     if let Err(e) = try_main() {
@@ -32,12 +15,13 @@ fn main() {
     }
 }
 
-fn run_task<F>(label: &str, task: F) -> Result<(), DynError>
-where
-    F: FnOnce() -> Result<(), DynError>,
-{
+fn run_task(
+    label: &str,
+    task: fn(&Path) -> Result<(), DynError>,
+    root: &Path,
+) -> Result<(), DynError> {
     println!("▶ Running: {}", label);
-    let result = task();
+    let result = task(root);
     if result.is_ok() {
         println!("✓ {} completed successfully\n", label);
     }
@@ -49,7 +33,11 @@ fn try_main() -> Result<(), DynError> {
     match task.as_deref() {
         Some(command) => {
             if let Some(task) = TASKS.iter().find(|t| t.command == command) {
-                run_task(&format!("cargo xtask {}", command), task.handler)?;
+                run_task(
+                    &format!("cargo xtask {}", command),
+                    task.handler,
+                    &project_root(),
+                )?;
             } else {
                 eprintln!("Unknown command: {}", command);
                 eprintln!("Run without arguments to see the interactive menu.");
@@ -65,84 +53,84 @@ fn try_main() -> Result<(), DynError> {
 struct Task {
     command: &'static str,
     label: &'static str,
-    handler: fn() -> Result<(), DynError>,
+    handler: fn(&Path) -> Result<(), DynError>,
 }
 
-fn build_debug() -> Result<(), DynError> {
-    build(false)?;
-    analyze()?;
+fn build_debug(root: &Path) -> Result<(), DynError> {
+    build(root, false)?;
+    analyze(root)?;
     Ok(())
 }
 
-fn build_release() -> Result<(), DynError> {
-    build(true)?;
-    analyze()?;
+fn build_release(root: &Path) -> Result<(), DynError> {
+    build(root, true)?;
+    analyze(root)?;
     Ok(())
 }
 
-fn build_debug_deploy() -> Result<(), DynError> {
-    build(false)?;
-    analyze()?;
-    deploy()?;
+fn build_debug_deploy(root: &Path) -> Result<(), DynError> {
+    build(root, false)?;
+    analyze(root)?;
+    deploy(root)?;
     Ok(())
 }
 
-fn build_release_deploy() -> Result<(), DynError> {
-    build(true)?;
-    analyze()?;
-    deploy()?;
+fn build_release_deploy(root: &Path) -> Result<(), DynError> {
+    build(root, true)?;
+    analyze(root)?;
+    deploy(root)?;
     Ok(())
 }
 
-fn clean_build_debug() -> Result<(), DynError> {
-    clean()?;
-    build(false)?;
-    analyze()?;
+fn clean_build_debug(root: &Path) -> Result<(), DynError> {
+    clean(root)?;
+    build(root, false)?;
+    analyze(root)?;
     Ok(())
 }
 
-fn clean_build_release() -> Result<(), DynError> {
-    clean()?;
-    build(true)?;
-    analyze()?;
+fn clean_build_release(root: &Path) -> Result<(), DynError> {
+    clean(root)?;
+    build(root, true)?;
+    analyze(root)?;
     Ok(())
 }
 
-fn clean_build_debug_deploy() -> Result<(), DynError> {
-    clean()?;
-    build(false)?;
-    analyze()?;
-    deploy()?;
+fn clean_build_debug_deploy(root: &Path) -> Result<(), DynError> {
+    clean(root)?;
+    build(root, false)?;
+    analyze(root)?;
+    deploy(root)?;
     Ok(())
 }
 
-fn clean_build_release_deploy() -> Result<(), DynError> {
-    clean()?;
-    build(true)?;
-    analyze()?;
-    deploy()?;
+fn clean_build_release_deploy(root: &Path) -> Result<(), DynError> {
+    clean(root)?;
+    build(root, true)?;
+    analyze(root)?;
+    deploy(root)?;
     Ok(())
 }
 
-fn pre_commit() -> Result<(), DynError> {
+fn pre_commit(root: &Path) -> Result<(), DynError> {
     // quick checks first
-    fmt()?;
-    clippy()?;
-    test()?;
+    fmt(root)?;
+    clippy(root)?;
+    test(root)?;
 
     // clean once at the start to ensure fresh build
-    clean()?;
+    clean(root)?;
 
     // build debug
-    build(false)?;
-    analyze()?;
+    build(root, false)?;
+    analyze(root)?;
 
     // build release
-    build(true)?;
-    analyze()?;
+    build(root, true)?;
+    analyze(root)?;
 
     // check licenses are correctly applied to each file
-    check_licenses()?;
+    check_licenses(root)?;
     Ok(())
 }
 
@@ -243,7 +231,7 @@ fn interactive_menu() -> Result<(), DynError> {
         Ok(index) if index >= 1 && index <= TASKS.len() => {
             let task = &TASKS[index - 1];
             let task_name = format!("cargo xtask {}", task.command);
-            run_task(&task_name, task.handler)?;
+            run_task(&task_name, task.handler, &project_root())?;
         }
         _ => {
             eprintln!("Invalid option. Please select 1-{}.", TASKS.len());
@@ -260,629 +248,4 @@ fn project_root() -> PathBuf {
         .nth(1)
         .unwrap()
         .to_path_buf()
-}
-
-/// Run a command, print what it's doing, and return an error if it fails.
-fn run_command<I, S>(
-    program: &str,
-    args: I,
-    working_dir: &Path,
-    env_vars: &[(&str, &str)],
-) -> Result<(), DynError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr> + std::fmt::Debug,
-{
-    // Build full command as a string for pretty printing
-    let args_vec: Vec<String> = args
-        .into_iter()
-        .map(|a| a.as_ref().to_string_lossy().into_owned())
-        .collect();
-
-    // Print environment variables if set
-    if !env_vars.is_empty() {
-        let env_str: Vec<String> = env_vars
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect();
-        println!("▶ Environment: {}", env_str.join(" "));
-    }
-    println!("▶ Running: {} {}", program, args_vec.join(" "));
-
-    let mut cmd = Command::new(program);
-    cmd.current_dir(working_dir)
-        .args(&args_vec)
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-
-    for (key, value) in env_vars {
-        cmd.env(key, value);
-    }
-
-    let status = cmd.status()?;
-
-    if !status.success() {
-        return Err(format!("Command `{}` failed with status {:?}", program, status).into());
-    }
-
-    Ok(())
-}
-
-fn build(release: bool) -> Result<(), DynError> {
-    let root = project_root();
-
-    // Build args
-    let mut build_args = vec![
-        "build".to_string(),
-        "-Z".to_string(),
-        "build-std=core".to_string(),
-        "-p".to_string(),
-        "supren".to_string(),
-        "--target".to_string(),
-        TARGET_TRIPLE.to_string(),
-    ];
-    if release {
-        build_args.push("--release".to_string());
-    }
-
-    // Run cargo build
-    run_command("cargo", build_args, &root, &[])?;
-    println!("✓ Build completed successfully");
-
-    // Determine build output path
-    let elf_path = root
-        .join("target")
-        .join(TARGET_TRIPLE)
-        .join(if release { "release" } else { "debug" })
-        .join("supren");
-
-    let uf2_output = root.join("supren.uf2");
-
-    // Run elf2uf2-rs uf2 conversion
-    run_command(
-        "elf2uf2-rs",
-        [
-            "convert",
-            "-f",
-            "rp2xxx-absolute",
-            elf_path.to_str().unwrap(),
-            uf2_output.to_str().unwrap(),
-        ],
-        &root,
-        &[],
-    )?;
-    println!("✓ elf2uf2-rs UF2 conversion completed successfully");
-
-    Ok(())
-}
-
-/// Check if a path contains an RP2350 device by looking for INFO_UF2.TXT
-fn is_rp2350_device(path: &Path) -> bool {
-    let info_file = path.join("INFO_UF2.TXT");
-    if info_file.exists()
-        && let Ok(content) = fs::read_to_string(&info_file)
-    {
-        return content.contains("RP2350");
-    }
-    false
-}
-
-fn find_rp2350_mount() -> Result<PathBuf, DynError> {
-    #[cfg(target_os = "windows")]
-    {
-        // On Windows, check common drive letters
-        for letter in b'A'..=b'Z' {
-            let drive = format!("{}:\\", letter as char);
-            let path = PathBuf::from(&drive);
-
-            if path.exists() && is_rp2350_device(&path) {
-                return Ok(path);
-            }
-        }
-        Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        // On macOS, devices are mounted in /Volumes
-        let volumes = PathBuf::from("/Volumes");
-        if let Ok(entries) = fs::read_dir(volumes) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if is_rp2350_device(&path) {
-                    return Ok(path);
-                }
-            }
-        }
-        Err("Could not find RP2350 device. Make sure it's in BOOTSEL mode.".into())
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        // attempt to force a mount first
-        Command::new("udisksctl")
-            .arg("mount")
-            .arg("-b")
-            .arg("/dev/disk/by-label/RP2350")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
-
-        let mounts = fs::read_to_string("/proc/self/mounts")?;
-
-        for line in mounts.lines() {
-            let parts: Vec<_> = line.split_whitespace().collect();
-            if parts.len() < 2 {
-                continue;
-            }
-
-            let mount_point = PathBuf::from(parts[1]);
-            if is_rp2350_device(&mount_point) {
-                return Ok(mount_point);
-            }
-        }
-
-        Err("Could not find RP2350 device. Make sure it's mounted and in BOOTSEL mode.".into())
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    {
-        Err("Unsupported operating system for auto-deploy".into())
-    }
-}
-
-/// Triggers bootloader mode via the 1200-baud CDC trick.
-/// Opening the port at 1200 baud sends SET_LINE_CODING(1200) which the firmware
-/// detects and responds to by calling reset_to_usb_boot().
-fn try_usb_bootloader() -> Result<(), DynError> {
-    let ports = serialport::available_ports()?;
-
-    for port_info in &ports {
-        let is_candidate = match &port_info.port_type {
-            serialport::SerialPortType::UsbPort(info) => info.vid == USB_VID && info.pid == USB_PID,
-            _ => port_info.port_name.contains("ACM") || port_info.port_name.contains("USB"),
-        };
-
-        if !is_candidate {
-            continue;
-        }
-
-        println!(
-            "\n🔌 Found device at {}, triggering bootloader...",
-            port_info.port_name
-        );
-
-        // Open at 1200 baud — the firmware polls line_coding and calls reset_to_usb_boot on match.
-        // The port open itself sends SET_LINE_CODING(1200); we don't need to write anything.
-        if serialport::new(&port_info.port_name, 1200)
-            .timeout(Duration::from_millis(BOOTLOADER_TIMEOUT_MS))
-            .open()
-            .is_ok()
-        {
-            println!("✓ 1200-baud trigger sent.");
-            return Ok(());
-        }
-    }
-
-    Err("No Supren device found on USB serial ports".into())
-}
-
-fn deploy() -> Result<(), DynError> {
-    let root = project_root();
-    let uf2_file = root.join("supren.uf2");
-
-    if !uf2_file.exists() {
-        return Err("supren.uf2 not found. Run 'cargo xtask build-debug' or 'cargo xtask build-release' first.".into());
-    }
-
-    println!("\n🔍 Searching for RP2350 device...");
-    println!("   Will attempt to trigger bootloader if device is found via USB serial");
-    println!("   Or you can put it in BOOTSEL mode manually:");
-    println!("   (Hold BOOTSEL button while connecting USB");
-    println!("   Or hold RESET and BOOTSEL buttons letting go of RESET first)");
-
-    let timeout = std::time::Duration::from_secs(DEVICE_SEARCH_TIMEOUT_SECS);
-    let start = std::time::Instant::now();
-    let check_interval = std::time::Duration::from_millis(DEVICE_SEARCH_INTERVAL_MS);
-    let mut bootloader_triggered = false;
-
-    let mount_point = loop {
-        // First check if device is already in bootloader mode
-        if let Ok(path) = find_rp2350_mount() {
-            break path;
-        }
-
-        // If not found, try to trigger bootloader via USB serial
-        if !bootloader_triggered && try_usb_bootloader().is_ok() {
-            bootloader_triggered = true;
-            println!("   Waiting for device to enter bootloader mode...");
-            // Give it a moment to reset
-            std::thread::sleep(Duration::from_millis(DEPLOY_RESET_DELAY_MS));
-            continue;
-        }
-
-        // Check timeout
-        if start.elapsed() >= timeout {
-            return Err("Timeout: Could not find RP2350 device after 30 seconds.\nMake sure the device is in BOOTSEL mode.".into());
-        }
-
-        // Show a dot every second to indicate we're still searching
-        if start.elapsed().as_millis() % 1000 < 500 {
-            print!(".");
-            use std::io::{self, Write};
-            io::stdout().flush().ok();
-        }
-        std::thread::sleep(check_interval);
-    };
-
-    println!("\n✓ Found RP2350 at: {}", mount_point.display());
-
-    let dest = mount_point.join("supren.uf2");
-    println!("▶ Copying {} to {}", uf2_file.display(), dest.display());
-
-    fs::copy(&uf2_file, &dest)?;
-
-    println!("✓ Deploy completed successfully!");
-    println!("  The device should automatically reset and run the new firmware.");
-
-    Ok(())
-}
-
-fn clean() -> Result<(), DynError> {
-    let root = project_root();
-
-    println!("🧹 Cleaning build artifacts...");
-
-    // Remove embedded target artifacts
-    let embedded_dir = root.join("target").join(TARGET_TRIPLE);
-    if embedded_dir.exists() {
-        fs::remove_dir_all(&embedded_dir)?;
-        println!("✓ Removed embedded target directory");
-    } else {
-        println!("  (embedded target directory not found, skipping)");
-    }
-
-    // Remove host target artifacts (debug + release, but not the xtask binary itself)
-    for profile in &["debug", "release"] {
-        let host_dir = root.join("target").join(profile);
-        if host_dir.exists() {
-            fs::remove_dir_all(&host_dir)?;
-            println!("✓ Removed target/{}", profile);
-        }
-    }
-
-    // Remove .uf2 file
-    let uf2_file = root.join("supren.uf2");
-    if uf2_file.exists() {
-        fs::remove_file(&uf2_file)?;
-        println!("✓ Removed supren.uf2");
-    } else {
-        println!("  (supren.uf2 not found, skipping)");
-    }
-
-    // Remove .map file
-    let map_file = root.join("memory.map");
-    if map_file.exists() {
-        fs::remove_file(&map_file)?;
-        println!("✓ Removed memory.map");
-    } else {
-        println!("  (memory.map not found, skipping)");
-    }
-
-    println!("✓ Clean completed successfully!");
-
-    Ok(())
-}
-
-fn clippy() -> Result<(), DynError> {
-    let deny_warnings = &[("RUSTFLAGS", "-D warnings")];
-
-    println!("🧹 Running Clippy on supren (embedded)...");
-    run_command(
-        "cargo",
-        [
-            "clippy",
-            "-p",
-            "supren",
-            "--target",
-            TARGET_TRIPLE,
-            "--all-features",
-            "--no-deps",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        &project_root(),
-        deny_warnings,
-    )?;
-
-    for pkg in &[
-        "supren-core",
-        "supren-protocol",
-        "supren-settings-macros",
-        "xtask",
-    ] {
-        println!("🧹 Running Clippy on {} (host)...", pkg);
-        run_command(
-            "cargo",
-            [
-                "clippy",
-                "-p",
-                pkg,
-                "--all-features",
-                "--no-deps",
-                "--",
-                "-D",
-                "warnings",
-            ],
-            &project_root(),
-            deny_warnings,
-        )?;
-    }
-    Ok(())
-}
-
-fn test() -> Result<(), DynError> {
-    println!("▶ Running tests on supren-core...");
-    run_command("cargo", ["test", "-p", "supren-core"], &project_root(), &[])?;
-
-    println!("▶ Running tests on supren-protocol...");
-    run_command(
-        "cargo",
-        ["test", "-p", "supren-protocol"],
-        &project_root(),
-        &[],
-    )?;
-
-    Ok(())
-}
-
-fn fmt() -> Result<(), DynError> {
-    println!("▶ Running cargo fmt...");
-    run_command("cargo", ["fmt"], &project_root(), &[])?;
-    Ok(())
-}
-
-fn analyze() -> Result<(), DynError> {
-    let project_root = project_root();
-    let memory_x = project_root.join("supren").join("memory.x");
-    let memory_map = project_root.join("memory.map");
-
-    if !memory_map.exists() {
-        return Err("memory.map not found. Run 'cargo xtask build-debug' or 'cargo xtask build-release' first.".into());
-    }
-
-    if !memory_x.exists() {
-        return Err("memory.x not found in supren/ directory.".into());
-    }
-
-    print_memory_summary(&memory_x, &memory_map)?;
-    Ok(())
-}
-
-// Memory analysis code below
-
-#[derive(Debug)]
-struct MemoryRegion {
-    name: String,
-    origin: u64,
-    length: u64,
-    used: u64,
-}
-
-fn parse_memory_x(path: &Path) -> Result<Vec<MemoryRegion>, DynError> {
-    let content = fs::read_to_string(path)?;
-    let mut regions = Vec::new();
-
-    for line in content.lines() {
-        let line = line.trim();
-        // Look for lines like: FLASH : ORIGIN = 0x10000000, LENGTH = 8192K
-        if line.contains("ORIGIN") && line.contains("LENGTH") && line.contains(':') {
-            // Extract name (everything before the colon, removing attributes in parens)
-            if let Some(name_part) = line.split(':').next() {
-                let name = name_part
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-
-                if name.is_empty() {
-                    continue;
-                }
-
-                match (
-                    extract_hex_value(line, "ORIGIN"),
-                    extract_size_value(line, "LENGTH"),
-                ) {
-                    (Ok(origin), Ok(length)) => {
-                        regions.push(MemoryRegion {
-                            name,
-                            origin,
-                            length,
-                            used: 0,
-                        });
-                    }
-                    (Err(e), _) => {
-                        eprintln!("Warning: Failed to parse ORIGIN for {}: {}", name, e);
-                    }
-                    (_, Err(e)) => {
-                        eprintln!("Warning: Failed to parse LENGTH for {}: {}", name, e);
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(regions)
-}
-
-fn extract_hex_value(line: &str, key: &str) -> Result<u64, DynError> {
-    // Find the key in the line
-    if let Some(pos) = line.find(key) {
-        let after_key = &line[pos + key.len()..];
-
-        // Look for the hex value after '='
-        if let Some(eq_pos) = after_key.find('=') {
-            let after_eq = &after_key[eq_pos + 1..];
-
-            // Find the hex number (0x...)
-            for token in after_eq.split(&[',', ' ', '\t'][..]) {
-                let token = token.trim();
-                if let Some(hex_str) = token.strip_prefix("0x") {
-                    // Take only hex digits
-                    let hex_clean: String = hex_str
-                        .chars()
-                        .take_while(|c| c.is_ascii_hexdigit())
-                        .collect();
-
-                    if !hex_clean.is_empty() {
-                        return Ok(u64::from_str_radix(&hex_clean, 16)?);
-                    }
-                }
-            }
-        }
-    }
-    Err(format!("Could not find hex value for key: {}", key).into())
-}
-
-fn extract_size_value(line: &str, key: &str) -> Result<u64, DynError> {
-    // Find the key in the line
-    if let Some(pos) = line.find(key) {
-        let after_key = &line[pos + key.len()..];
-
-        // Look for the value after '='
-        if let Some(eq_pos) = after_key.find('=') {
-            let after_eq = &after_key[eq_pos + 1..];
-
-            // Parse the size value
-            for token in after_eq.split(&[',', ' ', '\t'][..]) {
-                let token = token.trim();
-                if token.is_empty() {
-                    continue;
-                }
-
-                // Handle suffixes like K, M
-                if let Some(num_str) = token.strip_suffix('K').or_else(|| token.strip_suffix('k')) {
-                    if let Ok(num) = num_str.parse::<u64>() {
-                        return Ok(num * 1024);
-                    }
-                } else if let Some(num_str) =
-                    token.strip_suffix('M').or_else(|| token.strip_suffix('m'))
-                {
-                    if let Ok(num) = num_str.parse::<u64>() {
-                        return Ok(num * 1024 * 1024);
-                    }
-                } else if let Some(stripped) = token.strip_prefix("0x") {
-                    // Hex value
-                    let hex_str: String = stripped
-                        .chars()
-                        .take_while(|c| c.is_ascii_hexdigit())
-                        .collect();
-                    if !hex_str.is_empty() {
-                        return Ok(u64::from_str_radix(&hex_str, 16)?);
-                    }
-                } else if let Ok(num) = token.parse::<u64>() {
-                    // Plain decimal number
-                    return Ok(num);
-                }
-            }
-        }
-    }
-    Err(format!("Could not find size value for key: {}", key).into())
-}
-
-fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), DynError> {
-    let content = fs::read_to_string(path)?;
-
-    // Parse rust-lld format: VMA      LMA     Size Align Out     In      Symbol
-    for line in content.lines() {
-        let line = line.trim();
-
-        // Skip header and empty lines
-        if line.is_empty() || line.starts_with("VMA") {
-            continue;
-        }
-
-        // Split by whitespace
-        let parts: Vec<&str> = line.split_whitespace().collect();
-
-        // We need at least VMA, LMA, and Size (first 3 columns)
-        if parts.len() >= 3 {
-            // Try to parse VMA (address) and Size
-            if let (Ok(addr), Ok(size)) = (parse_address(parts[0]), parse_address(parts[2])) {
-                // Only count non-zero sizes
-                if size > 0 {
-                    // Find which region this address belongs to
-                    for region in regions.iter_mut() {
-                        if addr >= region.origin && addr < region.origin + region.length {
-                            region.used += size;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn parse_address(s: &str) -> Result<u64, std::num::ParseIntError> {
-    if let Some(hex) = s.strip_prefix("0x") {
-        u64::from_str_radix(hex, 16)
-    } else {
-        // Try parsing as hex first (map files often omit 0x prefix)
-        if s.chars().all(|c| c.is_ascii_hexdigit()) {
-            u64::from_str_radix(s, 16)
-        } else {
-            s.parse()
-        }
-    }
-}
-
-fn format_size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{} MB", bytes / (1024 * 1024))
-    } else if bytes >= 1024 {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{} B", bytes)
-    }
-}
-
-fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<(), DynError> {
-    let mut regions = parse_memory_x(memory_x_path)?;
-    parse_memory_map(memory_map_path, &mut regions)?;
-
-    println!("\nMemory region         Used Size  Region Size  %age Used");
-
-    for region in &mut regions {
-        // Special handling for estimating PERSISTENT_FLASH
-        if region.name == "PERSISTENT_FLASH" {
-            region.used = ESTIMATED_STORAGE_USAGE as u64;
-        }
-
-        let percentage = if region.length > 0 {
-            (region.used as f64 / region.length as f64) * 100.0
-        } else {
-            0.0
-        };
-
-        let indicator = if region.name == "PERSISTENT_FLASH" {
-            " (estimated)"
-        } else {
-            ""
-        };
-
-        println!(
-            "{:>18}: {:>11}  {:>11}  {:>8.2}%{}",
-            region.name,
-            format_size(region.used),
-            format_size(region.length),
-            percentage,
-            indicator
-        );
-    }
-
-    Ok(())
 }

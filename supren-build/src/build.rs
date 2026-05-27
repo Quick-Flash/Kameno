@@ -1,0 +1,259 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+pub type DynError = Box<dyn std::error::Error>;
+
+const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
+
+pub fn run_command<I, S>(
+    program: &str,
+    args: I,
+    working_dir: &Path,
+    env_vars: &[(&str, &str)],
+) -> Result<(), DynError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr> + std::fmt::Debug,
+{
+    let args_vec: Vec<String> = args
+        .into_iter()
+        .map(|a| a.as_ref().to_string_lossy().into_owned())
+        .collect();
+
+    if !env_vars.is_empty() {
+        let env_str: Vec<String> = env_vars
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect();
+        println!("▶ Environment: {}", env_str.join(" "));
+    }
+    println!("▶ Running: {} {}", program, args_vec.join(" "));
+
+    let mut cmd = Command::new(program);
+    cmd.current_dir(working_dir)
+        .args(&args_vec)
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+
+    for (key, value) in env_vars {
+        cmd.env(key, value);
+    }
+
+    let status = cmd.status()?;
+
+    if !status.success() {
+        return Err(format!("Command `{}` failed with status {:?}", program, status).into());
+    }
+
+    Ok(())
+}
+
+pub fn build(project_root: &Path, release: bool) -> Result<(), DynError> {
+    let mut build_args = vec![
+        "build".to_string(),
+        "-Z".to_string(),
+        "build-std=core".to_string(),
+        "-p".to_string(),
+        "supren".to_string(),
+        "--target".to_string(),
+        TARGET_TRIPLE.to_string(),
+    ];
+    if release {
+        build_args.push("--release".to_string());
+    }
+
+    run_command("cargo", build_args, project_root, &[])?;
+    println!("✓ Build completed successfully");
+
+    let elf_path = project_root
+        .join("target")
+        .join(TARGET_TRIPLE)
+        .join(if release { "release" } else { "debug" })
+        .join("supren");
+
+    let uf2_output = project_root.join("supren.uf2");
+
+    run_command(
+        "elf2uf2-rs",
+        [
+            "convert",
+            "-f",
+            "rp2xxx-absolute",
+            elf_path.to_str().unwrap(),
+            uf2_output.to_str().unwrap(),
+        ],
+        project_root,
+        &[],
+    )?;
+    println!("✓ elf2uf2-rs UF2 conversion completed successfully");
+
+    Ok(())
+}
+
+pub fn clean(project_root: &Path) -> Result<(), DynError> {
+    println!("🧹 Cleaning build artifacts...");
+
+    let embedded_dir = project_root.join("target").join(TARGET_TRIPLE);
+    if embedded_dir.exists() {
+        fs::remove_dir_all(&embedded_dir)?;
+        println!("✓ Removed embedded target directory");
+    } else {
+        println!("  (embedded target directory not found, skipping)");
+    }
+
+    // Clean specific build artifacts from host target directories
+    // We can't remove the entire debug/release directories because xtask.exe is running from there
+    for profile in &["debug", "release"] {
+        let host_dir = project_root.join("target").join(profile);
+        if host_dir.exists() {
+            // Remove .d, .rlib, and other build artifacts, but leave executables alone
+            let build_dir = host_dir.join("build");
+            let deps_dir = host_dir.join("deps");
+            let examples_dir = host_dir.join("examples");
+            let incremental_dir = host_dir.join("incremental");
+
+            let mut removed_any = false;
+
+            if build_dir.exists() {
+                fs::remove_dir_all(&build_dir).ok();
+                removed_any = true;
+            }
+            if deps_dir.exists() {
+                fs::remove_dir_all(&deps_dir).ok();
+                removed_any = true;
+            }
+            if examples_dir.exists() {
+                fs::remove_dir_all(&examples_dir).ok();
+                removed_any = true;
+            }
+            if incremental_dir.exists() {
+                fs::remove_dir_all(&incremental_dir).ok();
+                removed_any = true;
+            }
+
+            if removed_any {
+                println!("✓ Cleaned target/{} (keeping xtask executable)", profile);
+            }
+        }
+    }
+
+    let uf2_file = project_root.join("supren.uf2");
+    if uf2_file.exists() {
+        fs::remove_file(&uf2_file)?;
+        println!("✓ Removed supren.uf2");
+    } else {
+        println!("  (supren.uf2 not found, skipping)");
+    }
+
+    let map_file = project_root.join("memory.map");
+    if map_file.exists() {
+        fs::remove_file(&map_file)?;
+        println!("✓ Removed memory.map");
+    } else {
+        println!("  (memory.map not found, skipping)");
+    }
+
+    println!("✓ Clean completed successfully!");
+
+    Ok(())
+}
+
+pub fn clippy(project_root: &Path) -> Result<(), DynError> {
+    let deny_warnings = &[("RUSTFLAGS", "-D warnings")];
+
+    println!("🧹 Running Clippy on supren (embedded)...");
+    run_command(
+        "cargo",
+        [
+            "clippy",
+            "-p",
+            "supren",
+            "--target",
+            TARGET_TRIPLE,
+            "--all-features",
+            "--no-deps",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        project_root,
+        deny_warnings,
+    )?;
+
+    for pkg in &[
+        "supren-core",
+        "supren-protocol",
+        "supren-settings-macros",
+        "xtask",
+    ] {
+        println!("🧹 Running Clippy on {} (host)...", pkg);
+        run_command(
+            "cargo",
+            [
+                "clippy",
+                "-p",
+                pkg,
+                "--all-features",
+                "--no-deps",
+                "--",
+                "-D",
+                "warnings",
+            ],
+            project_root,
+            deny_warnings,
+        )?;
+    }
+    Ok(())
+}
+
+pub fn test(project_root: &Path) -> Result<(), DynError> {
+    println!("▶ Running tests on supren-build...");
+    run_command("cargo", ["test", "-p", "supren-build"], project_root, &[])?;
+
+    println!("▶ Running tests on supren-core...");
+    run_command("cargo", ["test", "-p", "supren-core"], project_root, &[])?;
+
+    println!("▶ Running tests on supren-protocol...");
+    run_command(
+        "cargo",
+        ["test", "-p", "supren-protocol"],
+        project_root,
+        &[],
+    )?;
+
+    Ok(())
+}
+
+pub fn fmt(project_root: &Path) -> Result<(), DynError> {
+    println!("▶ Running cargo fmt...");
+    run_command("cargo", ["fmt"], project_root, &[])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_target_triple_constant() {
+        assert_eq!(TARGET_TRIPLE, "thumbv8m.main-none-eabihf");
+    }
+
+    #[test]
+    fn test_dyn_error_from_string() {
+        let error: DynError = "test error".into();
+        assert_eq!(error.to_string(), "test error");
+    }
+
+    #[test]
+    fn test_dyn_error_from_io_error() {
+        let io_error = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
+        let error: DynError = Box::new(io_error);
+        assert!(error.to_string().contains("file not found"));
+    }
+}
