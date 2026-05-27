@@ -8,6 +8,7 @@ edition.workspace = true
 default = ["board-feather-rp2350"]
 board-feather-rp2350 = []
 dfplayer-debug = []
+defmt-over-usb = []
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }

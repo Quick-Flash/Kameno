@@ -1082,18 +1082,14 @@ where
         #[cfg(feature = "dfplayer-debug")]
         info!("clear_receive_buffer: Checking if data is available");
 
-        let has_data = match self.port.read_ready() {
-            Ok(true) => {
-                #[cfg(feature = "dfplayer-debug")]
-                info!("clear_receive_buffer: Data is available, reading");
-                true
-            }
-            _ => {
-                #[cfg(feature = "dfplayer-debug")]
-                info!("clear_receive_buffer: No data available");
-                false
-            }
-        };
+        let has_data = matches!(self.port.read_ready(), Ok(true));
+
+        #[cfg(feature = "dfplayer-debug")]
+        if has_data {
+            info!("clear_receive_buffer: Data is available, reading");
+        } else {
+            info!("clear_receive_buffer: No data available");
+        }
 
         if has_data {
             // Try to read the available data

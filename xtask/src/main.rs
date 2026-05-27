@@ -186,6 +186,11 @@ const TASKS: &[Task] = &[
         handler: clean_build_release_deploy,
     },
     Task {
+        command: "fmt",
+        label: "Format",
+        handler: fmt,
+    },
+    Task {
         command: "clippy",
         label: "Clippy",
         handler: clippy,

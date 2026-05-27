@@ -42,11 +42,13 @@ pub enum MessageType {
     ResetReq = 0x80,
     ResetResp = 0x81,
 
+    ResetAllReq = 0x82,
+    ResetAllResp = 0x83,
+
     SyncReq = 0x90,
     SyncResp = 0x91,
 
-    ResetAllReq = 0x82,
-    ResetAllResp = 0x83,
+    LogMessage = 0xA0,
 
     Error = 0xFF,
 }
@@ -85,6 +87,7 @@ impl MessageType {
             0x83 => Some(Self::ResetAllResp),
             0x90 => Some(Self::SyncReq),
             0x91 => Some(Self::SyncResp),
+            0xA0 => Some(Self::LogMessage),
             0xFF => Some(Self::Error),
             _ => None,
         }

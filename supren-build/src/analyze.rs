@@ -39,36 +39,38 @@ fn parse_memory_x(path: &Path) -> Result<Vec<MemoryRegion>, DynError> {
 
     for line in content.lines() {
         let line = line.trim();
-        if line.contains("ORIGIN") && line.contains("LENGTH") && line.contains(':') {
-            if let Some(name_part) = line.split(':').next() {
-                let name = name_part
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
+        if line.contains("ORIGIN")
+            && line.contains("LENGTH")
+            && line.contains(':')
+            && let Some(name_part) = line.split(':').next()
+        {
+            let name = name_part
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_string();
 
-                if name.is_empty() {
-                    continue;
+            if name.is_empty() {
+                continue;
+            }
+
+            match (
+                extract_hex_value(line, "ORIGIN"),
+                extract_size_value(line, "LENGTH"),
+            ) {
+                (Ok(origin), Ok(length)) => {
+                    regions.push(MemoryRegion {
+                        name,
+                        origin,
+                        length,
+                        used: 0,
+                    });
                 }
-
-                match (
-                    extract_hex_value(line, "ORIGIN"),
-                    extract_size_value(line, "LENGTH"),
-                ) {
-                    (Ok(origin), Ok(length)) => {
-                        regions.push(MemoryRegion {
-                            name,
-                            origin,
-                            length,
-                            used: 0,
-                        });
-                    }
-                    (Err(e), _) => {
-                        eprintln!("Warning: Failed to parse ORIGIN for {}: {}", name, e);
-                    }
-                    (_, Err(e)) => {
-                        eprintln!("Warning: Failed to parse LENGTH for {}: {}", name, e);
-                    }
+                (Err(e), _) => {
+                    eprintln!("Warning: Failed to parse ORIGIN for {}: {}", name, e);
+                }
+                (_, Err(e)) => {
+                    eprintln!("Warning: Failed to parse LENGTH for {}: {}", name, e);
                 }
             }
         }
@@ -154,15 +156,14 @@ fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), Dyn
 
         let parts: Vec<&str> = line.split_whitespace().collect();
 
-        if parts.len() >= 3 {
-            if let (Ok(addr), Ok(size)) = (parse_address(parts[0]), parse_address(parts[2])) {
-                if size > 0 {
-                    for region in regions.iter_mut() {
-                        if addr >= region.origin && addr < region.origin + region.length {
-                            region.used += size;
-                            break;
-                        }
-                    }
+        if parts.len() >= 3
+            && let (Ok(addr), Ok(size)) = (parse_address(parts[0]), parse_address(parts[2]))
+            && size > 0
+        {
+            for region in regions.iter_mut() {
+                if addr >= region.origin && addr < region.origin + region.length {
+                    region.used += size;
+                    break;
                 }
             }
         }

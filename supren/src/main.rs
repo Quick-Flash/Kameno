@@ -13,6 +13,9 @@ mod panic_handler;
 mod protocol_handler;
 mod tasks;
 
+#[cfg(feature = "defmt-over-usb")]
+mod defmt_transport;
+
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_rp::clocks::ClockConfig;

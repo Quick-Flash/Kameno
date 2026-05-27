@@ -166,7 +166,7 @@ pub fn clean(project_root: &Path) -> Result<(), DynError> {
 pub fn clippy(project_root: &Path) -> Result<(), DynError> {
     let deny_warnings = &[("RUSTFLAGS", "-D warnings")];
 
-    println!("🧹 Running Clippy on supren (embedded)...");
+    println!("🧹 Running Clippy on supren (embedded) with all features...");
     run_command(
         "cargo",
         [
@@ -185,7 +185,29 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
         deny_warnings,
     )?;
 
+    println!("🧹 Running Clippy on supren (embedded) with no optional features...");
+    run_command(
+        "cargo",
+        [
+            "clippy",
+            "-p",
+            "supren",
+            "--target",
+            TARGET_TRIPLE,
+            "--no-default-features",
+            "--features",
+            "board-feather-rp2350",
+            "--no-deps",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        project_root,
+        deny_warnings,
+    )?;
+
     for pkg in &[
+        "supren-build",
         "supren-core",
         "supren-protocol",
         "supren-settings-macros",
