@@ -17,6 +17,3 @@ pub use config::*;
 pub use encoder::Encoder;
 pub use radio_io::RadioIO;
 pub use state::*;
-
-pub const TWO_POS_SWITCH_MAX_COUNT: usize = 4;
-pub const THREE_POS_SWITCH_MAX_COUNT: usize = 4;

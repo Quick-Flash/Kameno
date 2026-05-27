@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::io::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT, TrimButtonAction};
+use crate::io::TrimButtonAction;
 use crate::{ButtonAction, EncoderAction, ThreePosSwitchPosition, TwoPosSwitchPosition};
 
 #[derive(Copy, Clone)]
@@ -28,20 +28,20 @@ pub struct TrimButtons {
 }
 
 #[derive(Copy, Clone, Debug)]
-pub struct Switches {
-    pub two_pos: [TwoPosSwitchPosition; TWO_POS_SWITCH_MAX_COUNT],
-    pub three_pos: [ThreePosSwitchPosition; THREE_POS_SWITCH_MAX_COUNT],
+pub struct Switches<const N2: usize, const N3: usize> {
+    pub two_pos: [TwoPosSwitchPosition; N2],
+    pub three_pos: [ThreePosSwitchPosition; N3],
 }
 
 #[derive(Copy, Clone)]
-pub struct RadioIOState {
+pub struct RadioIOState<const N2: usize, const N3: usize> {
     pub ui: UIControls,
     pub trims: TrimButtons,
-    pub switches: Switches,
+    pub switches: Switches<N2, N3>,
 }
 
-impl RadioIOState {
-    pub fn empty() -> RadioIOState {
+impl<const N2: usize, const N3: usize> RadioIOState<N2, N3> {
+    pub fn empty() -> RadioIOState<N2, N3> {
         RadioIOState {
             ui: UIControls {
                 left: ButtonAction::None,
@@ -62,8 +62,8 @@ impl RadioIOState {
                 throttle_down: TrimButtonAction::None,
             },
             switches: Switches {
-                two_pos: [TwoPosSwitchPosition::Low; TWO_POS_SWITCH_MAX_COUNT],
-                three_pos: [ThreePosSwitchPosition::Low; THREE_POS_SWITCH_MAX_COUNT],
+                two_pos: [TwoPosSwitchPosition::Low; N2],
+                three_pos: [ThreePosSwitchPosition::Low; N3],
             },
         }
     }

@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
+use crate::boards::{
+    get_cached_active_profiles, get_cached_global_settings, update_and_queue_profiles,
+};
 use crate::tasks::display::DisplayChannel;
 use crate::tasks::mcp23017::IO_STATE;
-use crate::tasks::storage::{
-    get_cached_active_profile, get_cached_global_settings, update_and_queue_active_profile,
-};
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
 use supren_core::telemetry::update_system_telemetry;
@@ -20,7 +21,7 @@ pub static DISPLAY_CHANNEL: DisplayChannel = Channel::new();
 pub async fn main_loop_task(handle: &'static TaskHandle) {
     // Get settings from storage
     let settings = get_cached_global_settings();
-    let initial_counter = get_cached_active_profile().counter;
+    let initial_counter = get_cached_active_profiles().counter;
 
     // Create app config
     let config = AppConfig {
@@ -32,7 +33,8 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
     let mut app = App::new(config, initial_counter, Instant::now());
 
     let sender = DISPLAY_CHANNEL.sender();
-    let mut io_state: RadioIOState = RadioIOState::empty();
+    let mut io_state: RadioIOState<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT> =
+        RadioIOState::empty();
 
     periodic_task!(handle = handle, interval_us = app.target_frame_us(), {
         update_system_telemetry();
@@ -42,7 +44,7 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
 
         // Check if we should save
         if app.should_save(Instant::now()) {
-            update_and_queue_active_profile(|profile| {
+            update_and_queue_profiles(|profile| {
                 profile.counter = app.counter();
             })
             .await

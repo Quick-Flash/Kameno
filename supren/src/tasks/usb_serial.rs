@@ -10,7 +10,7 @@ use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-use supren_core::settings::{all_setting_descriptors, dispatch_get, find_setting_descriptor};
+use crate::boards::{all_setting_descriptors, dispatch_get, find_setting_descriptor};
 use supren_protocol::{
     DataType,
     codec::{
@@ -25,10 +25,9 @@ use supren_protocol::{
 
 use embassy_time::Instant;
 
+use crate::boards::reset_all_to_defaults;
 use crate::protocol_handler::handle_request;
-use crate::tasks::storage::{
-    flash_queue_len, get_cached_app_cache, reset_all_to_defaults, wait_for_flash_queue_empty,
-};
+use crate::tasks::storage::{flash_queue_len, get_cached_app_cache, wait_for_flash_queue_empty};
 use supren_core::telemetry::SYSTEM_TELEMETRY;
 
 #[macro_export]

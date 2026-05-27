@@ -6,8 +6,10 @@ use embassy_rp::spi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
+use crate::boards::get_cached_global_settings;
+use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
 use crate::tasks::mcp23017::UI_CONTROLS;
-use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_global_settings};
+use crate::tasks::storage::CACHE_UPDATE_COUNT;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
 use display_interface_spi::SPIInterface;
@@ -26,8 +28,11 @@ use task_runtime::task_handle::TaskHandle;
 
 use crate::tasks::main_loop::DISPLAY_CHANNEL;
 
-// Channel type for sending display updates
-pub type DisplayChannel = Channel<CriticalSectionRawMutex, DisplayData, 2>;
+pub type DisplayChannel = Channel<
+    CriticalSectionRawMutex,
+    DisplayData<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT>,
+    2,
+>;
 
 #[macro_export]
 macro_rules! define_display_task {
@@ -148,7 +153,13 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
         last_cpu_stats = cpu_stats;
 
         // Render the current state using core logic
-        supren_core::ui::display::render_display::<_, TOTAL_TASKS, TOTAL_CORES>(
+        supren_core::ui::display::render_display::<
+            _,
+            TOTAL_TASKS,
+            TOTAL_CORES,
+            TWO_POS_SWITCH_MAX_COUNT,
+            THREE_POS_SWITCH_MAX_COUNT,
+        >(
             &mut disp,
             &menu_system.current_page,
             &data,

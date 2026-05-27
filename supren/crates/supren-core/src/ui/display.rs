@@ -130,20 +130,20 @@ impl<'a> Drawable for TransparentImage<'a> {
 
 /// Display update message
 #[derive(Clone, Copy)]
-pub struct DisplayData {
+pub struct DisplayData<const N2: usize, const N3: usize> {
     pub counter: u32,
     pub target_fps: u16,
     pub target_frame_us: u64,
-    pub io_state: RadioIOState,
+    pub io_state: RadioIOState<N2, N3>,
 }
 
 /// Renders the current menu state to the display
 #[inline(never)]
 #[unsafe(link_section = ".data.ramfunc")]
-pub fn render_display<D, const TASKS: usize, const CORES: usize>(
+pub fn render_display<D, const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>(
     display: &mut D,
     menu_state: &MenuState,
-    data: &DisplayData,
+    data: &DisplayData<N2, N3>,
     cpu_stats: &CpuStats<TASKS, CORES>,
     current_instant_us: u64,
     startup_instant_us: u64,
@@ -234,9 +234,9 @@ fn render_startup<D>(
 }
 
 #[inline]
-fn render_main_menu<D, const TASKS: usize, const CORES: usize>(
+fn render_main_menu<D, const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>(
     display: &mut D,
-    data: &DisplayData,
+    data: &DisplayData<N2, N3>,
     cpu_stats: &CpuStats<TASKS, CORES>,
 ) where
     D: DrawTarget<Color = BinaryColor>,

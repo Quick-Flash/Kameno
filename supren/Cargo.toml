@@ -5,11 +5,14 @@ license.workspace = true
 edition.workspace = true
 
 [features]
+default = ["board-feather-rp2350"]
+board-feather-rp2350 = []
 dfplayer-debug = []
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }
 supren-protocol = { path = "crates/supren-protocol" }
+supren-settings-macros = { path = "crates/supren-settings-macros" }
 task-runtime = { path = "crates/task-runtime" }
 
 cortex-m-rt = "0.7.5"

@@ -21,26 +21,26 @@ pub fn define_settings_impl(input: TokenStream) -> TokenStream {
 // IR
 // ============================================================================
 
-struct MacroInput {
-    structs: Vec<StructDef>,
-    extra_impls: Vec<TokenStream>,
-    registry: RegistryDef,
+pub(crate) struct MacroInput {
+    pub(crate) structs: Vec<StructDef>,
+    pub(crate) extra_impls: Vec<TokenStream>,
+    pub(crate) registry: RegistryDef,
 }
 
-struct StructDef {
-    vis: Visibility,
-    name: Ident,
-    fields: Vec<FieldDef>,
+pub(crate) struct StructDef {
+    pub(crate) vis: Visibility,
+    pub(crate) name: Ident,
+    pub(crate) fields: Vec<FieldDef>,
 }
 
-struct FieldDef {
-    readonly: bool,
-    name: Ident,
-    spec: FieldSpec,
+pub(crate) struct FieldDef {
+    pub(crate) readonly: bool,
+    pub(crate) name: Ident,
+    pub(crate) spec: FieldSpec,
 }
 
 #[allow(clippy::large_enum_variant)]
-enum FieldSpec {
+pub(crate) enum FieldSpec {
     Primitive {
         prim: PrimType,
         default: Expr,
@@ -75,7 +75,7 @@ enum FieldSpec {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum PrimType {
+pub(crate) enum PrimType {
     U8,
     U16,
     U32,
@@ -89,14 +89,17 @@ enum PrimType {
     Bool,
 }
 
-struct RegistryDef {
-    entries: Vec<RegistryEntry>,
+pub(crate) struct RegistryDef {
+    pub(crate) entries: Vec<RegistryEntry>,
 }
 
-struct RegistryEntry {
-    field_name: Ident,
-    ty: Path,
-    instances: usize,
+pub(crate) struct RegistryEntry {
+    pub(crate) field_name: Ident,
+    pub(crate) ty: Path,
+    pub(crate) instances: usize,
+    /// For instanced entries: (parent_entity_field, index_subfield_on_parent)
+    /// e.g. `indexed_by(global_settings.active_profile)` → (global_settings, active_profile)
+    pub(crate) indexed_by: Option<(Ident, Ident)>,
 }
 
 // ============================================================================
@@ -105,7 +108,7 @@ struct RegistryEntry {
 
 /// A path segment in a leaf's full path from the struct root.
 #[derive(Clone)]
-enum PathSegment {
+pub(crate) enum PathSegment {
     Field(Ident),
     ArrayElem {
         field: Ident,
@@ -114,16 +117,14 @@ enum PathSegment {
     },
 }
 
-struct LeafInfo {
-    /// Full path from struct root, e.g. [Field(io_config), Field(ui), Field(left), Field(pin)]
-    /// or [Field(io_config), Field(switches), ArrayElem(two_pos, ..., 0), Field(pin), Field(pin)]
-    path: Vec<PathSegment>,
-    readonly: bool,
-    spec: LeafSpec,
+pub(crate) struct LeafInfo {
+    pub(crate) path: Vec<PathSegment>,
+    pub(crate) readonly: bool,
+    pub(crate) spec: LeafSpec,
 }
 
 #[allow(clippy::large_enum_variant)]
-enum LeafSpec {
+pub(crate) enum LeafSpec {
     Primitive {
         prim: PrimType,
         min: Option<Expr>,
@@ -209,7 +210,7 @@ impl Parse for StructDef {
     }
 }
 
-fn parse_field_def(input: ParseStream) -> Result<FieldDef> {
+pub(crate) fn parse_field_def(input: ParseStream) -> Result<FieldDef> {
     let attrs = input.call(syn::Attribute::parse_outer)?;
     let mut readonly = false;
     for attr in &attrs {
@@ -377,10 +378,28 @@ impl Parse for RegistryEntry {
         } else {
             1
         };
+        let indexed_by = if input.peek(syn::Ident) {
+            let fork = input.fork();
+            let kw: syn::Ident = fork.parse()?;
+            if kw == "indexed_by" {
+                input.parse::<syn::Ident>()?;
+                let content;
+                syn::parenthesized!(content in input);
+                let parent: Ident = content.parse()?;
+                content.parse::<Token![.]>()?;
+                let subfield: Ident = content.parse()?;
+                Some((parent, subfield))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         Ok(RegistryEntry {
             field_name,
             ty,
             instances,
+            indexed_by,
         })
     }
 }
@@ -389,7 +408,7 @@ impl Parse for RegistryEntry {
 // Helpers — type classification
 // ============================================================================
 
-fn primitive_type(ty: &Type) -> Option<PrimType> {
+pub(crate) fn primitive_type(ty: &Type) -> Option<PrimType> {
     if let Type::Path(tp) = ty
         && tp.qself.is_none()
         && tp.path.segments.len() == 1
@@ -412,14 +431,14 @@ fn primitive_type(ty: &Type) -> Option<PrimType> {
     None
 }
 
-fn type_to_path(ty: Type) -> Result<Path> {
+pub(crate) fn type_to_path(ty: Type) -> Result<Path> {
     match ty {
         Type::Path(tp) => Ok(tp.path),
         other => Err(syn::Error::new_spanned(other, "expected a type path")),
     }
 }
 
-fn decompose_range(range: Expr) -> Result<(Option<Expr>, Option<Expr>)> {
+pub(crate) fn decompose_range(range: Expr) -> Result<(Option<Expr>, Option<Expr>)> {
     match range {
         Expr::Range(syn::ExprRange {
             start,
@@ -434,7 +453,7 @@ fn decompose_range(range: Expr) -> Result<(Option<Expr>, Option<Expr>)> {
     }
 }
 
-fn prim_type_bits(p: PrimType) -> u8 {
+pub(crate) fn prim_type_bits(p: PrimType) -> u8 {
     match p {
         PrimType::U8 => 0,
         PrimType::U16 => 1,
@@ -450,7 +469,7 @@ fn prim_type_bits(p: PrimType) -> u8 {
     }
 }
 
-fn prim_type_tokens(p: PrimType) -> TokenStream {
+pub(crate) fn prim_type_tokens(p: PrimType) -> TokenStream {
     match p {
         PrimType::U8 => quote! { u8 },
         PrimType::U16 => quote! { u16 },
@@ -466,7 +485,7 @@ fn prim_type_tokens(p: PrimType) -> TokenStream {
     }
 }
 
-fn eval_as_i128(expr: &Expr) -> Option<i128> {
+pub(crate) fn eval_as_i128(expr: &Expr) -> Option<i128> {
     match expr {
         Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Int(n),
@@ -481,7 +500,7 @@ fn eval_as_i128(expr: &Expr) -> Option<i128> {
     }
 }
 
-fn eval_as_f64(expr: &Expr) -> Option<f64> {
+pub(crate) fn eval_as_f64(expr: &Expr) -> Option<f64> {
     match expr {
         Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Float(f),
@@ -504,7 +523,7 @@ fn eval_as_f64(expr: &Expr) -> Option<f64> {
 // Validation — macro-time checks on field specs
 // ============================================================================
 
-fn validate_struct_fields(fields: &[FieldDef]) -> Result<()> {
+pub(crate) fn validate_struct_fields(fields: &[FieldDef]) -> Result<()> {
     for f in fields {
         validate_spec(&f.spec, None)?;
     }
@@ -552,12 +571,16 @@ fn validate_spec(spec: &FieldSpec, array_count: Option<usize>) -> Result<()> {
 // Leaf flattening
 // ============================================================================
 
-fn collect_leaves(field: &FieldDef) -> Vec<LeafInfo> {
+pub(crate) fn collect_leaves(field: &FieldDef) -> Vec<LeafInfo> {
     let path = vec![PathSegment::Field(field.name.clone())];
     collect_spec_leaves(path, field.readonly, &field.spec)
 }
 
-fn collect_spec_leaves(path: Vec<PathSegment>, readonly: bool, spec: &FieldSpec) -> Vec<LeafInfo> {
+pub(crate) fn collect_spec_leaves(
+    path: Vec<PathSegment>,
+    readonly: bool,
+    spec: &FieldSpec,
+) -> Vec<LeafInfo> {
     match spec {
         FieldSpec::Primitive { prim, min, max, .. } => vec![LeafInfo {
             path,
@@ -626,7 +649,7 @@ fn collect_spec_leaves(path: Vec<PathSegment>, readonly: bool, spec: &FieldSpec)
 // Descriptor helpers — work on LeafInfo
 // ============================================================================
 
-fn leaf_flags_byte(leaf: &LeafInfo) -> u8 {
+pub(crate) fn leaf_flags_byte(leaf: &LeafInfo) -> u8 {
     let type_bits: u8 = match &leaf.spec {
         LeafSpec::Primitive { prim, .. } => prim_type_bits(*prim),
         LeafSpec::Enum { .. } => 11,
@@ -651,7 +674,7 @@ fn leaf_flags_byte(leaf: &LeafInfo) -> u8 {
     (type_bits << 4) | has_max | has_min | readonly | utf8
 }
 
-fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
+pub(crate) fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
     let mut bytes = [0u8; 16];
     match &leaf.spec {
         LeafSpec::Primitive { prim, min, max } => match prim {
@@ -748,7 +771,7 @@ fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
 // Path helpers — name strings, access tokens, offset expressions
 // ============================================================================
 
-fn leaf_name_str(path: &[PathSegment]) -> String {
+pub(crate) fn leaf_name_str(path: &[PathSegment]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for seg in path {
         match seg {
@@ -763,7 +786,7 @@ fn leaf_name_str(path: &[PathSegment]) -> String {
 
 /// Token stream for field access: `field_a.field_b.arr[0].field_c`
 /// Prepend `self.` or `validated.` at call site.
-fn path_access_ts(path: &[PathSegment]) -> TokenStream {
+pub(crate) fn path_access_ts(path: &[PathSegment]) -> TokenStream {
     if path.is_empty() {
         return quote! {};
     }
@@ -781,7 +804,7 @@ fn path_access_ts(path: &[PathSegment]) -> TokenStream {
 
 /// Byte-offset expression for a leaf, as `u16`.
 /// For arrays uses: `offset_of!(Struct, arr_path) + i * size_of::<ElemTy>() + offset_of!(ElemTy, inner_path)`
-fn generate_leaf_offset(struct_ident: &Ident, path: &[PathSegment]) -> TokenStream {
+pub(crate) fn generate_leaf_offset(struct_ident: &Ident, path: &[PathSegment]) -> TokenStream {
     let array_pos = path
         .iter()
         .position(|s| matches!(s, PathSegment::ArrayElem { .. }));
@@ -853,7 +876,7 @@ fn generate_leaf_offset(struct_ident: &Ident, path: &[PathSegment]) -> TokenStre
 /// Default expression for a field spec when generating element `elem_idx` of an array.
 /// Primitives with `step` use `default + elem_idx * step`; without step, same default for all.
 /// Pass `elem_idx = 0` for non-array contexts.
-fn spec_default_for_elem(spec: &FieldSpec, elem_idx: usize) -> TokenStream {
+pub(crate) fn spec_default_for_elem(spec: &FieldSpec, elem_idx: usize) -> TokenStream {
     match spec {
         FieldSpec::Primitive { default, step, .. } => {
             let offset = elem_idx * step.unwrap_or(0);
@@ -887,7 +910,10 @@ fn spec_default_for_elem(spec: &FieldSpec, elem_idx: usize) -> TokenStream {
                 let val = spec_default_for_elem(&f.spec, elem_idx);
                 quote! { #name: #val }
             });
-            quote! { #ty { #(#inits),* } }
+            // Use turbofish (::< >) when the path has generic args to avoid
+            // expression-context ambiguity with `<` as comparison operator.
+            let ty_expr = path_as_expr_turbofish(ty);
+            quote! { #ty_expr { #(#inits),* } }
         }
         FieldSpec::Array {
             elem_ty,
@@ -908,11 +934,24 @@ fn spec_default_for_elem(spec: &FieldSpec, elem_idx: usize) -> TokenStream {
     }
 }
 
-fn spec_default_expr(spec: &FieldSpec) -> TokenStream {
+pub(crate) fn spec_default_expr(spec: &FieldSpec) -> TokenStream {
     spec_default_for_elem(spec, 0)
 }
 
-fn spec_field_type(spec: &FieldSpec) -> TokenStream {
+/// Convert a path to turbofish form for use in expression (struct-init) context.
+/// `Foo<A, B>` → `Foo::<A, B>` to avoid `<` being parsed as comparison.
+/// Paths without generic args are returned unchanged.
+pub(crate) fn path_as_expr_turbofish(path: &syn::Path) -> TokenStream {
+    let mut p = path.clone();
+    for seg in p.segments.iter_mut() {
+        if let syn::PathArguments::AngleBracketed(ref mut ab) = seg.arguments {
+            ab.colon2_token = Some(Default::default());
+        }
+    }
+    quote! { #p }
+}
+
+pub(crate) fn spec_field_type(spec: &FieldSpec) -> TokenStream {
     match spec {
         FieldSpec::Primitive { prim, .. } => prim_type_tokens(*prim),
         FieldSpec::Enum { ty, .. } => quote! { #ty },
@@ -930,7 +969,7 @@ fn spec_field_type(spec: &FieldSpec) -> TokenStream {
 
 /// Collect `const _: () = assert!(COUNT_TS == literal)` tokens for every Array spec
 /// that used the `[T; CONST_NAME = literal]` form, so a mismatch is caught with a clear error.
-fn collect_count_assertions(fields: &[FieldDef]) -> Vec<TokenStream> {
+pub(crate) fn collect_count_assertions(fields: &[FieldDef]) -> Vec<TokenStream> {
     let mut out = Vec::new();
     for f in fields {
         collect_spec_count_assertions(&f.spec, &mut out);
@@ -970,7 +1009,7 @@ fn collect_spec_count_assertions(spec: &FieldSpec, out: &mut Vec<TokenStream>) {
 // Naming helpers and schema hash
 // ============================================================================
 
-fn to_screaming_snake(s: &str) -> String {
+pub(crate) fn to_screaming_snake(s: &str) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if c.is_uppercase() && i > 0 {
@@ -983,7 +1022,7 @@ fn to_screaming_snake(s: &str) -> String {
     out
 }
 
-fn fnv1a_feed(hash: &mut u32, byte: u8) {
+pub(crate) fn fnv1a_feed(hash: &mut u32, byte: u8) {
     *hash ^= byte as u32;
     *hash = hash.wrapping_mul(0x01000193);
 }
@@ -1115,9 +1154,11 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     }
 
     let all_descriptors_static = quote! {
-        static ALL_SETTING_DESCRIPTORS: [supren_protocol::SettingDescriptor; #total_descriptor_count] = [
+        pub const ALL_SETTING_DESCRIPTORS: [supren_protocol::SettingDescriptor; #total_descriptor_count] = [
             #(#all_descriptor_tokens),*
         ];
+        static _DESCRIPTORS_STATIC: [supren_protocol::SettingDescriptor; #total_descriptor_count] =
+            ALL_SETTING_DESCRIPTORS;
     };
 
     // Struct definitions
@@ -1137,7 +1178,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             impl supren_protocol::ProtocolSettings for #struct_ident {
                 const DESCRIPTOR_COUNT: usize = #count;
                 fn settings() -> &'static [supren_protocol::SettingDescriptor] {
-                    &ALL_SETTING_DESCRIPTORS[#start..#end]
+                    &_DESCRIPTORS_STATIC[#start..#end]
                 }
                 fn groups() -> &'static [supren_protocol::GroupInfo] { &[] }
             }
@@ -1150,12 +1191,20 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     let mut cache_defaults: Vec<TokenStream> = Vec::new();
     let mut max_size_stmts: Vec<TokenStream> = Vec::new();
     let mut usage_terms: Vec<TokenStream> = Vec::new();
+    let mut init_info_entries: Vec<TokenStream> = Vec::new();
+    let mut serialize_arms: Vec<TokenStream> = Vec::new();
     let mut storage_key: u16 = 1;
 
-    for entry in &input.registry.entries {
+    for (entry_idx, entry) in input.registry.entries.iter().enumerate() {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
         let instances = entry.instances;
+        let entry_key = storage_key;
+
+        init_info_entries.push(quote! { (#entry_key, #instances) });
+        serialize_arms.push(quote! {
+            #entry_idx => postcard::to_slice(&#ty::const_default(), __buf).map(|b| b.len()).unwrap_or(0)
+        });
 
         if instances == 1 {
             storage_impls.push(quote! {
@@ -1187,6 +1236,18 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             + __aligned(<#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE) * #instances
         });
     }
+
+    let n_entries = input.registry.entries.len();
+    let core_entity_init_support = quote! {
+        pub const CORE_ENTITY_INIT_INFO: [(u16, usize); #n_entries] = [#(#init_info_entries),*];
+
+        pub fn serialize_core_entity_default(entity_idx: usize, __buf: &mut [u8]) -> usize {
+            match entity_idx {
+                #(#serialize_arms,)*
+                _ => 0,
+            }
+        }
+    };
 
     let storage_size_consts = quote! {
         /// Maximum serialized size of any single storage entity. Used as the flash buffer size.
@@ -1225,11 +1286,450 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     let dispatch = generate_dispatch(&input.registry)?;
     let extra_impls = &input.extra_impls;
 
+    let entity_group_count = input.registry.entries.len() as u8;
+    let next_id_val = next_id;
+    let meta_constants = quote! {
+        /// Total number of setting descriptors defined in this invocation.
+        pub const SETTINGS_DESCRIPTOR_COUNT: usize = #total_descriptor_count;
+        /// First setting ID available for extension (next after all defined settings).
+        pub const SETTINGS_NEXT_ID: u16 = #next_id_val;
+        /// First storage key available for extension (next after all defined entities).
+        pub const SETTINGS_NEXT_STORAGE_KEY: u16 = #storage_key;
+        /// Number of entity groups defined in this invocation.
+        pub const SETTINGS_ENTITY_GROUP_COUNT: u8 = #entity_group_count;
+    };
+
     let count_assertions: Vec<TokenStream> = input
         .structs
         .iter()
         .flat_map(|s| collect_count_assertions(&s.fields))
         .collect();
+
+    // ===== Bridge macros for extend_registry! =====
+    // Generated from the registry; use $crate for settings types (resolves to supren_core at
+    // invocation, since lib.rs has `pub use settings::*`).
+    // Use bare `crate` for firmware paths (resolves at the call site: the supren binary).
+
+    let mut bridge_accessor_items: Vec<TokenStream> = Vec::new();
+    let mut bridge_queue_wrapper_items: Vec<TokenStream> = Vec::new();
+    let mut bridge_load_stmts: Vec<TokenStream> = Vec::new();
+    let mut bridge_dispatch_arms: Vec<TokenStream> = Vec::new();
+
+    // Build a map from parent_field_name → (child entry, index_subfield)
+    let mut indexed_parent_map: std::collections::HashMap<String, (&RegistryEntry, &Ident)> =
+        Default::default();
+    for entry in &input.registry.entries {
+        if let Some((parent_field, index_subfield)) = &entry.indexed_by {
+            indexed_parent_map
+                .entry(parent_field.to_string())
+                .or_insert((entry, index_subfield));
+        }
+    }
+
+    for entry in &input.registry.entries {
+        let ty = &entry.ty;
+        let field_name = &entry.field_name;
+        let instances = entry.instances;
+        let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
+        let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
+        let update_fn = format_ident!("update_and_queue_{}", field_name);
+        let apply_fn = format_ident!("apply_{}_setting", field_name);
+
+        let cache_field: Ident = if instances == 1 {
+            field_name.clone()
+        } else {
+            format_ident!("active_{}", field_name)
+        };
+
+        let accessor_name = format_ident!("get_cached_{}", cache_field);
+        bridge_accessor_items.push(quote! {
+            pub fn #accessor_name() -> &'static $crate::#ty {
+                &crate::tasks::storage::get_cached_app_cache().#cache_field
+            }
+        });
+
+        if instances == 1 {
+            bridge_queue_wrapper_items.push(quote! {
+                pub async fn #update_fn<F>(updater: F)
+                    -> crate::tasks::storage::StorageResult<()>
+                where
+                    F: FnOnce(&mut $crate::#ty),
+                {
+                    crate::tasks::storage::update_and_queue_entity(
+                        supren_protocol::storage::entity_key::<$crate::#ty>(None),
+                        |cache| cache.#field_name,
+                        |cache, val| { cache.#field_name = val; },
+                        updater,
+                    ).await
+                }
+            });
+
+            bridge_load_stmts.push(quote! {
+                let #field_name = crate::tasks::storage::load_value::<$crate::#ty>(
+                    supren_protocol::storage::entity_key::<$crate::#ty>(None)
+                ).await.unwrap_or_default().validate();
+            });
+
+            // Dispatch arm — detect if this entry is a parent of an indexed instanced entry
+            if let Some((_child_entry, index_subfield)) =
+                indexed_parent_map.get(&field_name.to_string())
+            {
+                let parent_upper = to_screaming_snake(&ty_name);
+                let subfield_upper = index_subfield.to_string().to_uppercase();
+                let setting_id_const =
+                    format_ident!("{}_{}_{}", parent_upper, subfield_upper, "SETTING_ID");
+                let set_fn_name = format_ident!("set_{}", index_subfield);
+                bridge_dispatch_arms.push(quote! {
+                    __eg if __eg == $crate::#entity_group_const => {
+                        if $id == $crate::#setting_id_const && !$bytes.is_empty() {
+                            return #set_fn_name($bytes[0]).await;
+                        }
+                        #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
+                    }
+                });
+            } else {
+                bridge_dispatch_arms.push(quote! {
+                    __eg if __eg == $crate::#entity_group_const => {
+                        #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
+                    }
+                });
+            }
+        } else {
+            let indexed_by = entry
+                .indexed_by
+                .as_ref()
+                .expect("instanced registry entry requires `indexed_by(parent_field.subfield)`");
+            let parent_field = &indexed_by.0;
+            let index_subfield = &indexed_by.1;
+            let get_parent_fn = format_ident!("get_cached_{}", parent_field);
+
+            bridge_queue_wrapper_items.push(quote! {
+                pub async fn #update_fn<F>(updater: F)
+                    -> crate::tasks::storage::StorageResult<()>
+                where
+                    F: FnOnce(&mut $crate::#ty),
+                {
+                    let __instance = #get_parent_fn().#index_subfield as usize;
+                    crate::tasks::storage::update_and_queue_entity(
+                        supren_protocol::storage::entity_key::<$crate::#ty>(Some(__instance)),
+                        |cache| cache.#cache_field,
+                        |cache, val| { cache.#cache_field = val; },
+                        updater,
+                    ).await
+                }
+            });
+
+            // Load depends on parent field being loaded first (ordered by registry position)
+            bridge_load_stmts.push(quote! {
+                let #cache_field = crate::tasks::storage::load_value::<$crate::#ty>(
+                    supren_protocol::storage::entity_key::<$crate::#ty>(
+                        Some(#parent_field.#index_subfield as usize)
+                    )
+                ).await.unwrap_or_default().validate();
+            });
+
+            bridge_dispatch_arms.push(quote! {
+                __eg if __eg == $crate::#entity_group_const => {
+                    #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
+                }
+            });
+        }
+    }
+
+    // Core cache struct fields (for AppCache construction in macros)
+    let bridge_core_cache_fields: Vec<Ident> = input
+        .registry
+        .entries
+        .iter()
+        .map(|e| {
+            if e.instances == 1 {
+                e.field_name.clone()
+            } else {
+                format_ident!("active_{}", e.field_name)
+            }
+        })
+        .collect();
+
+    // Flash-write statements for reset_all_to_defaults
+    let mut bridge_reset_write_stmts: Vec<TokenStream> = Vec::new();
+    let reset_write_count = input.registry.entries.len();
+    let reset_count_lit = proc_macro2::Literal::usize_unsuffixed(reset_write_count);
+
+    for entry in &input.registry.entries {
+        let ty = &entry.ty;
+        let field_name = &entry.field_name;
+        let cache_field: Ident = if entry.instances == 1 {
+            field_name.clone()
+        } else {
+            format_ident!("active_{}", field_name)
+        };
+
+        if entry.instances == 1 {
+            bridge_reset_write_stmts.push(quote! {
+                crate::tasks::storage::try_queue_flash_write(
+                    supren_protocol::storage::entity_key::<$crate::#ty>(None),
+                    &__default_core.#field_name,
+                )?;
+            });
+        } else {
+            let indexed_by = entry.indexed_by.as_ref().unwrap();
+            let parent_field = &indexed_by.0;
+            let index_subfield = &indexed_by.1;
+            bridge_reset_write_stmts.push(quote! {
+                {
+                    let __reset_idx = crate::tasks::storage::get_cached_app_cache()
+                        .#parent_field.#index_subfield as usize;
+                    crate::tasks::storage::try_queue_flash_write(
+                        supren_protocol::storage::entity_key::<$crate::#ty>(Some(__reset_idx)),
+                        &__default_core.#cache_field,
+                    )?;
+                }
+            });
+        }
+    }
+
+    // set_active_X functions for each instanced entry
+    let mut bridge_set_active_fns: Vec<TokenStream> = Vec::new();
+    for entry in input.registry.entries.iter().filter(|e| e.instances > 1) {
+        let ty = &entry.ty;
+        let field_name = &entry.field_name;
+        let cache_field = format_ident!("active_{}", field_name);
+        let indexed_by = entry.indexed_by.as_ref().unwrap();
+        let parent_field = &indexed_by.0;
+        let index_subfield = &indexed_by.1;
+        let set_fn_name = format_ident!("set_{}", index_subfield);
+
+        // Find parent entry type
+        let parent_entry_ty = input
+            .registry
+            .entries
+            .iter()
+            .find(|e| e.field_name == *parent_field)
+            .map(|e| &e.ty)
+            .expect("indexed_by parent not found in registry");
+
+        bridge_set_active_fns.push(quote! {
+            pub async fn #set_fn_name(new_index: u8)
+                -> crate::tasks::storage::StorageResult<()>
+            {
+                use crate::tasks::storage::StorageError;
+                if new_index as usize
+                    >= <$crate::#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT
+                {
+                    return Err(StorageError::InvalidProfileIndex);
+                }
+                if crate::tasks::storage::flash_queue_len() + 2
+                    > crate::tasks::storage::FLASH_QUEUE_CAPACITY
+                {
+                    return Err(StorageError::QueueFull);
+                }
+                let __old_index;
+                let __old_val;
+                {
+                    let __snap = crate::tasks::storage::get_cached_app_cache();
+                    __old_index = __snap.#parent_field.#index_subfield as usize;
+                    __old_val = __snap.#cache_field;
+                }
+                let __new_val = crate::tasks::storage::load_value::<$crate::#ty>(
+                    supren_protocol::storage::entity_key::<$crate::#ty>(
+                        Some(new_index as usize)
+                    )
+                ).await.unwrap_or_default().validate();
+                let mut __new_core = crate::tasks::storage::get_cached_app_cache().core;
+                __new_core.#parent_field.#index_subfield = new_index;
+                __new_core.#cache_field = __new_val;
+                crate::tasks::storage::update_cache_with_data(AppCache {
+                    core: __new_core,
+                    $($ext_fields_snapshot)*
+                }).await;
+                crate::tasks::storage::try_queue_flash_write(
+                    supren_protocol::storage::entity_key::<$crate::#ty>(Some(__old_index)),
+                    &__old_val,
+                )?;
+                crate::tasks::storage::try_queue_flash_write(
+                    supren_protocol::storage::entity_key::<$crate::#parent_entry_ty>(None),
+                    &__new_core.#parent_field,
+                )?;
+                Ok(())
+            }
+        });
+    }
+
+    // __supren_batch_apply_core!($items, $count, $active, $success, $failed_mask, $failed_count)
+    // Expands the per-entity batching passes for all core registry entries.
+    // Called from extend_registry!-generated dispatch_set_multiple.
+    let mut bridge_batch_indexed_arms: Vec<TokenStream> = Vec::new();
+    let mut bridge_batch_entity_arms: Vec<TokenStream> = Vec::new();
+
+    for entry in &input.registry.entries {
+        let field_name = &entry.field_name;
+        let instances = entry.instances;
+        let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
+        let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
+        let update_fn = format_ident!("update_and_queue_{}", field_name);
+        let apply_fn = format_ident!("apply_{}_setting", field_name);
+
+        if instances > 1 {
+            let indexed_by = entry.indexed_by.as_ref().unwrap();
+            let index_subfield = &indexed_by.1;
+            let set_fn_name = format_ident!("set_{}", index_subfield);
+            let parent_field = &indexed_by.0;
+            let parent_entry_ty_name = input
+                .registry
+                .entries
+                .iter()
+                .find(|e| e.field_name == *parent_field)
+                .map(|e| e.ty.segments.last().unwrap().ident.to_string())
+                .unwrap();
+            let setting_id_const = format_ident!(
+                "{}_{}_{}",
+                to_screaming_snake(&parent_entry_ty_name),
+                index_subfield.to_string().to_uppercase(),
+                "SETTING_ID"
+            );
+            bridge_batch_indexed_arms.push(quote! {
+                for __i in 0..$count {
+                    if !$active[__i] { continue; }
+                    let (__id, __len, __value) = $items[__i];
+                    if __id == $crate::#setting_id_const && __len > 0 {
+                        $active[__i] = false;
+                        match #set_fn_name(__value[0]).await {
+                            Ok(()) => $success += 1,
+                            Err(_) => { $failed_mask |= 1u16 << __i; $failed_count += 1; }
+                        }
+                    }
+                }
+            });
+        }
+
+        bridge_batch_entity_arms.push(quote! {
+            {
+                let __has = (0..$count).any(|__i| {
+                    $active[__i] && find_setting_descriptor($items[__i].0)
+                        .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
+                });
+                if __has {
+                    let __ok = #update_fn(|__entity| {
+                        for __i in 0..$count {
+                            if !$active[__i] { continue; }
+                            let (__id, __len, __value) = $items[__i];
+                            if find_setting_descriptor(__id)
+                                .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
+                            {
+                                $crate::#apply_fn(__id, &__value[..__len as usize], __entity);
+                            }
+                        }
+                    }).await.is_ok();
+                    for __i in 0..$count {
+                        if !$active[__i] { continue; }
+                        let (__id, _, _) = $items[__i];
+                        if find_setting_descriptor(__id)
+                            .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
+                        {
+                            $active[__i] = false;
+                            if __ok { $success += 1; } else { $failed_mask |= 1u16 << __i; $failed_count += 1; }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    let bridge_batch_apply_core_macro = quote! {
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_batch_apply_core {
+            ($items:ident, $count:ident, $active:ident, $success:ident, $failed_mask:ident, $failed_count:ident) => {
+                #(#bridge_batch_indexed_arms)*
+                #(#bridge_batch_entity_arms)*
+            };
+        }
+    };
+
+    // __supren_core_fns!() — no ext-field dependency
+    let bridge_core_fns_macro = quote! {
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_core_fns {
+            () => {
+                #(#bridge_accessor_items)*
+                #(#bridge_queue_wrapper_items)*
+
+                pub async fn check_storage_version() -> bool {
+                    crate::tasks::storage::load_value::<$crate::GlobalSettings>(
+                        supren_protocol::storage::entity_key::<$crate::GlobalSettings>(None)
+                    ).await
+                    .map(|__s| __s.version == $crate::VERSION)
+                    .unwrap_or(false)
+                }
+            };
+        }
+    };
+
+    // __supren_active_fns!({ ext_fields }) — needs ext fields for AppCache construction
+    let bridge_active_fns_macro = quote! {
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_active_fns {
+            ({ $($ext_fields_snapshot:tt)* }) => {
+                #(#bridge_set_active_fns)*
+
+                pub async fn reset_all_to_defaults()
+                    -> crate::tasks::storage::StorageResult<()>
+                {
+                    use crate::tasks::storage::StorageError;
+                    if crate::tasks::storage::flash_queue_len() + #reset_count_lit
+                        > crate::tasks::storage::FLASH_QUEUE_CAPACITY
+                    {
+                        return Err(StorageError::QueueFull);
+                    }
+                    let __default_core = $crate::AppCache::default();
+                    #(#bridge_reset_write_stmts)*
+                    crate::tasks::storage::update_cache_with_data(AppCache {
+                        core: __default_core,
+                        $($ext_fields_snapshot)*
+                    }).await;
+                    Ok(())
+                }
+            };
+        }
+    };
+
+    // __supren_load_core!() — block expr returning CoreAppCache loaded from flash
+    let bridge_load_core_macro = quote! {
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_load_core {
+            () => {{
+                #(#bridge_load_stmts)*
+                $crate::AppCache { #(#bridge_core_cache_fields),* }
+            }};
+        }
+    };
+
+    // __supren_core_dispatch!($id, $bytes) — dispatch block for core entities
+    let bridge_core_dispatch_macro = quote! {
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_core_dispatch {
+            ($id:expr, $bytes:expr) => {{
+                let __desc = find_setting_descriptor($id)
+                    .ok_or(crate::tasks::storage::StorageError::StorageFailed)?;
+                match __desc.entity_group {
+                    #(#bridge_dispatch_arms,)*
+                    _ => Err(crate::tasks::storage::StorageError::StorageFailed),
+                }
+            }};
+        }
+    };
+
+    let bridge_macros = quote! {
+        #bridge_core_fns_macro
+        #bridge_active_fns_macro
+        #bridge_load_core_macro
+        #bridge_core_dispatch_macro
+        #bridge_batch_apply_core_macro
+    };
 
     Ok(quote! {
         #(#struct_tokens)*
@@ -1242,11 +1742,14 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         #app_cache
         #(#id_constants)*
         #schema_hash_const
+        #meta_constants
+        #core_entity_init_support
         #dispatch
+        #bridge_macros
     })
 }
 
-fn generate_struct(s: &StructDef) -> Result<TokenStream> {
+pub(crate) fn generate_struct(s: &StructDef) -> Result<TokenStream> {
     let vis = &s.vis;
     let name = &s.name;
 
@@ -1461,7 +1964,7 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
 
         pub fn find_setting_descriptor(id: u16) -> Option<&'static supren_protocol::SettingDescriptor> {
             let idx = id.wrapping_sub(1) as usize;
-            let result = ALL_SETTING_DESCRIPTORS.get(idx);
+            let result = _DESCRIPTORS_STATIC.get(idx);
             debug_assert!(
                 result.map_or(true, |d| d.id == id),
                 "descriptor id/index mismatch — define_settings! ordering is broken"
@@ -1470,7 +1973,7 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
         }
 
         pub fn all_setting_descriptors() -> &'static [supren_protocol::SettingDescriptor] {
-            &ALL_SETTING_DESCRIPTORS
+            &_DESCRIPTORS_STATIC
         }
 
         pub fn dispatch_get<'a>(id: u16, cache: &'a AppCache) -> Option<supren_protocol::EntityValue<'a>> {

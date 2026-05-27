@@ -32,7 +32,12 @@ impl RadioIO {
 
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
-    pub fn update(&mut self, config: &RadioIOConfig, io: u32, now: Instant) -> RadioIOState {
+    pub fn update<const N2: usize, const N3: usize>(
+        &mut self,
+        config: &RadioIOConfig<N2, N3>,
+        io: u32,
+        now: Instant,
+    ) -> RadioIOState<N2, N3> {
         // Extract config arrays for this update
         let ui_configs = [
             config.ui.left,

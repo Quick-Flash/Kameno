@@ -14,6 +14,7 @@
 use proc_macro::TokenStream;
 
 mod define_settings;
+mod extend_registry;
 mod protocol_derive;
 
 /// `define_settings!` — unified settings/protocol/storage definition macro.
@@ -45,6 +46,32 @@ mod protocol_derive;
 #[proc_macro]
 pub fn define_settings(input: TokenStream) -> TokenStream {
     define_settings::define_settings_impl(input.into()).into()
+}
+
+/// `extend_registry!` — add board-specific settings on top of `define_settings!`.
+///
+/// Call this from the board file to inject a `HardwareSettings` entity (and any others)
+/// into the protocol/storage system. Generates a combined `AppCache` that wraps the core
+/// `AppCache` with `Deref`, plus extended dispatch, descriptor, and storage impls.
+///
+/// # Syntax
+///
+/// ```rust,ignore
+/// extend_registry! {
+///     base = supren_core::settings,
+///     pub struct HardwareSettings {
+///         io_config: RadioIOConfig {
+///             ...board-specific defaults with min/max...
+///         }
+///     }
+///     registry {
+///         hardware_settings: HardwareSettings,
+///     }
+/// }
+/// ```
+#[proc_macro]
+pub fn extend_registry(input: TokenStream) -> TokenStream {
+    extend_registry::extend_registry_impl(input.into()).into()
 }
 
 /// Derive `ProtocolEnum` for a `#[repr(u8)]` enum.

@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::boards::get_cached_hardware_settings;
+use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
 use crate::driver::mcp23017::Mcp23017;
-use crate::tasks::storage::get_cached_global_settings;
 use embassy_rp::gpio::{Input, Pull};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -12,7 +13,10 @@ use supren_core::{RadioIO, RadioIOState, UIControls};
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-pub static IO_STATE: Signal<CriticalSectionRawMutex, RadioIOState> = Signal::new();
+pub static IO_STATE: Signal<
+    CriticalSectionRawMutex,
+    RadioIOState<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT>,
+> = Signal::new();
 pub static UI_CONTROLS: Signal<CriticalSectionRawMutex, UIControls> = Signal::new();
 
 #[macro_export]
@@ -123,7 +127,7 @@ pub async fn mcp23017_task_impl<I2C, SCL, SDA, IntA, IntB, IRQ>(
         let now = Instant::now();
 
         let radio_state = radio_io.update(
-            &get_cached_global_settings().io_config,
+            &get_cached_hardware_settings().io_config,
             current_state as u32,
             now,
         );

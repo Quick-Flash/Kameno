@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::io::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
-
 #[derive(
     Copy,
     Clone,
@@ -126,34 +124,128 @@ pub struct EncoderConfig {
     pub b: InputConfig,
 }
 
-#[derive(
-    Copy,
-    Clone,
-    Debug,
-    PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
-    postcard::experimental::max_size::MaxSize,
-)]
+#[derive(Copy, Clone, Debug, PartialEq, postcard::experimental::max_size::MaxSize)]
 #[repr(C)]
-pub struct SwitchesConfig {
-    pub two_pos: [TwoPosSwitchConfig; TWO_POS_SWITCH_MAX_COUNT],
-    pub three_pos: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT],
+pub struct SwitchesConfig<const N2: usize, const N3: usize> {
+    pub two_pos: [TwoPosSwitchConfig; N2],
+    pub three_pos: [ThreePosSwitchConfig; N3],
 }
 
-#[derive(
-    Copy,
-    Clone,
-    Debug,
-    PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
-    postcard::experimental::max_size::MaxSize,
-)]
+#[derive(Copy, Clone, Debug, PartialEq, postcard::experimental::max_size::MaxSize)]
 #[repr(C)]
-pub struct RadioIOConfig {
+pub struct RadioIOConfig<const N2: usize, const N3: usize> {
     pub ui: UIButtonsConfig,
     pub encoder: EncoderConfig,
     pub trims: TrimButtonsConfig,
-    pub switches: SwitchesConfig,
+    pub switches: SwitchesConfig<N2, N3>,
+}
+
+// serde_core 1.0.228 lacks const-generic array Serialize/Deserialize, so manual impls.
+
+impl<const N2: usize, const N3: usize> serde::Serialize for SwitchesConfig<N2, N3>
+where
+    [TwoPosSwitchConfig; N2]: serde::Serialize,
+    [ThreePosSwitchConfig; N3]: serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("SwitchesConfig", 2)?;
+        s.serialize_field("two_pos", &self.two_pos)?;
+        s.serialize_field("three_pos", &self.three_pos)?;
+        s.end()
+    }
+}
+
+impl<'de, const N2: usize, const N3: usize> serde::Deserialize<'de> for SwitchesConfig<N2, N3>
+where
+    [TwoPosSwitchConfig; N2]: serde::Deserialize<'de>,
+    [ThreePosSwitchConfig; N3]: serde::Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V<const N2: usize, const N3: usize>;
+        impl<'de, const N2: usize, const N3: usize> serde::de::Visitor<'de> for V<N2, N3>
+        where
+            [TwoPosSwitchConfig; N2]: serde::Deserialize<'de>,
+            [ThreePosSwitchConfig; N3]: serde::Deserialize<'de>,
+        {
+            type Value = SwitchesConfig<N2, N3>;
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("struct SwitchesConfig")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let two_pos = seq
+                    .next_element::<[TwoPosSwitchConfig; N2]>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
+                let three_pos = seq
+                    .next_element::<[ThreePosSwitchConfig; N3]>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(1, &self))?;
+                Ok(SwitchesConfig { two_pos, three_pos })
+            }
+        }
+        deserializer.deserialize_struct("SwitchesConfig", &["two_pos", "three_pos"], V::<N2, N3>)
+    }
+}
+
+impl<const N2: usize, const N3: usize> serde::Serialize for RadioIOConfig<N2, N3>
+where
+    SwitchesConfig<N2, N3>: serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("RadioIOConfig", 4)?;
+        s.serialize_field("ui", &self.ui)?;
+        s.serialize_field("encoder", &self.encoder)?;
+        s.serialize_field("trims", &self.trims)?;
+        s.serialize_field("switches", &self.switches)?;
+        s.end()
+    }
+}
+
+impl<'de, const N2: usize, const N3: usize> serde::Deserialize<'de> for RadioIOConfig<N2, N3>
+where
+    SwitchesConfig<N2, N3>: serde::Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V<const N2: usize, const N3: usize>;
+        impl<'de, const N2: usize, const N3: usize> serde::de::Visitor<'de> for V<N2, N3>
+        where
+            SwitchesConfig<N2, N3>: serde::Deserialize<'de>,
+        {
+            type Value = RadioIOConfig<N2, N3>;
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("struct RadioIOConfig")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let ui = seq
+                    .next_element::<UIButtonsConfig>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
+                let encoder = seq
+                    .next_element::<EncoderConfig>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(1, &self))?;
+                let trims = seq
+                    .next_element::<TrimButtonsConfig>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(2, &self))?;
+                let switches = seq
+                    .next_element::<SwitchesConfig<N2, N3>>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(3, &self))?;
+                Ok(RadioIOConfig {
+                    ui,
+                    encoder,
+                    trims,
+                    switches,
+                })
+            }
+        }
+        deserializer.deserialize_struct(
+            "RadioIOConfig",
+            &["ui", "encoder", "trims", "switches"],
+            V::<N2, N3>,
+        )
+    }
 }
