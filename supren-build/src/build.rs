@@ -95,6 +95,29 @@ pub fn build(project_root: &Path, release: bool) -> Result<(), DynError> {
     Ok(())
 }
 
+pub fn build_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
+    let mut build_args = vec!["build", "-p", "supren-gui"];
+    if release {
+        build_args.push("--release");
+    }
+
+    run_command("cargo", build_args, project_root, &[])?;
+    println!("✓ GUI build completed successfully");
+
+    Ok(())
+}
+
+pub fn run_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
+    let mut run_args = vec!["run", "-p", "supren-gui"];
+    if release {
+        run_args.push("--release");
+    }
+
+    run_command("cargo", run_args, project_root, &[])?;
+
+    Ok(())
+}
+
 pub fn clean(project_root: &Path) -> Result<(), DynError> {
     println!("🧹 Cleaning build artifacts...");
 
@@ -211,6 +234,7 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
         "supren-core",
         "supren-protocol",
         "supren-settings-macros",
+        "supren-gui",
         "xtask",
     ] {
         println!("🧹 Running Clippy on {} (host)...", pkg);

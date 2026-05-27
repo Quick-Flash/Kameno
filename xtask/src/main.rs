@@ -6,7 +6,9 @@ use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use supren_build::{DynError, analyze, build, check_licenses, clean, clippy, deploy, fmt, test};
+use supren_build::{
+    DynError, analyze, build, build_gui, check_licenses, clean, clippy, deploy, fmt, run_gui, test,
+};
 
 fn main() {
     if let Err(e) = try_main() {
@@ -112,6 +114,26 @@ fn clean_build_release_deploy(root: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
+fn build_gui_debug(root: &Path) -> Result<(), DynError> {
+    build_gui(root, false)?;
+    Ok(())
+}
+
+fn build_gui_release(root: &Path) -> Result<(), DynError> {
+    build_gui(root, true)?;
+    Ok(())
+}
+
+fn run_gui_debug(root: &Path) -> Result<(), DynError> {
+    run_gui(root, false)?;
+    Ok(())
+}
+
+fn run_gui_release(root: &Path) -> Result<(), DynError> {
+    run_gui(root, true)?;
+    Ok(())
+}
+
 fn pre_commit(root: &Path) -> Result<(), DynError> {
     // quick checks first
     fmt(root)?;
@@ -121,13 +143,19 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     // clean once at the start to ensure fresh build
     clean(root)?;
 
-    // build debug
+    // build firmware debug
     build(root, false)?;
     analyze(root)?;
 
-    // build release
+    // build firmware release
     build(root, true)?;
     analyze(root)?;
+
+    // build GUI debug
+    build_gui(root, false)?;
+
+    // build GUI release
+    build_gui(root, true)?;
 
     // check licenses are correctly applied to each file
     check_licenses(root)?;
@@ -184,6 +212,26 @@ const TASKS: &[Task] = &[
         command: "clean-build-release-deploy",
         label: "Clean + Build + Deploy (release)",
         handler: clean_build_release_deploy,
+    },
+    Task {
+        command: "build-gui-debug",
+        label: "Build GUI (debug)",
+        handler: build_gui_debug,
+    },
+    Task {
+        command: "build-gui-release",
+        label: "Build GUI (release)",
+        handler: build_gui_release,
+    },
+    Task {
+        command: "run-gui-debug",
+        label: "Run GUI (debug)",
+        handler: run_gui_debug,
+    },
+    Task {
+        command: "run-gui-release",
+        label: "Run GUI (release)",
+        handler: run_gui_release,
     },
     Task {
         command: "fmt",

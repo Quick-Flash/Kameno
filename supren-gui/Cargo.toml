@@ -1,0 +1,26 @@
+[package]
+name = "supren-gui"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+# GUI framework (WGPUI fork using WGPU)
+gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI" }
+# gpui-component = { git = "..." }  # TODO: Find component library compatible with WGPUI
+
+# Supren libraries
+supren-build = { path = "../supren-build" }
+supren-protocol = { path = "../supren/crates/supren-protocol" }
+
+# USB serial communication
+serialport = "4.5"
+
+# defmt decoding
+defmt-decoder = "0.3"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Error handling
+anyhow = "1.0"

@@ -9,7 +9,7 @@ pub mod device;
 pub mod license_checker;
 
 pub use analyze::analyze;
-pub use build::{DynError, build, clean, clippy, fmt, run_command, test};
+pub use build::{DynError, build, build_gui, clean, clippy, fmt, run_command, run_gui, test};
 pub use deploy::deploy;
 pub use device::{find_rp2350_mount, try_usb_bootloader};
 pub use license_checker::check_licenses;

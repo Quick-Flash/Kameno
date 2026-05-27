@@ -9,6 +9,7 @@ members = [
     "supren/crates/supren-protocol",
     "supren/crates/supren-settings-macros",
     "supren-build",
+    "supren-gui",
     "xtask"
 ]
 
