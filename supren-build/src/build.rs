@@ -53,7 +53,7 @@ where
     Ok(())
 }
 
-pub fn build(project_root: &Path, release: bool) -> Result<(), DynError> {
+pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), DynError> {
     let mut build_args = vec![
         "build".to_string(),
         "-Z".to_string(),
@@ -62,6 +62,9 @@ pub fn build(project_root: &Path, release: bool) -> Result<(), DynError> {
         "supren".to_string(),
         "--target".to_string(),
         TARGET_TRIPLE.to_string(),
+        "--no-default-features".to_string(),
+        "--features".to_string(),
+        features.to_string(),
     ];
     if release {
         build_args.push("--release".to_string());
@@ -98,7 +101,7 @@ pub fn build(project_root: &Path, release: bool) -> Result<(), DynError> {
 pub fn build_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     let mut build_args = vec!["build", "-p", "supren-gui"];
     if release {
-        build_args.push("--release");
+        build_args.extend_from_slice(&["--profile", "gui-release"]);
     }
 
     run_command("cargo", build_args, project_root, &[])?;
@@ -110,7 +113,7 @@ pub fn build_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
 pub fn run_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     let mut run_args = vec!["run", "-p", "supren-gui"];
     if release {
-        run_args.push("--release");
+        run_args.extend_from_slice(&["--profile", "gui-release"]);
     }
 
     run_command("cargo", run_args, project_root, &[])?;
@@ -139,6 +142,9 @@ pub fn clean(project_root: &Path) -> Result<(), DynError> {
             let deps_dir = host_dir.join("deps");
             let examples_dir = host_dir.join("examples");
             let incremental_dir = host_dir.join("incremental");
+            // Must delete .fingerprint alongside deps — if deps is gone but fingerprints
+            // remain, Cargo sees "already built" but can't find the rlibs → compile error.
+            let fingerprint_dir = host_dir.join(".fingerprint");
 
             let mut removed_any = false;
 
@@ -156,6 +162,10 @@ pub fn clean(project_root: &Path) -> Result<(), DynError> {
             }
             if incremental_dir.exists() {
                 fs::remove_dir_all(&incremental_dir).ok();
+                removed_any = true;
+            }
+            if fingerprint_dir.exists() {
+                fs::remove_dir_all(&fingerprint_dir).ok();
                 removed_any = true;
             }
 
@@ -189,45 +199,34 @@ pub fn clean(project_root: &Path) -> Result<(), DynError> {
 pub fn clippy(project_root: &Path) -> Result<(), DynError> {
     let deny_warnings = &[("RUSTFLAGS", "-D warnings")];
 
-    println!("🧹 Running Clippy on supren (embedded) with all features...");
-    run_command(
-        "cargo",
-        [
-            "clippy",
-            "-p",
-            "supren",
-            "--target",
-            TARGET_TRIPLE,
-            "--all-features",
-            "--no-deps",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        project_root,
-        deny_warnings,
-    )?;
-
-    println!("🧹 Running Clippy on supren (embedded) with no optional features...");
-    run_command(
-        "cargo",
-        [
-            "clippy",
-            "-p",
-            "supren",
-            "--target",
-            TARGET_TRIPLE,
-            "--no-default-features",
-            "--features",
-            "board-feather-rp2350",
-            "--no-deps",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        project_root,
-        deny_warnings,
-    )?;
+    for (label, features) in &[
+        (
+            "defmt-rtt-transport",
+            "board-feather-rp2350,defmt-rtt-transport",
+        ),
+        ("defmt-over-usb", "board-feather-rp2350,defmt-over-usb"),
+    ] {
+        println!("🧹 Running Clippy on supren (embedded) with {}...", label);
+        run_command(
+            "cargo",
+            [
+                "clippy",
+                "-p",
+                "supren",
+                "--target",
+                TARGET_TRIPLE,
+                "--no-default-features",
+                "--features",
+                features,
+                "--no-deps",
+                "--",
+                "-D",
+                "warnings",
+            ],
+            project_root,
+            deny_warnings,
+        )?;
+    }
 
     for pkg in &[
         "supren-build",

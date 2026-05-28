@@ -59,26 +59,26 @@ struct Task {
 }
 
 fn build_debug(root: &Path) -> Result<(), DynError> {
-    build(root, false)?;
+    build(root, false, "board-feather-rp2350")?;
     analyze(root)?;
     Ok(())
 }
 
 fn build_release(root: &Path) -> Result<(), DynError> {
-    build(root, true)?;
+    build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
     Ok(())
 }
 
 fn build_debug_deploy(root: &Path) -> Result<(), DynError> {
-    build(root, false)?;
+    build(root, false, "board-feather-rp2350")?;
     analyze(root)?;
     deploy(root)?;
     Ok(())
 }
 
 fn build_release_deploy(root: &Path) -> Result<(), DynError> {
-    build(root, true)?;
+    build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
     deploy(root)?;
     Ok(())
@@ -86,21 +86,21 @@ fn build_release_deploy(root: &Path) -> Result<(), DynError> {
 
 fn clean_build_debug(root: &Path) -> Result<(), DynError> {
     clean(root)?;
-    build(root, false)?;
+    build(root, false, "board-feather-rp2350")?;
     analyze(root)?;
     Ok(())
 }
 
 fn clean_build_release(root: &Path) -> Result<(), DynError> {
     clean(root)?;
-    build(root, true)?;
+    build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
     Ok(())
 }
 
 fn clean_build_debug_deploy(root: &Path) -> Result<(), DynError> {
     clean(root)?;
-    build(root, false)?;
+    build(root, false, "board-feather-rp2350")?;
     analyze(root)?;
     deploy(root)?;
     Ok(())
@@ -108,7 +108,7 @@ fn clean_build_debug_deploy(root: &Path) -> Result<(), DynError> {
 
 fn clean_build_release_deploy(root: &Path) -> Result<(), DynError> {
     clean(root)?;
-    build(root, true)?;
+    build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
     deploy(root)?;
     Ok(())
@@ -143,13 +143,15 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     // clean once at the start to ensure fresh build
     clean(root)?;
 
-    // build firmware debug
-    build(root, false)?;
+    // build firmware debug (no logger + USB logger)
+    build(root, false, "board-feather-rp2350")?;
     analyze(root)?;
+    build(root, false, "board-feather-rp2350,defmt-over-usb")?;
 
-    // build firmware release
-    build(root, true)?;
+    // build firmware release (no logger + USB logger)
+    build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
+    build(root, true, "board-feather-rp2350,defmt-over-usb")?;
 
     // build GUI debug
     build_gui(root, false)?;

@@ -16,7 +16,12 @@ mod tasks;
 #[cfg(feature = "defmt-over-usb")]
 mod defmt_transport;
 
+#[cfg(feature = "defmt-rtt-transport")]
 use defmt_rtt as _;
+
+#[cfg(not(any(feature = "defmt-rtt-transport", feature = "defmt-over-usb")))]
+mod defmt_nop;
+
 use embassy_executor::Spawner;
 use embassy_rp::clocks::ClockConfig;
 use embassy_rp::config::Config as RpConfig;

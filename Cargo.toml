@@ -36,6 +36,12 @@ strip = true
 overflow-checks = false
 panic = "immediate-abort"
 
+# GUI release: inherits firmware release settings but uses abort (not immediate-abort)
+# because host builds can't use immediate-abort without recompiling core via -Z build-std.
+[profile.gui-release]
+inherits = "release"
+panic = "abort"
+
 [profile.dev]
 opt-level = "z"
 lto = "thin"
@@ -43,3 +49,4 @@ codegen-units = 1
 debug = true
 incremental = true
 panic = "abort"
+
