@@ -2,10 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+mod build_panel;
+
+use build_panel::BuildPanel;
 use gpui::*;
 
 struct SuprenGui {
-    // TODO: Add state for USB connection, logs, settings, telemetry
+    build_panel: Entity<BuildPanel>,
 }
 
 impl Render for SuprenGui {
@@ -14,31 +17,19 @@ impl Render for SuprenGui {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(0x1e1e1e))
+            .bg(rgb(0x0d1117))
             .child(
-                // Header
-                div().flex().p_4().gap_2().bg(rgb(0x2d2d2d)).child(
-                    div()
-                        .text_size(px(24.0))
-                        .text_color(rgb(0xffffff))
-                        .child("Supren Radio Controller"),
-                ),
-            )
-            .child(
-                // Main content area
                 div()
                     .flex()
-                    .flex_1()
-                    .p_4()
                     .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .text_color(rgb(0xcccccc))
-                            .child("GUI Development in Progress..."),
-                    ),
+                    .px_4()
+                    .h(px(44.0))
+                    .bg(rgb(0x161b22))
+                    .text_size(px(15.0))
+                    .text_color(rgb(0xf0f6fc))
+                    .child("Supren Radio Controller"),
             )
+            .child(self.build_panel.clone())
     }
 }
 
@@ -54,7 +45,10 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| SuprenGui {}),
+            |_window, cx| {
+                let build_panel = cx.new(|_| BuildPanel::new());
+                cx.new(|_| SuprenGui { build_panel })
+            },
         )
         .expect("Failed to open window");
     });
