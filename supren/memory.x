@@ -2,14 +2,17 @@
  * Memory configuration for build.rs parsing:
  * Ensure it stays updated to stay accurate
  * FLASH_SIZE = 8192K
+ * BOOT_CONFIG_SIZE = 4K
  * STORAGE_SIZE = 16K
  */
 
 MEMORY {
     /*
      * Adafruit RP2350 Boards have 8MB of Flash.
+     * Layout: FLASH (8172K) | BOOT_CONFIG (4K) | PERSISTENT_FLASH (16K)
      */
-    FLASH : ORIGIN = 0x10000000, LENGTH = 8192K
+    FLASH : ORIGIN = 0x10000000, LENGTH = 8192K - 4K - 16K
+    BOOT_CONFIG : ORIGIN = 0x10000000 + 8192K - 4K - 16K, LENGTH = 4K
     PERSISTENT_FLASH : ORIGIN = 0x10000000 + 8192K - 16K, LENGTH = 16K
     /*
      * RAM consists of 8 banks, SRAM0-SRAM7, with a striped mapping.
@@ -99,3 +102,6 @@ SECTIONS {
 
 PROVIDE(start_to_end = __end_block_addr - __start_block_addr);
 PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
+
+ASSERT(__end_block_addr <= ORIGIN(BOOT_CONFIG), "Program overflowed into BOOT_CONFIG region");
+ASSERT(ORIGIN(BOOT_CONFIG) + LENGTH(BOOT_CONFIG) == ORIGIN(PERSISTENT_FLASH), "BOOT_CONFIG and PERSISTENT_FLASH must be adjacent");

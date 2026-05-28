@@ -7,6 +7,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod boards;
+mod boot_config;
 mod driver;
 mod panic_handler;
 mod protocol_handler;
@@ -14,7 +15,7 @@ mod tasks;
 
 use defmt_rtt as _;
 use embassy_executor::Spawner;
-use embassy_rp::clocks::{ClockConfig, CoreVoltage};
+use embassy_rp::clocks::ClockConfig;
 use embassy_rp::config::Config as RpConfig;
 use embassy_time::Timer;
 
@@ -25,8 +26,10 @@ pub use boards::{CPU_STATE, Irqs, TOTAL_CORES, TOTAL_TASKS};
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let mut config = RpConfig::new(ClockConfig::system_freq(275_000_000).unwrap());
-    config.clocks.core_voltage = CoreVoltage::V1_15;
+    // Read overclock preset from fixed flash before embassy clock init.
+    let boot_cfg = boot_config::read_boot_config();
+    let mut config = RpConfig::new(ClockConfig::system_freq(boot_cfg.cpu_freq_hz()).unwrap());
+    config.clocks.core_voltage = boot_cfg.core_voltage_enum();
 
     let p = embassy_rp::init(config);
 
@@ -34,6 +37,8 @@ async fn main(spawner: Spawner) {
     supren_core::telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
 
     boards::init_and_spawn(spawner, p).await;
+
+    boot_config::sync_boot_config_if_needed().await;
 
     Timer::after_millis(5000).await;
     LED_COLOR.signal(LedColor::Green);

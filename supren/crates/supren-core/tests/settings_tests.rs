@@ -11,8 +11,8 @@ use supren_protocol::storage::entity_key;
 use supren_protocol::{EntityValue, ProtocolSettings};
 
 // GlobalSettings: version, active_profile, auto_save_interval, target_fps, volume,
-//                 startup_time_ms, animation_time_ms = 7 fields
-const GS_COUNT: usize = 7;
+//                 startup_time_ms, animation_time_ms, overclock_preset = 8 fields
+const GS_COUNT: usize = 8;
 // Profile: name, counter, brightness, contrast, gamma, pixel_clock = 6 fields
 const PROFILE_COUNT: usize = 6;
 
@@ -159,16 +159,16 @@ fn test_apply_global_settings_setting() {
     // Out-of-range (volume max=100) must fail
     assert!(!apply_global_settings_setting(5, &[101u8], &mut gs));
 
-    // Wrong group (Profile id=10) must fail
-    assert!(!apply_global_settings_setting(10, &[200u8], &mut gs));
+    // Wrong group (Profile id=11) must fail
+    assert!(!apply_global_settings_setting(11, &[200u8], &mut gs));
 }
 
 #[test]
 fn test_apply_profiles_setting() {
     let mut profile = Profile::default();
 
-    // ID 10 = brightness (u8, default=128, range 0..=255)
-    assert!(apply_profiles_setting(10, &[200u8], &mut profile));
+    // ID 11 = brightness (u8, default=128, range 0..=255)
+    assert!(apply_profiles_setting(11, &[200u8], &mut profile));
     assert_eq!(profile.brightness, 200);
 
     // Wrong group (GlobalSettings id=5) must fail
@@ -185,8 +185,8 @@ fn test_dispatch_get_default() {
         panic!("expected U8");
     }
 
-    // ID 10 = brightness, default=128
-    let val = dispatch_get_default(10).unwrap();
+    // ID 11 = brightness, default=128
+    let val = dispatch_get_default(11).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 128);
     } else {

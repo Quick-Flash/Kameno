@@ -15,18 +15,25 @@ fn main() {
 
     // Parse memory.x to extract memory regions
     let memory_x_content = fs::read_to_string("memory.x").unwrap();
-    let (flash_size, storage_start, storage_size) =
+    let (flash_size, boot_config_size, storage_start, storage_size) =
         parse_memory_regions(&memory_x_content).unwrap();
+
+    let boot_config_offset = (flash_size - boot_config_size - storage_size) as u32;
 
     // Generate storage_config.rs with the parsed constants
     let config = format!(
         r#"// Auto-generated from memory.x by build.rs
-pub const FLASH_SIZE: usize = {};
-pub const STORAGE_START: u32 = {};
-pub const STORAGE_SIZE: usize = {};
-pub const STORAGE_END: u32 = {};
+#[allow(dead_code)] pub const FLASH_BASE: u32 = 0x10000000;
+#[allow(dead_code)] pub const FLASH_SIZE: usize = {};
+#[allow(dead_code)] pub const BOOT_CONFIG_OFFSET: u32 = {};
+#[allow(dead_code)] pub const BOOT_CONFIG_SIZE: usize = {};
+#[allow(dead_code)] pub const STORAGE_START: u32 = {};
+#[allow(dead_code)] pub const STORAGE_SIZE: usize = {};
+#[allow(dead_code)] pub const STORAGE_END: u32 = {};
 "#,
         flash_size,
+        boot_config_offset,
+        boot_config_size,
         storage_start,
         storage_size,
         storage_start + storage_size as u32
@@ -57,15 +64,17 @@ pub const STORAGE_END: u32 = {};
     println!("cargo:rerun-if-changed={}", dummy.display());
 }
 
-fn parse_memory_regions(content: &str) -> Result<(usize, u32, usize), String> {
+fn parse_memory_regions(content: &str) -> Result<(usize, usize, u32, usize), String> {
     // Parse configuration from comment block at top of memory.x
     // Format:
     // /*
     //  * Memory configuration for build.rs parsing:
     //  * FLASH_SIZE = 8192K
+    //  * BOOT_CONFIG_SIZE = 4K
     //  * STORAGE_SIZE = 16K
     //  */
     let mut flash_size = None;
+    let mut boot_config_size = None;
     let mut storage_size = None;
 
     for line in content.lines() {
@@ -84,6 +93,15 @@ fn parse_memory_regions(content: &str) -> Result<(usize, u32, usize), String> {
             flash_size = Some(parse_size_token(value)? as usize);
         }
 
+        // Parse BOOT_CONFIG_SIZE = value (in comments)
+        if line.contains("BOOT_CONFIG_SIZE")
+            && line.contains('=')
+            && let Some(eq) = line.find('=')
+        {
+            let value = line[eq + 1..].trim();
+            boot_config_size = Some(parse_size_token(value)? as usize);
+        }
+
         // Parse STORAGE_SIZE = value (in comments)
         if line.contains("STORAGE_SIZE")
             && line.contains('=')
@@ -98,13 +116,12 @@ fn parse_memory_regions(content: &str) -> Result<(usize, u32, usize), String> {
         }
     }
 
-    // Calculate storage_start from flash_size and storage_size
-    if let (Some(f), Some(s)) = (flash_size, storage_size) {
+    if let (Some(f), Some(b), Some(s)) = (flash_size, boot_config_size, storage_size) {
         let storage_start = (f - s) as u32;
-        return Ok((f, storage_start, s));
+        return Ok((f, b, storage_start, s));
     }
 
-    Err("Could not find FLASH_SIZE or STORAGE_SIZE in memory.x".to_string())
+    Err("Could not find FLASH_SIZE, BOOT_CONFIG_SIZE, or STORAGE_SIZE in memory.x".to_string())
 }
 
 fn parse_size_token(token: &str) -> Result<u64, String> {

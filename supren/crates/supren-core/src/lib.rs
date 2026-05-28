@@ -5,6 +5,7 @@
 #![no_std]
 
 pub mod app;
+pub mod boot_config;
 pub mod io;
 pub mod settings;
 pub mod telemetry;
@@ -12,6 +13,7 @@ pub mod ui;
 
 // Re-export key types
 pub use app::{App, AppConfig, AppState};
+pub use boot_config::OverclockPreset;
 pub use io::{
     ButtonAction, EncoderAction, RadioIO, RadioIOConfig, RadioIOState, Switches,
     ThreePosSwitchPosition, TrimButtons, TwoPosSwitchPosition, UIControls,

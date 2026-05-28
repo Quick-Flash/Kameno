@@ -137,6 +137,7 @@ pub async fn init_storage<D>(
     );
 
     if !crate::boards::check_storage_version().await {
+        erase_storage_region().await;
         crate::boards::init_entity_defaults().await;
     }
 
@@ -252,15 +253,11 @@ pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> Storag
 
 async fn store_raw(key: u16, bytes: &[u8]) -> StorageResult<()> {
     let mut storage = STORAGE.lock().await;
-    if let Some(map_storage) = storage.as_mut() {
-        let mut storage_buffer = [0u8; MAX_DATA_SIZE];
-        map_storage
-            .store_item(&mut storage_buffer, &key, &bytes)
-            .await
-            .map_err(|_| StorageError::StorageFailed)
-    } else {
-        Err(StorageError::FlashNotInitialized)
-    }
+    let map = storage.as_mut().ok_or(StorageError::FlashNotInitialized)?;
+    let mut buf = [0u8; MAX_DATA_SIZE];
+    map.store_item(&mut buf, &key, &bytes)
+        .await
+        .map_err(|_| StorageError::StorageFailed)
 }
 
 // Serialize + store. Used only during init (not the queue path).
@@ -283,14 +280,10 @@ where
     T: for<'de> Deserialize<'de>,
 {
     let mut storage = STORAGE.lock().await;
-    if let Some(map_storage) = storage.as_mut() {
-        let mut buffer = [0u8; MAX_DATA_SIZE];
-
-        if let Ok(Some(bytes)) = map_storage.fetch_item::<&[u8]>(&mut buffer, &key).await {
-            from_bytes::<T>(bytes).ok()
-        } else {
-            None
-        }
+    let map = storage.as_mut()?;
+    let mut buf = [0u8; MAX_DATA_SIZE];
+    if let Ok(Some(bytes)) = map.fetch_item::<&[u8]>(&mut buf, &key).await {
+        from_bytes::<T>(bytes).ok()
     } else {
         None
     }
@@ -309,6 +302,42 @@ pub async fn wait_for_flash_queue_empty() {
             return;
         }
         embassy_time::Timer::after_millis(5).await;
+    }
+}
+
+// --- STORAGE ERASE ---
+
+async fn erase_storage_region() {
+    use embedded_storage_async::nor_flash::NorFlash;
+    let mut guard = STORAGE.lock().await;
+    if let Some(map) = guard.take() {
+        let (mut flash, _) = map.destroy();
+        flash.erase(STORAGE_START, STORAGE_END).await.ok();
+        *guard = Some(MapStorage::new(
+            flash,
+            const { MapConfig::new(STORAGE_START..STORAGE_END) },
+            NoCache::new(),
+        ));
+    }
+}
+
+// --- BOOT CONFIG ---
+
+/// Write boot config to the fixed flash region. Called when overclock_preset changes.
+pub async fn write_boot_config(preset: supren_core::OverclockPreset) {
+    let mut guard = STORAGE.lock().await;
+    if let Some(map) = guard.take() {
+        // Extract the raw Flash from MapStorage so boot_config can use it directly.
+        // NoCache holds no state so nothing is lost by destroying and recreating.
+        let (mut flash, _) = map.destroy();
+        crate::boot_config::write_boot_config_for_preset(&mut flash, preset)
+            .await
+            .unwrap_or_else(|_| defmt::warn!("boot config write failed"));
+        *guard = Some(MapStorage::new(
+            flash,
+            const { MapConfig::new(STORAGE_START..STORAGE_END) },
+            NoCache::new(),
+        ));
     }
 }
 

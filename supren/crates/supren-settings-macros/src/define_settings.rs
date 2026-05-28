@@ -1201,7 +1201,10 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         let instances = entry.instances;
         let entry_key = storage_key;
 
-        init_info_entries.push(quote! { (#entry_key, #instances) });
+        // Instanced entities: only init instance 0 during factory reset.
+        // Other instances load with const_default() on demand via unwrap_or_default().
+        let init_count = if instances == 1 { instances } else { 1usize };
+        init_info_entries.push(quote! { (#entry_key, #init_count) });
         serialize_arms.push(quote! {
             #entry_idx => postcard::to_slice(&#ty::const_default(), __buf).map(|b| b.len()).unwrap_or(0)
         });

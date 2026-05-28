@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::boot_config::OverclockPreset;
 use supren_settings_macros::define_settings;
 
 pub const VERSION: u16 = 0;
@@ -17,6 +18,7 @@ define_settings! {
         volume: u8 = 25 in 0..=100,
         startup_time_ms: u16 = 3000 in 0..=10000,
         animation_time_ms: u16 = 2000 in 0..=5000,
+        overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO clean up this setting and find more valid clock settings
     }
 
     pub struct Profile {

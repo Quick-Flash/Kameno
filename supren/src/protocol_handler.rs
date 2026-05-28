@@ -92,6 +92,7 @@ pub async fn handle_request(
 
             match dispatch_apply_setting(id, bytes).await {
                 Ok(()) => {
+                    crate::boot_config::sync_boot_config_if_needed().await;
                     let len = encode_set_resp(id, response_buf);
                     Some((MessageType::SetResp, len))
                 }
@@ -129,6 +130,7 @@ pub async fn handle_request(
             let bytes = &val_buf[..val_len];
             match dispatch_apply_setting(id, bytes).await {
                 Ok(()) => {
+                    crate::boot_config::sync_boot_config_if_needed().await;
                     let len = encode_set_resp(id, response_buf);
                     Some((MessageType::ResetResp, len))
                 }
@@ -155,6 +157,9 @@ pub async fn handle_request(
         Request::SetMultiple { count, items } => {
             let (success_count, failed_count, failed_mask) =
                 dispatch_set_multiple(items, count as usize).await;
+            if success_count > 0 {
+                crate::boot_config::sync_boot_config_if_needed().await;
+            }
             let len =
                 encode_set_multiple_resp(success_count, failed_count, failed_mask, response_buf);
             Some((MessageType::SetMultipleResp, len))

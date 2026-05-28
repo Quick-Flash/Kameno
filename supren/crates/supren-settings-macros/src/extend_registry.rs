@@ -354,15 +354,24 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
             + __aligned(<#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE) * #instances
         });
 
-        // Init block: loop over instances and store default to flash
-        ext_init_blocks.push(quote! {
-            for __i in 0usize..<#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
+        // Init block: store default(s) to flash
+        if instances == 1 {
+            ext_init_blocks.push(quote! {
                 crate::tasks::storage::store_value(
-                    supren_protocol::storage::entity_key::<#ty>(Some(__i)),
+                    supren_protocol::storage::entity_key::<#ty>(None),
                     &#ty::const_default(),
                 ).await.ok();
-            }
-        });
+            });
+        } else {
+            ext_init_blocks.push(quote! {
+                for __i in 0usize..<#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
+                    crate::tasks::storage::store_value(
+                        supren_protocol::storage::entity_key::<#ty>(Some(__i)),
+                        &#ty::const_default(),
+                    ).await.ok();
+                }
+            });
+        }
 
         let update_fn_name = format_ident!("update_and_queue_{}", field_name);
         let apply_fn_name = format_ident!("apply_{}_setting", field_name);
