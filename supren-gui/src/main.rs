@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 mod build_panel;
+mod scrollbar;
 
 use build_panel::BuildPanel;
 use gpui::*;

@@ -121,6 +121,29 @@ pub fn run_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     Ok(())
 }
 
+pub fn clean_firmware(project_root: &Path) -> Result<(), DynError> {
+    println!("🧹 Cleaning firmware build artifacts...");
+    let embedded_dir = project_root.join("target").join(TARGET_TRIPLE);
+    if embedded_dir.exists() {
+        fs::remove_dir_all(&embedded_dir)?;
+        println!("✓ Removed embedded target directory");
+    } else {
+        println!("  (embedded target directory not found, skipping)");
+    }
+    let uf2_file = project_root.join("supren.uf2");
+    if uf2_file.exists() {
+        fs::remove_file(&uf2_file)?;
+        println!("✓ Removed supren.uf2");
+    }
+    let map_file = project_root.join("memory.map");
+    if map_file.exists() {
+        fs::remove_file(&map_file)?;
+        println!("✓ Removed memory.map");
+    }
+    println!("✓ Firmware clean completed");
+    Ok(())
+}
+
 pub fn clean(project_root: &Path) -> Result<(), DynError> {
     println!("🧹 Cleaning build artifacts...");
 

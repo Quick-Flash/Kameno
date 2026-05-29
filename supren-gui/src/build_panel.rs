@@ -11,6 +11,8 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use crate::scrollbar::Scrollbar;
+
 #[derive(Clone)]
 enum TaskStatus {
     Idle,
@@ -54,6 +56,7 @@ pub struct BuildPanel {
     running: bool,
     logs: Vec<String>,
     status: TaskStatus,
+    log_scroll: ScrollHandle,
 }
 
 impl BuildPanel {
@@ -64,7 +67,18 @@ impl BuildPanel {
             running: false,
             logs: Vec::new(),
             status: TaskStatus::Idle,
+            log_scroll: ScrollHandle::new(),
         }
+    }
+
+    fn is_at_bottom(&self) -> bool {
+        let max = self.log_scroll.max_offset();
+        if max.height <= px(0.) {
+            return true;
+        }
+        // offset.y is 0 at top, -max.height at bottom
+        let dist_from_bottom = max.height + self.log_scroll.offset().y;
+        dist_from_bottom < px(50.)
     }
 
     fn run_selected(&mut self, cx: &mut Context<Self>) {
@@ -76,6 +90,7 @@ impl BuildPanel {
         self.dropdown_open = false;
         self.status = TaskStatus::Running;
         self.logs = vec![format!("▶ cargo xtask {}", command)];
+        self.log_scroll = ScrollHandle::new();
         cx.notify();
 
         let root = project_root();
@@ -87,6 +102,8 @@ impl BuildPanel {
             let result = std::process::Command::new("sh")
                 .args(["-c", &sh_cmd])
                 .current_dir(&root)
+                .env("CARGO_TERM_COLOR", "never")
+                .env("CARGO_TERM_PROGRESS_WHEN", "never")
                 .stdout(Stdio::piped())
                 .spawn();
 
@@ -100,7 +117,8 @@ impl BuildPanel {
                     for line in std::io::BufReader::new(stdout).lines() {
                         match line {
                             Ok(l) => {
-                                if tx.send(Msg::Line(l)).is_err() {
+                                let clean = clean_log_line(&l);
+                                if !clean.is_empty() && tx.send(Msg::Line(clean)).is_err() {
                                     break;
                                 }
                             }
@@ -119,6 +137,9 @@ impl BuildPanel {
                     Ok(Msg::Line(line)) => {
                         this.update(cx, |panel, cx| {
                             panel.logs.push(line);
+                            if panel.is_at_bottom() {
+                                panel.log_scroll.scroll_to_bottom();
+                            }
                             cx.notify();
                         })
                         .ok();
@@ -128,6 +149,7 @@ impl BuildPanel {
                         while let Ok(Msg::Line(line)) = rx.try_recv() {
                             this.update(cx, |panel, cx| {
                                 panel.logs.push(line);
+                                panel.log_scroll.scroll_to_bottom();
                                 cx.notify();
                             })
                             .ok();
@@ -172,6 +194,7 @@ impl Render for BuildPanel {
         let dropdown_open = self.dropdown_open;
         let selected = self.selected;
         let selected_label = TASKS[selected].1;
+        let at_bottom = self.is_at_bottom();
 
         let (status_text, status_color): (String, Rgba) = match &self.status {
             TaskStatus::Idle => ("Ready".into(), rgb(0x6b7280)),
@@ -247,10 +270,27 @@ impl Render for BuildPanel {
                 div()
                     .flex_1()
                     .flex()
+                    .items_center()
                     .justify_end()
-                    .text_sm()
-                    .text_color(status_color)
-                    .child(status_text),
+                    .gap_3()
+                    .child(
+                        // Jump-to-bottom button: only shown when scrolled away from tail
+                        div().id("follow-btn").when(!at_bottom, |el| {
+                            el.px_2()
+                                .py_1()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(rgb(0xfbbf24))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x21262d)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.log_scroll.scroll_to_bottom();
+                                    cx.notify();
+                                }))
+                                .child("⬇ Jump to bottom")
+                        }),
+                    )
+                    .child(div().text_sm().text_color(status_color).child(status_text)),
             );
 
         // Dropdown list (only rendered when open)
@@ -305,17 +345,57 @@ impl Render for BuildPanel {
 
         children.push(
             div()
-                .id("log-output")
                 .flex_1()
-                .p_3()
+                .relative()
                 .bg(rgb(0x0d1117))
-                .overflow_y_scroll()
-                .children(log_lines)
+                .child(
+                    div()
+                        .id("log-output")
+                        .absolute()
+                        .inset_0()
+                        .p_3()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.log_scroll)
+                        .children(log_lines),
+                )
+                .child(Scrollbar::vertical(&self.log_scroll))
                 .into_any_element(),
         );
 
         div().flex().flex_col().flex_1().children(children)
     }
+}
+
+fn clean_log_line(s: &str) -> String {
+    // CR overwrite: last segment wins (simulates terminal \r behavior)
+    let last = s.split('\r').next_back().unwrap_or(s);
+    strip_ansi(last)
+}
+
+fn strip_ansi(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut result = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'[' {
+                // CSI sequence: skip until final byte (0x40–0x7e)
+                i += 1;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                i += 1;
+            } else if i < bytes.len() {
+                // 2-byte Fe sequence
+                i += 1;
+            }
+        } else {
+            result.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&result).into_owned()
 }
 
 fn log_color(line: &str) -> Rgba {
