@@ -37,7 +37,7 @@ async fn main(spawner: Spawner) {
     // Read overclock preset from fixed flash before embassy clock init.
     let boot_cfg = boot_config::read_boot_config();
     let mut config = RpConfig::new(ClockConfig::system_freq(boot_cfg.cpu_freq_hz()).unwrap());
-    config.clocks.core_voltage = boot_cfg.core_voltage_enum();
+    config.clocks.core_voltage = boot_config::core_voltage_enum(&boot_cfg);
 
     let p = embassy_rp::init(config);
 

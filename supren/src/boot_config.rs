@@ -8,11 +8,10 @@ use embassy_rp::clocks::CoreVoltage;
 use embassy_rp::flash::{Async, Flash};
 use embassy_rp::peripherals::FLASH;
 use supren_core::OverclockPreset;
+use supren_core::boot_config::BootConfig;
 
 include!(concat!(env!("OUT_DIR"), "/storage_config.rs"));
 
-const BOOT_CONFIG_MAGIC: u32 = 0x53555052; // "SUPR"
-const BOOT_CONFIG_VERSION: u16 = 1;
 const FLASH_PAGE_SIZE: usize = 4096;
 
 // A/B slots for redundancy — both fit within the single 4K boot config page.
@@ -25,62 +24,6 @@ const _: () = {
         "Dual BootConfig (A+B) exceeds BOOT_CONFIG_SIZE"
     );
 };
-
-#[repr(C, align(4))]
-#[derive(Debug, Clone, Copy)]
-pub struct BootConfig {
-    magic: u32,
-    version: u16,
-    cpu_freq_mhz: u16,
-    core_voltage: u8,
-    _reserved: [u8; 11],
-    checksum: u32,
-}
-
-impl BootConfig {
-    fn from_preset(preset: OverclockPreset) -> Self {
-        let mut cfg = Self {
-            magic: BOOT_CONFIG_MAGIC,
-            version: BOOT_CONFIG_VERSION,
-            cpu_freq_mhz: preset.freq_mhz(),
-            core_voltage: preset.voltage_index(),
-            _reserved: [0u8; 11],
-            checksum: 0,
-        };
-        cfg.checksum = cfg.calculate_checksum();
-        cfg
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.magic == BOOT_CONFIG_MAGIC
-            && self.version == BOOT_CONFIG_VERSION
-            && self.checksum == self.calculate_checksum()
-    }
-
-    pub fn matches_preset(&self, preset: OverclockPreset) -> bool {
-        self.is_valid()
-            && self.cpu_freq_mhz == preset.freq_mhz()
-            && self.core_voltage == preset.voltage_index()
-    }
-
-    pub fn cpu_freq_hz(&self) -> u32 {
-        self.cpu_freq_mhz as u32 * 1_000_000
-    }
-
-    pub fn core_voltage_enum(&self) -> CoreVoltage {
-        core_voltage_from_index(self.core_voltage)
-    }
-
-    fn calculate_checksum(&self) -> u32 {
-        let bytes = unsafe {
-            core::slice::from_raw_parts(
-                self as *const Self as *const u8,
-                core::mem::size_of::<Self>() - 4,
-            )
-        };
-        crc32(bytes)
-    }
-}
 
 fn core_voltage_from_index(idx: u8) -> CoreVoltage {
     match idx {
@@ -104,20 +47,8 @@ fn core_voltage_from_index(idx: u8) -> CoreVoltage {
     }
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    const POLY: u32 = 0xEDB88320;
-    let mut crc = 0xFFFFFFFFu32;
-    for &byte in data {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ POLY
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
+pub fn core_voltage_enum(cfg: &BootConfig) -> CoreVoltage {
+    core_voltage_from_index(cfg.core_voltage_index())
 }
 
 static BOOT_CONFIG_VALID: AtomicBool = AtomicBool::new(false);

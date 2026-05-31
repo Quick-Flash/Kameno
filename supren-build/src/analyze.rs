@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::Path;
 
+use supren_core::boot_config::ESTIMATED_BOOT_CONFIG_USAGE;
 use supren_core::settings::ESTIMATED_STORAGE_USAGE;
 
 use crate::build::DynError;
@@ -34,10 +35,17 @@ pub fn read_memory_summary(project_root: &Path) -> Result<Vec<MemoryInfo>, DynEr
     parse_memory_map(&memory_map, &mut regions)?;
     Ok(regions
         .into_iter()
-        .filter(|r| matches!(r.name.as_str(), "FLASH" | "RAM" | "PERSISTENT_FLASH"))
+        .filter(|r| {
+            matches!(
+                r.name.as_str(),
+                "FLASH" | "RAM" | "PERSISTENT_FLASH" | "BOOT_CONFIG"
+            )
+        })
         .map(|r| {
             let used = if r.name == "PERSISTENT_FLASH" {
                 ESTIMATED_STORAGE_USAGE as u64
+            } else if r.name == "BOOT_CONFIG" {
+                ESTIMATED_BOOT_CONFIG_USAGE as u64
             } else {
                 r.used
             };
@@ -236,6 +244,8 @@ fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<
     for region in &mut regions {
         if region.name == "PERSISTENT_FLASH" {
             region.used = ESTIMATED_STORAGE_USAGE as u64;
+        } else if region.name == "BOOT_CONFIG" {
+            region.used = ESTIMATED_BOOT_CONFIG_USAGE as u64;
         }
 
         let percentage = if region.length > 0 {
@@ -244,7 +254,7 @@ fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<
             0.0
         };
 
-        let indicator = if region.name == "PERSISTENT_FLASH" {
+        let indicator = if matches!(region.name.as_str(), "PERSISTENT_FLASH" | "BOOT_CONFIG") {
             " (estimated)"
         } else {
             ""
