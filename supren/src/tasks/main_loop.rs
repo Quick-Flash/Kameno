@@ -36,11 +36,27 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
     let mut io_state: RadioIOState<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT> =
         RadioIOState::empty();
 
+    defmt::info!("main_loop_task started, target fps={}", app.target_fps());
+
+    let mut frame: u32 = 0;
+    let fps = app.target_fps() as u32;
+
     periodic_task!(handle = handle, interval_us = app.target_frame_us(), {
         update_system_telemetry();
 
         // Update app logic
         app.update();
+
+        // Log once per second so defmt output is visible during testing
+        frame = frame.wrapping_add(1);
+        if frame.is_multiple_of(fps) {
+            defmt::info!(
+                "frame={} uptime={}ms counter={}",
+                frame,
+                Instant::now().as_millis(),
+                app.counter()
+            );
+        }
 
         // Check if we should save
         if app.should_save(Instant::now()) {

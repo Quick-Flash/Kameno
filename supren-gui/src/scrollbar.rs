@@ -258,6 +258,11 @@ impl Scrollbar {
         self
     }
 
+    pub fn show(mut self, show: ScrollbarShow) -> Self {
+        self.scrollbar_show = show;
+        self
+    }
+
     fn style_active() -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
         (
             thumb_hover_color(),

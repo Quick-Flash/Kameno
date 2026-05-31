@@ -15,8 +15,11 @@ supren-protocol = { path = "../supren/crates/supren-protocol" }
 # USB serial communication
 serialport = "4.5"
 
-# defmt decoding
-defmt-decoder = "0.3"
+# defmt decoding (unstable feature required to access the public API)
+defmt-decoder = { version = "0.3", features = ["unstable"] }
+
+# ELF parsing for pre-flight defmt symbol checks
+object = { version = "0.35", features = ["read"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

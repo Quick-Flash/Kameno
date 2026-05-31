@@ -8,10 +8,12 @@ pub mod deploy;
 pub mod device;
 pub mod license_checker;
 
-pub use analyze::analyze;
+pub use analyze::{MemoryInfo, analyze, read_memory_summary};
 pub use build::{
     DynError, build, build_gui, clean, clean_firmware, clippy, fmt, run_command, run_gui, test,
 };
 pub use deploy::deploy;
-pub use device::{find_rp2350_mount, try_usb_bootloader};
+pub use device::{
+    USB_PID, USB_VID, find_rp2350_mount, find_supren_port, is_bootsel_mode, try_usb_bootloader,
+};
 pub use license_checker::check_licenses;

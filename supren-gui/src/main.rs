@@ -47,7 +47,11 @@ fn main() {
                 ..Default::default()
             },
             |_window, cx| {
-                let build_panel = cx.new(|_| BuildPanel::new());
+                let build_panel = cx.new(|cx| {
+                    let mut p = BuildPanel::new();
+                    p.init(cx);
+                    p
+                });
                 cx.new(|_| SuprenGui { build_panel })
             },
         )

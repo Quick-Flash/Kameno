@@ -17,6 +17,39 @@ struct MemoryRegion {
     used: u64,
 }
 
+#[derive(Debug, Clone)]
+pub struct MemoryInfo {
+    pub name: String,
+    pub used: u64,
+    pub total: u64,
+}
+
+pub fn read_memory_summary(project_root: &Path) -> Result<Vec<MemoryInfo>, DynError> {
+    let memory_x = project_root.join("supren").join("memory.x");
+    let memory_map = project_root.join("memory.map");
+    if !memory_map.exists() || !memory_x.exists() {
+        return Ok(vec![]);
+    }
+    let mut regions = parse_memory_x(&memory_x)?;
+    parse_memory_map(&memory_map, &mut regions)?;
+    Ok(regions
+        .into_iter()
+        .filter(|r| matches!(r.name.as_str(), "FLASH" | "RAM" | "PERSISTENT_FLASH"))
+        .map(|r| {
+            let used = if r.name == "PERSISTENT_FLASH" {
+                ESTIMATED_STORAGE_USAGE as u64
+            } else {
+                r.used
+            };
+            MemoryInfo {
+                name: r.name,
+                used,
+                total: r.length,
+            }
+        })
+        .collect())
+}
+
 pub fn analyze(project_root: &Path) -> Result<(), DynError> {
     let memory_x = project_root.join("supren").join("memory.x");
     let memory_map = project_root.join("memory.map");

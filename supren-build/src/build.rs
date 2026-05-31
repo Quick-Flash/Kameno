@@ -54,6 +54,18 @@ where
 }
 
 pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), DynError> {
+    let transport = std::env::var("SUPREN_DEFMT_TRANSPORT").unwrap_or_default();
+
+    let features = match transport.as_str() {
+        "defmt-over-usb" if !features.contains("defmt-over-usb") => {
+            format!("{},defmt-over-usb", features)
+        }
+        "defmt-rtt" if !features.contains("defmt-rtt-transport") => {
+            format!("{},defmt-rtt-transport", features)
+        }
+        _ => features.to_string(),
+    };
+
     let mut build_args = vec![
         "build".to_string(),
         "-Z".to_string(),
@@ -64,13 +76,30 @@ pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), D
         TARGET_TRIPLE.to_string(),
         "--no-default-features".to_string(),
         "--features".to_string(),
-        features.to_string(),
+        features,
     ];
     if release {
         build_args.push("--release".to_string());
+        // defmt host-side decoding needs .symtab; strip=true removes it entirely.
+        // Override to strip="debuginfo" (drops DWARF, keeps symbol table) only for
+        // defmt builds. UF2 size is unaffected — elf2uf2-rs only copies loadable sections.
+        if !transport.is_empty() {
+            build_args.extend_from_slice(&[
+                "--config".to_string(),
+                "profile.release.strip=\"debuginfo\"".to_string(),
+            ]);
+        }
     }
 
-    run_command("cargo", build_args, project_root, &[])?;
+    // defmt 1.0 defaults to Error-only when DEFMT_LOG is unset; info!/debug!/trace! compile
+    // to no-ops. Set trace level so all log calls are compiled in when defmt is active.
+    let env_vars: &[(&str, &str)] = if !transport.is_empty() {
+        &[("DEFMT_LOG", "info")]
+    } else {
+        &[]
+    };
+
+    run_command("cargo", build_args, project_root, env_vars)?;
     println!("✓ Build completed successfully");
 
     let elf_path = project_root

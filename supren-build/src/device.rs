@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::build::DynError;
 
-const USB_VID: u16 = 0x16c0;
-const USB_PID: u16 = 0x27dd;
+pub const USB_VID: u16 = 0x16c0;
+pub const USB_PID: u16 = 0x27dd;
 const BOOTLOADER_TIMEOUT_MS: u64 = 100;
 
 fn is_rp2350_device(path: &Path) -> bool {
@@ -83,6 +83,27 @@ pub fn find_rp2350_mount() -> Result<PathBuf, DynError> {
     {
         Err("Unsupported operating system for auto-deploy".into())
     }
+}
+
+pub fn is_bootsel_mode() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new("/dev/disk/by-label/RP2350").exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        find_rp2350_mount().is_ok()
+    }
+}
+
+pub fn find_supren_port() -> Option<String> {
+    let ports = serialport::available_ports().ok()?;
+    ports.into_iter().find_map(|p| match &p.port_type {
+        serialport::SerialPortType::UsbPort(info) if info.vid == USB_VID && info.pid == USB_PID => {
+            Some(p.port_name)
+        }
+        _ => None,
+    })
 }
 
 pub fn try_usb_bootloader() -> Result<(), DynError> {

@@ -2,20 +2,100 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::io::BufRead;
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
-use gpui::*;
+use gpui::{ClipboardItem, *};
 
-use crate::scrollbar::Scrollbar;
+use supren_build::{MemoryInfo, find_supren_port, is_bootsel_mode, read_memory_summary};
+
+use crate::scrollbar::{Scrollbar, ScrollbarShow};
+
+const MAX_TABS: usize = 8;
+
+#[derive(Clone, PartialEq)]
+enum DeviceStatus {
+    NotFound,
+    Bootsel,
+    Connected(String),
+}
+
+fn check_device_status() -> DeviceStatus {
+    if is_bootsel_mode() {
+        return DeviceStatus::Bootsel;
+    }
+    if let Some(port) = find_supren_port() {
+        return DeviceStatus::Connected(port);
+    }
+    DeviceStatus::NotFound
+}
+
+// ── Build options ────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildProfile {
+    Debug,
+    Release,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DefmtTransport {
+    None,
+    Usb,
+    Rtt,
+}
+
+struct BuildOptions {
+    profile: BuildProfile,
+    flash: bool,
+    clean: bool,
+    defmt: DefmtTransport,
+}
+
+impl BuildOptions {
+    fn xtask_command(&self) -> &'static str {
+        match (self.clean, self.profile, self.flash) {
+            (false, BuildProfile::Debug, false) => "build-debug",
+            (false, BuildProfile::Release, false) => "build-release",
+            (false, BuildProfile::Debug, true) => "build-debug-deploy",
+            (false, BuildProfile::Release, true) => "build-release-deploy",
+            (true, BuildProfile::Debug, false) => "clean-build-debug",
+            (true, BuildProfile::Release, false) => "clean-build-release",
+            (true, BuildProfile::Debug, true) => "clean-build-debug-deploy",
+            (true, BuildProfile::Release, true) => "clean-build-release-deploy",
+        }
+    }
+
+    fn label(&self) -> String {
+        let profile = match self.profile {
+            BuildProfile::Debug => "Debug",
+            BuildProfile::Release => "Release",
+        };
+        let defmt_suffix = match self.defmt {
+            DefmtTransport::Usb => " +defmt-usb",
+            DefmtTransport::Rtt => " +defmt-rtt",
+            DefmtTransport::None => "",
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        if self.clean {
+            parts.push("Clean");
+        }
+        parts.push("Build");
+        if self.flash {
+            parts.push("Flash");
+        }
+        format!("{} ({}{})", parts.join(" + "), profile, defmt_suffix)
+    }
+}
+
+// ── Task tab ─────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
 enum TaskStatus {
-    Idle,
     Running,
     Success,
     Failed,
@@ -26,88 +106,448 @@ enum Msg {
     Done(bool),
 }
 
-// All tasks except run-gui (pointless from inside the GUI)
-const TASKS: &[(&str, &str)] = &[
-    ("build-debug", "Build (debug)"),
-    ("build-release", "Build (release)"),
-    ("build-debug-deploy", "Build + Deploy (debug)"),
-    ("build-release-deploy", "Build + Deploy (release)"),
-    ("deploy", "Deploy"),
-    ("clean", "Clean"),
-    ("clean-build-debug", "Clean + Build (debug)"),
-    ("clean-build-release", "Clean + Build (release)"),
-    ("clean-build-debug-deploy", "Clean + Build + Deploy (debug)"),
-    (
-        "clean-build-release-deploy",
-        "Clean + Build + Deploy (release)",
-    ),
-    ("build-gui-debug", "Build GUI (debug)"),
-    ("build-gui-release", "Build GUI (release)"),
+struct TaskTab {
+    id: usize,
+    command: String,
+    label: String,
+    status: TaskStatus,
+    logs: Vec<String>,
+    scroll: ScrollHandle,
+    error_count: usize,
+    started_at: Instant,
+    duration: Option<Duration>,
+    compile_count: usize,
+    memory: Vec<MemoryInfo>,
+}
+
+// ── Quick tasks (sidebar buttons) ────────────────────────────────────────────
+
+const QUICK_TASKS: &[(&str, &str)] = &[
     ("fmt", "Format"),
     ("clippy", "Clippy"),
     ("test", "Test"),
-    ("check-licenses", "Check Licenses"),
     ("pre-commit", "Pre-Commit"),
+    ("check-licenses", "Licenses"),
+    ("deploy", "Deploy"),
+    ("clean", "Clean"),
+    ("build-gui-debug", "GUI (debug)"),
+    ("build-gui-release", "GUI (release)"),
 ];
 
+// ── BuildPanel ───────────────────────────────────────────────────────────────
+
 pub struct BuildPanel {
-    selected: usize,
-    dropdown_open: bool,
-    running: bool,
-    logs: Vec<String>,
-    status: TaskStatus,
-    log_scroll: ScrollHandle,
+    options: BuildOptions,
+    tabs: Vec<TaskTab>,
+    active_tab: usize,
+    next_id: usize,
+    tasks_scroll: ScrollHandle,
+    show_errors_only: bool,
+    device_status: DeviceStatus,
+    last_firmware_elf: Option<PathBuf>,
+    last_firmware_defmt: DefmtTransport,
+    monitor_bootloader_tx: Option<std::sync::mpsc::SyncSender<()>>,
 }
 
 impl BuildPanel {
     pub fn new() -> Self {
         Self {
-            selected: 0,
-            dropdown_open: false,
-            running: false,
-            logs: Vec::new(),
-            status: TaskStatus::Idle,
-            log_scroll: ScrollHandle::new(),
+            options: BuildOptions {
+                profile: BuildProfile::Debug,
+                flash: false,
+                clean: false,
+                defmt: DefmtTransport::None,
+            },
+            tabs: Vec::new(),
+            active_tab: 0,
+            next_id: 0,
+            tasks_scroll: ScrollHandle::new(),
+            show_errors_only: false,
+            device_status: DeviceStatus::NotFound,
+            last_firmware_elf: None,
+            last_firmware_defmt: DefmtTransport::None,
+            monitor_bootloader_tx: None,
         }
     }
 
-    fn is_at_bottom(&self) -> bool {
-        let max = self.log_scroll.max_offset();
-        if max.height <= px(0.) {
-            return true;
-        }
-        // offset.y is 0 at top, -max.height at bottom
-        let dist_from_bottom = max.height + self.log_scroll.offset().y;
-        dist_from_bottom < px(50.)
+    pub fn init(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let status = check_device_status();
+                this.update(cx, |panel, cx| {
+                    if panel.device_status != status {
+                        panel.device_status = status;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                cx.background_spawn(async {
+                    std::thread::sleep(Duration::from_secs(2));
+                })
+                .await;
+            }
+        })
+        .detach();
     }
 
-    fn run_selected(&mut self, cx: &mut Context<Self>) {
-        if self.running {
+    fn close_tab(&mut self, id: usize) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        self.tabs.remove(idx);
+        if self.tabs.is_empty() {
+            self.active_tab = 0;
+        } else {
+            if idx < self.active_tab {
+                self.active_tab -= 1;
+            }
+            self.active_tab = self.active_tab.min(self.tabs.len() - 1);
+        }
+    }
+
+    fn open_serial_monitor(&mut self, cx: &mut Context<Self>) {
+        let port_name = match &self.device_status {
+            DeviceStatus::Connected(p) => p.clone(),
+            _ => return,
+        };
+
+        // Already monitoring → focus it
+        if let Some(idx) = self
+            .tabs
+            .iter()
+            .position(|t| t.command == "serial-monitor" && matches!(t.status, TaskStatus::Running))
+        {
+            self.active_tab = idx;
+            cx.notify();
             return;
         }
-        let command = TASKS[self.selected].0;
-        self.running = true;
-        self.dropdown_open = false;
-        self.status = TaskStatus::Running;
-        self.logs = vec![format!("▶ cargo xtask {}", command)];
-        self.log_scroll = ScrollHandle::new();
+
+        // Use the current UI toggle — don't require a prior GUI build to activate defmt.
+        let defmt_transport = self.options.defmt;
+        // Prefer a known ELF from the last build; fall back to the standard output path.
+        let elf_path = self.last_firmware_elf.clone().or_else(|| {
+            Some(
+                project_root()
+                    .join("target")
+                    .join("thumbv8m.main-none-eabihf")
+                    .join(if self.options.profile == BuildProfile::Release {
+                        "release"
+                    } else {
+                        "debug"
+                    })
+                    .join("supren"),
+            )
+        });
+
+        if defmt_transport == DefmtTransport::Rtt {
+            // RTT requires an external debug probe tool — we can't decode it here
+            let id = self.next_id;
+            self.next_id += 1;
+            self.tabs.push(TaskTab {
+                id,
+                command: "serial-monitor".to_string(),
+                label: "Monitor".to_string(),
+                status: TaskStatus::Failed,
+                logs: vec![
+                    "⚠ defmt-rtt decoding requires an external tool.".to_string(),
+                    "  Use probe-run or probe-rs RTT viewer to read the log stream.".to_string(),
+                ],
+                scroll: ScrollHandle::new(),
+                error_count: 0,
+                started_at: Instant::now(),
+                duration: Some(Duration::ZERO),
+                compile_count: 0,
+                memory: vec![],
+            });
+            self.active_tab = self.tabs.len() - 1;
+            cx.notify();
+            return;
+        }
+
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(TaskTab {
+            id,
+            command: "serial-monitor".to_string(),
+            label: "Monitor".to_string(),
+            status: TaskStatus::Running,
+            logs: vec![format!("▶ Serial monitor — {}", port_name)],
+            scroll: ScrollHandle::new(),
+            error_count: 0,
+            started_at: Instant::now(),
+            duration: None,
+            compile_count: 0,
+            memory: vec![],
+        });
+        self.active_tab = self.tabs.len() - 1;
+        cx.notify();
+
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let (bootloader_tx, bootloader_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        self.monitor_bootloader_tx = Some(bootloader_tx);
+
+        std::thread::spawn(move || {
+            // Try to load defmt table when transport is USB
+            let defmt_table: Option<defmt_decoder::Table> = if defmt_transport
+                == DefmtTransport::Usb
+            {
+                match elf_path {
+                    None => {
+                        let _ = tx.send(Msg::Line(
+                            "⚠ No firmware ELF — build firmware with +defmt-usb first.".to_string(),
+                        ));
+                        None
+                    }
+                    Some(ref path) => match std::fs::read(path) {
+                        Err(e) => {
+                            let _ = tx.send(Msg::Line(format!(
+                                "⚠ Cannot read ELF: {} — raw bytes shown",
+                                e
+                            )));
+                            None
+                        }
+                        Ok(bytes) => parse_defmt_table(&bytes, &tx),
+                    },
+                }
+            } else {
+                None
+            };
+
+            let port = match serialport::new(&port_name, 115200)
+                .timeout(Duration::from_millis(20))
+                .open()
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = tx.send(Msg::Line(format!("Error opening port: {}", e)));
+                    let _ = tx.send(Msg::Done(false));
+                    return;
+                }
+            };
+
+            if let Some(ref table) = defmt_table {
+                use supren_protocol::frame::{
+                    CobsDecoder, Frame, MAX_FRAME_SIZE, decode_frame, encode_frame,
+                };
+                use supren_protocol::messages::MessageType;
+                let mut defmt_decoder = table.new_stream_decoder();
+                let mut cobs = CobsDecoder::new();
+                let mut buf = [0u8; 1024];
+                let mut port = port;
+                // Send a HelloReq to kick the firmware's USB event loop.
+                {
+                    let mut out = [0u8; MAX_FRAME_SIZE];
+                    let frame = Frame::new(MessageType::HelloReq as u8, 0, &[]);
+                    if let Ok(n) = encode_frame(frame, &mut out) {
+                        let _ = port.write_all(&out[..n]);
+                    }
+                }
+
+                loop {
+                    if bootloader_rx.try_recv().is_ok() {
+                        let _ = port.set_baud_rate(1200);
+                        // Firmware sees 1200 baud on next 50ms tick and reboots.
+                        // Continue looping — next read will error on disconnect and break.
+                    }
+                    match port.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            for &byte in &buf[..n] {
+                                if let Some(_frame_len) = cobs.feed(byte) {
+                                    let frame_buf = cobs.buffer_mut();
+                                    if let Ok(frame) = decode_frame(frame_buf)
+                                        && frame.msg_type == MessageType::LogMessage as u8
+                                    {
+                                        defmt_decoder.received(frame.payload);
+                                        loop {
+                                            match defmt_decoder.decode() {
+                                                Ok(df) => {
+                                                    let msg = df.display(false).to_string();
+                                                    if tx.send(Msg::Line(msg)).is_err() {
+                                                        return;
+                                                    }
+                                                }
+                                                Err(defmt_decoder::DecodeError::UnexpectedEof) => {
+                                                    break;
+                                                }
+                                                Err(defmt_decoder::DecodeError::Malformed) => {
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    cobs.clear();
+                                }
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Err(e) => {
+                            let _ = tx.send(Msg::Line(format!("Port error: {}", e)));
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // Raw text mode
+                let mut reader = std::io::BufReader::new(port);
+                loop {
+                    if bootloader_rx.try_recv().is_ok() {
+                        let _ = reader.get_mut().set_baud_rate(1200);
+                    }
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            let s = line.trim_end_matches(['\r', '\n']).to_string();
+                            if tx.send(Msg::Line(s)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Err(e) => {
+                            let _ = tx.send(Msg::Line(format!("Port error: {}", e)));
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(Msg::Done(false));
+        });
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                match rx.try_recv() {
+                    Ok(Msg::Line(line)) => {
+                        this.update(cx, |panel, cx| {
+                            if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
+                                tab.logs.push(line);
+                                if is_at_bottom(&tab.scroll) {
+                                    tab.scroll.scroll_to_bottom();
+                                }
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                    Ok(Msg::Done(_)) => {
+                        this.update(cx, |panel, cx| {
+                            if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
+                                tab.duration = Some(tab.started_at.elapsed());
+                                tab.status = TaskStatus::Failed;
+                                tab.logs.push("── Disconnected ──".to_string());
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        cx.background_spawn(async {
+                            std::thread::sleep(Duration::from_millis(16));
+                        })
+                        .await;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_task(&mut self, command: &str, label: &str, cx: &mut Context<Self>) {
+        // Already running → focus it, refuse duplicate
+        if let Some(idx) = self
+            .tabs
+            .iter()
+            .position(|t| t.command == command && matches!(t.status, TaskStatus::Running))
+        {
+            self.active_tab = idx;
+            cx.notify();
+            return;
+        }
+
+        // Deploy command: signal monitor to send 1200-baud touch so firmware enters BOOTSEL.
+        if command.contains("deploy")
+            && let Some(tx) = &self.monitor_bootloader_tx
+        {
+            let _ = tx.try_send(());
+        }
+
+        // Finished run of same command → overwrite that tab
+        let id = if let Some(idx) = self.tabs.iter().position(|t| t.command == command) {
+            let new_id = self.next_id;
+            self.next_id += 1;
+            let tab = &mut self.tabs[idx];
+            tab.id = new_id;
+            tab.label = label.to_string();
+            tab.logs = vec![format!("▶ cargo xtask {}", command)];
+            tab.scroll = ScrollHandle::new();
+            tab.status = TaskStatus::Running;
+            tab.error_count = 0;
+            tab.started_at = Instant::now();
+            tab.duration = None;
+            tab.compile_count = 0;
+            tab.memory = Vec::new();
+            self.active_tab = idx;
+            new_id
+        } else {
+            // Auto-evict oldest finished tab when at limit
+            if self.tabs.len() >= MAX_TABS
+                && let Some(evict) = self
+                    .tabs
+                    .iter()
+                    .position(|t| !matches!(t.status, TaskStatus::Running))
+            {
+                self.tabs.remove(evict);
+                if evict < self.active_tab {
+                    self.active_tab = self.active_tab.saturating_sub(1);
+                }
+            }
+            let id = self.next_id;
+            self.next_id += 1;
+            self.tabs.push(TaskTab {
+                id,
+                command: command.to_string(),
+                label: label.to_string(),
+                status: TaskStatus::Running,
+                logs: vec![format!("▶ cargo xtask {}", command)],
+                scroll: ScrollHandle::new(),
+                error_count: 0,
+                started_at: Instant::now(),
+                duration: None,
+                compile_count: 0,
+                memory: Vec::new(),
+            });
+            self.active_tab = self.tabs.len() - 1;
+            id
+        };
         cx.notify();
 
         let root = project_root();
+        let root2 = root.clone();
+        let command_owned = command.to_string();
+        let defmt_transport = self.options.defmt;
+        let profile = self.options.profile;
         let (tx, rx) = mpsc::channel::<Msg>();
-
-        // Merge stderr into stdout via shell so both streams are live and interleaved
         let sh_cmd = format!("cargo xtask {} 2>&1", command);
+
         std::thread::spawn(move || {
-            let result = std::process::Command::new("sh")
-                .args(["-c", &sh_cmd])
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", &sh_cmd])
                 .current_dir(&root)
                 .env("CARGO_TERM_COLOR", "never")
                 .env("CARGO_TERM_PROGRESS_WHEN", "never")
-                .stdout(Stdio::piped())
-                .spawn();
-
-            match result {
+                .stdout(Stdio::piped());
+            match defmt_transport {
+                DefmtTransport::Usb => {
+                    cmd.env("SUPREN_DEFMT_TRANSPORT", "defmt-over-usb");
+                }
+                DefmtTransport::Rtt => {
+                    cmd.env("SUPREN_DEFMT_TRANSPORT", "defmt-rtt");
+                }
+                DefmtTransport::None => {}
+            }
+            match cmd.spawn() {
                 Err(e) => {
                     let _ = tx.send(Msg::Line(format!("Error: {}", e)));
                     let _ = tx.send(Msg::Done(false));
@@ -136,31 +576,73 @@ impl BuildPanel {
                 match rx.try_recv() {
                     Ok(Msg::Line(line)) => {
                         this.update(cx, |panel, cx| {
-                            panel.logs.push(line);
-                            if panel.is_at_bottom() {
-                                panel.log_scroll.scroll_to_bottom();
+                            if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
+                                if line.starts_with("error") || line.contains("error[E") {
+                                    tab.error_count += 1;
+                                }
+                                if line.trim_start().starts_with("Compiling ") {
+                                    tab.compile_count += 1;
+                                }
+                                tab.logs.push(line);
+                                if is_at_bottom(&tab.scroll) {
+                                    tab.scroll.scroll_to_bottom();
+                                }
                             }
                             cx.notify();
                         })
                         .ok();
                     }
                     Ok(Msg::Done(success)) => {
-                        // Drain any remaining lines before setting final status
                         while let Ok(Msg::Line(line)) = rx.try_recv() {
                             this.update(cx, |panel, cx| {
-                                panel.logs.push(line);
-                                panel.log_scroll.scroll_to_bottom();
+                                if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
+                                    if line.starts_with("error") || line.contains("error[E") {
+                                        tab.error_count += 1;
+                                    }
+                                    if line.trim_start().starts_with("Compiling ") {
+                                        tab.compile_count += 1;
+                                    }
+                                    tab.logs.push(line);
+                                    tab.scroll.scroll_to_bottom();
+                                }
                                 cx.notify();
                             })
                             .ok();
                         }
+                        let memory = if success && is_firmware_build(&command_owned) {
+                            read_memory_summary(&root2).unwrap_or_default()
+                        } else {
+                            vec![]
+                        };
+                        let elf_path_opt = if success && is_firmware_build(&command_owned) {
+                            Some(
+                                root2
+                                    .join("target")
+                                    .join("thumbv8m.main-none-eabihf")
+                                    .join(if profile == BuildProfile::Release {
+                                        "release"
+                                    } else {
+                                        "debug"
+                                    })
+                                    .join("supren"),
+                            )
+                        } else {
+                            None
+                        };
                         this.update(cx, |panel, cx| {
-                            panel.status = if success {
-                                TaskStatus::Success
-                            } else {
-                                TaskStatus::Failed
-                            };
-                            panel.running = false;
+                            if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
+                                tab.duration = Some(tab.started_at.elapsed());
+                                tab.memory = memory;
+                                tab.status = if success {
+                                    TaskStatus::Success
+                                } else {
+                                    TaskStatus::Failed
+                                };
+                            }
+                            if let Some(elf) = elf_path_opt {
+                                panel.last_firmware_elf = Some(elf);
+                                panel.last_firmware_defmt = defmt_transport;
+                            }
                             cx.notify();
                         })
                         .ok();
@@ -174,8 +656,10 @@ impl BuildPanel {
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
                         this.update(cx, |panel, cx| {
-                            panel.status = TaskStatus::Failed;
-                            panel.running = false;
+                            if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
+                                tab.duration = Some(tab.started_at.elapsed());
+                                tab.status = TaskStatus::Failed;
+                            }
                             cx.notify();
                         })
                         .ok();
@@ -188,186 +672,780 @@ impl BuildPanel {
     }
 }
 
+// ── Render ───────────────────────────────────────────────────────────────────
+
 impl Render for BuildPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let running = self.running;
-        let dropdown_open = self.dropdown_open;
-        let selected = self.selected;
-        let selected_label = TASKS[selected].1;
-        let at_bottom = self.is_at_bottom();
+        let profile = self.options.profile;
+        let flash = self.options.flash;
+        let clean_opt = self.options.clean;
+        let defmt = self.options.defmt;
+        let build_label = self.options.label();
 
-        let (status_text, status_color): (String, Rgba) = match &self.status {
-            TaskStatus::Idle => ("Ready".into(), rgb(0x6b7280)),
-            TaskStatus::Running => (format!("⟳  {}", TASKS[selected].0), rgb(0xfbbf24)),
-            TaskStatus::Success => ("✓  Success".into(), rgb(0x34d399)),
-            TaskStatus::Failed => ("✗  Failed".into(), rgb(0xf87171)),
+        // Device status (computed once, used in sidebar + status bar)
+        let device_status = self.device_status.clone();
+        let (dev_dot, dev_label, dev_port) = match &device_status {
+            DeviceStatus::NotFound => (rgb(0x484f58), "No device", None),
+            DeviceStatus::Bootsel => (rgb(0xfbbf24), "BOOTSEL", None),
+            DeviceStatus::Connected(p) => (rgb(0x34d399), "Connected", Some(p.clone())),
         };
 
-        // Log lines (collected before cx.listener calls)
-        let log_lines: Vec<AnyElement> = self
-            .logs
-            .iter()
-            .map(|line| {
-                div()
-                    .text_sm()
-                    .text_color(log_color(line))
-                    .child(line.clone())
-                    .into_any_element()
-            })
-            .collect();
+        let active_tab = if self.tabs.is_empty() {
+            0
+        } else {
+            self.active_tab.min(self.tabs.len() - 1)
+        };
 
-        // Toolbar
-        let toolbar = div()
+        // ── Sidebar ───────────────────────────────────────────────────────────
+        let sidebar = div()
+            .w(px(192.))
+            .flex_shrink_0()
             .flex()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .h(px(48.0))
+            .flex_col()
             .bg(rgb(0x161b22))
+            .border_r_1()
+            .border_color(rgb(0x21262d))
+            // ── Device section (top) ─────────────────────────────────────────
             .child(
-                // Dropdown trigger
                 div()
-                    .id("dropdown-trigger")
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap_2()
                     .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(rgb(0x21262d))
-                    .text_sm()
-                    .text_color(rgb(0xc9d1d9))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x30363d)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.dropdown_open = !this.dropdown_open;
-                        cx.notify();
-                    }))
-                    .child(selected_label)
-                    .child(if dropdown_open { "  ▲" } else { "  ▼" }),
+                    .pt_3()
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(rgb(0x21262d))
+                    .child(div().text_xs().text_color(rgb(0x6b7280)).child("DEVICE"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().size(px(8.)).rounded_full().bg(dev_dot))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div().text_sm().text_color(rgb(0xc9d1d9)).child(dev_label),
+                                    )
+                                    .when(dev_port.is_some(), |el| {
+                                        el.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x6b7280))
+                                                .child(dev_port.clone().unwrap_or_default()),
+                                        )
+                                    }),
+                            ),
+                    )
+                    // Monitor button — only when connected
+                    .when(matches!(device_status, DeviceStatus::Connected(_)), |el| {
+                        el.child(
+                            div()
+                                .id("monitor-btn")
+                                .w_full()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(rgb(0xffffff))
+                                .bg(rgb(0x1f6feb))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x388bfd)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_serial_monitor(cx);
+                                }))
+                                .child("Monitor"),
+                        )
+                    })
+                    // Flash Now button — only in BOOTSEL mode
+                    .when(matches!(device_status, DeviceStatus::Bootsel), |el| {
+                        el.child(
+                            div()
+                                .id("flash-now-btn")
+                                .w_full()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(rgb(0x000000))
+                                .bg(rgb(0xfbbf24))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0xfcd34d)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.spawn_task("deploy", "Deploy", cx);
+                                }))
+                                .child("Flash Now"),
+                        )
+                    }),
             )
+            // ── Firmware section ─────────────────────────────────────────────
             .child(
-                // Run button
                 div()
-                    .id("run-btn")
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .text_sm()
-                    .when(running, |el| el.text_color(rgb(0x6b7280)).bg(rgb(0x21262d)))
-                    .when(!running, |el| {
-                        el.text_color(rgb(0xffffff))
+                    .pt_3()
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(rgb(0x21262d))
+                    .child(div().text_xs().text_color(rgb(0x6b7280)).child("FIRMWARE"))
+                    // Board (static — only one target)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(0x8b949e)).child("Board"))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(0xc9d1d9))
+                                    .child("Feather RP2350"),
+                            ),
+                    )
+                    // defmt transport toggle
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(0x8b949e)).child("defmt"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child(defmt_btn(
+                                        cx,
+                                        "defmt-none",
+                                        "None",
+                                        defmt,
+                                        DefmtTransport::None,
+                                    ))
+                                    .child(defmt_btn(
+                                        cx,
+                                        "defmt-usb",
+                                        "USB",
+                                        defmt,
+                                        DefmtTransport::Usb,
+                                    ))
+                                    .child(defmt_btn(
+                                        cx,
+                                        "defmt-rtt",
+                                        "RTT",
+                                        defmt,
+                                        DefmtTransport::Rtt,
+                                    )),
+                            ),
+                    )
+                    // Profile toggle
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(0x8b949e)).child("Profile"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("profile-debug")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_sm()
+                                            .cursor_pointer()
+                                            .when(profile == BuildProfile::Debug, |el| {
+                                                el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff))
+                                            })
+                                            .when(profile != BuildProfile::Debug, |el| {
+                                                el.bg(rgb(0x21262d))
+                                                    .text_color(rgb(0x8b949e))
+                                                    .hover(|s| {
+                                                        s.bg(rgb(0x30363d))
+                                                            .text_color(rgb(0xc9d1d9))
+                                                    })
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.options.profile = BuildProfile::Debug;
+                                                cx.notify();
+                                            }))
+                                            .child("Debug"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("profile-release")
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_sm()
+                                            .cursor_pointer()
+                                            .when(profile == BuildProfile::Release, |el| {
+                                                el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff))
+                                            })
+                                            .when(profile != BuildProfile::Release, |el| {
+                                                el.bg(rgb(0x21262d))
+                                                    .text_color(rgb(0x8b949e))
+                                                    .hover(|s| {
+                                                        s.bg(rgb(0x30363d))
+                                                            .text_color(rgb(0xc9d1d9))
+                                                    })
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.options.profile = BuildProfile::Release;
+                                                cx.notify();
+                                            }))
+                                            .child("Release"),
+                                    ),
+                            ),
+                    )
+                    // Flash + Clean checkboxes
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(0x8b949e)).child("Options"))
+                            .child(
+                                div()
+                                    .id("flash-cb")
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.options.flash = !this.options.flash;
+                                        cx.notify();
+                                    }))
+                                    .child(checkbox_box(flash))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(0xc9d1d9))
+                                            .child("Flash after build"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("clean-cb")
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.options.clean = !this.options.clean;
+                                        cx.notify();
+                                    }))
+                                    .child(checkbox_box(clean_opt))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(0xc9d1d9))
+                                            .child("Clean first"),
+                                    ),
+                            ),
+                    )
+                    // Build button
+                    .child(
+                        div()
+                            .id("build-btn")
+                            .w_full()
+                            .px_3()
+                            .py_1p5()
+                            .rounded_md()
+                            .text_sm()
+                            .text_color(rgb(0xffffff))
                             .bg(rgb(0x238636))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0x2ea043)))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.run_selected(cx);
+                                let cmd = this.options.xtask_command();
+                                let lbl = this.options.label();
+                                this.spawn_task(cmd, &lbl, cx);
                             }))
-                    })
-                    .child("▶  Run"),
+                            .child(format!("▶  {}", build_label)),
+                    ),
             )
+            // ── Quick tasks section (scrollable) ─────────────────────────────
             .child(
                 div()
                     .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_3()
+                    .relative()
                     .child(
-                        // Jump-to-bottom button: only shown when scrolled away from tail
-                        div().id("follow-btn").when(!at_bottom, |el| {
-                            el.px_2()
-                                .py_1()
-                                .rounded_md()
-                                .text_sm()
-                                .text_color(rgb(0xfbbf24))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(0x21262d)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.log_scroll.scroll_to_bottom();
-                                    cx.notify();
-                                }))
-                                .child("⬇ Jump to bottom")
-                        }),
+                        div()
+                            .id("sidebar-tasks")
+                            .absolute()
+                            .inset_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.tasks_scroll)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .px_3()
+                            .pt_3()
+                            .pb_3()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x6b7280))
+                                    .mb_1()
+                                    .child("TASKS"),
+                            )
+                            .children(QUICK_TASKS.iter().enumerate().map(|(i, &(cmd, label))| {
+                                div()
+                                    .id(ElementId::Integer((1000 + i) as u64))
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .text_sm()
+                                    .text_color(rgb(0xc9d1d9))
+                                    .bg(rgb(0x21262d))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x30363d)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.spawn_task(cmd, label, cx);
+                                    }))
+                                    .child(label)
+                            })),
                     )
-                    .child(div().text_sm().text_color(status_color).child(status_text)),
+                    .child(Scrollbar::vertical(&self.tasks_scroll).show(ScrollbarShow::Always)),
             );
 
-        // Dropdown list (only rendered when open)
-        let mut dropdown_items: Vec<AnyElement> = Vec::new();
-        if dropdown_open {
-            for (i, &(_cmd, label)) in TASKS.iter().enumerate() {
-                let is_selected = i == selected;
-                let item = div()
-                    .id(ElementId::Integer(i as u64))
-                    .px_4()
-                    .py_1p5()
+        // ── Tab bar ───────────────────────────────────────────────────────────
+        let mut tab_children: Vec<AnyElement> = Vec::new();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let is_active = i == active_tab;
+            let error_count = tab.error_count;
+            let (indicator, ind_color) = match tab.status {
+                TaskStatus::Running => ("⟳", rgb(0xfbbf24)),
+                TaskStatus::Success => ("✓", rgb(0x34d399)),
+                TaskStatus::Failed => ("✗", rgb(0xf87171)),
+            };
+            let label = tab.label.clone();
+            let display_label = truncate_label(&label, 16);
+            let tab_id = tab.id;
+            let close_id = ElementId::Integer(10000 + tab_id as u64);
+            let clear_id = ElementId::Integer(20000 + tab_id as u64);
+            let is_running = matches!(tab.status, TaskStatus::Running);
+            let time_str = if let Some(dur) = tab.duration {
+                format_duration(dur)
+            } else {
+                format_duration(tab.started_at.elapsed())
+            };
+            tab_children.push(
+                div()
+                    .id(ElementId::Integer(tab_id as u64))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .h_full()
+                    .min_w(px(80.))
+                    .max_w(px(180.))
+                    .overflow_hidden()
                     .text_sm()
-                    .text_color(if is_selected {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(0xc9d1d9)
-                    })
-                    .bg(if is_selected {
-                        rgb(0x1f6feb)
-                    } else {
-                        rgb(0x0d1117)
-                    })
                     .cursor_pointer()
-                    .when(!is_selected, |el| el.hover(|s| s.bg(rgb(0x21262d))))
+                    .border_r_1()
+                    .border_color(rgb(0x21262d))
+                    .when(is_active, |el| {
+                        el.bg(rgb(0x0d1117)).text_color(rgb(0xf0f6fc))
+                    })
+                    .when(!is_active, |el| {
+                        el.text_color(rgb(0x8b949e))
+                            .hover(|s| s.bg(rgb(0x1c2128)).text_color(rgb(0xc9d1d9)))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = i;
-                        this.dropdown_open = false;
+                        this.active_tab = i;
                         cx.notify();
                     }))
-                    .child(label);
-                dropdown_items.push(item.into_any_element());
-            }
-        }
-
-        // Assemble layout
-        let mut children: Vec<AnyElement> = vec![toolbar.into_any_element()];
-
-        if dropdown_open {
-            children.push(
-                div()
-                    .id("dropdown-list")
-                    .flex_col()
-                    .max_h(px(280.0))
-                    .overflow_y_scroll()
-                    .bg(rgb(0x0d1117))
-                    .border_1()
-                    .border_color(rgb(0x30363d))
-                    .children(dropdown_items)
+                    // Status indicator (with error count badge on failure)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(div().text_xs().text_color(ind_color).child(indicator))
+                            .when(
+                                matches!(tab.status, TaskStatus::Failed) && error_count > 0,
+                                |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(0xf87171))
+                                            .child(error_count.to_string()),
+                                    )
+                                },
+                            ),
+                    )
+                    .child(display_label)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x484f58))
+                            .flex_shrink_0()
+                            .child(time_str),
+                    )
+                    // Clear button (hidden while running)
+                    .when(!is_running, |el| {
+                        el.child(
+                            div()
+                                .id(clear_id)
+                                .px_1()
+                                .rounded_sm()
+                                .text_xs()
+                                .text_color(rgb(0x6b7280))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id)
+                                    {
+                                        tab.logs.clear();
+                                        tab.scroll = ScrollHandle::new();
+                                        tab.error_count = 0;
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("↺"),
+                        )
+                    })
+                    // Close button
+                    .child(
+                        div()
+                            .id(close_id)
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(0x6b7280))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xf87171)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(tab_id);
+                                cx.notify();
+                            }))
+                            .child("×"),
+                    )
                     .into_any_element(),
             );
         }
 
-        children.push(
+        let tab_bar = div()
+            .flex()
+            .items_center()
+            .h(px(36.))
+            .overflow_hidden()
+            .bg(rgb(0x161b22))
+            .border_b_1()
+            .border_color(rgb(0x21262d))
+            .children(tab_children);
+
+        // ── Status counts ─────────────────────────────────────────────────────
+        let (n_running, n_failed, n_ok) =
+            self.tabs
+                .iter()
+                .fold((0usize, 0usize, 0usize), |acc, t| match t.status {
+                    TaskStatus::Running => (acc.0 + 1, acc.1, acc.2),
+                    TaskStatus::Failed => (acc.0, acc.1 + 1, acc.2),
+                    TaskStatus::Success => (acc.0, acc.1, acc.2 + 1),
+                });
+
+        // ── Log area ──────────────────────────────────────────────────────────
+        let show_errors_only = self.show_errors_only;
+        let active_compile_count = if self.tabs.is_empty() {
+            0
+        } else {
+            self.tabs[active_tab].compile_count
+        };
+        let active_is_running =
+            !self.tabs.is_empty() && matches!(self.tabs[active_tab].status, TaskStatus::Running);
+        let log_area: AnyElement = if self.tabs.is_empty() {
             div()
                 .flex_1()
-                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
                 .bg(rgb(0x0d1117))
+                .text_sm()
+                .text_color(rgb(0x6b7280))
+                .child("No tasks running — configure options and click ▶ Build.")
+                .into_any_element()
+        } else {
+            let all_log_text = self.tabs[active_tab].logs.join("\n");
+            let log_lines: Vec<AnyElement> = self.tabs[active_tab]
+                .logs
+                .iter()
+                .filter(|line| !show_errors_only || is_error_filter_line(line))
+                .map(|line| {
+                    div()
+                        .font_family("monospace")
+                        .text_sm()
+                        .text_color(log_color(line))
+                        .child(line.clone())
+                        .into_any_element()
+                })
+                .collect();
+            let scroll = self.tabs[active_tab].scroll.clone();
+
+            // toolbar above log
+            let toolbar = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .h(px(28.))
+                .bg(rgb(0x161b22))
+                .border_b_1()
+                .border_color(rgb(0x21262d))
+                // compile progress (left side, fills remaining space)
+                .child(div().flex_1().text_xs().text_color(rgb(0x484f58)).when(
+                    active_is_running && active_compile_count > 0,
+                    |el| {
+                        el.text_color(rgb(0x6b7280))
+                            .child(format!("Compiling ({} crates)…", active_compile_count))
+                    },
+                ))
                 .child(
                     div()
-                        .id("log-output")
-                        .absolute()
-                        .inset_0()
-                        .p_3()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.log_scroll)
-                        .children(log_lines),
+                        .id("toggle-errors")
+                        .px_2()
+                        .py_px()
+                        .rounded_sm()
+                        .text_xs()
+                        .cursor_pointer()
+                        .when(show_errors_only, |el| {
+                            el.bg(rgb(0x3d1f1f)).text_color(rgb(0xf87171))
+                        })
+                        .when(!show_errors_only, |el| {
+                            el.text_color(rgb(0x6b7280))
+                                .hover(|s| s.bg(rgb(0x21262d)).text_color(rgb(0xc9d1d9)))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_errors_only = !this.show_errors_only;
+                            cx.notify();
+                        }))
+                        .child("Errors only"),
                 )
-                .child(Scrollbar::vertical(&self.log_scroll))
-                .into_any_element(),
-        );
+                .child(
+                    div()
+                        .id("copy-log")
+                        .px_2()
+                        .py_px()
+                        .rounded_sm()
+                        .text_xs()
+                        .text_color(rgb(0x6b7280))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x21262d)).text_color(rgb(0xc9d1d9)))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(all_log_text.clone()));
+                        }))
+                        .child("Copy"),
+                );
 
-        div().flex().flex_col().flex_1().children(children)
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .bg(rgb(0x0d1117))
+                .child(toolbar)
+                .child(
+                    div()
+                        .flex_1()
+                        .relative()
+                        .child(
+                            div()
+                                .id("log-output")
+                                .absolute()
+                                .inset_0()
+                                .p_3()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .children(log_lines),
+                        )
+                        .child(Scrollbar::vertical(&scroll).show(ScrollbarShow::Always)),
+                )
+                .into_any_element()
+        };
+
+        // ── Status bar ────────────────────────────────────────────────────────
+        let active_memory: Vec<MemoryInfo> = if self.tabs.is_empty() {
+            vec![]
+        } else {
+            self.tabs[active_tab].memory.clone()
+        };
+
+        let status_bar = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .h(px(24.))
+            .bg(rgb(0x010409))
+            .border_t_1()
+            .border_color(rgb(0x21262d))
+            // USB device status (mirrors sidebar dot)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().size(px(6.)).rounded_full().bg(dev_dot))
+                    .child(div().text_xs().text_color(rgb(0x6b7280)).child(dev_label)),
+            )
+            // Divider
+            .child(div().w_px().h(px(12.)).bg(rgb(0x21262d)))
+            // Task counts
+            .when(n_running > 0, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().size(px(6.)).rounded_full().bg(rgb(0xfbbf24)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x8b949e))
+                                .child(format!("{} running", n_running)),
+                        ),
+                )
+            })
+            .when(n_failed > 0, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().size(px(6.)).rounded_full().bg(rgb(0xf87171)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x8b949e))
+                                .child(format!("{} failed", n_failed)),
+                        ),
+                )
+            })
+            .when(n_ok > 0, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().size(px(6.)).rounded_full().bg(rgb(0x34d399)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x8b949e))
+                                .child(format!("{} done", n_ok)),
+                        ),
+                )
+            })
+            .when(self.tabs.is_empty(), |el| {
+                el.child(div().text_xs().text_color(rgb(0x484f58)).child("Ready"))
+            })
+            // Spacer
+            .child(div().flex_1())
+            // Memory bars (right side)
+            .children(active_memory.iter().map(|r| {
+                let pct = (r.used as f64 / r.total as f64).clamp(0.0, 1.0);
+                let pct_str = format!("{:.1}%", pct * 100.0);
+                let bar_color = if pct > 0.85 {
+                    rgb(0xf87171)
+                } else if pct > 0.60 {
+                    rgb(0xfbbf24)
+                } else {
+                    rgb(0x1f6feb)
+                };
+                let display_name: &'static str = match r.name.as_str() {
+                    "PERSISTENT_FLASH" => "STORAGE",
+                    "FLASH" => "FLASH",
+                    "RAM" => "RAM",
+                    _ => "???",
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x484f58))
+                            .child(display_name),
+                    )
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(rgb(0x21262d))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(bar_color)
+                                    .w(px((48.0 * pct) as f32)),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(rgb(0x6b7280)).child(pct_str))
+            }));
+
+        // ── Root ──────────────────────────────────────────────────────────────
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .child(
+                div().flex().flex_1().child(sidebar).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .child(tab_bar)
+                        .child(log_area),
+                ),
+            )
+            .child(status_bar)
     }
 }
 
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn checkbox_box(checked: bool) -> impl IntoElement {
+    div()
+        .size(px(14.))
+        .rounded_sm()
+        .border_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(checked, |el| {
+            el.border_color(rgb(0x1f6feb))
+                .bg(rgb(0x1f6feb))
+                .text_color(rgb(0xffffff))
+                .text_xs()
+                .child("✓")
+        })
+        .when(!checked, |el| {
+            el.border_color(rgb(0x30363d)).bg(rgb(0x0d1117))
+        })
+}
+
+fn is_at_bottom(scroll: &ScrollHandle) -> bool {
+    let max = scroll.max_offset();
+    if max.height <= px(0.) {
+        return true;
+    }
+    max.height + scroll.offset().y < px(50.)
+}
+
 fn clean_log_line(s: &str) -> String {
-    // CR overwrite: last segment wins (simulates terminal \r behavior)
     let last = s.split('\r').next_back().unwrap_or(s);
     strip_ansi(last)
 }
@@ -380,14 +1458,12 @@ fn strip_ansi(s: &str) -> String {
         if bytes[i] == 0x1b {
             i += 1;
             if i < bytes.len() && bytes[i] == b'[' {
-                // CSI sequence: skip until final byte (0x40–0x7e)
                 i += 1;
                 while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
                     i += 1;
                 }
                 i += 1;
             } else if i < bytes.len() {
-                // 2-byte Fe sequence
                 i += 1;
             }
         } else {
@@ -396,6 +1472,30 @@ fn strip_ansi(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&result).into_owned()
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let end = s
+            .char_indices()
+            .nth(max_chars.saturating_sub(1))
+            .map(|(i, _)| i)
+            .unwrap_or(s.len());
+        format!("{}…", &s[..end])
+    }
+}
+
+fn is_error_filter_line(line: &str) -> bool {
+    line.starts_with("error")
+        || line.starts_with("warning")
+        || line.contains("error[E")
+        || line.contains("  --> ")
+        || line.starts_with("   = ")
+        || line.starts_with("▶")
+        || line.starts_with("✓")
+        || line.starts_with("✗")
 }
 
 fn log_color(line: &str) -> Rgba {
@@ -412,9 +1512,189 @@ fn log_color(line: &str) -> Rgba {
     }
 }
 
+fn format_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{}s", s)
+    } else {
+        format!("{}m{}s", s / 60, s % 60)
+    }
+}
+
+fn is_firmware_build(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "build-debug"
+            | "build-release"
+            | "build-debug-deploy"
+            | "build-release-deploy"
+            | "clean-build-debug"
+            | "clean-build-release"
+            | "clean-build-debug-deploy"
+            | "clean-build-release-deploy"
+    )
+}
+
 fn project_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .to_path_buf()
+}
+
+fn defmt_btn(
+    cx: &mut Context<BuildPanel>,
+    id: &'static str,
+    label: &'static str,
+    current: DefmtTransport,
+    target: DefmtTransport,
+) -> impl IntoElement {
+    let active = current == target;
+    div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .cursor_pointer()
+        .when(active, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
+        .when(!active, |el| {
+            el.bg(rgb(0x21262d))
+                .text_color(rgb(0x8b949e))
+                .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.options.defmt = target;
+            cx.notify();
+        }))
+        .child(label)
+}
+
+// Parse the defmt table from ELF bytes.
+//
+// Works around two common issues in projects that mix embassy (defmt 0.3.x) with
+// workspace code (defmt 1.0.x):
+//   1. Multiple `_defmt_version_` symbols → deduplicate in .strtab before parsing.
+//   2. No version symbol despite a .defmt section → clear diagnostic, not a raw error.
+fn parse_defmt_table(
+    bytes: &[u8],
+    tx: &std::sync::mpsc::Sender<Msg>,
+) -> Option<defmt_decoder::Table> {
+    use object::{Object, ObjectSymbol};
+
+    // Pre-flight: count version symbols and check for .defmt section.
+    let (has_defmt_section, version_count) = match object::File::parse(bytes) {
+        Err(e) => {
+            let _ = tx.send(Msg::Line(format!("⚠ Cannot parse ELF: {}", e)));
+            return None;
+        }
+        Ok(elf) => {
+            let has_defmt = elf.section_by_name(".defmt").is_some();
+            let n = elf
+                .symbols()
+                .filter(|s| {
+                    s.name()
+                        .map(|n| {
+                            n.starts_with("_defmt_version_ = ")
+                                || n.starts_with("\"_defmt_version_ = ")
+                        })
+                        .unwrap_or(false)
+                })
+                .count();
+            (has_defmt, n)
+        }
+    };
+
+    if !has_defmt_section && version_count == 0 {
+        let _ = tx.send(Msg::Line(
+            "⚠ No defmt in ELF — build firmware with +defmt-usb selected".to_string(),
+        ));
+        return None;
+    }
+
+    if has_defmt_section && version_count == 0 {
+        // .defmt section present but no _defmt_version_ symbol.
+        // Two common causes:
+        //   1. strip = true in Cargo.toml removes the entire symbol table — use strip = "debuginfo"
+        //   2. The firmware was not built with +defmt-usb selected
+        let _ = tx.send(Msg::Line(
+            "⚠ .defmt section found but no version symbol in ELF.".to_string(),
+        ));
+        let _ = tx.send(Msg::Line(
+            "  If release build: change strip = true → strip = \"debuginfo\" in Cargo.toml."
+                .to_string(),
+        ));
+        let _ = tx.send(Msg::Line(
+            "  Otherwise: select +defmt-usb and rebuild.".to_string(),
+        ));
+        return None;
+    }
+
+    // When there are multiple version symbols (e.g. embassy uses defmt 0.3.x and the
+    // workspace uses defmt 1.0.x, both emitting `_defmt_version_ = 4`), deduplicate
+    // within .strtab only so we don't corrupt debug sections.
+    let owned;
+    let src: &[u8] = if version_count > 1 {
+        owned = dedup_defmt_version_strtab(bytes).unwrap_or_else(|| bytes.to_vec());
+        &owned
+    } else {
+        bytes
+    };
+
+    match defmt_decoder::Table::parse_ignore_version(src) {
+        Ok(Some(t)) => {
+            let note = if version_count > 1 {
+                " (multiple defmt versions merged)"
+            } else {
+                ""
+            };
+            let _ = tx.send(Msg::Line(format!("▶ defmt decoding active{}", note)));
+            Some(t)
+        }
+        Ok(None) => {
+            let _ = tx.send(Msg::Line(
+                "⚠ No defmt in ELF — build firmware with +defmt-usb selected".to_string(),
+            ));
+            None
+        }
+        Err(e) => {
+            let _ = tx.send(Msg::Line(format!("⚠ defmt decode error: {}", e)));
+            None
+        }
+    }
+}
+
+// Deduplicate `_defmt_version_ = ` symbol name strings inside the ELF's .strtab section.
+// Renames all but the first occurrence by changing the leading `_` to `X`, making
+// defmt-decoder's symbol scanner ignore the duplicates.
+//
+// Scoped to .strtab only — avoids corrupting .debug_str or .debug_info which may
+// contain the same string for unrelated reasons.
+fn dedup_defmt_version_strtab(elf_bytes: &[u8]) -> Option<Vec<u8>> {
+    use object::{Object, ObjectSection};
+
+    let elf = object::File::parse(elf_bytes).ok()?;
+    let strtab = elf.section_by_name(".strtab")?;
+    let (start, len) = strtab.file_range()?;
+    let start = start as usize;
+    let end = start + len as usize;
+
+    let mut out = elf_bytes.to_vec();
+
+    for marker in [&b"_defmt_version_ = "[..], &b"\"_defmt_version_ = "[..]] {
+        let mut found = false;
+        let mut i = start;
+        while i + marker.len() <= end {
+            if out[i..i + marker.len()] == *marker {
+                if found {
+                    out[i] = b'X'; // e.g. `_defmt…` → `Xdefmt…`
+                } else {
+                    found = true;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    Some(out)
 }

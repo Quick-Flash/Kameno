@@ -240,18 +240,16 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
 
                 // Send any pending defmt logs
                 #[cfg(feature = "defmt-over-usb")]
-                {
-                    while let Ok(defmt_bytes) = crate::defmt_transport::LOG_CHANNEL.try_receive() {
-                        let mut out_buf = [0u8; MAX_FRAME_SIZE];
-                        send_frame(
-                            class,
-                            MessageType::LogMessage,
-                            0,
-                            &defmt_bytes,
-                            &mut out_buf,
-                        )
-                        .await?;
-                    }
+                while let Ok(defmt_bytes) = crate::defmt_transport::LOG_CHANNEL.try_receive() {
+                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                    send_frame(
+                        class,
+                        MessageType::LogMessage,
+                        0,
+                        &defmt_bytes,
+                        &mut out_buf,
+                    )
+                    .await?;
                 }
             }
         }
