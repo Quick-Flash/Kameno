@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{ClipboardItem, *};
+use ui::{
+    Sizable as _, Size,
+    input::{InputEvent, InputState, TextInput},
+    switch::Switch,
+};
 
 use supren_build::{MemoryInfo, find_supren_port, is_bootsel_mode, read_memory_summary};
 
@@ -183,6 +188,20 @@ enum SettingsCmd {
     Set(u16, Vec<u8>),
 }
 
+/// Isolated GPUI view wrapping a TextInput.
+///
+/// Putting TextInput in its own view means InputState cursor-blink notifications
+/// only re-render this small widget, not the entire settings list in BuildPanel.
+struct InlineEditor {
+    state: gpui::Entity<InputState>,
+}
+
+impl gpui::Render for InlineEditor {
+    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        TextInput::new(&self.state).with_size(Size::Small)
+    }
+}
+
 struct SettingsState {
     status: SettingsStatus,
     schema: Vec<SchemaEntry>,
@@ -191,6 +210,8 @@ struct SettingsState {
     last_error: Option<String>,
     cmd_tx: mpsc::SyncSender<SettingsCmd>,
     scroll: ScrollHandle,
+    /// Active inline text editor: (setting id, InlineEditor entity).
+    editing: Option<(u16, gpui::Entity<InlineEditor>)>,
 }
 
 // ── BuildPanel ───────────────────────────────────────────────────────────────
@@ -208,6 +229,8 @@ pub struct BuildPanel {
     monitor_bootloader_tx: Option<std::sync::mpsc::SyncSender<()>>,
     monitor_stop_tx: Option<mpsc::SyncSender<()>>,
     settings: Option<SettingsState>,
+    /// Collapsed state for each settings section key. True = collapsed.
+    section_collapsed: HashMap<String, bool>,
 }
 
 impl BuildPanel {
@@ -230,6 +253,7 @@ impl BuildPanel {
             monitor_bootloader_tx: None,
             monitor_stop_tx: None,
             settings: None,
+            section_collapsed: HashMap::new(),
         }
     }
 
@@ -257,10 +281,10 @@ impl BuildPanel {
         let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        if self.tabs[idx].command == "serial-monitor" {
-            if let Some(tx) = self.monitor_stop_tx.take() {
-                let _ = tx.try_send(());
-            }
+        if self.tabs[idx].command == "serial-monitor"
+            && let Some(tx) = self.monitor_stop_tx.take()
+        {
+            let _ = tx.try_send(());
         }
         self.tabs.remove(idx);
         if self.tabs.is_empty() {
@@ -292,6 +316,7 @@ impl BuildPanel {
 
         let (msg_tx, msg_rx) = mpsc::channel::<SettingsMsg>();
         let (cmd_tx, cmd_rx) = mpsc::sync_channel::<SettingsCmd>(8);
+        let msg_rx = std::sync::Arc::new(std::sync::Mutex::new(msg_rx));
 
         self.settings = Some(SettingsState {
             status: SettingsStatus::Connecting,
@@ -301,6 +326,7 @@ impl BuildPanel {
             last_error: None,
             cmd_tx,
             scroll: ScrollHandle::new(),
+            editing: None,
         });
         cx.notify();
 
@@ -310,67 +336,71 @@ impl BuildPanel {
 
         cx.spawn(async move |this, cx| {
             loop {
-                match msg_rx.try_recv() {
-                    Ok(msg) => {
-                        let done = this
-                            .update(cx, |panel, cx| {
-                                let Some(state) = &mut panel.settings else {
-                                    return true;
-                                };
-                                match msg {
-                                    SettingsMsg::Connected => {
-                                        state.status = SettingsStatus::LoadingSchema;
-                                    }
-                                    SettingsMsg::Schema(entries) => {
-                                        state.schema = entries;
-                                        state.status = SettingsStatus::LoadingValues;
-                                    }
-                                    SettingsMsg::Values(vals) => {
-                                        for (id, bytes) in vals {
-                                            state.values.insert(id, bytes);
-                                        }
-                                    }
-                                    SettingsMsg::ValuesDone => {
-                                        state.status = SettingsStatus::Ready;
-                                    }
-                                    SettingsMsg::SetOk(id) => {
-                                        if let Some(v) = state.pending.remove(&id) {
-                                            state.values.insert(id, v);
-                                        }
-                                        state.last_error = None;
-                                    }
-                                    SettingsMsg::SetErr(id, msg) => {
-                                        state.pending.remove(&id);
-                                        state.last_error = Some(msg);
-                                    }
-                                    SettingsMsg::Error(msg) => {
-                                        state.status = SettingsStatus::Error(msg);
-                                    }
-                                    SettingsMsg::Done => {
-                                        if !matches!(state.status, SettingsStatus::Error(_)) {
-                                            state.status = SettingsStatus::Error(
-                                                "Disconnected".to_string(),
-                                            );
-                                        }
-                                        cx.notify();
-                                        return true;
-                                    }
+                // Block the background thread on the channel rather than busy-polling.
+                // recv_timeout returns as soon as a message arrives or after 100ms,
+                // so the GUI thread is never woken needlessly.
+                let rx = msg_rx.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        rx.lock().unwrap().recv_timeout(Duration::from_millis(100))
+                    })
+                    .await;
+
+                let msg = match result {
+                    Ok(msg) => msg,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+
+                let done = this
+                    .update(cx, |panel, cx| {
+                        let Some(state) = &mut panel.settings else {
+                            return true;
+                        };
+                        match msg {
+                            SettingsMsg::Connected => {
+                                state.status = SettingsStatus::LoadingSchema;
+                            }
+                            SettingsMsg::Schema(entries) => {
+                                state.schema = entries;
+                                state.status = SettingsStatus::LoadingValues;
+                            }
+                            SettingsMsg::Values(vals) => {
+                                for (id, bytes) in vals {
+                                    state.values.insert(id, bytes);
+                                }
+                            }
+                            SettingsMsg::ValuesDone => {
+                                state.status = SettingsStatus::Ready;
+                            }
+                            SettingsMsg::SetOk(id) => {
+                                if let Some(v) = state.pending.remove(&id) {
+                                    state.values.insert(id, v);
+                                }
+                                state.last_error = None;
+                            }
+                            SettingsMsg::SetErr(id, msg) => {
+                                state.pending.remove(&id);
+                                state.last_error = Some(msg);
+                            }
+                            SettingsMsg::Error(msg) => {
+                                state.status = SettingsStatus::Error(msg);
+                            }
+                            SettingsMsg::Done => {
+                                if !matches!(state.status, SettingsStatus::Error(_)) {
+                                    state.status =
+                                        SettingsStatus::Error("Disconnected".to_string());
                                 }
                                 cx.notify();
-                                false
-                            })
-                            .unwrap_or(true);
-                        if done {
-                            break;
+                                return true;
+                            }
                         }
-                    }
-                    Err(mpsc::TryRecvError::Empty) => {
-                        cx.background_spawn(async {
-                            std::thread::sleep(Duration::from_millis(16));
-                        })
-                        .await;
-                    }
-                    Err(mpsc::TryRecvError::Disconnected) => break,
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
                 }
             }
         })
@@ -390,11 +420,12 @@ impl BuildPanel {
             SettingsStatus::LoadingValues => {
                 format!("Loading values… ({} settings)", state.schema.len())
             }
-            SettingsStatus::Ready => format!("{} settings loaded", state.schema.len()),
+            SettingsStatus::Ready => format!("{} settings", state.schema.len()),
             SettingsStatus::Error(e) => format!("Error: {}", e),
         };
         let is_ready = state.status == SettingsStatus::Ready;
         let last_err = state.last_error.clone();
+        let has_any_pending = !state.pending.is_empty();
 
         let toolbar = div()
             .flex()
@@ -409,6 +440,29 @@ impl BuildPanel {
             .child(div().flex_1())
             .when_some(last_err, |el, err| {
                 el.child(div().text_xs().text_color(rgb(0xf87171)).child(err))
+            })
+            .when(has_any_pending, |el| {
+                el.child(
+                    div()
+                        .id("settings-apply-all")
+                        .px_2()
+                        .py_px()
+                        .rounded_sm()
+                        .text_xs()
+                        .bg(rgb(0x1f6feb))
+                        .text_color(rgb(0xffffff))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x388bfd)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(s) = &mut this.settings {
+                                for (id, bytes) in s.pending.clone() {
+                                    let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                                }
+                            }
+                            cx.notify();
+                        }))
+                        .child("Apply All"),
+                )
             })
             .child(div().text_xs().text_color(rgb(0x6b7280)).child(status_str));
 
@@ -440,44 +494,158 @@ impl BuildPanel {
                 .into_any_element();
         }
 
-        // Clone state for rendering (closures use `this` via cx.listener)
         let schema = state.schema.clone();
         let values = state.values.clone();
         let pending = state.pending.clone();
         let scroll = state.scroll.clone();
+        let editing_id = state.editing.as_ref().map(|(id, _)| *id);
+        let editing_entity = state.editing.as_ref().map(|(_, e)| e.clone());
 
         let mut sorted = schema.clone();
-        sorted.sort_by_key(|e| (e.entity_group, e.id));
+        sorted.sort_by_key(|e| (e.entity_group, e.name.clone()));
 
         let mut rows: Vec<AnyElement> = Vec::new();
-        let mut last_group: Option<u8> = None;
+        let mut cur_group: Option<u8> = None;
+        let mut cur_path_stack: Vec<String> = Vec::new();
 
         for entry in &sorted {
-            if last_group != Some(entry.entity_group) {
-                last_group = Some(entry.entity_group);
-                let group_name = match entry.entity_group {
-                    1 => "GLOBAL SETTINGS",
-                    2 => "PROFILE",
+            let group = entry.entity_group;
+            let id = entry.id;
+            let dtype = entry.data_type();
+            let is_ro = entry.is_readonly();
+            let is_utf8 = entry.is_utf8();
+            let constraints = entry.constraints;
+            let flags = entry.flags;
+
+            // === Group header ===
+            if cur_group != Some(group) {
+                cur_group = Some(group);
+                cur_path_stack.clear();
+
+                let group_label = match group {
+                    0 => "GLOBAL SETTINGS",
+                    1 => "PROFILE",
+                    2 => "HARDWARE",
                     _ => "OTHER",
                 };
+                let gkey = format!("g:{}", group);
+                let is_collapsed = *self.section_collapsed.get(&gkey).unwrap_or(&false);
+                let chevron = if is_collapsed { "▶" } else { "▼" };
+                let gkey2 = gkey.clone();
                 rows.push(
                     div()
+                        .id(ElementId::Integer((9u64 << 32) | group as u64))
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .px_3()
-                        .pt_3()
+                        .pt_4()
                         .pb_1()
-                        .text_xs()
-                        .text_color(rgb(0x6b7280))
-                        .child(group_name)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x0d1117)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let v = this.section_collapsed.entry(gkey2.clone()).or_insert(false);
+                            *v = !*v;
+                            cx.notify();
+                        }))
+                        .child(div().text_xs().text_color(rgb(0x484f58)).child(chevron))
+                        .child(div().text_xs().text_color(rgb(0x8b949e)).child(group_label))
+                        .child(div().flex_1().h(px(1.)).bg(rgb(0x21262d)))
                         .into_any_element(),
                 );
             }
 
-            let id = entry.id;
-            let dtype = entry.data_type();
-            let is_ro = entry.is_readonly();
-            let constraints = entry.constraints;
-            let flags = entry.flags;
+            // Skip if group is collapsed
+            let gkey = format!("g:{}", group);
+            if *self.section_collapsed.get(&gkey).unwrap_or(&false) {
+                continue;
+            }
 
+            // === Arbitrary-depth sub-group headers ===
+            // Split name on '.': all segments but the last are hierarchy, last is the leaf.
+            let segs: Vec<&str> = entry.name.split('.').collect();
+            let n = segs.len();
+            let prefix: Vec<&str> = segs[..n.saturating_sub(1)].to_vec();
+            let leaf = *segs.last().unwrap_or(&entry.name.as_str());
+
+            // Find where current path diverges from the previous entry's path
+            let common = prefix
+                .iter()
+                .zip(cur_path_stack.iter())
+                .take_while(|(a, b)| **a == b.as_str())
+                .count();
+
+            // Emit a collapsible header for each new prefix segment
+            for depth in common..prefix.len() {
+                let path_so_far = prefix[..=depth].join(".");
+                let sk = format!("g:{}:{}", group, path_so_far);
+
+                // Only show this header if all its ancestors are expanded
+                let ancestors_ok = (0..depth).all(|d| {
+                    let ap = prefix[..=d].join(".");
+                    !*self
+                        .section_collapsed
+                        .get(&format!("g:{}:{}", group, ap))
+                        .unwrap_or(&false)
+                });
+                if !ancestors_ok {
+                    continue;
+                }
+
+                let seg_display = prefix[depth].to_string();
+                let is_collapsed = *self.section_collapsed.get(&sk).unwrap_or(&false);
+                let chevron = if is_collapsed { "▶" } else { "▼" };
+                let sk2 = sk;
+                let divider_col = if depth == 0 {
+                    rgb(0x1c2128)
+                } else {
+                    rgb(0x161b22)
+                };
+                let eid = (20u64 + depth as u64) << 48
+                    | (group as u64) << 32
+                    | str_djb2(&path_so_far) as u64;
+
+                let hdr = div()
+                    .id(ElementId::Integer(eid))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pr_3()
+                    .py_1()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x0d1117)));
+
+                let hdr = hdr.pl(px(24.0 + 16.0 * depth as f32));
+
+                rows.push(
+                    hdr.on_click(cx.listener(move |this, _, _, cx| {
+                        let v = this.section_collapsed.entry(sk2.clone()).or_insert(false);
+                        *v = !*v;
+                        cx.notify();
+                    }))
+                    .child(div().text_xs().text_color(rgb(0x484f58)).child(chevron))
+                    .child(div().text_xs().text_color(rgb(0x6b7280)).child(seg_display))
+                    .child(div().flex_1().h(px(1.)).bg(divider_col))
+                    .into_any_element(),
+                );
+            }
+
+            // Update path stack to current entry's prefix
+            cur_path_stack = prefix.iter().map(|s| s.to_string()).collect();
+
+            // Skip leaf if any prefix level is collapsed
+            let leaf_visible = prefix.iter().enumerate().all(|(d, _)| {
+                let p = prefix[..=d].join(".");
+                !*self
+                    .section_collapsed
+                    .get(&format!("g:{}:{}", group, p))
+                    .unwrap_or(&false)
+            });
+            if !leaf_visible {
+                continue;
+            }
+
+            // === Setting row ===
             let eff_bytes = pending.get(&id).or_else(|| values.get(&id)).cloned();
             let has_pending = pending.contains_key(&id);
             let display = eff_bytes
@@ -485,33 +653,141 @@ impl BuildPanel {
                 .map(|b| format_setting_value(entry, b))
                 .unwrap_or_else(|| "—".to_string());
 
-            let name_el = div()
+            let is_editing = editing_id == Some(id);
+            let this_edit_entity = if is_editing {
+                editing_entity.clone()
+            } else {
+                None
+            };
+
+            let type_label = setting_type_label(dtype, is_utf8);
+            let hint = constraint_hint(dtype, constraints, flags);
+
+            let name_col = div()
                 .w(px(200.))
                 .flex_shrink_0()
-                .text_sm()
-                .text_color(if is_ro { rgb(0x6b7280) } else { rgb(0xc9d1d9) })
-                .child(entry.name.clone());
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .flex_wrap()
+                        .gap_x_1()
+                        .when(!prefix.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x3a4350))
+                                    .child(format!("{}.", prefix.join("."))),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(if is_ro { rgb(0x6b7280) } else { rgb(0xc9d1d9) })
+                                .child(leaf.to_string()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().text_xs().text_color(rgb(0x384050)).child(type_label))
+                        .when_some(hint, |el, h| {
+                            el.child(
+                                div()
+                                    .text_xs()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(rgb(0x1c2128))
+                                    .text_color(rgb(0x58a6d0))
+                                    .child(h),
+                            )
+                        }),
+                );
 
-            let value_el = div()
-                .w(px(110.))
-                .flex_shrink_0()
-                .text_sm()
-                .font_family("monospace")
-                .text_color(if has_pending { rgb(0xfbbf24) } else { rgb(0x8b949e) })
-                .child(display);
-
-            let controls_el: AnyElement = if is_ro {
-                div().w(px(200.)).into_any_element()
+            let row_content: AnyElement = if is_editing {
+                let edit_entity = this_edit_entity.unwrap();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .child(div().flex_1().child(edit_entity.clone()))
+                    .child(
+                        div()
+                            .id(ElementId::Integer((6u64 << 20) | id as u64))
+                            .px_2()
+                            .py_px()
+                            .rounded_sm()
+                            .text_xs()
+                            .bg(rgb(0x238636))
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x2ea043)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                commit_inline_edit(
+                                    this,
+                                    id,
+                                    dtype,
+                                    constraints,
+                                    flags,
+                                    is_utf8,
+                                    cx,
+                                );
+                            }))
+                            .child("Save"),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Integer((7u64 << 20) | id as u64))
+                            .px_2()
+                            .py_px()
+                            .rounded_sm()
+                            .text_xs()
+                            .bg(rgb(0x21262d))
+                            .text_color(rgb(0x8b949e))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(s) = &mut this.settings {
+                                    s.editing = None;
+                                }
+                                cx.notify();
+                            }))
+                            .child("Cancel"),
+                    )
+                    .into_any_element()
+            } else if is_ro {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_family("monospace")
+                            .text_color(rgb(0x6b7280))
+                            .child(display.clone()),
+                    )
+                    .into_any_element()
             } else {
                 match dtype {
                     11 => {
-                        // Enum
-                        let cur = eff_bytes.as_deref().and_then(|b| b.first().copied()).unwrap_or(0);
+                        let cur = eff_bytes
+                            .as_deref()
+                            .and_then(|b| b.first().copied())
+                            .unwrap_or(0);
                         let vars = entry.variants.clone();
                         div()
                             .flex()
-                            .gap_1()
-                            .children(vars.iter().map(|(v, name)| {
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .child(div().flex().gap_1().children(vars.iter().map(|(v, name)| {
                                 let v = *v;
                                 let vname = name.clone();
                                 let active = cur == v;
@@ -528,11 +804,9 @@ impl BuildPanel {
                                         el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff))
                                     })
                                     .when(!active, |el| {
-                                        el.bg(rgb(0x21262d))
-                                            .text_color(rgb(0x8b949e))
-                                            .hover(|s| {
-                                                s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
-                                            })
+                                        el.bg(rgb(0x21262d)).text_color(rgb(0x8b949e)).hover(|s| {
+                                            s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
+                                        })
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(s) = &mut this.settings {
@@ -541,166 +815,118 @@ impl BuildPanel {
                                         cx.notify();
                                     }))
                                     .child(vname)
-                            }))
+                            })))
+                            .child(apply_button(id, has_pending, cx))
                             .into_any_element()
                     }
                     10 => {
-                        // Bool
-                        let cur = eff_bytes.as_deref().and_then(|b| b.first().copied()).unwrap_or(0) != 0;
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id(ElementId::Integer((2u64 << 20) | (id as u64) << 1))
-                                    .px_2()
-                                    .py_px()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .when(cur, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
-                                    .when(!cur, |el| {
-                                        el.bg(rgb(0x21262d))
-                                            .text_color(rgb(0x8b949e))
-                                            .hover(|s| {
-                                                s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
-                                            })
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(s) = &mut this.settings {
-                                            s.pending.insert(id, vec![1]);
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("On"),
-                            )
-                            .child(
-                                div()
-                                    .id(ElementId::Integer((2u64 << 20) | (id as u64) << 1 | 1))
-                                    .px_2()
-                                    .py_px()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .when(!cur, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
-                                    .when(cur, |el| {
-                                        el.bg(rgb(0x21262d))
-                                            .text_color(rgb(0x8b949e))
-                                            .hover(|s| {
-                                                s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
-                                            })
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(s) = &mut this.settings {
-                                            s.pending.insert(id, vec![0]);
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("Off"),
-                            )
-                            .into_any_element()
-                    }
-                    0..=9 => {
-                        // Numeric
-                        let cur_bytes_dec = eff_bytes.clone();
-                        let cur_bytes_inc = eff_bytes.clone();
+                        let cur = eff_bytes
+                            .as_deref()
+                            .and_then(|b| b.first().copied())
+                            .unwrap_or(0)
+                            != 0;
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
+                            .gap_2()
+                            .flex_1()
                             .child(
-                                div()
-                                    .id(ElementId::Integer((3u64 << 20) | (id as u64) << 1))
-                                    .w(px(22.))
-                                    .h(px(22.))
-                                    .rounded_sm()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .bg(rgb(0x21262d))
-                                    .text_color(rgb(0x8b949e))
-                                    .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(nb) = step_value(dtype, cur_bytes_dec.as_deref(), constraints, flags, -1) {
-                                            if let Some(s) = &mut this.settings {
-                                                s.pending.insert(id, nb);
-                                            }
+                                Switch::new(ElementId::Integer((2u64 << 20) | (id as u64)))
+                                    .checked(cur)
+                                    .on_click(cx.listener(move |this, is_on, _, cx| {
+                                        if let Some(s) = &mut this.settings {
+                                            s.pending.insert(id, vec![*is_on as u8]);
                                         }
                                         cx.notify();
-                                    }))
-                                    .child("−"),
+                                    })),
                             )
-                            .child(
-                                div()
-                                    .id(ElementId::Integer((3u64 << 20) | (id as u64) << 1 | 1))
-                                    .w(px(22.))
-                                    .h(px(22.))
-                                    .rounded_sm()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .bg(rgb(0x21262d))
-                                    .text_color(rgb(0x8b949e))
-                                    .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(nb) = step_value(dtype, cur_bytes_inc.as_deref(), constraints, flags, 1) {
-                                            if let Some(s) = &mut this.settings {
-                                                s.pending.insert(id, nb);
-                                            }
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("+"),
-                            )
+                            .child(apply_button(id, has_pending, cx))
                             .into_any_element()
                     }
-                    _ => div().w(px(200.)).into_any_element(),
+                    0..=9 | 12 => {
+                        // Click value to open inline editor; Enter key confirms
+                        let display_clone = display.clone();
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .id(ElementId::Integer((5u64 << 20) | id as u64))
+                                    .flex_1()
+                                    .px_2()
+                                    .py_px()
+                                    .rounded_sm()
+                                    .text_sm()
+                                    .font_family("monospace")
+                                    .cursor_pointer()
+                                    .text_color(if has_pending {
+                                        rgb(0xfbbf24)
+                                    } else {
+                                        rgb(0x8b949e)
+                                    })
+                                    .hover(|s| s.bg(rgb(0x1c2128)).text_color(rgb(0xc9d1d9)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let input = cx.new(|cx| {
+                                            InputState::new(window, cx)
+                                                .default_value(display_clone.as_str())
+                                        });
+                                        let editor = cx.new(|_| InlineEditor {
+                                            state: input.clone(),
+                                        });
+                                        // Enter confirms; fires save then closes editor
+                                        cx.subscribe(
+                                            &input,
+                                            move |this: &mut BuildPanel, _, ev: &InputEvent, cx| {
+                                                if matches!(ev, InputEvent::PressEnter { .. }) {
+                                                    commit_inline_edit(
+                                                        this,
+                                                        id,
+                                                        dtype,
+                                                        constraints,
+                                                        flags,
+                                                        is_utf8,
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        )
+                                        .detach();
+                                        if let Some(s) = &mut this.settings {
+                                            s.editing = Some((id, editor));
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(display.clone()),
+                            )
+                            .child(apply_button(id, has_pending, cx))
+                            .into_any_element()
+                    }
+                    _ => div().flex_1().into_any_element(),
                 }
             };
 
-            let apply_el: AnyElement = if has_pending && !is_ro {
-                div()
-                    .id(ElementId::Integer((4u64 << 20) | id as u64))
-                    .px_2()
-                    .py_px()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(rgb(0x238636))
-                    .text_color(rgb(0xffffff))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x2ea043)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(s) = &mut this.settings {
-                            if let Some(bytes) = s.pending.get(&id).cloned() {
-                                let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .child("Apply")
-                    .into_any_element()
+            let base_row = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .pr_3()
+                .py_2()
+                .border_b_1()
+                .border_color(rgb(0x161b22))
+                .when(!is_editing, |el| el.hover(|s| s.bg(rgb(0x0d1117))));
+
+            let base_row = if prefix.is_empty() {
+                base_row.px_3()
             } else {
-                div().w(px(44.)).into_any_element()
+                base_row.pl(px(24.0 + 12.0 * prefix.len() as f32)).pr_3()
             };
 
             rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(rgb(0x161b22))
-                    .hover(|s| s.bg(rgb(0x0d1117)))
-                    .child(name_el)
-                    .child(value_el)
-                    .child(controls_el)
-                    .child(apply_el)
+                base_row
+                    .child(name_col)
+                    .child(row_content)
                     .into_any_element(),
             );
         }
@@ -2301,7 +2527,7 @@ fn read_next_proto_frame(
         match port.read(buf) {
             Ok(n) => {
                 for &byte in &buf[..n] {
-                    if let Some(_) = cobs.feed(byte) {
+                    if cobs.feed(byte).is_some() {
                         if let Ok(f) = decode_frame(cobs.buffer_mut()) {
                             let msg_type = f.msg_type;
                             let payload = f.payload.to_vec();
@@ -2358,7 +2584,14 @@ fn decode_entity_info(payload: &[u8]) -> Option<SchemaEntry> {
             offset += vname_len;
         }
     }
-    Some(SchemaEntry { id, name, entity_group, flags, constraints, variants })
+    Some(SchemaEntry {
+        id,
+        name,
+        entity_group,
+        flags,
+        constraints,
+        variants,
+    })
 }
 
 fn decode_value_chunk(payload: &[u8]) -> Vec<(u16, Vec<u8>)> {
@@ -2379,6 +2612,254 @@ fn decode_value_chunk(payload: &[u8]) -> Vec<(u16, Vec<u8>)> {
         offset += 11;
     }
     result
+}
+
+fn str_djb2(s: &str) -> u32 {
+    let mut h: u32 = 5381;
+    for b in s.bytes() {
+        h = h.wrapping_mul(33).wrapping_add(b as u32);
+    }
+    h
+}
+
+fn apply_button(id: u16, has_pending: bool, cx: &mut gpui::Context<BuildPanel>) -> AnyElement {
+    if has_pending {
+        div()
+            .id(ElementId::Integer((4u64 << 20) | id as u64))
+            .px_2()
+            .py_px()
+            .rounded_sm()
+            .text_xs()
+            .flex_shrink_0()
+            .bg(rgb(0x238636))
+            .text_color(rgb(0xffffff))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(0x2ea043)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(s) = &mut this.settings
+                    && let Some(bytes) = s.pending.get(&id).cloned()
+                {
+                    let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                }
+                cx.notify();
+            }))
+            .child("Apply")
+            .into_any_element()
+    } else {
+        div().w(px(44.)).flex_shrink_0().into_any_element()
+    }
+}
+
+fn commit_inline_edit(
+    this: &mut BuildPanel,
+    id: u16,
+    dtype: u8,
+    constraints: [u8; 16],
+    flags: u8,
+    is_utf8: bool,
+    cx: &mut Context<BuildPanel>,
+) {
+    let text = this.settings.as_ref().and_then(|s| {
+        s.editing.as_ref().and_then(|(eid, editor)| {
+            if *eid == id {
+                Some(editor.read(cx).state.read(cx).value().to_string())
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(text) = text {
+        let bytes = parse_setting_value(dtype, &text, constraints, flags, is_utf8);
+        if let Some(s) = &mut this.settings {
+            if let Some(bytes) = bytes {
+                s.pending.insert(id, bytes.clone());
+                let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+            }
+            s.editing = None;
+        }
+    }
+    cx.notify();
+}
+
+fn setting_type_label(dtype: u8, is_utf8: bool) -> &'static str {
+    match dtype {
+        0 => "u8",
+        1 => "u16",
+        2 => "u32",
+        3 => "u64",
+        4 => "i8",
+        5 => "i16",
+        6 => "i32",
+        7 => "i64",
+        8 => "f32",
+        9 => "f64",
+        10 => "bool",
+        11 => "enum",
+        12 => {
+            if is_utf8 {
+                "string"
+            } else {
+                "bytes"
+            }
+        }
+        _ => "?",
+    }
+}
+
+fn constraint_hint(dtype: u8, constraints: [u8; 16], flags: u8) -> Option<String> {
+    let has_min = (flags & 0x04) != 0;
+    let has_max = (flags & 0x08) != 0;
+    if !has_min && !has_max {
+        return None;
+    }
+    let c = &constraints;
+    let (min_str, max_str) = match dtype {
+        0 => (
+            has_min.then(|| c[0].to_string()),
+            has_max.then(|| c[1].to_string()),
+        ),
+        1 => (
+            has_min.then(|| u16::from_le_bytes([c[0], c[1]]).to_string()),
+            has_max.then(|| u16::from_le_bytes([c[2], c[3]]).to_string()),
+        ),
+        2 => (
+            has_min.then(|| u32::from_le_bytes(c[..4].try_into().unwrap_or_default()).to_string()),
+            has_max.then(|| u32::from_le_bytes(c[4..8].try_into().unwrap_or_default()).to_string()),
+        ),
+        4 => (
+            has_min.then(|| (c[0] as i8).to_string()),
+            has_max.then(|| (c[1] as i8).to_string()),
+        ),
+        5 => (
+            has_min.then(|| i16::from_le_bytes([c[0], c[1]]).to_string()),
+            has_max.then(|| i16::from_le_bytes([c[2], c[3]]).to_string()),
+        ),
+        6 => (
+            has_min.then(|| i32::from_le_bytes(c[..4].try_into().unwrap_or_default()).to_string()),
+            has_max.then(|| i32::from_le_bytes(c[4..8].try_into().unwrap_or_default()).to_string()),
+        ),
+        8 => (
+            has_min.then(|| {
+                format!(
+                    "{:.2}",
+                    f32::from_le_bytes(c[..4].try_into().unwrap_or_default())
+                )
+            }),
+            has_max.then(|| {
+                format!(
+                    "{:.2}",
+                    f32::from_le_bytes(c[4..8].try_into().unwrap_or_default())
+                )
+            }),
+        ),
+        _ => return None,
+    };
+    Some(match (min_str, max_str) {
+        (Some(mn), Some(mx)) => format!("{mn}–{mx}"),
+        (Some(mn), None) => format!("≥{mn}"),
+        (None, Some(mx)) => format!("≤{mx}"),
+        (None, None) => return None,
+    })
+}
+
+fn parse_setting_value(
+    dtype: u8,
+    text: &str,
+    constraints: [u8; 16],
+    flags: u8,
+    is_utf8: bool,
+) -> Option<Vec<u8>> {
+    let has_min = (flags & 0x04) != 0;
+    let has_max = (flags & 0x08) != 0;
+    let c = &constraints;
+    let text = text.trim();
+
+    match dtype {
+        0 => {
+            let v: u8 = text.parse().ok()?;
+            let min = if has_min { c[0] } else { u8::MIN };
+            let max = if has_max { c[1] } else { u8::MAX };
+            (v >= min && v <= max).then_some(vec![v])
+        }
+        1 => {
+            let v: u16 = text.parse().ok()?;
+            let min = if has_min {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::MIN
+            };
+            let max = if has_max {
+                u16::from_le_bytes([c[2], c[3]])
+            } else {
+                u16::MAX
+            };
+            (v >= min && v <= max).then_some(v.to_le_bytes().to_vec())
+        }
+        2 => {
+            let v: u32 = text.parse().ok()?;
+            let min = if has_min {
+                u32::from_le_bytes(c[..4].try_into().ok()?)
+            } else {
+                u32::MIN
+            };
+            let max = if has_max {
+                u32::from_le_bytes(c[4..8].try_into().ok()?)
+            } else {
+                u32::MAX
+            };
+            (v >= min && v <= max).then_some(v.to_le_bytes().to_vec())
+        }
+        3 => {
+            let v: u64 = text.parse().ok()?;
+            Some(v.to_le_bytes().to_vec())
+        }
+        4 => {
+            let v: i8 = text.parse().ok()?;
+            Some(vec![v as u8])
+        }
+        5 => {
+            let v: i16 = text.parse().ok()?;
+            Some(v.to_le_bytes().to_vec())
+        }
+        6 => {
+            let v: i32 = text.parse().ok()?;
+            Some(v.to_le_bytes().to_vec())
+        }
+        7 => {
+            let v: i64 = text.parse().ok()?;
+            Some(v.to_le_bytes().to_vec())
+        }
+        8 => {
+            let v: f32 = text.parse().ok()?;
+            let min = if has_min {
+                f32::from_le_bytes(c[..4].try_into().ok()?)
+            } else {
+                f32::NEG_INFINITY
+            };
+            let max = if has_max {
+                f32::from_le_bytes(c[4..8].try_into().ok()?)
+            } else {
+                f32::INFINITY
+            };
+            (v >= min && v <= max).then_some(v.to_le_bytes().to_vec())
+        }
+        9 => {
+            let v: f64 = text.parse().ok()?;
+            Some(v.to_le_bytes().to_vec())
+        }
+        12 => {
+            if is_utf8 {
+                let mut bytes = text.as_bytes().to_vec();
+                bytes.push(0);
+                Some(bytes)
+            } else {
+                text.split_whitespace()
+                    .map(|s| u8::from_str_radix(s, 16).ok())
+                    .collect()
+            }
+        }
+        _ => None,
+    }
 }
 
 fn format_setting_value(entry: &SchemaEntry, bytes: &[u8]) -> String {
@@ -2468,92 +2949,6 @@ fn format_setting_value(entry: &SchemaEntry, bytes: &[u8]) -> String {
 }
 
 /// Compute a new value by stepping dir (+1 or -1) from cur_bytes, respecting min/max constraints.
-fn step_value(
-    dtype: u8,
-    cur_bytes: Option<&[u8]>,
-    constraints: [u8; 16],
-    flags: u8,
-    dir: i32,
-) -> Option<Vec<u8>> {
-    let has_min = (flags & 0x04) != 0;
-    let has_max = (flags & 0x08) != 0;
-    let c = &constraints;
-
-    match dtype {
-        0 => {
-            let cur = cur_bytes.and_then(|b| b.first().copied()).unwrap_or(0) as i128;
-            let min: i128 = if has_min { c[0] as i128 } else { 0 };
-            let max: i128 = if has_max { c[1] as i128 } else { 255 };
-            let step = ((max - min) / 20).max(1);
-            let new = (cur + dir as i128 * step).clamp(min, max);
-            Some(vec![new as u8])
-        }
-        1 => {
-            let cur = cur_bytes
-                .and_then(|b| b.get(..2))
-                .and_then(|b| b.try_into().ok())
-                .map(u16::from_le_bytes)
-                .unwrap_or(0) as i128;
-            let min: i128 = if has_min {
-                u16::from_le_bytes([c[0], c[1]]) as i128
-            } else {
-                0
-            };
-            let max: i128 = if has_max {
-                u16::from_le_bytes([c[2], c[3]]) as i128
-            } else {
-                65535
-            };
-            let step = ((max - min) / 20).max(1);
-            let new = (cur + dir as i128 * step).clamp(min, max);
-            Some((new as u16).to_le_bytes().to_vec())
-        }
-        2 => {
-            let cur = cur_bytes
-                .and_then(|b| b.get(..4))
-                .and_then(|b| b.try_into().ok())
-                .map(u32::from_le_bytes)
-                .unwrap_or(0) as i128;
-            let min: i128 = if has_min {
-                u32::from_le_bytes(c[..4].try_into().unwrap()) as i128
-            } else {
-                0
-            };
-            let max: i128 = if has_max {
-                u32::from_le_bytes(c[4..8].try_into().unwrap()) as i128
-            } else {
-                u32::MAX as i128
-            };
-            let step = ((max - min) / 20).max(1);
-            let new = (cur + dir as i128 * step).clamp(min, max);
-            Some((new as u32).to_le_bytes().to_vec())
-        }
-        8 => {
-            let cur = cur_bytes
-                .and_then(|b| b.get(..4))
-                .and_then(|b| b.try_into().ok())
-                .map(f32::from_le_bytes)
-                .unwrap_or(0.0);
-            let min = if has_min {
-                f32::from_le_bytes(c[..4].try_into().unwrap())
-            } else {
-                f32::MIN
-            };
-            let max = if has_max {
-                f32::from_le_bytes(c[4..8].try_into().unwrap())
-            } else {
-                f32::MAX
-            };
-            let range = (max - min).abs();
-            let step = (range / 20.0).max(0.01);
-            let new = ((cur + dir as f32 * step) * 100.0).round() / 100.0;
-            let new = new.clamp(min, max);
-            Some(new.to_le_bytes().to_vec())
-        }
-        _ => None,
-    }
-}
-
 fn run_settings_protocol(
     port_name: String,
     tx: mpsc::Sender<SettingsMsg>,
@@ -2618,11 +3013,11 @@ fn run_settings_protocol(
             {
                 let mut out = [0u8; MAX_FRAME_SIZE];
                 let frame = Frame::new(MessageType::HelloReq as u8, seq, &[]);
-                if let Ok(n) = encode_frame(frame, &mut out) {
-                    if p.write_all(&out[..n]).is_err() {
-                        last_err = "Write error".to_string();
-                        continue; // skip 700ms wait, retry now
-                    }
+                if let Ok(n) = encode_frame(frame, &mut out)
+                    && p.write_all(&out[..n]).is_err()
+                {
+                    last_err = "Write error".to_string();
+                    continue; // skip 700ms wait, retry now
                 }
                 seq = seq.wrapping_add(1);
             }
@@ -2671,7 +3066,7 @@ fn run_settings_protocol(
 
     // GetSchema
     send_frame!(MessageType::GetSchemaReq, &[]);
-    let mut schema = Vec::new();
+    let mut schema: Vec<SchemaEntry> = Vec::new();
     loop {
         let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
             let _ = tx.send(SettingsMsg::Done);
@@ -2682,12 +3077,12 @@ fn run_settings_protocol(
                 schema.push(entry);
             }
         } else if f.msg_type == MessageType::SchemaDone as u8 {
-            let _ = tx.send(SettingsMsg::Schema(schema));
+            let _ = tx.send(SettingsMsg::Schema(schema.clone()));
             break;
         }
     }
 
-    // GetAllSettings
+    // GetAllSettings — values are truncated to 8 bytes per the ValueChunk wire format
     send_frame!(MessageType::GetAllSettingsReq, &[]);
     loop {
         let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
@@ -2702,6 +3097,31 @@ fn run_settings_protocol(
         } else if f.msg_type == MessageType::GetAllDone as u8 {
             let _ = tx.send(SettingsMsg::ValuesDone);
             break;
+        }
+    }
+
+    // Re-fetch full values for string/bytes settings — GetAllSettings is capped at 8 bytes.
+    // GetReq returns the full value via GetResp: [id_lo, id_hi, byte0..byteN].
+    let string_ids: Vec<u16> = schema
+        .iter()
+        .filter(|e| e.data_type() == 12)
+        .map(|e| e.id)
+        .collect();
+    for sid in string_ids {
+        if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+            return;
+        }
+        let payload = sid.to_le_bytes();
+        send_frame!(MessageType::GetReq, &payload);
+        if let Some(f) =
+            read_next_proto_frame(&mut port, &mut cobs, &mut buf, Duration::from_secs(2), &rx)
+            && f.msg_type == MessageType::GetResp as u8
+            && f.payload.len() >= 2
+        {
+            let resp_id = u16::from_le_bytes([f.payload[0], f.payload[1]]);
+            if resp_id == sid {
+                let _ = tx.send(SettingsMsg::Values(vec![(sid, f.payload[2..].to_vec())]));
+            }
         }
     }
 

@@ -10,8 +10,12 @@ members = [
     "supren/crates/supren-settings-macros",
     "supren-build",
     "supren-gui",
-    "xtask"
+    "xtask",
+    "vendor/mathjax-svg-rs",
 ]
+
+[patch.crates-io]
+mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
 
 [workspace.package]
 license = "MPL-2.0"

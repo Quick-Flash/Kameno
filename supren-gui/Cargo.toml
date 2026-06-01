@@ -6,7 +6,8 @@ edition.workspace = true
 
 [dependencies]
 # GUI framework (WGPUI fork using WGPU)
-gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "e1273a5bec2a5dd3681edf2fbd032cdc9095349a" }
+gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "3458d987317e30f6cda800e03822292e27ef4a33" }
+ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", branch = "main" }
 
 # Supren libraries
 supren-build = { path = "../supren-build" }
