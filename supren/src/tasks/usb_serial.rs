@@ -176,6 +176,10 @@ async fn run_protocol<'d, D: embassy_usb::driver::Driver<'d>>(
 
     event_task!(handle = handle, {
         class.wait_connection().await;
+        // Clear stale bytes from previous connection before entering protocol loop.
+        // The decoder is reused across cycles; without this, leftover bytes get fused
+        // with the first frame of the new session, corrupting it.
+        decoder.clear();
 
         let _ = protocol_loop(&mut class, &mut rx_buf, &mut decoder).await;
     });

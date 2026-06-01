@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -134,6 +135,64 @@ const QUICK_TASKS: &[(&str, &str)] = &[
     ("build-gui-release", "GUI (release)"),
 ];
 
+// ── Settings panel types ──────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct SchemaEntry {
+    id: u16,
+    name: String,
+    entity_group: u8,
+    flags: u8,
+    constraints: [u8; 16],
+    variants: Vec<(u8, String)>,
+}
+
+impl SchemaEntry {
+    fn data_type(&self) -> u8 {
+        (self.flags >> 4) & 0x0F
+    }
+    fn is_readonly(&self) -> bool {
+        (self.flags & 0x02) != 0
+    }
+    fn is_utf8(&self) -> bool {
+        (self.flags & 0x01) != 0
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum SettingsStatus {
+    Connecting,
+    LoadingSchema,
+    LoadingValues,
+    Ready,
+    Error(String),
+}
+
+enum SettingsMsg {
+    Connected,
+    Schema(Vec<SchemaEntry>),
+    Values(Vec<(u16, Vec<u8>)>),
+    ValuesDone,
+    SetOk(u16),
+    SetErr(u16, String),
+    Error(String),
+    Done,
+}
+
+enum SettingsCmd {
+    Set(u16, Vec<u8>),
+}
+
+struct SettingsState {
+    status: SettingsStatus,
+    schema: Vec<SchemaEntry>,
+    values: HashMap<u16, Vec<u8>>,
+    pending: HashMap<u16, Vec<u8>>,
+    last_error: Option<String>,
+    cmd_tx: mpsc::SyncSender<SettingsCmd>,
+    scroll: ScrollHandle,
+}
+
 // ── BuildPanel ───────────────────────────────────────────────────────────────
 
 pub struct BuildPanel {
@@ -147,6 +206,8 @@ pub struct BuildPanel {
     last_firmware_elf: Option<PathBuf>,
     last_firmware_defmt: DefmtTransport,
     monitor_bootloader_tx: Option<std::sync::mpsc::SyncSender<()>>,
+    monitor_stop_tx: Option<mpsc::SyncSender<()>>,
+    settings: Option<SettingsState>,
 }
 
 impl BuildPanel {
@@ -167,6 +228,8 @@ impl BuildPanel {
             last_firmware_elf: None,
             last_firmware_defmt: DefmtTransport::None,
             monitor_bootloader_tx: None,
+            monitor_stop_tx: None,
+            settings: None,
         }
     }
 
@@ -194,6 +257,11 @@ impl BuildPanel {
         let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        if self.tabs[idx].command == "serial-monitor" {
+            if let Some(tx) = self.monitor_stop_tx.take() {
+                let _ = tx.try_send(());
+            }
+        }
         self.tabs.remove(idx);
         if self.tabs.is_empty() {
             self.active_tab = 0;
@@ -203,6 +271,464 @@ impl BuildPanel {
             }
             self.active_tab = self.active_tab.min(self.tabs.len() - 1);
         }
+    }
+
+    fn monitor_is_running(&self) -> bool {
+        self.monitor_stop_tx.is_some()
+    }
+
+    fn open_settings_panel(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
+        // Signal monitor thread to release port; settings will retry port open.
+        if let Some(tx) = self.monitor_stop_tx.take() {
+            let _ = tx.try_send(());
+        }
+        let port_name = match &self.device_status {
+            DeviceStatus::Connected(p) => p.clone(),
+            _ => return,
+        };
+
+        let (msg_tx, msg_rx) = mpsc::channel::<SettingsMsg>();
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<SettingsCmd>(8);
+
+        self.settings = Some(SettingsState {
+            status: SettingsStatus::Connecting,
+            schema: Vec::new(),
+            values: HashMap::new(),
+            pending: HashMap::new(),
+            last_error: None,
+            cmd_tx,
+            scroll: ScrollHandle::new(),
+        });
+        cx.notify();
+
+        std::thread::spawn(move || {
+            run_settings_protocol(port_name, msg_tx, cmd_rx);
+        });
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                match msg_rx.try_recv() {
+                    Ok(msg) => {
+                        let done = this
+                            .update(cx, |panel, cx| {
+                                let Some(state) = &mut panel.settings else {
+                                    return true;
+                                };
+                                match msg {
+                                    SettingsMsg::Connected => {
+                                        state.status = SettingsStatus::LoadingSchema;
+                                    }
+                                    SettingsMsg::Schema(entries) => {
+                                        state.schema = entries;
+                                        state.status = SettingsStatus::LoadingValues;
+                                    }
+                                    SettingsMsg::Values(vals) => {
+                                        for (id, bytes) in vals {
+                                            state.values.insert(id, bytes);
+                                        }
+                                    }
+                                    SettingsMsg::ValuesDone => {
+                                        state.status = SettingsStatus::Ready;
+                                    }
+                                    SettingsMsg::SetOk(id) => {
+                                        if let Some(v) = state.pending.remove(&id) {
+                                            state.values.insert(id, v);
+                                        }
+                                        state.last_error = None;
+                                    }
+                                    SettingsMsg::SetErr(id, msg) => {
+                                        state.pending.remove(&id);
+                                        state.last_error = Some(msg);
+                                    }
+                                    SettingsMsg::Error(msg) => {
+                                        state.status = SettingsStatus::Error(msg);
+                                    }
+                                    SettingsMsg::Done => {
+                                        if !matches!(state.status, SettingsStatus::Error(_)) {
+                                            state.status = SettingsStatus::Error(
+                                                "Disconnected".to_string(),
+                                            );
+                                        }
+                                        cx.notify();
+                                        return true;
+                                    }
+                                }
+                                cx.notify();
+                                false
+                            })
+                            .unwrap_or(true);
+                        if done {
+                            break;
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        cx.background_spawn(async {
+                            std::thread::sleep(Duration::from_millis(16));
+                        })
+                        .await;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn render_settings_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(state) = &self.settings else {
+            return div().into_any_element();
+        };
+
+        let status_str = match &state.status {
+            SettingsStatus::Connecting => "Connecting…".to_string(),
+            SettingsStatus::LoadingSchema => {
+                format!("Loading schema… ({} entries)", state.schema.len())
+            }
+            SettingsStatus::LoadingValues => {
+                format!("Loading values… ({} settings)", state.schema.len())
+            }
+            SettingsStatus::Ready => format!("{} settings loaded", state.schema.len()),
+            SettingsStatus::Error(e) => format!("Error: {}", e),
+        };
+        let is_ready = state.status == SettingsStatus::Ready;
+        let last_err = state.last_error.clone();
+
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h(px(32.))
+            .bg(rgb(0x161b22))
+            .border_b_1()
+            .border_color(rgb(0x21262d))
+            .child(div().text_sm().text_color(rgb(0xc9d1d9)).child("Settings"))
+            .child(div().flex_1())
+            .when_some(last_err, |el, err| {
+                el.child(div().text_xs().text_color(rgb(0xf87171)).child(err))
+            })
+            .child(div().text_xs().text_color(rgb(0x6b7280)).child(status_str));
+
+        if !is_ready {
+            let is_err = matches!(state.status, SettingsStatus::Error(_));
+            let body_text = match &state.status {
+                SettingsStatus::Connecting => "Connecting to device…".to_string(),
+                SettingsStatus::LoadingSchema => "Fetching schema…".to_string(),
+                SettingsStatus::LoadingValues => "Fetching current values…".to_string(),
+                SettingsStatus::Error(e) => e.clone(),
+                SettingsStatus::Ready => unreachable!(),
+            };
+            return div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .bg(rgb(0x0d1117))
+                .child(toolbar)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(if is_err { rgb(0xf87171) } else { rgb(0x6b7280) })
+                        .child(body_text),
+                )
+                .into_any_element();
+        }
+
+        // Clone state for rendering (closures use `this` via cx.listener)
+        let schema = state.schema.clone();
+        let values = state.values.clone();
+        let pending = state.pending.clone();
+        let scroll = state.scroll.clone();
+
+        let mut sorted = schema.clone();
+        sorted.sort_by_key(|e| (e.entity_group, e.id));
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut last_group: Option<u8> = None;
+
+        for entry in &sorted {
+            if last_group != Some(entry.entity_group) {
+                last_group = Some(entry.entity_group);
+                let group_name = match entry.entity_group {
+                    1 => "GLOBAL SETTINGS",
+                    2 => "PROFILE",
+                    _ => "OTHER",
+                };
+                rows.push(
+                    div()
+                        .px_3()
+                        .pt_3()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(rgb(0x6b7280))
+                        .child(group_name)
+                        .into_any_element(),
+                );
+            }
+
+            let id = entry.id;
+            let dtype = entry.data_type();
+            let is_ro = entry.is_readonly();
+            let constraints = entry.constraints;
+            let flags = entry.flags;
+
+            let eff_bytes = pending.get(&id).or_else(|| values.get(&id)).cloned();
+            let has_pending = pending.contains_key(&id);
+            let display = eff_bytes
+                .as_deref()
+                .map(|b| format_setting_value(entry, b))
+                .unwrap_or_else(|| "—".to_string());
+
+            let name_el = div()
+                .w(px(200.))
+                .flex_shrink_0()
+                .text_sm()
+                .text_color(if is_ro { rgb(0x6b7280) } else { rgb(0xc9d1d9) })
+                .child(entry.name.clone());
+
+            let value_el = div()
+                .w(px(110.))
+                .flex_shrink_0()
+                .text_sm()
+                .font_family("monospace")
+                .text_color(if has_pending { rgb(0xfbbf24) } else { rgb(0x8b949e) })
+                .child(display);
+
+            let controls_el: AnyElement = if is_ro {
+                div().w(px(200.)).into_any_element()
+            } else {
+                match dtype {
+                    11 => {
+                        // Enum
+                        let cur = eff_bytes.as_deref().and_then(|b| b.first().copied()).unwrap_or(0);
+                        let vars = entry.variants.clone();
+                        div()
+                            .flex()
+                            .gap_1()
+                            .children(vars.iter().map(|(v, name)| {
+                                let v = *v;
+                                let vname = name.clone();
+                                let active = cur == v;
+                                div()
+                                    .id(ElementId::Integer(
+                                        (1u64 << 20) | (id as u64) << 8 | v as u64,
+                                    ))
+                                    .px_2()
+                                    .py_px()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .when(active, |el| {
+                                        el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff))
+                                    })
+                                    .when(!active, |el| {
+                                        el.bg(rgb(0x21262d))
+                                            .text_color(rgb(0x8b949e))
+                                            .hover(|s| {
+                                                s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
+                                            })
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(s) = &mut this.settings {
+                                            s.pending.insert(id, vec![v]);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(vname)
+                            }))
+                            .into_any_element()
+                    }
+                    10 => {
+                        // Bool
+                        let cur = eff_bytes.as_deref().and_then(|b| b.first().copied()).unwrap_or(0) != 0;
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id(ElementId::Integer((2u64 << 20) | (id as u64) << 1))
+                                    .px_2()
+                                    .py_px()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .when(cur, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
+                                    .when(!cur, |el| {
+                                        el.bg(rgb(0x21262d))
+                                            .text_color(rgb(0x8b949e))
+                                            .hover(|s| {
+                                                s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
+                                            })
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(s) = &mut this.settings {
+                                            s.pending.insert(id, vec![1]);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("On"),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Integer((2u64 << 20) | (id as u64) << 1 | 1))
+                                    .px_2()
+                                    .py_px()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .when(!cur, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
+                                    .when(cur, |el| {
+                                        el.bg(rgb(0x21262d))
+                                            .text_color(rgb(0x8b949e))
+                                            .hover(|s| {
+                                                s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
+                                            })
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(s) = &mut this.settings {
+                                            s.pending.insert(id, vec![0]);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("Off"),
+                            )
+                            .into_any_element()
+                    }
+                    0..=9 => {
+                        // Numeric
+                        let cur_bytes_dec = eff_bytes.clone();
+                        let cur_bytes_inc = eff_bytes.clone();
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id(ElementId::Integer((3u64 << 20) | (id as u64) << 1))
+                                    .w(px(22.))
+                                    .h(px(22.))
+                                    .rounded_sm()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .bg(rgb(0x21262d))
+                                    .text_color(rgb(0x8b949e))
+                                    .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(nb) = step_value(dtype, cur_bytes_dec.as_deref(), constraints, flags, -1) {
+                                            if let Some(s) = &mut this.settings {
+                                                s.pending.insert(id, nb);
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("−"),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Integer((3u64 << 20) | (id as u64) << 1 | 1))
+                                    .w(px(22.))
+                                    .h(px(22.))
+                                    .rounded_sm()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .bg(rgb(0x21262d))
+                                    .text_color(rgb(0x8b949e))
+                                    .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(nb) = step_value(dtype, cur_bytes_inc.as_deref(), constraints, flags, 1) {
+                                            if let Some(s) = &mut this.settings {
+                                                s.pending.insert(id, nb);
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child("+"),
+                            )
+                            .into_any_element()
+                    }
+                    _ => div().w(px(200.)).into_any_element(),
+                }
+            };
+
+            let apply_el: AnyElement = if has_pending && !is_ro {
+                div()
+                    .id(ElementId::Integer((4u64 << 20) | id as u64))
+                    .px_2()
+                    .py_px()
+                    .rounded_sm()
+                    .text_xs()
+                    .bg(rgb(0x238636))
+                    .text_color(rgb(0xffffff))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x2ea043)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(s) = &mut this.settings {
+                            if let Some(bytes) = s.pending.get(&id).cloned() {
+                                let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .child("Apply")
+                    .into_any_element()
+            } else {
+                div().w(px(44.)).into_any_element()
+            };
+
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(rgb(0x161b22))
+                    .hover(|s| s.bg(rgb(0x0d1117)))
+                    .child(name_el)
+                    .child(value_el)
+                    .child(controls_el)
+                    .child(apply_el)
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x0d1117))
+            .child(toolbar)
+            .child(
+                div()
+                    .flex_1()
+                    .relative()
+                    .child(
+                        div()
+                            .id("settings-scroll")
+                            .absolute()
+                            .inset_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&scroll)
+                            .flex()
+                            .flex_col()
+                            .children(rows),
+                    )
+                    .child(Scrollbar::vertical(&scroll).show(ScrollbarShow::Always)),
+            )
+            .into_any_element()
     }
 
     fn open_serial_monitor(&mut self, cx: &mut Context<Self>) {
@@ -284,7 +810,9 @@ impl BuildPanel {
 
         let (tx, rx) = mpsc::channel::<Msg>();
         let (bootloader_tx, bootloader_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         self.monitor_bootloader_tx = Some(bootloader_tx);
+        self.monitor_stop_tx = Some(stop_tx);
 
         std::thread::spawn(move || {
             // Try to load defmt table when transport is USB
@@ -344,6 +872,9 @@ impl BuildPanel {
                 }
 
                 loop {
+                    if stop_rx.try_recv().is_ok() {
+                        break;
+                    }
                     if bootloader_rx.try_recv().is_ok() {
                         let _ = port.set_baud_rate(1200);
                         // Firmware sees 1200 baud on next 50ms tick and reboots.
@@ -391,6 +922,9 @@ impl BuildPanel {
                 // Raw text mode
                 let mut reader = std::io::BufReader::new(port);
                 loop {
+                    if stop_rx.try_recv().is_ok() {
+                        break;
+                    }
                     if bootloader_rx.try_recv().is_ok() {
                         let _ = reader.get_mut().set_baud_rate(1200);
                     }
@@ -431,6 +965,7 @@ impl BuildPanel {
                     }
                     Ok(Msg::Done(_)) => {
                         this.update(cx, |panel, cx| {
+                            panel.monitor_stop_tx = None;
                             if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
                                 tab.duration = Some(tab.started_at.elapsed());
                                 tab.status = TaskStatus::Failed;
@@ -740,8 +1275,10 @@ impl Render for BuildPanel {
                                     }),
                             ),
                     )
-                    // Monitor button — only when connected
+                    // Monitor + Settings buttons — only when connected
                     .when(matches!(device_status, DeviceStatus::Connected(_)), |el| {
+                        let settings_open = self.settings.is_some();
+                        let monitor_running = self.monitor_is_running();
                         el.child(
                             div()
                                 .id("monitor-btn")
@@ -758,6 +1295,43 @@ impl Render for BuildPanel {
                                     this.open_serial_monitor(cx);
                                 }))
                                 .child("Monitor"),
+                        )
+                        .child(
+                            div()
+                                .id("settings-btn")
+                                .w_full()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(rgb(0xffffff))
+                                .when(settings_open, |el| el.bg(rgb(0x6b46c1)))
+                                .when(!settings_open && !monitor_running, |el| {
+                                    el.bg(rgb(0x4c1d95))
+                                        .hover(|s| s.bg(rgb(0x6b46c1)))
+                                        .cursor_pointer()
+                                })
+                                .when(monitor_running, |el| {
+                                    el.bg(rgb(0x2d1b4e)).text_color(rgb(0x6b4fa0))
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.monitor_is_running() {
+                                        return;
+                                    }
+                                    if this.settings.is_some() {
+                                        this.settings = None;
+                                    } else {
+                                        this.open_settings_panel(cx);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(if monitor_running {
+                                    "Settings (close monitor)"
+                                } else if settings_open {
+                                    "Close Settings"
+                                } else {
+                                    "Settings"
+                                }),
                         )
                     })
                     // Flash Now button — only in BOOTSEL mode
@@ -1164,7 +1738,9 @@ impl Render for BuildPanel {
         };
         let active_is_running =
             !self.tabs.is_empty() && matches!(self.tabs[active_tab].status, TaskStatus::Running);
-        let log_area: AnyElement = if self.tabs.is_empty() {
+        let log_area: AnyElement = if self.settings.is_some() {
+            self.render_settings_content(cx)
+        } else if self.tabs.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -1363,9 +1939,10 @@ impl Render for BuildPanel {
                 };
                 let display_name: &'static str = match r.name.as_str() {
                     "PERSISTENT_FLASH" => "STORAGE",
+                    "BOOT_CONFIG" => "BOOT",
                     "FLASH" => "FLASH",
                     "RAM" => "RAM",
-                    _ => "???",
+                    _ => "MEM",
                 };
                 div()
                     .flex()
@@ -1697,4 +2274,472 @@ fn dedup_defmt_version_strtab(elf_bytes: &[u8]) -> Option<Vec<u8>> {
     }
 
     Some(out)
+}
+
+// ── Settings protocol helpers ─────────────────────────────────────────────────
+
+struct OwnedFrame {
+    msg_type: u8,
+    payload: Vec<u8>,
+}
+
+fn read_next_proto_frame(
+    port: &mut Box<dyn serialport::SerialPort>,
+    cobs: &mut supren_protocol::frame::CobsDecoder,
+    buf: &mut [u8],
+    timeout: Duration,
+    cancel: &mpsc::Receiver<SettingsCmd>,
+) -> Option<OwnedFrame> {
+    use supren_protocol::frame::decode_frame;
+    use supren_protocol::messages::MessageType;
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        // Exit immediately if the settings panel was closed (cmd_tx dropped).
+        if matches!(cancel.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+            return None;
+        }
+        match port.read(buf) {
+            Ok(n) => {
+                for &byte in &buf[..n] {
+                    if let Some(_) = cobs.feed(byte) {
+                        if let Ok(f) = decode_frame(cobs.buffer_mut()) {
+                            let msg_type = f.msg_type;
+                            let payload = f.payload.to_vec();
+                            cobs.clear();
+                            if msg_type == MessageType::LogMessage as u8 {
+                                continue;
+                            }
+                            return Some(OwnedFrame { msg_type, payload });
+                        }
+                        cobs.clear();
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn decode_entity_info(payload: &[u8]) -> Option<SchemaEntry> {
+    if payload.len() < 23 {
+        return None;
+    }
+    let id = u16::from_le_bytes([payload[0], payload[1]]);
+    let flags = payload[2];
+    let entity_group = payload[3];
+    // payload[4..6] = field_offset (unused in UI)
+    let mut constraints = [0u8; 16];
+    constraints.copy_from_slice(&payload[6..22]);
+    let name_len = payload[22] as usize;
+    if payload.len() < 23 + name_len {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&payload[23..23 + name_len]).into_owned();
+    let mut offset = 23 + name_len;
+    let mut variants = Vec::new();
+    if offset < payload.len() {
+        let count = payload[offset] as usize;
+        offset += 1;
+        for _ in 0..count {
+            if offset + 2 > payload.len() {
+                break;
+            }
+            let v = payload[offset];
+            let vname_len = payload[offset + 1] as usize;
+            offset += 2;
+            if offset + vname_len > payload.len() {
+                break;
+            }
+            let vname = String::from_utf8_lossy(&payload[offset..offset + vname_len]).into_owned();
+            variants.push((v, vname));
+            offset += vname_len;
+        }
+    }
+    Some(SchemaEntry { id, name, entity_group, flags, constraints, variants })
+}
+
+fn decode_value_chunk(payload: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    if payload.is_empty() {
+        return vec![];
+    }
+    let count = payload[0] as usize;
+    let mut result = Vec::new();
+    let mut offset = 1;
+    for _ in 0..count {
+        if offset + 11 > payload.len() {
+            break;
+        }
+        let id = u16::from_le_bytes([payload[offset], payload[offset + 1]]);
+        let len = (payload[offset + 2] as usize).min(8);
+        let val = payload[offset + 3..offset + 3 + len].to_vec();
+        result.push((id, val));
+        offset += 11;
+    }
+    result
+}
+
+fn format_setting_value(entry: &SchemaEntry, bytes: &[u8]) -> String {
+    match entry.data_type() {
+        0 => bytes.first().map(|v| v.to_string()).unwrap_or_default(),
+        1 => bytes
+            .get(..2)
+            .and_then(|b| b.try_into().ok())
+            .map(u16::from_le_bytes)
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        2 => bytes
+            .get(..4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        3 => bytes
+            .get(..8)
+            .and_then(|b| b.try_into().ok())
+            .map(u64::from_le_bytes)
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        4 => bytes
+            .first()
+            .map(|v| (*v as i8).to_string())
+            .unwrap_or_default(),
+        5 => bytes
+            .get(..2)
+            .and_then(|b| b.try_into().ok())
+            .map(i16::from_le_bytes)
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        6 => bytes
+            .get(..4)
+            .and_then(|b| b.try_into().ok())
+            .map(i32::from_le_bytes)
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        7 => bytes
+            .get(..8)
+            .and_then(|b| b.try_into().ok())
+            .map(i64::from_le_bytes)
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        8 => bytes
+            .get(..4)
+            .and_then(|b| b.try_into().ok())
+            .map(f32::from_le_bytes)
+            .map(|v| format!("{:.2}", v))
+            .unwrap_or_default(),
+        9 => bytes
+            .get(..8)
+            .and_then(|b| b.try_into().ok())
+            .map(f64::from_le_bytes)
+            .map(|v| format!("{:.3}", v))
+            .unwrap_or_default(),
+        10 => bytes
+            .first()
+            .map(|&v| if v != 0 { "On" } else { "Off" })
+            .unwrap_or("Off")
+            .to_string(),
+        11 => {
+            let v = *bytes.first().unwrap_or(&0);
+            entry
+                .variants
+                .iter()
+                .find(|(val, _)| *val == v)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| v.to_string())
+        }
+        12 => {
+            if entry.is_utf8() {
+                String::from_utf8_lossy(bytes)
+                    .trim_end_matches('\0')
+                    .to_string()
+            } else {
+                bytes
+                    .iter()
+                    .map(|b| format!("{:02X}", b))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+        }
+        _ => format!("{:?}", bytes),
+    }
+}
+
+/// Compute a new value by stepping dir (+1 or -1) from cur_bytes, respecting min/max constraints.
+fn step_value(
+    dtype: u8,
+    cur_bytes: Option<&[u8]>,
+    constraints: [u8; 16],
+    flags: u8,
+    dir: i32,
+) -> Option<Vec<u8>> {
+    let has_min = (flags & 0x04) != 0;
+    let has_max = (flags & 0x08) != 0;
+    let c = &constraints;
+
+    match dtype {
+        0 => {
+            let cur = cur_bytes.and_then(|b| b.first().copied()).unwrap_or(0) as i128;
+            let min: i128 = if has_min { c[0] as i128 } else { 0 };
+            let max: i128 = if has_max { c[1] as i128 } else { 255 };
+            let step = ((max - min) / 20).max(1);
+            let new = (cur + dir as i128 * step).clamp(min, max);
+            Some(vec![new as u8])
+        }
+        1 => {
+            let cur = cur_bytes
+                .and_then(|b| b.get(..2))
+                .and_then(|b| b.try_into().ok())
+                .map(u16::from_le_bytes)
+                .unwrap_or(0) as i128;
+            let min: i128 = if has_min {
+                u16::from_le_bytes([c[0], c[1]]) as i128
+            } else {
+                0
+            };
+            let max: i128 = if has_max {
+                u16::from_le_bytes([c[2], c[3]]) as i128
+            } else {
+                65535
+            };
+            let step = ((max - min) / 20).max(1);
+            let new = (cur + dir as i128 * step).clamp(min, max);
+            Some((new as u16).to_le_bytes().to_vec())
+        }
+        2 => {
+            let cur = cur_bytes
+                .and_then(|b| b.get(..4))
+                .and_then(|b| b.try_into().ok())
+                .map(u32::from_le_bytes)
+                .unwrap_or(0) as i128;
+            let min: i128 = if has_min {
+                u32::from_le_bytes(c[..4].try_into().unwrap()) as i128
+            } else {
+                0
+            };
+            let max: i128 = if has_max {
+                u32::from_le_bytes(c[4..8].try_into().unwrap()) as i128
+            } else {
+                u32::MAX as i128
+            };
+            let step = ((max - min) / 20).max(1);
+            let new = (cur + dir as i128 * step).clamp(min, max);
+            Some((new as u32).to_le_bytes().to_vec())
+        }
+        8 => {
+            let cur = cur_bytes
+                .and_then(|b| b.get(..4))
+                .and_then(|b| b.try_into().ok())
+                .map(f32::from_le_bytes)
+                .unwrap_or(0.0);
+            let min = if has_min {
+                f32::from_le_bytes(c[..4].try_into().unwrap())
+            } else {
+                f32::MIN
+            };
+            let max = if has_max {
+                f32::from_le_bytes(c[4..8].try_into().unwrap())
+            } else {
+                f32::MAX
+            };
+            let range = (max - min).abs();
+            let step = (range / 20.0).max(0.01);
+            let new = ((cur + dir as f32 * step) * 100.0).round() / 100.0;
+            let new = new.clamp(min, max);
+            Some(new.to_le_bytes().to_vec())
+        }
+        _ => None,
+    }
+}
+
+fn run_settings_protocol(
+    port_name: String,
+    tx: mpsc::Sender<SettingsMsg>,
+    rx: mpsc::Receiver<SettingsCmd>,
+) {
+    use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, encode_frame};
+    use supren_protocol::messages::MessageType;
+
+    let mut buf = [0u8; 1024];
+    let mut seq: u8 = 0;
+
+    // Retry the full connection cycle (port open + DTR + Hello) up to 6 times.
+    // Each retry closes and reopens the port, triggering the firmware's
+    // wait_connection() and giving it a clean decoder state — equivalent to
+    // the manual close+reopen that reliably works.
+    let (mut port, mut cobs) = 'connected: {
+        let mut last_err = "No response from device".to_string();
+
+        for attempt in 0..6u8 {
+            if attempt > 0 {
+                // Between retries: check cancel, then wait for port to be free.
+                if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+
+            // On the first attempt only, prime the connection: open the port,
+            // let firmware run its first protocol_loop iteration (sending any
+            // queued startup defmt logs and warming the USB write path), then
+            // close. This ensures the real open below lands on a clean state.
+            // Prime must be opened and fully closed before `p` opens — if both
+            // were open simultaneously, Linux would OR their DTR signals and
+            // firmware would never see the drop.
+            if attempt == 0 {
+                if let Ok(mut prime) = serialport::new(&port_name, 115200)
+                    .timeout(Duration::from_millis(50))
+                    .open()
+                {
+                    let _ = prime.write_data_terminal_ready(true);
+                    std::thread::sleep(Duration::from_millis(500));
+                    // prime drops → sole fd gone → DTR falls → firmware cycles wait_connection
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+
+            let mut p = match serialport::new(&port_name, 115200)
+                .timeout(Duration::from_millis(50))
+                .open()
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    last_err = format!("Cannot open port: {}", e);
+                    continue;
+                }
+            };
+
+            let _ = p.write_data_terminal_ready(true);
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = p.clear(serialport::ClearBuffer::Input);
+
+            {
+                let mut out = [0u8; MAX_FRAME_SIZE];
+                let frame = Frame::new(MessageType::HelloReq as u8, seq, &[]);
+                if let Ok(n) = encode_frame(frame, &mut out) {
+                    if p.write_all(&out[..n]).is_err() {
+                        last_err = "Write error".to_string();
+                        continue; // skip 700ms wait, retry now
+                    }
+                }
+                seq = seq.wrapping_add(1);
+            }
+
+            let mut cobs = CobsDecoder::new();
+            match read_next_proto_frame(
+                &mut p,
+                &mut cobs,
+                &mut buf,
+                Duration::from_millis(700),
+                &rx,
+            ) {
+                Some(f) if f.msg_type == MessageType::HelloResp as u8 => {
+                    break 'connected (p, cobs);
+                }
+                // None = timeout OR port error OR cancel.
+                // Only exit if actually cancelled; otherwise retry.
+                None => {
+                    if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+                        return;
+                    }
+                }
+                _ => {} // unexpected frame — retry
+            }
+        }
+
+        let _ = tx.send(SettingsMsg::Error(last_err));
+        let _ = tx.send(SettingsMsg::Done);
+        return;
+    };
+
+    let _ = tx.send(SettingsMsg::Connected);
+
+    let timeout = Duration::from_secs(5);
+
+    macro_rules! send_frame {
+        ($msg_type:expr, $payload:expr) => {{
+            let mut out = [0u8; MAX_FRAME_SIZE];
+            let frame = Frame::new($msg_type as u8, seq, $payload);
+            if let Ok(n) = encode_frame(frame, &mut out) {
+                let _ = port.write_all(&out[..n]);
+            }
+            seq = seq.wrapping_add(1);
+        }};
+    }
+
+    // GetSchema
+    send_frame!(MessageType::GetSchemaReq, &[]);
+    let mut schema = Vec::new();
+    loop {
+        let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
+            let _ = tx.send(SettingsMsg::Done);
+            return;
+        };
+        if f.msg_type == MessageType::EntityInfo as u8 {
+            if let Some(entry) = decode_entity_info(&f.payload) {
+                schema.push(entry);
+            }
+        } else if f.msg_type == MessageType::SchemaDone as u8 {
+            let _ = tx.send(SettingsMsg::Schema(schema));
+            break;
+        }
+    }
+
+    // GetAllSettings
+    send_frame!(MessageType::GetAllSettingsReq, &[]);
+    loop {
+        let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
+            let _ = tx.send(SettingsMsg::Done);
+            return;
+        };
+        if f.msg_type == MessageType::ValueChunk as u8 {
+            let vals = decode_value_chunk(&f.payload);
+            if !vals.is_empty() {
+                let _ = tx.send(SettingsMsg::Values(vals));
+            }
+        } else if f.msg_type == MessageType::GetAllDone as u8 {
+            let _ = tx.send(SettingsMsg::ValuesDone);
+            break;
+        }
+    }
+
+    // Ready — process Set commands
+    loop {
+        match rx.try_recv() {
+            Ok(SettingsCmd::Set(id, bytes)) => {
+                let mut payload = [0u8; 2 + 64];
+                payload[0..2].copy_from_slice(&id.to_le_bytes());
+                let len = bytes.len().min(64);
+                payload[2..2 + len].copy_from_slice(&bytes[..len]);
+                send_frame!(MessageType::SetReq, &payload[..2 + len]);
+
+                match read_next_proto_frame(
+                    &mut port,
+                    &mut cobs,
+                    &mut buf,
+                    Duration::from_secs(2),
+                    &rx,
+                ) {
+                    Some(f) if f.msg_type == MessageType::SetResp as u8 => {
+                        let _ = tx.send(SettingsMsg::SetOk(id));
+                    }
+                    Some(f) if f.msg_type == MessageType::Error as u8 => {
+                        let code = f.payload.first().copied().unwrap_or(0);
+                        let _ = tx.send(SettingsMsg::SetErr(id, format!("Error code {}", code)));
+                    }
+                    _ => {
+                        let _ = tx.send(SettingsMsg::SetErr(id, "No response".to_string()));
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => break,
+        }
+    }
+
+    let _ = tx.send(SettingsMsg::Done);
 }
