@@ -54,3 +54,10 @@ debug = true
 incremental = true
 panic = "abort"
 
+# GUI debug: fast compilation for rapid iteration
+[profile.gui-debug]
+inherits = "dev"
+opt-level = 0
+lto = false
+codegen-units = 256
+

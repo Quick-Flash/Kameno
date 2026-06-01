@@ -131,6 +131,8 @@ pub fn build_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     let mut build_args = vec!["build", "-p", "supren-gui"];
     if release {
         build_args.extend_from_slice(&["--profile", "gui-release"]);
+    } else {
+        build_args.extend_from_slice(&["--profile", "gui-debug"]);
     }
 
     run_command("cargo", build_args, project_root, &[])?;
@@ -143,6 +145,8 @@ pub fn run_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     let mut run_args = vec!["run", "-p", "supren-gui"];
     if release {
         run_args.extend_from_slice(&["--profile", "gui-release"]);
+    } else {
+        run_args.extend_from_slice(&["--profile", "gui-debug"]);
     }
 
     run_command("cargo", run_args, project_root, &[])?;
@@ -224,6 +228,15 @@ pub fn clean(project_root: &Path) -> Result<(), DynError> {
             if removed_any {
                 println!("✓ Cleaned target/{} (keeping xtask executable)", profile);
             }
+        }
+    }
+
+    // Clean GUI profile directories (can safely remove entire directories)
+    for profile in &["gui-debug", "gui-release"] {
+        let gui_dir = project_root.join("target").join(profile);
+        if gui_dir.exists() {
+            fs::remove_dir_all(&gui_dir)?;
+            println!("✓ Removed target/{}", profile);
         }
     }
 

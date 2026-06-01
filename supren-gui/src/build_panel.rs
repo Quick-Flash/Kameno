@@ -1290,15 +1290,28 @@ impl BuildPanel {
         let defmt_transport = self.options.defmt;
         let profile = self.options.profile;
         let (tx, rx) = mpsc::channel::<Msg>();
-        let sh_cmd = format!("cargo xtask {} 2>&1", command);
 
+        let command_for_thread = command_owned.clone();
+        let root_for_thread = root.clone();
         std::thread::spawn(move || {
-            let mut cmd = std::process::Command::new("sh");
-            cmd.args(["-c", &sh_cmd])
-                .current_dir(&root)
+            let mut cmd = if cfg!(target_os = "windows") {
+                let mut c = std::process::Command::new("cargo");
+                c.args(["xtask", &command_for_thread]);
+                c
+            } else {
+                let sh_cmd = format!("cargo xtask {} 2>&1", command_for_thread);
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", &sh_cmd]);
+                c
+            };
+            cmd.current_dir(&root_for_thread)
                 .env("CARGO_TERM_COLOR", "never")
                 .env("CARGO_TERM_PROGRESS_WHEN", "never")
                 .stdout(Stdio::piped());
+
+            if cfg!(target_os = "windows") {
+                cmd.stderr(Stdio::piped());
+            }
             match defmt_transport {
                 DefmtTransport::Usb => {
                     cmd.env("SUPREN_DEFMT_TRANSPORT", "defmt-over-usb");
@@ -1315,6 +1328,23 @@ impl BuildPanel {
                 }
                 Ok(mut child) => {
                     let stdout = child.stdout.take().unwrap();
+                    let stderr = child.stderr.take();
+
+                    if let Some(stderr) = stderr {
+                        let tx2 = tx.clone();
+                        std::thread::spawn(move || {
+                            for line in std::io::BufReader::new(stderr)
+                                .lines()
+                                .map_while(Result::ok)
+                            {
+                                let clean = clean_log_line(&line);
+                                if !clean.is_empty() && tx2.send(Msg::Line(clean)).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    }
+
                     for line in std::io::BufReader::new(stdout).lines() {
                         match line {
                             Ok(l) => {

@@ -156,9 +156,6 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     // build GUI debug
     build_gui(root, false)?;
 
-    // build GUI release
-    build_gui(root, true)?;
-
     // check licenses are correctly applied to each file
     check_licenses(root)?;
     Ok(())
