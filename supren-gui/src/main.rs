@@ -7,7 +7,7 @@ mod scrollbar;
 
 use build_panel::BuildPanel;
 use gpui::*;
-use ui::Root;
+use ui::{Root, Theme, ThemeMode};
 
 struct SuprenGui {
     build_panel: Entity<BuildPanel>,
@@ -38,6 +38,7 @@ impl Render for SuprenGui {
 fn main() {
     Application::new().run(|cx: &mut App| {
         ui::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
         let bounds = Bounds::centered(None, size(px(1200.0), px(800.0)), cx);
         cx.open_window(
             WindowOptions {

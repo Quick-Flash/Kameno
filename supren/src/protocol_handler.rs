@@ -33,6 +33,7 @@ pub async fn handle_request(
         Request::GetSchema
         | Request::GetAllSettings
         | Request::GetAllTelemetry
+        | Request::GetAllInstances
         | Request::Sync
         | Request::ResetAll => {
             // Handled directly by the USB task, not inline

@@ -1887,6 +1887,8 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
     let mut apply_fns: Vec<TokenStream> = Vec::new();
     let mut static_defaults: Vec<TokenStream> = Vec::new();
     let mut group_constants: Vec<TokenStream> = Vec::new();
+    let mut instance_count_arms: Vec<TokenStream> = Vec::new();
+    let mut load_instance_arms: Vec<TokenStream> = Vec::new();
 
     for (group_idx, entry) in registry.entries.iter().enumerate() {
         let ty = &entry.ty;
@@ -1959,6 +1961,31 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
                 true
             }
         });
+
+        // entity_instance_count arm for this group
+        instance_count_arms.push(quote! { #group_idx => #instances });
+
+        // __supren_load_instance! arm — only needed for multi-instance groups
+        if instances > 1 {
+            let active_field = format_ident!("active_{}", field_name);
+            let indexed_by = entry
+                .indexed_by
+                .as_ref()
+                .expect("instanced registry entry requires indexed_by");
+            let parent_field = &indexed_by.0;
+            let index_subfield = &indexed_by.1;
+            load_instance_arms.push(quote! {
+                #group_idx => {
+                    let __active = $cache.#parent_field.#index_subfield as usize;
+                    if $idx != __active && $idx < #instances {
+                        let __key = supren_protocol::storage::entity_key::<$crate::#ty>(Some($idx));
+                        if let Some(__val) = crate::tasks::storage::load_value::<$crate::#ty>(__key).await {
+                            $cache.#active_field = __val;
+                        }
+                    }
+                }
+            });
+        }
     }
 
     Ok(quote! {
@@ -2000,6 +2027,28 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
             desc.validate_bytes(bytes)
         }
 
+        /// Returns the number of instances for a given entity group index.
+        /// Non-instanced groups always have 1 instance.
+        pub fn entity_instance_count(group: u8) -> usize {
+            match group {
+                #(#instance_count_arms,)*
+                _ => 0,
+            }
+        }
+
         #(#apply_fns)*
+
+        // Bridge macro: mutates a base AppCache to load the specified (group, idx) instance.
+        // Async — must be used inside an async context.
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_load_instance {
+            ($group:expr, $idx:expr, $cache:expr) => {
+                match $group {
+                    #(#load_instance_arms,)*
+                    _ => {}
+                }
+            };
+        }
     })
 }

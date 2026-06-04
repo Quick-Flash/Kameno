@@ -164,6 +164,10 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
     let mut ext_cache_field_names: Vec<proc_macro2::Ident> = Vec::new();
     // Extension entity batch arms for dispatch_set_multiple
     let mut ext_batch_arms: Vec<TokenStream> = Vec::new();
+    // Arms for entity_instance_count (extended groups)
+    let mut ext_instance_count_arms: Vec<TokenStream> = Vec::new();
+    // Arms for load_instance_into_cache (extended groups, instanced only)
+    let mut ext_load_instance_arms: Vec<TokenStream> = Vec::new();
 
     for (group_offset_usize, entry) in input.registry.iter().enumerate() {
         let group_offset = group_offset_usize as u8;
@@ -476,6 +480,24 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         });
 
         storage_key_offset += instances as u16;
+
+        // entity_instance_count arm for this extended group (local offset index)
+        ext_instance_count_arms.push(quote! { #group_offset => #instances });
+
+        // load_instance_into_cache arm — only for multi-instance extended groups
+        if instances > 1 {
+            let active_field = format_ident!("active_{}", field_name);
+            ext_load_instance_arms.push(quote! {
+                #group_offset => {
+                    if __idx < #instances {
+                        let __key = supren_protocol::storage::entity_key::<#ty>(Some(__idx));
+                        if let Some(__val) = crate::tasks::storage::load_value::<#ty>(__key).await {
+                            cache.#active_field = __val;
+                        }
+                    }
+                }
+            });
+        }
     }
 
     let hw_total_leaves = running_leaf as usize;
@@ -721,6 +743,33 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         pub fn validate_setting(id: u16, bytes: &[u8]) -> Result<(), &'static str> {
             let desc = find_setting_descriptor(id).ok_or("unknown setting id")?;
             desc.validate_bytes(bytes)
+        }
+
+        /// Returns the number of instances for a given entity group index (base + extended).
+        pub fn entity_instance_count(group: u8) -> usize {
+            if group < #base::SETTINGS_ENTITY_GROUP_COUNT {
+                return #base::entity_instance_count(group);
+            }
+            let local = group - #base::SETTINGS_ENTITY_GROUP_COUNT;
+            match local {
+                #(#ext_instance_count_arms,)*
+                _ => 0,
+            }
+        }
+
+        /// Mutates `cache` so that the given (entity_group, instance_idx) is the active instance.
+        /// For non-instanced groups this is a no-op.
+        pub async fn load_instance_into_cache(group: u8, idx: usize, cache: &mut AppCache) {
+            if group < #base::SETTINGS_ENTITY_GROUP_COUNT {
+                #base_crate::__supren_load_instance!(group, idx, &mut cache.core);
+                return;
+            }
+            let __local = group - #base::SETTINGS_ENTITY_GROUP_COUNT;
+            let __idx = idx;
+            match __local {
+                #(#ext_load_instance_arms,)*
+                _ => {}
+            }
         }
 
         #(#apply_fns)*

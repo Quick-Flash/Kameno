@@ -324,6 +324,7 @@ async fn dispatch_request<'d, D: embassy_usb::driver::Driver<'d>>(
         Request::GetSchema => send_schema(class, seq).await?,
         Request::GetAllSettings => send_all_settings(class, seq).await?,
         Request::GetAllTelemetry => send_all_telemetry(class, seq).await?,
+        Request::GetAllInstances => send_all_instances(class, seq).await?,
 
         Request::Sync => {
             wait_for_flash_queue_empty().await;
@@ -532,6 +533,96 @@ async fn send_all_settings<'d, D: embassy_usb::driver::Driver<'d>>(
 
     // GetAllDone
     let done_len = encode_get_all_done(total, &mut payload_buf);
+    send_frame(
+        class,
+        MessageType::GetAllDone,
+        seq,
+        &payload_buf[..done_len],
+        &mut out_buf,
+    )
+    .await
+}
+
+/// Stream all instances of every entity group.
+///
+/// For each entity group (in order), iterates 0..entity_instance_count(group) instances.
+/// Each instance is preceded by an InstanceContext(entity_group, instance_idx) frame,
+/// followed by ValueChunk frames for that group's settings read from that instance's data.
+///
+/// Non-active instances are loaded from flash without touching the device's runtime state.
+/// Bytes fields are truncated to 8 bytes (consistent with ValueChunk; GUI fetches full
+/// values via GetReq if needed).
+async fn send_all_instances<'d, D: embassy_usb::driver::Driver<'d>>(
+    class: &mut CdcAcmClass<'d, D>,
+    seq: u8,
+) -> Result<(), ()> {
+    use crate::boards::{entity_instance_count, load_instance_into_cache};
+
+    let descriptors = all_setting_descriptors();
+    let base_cache = *get_cached_app_cache();
+
+    // Collect unique entity groups in order, paired with their setting descriptors.
+    let mut groups: heapless::Vec<u8, 8> = heapless::Vec::new();
+    for desc in descriptors {
+        if !groups.contains(&desc.entity_group) {
+            let _ = groups.push(desc.entity_group);
+        }
+    }
+
+    let total_instances: u16 = groups
+        .iter()
+        .map(|&g| entity_instance_count(g) as u16)
+        .fold(0u16, u16::saturating_add);
+    let total_settings: u32 = groups
+        .iter()
+        .map(|&g| {
+            let n = descriptors.iter().filter(|d| d.entity_group == g).count() as u32;
+            n.saturating_mul(entity_instance_count(g) as u32)
+        })
+        .fold(0u32, u32::saturating_add);
+
+    let mut payload_buf = [0u8; 68];
+    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+
+    let _ = total_instances; // available for callers/logging if desired
+
+    for &group in &groups {
+        let instance_count = entity_instance_count(group);
+        for idx in 0..instance_count {
+            // InstanceContext: [entity_group: u8, instance_idx: u8]
+            let ctx = [group, idx as u8];
+            send_frame(class, MessageType::InstanceContext, seq, &ctx, &mut out_buf).await?;
+
+            // Build a temporary cache with this instance loaded.
+            let mut temp_cache = base_cache;
+            load_instance_into_cache(group, idx, &mut temp_cache).await;
+
+            // Flush ValueChunks for this group's settings read from the temp cache.
+            let mut chunk: heapless::Vec<(u16, heapless::Vec<u8, 8>), 16> = heapless::Vec::new();
+            for desc in descriptors {
+                if desc.entity_group != group {
+                    continue;
+                }
+                if let Some(value) = dispatch_get(desc.id, &temp_cache) {
+                    let mut val_bytes = [0u8; 8];
+                    let val_len = value.to_bytes(&mut val_bytes);
+                    let mut hv: heapless::Vec<u8, 8> = heapless::Vec::new();
+                    let _ = hv.extend_from_slice(&val_bytes[..val_len.min(8)]);
+                    let _ = chunk.push((desc.id, hv));
+                    if chunk.is_full() {
+                        flush_chunk(class, seq, &chunk, &mut out_buf).await?;
+                        chunk.clear();
+                    }
+                }
+            }
+            if !chunk.is_empty() {
+                flush_chunk(class, seq, &chunk, &mut out_buf).await?;
+            }
+        }
+    }
+
+    let done_len =
+        encode_get_all_done(total_settings.min(u16::MAX as u32) as u16, &mut payload_buf);
     send_frame(
         class,
         MessageType::GetAllDone,

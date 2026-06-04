@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{ClipboardItem, *};
 use ui::{
     Sizable as _, Size,
-    input::{InputEvent, InputState, TextInput},
+    input::{InputEvent, InputState, SelectAll, TextInput},
     switch::Switch,
 };
 
@@ -180,6 +180,9 @@ enum SettingsMsg {
     ValuesDone,
     SetOk(u16),
     SetErr(u16, String),
+    /// Values for one (entity_group, instance_idx) received while loading all instances.
+    InstanceBatch(u8, u8, Vec<(u16, Vec<u8>)>),
+    AllInstancesDone,
     Error(String),
     Done,
 }
@@ -197,8 +200,37 @@ struct InlineEditor {
 }
 
 impl gpui::Render for InlineEditor {
-    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        TextInput::new(&self.state).with_size(Size::Small)
+    fn render(&mut self, window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        // `capture_key_down` fires before TextInput's `on_key_down` (capture phase = outermost
+        // first). TextInput's on_key_down inserts at cursor position, ignoring any active
+        // selection. `window.listener_for` gives us (&mut InputState, &mut Window, &mut
+        // Context<InputState>) directly, so we can call EntityInputHandler::replace_text_in_range
+        // with range=None which correctly replaces selected text.
+        // Non-printable / control keys pass through so the library handles Enter, Delete, etc.
+        div()
+            .px_1()
+            .rounded_sm()
+            .bg(rgb(0x0d1117))
+            .border_1()
+            .border_color(rgb(0x30363d))
+            .capture_key_down(window.listener_for(
+                &self.state,
+                |state, event: &KeyDownEvent, window, cx| {
+                    let Some(text) = event.keystroke.key_char.clone() else {
+                        return;
+                    };
+                    if text.is_empty() || text.chars().any(|c| c.is_control()) {
+                        return;
+                    }
+                    EntityInputHandler::replace_text_in_range(state, None, &text, window, cx);
+                    cx.stop_propagation();
+                },
+            ))
+            .child(
+                TextInput::new(&self.state)
+                    .with_size(Size::Small)
+                    .appearance(false),
+            )
     }
 }
 
@@ -212,6 +244,20 @@ struct SettingsState {
     scroll: ScrollHandle,
     /// Active inline text editor: (setting id, InlineEditor entity).
     editing: Option<(u16, gpui::Entity<InlineEditor>)>,
+    /// Setting ID of `active_profile` in GlobalSettings, if found in schema.
+    active_profile_id: Option<u16>,
+    /// Maximum valid profile index (from active_profile constraints).
+    active_profile_max: u8,
+    /// Profile index when settings panel first opened, for "restore" affordance.
+    original_profile: Option<u8>,
+    /// Inline editor for typing a profile number directly.
+    profile_editing: Option<gpui::Entity<InlineEditor>>,
+    /// All instance data loaded from the device. Key = (entity_group, instance_idx).
+    all_instances: HashMap<(u8, u8), HashMap<u16, Vec<u8>>>,
+    /// Which profile slot (entity_group=1) the user is currently viewing.
+    viewed_profile: u8,
+    /// True once GetAllInstancesReq has completed.
+    all_instances_loaded: bool,
 }
 
 // ── BuildPanel ───────────────────────────────────────────────────────────────
@@ -327,6 +373,13 @@ impl BuildPanel {
             cmd_tx,
             scroll: ScrollHandle::new(),
             editing: None,
+            active_profile_id: None,
+            active_profile_max: 63,
+            original_profile: None,
+            profile_editing: None,
+            all_instances: HashMap::new(),
+            viewed_profile: 0,
+            all_instances_loaded: false,
         });
         cx.notify();
 
@@ -362,6 +415,18 @@ impl BuildPanel {
                                 state.status = SettingsStatus::LoadingSchema;
                             }
                             SettingsMsg::Schema(entries) => {
+                                // Extract active_profile setting metadata
+                                if let Some(e) = entries
+                                    .iter()
+                                    .find(|e| e.entity_group == 0 && e.name == "active_profile")
+                                {
+                                    state.active_profile_id = Some(e.id);
+                                    state.active_profile_max = if (e.flags & 0x08) != 0 {
+                                        e.constraints[1]
+                                    } else {
+                                        63
+                                    };
+                                }
                                 state.schema = entries;
                                 state.status = SettingsStatus::LoadingValues;
                             }
@@ -371,7 +436,29 @@ impl BuildPanel {
                                 }
                             }
                             SettingsMsg::ValuesDone => {
+                                // Record the profile that was active when settings first opened
+                                // and initialise viewed_profile to match.
+                                if state.original_profile.is_none()
+                                    && let Some(id) = state.active_profile_id
+                                {
+                                    let cur = state
+                                        .values
+                                        .get(&id)
+                                        .and_then(|b| b.first().copied())
+                                        .unwrap_or(0);
+                                    state.original_profile = Some(cur);
+                                    state.viewed_profile = cur;
+                                }
                                 state.status = SettingsStatus::Ready;
+                            }
+                            SettingsMsg::InstanceBatch(group, idx, vals) => {
+                                let slot = state.all_instances.entry((group, idx)).or_default();
+                                for (id, bytes) in vals {
+                                    slot.insert(id, bytes);
+                                }
+                            }
+                            SettingsMsg::AllInstancesDone => {
+                                state.all_instances_loaded = true;
                             }
                             SettingsMsg::SetOk(id) => {
                                 if let Some(v) = state.pending.remove(&id) {
@@ -500,6 +587,18 @@ impl BuildPanel {
         let scroll = state.scroll.clone();
         let editing_id = state.editing.as_ref().map(|(id, _)| *id);
         let editing_entity = state.editing.as_ref().map(|(_, e)| e.clone());
+        let active_profile_id = state.active_profile_id;
+        let active_profile_max = state.active_profile_max;
+        let active_profile = active_profile_id
+            .and_then(|id| values.get(&id))
+            .and_then(|b| b.first().copied())
+            .unwrap_or(0);
+        let viewed_profile = state.viewed_profile;
+        let all_instances = state.all_instances.clone();
+        let all_instances_loaded = state.all_instances_loaded;
+        let original_profile = state.original_profile;
+        let profile_editing = state.profile_editing.clone();
+        let is_editing_profile = profile_editing.is_some();
 
         let mut sorted = schema.clone();
         sorted.sort_by_key(|e| (e.entity_group, e.name.clone()));
@@ -512,7 +611,11 @@ impl BuildPanel {
             let group = entry.entity_group;
             let id = entry.id;
             let dtype = entry.data_type();
-            let is_ro = entry.is_readonly();
+            // Profile settings for a non-active slot are read-only (edits target active profile).
+            let is_ro = entry.is_readonly()
+                || (entry.entity_group == 1
+                    && all_instances_loaded
+                    && viewed_profile != active_profile);
             let is_utf8 = entry.is_utf8();
             let constraints = entry.constraints;
             let flags = entry.flags;
@@ -532,25 +635,226 @@ impl BuildPanel {
                 let is_collapsed = *self.section_collapsed.get(&gkey).unwrap_or(&false);
                 let chevron = if is_collapsed { "▶" } else { "▼" };
                 let gkey2 = gkey.clone();
+                let mut hdr = div()
+                    .id(ElementId::Integer((9u64 << 32) | group as u64))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pt_4()
+                    .pb_1()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x0d1117)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let v = this.section_collapsed.entry(gkey2.clone()).or_insert(false);
+                        *v = !*v;
+                        cx.notify();
+                    }))
+                    .child(div().text_xs().text_color(rgb(0x484f58)).child(chevron))
+                    .child(div().text_xs().text_color(rgb(0x8b949e)).child(group_label));
+
+                // Profile selector — only for entity_group 1 when active_profile is known
+                if group == 1 && active_profile_id.is_some() {
+                    {
+                        let cur = viewed_profile;
+                        let max = active_profile_max;
+
+                        let prev_btn = div()
+                            .id(ElementId::Integer(0xB001u64))
+                            .w(px(16.))
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .text_xs()
+                            .flex_shrink_0()
+                            .bg(rgb(0x21262d))
+                            .text_color(if cur > 0 {
+                                rgb(0x8b949e)
+                            } else {
+                                rgb(0x3a3f48)
+                            })
+                            .when(cur > 0 && !is_editing_profile, |el| {
+                                el.cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(s) = &mut this.settings {
+                                            s.viewed_profile = cur - 1;
+                                        }
+                                        cx.notify();
+                                    }))
+                            })
+                            .child("◀");
+
+                        let next_btn = div()
+                            .id(ElementId::Integer(0xB002u64))
+                            .w(px(16.))
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .text_xs()
+                            .flex_shrink_0()
+                            .bg(rgb(0x21262d))
+                            .text_color(if cur < max {
+                                rgb(0x8b949e)
+                            } else {
+                                rgb(0x3a3f48)
+                            })
+                            .when(cur < max && !is_editing_profile, |el| {
+                                el.cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(s) = &mut this.settings {
+                                            s.viewed_profile = cur + 1;
+                                        }
+                                        cx.notify();
+                                    }))
+                            })
+                            .child("▶");
+
+                        // Centre piece: either an inline editor or a clickable "N / max" label
+                        let centre: AnyElement = if let Some(editor) = profile_editing.clone() {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(div().w(px(32.)).child(editor))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x484f58))
+                                        .child(format!("/ {}", max)),
+                                )
+                                .into_any_element()
+                        } else {
+                            let cur_str = cur.to_string();
+                            div()
+                                .id(ElementId::Integer(0xB003u64))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .cursor_pointer()
+                                .px_1()
+                                .rounded_sm()
+                                .hover(|s| s.bg(rgb(0x1c2128)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let input = cx.new(|cx| {
+                                        InputState::new(window, cx).default_value(cur_str.as_str())
+                                    });
+                                    let fh = input.read(cx).focus_handle(cx);
+                                    window.focus(&fh, cx);
+                                    window.dispatch_action(Box::new(SelectAll), cx);
+                                    let editor = cx.new(|_| InlineEditor {
+                                        state: input.clone(),
+                                    });
+                                    cx.subscribe(
+                                        &input,
+                                        move |this: &mut BuildPanel, _, ev: &InputEvent, cx| {
+                                            if matches!(ev, InputEvent::PressEnter { .. }) {
+                                                if let Some(s) = &mut this.settings {
+                                                    let text =
+                                                        s.profile_editing.as_ref().map(|e| {
+                                                            e.read(cx)
+                                                                .state
+                                                                .read(cx)
+                                                                .value()
+                                                                .to_string()
+                                                        });
+                                                    s.profile_editing = None;
+                                                    if let Some(text) = text
+                                                        && let Ok(idx) = text.trim().parse::<u8>()
+                                                    {
+                                                        s.viewed_profile =
+                                                            idx.min(s.active_profile_max);
+                                                    }
+                                                }
+                                                cx.notify();
+                                            }
+                                        },
+                                    )
+                                    .detach();
+                                    if let Some(s) = &mut this.settings {
+                                        s.profile_editing = Some(editor);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0xc9d1d9))
+                                        .child(format!("{}", cur)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x484f58))
+                                        .child(format!("/ {}", max)),
+                                )
+                                .when(!all_instances_loaded, |el| {
+                                    el.child(
+                                        div().text_xs().text_color(rgb(0x484f58)).child("loading…"),
+                                    )
+                                })
+                                .when(all_instances_loaded && cur == active_profile, |el| {
+                                    el.child(
+                                        div().text_xs().text_color(rgb(0x34d399)).child("active"),
+                                    )
+                                })
+                                .into_any_element()
+                        };
+
+                        // "Restore" button when user has navigated away from the original profile
+                        let restore_btn: Option<AnyElement> = if let Some(orig) = original_profile {
+                            if orig != cur {
+                                Some(
+                                    div()
+                                        .id(ElementId::Integer(0xB004u64))
+                                        .px_2()
+                                        .py_px()
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .bg(rgb(0x21262d))
+                                        .text_color(rgb(0x8b949e))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if let Some(s) = &mut this.settings {
+                                                s.viewed_profile = orig;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(format!("↩ {}", orig))
+                                        .into_any_element(),
+                                )
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+
+                        hdr = hdr.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(prev_btn)
+                                .child(centre)
+                                .child(next_btn)
+                                .when_some(restore_btn, |el, btn| el.child(btn)),
+                        );
+                    }
+                }
+
                 rows.push(
-                    div()
-                        .id(ElementId::Integer((9u64 << 32) | group as u64))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .pt_4()
-                        .pb_1()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x0d1117)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let v = this.section_collapsed.entry(gkey2.clone()).or_insert(false);
-                            *v = !*v;
-                            cx.notify();
-                        }))
-                        .child(div().text_xs().text_color(rgb(0x484f58)).child(chevron))
-                        .child(div().text_xs().text_color(rgb(0x8b949e)).child(group_label))
-                        .child(div().flex_1().h(px(1.)).bg(rgb(0x21262d)))
+                    hdr.child(div().flex_1().h(px(1.)).bg(rgb(0x21262d)))
                         .into_any_element(),
                 );
             }
@@ -646,7 +950,25 @@ impl BuildPanel {
             }
 
             // === Setting row ===
-            let eff_bytes = pending.get(&id).or_else(|| values.get(&id)).cloned();
+            // For any entity group, if all instances are loaded, prefer the locally-stored
+            // instance data for the viewed slot. For entity_group=1 (Profile) the viewed slot
+            // is viewed_profile; for all other groups it is always slot 0.
+            let eff_bytes = if all_instances_loaded {
+                let viewed_idx = if entry.entity_group == 1 {
+                    viewed_profile
+                } else {
+                    0u8
+                };
+                pending.get(&id).cloned().or_else(|| {
+                    all_instances
+                        .get(&(entry.entity_group, viewed_idx))
+                        .and_then(|m| m.get(&id))
+                        .cloned()
+                        .or_else(|| values.get(&id).cloned())
+                })
+            } else {
+                pending.get(&id).or_else(|| values.get(&id)).cloned()
+            };
             let has_pending = pending.contains_key(&id);
             let display = eff_bytes
                 .as_deref()
@@ -708,7 +1030,9 @@ impl BuildPanel {
                         }),
                 );
 
-            let row_content: AnyElement = if is_editing {
+            // Numeric types (0..=9) handle their own editing inline so −/+ stay visible.
+            // This top-level editing path only handles string/bytes (dtype 12).
+            let row_content: AnyElement = if is_editing && dtype == 12 {
                 let edit_entity = this_edit_entity.unwrap();
                 div()
                     .flex()
@@ -843,8 +1167,161 @@ impl BuildPanel {
                             .child(apply_button(id, has_pending, cx))
                             .into_any_element()
                     }
-                    0..=9 | 12 => {
-                        // Click value to open inline editor; Enter key confirms
+                    0..=9 => {
+                        // Numeric: tight group of [editor/value] [−] [+] always together,
+                        // with Save/Cancel or Apply on the right.
+                        let display_clone = display.clone();
+                        let edit_entity = this_edit_entity.clone();
+                        let value_or_editor: AnyElement = if is_editing {
+                            let edit = edit_entity.unwrap();
+                            div().min_w(px(72.)).child(edit).into_any_element()
+                        } else {
+                            div()
+                                .id(ElementId::Integer((5u64 << 20) | id as u64))
+                                .px_2()
+                                .py_px()
+                                .rounded_sm()
+                                .text_sm()
+                                .font_family("monospace")
+                                .cursor_pointer()
+                                .text_color(if has_pending {
+                                    rgb(0xfbbf24)
+                                } else {
+                                    rgb(0x8b949e)
+                                })
+                                .hover(|s| s.bg(rgb(0x1c2128)).text_color(rgb(0xc9d1d9)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let input = cx.new(|cx| {
+                                        InputState::new(window, cx)
+                                            .default_value(display_clone.as_str())
+                                    });
+                                    let fh = input.read(cx).focus_handle(cx);
+                                    window.focus(&fh, cx);
+                                    window.dispatch_action(Box::new(SelectAll), cx);
+                                    let editor = cx.new(|_| InlineEditor {
+                                        state: input.clone(),
+                                    });
+                                    cx.subscribe(
+                                        &input,
+                                        move |this: &mut BuildPanel, _, ev: &InputEvent, cx| {
+                                            if matches!(ev, InputEvent::PressEnter { .. }) {
+                                                commit_inline_edit(
+                                                    this,
+                                                    id,
+                                                    dtype,
+                                                    constraints,
+                                                    flags,
+                                                    is_utf8,
+                                                    cx,
+                                                );
+                                            }
+                                        },
+                                    )
+                                    .detach();
+                                    if let Some(s) = &mut this.settings {
+                                        s.editing = Some((id, editor));
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(display.clone())
+                                .into_any_element()
+                        };
+
+                        let right_btns: AnyElement = if is_editing {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id(ElementId::Integer((6u64 << 20) | id as u64))
+                                        .px_2()
+                                        .py_px()
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .bg(rgb(0x238636))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(0x2ea043)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            commit_inline_edit(
+                                                this,
+                                                id,
+                                                dtype,
+                                                constraints,
+                                                flags,
+                                                is_utf8,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Save"),
+                                )
+                                .child(
+                                    div()
+                                        .id(ElementId::Integer((7u64 << 20) | id as u64))
+                                        .px_2()
+                                        .py_px()
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .bg(rgb(0x21262d))
+                                        .text_color(rgb(0x8b949e))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(s) = &mut this.settings {
+                                                s.editing = None;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child("Cancel"),
+                                )
+                                .into_any_element()
+                        } else {
+                            apply_button(id, has_pending, cx)
+                        };
+
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(value_or_editor)
+                                    .child(step_btn(
+                                        "−",
+                                        (8u64 << 20) | id as u64,
+                                        StepBtnParams {
+                                            id,
+                                            dir: -1,
+                                            dtype,
+                                            constraints,
+                                            flags,
+                                        },
+                                        cx,
+                                    ))
+                                    .child(step_btn(
+                                        "+",
+                                        (9u64 << 20) | id as u64,
+                                        StepBtnParams {
+                                            id,
+                                            dir: 1,
+                                            dtype,
+                                            constraints,
+                                            flags,
+                                        },
+                                        cx,
+                                    )),
+                            )
+                            .child(div().flex_1())
+                            .child(right_btns)
+                            .into_any_element()
+                    }
+                    12 => {
+                        // String/bytes: click value to open inline editor
                         let display_clone = display.clone();
                         div()
                             .flex()
@@ -872,10 +1349,12 @@ impl BuildPanel {
                                             InputState::new(window, cx)
                                                 .default_value(display_clone.as_str())
                                         });
+                                        let fh = input.read(cx).focus_handle(cx);
+                                        window.focus(&fh, cx);
+                                        window.dispatch_action(Box::new(SelectAll), cx);
                                         let editor = cx.new(|_| InlineEditor {
                                             state: input.clone(),
                                         });
-                                        // Enter confirms; fires save then closes editor
                                         cx.subscribe(
                                             &input,
                                             move |this: &mut BuildPanel, _, ev: &InputEvent, cx| {
@@ -2652,6 +3131,244 @@ fn str_djb2(s: &str) -> u32 {
     h
 }
 
+struct StepBtnParams {
+    id: u16,
+    dir: i32,
+    dtype: u8,
+    constraints: [u8; 16],
+    flags: u8,
+}
+
+fn step_btn(
+    label: &'static str,
+    element_id: u64,
+    p: StepBtnParams,
+    cx: &mut gpui::Context<BuildPanel>,
+) -> impl IntoElement {
+    let StepBtnParams {
+        id,
+        dir,
+        dtype,
+        constraints,
+        flags,
+    } = p;
+    div()
+        .id(ElementId::Integer(element_id))
+        .w(px(18.))
+        .h(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .text_xs()
+        .flex_shrink_0()
+        .bg(rgb(0x21262d))
+        .text_color(rgb(0x8b949e))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(s) = &mut this.settings {
+                let cur = s.pending.get(&id).or_else(|| s.values.get(&id)).cloned();
+                if let Some(cur) = cur
+                    && let Some(new_val) = step_numeric_value(dtype, &cur, dir, constraints, flags)
+                {
+                    s.pending.insert(id, new_val);
+                }
+            }
+            cx.notify();
+        }))
+        .child(label)
+}
+
+fn step_numeric_value(
+    dtype: u8,
+    bytes: &[u8],
+    dir: i32,
+    constraints: [u8; 16],
+    flags: u8,
+) -> Option<Vec<u8>> {
+    let has_min = (flags & 0x04) != 0;
+    let has_max = (flags & 0x08) != 0;
+    let c = &constraints;
+    match dtype {
+        0 => {
+            let v = *bytes.first()? as i64;
+            let min = if has_min { c[0] as i64 } else { 0 };
+            let max = if has_max { c[1] as i64 } else { u8::MAX as i64 };
+            Some(vec![(v + dir as i64).clamp(min, max) as u8])
+        }
+        1 => {
+            let v = bytes
+                .get(..2)
+                .and_then(|b| b.try_into().ok())
+                .map(u16::from_le_bytes)? as i64;
+            let min = if has_min {
+                u16::from_le_bytes([c[0], c[1]]) as i64
+            } else {
+                0
+            };
+            let max = if has_max {
+                u16::from_le_bytes([c[2], c[3]]) as i64
+            } else {
+                u16::MAX as i64
+            };
+            Some(
+                ((v + dir as i64).clamp(min, max) as u16)
+                    .to_le_bytes()
+                    .to_vec(),
+            )
+        }
+        2 => {
+            let v = bytes
+                .get(..4)
+                .and_then(|b| b.try_into().ok())
+                .map(u32::from_le_bytes)? as i64;
+            let min = if has_min {
+                u32::from_le_bytes(c[..4].try_into().ok()?) as i64
+            } else {
+                0
+            };
+            let max = if has_max {
+                u32::from_le_bytes(c[4..8].try_into().ok()?) as i64
+            } else {
+                u32::MAX as i64
+            };
+            Some(
+                ((v + dir as i64).clamp(min, max) as u32)
+                    .to_le_bytes()
+                    .to_vec(),
+            )
+        }
+        3 => {
+            let v = bytes
+                .get(..8)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_le_bytes)?;
+            let new_v = if dir > 0 {
+                v.saturating_add(1)
+            } else {
+                v.saturating_sub(1)
+            };
+            Some(new_v.to_le_bytes().to_vec())
+        }
+        4 => {
+            let v = bytes.first().copied().map(|b| b as i8)? as i64;
+            let min = if has_min {
+                c[0] as i8 as i64
+            } else {
+                i8::MIN as i64
+            };
+            let max = if has_max {
+                c[1] as i8 as i64
+            } else {
+                i8::MAX as i64
+            };
+            Some(vec![(v + dir as i64).clamp(min, max) as i8 as u8])
+        }
+        5 => {
+            let v = bytes
+                .get(..2)
+                .and_then(|b| b.try_into().ok())
+                .map(i16::from_le_bytes)? as i64;
+            let min = if has_min {
+                i16::from_le_bytes([c[0], c[1]]) as i64
+            } else {
+                i16::MIN as i64
+            };
+            let max = if has_max {
+                i16::from_le_bytes([c[2], c[3]]) as i64
+            } else {
+                i16::MAX as i64
+            };
+            Some(
+                ((v + dir as i64).clamp(min, max) as i16)
+                    .to_le_bytes()
+                    .to_vec(),
+            )
+        }
+        6 => {
+            let v = bytes
+                .get(..4)
+                .and_then(|b| b.try_into().ok())
+                .map(i32::from_le_bytes)? as i64;
+            let min = if has_min {
+                i32::from_le_bytes(c[..4].try_into().ok()?) as i64
+            } else {
+                i32::MIN as i64
+            };
+            let max = if has_max {
+                i32::from_le_bytes(c[4..8].try_into().ok()?) as i64
+            } else {
+                i32::MAX as i64
+            };
+            Some(
+                ((v + dir as i64).clamp(min, max) as i32)
+                    .to_le_bytes()
+                    .to_vec(),
+            )
+        }
+        7 => {
+            let v = bytes
+                .get(..8)
+                .and_then(|b| b.try_into().ok())
+                .map(i64::from_le_bytes)?;
+            let min = if has_min {
+                i64::from_le_bytes(c[..8].try_into().ok()?)
+            } else {
+                i64::MIN
+            };
+            let max = if has_max {
+                i64::from_le_bytes(c[8..16].try_into().ok()?)
+            } else {
+                i64::MAX
+            };
+            Some(
+                v.saturating_add(dir as i64)
+                    .clamp(min, max)
+                    .to_le_bytes()
+                    .to_vec(),
+            )
+        }
+        8 => {
+            let v = bytes
+                .get(..4)
+                .and_then(|b| b.try_into().ok())
+                .map(f32::from_le_bytes)?;
+            let new_v = v + dir as f32;
+            let new_v = if has_min {
+                new_v.max(f32::from_le_bytes(c[..4].try_into().ok()?))
+            } else {
+                new_v
+            };
+            let new_v = if has_max {
+                new_v.min(f32::from_le_bytes(c[4..8].try_into().ok()?))
+            } else {
+                new_v
+            };
+            Some(new_v.to_le_bytes().to_vec())
+        }
+        9 => {
+            let v = bytes
+                .get(..8)
+                .and_then(|b| b.try_into().ok())
+                .map(f64::from_le_bytes)?;
+            let new_v = v + dir as f64;
+            let new_v = if has_min {
+                new_v.max(f64::from_le_bytes(c[..8].try_into().ok()?))
+            } else {
+                new_v
+            };
+            let new_v = if has_max {
+                new_v.min(f64::from_le_bytes(c[8..16].try_into().ok()?))
+            } else {
+                new_v
+            };
+            Some(new_v.to_le_bytes().to_vec())
+        }
+        _ => None,
+    }
+}
+
 fn apply_button(id: u16, has_pending: bool, cx: &mut gpui::Context<BuildPanel>) -> AnyElement {
     if has_pending {
         div()
@@ -3151,6 +3868,49 @@ fn run_settings_protocol(
             let resp_id = u16::from_le_bytes([f.payload[0], f.payload[1]]);
             if resp_id == sid {
                 let _ = tx.send(SettingsMsg::Values(vec![(sid, f.payload[2..].to_vec())]));
+            }
+        }
+    }
+
+    // Load all instances of every entity group so the GUI can browse without touching
+    // the device's active profile.
+    {
+        let mut frame_buf = [0u8; MAX_FRAME_SIZE];
+        let req = Frame::new(MessageType::GetAllInstancesReq as u8, seq, &[]);
+        if let Ok(n) = encode_frame(req, &mut frame_buf) {
+            let _ = port.write_all(&frame_buf[..n]);
+        }
+        seq = seq.wrapping_add(1);
+
+        // InstanceContext payload: [entity_group: u8, instance_idx: u8]
+        let mut current_group: u8 = 0;
+        let mut current_instance: u8 = 0;
+        let mut pending: Vec<(u16, Vec<u8>)> = Vec::new();
+
+        while let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) {
+            if f.msg_type == MessageType::InstanceContext as u8 {
+                if !pending.is_empty() {
+                    let _ = tx.send(SettingsMsg::InstanceBatch(
+                        current_group,
+                        current_instance,
+                        pending.clone(),
+                    ));
+                    pending.clear();
+                }
+                current_group = f.payload.first().copied().unwrap_or(0);
+                current_instance = f.payload.get(1).copied().unwrap_or(0);
+            } else if f.msg_type == MessageType::ValueChunk as u8 {
+                pending.extend(decode_value_chunk(&f.payload));
+            } else if f.msg_type == MessageType::GetAllDone as u8 {
+                if !pending.is_empty() {
+                    let _ = tx.send(SettingsMsg::InstanceBatch(
+                        current_group,
+                        current_instance,
+                        pending,
+                    ));
+                }
+                let _ = tx.send(SettingsMsg::AllInstancesDone);
+                break;
             }
         }
     }

@@ -39,6 +39,13 @@ pub enum MessageType {
     SetMultipleReq = 0x74,
     SetMultipleResp = 0x75,
 
+    /// Request all instances of every entity group in one shot.
+    /// Response: stream of InstanceContext(group, idx) + ValueChunk(s) per instance, then GetAllDone.
+    GetAllInstancesReq = 0x76,
+    /// Precedes ValueChunk frames for one entity instance.
+    /// Payload: [entity_group: u8, instance_idx: u8]
+    InstanceContext = 0x77,
+
     ResetReq = 0x80,
     ResetResp = 0x81,
 
@@ -81,6 +88,8 @@ impl MessageType {
             0x73 => Some(Self::GetAllDone),
             0x74 => Some(Self::SetMultipleReq),
             0x75 => Some(Self::SetMultipleResp),
+            0x76 => Some(Self::GetAllInstancesReq),
+            0x77 => Some(Self::InstanceContext),
             0x80 => Some(Self::ResetReq),
             0x81 => Some(Self::ResetResp),
             0x82 => Some(Self::ResetAllReq),
@@ -122,6 +131,7 @@ pub enum Request {
     ListSubscriptions,
     GetAllSettings,
     GetAllTelemetry,
+    GetAllInstances,
     SetMultiple {
         count: u8,
         // Array of (id, value_len, value_bytes)

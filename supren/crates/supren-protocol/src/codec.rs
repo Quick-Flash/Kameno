@@ -160,6 +160,7 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         MessageType::ListSubsReq => Some(Request::ListSubscriptions),
         MessageType::GetAllSettingsReq => Some(Request::GetAllSettings),
         MessageType::GetAllTelemetryReq => Some(Request::GetAllTelemetry),
+        MessageType::GetAllInstancesReq => Some(Request::GetAllInstances),
         MessageType::ResetReq => {
             if payload.len() < 2 {
                 return None;
