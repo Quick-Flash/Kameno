@@ -12,6 +12,7 @@ pub mod codec;
 pub mod entity;
 pub mod frame;
 pub mod messages;
+pub mod session;
 pub mod storage;
 
 pub use supren_settings_macros::Protocol;
