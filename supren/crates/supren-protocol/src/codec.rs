@@ -135,6 +135,26 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
                 len: value_len,
             })
         }
+        MessageType::SetInstanceReq => {
+            // [instance_idx: u8][setting_id: u16LE][value_len: u8][value...]
+            if payload.len() < 4 {
+                return None;
+            }
+            let instance_idx = payload[0];
+            let id = u16::from_le_bytes([payload[1], payload[2]]);
+            let value_len = payload[3] as usize;
+            if payload.len() < 4 + value_len || value_len > crate::entity::MAX_BYTES_LEN {
+                return None;
+            }
+            let mut value = [0u8; crate::entity::MAX_BYTES_LEN];
+            value[..value_len].copy_from_slice(&payload[4..4 + value_len]);
+            Some(Request::SetInstance {
+                instance_idx,
+                id,
+                value,
+                len: value_len,
+            })
+        }
         MessageType::ReadReq => {
             if payload.len() < 2 {
                 return None;
@@ -223,6 +243,18 @@ pub fn encode_hello_resp(
     buf[4..8].copy_from_slice(&fw_version.to_le_bytes());
     buf[8..12].copy_from_slice(&schema_hash.to_le_bytes());
     12
+}
+
+/// Encode a group name as a GroupInfo payload.
+///
+/// Wire format: [entity_group: u8, name_len: u8, name: N bytes]
+pub fn encode_group_info(entity_group: u8, name: &str, buf: &mut [u8]) -> usize {
+    let name_bytes = name.as_bytes();
+    let name_len = name_bytes.len().min(63);
+    buf[0] = entity_group;
+    buf[1] = name_len as u8;
+    buf[2..2 + name_len].copy_from_slice(&name_bytes[..name_len]);
+    2 + name_len
 }
 
 /// Encode a SettingDescriptor as an EntityInfo payload.

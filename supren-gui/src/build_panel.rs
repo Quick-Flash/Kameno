@@ -175,7 +175,7 @@ enum SettingsStatus {
 
 enum SettingsMsg {
     Connected,
-    Schema(Vec<SchemaEntry>),
+    Schema(Vec<SchemaEntry>, HashMap<u8, String>),
     Values(Vec<(u16, Vec<u8>)>),
     ValuesDone,
     SetOk(u16),
@@ -183,12 +183,16 @@ enum SettingsMsg {
     /// Values for one (entity_group, instance_idx) received while loading all instances.
     InstanceBatch(u8, u8, Vec<(u16, Vec<u8>)>),
     AllInstancesDone,
+    SetInstanceOk(u8, u16),
+    SetInstanceErr(u8, u16, String),
     Error(String),
     Done,
 }
 
 enum SettingsCmd {
     Set(u16, Vec<u8>),
+    /// Write directly to a specific instance slot without changing the active selection.
+    SetInstance(u8, u16, Vec<u8>),
 }
 
 /// Isolated GPUI view wrapping a TextInput.
@@ -197,6 +201,8 @@ enum SettingsCmd {
 /// only re-render this small widget, not the entire settings list in BuildPanel.
 struct InlineEditor {
     state: gpui::Entity<InputState>,
+    /// Use compact (Small) sizing — for narrow contexts like the profile number selector.
+    small: bool,
 }
 
 impl gpui::Render for InlineEditor {
@@ -226,11 +232,13 @@ impl gpui::Render for InlineEditor {
                     cx.stop_propagation();
                 },
             ))
-            .child(
+            .child(if self.small {
                 TextInput::new(&self.state)
                     .with_size(Size::Small)
-                    .appearance(false),
-            )
+                    .appearance(false)
+            } else {
+                TextInput::new(&self.state).appearance(false)
+            })
     }
 }
 
@@ -258,6 +266,10 @@ struct SettingsState {
     viewed_profile: u8,
     /// True once GetAllInstancesReq has completed.
     all_instances_loaded: bool,
+    /// Pending writes to non-active instance slots. Key = (instance_idx, setting_id).
+    pending_instance: HashMap<(u8, u16), Vec<u8>>,
+    /// Group names received from the device: entity_group → raw protocol name.
+    group_names: HashMap<u8, String>,
 }
 
 // ── BuildPanel ───────────────────────────────────────────────────────────────
@@ -380,6 +392,8 @@ impl BuildPanel {
             all_instances: HashMap::new(),
             viewed_profile: 0,
             all_instances_loaded: false,
+            pending_instance: HashMap::new(),
+            group_names: HashMap::new(),
         });
         cx.notify();
 
@@ -414,12 +428,17 @@ impl BuildPanel {
                             SettingsMsg::Connected => {
                                 state.status = SettingsStatus::LoadingSchema;
                             }
-                            SettingsMsg::Schema(entries) => {
-                                // Extract active_profile setting metadata
-                                if let Some(e) = entries
+                            SettingsMsg::Schema(entries, names) => {
+                                // Find the active-index selector for profiles.
+                                // It's the "profiles" field in a group whose name starts with '_'.
+                                let hidden_groups: std::collections::HashSet<u8> = names
                                     .iter()
-                                    .find(|e| e.entity_group == 0 && e.name == "active_profile")
-                                {
+                                    .filter(|(_, n)| n.starts_with('_'))
+                                    .map(|(id, _)| *id)
+                                    .collect();
+                                if let Some(e) = entries.iter().find(|e| {
+                                    e.name == "profiles" && hidden_groups.contains(&e.entity_group)
+                                }) {
                                     state.active_profile_id = Some(e.id);
                                     state.active_profile_max = if (e.flags & 0x08) != 0 {
                                         e.constraints[1]
@@ -427,6 +446,7 @@ impl BuildPanel {
                                         63
                                     };
                                 }
+                                state.group_names = names;
                                 state.schema = entries;
                                 state.status = SettingsStatus::LoadingValues;
                             }
@@ -462,12 +482,51 @@ impl BuildPanel {
                             }
                             SettingsMsg::SetOk(id) => {
                                 if let Some(v) = state.pending.remove(&id) {
-                                    state.values.insert(id, v);
+                                    state.values.insert(id, v.clone());
+                                    // Active-profile selector changed: seed `values` from the
+                                    // new slot's snapshot so the display doesn't bleed the old
+                                    // slot's data into every setting after the switch.
+                                    if Some(id) == state.active_profile_id
+                                        && let Some(&new_idx) = v.first()
+                                    {
+                                        state.viewed_profile = new_idx;
+                                        if let Some(slot) = state.all_instances.get(&(1u8, new_idx))
+                                        {
+                                            for (&sid, bytes) in slot {
+                                                state.values.insert(sid, bytes.clone());
+                                            }
+                                        }
+                                    }
                                 }
                                 state.last_error = None;
                             }
                             SettingsMsg::SetErr(id, msg) => {
                                 state.pending.remove(&id);
+                                state.last_error = Some(msg);
+                            }
+                            SettingsMsg::SetInstanceOk(instance_idx, id) => {
+                                if let Some(v) = state.pending_instance.remove(&(instance_idx, id))
+                                {
+                                    // Persist into the local snapshot so future browsing is correct.
+                                    state
+                                        .all_instances
+                                        .entry((1u8, instance_idx))
+                                        .or_default()
+                                        .insert(id, v.clone());
+                                    // Also update values if this is the active slot.
+                                    let active = state
+                                        .active_profile_id
+                                        .and_then(|aid| state.values.get(&aid))
+                                        .and_then(|b| b.first().copied())
+                                        .unwrap_or(0);
+                                    if instance_idx == active {
+                                        state.values.insert(id, v);
+                                    }
+                                }
+                                state.last_error = None;
+                            }
+                            SettingsMsg::SetInstanceErr(instance_idx, id, msg) => {
+                                state.pending_instance.remove(&(instance_idx, id));
                                 state.last_error = Some(msg);
                             }
                             SettingsMsg::Error(msg) => {
@@ -512,7 +571,7 @@ impl BuildPanel {
         };
         let is_ready = state.status == SettingsStatus::Ready;
         let last_err = state.last_error.clone();
-        let has_any_pending = !state.pending.is_empty();
+        let has_any_pending = !state.pending.is_empty() || !state.pending_instance.is_empty();
 
         let toolbar = div()
             .flex()
@@ -544,6 +603,11 @@ impl BuildPanel {
                             if let Some(s) = &mut this.settings {
                                 for (id, bytes) in s.pending.clone() {
                                     let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                                }
+                                for ((inst, id), bytes) in s.pending_instance.clone() {
+                                    let _ = s
+                                        .cmd_tx
+                                        .try_send(SettingsCmd::SetInstance(inst, id, bytes));
                                 }
                             }
                             cx.notify();
@@ -584,23 +648,32 @@ impl BuildPanel {
         let schema = state.schema.clone();
         let values = state.values.clone();
         let pending = state.pending.clone();
+        let pending_instance = state.pending_instance.clone();
         let scroll = state.scroll.clone();
         let editing_id = state.editing.as_ref().map(|(id, _)| *id);
         let editing_entity = state.editing.as_ref().map(|(_, e)| e.clone());
         let active_profile_id = state.active_profile_id;
         let active_profile_max = state.active_profile_max;
         let active_profile = active_profile_id
-            .and_then(|id| values.get(&id))
+            .and_then(|id| pending.get(&id).or_else(|| values.get(&id)))
             .and_then(|b| b.first().copied())
             .unwrap_or(0);
         let viewed_profile = state.viewed_profile;
         let all_instances = state.all_instances.clone();
         let all_instances_loaded = state.all_instances_loaded;
-        let original_profile = state.original_profile;
         let profile_editing = state.profile_editing.clone();
         let is_editing_profile = profile_editing.is_some();
+        let group_names = state.group_names.clone();
+
+        // Groups whose name starts with '_' are internal — hide them from the rendered list.
+        let hidden_groups: std::collections::HashSet<u8> = group_names
+            .iter()
+            .filter(|(_, n)| n.starts_with('_'))
+            .map(|(id, _)| *id)
+            .collect();
 
         let mut sorted = schema.clone();
+        sorted.retain(|e| !hidden_groups.contains(&e.entity_group));
         sorted.sort_by_key(|e| (e.entity_group, e.name.clone()));
 
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -611,11 +684,7 @@ impl BuildPanel {
             let group = entry.entity_group;
             let id = entry.id;
             let dtype = entry.data_type();
-            // Profile settings for a non-active slot are read-only (edits target active profile).
-            let is_ro = entry.is_readonly()
-                || (entry.entity_group == 1
-                    && all_instances_loaded
-                    && viewed_profile != active_profile);
+            let is_ro = entry.is_readonly();
             let is_utf8 = entry.is_utf8();
             let constraints = entry.constraints;
             let flags = entry.flags;
@@ -625,12 +694,10 @@ impl BuildPanel {
                 cur_group = Some(group);
                 cur_path_stack.clear();
 
-                let group_label = match group {
-                    0 => "GLOBAL SETTINGS",
-                    1 => "PROFILE",
-                    2 => "HARDWARE",
-                    _ => "OTHER",
-                };
+                let group_label: String = group_names
+                    .get(&group)
+                    .map(|n| n.replace('_', " ").trim().to_uppercase())
+                    .unwrap_or_else(|| format!("GROUP {}", group));
                 let gkey = format!("g:{}", group);
                 let is_collapsed = *self.section_collapsed.get(&gkey).unwrap_or(&false);
                 let chevron = if is_collapsed { "▶" } else { "▼" };
@@ -723,7 +790,7 @@ impl BuildPanel {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .child(div().w(px(32.)).child(editor))
+                                .child(div().w(px(52.)).child(editor))
                                 .child(
                                     div()
                                         .text_xs()
@@ -752,6 +819,7 @@ impl BuildPanel {
                                     window.dispatch_action(Box::new(SelectAll), cx);
                                     let editor = cx.new(|_| InlineEditor {
                                         state: input.clone(),
+                                        small: true, // compact for narrow header context
                                     });
                                     cx.subscribe(
                                         &input,
@@ -809,9 +877,41 @@ impl BuildPanel {
                                 .into_any_element()
                         };
 
-                        // "Restore" button when user has navigated away from the original profile
-                        let restore_btn: Option<AnyElement> = if let Some(orig) = original_profile {
-                            if orig != cur {
+                        // "Set Active" — makes the viewed profile the device's active profile.
+                        // Only shown when viewing a non-active slot.
+                        let set_active_btn: Option<AnyElement> =
+                            if all_instances_loaded && cur != active_profile {
+                                active_profile_id.map(|ap_id| {
+                                    div()
+                                        .id(ElementId::Integer(0xB005u64))
+                                        .px_2()
+                                        .py_px()
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .bg(rgb(0x1f6feb))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(0x388bfd)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if let Some(s) = &mut this.settings {
+                                                s.pending.insert(ap_id, vec![cur]);
+                                                let _ = s
+                                                    .cmd_tx
+                                                    .try_send(SettingsCmd::Set(ap_id, vec![cur]));
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child("Set Active")
+                                        .into_any_element()
+                                })
+                            } else {
+                                None
+                            };
+
+                        // "Go to active" — jump to whichever slot the device is running.
+                        let restore_btn: Option<AnyElement> =
+                            if all_instances_loaded && cur != active_profile {
                                 Some(
                                     div()
                                         .id(ElementId::Integer(0xB004u64))
@@ -826,19 +926,16 @@ impl BuildPanel {
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             if let Some(s) = &mut this.settings {
-                                                s.viewed_profile = orig;
+                                                s.viewed_profile = active_profile;
                                             }
                                             cx.notify();
                                         }))
-                                        .child(format!("↩ {}", orig))
+                                        .child(format!("→ active ({})", active_profile))
                                         .into_any_element(),
                                 )
                             } else {
                                 None
-                            }
-                        } else {
-                            None
-                        };
+                            };
 
                         hdr = hdr.child(
                             div()
@@ -848,6 +945,7 @@ impl BuildPanel {
                                 .child(prev_btn)
                                 .child(centre)
                                 .child(next_btn)
+                                .when_some(set_active_btn, |el, btn| el.child(btn))
                                 .when_some(restore_btn, |el, btn| el.child(btn)),
                         );
                     }
@@ -953,27 +1051,46 @@ impl BuildPanel {
             // For any entity group, if all instances are loaded, prefer the locally-stored
             // instance data for the viewed slot. For entity_group=1 (Profile) the viewed slot
             // is viewed_profile; for all other groups it is always slot 0.
-            let eff_bytes = if all_instances_loaded {
-                let viewed_idx = if entry.entity_group == 1 {
-                    viewed_profile
-                } else {
-                    0u8
-                };
+            let viewed_idx = if entry.entity_group == 1 {
+                viewed_profile
+            } else {
+                0u8
+            };
+            let viewing_active = entry.entity_group != 1 || viewed_profile == active_profile;
+
+            let eff_bytes = if viewing_active {
+                // Active slot: pending → live values → initial snapshot fallback.
                 pending.get(&id).cloned().or_else(|| {
-                    all_instances
-                        .get(&(entry.entity_group, viewed_idx))
-                        .and_then(|m| m.get(&id))
-                        .cloned()
-                        .or_else(|| values.get(&id).cloned())
+                    values.get(&id).cloned().or_else(|| {
+                        all_instances
+                            .get(&(entry.entity_group, viewed_idx))
+                            .and_then(|m| m.get(&id))
+                            .cloned()
+                    })
                 })
             } else {
-                pending.get(&id).or_else(|| values.get(&id)).cloned()
+                // Non-active slot: instance-pending → snapshot.
+                pending_instance
+                    .get(&(viewed_idx, id))
+                    .cloned()
+                    .or_else(|| {
+                        all_instances
+                            .get(&(entry.entity_group, viewed_idx))
+                            .and_then(|m| m.get(&id))
+                            .cloned()
+                    })
             };
-            let has_pending = pending.contains_key(&id);
+            let has_pending = if viewing_active {
+                pending.contains_key(&id)
+            } else {
+                pending_instance.contains_key(&(viewed_idx, id))
+            };
             let display = eff_bytes
                 .as_deref()
                 .map(|b| format_setting_value(entry, b))
                 .unwrap_or_else(|| "—".to_string());
+            // True when display carries no meaningful value (loading or empty field).
+            let display_is_empty = display == "—" || display == "(empty)";
 
             let is_editing = editing_id == Some(id);
             let this_edit_entity = if is_editing {
@@ -1059,6 +1176,8 @@ impl BuildPanel {
                                     constraints,
                                     flags,
                                     is_utf8,
+                                    viewing_active,
+                                    viewed_idx,
                                     cx,
                                 );
                             }))
@@ -1094,7 +1213,12 @@ impl BuildPanel {
                         div()
                             .text_sm()
                             .font_family("monospace")
-                            .text_color(rgb(0x6b7280))
+                            .text_color(if display_is_empty {
+                                rgb(0x3a4350)
+                            } else {
+                                rgb(0x6b7280)
+                            })
+                            .when(display_is_empty, |el| el.italic())
                             .child(display.clone()),
                     )
                     .into_any_element()
@@ -1134,13 +1258,24 @@ impl BuildPanel {
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(s) = &mut this.settings {
-                                            s.pending.insert(id, vec![v]);
+                                            if viewing_active {
+                                                s.pending.insert(id, vec![v]);
+                                            } else {
+                                                s.pending_instance
+                                                    .insert((viewed_idx, id), vec![v]);
+                                            }
                                         }
                                         cx.notify();
                                     }))
                                     .child(vname)
                             })))
-                            .child(apply_button(id, has_pending, cx))
+                            .child(apply_button(
+                                id,
+                                has_pending,
+                                viewing_active,
+                                viewed_idx,
+                                cx,
+                            ))
                             .into_any_element()
                     }
                     10 => {
@@ -1159,12 +1294,23 @@ impl BuildPanel {
                                     .checked(cur)
                                     .on_click(cx.listener(move |this, is_on, _, cx| {
                                         if let Some(s) = &mut this.settings {
-                                            s.pending.insert(id, vec![*is_on as u8]);
+                                            if viewing_active {
+                                                s.pending.insert(id, vec![*is_on as u8]);
+                                            } else {
+                                                s.pending_instance
+                                                    .insert((viewed_idx, id), vec![*is_on as u8]);
+                                            }
                                         }
                                         cx.notify();
                                     })),
                             )
-                            .child(apply_button(id, has_pending, cx))
+                            .child(apply_button(
+                                id,
+                                has_pending,
+                                viewing_active,
+                                viewed_idx,
+                                cx,
+                            ))
                             .into_any_element()
                     }
                     0..=9 => {
@@ -1174,7 +1320,7 @@ impl BuildPanel {
                         let edit_entity = this_edit_entity.clone();
                         let value_or_editor: AnyElement = if is_editing {
                             let edit = edit_entity.unwrap();
-                            div().min_w(px(72.)).child(edit).into_any_element()
+                            div().min_w(px(100.)).child(edit).into_any_element()
                         } else {
                             div()
                                 .id(ElementId::Integer((5u64 << 20) | id as u64))
@@ -1200,6 +1346,7 @@ impl BuildPanel {
                                     window.dispatch_action(Box::new(SelectAll), cx);
                                     let editor = cx.new(|_| InlineEditor {
                                         state: input.clone(),
+                                        small: false,
                                     });
                                     cx.subscribe(
                                         &input,
@@ -1212,6 +1359,8 @@ impl BuildPanel {
                                                     constraints,
                                                     flags,
                                                     is_utf8,
+                                                    viewing_active,
+                                                    viewed_idx,
                                                     cx,
                                                 );
                                             }
@@ -1251,6 +1400,8 @@ impl BuildPanel {
                                                 constraints,
                                                 flags,
                                                 is_utf8,
+                                                viewing_active,
+                                                viewed_idx,
                                                 cx,
                                             );
                                         }))
@@ -1277,7 +1428,7 @@ impl BuildPanel {
                                 )
                                 .into_any_element()
                         } else {
-                            apply_button(id, has_pending, cx)
+                            apply_button(id, has_pending, viewing_active, viewed_idx, cx)
                         };
 
                         div()
@@ -1300,6 +1451,8 @@ impl BuildPanel {
                                             dtype,
                                             constraints,
                                             flags,
+                                            viewing_active,
+                                            viewed_idx,
                                         },
                                         cx,
                                     ))
@@ -1312,6 +1465,8 @@ impl BuildPanel {
                                             dtype,
                                             constraints,
                                             flags,
+                                            viewing_active,
+                                            viewed_idx,
                                         },
                                         cx,
                                     )),
@@ -1340,9 +1495,12 @@ impl BuildPanel {
                                     .cursor_pointer()
                                     .text_color(if has_pending {
                                         rgb(0xfbbf24)
+                                    } else if display_is_empty {
+                                        rgb(0x3a4350)
                                     } else {
                                         rgb(0x8b949e)
                                     })
+                                    .when(display_is_empty, |el| el.italic())
                                     .hover(|s| s.bg(rgb(0x1c2128)).text_color(rgb(0xc9d1d9)))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         let input = cx.new(|cx| {
@@ -1354,6 +1512,7 @@ impl BuildPanel {
                                         window.dispatch_action(Box::new(SelectAll), cx);
                                         let editor = cx.new(|_| InlineEditor {
                                             state: input.clone(),
+                                            small: false,
                                         });
                                         cx.subscribe(
                                             &input,
@@ -1366,6 +1525,8 @@ impl BuildPanel {
                                                         constraints,
                                                         flags,
                                                         is_utf8,
+                                                        viewing_active,
+                                                        viewed_idx,
                                                         cx,
                                                     );
                                                 }
@@ -1379,7 +1540,13 @@ impl BuildPanel {
                                     }))
                                     .child(display.clone()),
                             )
-                            .child(apply_button(id, has_pending, cx))
+                            .child(apply_button(
+                                id,
+                                has_pending,
+                                viewing_active,
+                                viewed_idx,
+                                cx,
+                            ))
                             .into_any_element()
                     }
                     _ => div().flex_1().into_any_element(),
@@ -3137,6 +3304,8 @@ struct StepBtnParams {
     dtype: u8,
     constraints: [u8; 16],
     flags: u8,
+    viewing_active: bool,
+    viewed_idx: u8,
 }
 
 fn step_btn(
@@ -3151,6 +3320,8 @@ fn step_btn(
         dtype,
         constraints,
         flags,
+        viewing_active,
+        viewed_idx,
     } = p;
     div()
         .id(ElementId::Integer(element_id))
@@ -3168,11 +3339,27 @@ fn step_btn(
         .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
         .on_click(cx.listener(move |this, _, _, cx| {
             if let Some(s) = &mut this.settings {
-                let cur = s.pending.get(&id).or_else(|| s.values.get(&id)).cloned();
+                let cur = if viewing_active {
+                    s.pending.get(&id).or_else(|| s.values.get(&id)).cloned()
+                } else {
+                    s.pending_instance
+                        .get(&(viewed_idx, id))
+                        .cloned()
+                        .or_else(|| {
+                            s.all_instances
+                                .get(&(1u8, viewed_idx))
+                                .and_then(|m| m.get(&id))
+                                .cloned()
+                        })
+                };
                 if let Some(cur) = cur
                     && let Some(new_val) = step_numeric_value(dtype, &cur, dir, constraints, flags)
                 {
-                    s.pending.insert(id, new_val);
+                    if viewing_active {
+                        s.pending.insert(id, new_val);
+                    } else {
+                        s.pending_instance.insert((viewed_idx, id), new_val);
+                    }
                 }
             }
             cx.notify();
@@ -3369,7 +3556,13 @@ fn step_numeric_value(
     }
 }
 
-fn apply_button(id: u16, has_pending: bool, cx: &mut gpui::Context<BuildPanel>) -> AnyElement {
+fn apply_button(
+    id: u16,
+    has_pending: bool,
+    viewing_active: bool,
+    viewed_idx: u8,
+    cx: &mut gpui::Context<BuildPanel>,
+) -> AnyElement {
     if has_pending {
         div()
             .id(ElementId::Integer((4u64 << 20) | id as u64))
@@ -3383,10 +3576,18 @@ fn apply_button(id: u16, has_pending: bool, cx: &mut gpui::Context<BuildPanel>) 
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0x2ea043)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(s) = &mut this.settings
-                    && let Some(bytes) = s.pending.get(&id).cloned()
-                {
-                    let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                if let Some(s) = &mut this.settings {
+                    if viewing_active {
+                        if let Some(bytes) = s.pending.get(&id).cloned() {
+                            let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                        }
+                    } else {
+                        if let Some(bytes) = s.pending_instance.get(&(viewed_idx, id)).cloned() {
+                            let _ = s
+                                .cmd_tx
+                                .try_send(SettingsCmd::SetInstance(viewed_idx, id, bytes));
+                        }
+                    }
                 }
                 cx.notify();
             }))
@@ -3397,6 +3598,7 @@ fn apply_button(id: u16, has_pending: bool, cx: &mut gpui::Context<BuildPanel>) 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn commit_inline_edit(
     this: &mut BuildPanel,
     id: u16,
@@ -3404,6 +3606,8 @@ fn commit_inline_edit(
     constraints: [u8; 16],
     flags: u8,
     is_utf8: bool,
+    viewing_active: bool,
+    viewed_idx: u8,
     cx: &mut Context<BuildPanel>,
 ) {
     let text = this.settings.as_ref().and_then(|s| {
@@ -3419,8 +3623,15 @@ fn commit_inline_edit(
         let bytes = parse_setting_value(dtype, &text, constraints, flags, is_utf8);
         if let Some(s) = &mut this.settings {
             if let Some(bytes) = bytes {
-                s.pending.insert(id, bytes.clone());
-                let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                if viewing_active {
+                    s.pending.insert(id, bytes.clone());
+                    let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
+                } else {
+                    s.pending_instance.insert((viewed_idx, id), bytes.clone());
+                    let _ = s
+                        .cmd_tx
+                        .try_send(SettingsCmd::SetInstance(viewed_idx, id, bytes));
+                }
             }
             s.editing = None;
         }
@@ -3680,9 +3891,14 @@ fn format_setting_value(entry: &SchemaEntry, bytes: &[u8]) -> String {
         }
         12 => {
             if entry.is_utf8() {
-                String::from_utf8_lossy(bytes)
+                let s = String::from_utf8_lossy(bytes)
                     .trim_end_matches('\0')
-                    .to_string()
+                    .to_string();
+                if s.is_empty() {
+                    "(empty)".to_string()
+                } else {
+                    s
+                }
             } else {
                 bytes
                     .iter()
@@ -3814,17 +4030,28 @@ fn run_settings_protocol(
     // GetSchema
     send_frame!(MessageType::GetSchemaReq, &[]);
     let mut schema: Vec<SchemaEntry> = Vec::new();
+    let mut group_names: HashMap<u8, String> = HashMap::new();
     loop {
         let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
             let _ = tx.send(SettingsMsg::Done);
             return;
         };
-        if f.msg_type == MessageType::EntityInfo as u8 {
+        if f.msg_type == MessageType::GroupInfo as u8 {
+            if f.payload.len() >= 2 {
+                let group_id = f.payload[0];
+                let name_len = f.payload[1] as usize;
+                if f.payload.len() >= 2 + name_len
+                    && let Ok(name) = std::str::from_utf8(&f.payload[2..2 + name_len])
+                {
+                    group_names.insert(group_id, name.to_string());
+                }
+            }
+        } else if f.msg_type == MessageType::EntityInfo as u8 {
             if let Some(entry) = decode_entity_info(&f.payload) {
                 schema.push(entry);
             }
         } else if f.msg_type == MessageType::SchemaDone as u8 {
-            let _ = tx.send(SettingsMsg::Schema(schema.clone()));
+            let _ = tx.send(SettingsMsg::Schema(schema.clone(), group_names));
             break;
         }
     }
@@ -3941,6 +4168,43 @@ fn run_settings_protocol(
                     }
                     _ => {
                         let _ = tx.send(SettingsMsg::SetErr(id, "No response".to_string()));
+                    }
+                }
+            }
+            Ok(SettingsCmd::SetInstance(instance_idx, id, bytes)) => {
+                // [instance_idx: u8][setting_id: u16LE][value_len: u8][value...]
+                let len = bytes.len().min(64);
+                let mut payload = [0u8; 1 + 2 + 1 + 64];
+                payload[0] = instance_idx;
+                payload[1..3].copy_from_slice(&id.to_le_bytes());
+                payload[3] = len as u8;
+                payload[4..4 + len].copy_from_slice(&bytes[..len]);
+                send_frame!(MessageType::SetInstanceReq, &payload[..4 + len]);
+
+                match read_next_proto_frame(
+                    &mut port,
+                    &mut cobs,
+                    &mut buf,
+                    Duration::from_secs(2),
+                    &rx,
+                ) {
+                    Some(f) if f.msg_type == MessageType::SetResp as u8 => {
+                        let _ = tx.send(SettingsMsg::SetInstanceOk(instance_idx, id));
+                    }
+                    Some(f) if f.msg_type == MessageType::Error as u8 => {
+                        let code = f.payload.first().copied().unwrap_or(0);
+                        let _ = tx.send(SettingsMsg::SetInstanceErr(
+                            instance_idx,
+                            id,
+                            format!("Error code {}", code),
+                        ));
+                    }
+                    _ => {
+                        let _ = tx.send(SettingsMsg::SetInstanceErr(
+                            instance_idx,
+                            id,
+                            "No response".to_string(),
+                        ));
                     }
                 }
             }

@@ -10,14 +10,16 @@ use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-use crate::boards::{all_setting_descriptors, dispatch_get, find_setting_descriptor};
+use crate::boards::{
+    all_entity_group_names, all_setting_descriptors, dispatch_get, find_setting_descriptor,
+};
 use supren_protocol::{
     DataType,
     codec::{
         ENTITY_INFO_MAX_SIZE, EVENT_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, decode_request,
-        encode_entity_info, encode_error, encode_event, encode_get_all_done, encode_list_subs_resp,
-        encode_reset_all_resp, encode_sub_resp, encode_sync_resp, encode_value_chunk,
-        encode_value_resp,
+        encode_entity_info, encode_error, encode_event, encode_get_all_done, encode_group_info,
+        encode_list_subs_resp, encode_reset_all_resp, encode_sub_resp, encode_sync_resp,
+        encode_value_chunk, encode_value_resp,
     },
     frame::{CobsDecoder, MAX_FRAME_SIZE, decode_frame, encode_frame},
     messages::{ErrorCode, MessageType},
@@ -458,11 +460,23 @@ async fn send_schema<'d, D: embassy_usb::driver::Driver<'d>>(
     class: &mut CdcAcmClass<'d, D>,
     seq: u8,
 ) -> Result<(), ()> {
-    let descriptors = all_setting_descriptors();
     let mut payload_buf = [0u8; ENTITY_INFO_MAX_SIZE];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
-    for desc in descriptors {
+    // Send group names first so the GUI can label groups without hardcoded mappings.
+    for (name, entity_group) in all_entity_group_names() {
+        let payload_len = encode_group_info(entity_group, name, &mut payload_buf);
+        send_frame(
+            class,
+            MessageType::GroupInfo,
+            seq,
+            &payload_buf[..payload_len],
+            &mut out_buf,
+        )
+        .await?;
+    }
+
+    for desc in all_setting_descriptors() {
         let payload_len = encode_entity_info(desc, &mut payload_buf);
         send_frame(
             class,

@@ -12,13 +12,12 @@ define_settings! {
     pub struct GlobalSettings {
         #[readonly]
         version: u16 = VERSION,
-        active_profile: u8 = 0 in 0..=63,
         auto_save_interval: u8 = 10 in 0..=60,
         target_fps: u16 = 60 in 10..=120,
         volume: u8 = 25 in 0..=100,
         startup_time_ms: u16 = 3000 in 0..=10000,
         animation_time_ms: u16 = 2000 in 0..=5000,
-        overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO clean up this setting and find more valid clock settings
+        overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO find more valid clock settings
     }
 
     pub struct Profile {
@@ -32,6 +31,6 @@ define_settings! {
 
     registry {
         global_settings: GlobalSettings,
-        profiles: Profile[64] indexed_by(global_settings.active_profile),
+        profiles: Profile[NUM_PROFILES],
     }
 }

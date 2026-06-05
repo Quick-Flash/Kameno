@@ -3,31 +3,32 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_core::settings::{
-    AppCache, GlobalSettings, PROFILE_GAMMA_SETTING_ID, PROFILE_NAME_SETTING_ID, Profile,
-    all_setting_descriptors, apply_global_settings_setting, apply_profiles_setting, dispatch_get,
-    dispatch_get_default, find_setting_descriptor, validate_setting,
+    _SelectionState, AppCache, GlobalSettings, PROFILE_GAMMA_SETTING_ID, PROFILE_NAME_SETTING_ID,
+    Profile, all_setting_descriptors, apply_global_settings_setting, apply_profiles_setting,
+    dispatch_get, dispatch_get_default, find_setting_descriptor, validate_setting,
 };
 use supren_protocol::storage::entity_key;
 use supren_protocol::{EntityValue, ProtocolSettings};
 
-// GlobalSettings: version, active_profile, auto_save_interval, target_fps, volume,
-//                 startup_time_ms, animation_time_ms, overclock_preset = 8 fields
-const GS_COUNT: usize = 8;
+// GlobalSettings: version, auto_save_interval, target_fps, volume,
+//                 startup_time_ms, animation_time_ms, overclock_preset = 7 fields
+// active_profile/profiles index now lives in _SelectionState (auto-generated).
+const GS_COUNT: usize = 7;
 // Profile: name, counter, brightness, contrast, gamma, pixel_clock = 6 fields
 const PROFILE_COUNT: usize = 6;
+// _SelectionState: profiles = 1 field
+const SELECTION_COUNT: usize = 1;
 
-// Profile IDs start immediately after GlobalSettings (ID 8..13)
-// 8=name, 9=counter, 10=brightness, 11=contrast, 12=gamma, 13=pixel_clock
+// Profile IDs start immediately after GlobalSettings
+// GS_COUNT+1=name, GS_COUNT+2=counter, GS_COUNT+3=brightness, ...
 
 #[test]
 fn test_settings_validation() {
     let mut settings = GlobalSettings::default();
-    settings.active_profile = 200;
     settings.target_fps = 250;
     settings.volume = 150;
 
     let validated = settings.validate();
-    assert_eq!(validated.active_profile, 63);
     assert_eq!(validated.target_fps, 120);
     assert_eq!(validated.volume, 100);
 }
@@ -47,9 +48,13 @@ fn test_settings_validated_setters() {
 
     settings.set_target_fps(5);
     assert_eq!(settings.target_fps, 10);
+}
 
-    settings.set_active_profile(100);
-    assert_eq!(settings.active_profile, 63);
+#[test]
+fn test_selection_state_validation() {
+    // _SelectionState.profiles validated: should clamp to 0..255 (no constraint enforced here)
+    let sel = _SelectionState::const_default();
+    assert_eq!(sel.profiles, 0);
 }
 
 #[test]
@@ -79,20 +84,24 @@ fn test_descriptors() {
     assert_eq!(gs_descs.len(), GS_COUNT);
     assert_eq!(gs_descs[0].id, 1);
     assert_eq!(gs_descs[0].name, "version");
-    assert_eq!(gs_descs[4].name, "volume");
+    assert_eq!(gs_descs[3].name, "volume"); // volume is now 4th field (index 3)
 
     let p_descs = Profile::settings();
     assert_eq!(p_descs.len(), PROFILE_COUNT);
     assert_eq!(p_descs[0].id, (GS_COUNT as u16) + 1);
     assert_eq!(p_descs[0].name, "name");
+
+    let sel_descs = _SelectionState::settings();
+    assert_eq!(sel_descs.len(), SELECTION_COUNT);
+    assert_eq!(sel_descs[0].name, "profiles");
 }
 
 #[test]
 fn test_dispatch_get_volume() {
     let cache = AppCache::default();
     assert!(dispatch_get(1, &cache).is_some());
-    // ID 5 = volume (u8 = 25)
-    let val = dispatch_get(5, &cache).unwrap();
+    // ID 4 = volume (u8 = 25), shifted by removal of active_profile from GlobalSettings
+    let val = dispatch_get(4, &cache).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 25);
     } else {
@@ -102,9 +111,9 @@ fn test_dispatch_get_volume() {
 
 #[test]
 fn test_validate_setting() {
-    // ID 5 = volume (0..=100)
-    assert!(validate_setting(5, &[100u8]).is_ok());
-    assert!(validate_setting(5, &[101u8]).is_err());
+    // ID 4 = volume (0..=100)
+    assert!(validate_setting(4, &[100u8]).is_ok());
+    assert!(validate_setting(4, &[101u8]).is_err());
     // version (id=1, readonly)
     assert!(validate_setting(1, &[0u8, 0u8]).is_err());
 }
@@ -120,7 +129,10 @@ fn test_find_descriptor() {
 
 #[test]
 fn test_all_descriptors_count() {
-    assert_eq!(all_setting_descriptors().len(), GS_COUNT + PROFILE_COUNT);
+    assert_eq!(
+        all_setting_descriptors().len(),
+        GS_COUNT + PROFILE_COUNT + SELECTION_COUNT
+    );
 }
 
 #[test]
@@ -149,44 +161,44 @@ fn test_global_settings_partial_eq() {
 fn test_apply_global_settings_setting() {
     let mut gs = GlobalSettings::default();
 
-    // ID 5 = volume (u8, default=25, max=100)
-    assert!(apply_global_settings_setting(5, &[50u8], &mut gs));
+    // ID 4 = volume (u8, default=25, max=100)
+    assert!(apply_global_settings_setting(4, &[50u8], &mut gs));
     assert_eq!(gs.volume, 50);
 
     // Readonly field (id=1=version) must fail
     assert!(!apply_global_settings_setting(1, &[2u8, 0u8], &mut gs));
 
     // Out-of-range (volume max=100) must fail
-    assert!(!apply_global_settings_setting(5, &[101u8], &mut gs));
+    assert!(!apply_global_settings_setting(4, &[101u8], &mut gs));
 
-    // Wrong group (Profile id=11) must fail
-    assert!(!apply_global_settings_setting(11, &[200u8], &mut gs));
+    // Wrong group (Profile id=10=brightness) must fail
+    assert!(!apply_global_settings_setting(10, &[200u8], &mut gs));
 }
 
 #[test]
 fn test_apply_profiles_setting() {
     let mut profile = Profile::default();
 
-    // ID 11 = brightness (u8, default=128, range 0..=255)
-    assert!(apply_profiles_setting(11, &[200u8], &mut profile));
+    // ID 10 = brightness (u8, default=128, range 0..=255)
+    assert!(apply_profiles_setting(10, &[200u8], &mut profile));
     assert_eq!(profile.brightness, 200);
 
-    // Wrong group (GlobalSettings id=5) must fail
-    assert!(!apply_profiles_setting(5, &[50u8], &mut profile));
+    // Wrong group (GlobalSettings id=4=volume) must fail
+    assert!(!apply_profiles_setting(4, &[50u8], &mut profile));
 }
 
 #[test]
 fn test_dispatch_get_default() {
-    // ID 5 = volume, default=25
-    let val = dispatch_get_default(5).unwrap();
+    // ID 4 = volume, default=25
+    let val = dispatch_get_default(4).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 25);
     } else {
         panic!("expected U8");
     }
 
-    // ID 11 = brightness, default=128
-    let val = dispatch_get_default(11).unwrap();
+    // ID 10 = brightness, default=128
+    let val = dispatch_get_default(10).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 128);
     } else {

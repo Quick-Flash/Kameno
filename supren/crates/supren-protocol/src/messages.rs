@@ -11,6 +11,10 @@ pub enum MessageType {
     GetSchemaReq = 0x10,
     EntityInfo = 0x11,
     SchemaDone = 0x12,
+    /// Entity group metadata — name for a group id.
+    /// Payload: [entity_group: u8, name_len: u8, name: N bytes]
+    /// Sent before EntityInfo frames in the GetSchema response stream.
+    GroupInfo = 0x13,
 
     DescribeReq = 0x20,
     DescribeResp = 0x21,
@@ -20,6 +24,10 @@ pub enum MessageType {
 
     SetReq = 0x40,
     SetResp = 0x41,
+    /// Write a setting to a specific entity instance without changing the active selection.
+    /// Payload: [instance_idx: u8, setting_id: u16LE, value_len: u8, value...]
+    /// Response: SetResp (same format as a normal Set).
+    SetInstanceReq = 0x42,
 
     ReadReq = 0x50,
     ReadResp = 0x51,
@@ -68,12 +76,14 @@ impl MessageType {
             0x10 => Some(Self::GetSchemaReq),
             0x11 => Some(Self::EntityInfo),
             0x12 => Some(Self::SchemaDone),
+            0x13 => Some(Self::GroupInfo),
             0x20 => Some(Self::DescribeReq),
             0x21 => Some(Self::DescribeResp),
             0x30 => Some(Self::GetReq),
             0x31 => Some(Self::GetResp),
             0x40 => Some(Self::SetReq),
             0x41 => Some(Self::SetResp),
+            0x42 => Some(Self::SetInstanceReq),
             0x50 => Some(Self::ReadReq),
             0x51 => Some(Self::ReadResp),
             0x60 => Some(Self::SubReq),
@@ -114,6 +124,12 @@ pub enum Request {
         id: u16,
     },
     Set {
+        id: u16,
+        value: [u8; crate::entity::MAX_BYTES_LEN],
+        len: usize,
+    },
+    SetInstance {
+        instance_idx: u8,
         id: u16,
         value: [u8; crate::entity::MAX_BYTES_LEN],
         len: usize,

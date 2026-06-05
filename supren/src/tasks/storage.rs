@@ -120,7 +120,7 @@ pub async fn init_storage<D>(
     D: dma::ChannelInstance + 'static,
     crate::Irqs: embassy_rp::interrupt::typelevel::Binding<
             <D as dma::ChannelInstance>::Interrupt,
-            embassy_rp::dma::InterruptHandler<D>,
+            dma::InterruptHandler<D>,
         >,
 {
     let flash = Flash::<_, Async, { FLASH_SIZE }>::new(flash_peripheral, dma, _irq);
@@ -346,10 +346,7 @@ pub fn get_cached_app_cache() -> &'static AppCache {
     let ptr_usize = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
     // Zero pointer means init_storage has not run. Panic in both debug and release — a null
     // deref here is UB; a panic at least gives a defined failure mode.
-    assert!(
-        ptr_usize != 0,
-        "get_cached_app_cache called before init_storage"
-    );
+    assert_ne!(ptr_usize, 0, "get_cached_app_cache called before init_storage");
     let ptr = ptr_usize as *const AppCache;
     unsafe { &*ptr }
 }

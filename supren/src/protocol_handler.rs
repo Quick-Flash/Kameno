@@ -7,6 +7,7 @@ use crate::boards::{
     find_setting_descriptor,
 };
 use crate::tasks::storage::{StorageError, get_cached_app_cache};
+use supren_core::settings::apply_profiles_setting;
 use supren_protocol::{
     codec::{
         encode_entity_info, encode_error, encode_hello_resp, encode_set_multiple_resp,
@@ -100,6 +101,71 @@ pub async fn handle_request(
                 Err(StorageError::InvalidProfileIndex) => {
                     let err_len = encode_error(ErrorCode::OutOfRange as u8, Some(id), response_buf);
                     Some((MessageType::Error, err_len))
+                }
+                Err(StorageError::QueueFull) => {
+                    let err_len = encode_error(ErrorCode::QueueFull as u8, Some(id), response_buf);
+                    Some((MessageType::Error, err_len))
+                }
+                Err(_) => {
+                    let err_len =
+                        encode_error(ErrorCode::StorageFailed as u8, Some(id), response_buf);
+                    Some((MessageType::Error, err_len))
+                }
+            }
+        }
+
+        Request::SetInstance {
+            instance_idx,
+            id,
+            value,
+            len,
+        } => {
+            use supren_core::settings::Profile;
+            use supren_protocol::storage::{StorageEntity, entity_key};
+
+            let bytes = &value[..len];
+
+            let Some(desc) = find_setting_descriptor(id) else {
+                let err_len = encode_error(ErrorCode::InvalidEntity as u8, Some(id), response_buf);
+                return Some((MessageType::Error, err_len));
+            };
+            if desc.is_readonly() {
+                let err_len = encode_error(ErrorCode::ReadOnly as u8, Some(id), response_buf);
+                return Some((MessageType::Error, err_len));
+            }
+            if desc.validate_bytes(bytes).is_err() {
+                let err_len = encode_error(ErrorCode::OutOfRange as u8, Some(id), response_buf);
+                return Some((MessageType::Error, err_len));
+            }
+
+            // Only entity_group 1 (Profile) is instanced; reject anything else.
+            if desc.entity_group != 1
+                || instance_idx as usize >= <Profile as StorageEntity>::INSTANCE_COUNT
+            {
+                let err_len = encode_error(ErrorCode::InvalidEntity as u8, Some(id), response_buf);
+                return Some((MessageType::Error, err_len));
+            }
+
+            let key = entity_key::<Profile>(Some(instance_idx as usize));
+            let mut profile = crate::tasks::storage::load_value::<Profile>(key)
+                .await
+                .unwrap_or_default()
+                .validate();
+            apply_profiles_setting(id, bytes, &mut profile);
+
+            match crate::tasks::storage::try_queue_flash_write(key, &profile) {
+                Ok(()) => {
+                    // If this is the active slot, also update the live cache.
+                    let active = crate::tasks::storage::get_cached_app_cache()
+                        ._selection
+                        .profiles;
+                    if instance_idx == active
+                        && let Ok(()) =
+                            crate::boards::update_and_queue_profiles(|p| *p = profile).await
+                    {
+                    }
+                    let resp_len = encode_set_resp(id, response_buf);
+                    Some((MessageType::SetResp, resp_len))
                 }
                 Err(StorageError::QueueFull) => {
                     let err_len = encode_error(ErrorCode::QueueFull as u8, Some(id), response_buf);

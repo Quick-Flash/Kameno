@@ -17,10 +17,7 @@ pub fn extend_registry_impl(input: TokenStream) -> TokenStream {
         Ok(p) => p,
         Err(e) => return e.to_compile_error(),
     };
-    match generate(parsed) {
-        Ok(ts) => ts,
-        Err(e) => e.to_compile_error(),
-    }
+    generate(parsed).unwrap_or_else(|e| e.to_compile_error())
 }
 
 // ============================================================================
@@ -37,6 +34,7 @@ struct ExtendEntry {
     field_name: Ident,
     ty: Path,
     instances: usize,
+    instances_ts: TokenStream,
 }
 
 // ============================================================================
@@ -73,18 +71,32 @@ impl Parse for ExtendInput {
                     let field_name: Ident = content.parse()?;
                     content.parse::<Token![:]>()?;
                     let ty: Path = content.parse()?;
-                    let instances = if content.peek(syn::token::Bracket) {
+                    let (instances, instances_ts) = if content.peek(syn::token::Bracket) {
                         let bracket;
                         syn::bracketed!(bracket in content);
-                        let n: syn::LitInt = bracket.parse()?;
-                        n.base10_parse::<usize>()?
+                        if bracket.peek(syn::LitInt) {
+                            let n: syn::LitInt = bracket.parse()?;
+                            let v = n.base10_parse::<usize>()?;
+                            (v, quote! { #n })
+                        } else {
+                            let const_path: syn::Path = bracket.parse()?;
+                            if bracket.peek(Token![=]) {
+                                bracket.parse::<Token![=]>()?;
+                                let hint: syn::LitInt = bracket.parse()?;
+                                let v = hint.base10_parse::<usize>()?;
+                                (v, quote! { #const_path })
+                            } else {
+                                (0usize, quote! { #const_path })
+                            }
+                        }
                     } else {
-                        1
+                        (1usize, quote! { 1usize })
                     };
                     entries.push(ExtendEntry {
                         field_name,
                         ty,
                         instances,
+                        instances_ts,
                     });
                     if content.peek(Token![,]) {
                         content.parse::<Token![,]>()?;
@@ -174,6 +186,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
         let instances = entry.instances;
+        let instances_ts = &entry.instances_ts;
         let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
         let s = input.structs.iter().find(|s| s.name == ty_name).unwrap();
         let struct_ident = &s.name;
@@ -259,7 +272,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
                 impl supren_protocol::storage::StorageEntity for #ty {
                     const STORAGE_KEY: u16 = #storage_key_ts;
                     const IS_INSTANCED: bool = true;
-                    const INSTANCE_COUNT: usize = #instances;
+                    const INSTANCE_COUNT: usize = #instances_ts;
                 }
             });
         }
@@ -479,17 +492,24 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
             }
         });
 
-        storage_key_offset += instances as u16;
+        let key_advance: u16 = if instances > 0 {
+            instances as u16
+        } else {
+            256u16
+        };
+        storage_key_offset += key_advance;
 
-        // entity_instance_count arm for this extended group (local offset index)
-        ext_instance_count_arms.push(quote! { #group_offset => #instances });
+        // entity_instance_count arm for this extended group (generated into regular fn, no $crate)
+        ext_instance_count_arms.push(quote! {
+            #group_offset => <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT
+        });
 
         // load_instance_into_cache arm — only for multi-instance extended groups
-        if instances > 1 {
+        if instances != 1 {
             let active_field = format_ident!("active_{}", field_name);
             ext_load_instance_arms.push(quote! {
                 #group_offset => {
-                    if __idx < #instances {
+                    if __idx < <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
                         let __key = supren_protocol::storage::entity_key::<#ty>(Some(__idx));
                         if let Some(__val) = crate::tasks::storage::load_value::<#ty>(__key).await {
                             cache.#active_field = __val;
@@ -502,6 +522,33 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
 
     let hw_total_leaves = running_leaf as usize;
     let hw_count_lit = Literal::usize_unsuffixed(hw_total_leaves);
+
+    // Extension entity group names — one entry per hw registry entry.
+    // Base group names come from #base::ENTITY_GROUP_NAMES; no runtime copying needed.
+    let hw_group_count = input.registry.len();
+    let hw_group_count_lit = Literal::usize_unsuffixed(hw_group_count);
+    let mut hw_group_name_entries: Vec<TokenStream> = Vec::new();
+    for (group_offset_usize, entry) in input.registry.iter().enumerate() {
+        let name_str = entry.field_name.to_string();
+        let offset_u8 = group_offset_usize as u8;
+        hw_group_name_entries.push(quote! {
+            (#name_str, #base::SETTINGS_ENTITY_GROUP_COUNT + #offset_u8)
+        });
+    }
+    let all_entity_group_names = quote! {
+        static _EXT_ENTITY_GROUP_NAMES: [(&'static str, u8); #hw_group_count_lit] = [
+            #(#hw_group_name_entries),*
+        ];
+        pub fn all_entity_group_names()
+            -> core::iter::Chain<
+                core::iter::Copied<core::slice::Iter<'static, (&'static str, u8)>>,
+                core::iter::Copied<core::slice::Iter<'static, (&'static str, u8)>>,
+            >
+        {
+            #base::ENTITY_GROUP_NAMES.iter().copied()
+                .chain(_EXT_ENTITY_GROUP_NAMES.iter().copied())
+        }
+    };
 
     // Combined descriptor const + static
     let combined_descriptors = quote! {
@@ -551,6 +598,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
             cache_defaults.push(quote! { #active_name: #ty::const_default() });
         }
     }
+    // _selection is in the base AppCache (accessed via Deref); no extra field needed here.
 
     let app_cache = quote! {
         #[derive(Copy, Clone)]
@@ -787,6 +835,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         #storage_size_consts
         #app_cache
         #dispatch
+        #all_entity_group_names
         #init_fn
         #update_fns_block
         #(#ext_accessor_fns)*

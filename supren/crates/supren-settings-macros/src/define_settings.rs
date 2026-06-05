@@ -96,10 +96,12 @@ pub(crate) struct RegistryDef {
 pub(crate) struct RegistryEntry {
     pub(crate) field_name: Ident,
     pub(crate) ty: Path,
+    /// Numeric instance count if known at macro-expansion time; 0 means const-only (unknown).
+    /// Multi-instance entries (is_multi=true) use a separate auto-generated _SelectionState
+    /// to track the active index, instead of a field in a user-defined struct.
     pub(crate) instances: usize,
-    /// For instanced entries: (parent_entity_field, index_subfield_on_parent)
-    /// e.g. `indexed_by(global_settings.active_profile)` → (global_settings, active_profile)
-    pub(crate) indexed_by: Option<(Ident, Ident)>,
+    /// Token stream for the instance count expression (e.g. `64` or `NUM_PROFILES`).
+    pub(crate) instances_ts: TokenStream,
 }
 
 // ============================================================================
@@ -370,36 +372,48 @@ impl Parse for RegistryEntry {
         let field_name: Ident = input.parse()?;
         input.parse::<Token![:]>()?;
         let ty: Path = input.parse()?;
-        let instances = if input.peek(syn::token::Bracket) {
+        let (instances, instances_ts) = if input.peek(syn::token::Bracket) {
             let bracket_content;
             syn::bracketed!(bracket_content in input);
-            let n: syn::LitInt = bracket_content.parse()?;
-            n.base10_parse::<usize>()?
+            if bracket_content.peek(syn::LitInt) {
+                // Plain literal: Profile[64]
+                let n: syn::LitInt = bracket_content.parse()?;
+                let v = n.base10_parse::<usize>()?;
+                (v, quote! { #n })
+            } else {
+                // Const name only:  Profile[NUM_PROFILES]
+                // or legacy hint:   Profile[NUM_PROFILES = 64]
+                let const_path: syn::Path = bracket_content.parse()?;
+                if bracket_content.peek(Token![=]) {
+                    // Keep legacy hint form for backward compat during migration
+                    bracket_content.parse::<Token![=]>()?;
+                    let hint: syn::LitInt = bracket_content.parse()?;
+                    let v = hint.base10_parse::<usize>()?;
+                    (v, quote! { #const_path })
+                } else {
+                    // Pure const — count unknown at macro time; reserve 256 storage key slots
+                    (0usize, quote! { #const_path })
+                }
+            }
         } else {
-            1
+            (1usize, quote! { 1usize })
         };
-        let indexed_by = if input.peek(syn::Ident) {
+        // Consume (and ignore) a trailing `indexed_by(...)` if present, for backward compat.
+        if input.peek(syn::Ident) {
             let fork = input.fork();
             let kw: syn::Ident = fork.parse()?;
             if kw == "indexed_by" {
                 input.parse::<syn::Ident>()?;
-                let content;
-                syn::parenthesized!(content in input);
-                let parent: Ident = content.parse()?;
-                content.parse::<Token![.]>()?;
-                let subfield: Ident = content.parse()?;
-                Some((parent, subfield))
-            } else {
-                None
+                let _drop;
+                syn::parenthesized!(_drop in input);
+                let _: TokenStream = _drop.parse()?;
             }
-        } else {
-            None
-        };
+        }
         Ok(RegistryEntry {
             field_name,
             ty,
             instances,
-            indexed_by,
+            instances_ts,
         })
     }
 }
@@ -1078,6 +1092,15 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     }
 
     type StructMeta = (String, u8, u16, usize, usize);
+    // Collect multi-instance entries — these get a field in _SelectionState
+    let multi_entries: Vec<&RegistryEntry> = input
+        .registry
+        .entries
+        .iter()
+        .filter(|e| e.instances != 1)
+        .collect();
+    let selection_group_idx: u8 = input.registry.entries.len() as u8;
+
     let mut meta_list: Vec<StructMeta> = Vec::new();
     let mut next_id: u16 = 1;
     let mut cumulative: usize = 0;
@@ -1090,6 +1113,20 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         next_id += leaf_count as u16;
         cumulative += leaf_count;
     }
+
+    // _SelectionState has one u8 field per multi-instance registry entry.
+    let selection_leaf_count = multi_entries.len();
+    let selection_first_id = next_id;
+    let selection_cumulative = cumulative;
+    next_id += selection_leaf_count as u16;
+    cumulative += selection_leaf_count;
+
+    // Pre-compute selection group constants used in ProtocolSettings impls and descriptor tokens.
+    let selection_n_fields_lit = proc_macro2::Literal::usize_unsuffixed(selection_leaf_count);
+    let _sel_group_idx = selection_group_idx; // used only in generate_dispatch
+    let _sel_first_id = selection_first_id; // reserved for future schema hash extension
+    let sel_cumul = selection_cumulative;
+    let sel_end = sel_cumul + selection_leaf_count;
 
     let total_descriptor_count = cumulative;
 
@@ -1110,12 +1147,19 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             current_id += leaves.len() as u16;
         }
     }
+    // ID constants for _SelectionState fields (one per multi-instance entry)
+    for (id_offset, entry) in multi_entries.iter().enumerate() {
+        let sel_id = selection_first_id + id_offset as u16;
+        let fname_upper = entry.field_name.to_string().to_uppercase();
+        let const_ident = format_ident!("SELECTION_STATE_{}_SETTING_ID", fname_upper);
+        id_constants.push(quote! { pub const #const_ident: u16 = #sel_id; });
+    }
 
     // Schema hash: FNV-1a over all descriptor data, computed at macro expansion time
     let schema_hash = compute_schema_hash(&meta_list, &input.structs);
     let schema_hash_const = quote! { pub const SCHEMA_HASH: u32 = #schema_hash; };
 
-    // Global descriptor static
+    // Global descriptor static — user entities + _SelectionState
     let mut all_descriptor_tokens: Vec<TokenStream> = Vec::new();
     for (ty_name, entity_group, first_id, _, _) in &meta_list {
         let s = input.structs.iter().find(|s| s.name == ty_name).unwrap();
@@ -1152,6 +1196,36 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             }
         }
     }
+    // _SelectionState descriptors: one u8 field per multi-instance entry.
+    // flags = 0x08 (has_max); constraint c[1] = count-1 (evaluated at Rust compile time).
+    for (slot_idx, entry) in multi_entries.iter().enumerate() {
+        {
+            let sel_id = selection_first_id + slot_idx as u16;
+            let name_str = entry.field_name.to_string();
+            let slot_idx_lit = slot_idx as u16;
+            let instances_ts = &entry.instances_ts;
+            let ty = &entry.ty;
+            all_descriptor_tokens.push(quote! {
+                supren_protocol::SettingDescriptor {
+                    id: #sel_id,
+                    name: #name_str,
+                    entity_group: #selection_group_idx,
+                    flags: 0x08u8, // has_max
+                    field_offset: #slot_idx_lit,
+                    constraints: const {
+                        let mut c = [0u8; 16];
+                        // max = INSTANCE_COUNT - 1, evaluated by Rust compiler
+                        c[1] = (<#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT as u8)
+                            .wrapping_sub(1);
+                        // Suppress unused warning when instances_ts is a literal
+                        let _ = (#instances_ts as usize);
+                        c
+                    },
+                    enum_variants: None,
+                }
+            });
+        }
+    }
 
     let all_descriptors_static = quote! {
         pub const ALL_SETTING_DESCRIPTORS: [supren_protocol::SettingDescriptor; #total_descriptor_count] = [
@@ -1167,7 +1241,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         struct_tokens.push(generate_struct(s)?);
     }
 
-    // ProtocolSettings impls
+    // ProtocolSettings impls for user entities
     let mut protocol_impls: Vec<TokenStream> = Vec::new();
     for (ty_name, _group, _first_id, leaf_count, start_idx) in &meta_list {
         let struct_ident = format_ident!("{}", ty_name);
@@ -1184,6 +1258,16 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             }
         });
     }
+    // ProtocolSettings for _SelectionState (added after user descriptors)
+    protocol_impls.push(quote! {
+        impl supren_protocol::ProtocolSettings for _SelectionState {
+            const DESCRIPTOR_COUNT: usize = #selection_n_fields_lit;
+            fn settings() -> &'static [supren_protocol::SettingDescriptor] {
+                &_DESCRIPTORS_STATIC[#sel_cumul..#sel_end]
+            }
+            fn groups() -> &'static [supren_protocol::GroupInfo] { &[] }
+        }
+    });
 
     // StorageEntity impls + AppCache + storage size constants
     let mut storage_impls: Vec<TokenStream> = Vec::new();
@@ -1193,54 +1277,125 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     let mut usage_terms: Vec<TokenStream> = Vec::new();
     let mut init_info_entries: Vec<TokenStream> = Vec::new();
     let mut serialize_arms: Vec<TokenStream> = Vec::new();
-    let mut storage_key: u16 = 1;
+    // STORAGE_KEY for each entity is generated as a chained const expression so that
+    // Rust evaluates it correctly even when the count is a named constant (not a literal).
+    //   Entry 0: STORAGE_KEY = 1
+    //   Entry N: STORAGE_KEY = <PrevTy as StorageEntity>::STORAGE_KEY
+    //                        + <PrevTy as StorageEntity>::INSTANCE_COUNT as u16
+    // This means NUM_PROFILES=64 produces the correct key (not the 256 that a macro-time
+    // reservation would give), because INSTANCE_COUNT is resolved by Rust's const eval.
+    let mut prev_ty: Option<&syn::Path> = None;
 
     for (entry_idx, entry) in input.registry.entries.iter().enumerate() {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
         let instances = entry.instances;
-        let entry_key = storage_key;
+        let instances_ts = &entry.instances_ts;
+        let is_multi = instances != 1;
 
-        // Instanced entities: only init instance 0 during factory reset.
-        // Other instances load with const_default() on demand via unwrap_or_default().
-        let init_count = if instances == 1 { instances } else { 1usize };
-        init_info_entries.push(quote! { (#entry_key, #init_count) });
+        // STORAGE_KEY as a Rust const expression (no macro-time literal needed)
+        let storage_key_expr: TokenStream = if let Some(prev) = prev_ty {
+            quote! {
+                <#prev as supren_protocol::storage::StorageEntity>::STORAGE_KEY
+                    + <#prev as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT as u16
+            }
+        } else {
+            quote! { 1u16 }
+        };
+
+        // init_info_entries: use the const expression for the key
+        init_info_entries.push(quote! { (#storage_key_expr, 1usize) });
         serialize_arms.push(quote! {
             #entry_idx => postcard::to_slice(&#ty::const_default(), __buf).map(|b| b.len()).unwrap_or(0)
         });
 
-        if instances == 1 {
+        if !is_multi {
             storage_impls.push(quote! {
                 impl supren_protocol::storage::StorageEntity for #ty {
-                    const STORAGE_KEY: u16 = #storage_key;
+                    const STORAGE_KEY: u16 = #storage_key_expr;
                 }
             });
             cache_fields.push(quote! { pub #field_name: #ty });
             cache_defaults.push(quote! { #field_name: #ty::const_default() });
-            storage_key += 1;
         } else {
             storage_impls.push(quote! {
                 impl supren_protocol::storage::StorageEntity for #ty {
-                    const STORAGE_KEY: u16 = #storage_key;
+                    const STORAGE_KEY: u16 = #storage_key_expr;
                     const IS_INSTANCED: bool = true;
-                    const INSTANCE_COUNT: usize = #instances;
+                    const INSTANCE_COUNT: usize = #instances_ts;
                 }
             });
             let active_name = format_ident!("active_{}", field_name);
             cache_fields.push(quote! { pub #active_name: #ty });
             cache_defaults.push(quote! { #active_name: #ty::const_default() });
-            storage_key += instances as u16;
         }
 
         max_size_stmts.push(quote! {
             { let s = <#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE; if s > __max { __max = s; } }
         });
         usage_terms.push(quote! {
-            + __aligned(<#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE) * #instances
+            + __aligned(<#ty as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE)
+              * <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT
         });
+
+        prev_ty = Some(ty);
     }
 
-    let n_entries = input.registry.entries.len();
+    // _SelectionState storage key: chains from the last user entity, also using const eval.
+    let selection_storage_key_expr: TokenStream = if let Some(prev) = prev_ty {
+        quote! {
+            <#prev as supren_protocol::storage::StorageEntity>::STORAGE_KEY
+                + <#prev as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT as u16
+        }
+    } else {
+        quote! { 1u16 }
+    };
+
+    let n_entries = input.registry.entries.len() + 1; // +1 for _SelectionState
+    // Add _SelectionState to storage/cache/init infrastructure.
+    // (sel_group_idx, sel_cumul, sel_end, selection_n_fields_lit defined above at meta_list time)
+    let sel_field_names: Vec<Ident> = multi_entries.iter().map(|e| e.field_name.clone()).collect();
+    let sel_field_tys: Vec<TokenStream> = sel_field_names.iter().map(|_| quote! { u8 }).collect();
+    let sel_defaults: Vec<TokenStream> =
+        sel_field_names.iter().map(|n| quote! { #n: 0u8 }).collect();
+    let sel_n_last = input.registry.entries.len(); // index in serialize_arms
+    init_info_entries.push(quote! { (#selection_storage_key_expr, 1usize) });
+    serialize_arms.push(quote! {
+        #sel_n_last => postcard::to_slice(&_SelectionState::const_default(), __buf).map(|b| b.len()).unwrap_or(0)
+    });
+    max_size_stmts.push(quote! {
+        { let s = <_SelectionState as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE; if s > __max { __max = s; } }
+    });
+    usage_terms.push(quote! {
+        + __aligned(<_SelectionState as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE)
+    });
+    storage_impls.push(quote! {
+        impl supren_protocol::storage::StorageEntity for _SelectionState {
+            const STORAGE_KEY: u16 = #selection_storage_key_expr;
+        }
+    });
+    cache_fields.push(quote! { pub _selection: _SelectionState });
+    cache_defaults.push(quote! { _selection: _SelectionState::const_default() });
+
+    let selection_state_def = quote! {
+        #[derive(
+            Copy, Clone, Debug,
+            serde::Serialize, serde::Deserialize,
+            postcard::experimental::max_size::MaxSize,
+        )]
+        #[repr(C)]
+        pub struct _SelectionState {
+            #( pub #sel_field_names: #sel_field_tys ),*
+        }
+        impl _SelectionState {
+            pub const fn const_default() -> Self { Self { #(#sel_defaults),* } }
+        }
+        impl Default for _SelectionState { fn default() -> Self { Self::const_default() } }
+        impl _SelectionState {
+            pub fn validate(self) -> Self { self }
+        }
+    };
+
     let core_entity_init_support = quote! {
         pub const CORE_ENTITY_INIT_INFO: [(u16, usize); #n_entries] = [#(#init_info_entries),*];
 
@@ -1286,10 +1441,12 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         }
     };
 
-    let dispatch = generate_dispatch(&input.registry)?;
+    let dispatch = generate_dispatch(&input.registry, selection_group_idx)?;
     let extra_impls = &input.extra_impls;
 
-    let entity_group_count = input.registry.entries.len() as u8;
+    // +1 for _SelectionState group
+    let entity_group_count = input.registry.entries.len() as u8 + 1u8;
+    let entity_group_count_usize = entity_group_count as usize;
     let next_id_val = next_id;
     let meta_constants = quote! {
         /// Total number of setting descriptors defined in this invocation.
@@ -1297,9 +1454,26 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         /// First setting ID available for extension (next after all defined settings).
         pub const SETTINGS_NEXT_ID: u16 = #next_id_val;
         /// First storage key available for extension (next after all defined entities).
-        pub const SETTINGS_NEXT_STORAGE_KEY: u16 = #storage_key;
+        pub const SETTINGS_NEXT_STORAGE_KEY: u16 =
+            <_SelectionState as supren_protocol::storage::StorageEntity>::STORAGE_KEY + 1u16;
         /// Number of entity groups defined in this invocation.
         pub const SETTINGS_ENTITY_GROUP_COUNT: u8 = #entity_group_count;
+    };
+
+    // (name, entity_group) pairs for all core groups, including _SelectionState.
+    // Names starting with '_' are internal and should not be shown in GUIs.
+    let mut group_name_entries: Vec<TokenStream> = Vec::new();
+    for (group_idx, entry) in input.registry.entries.iter().enumerate() {
+        let name_str = entry.field_name.to_string();
+        let group_u8 = group_idx as u8;
+        group_name_entries.push(quote! { (#name_str, #group_u8) });
+    }
+    let sel_idx = selection_group_idx;
+    group_name_entries.push(quote! { ("_selection", #sel_idx) });
+    let entity_group_names_static = quote! {
+        pub const ENTITY_GROUP_NAMES: [(&'static str, u8); #entity_group_count_usize] = [
+            #(#group_name_entries),*
+        ];
     };
 
     let count_assertions: Vec<TokenStream> = input
@@ -1318,27 +1492,16 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     let mut bridge_load_stmts: Vec<TokenStream> = Vec::new();
     let mut bridge_dispatch_arms: Vec<TokenStream> = Vec::new();
 
-    // Build a map from parent_field_name → (child entry, index_subfield)
-    let mut indexed_parent_map: std::collections::HashMap<String, (&RegistryEntry, &Ident)> =
-        Default::default();
-    for entry in &input.registry.entries {
-        if let Some((parent_field, index_subfield)) = &entry.indexed_by {
-            indexed_parent_map
-                .entry(parent_field.to_string())
-                .or_insert((entry, index_subfield));
-        }
-    }
-
     for entry in &input.registry.entries {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
-        let instances = entry.instances;
+        let is_multi = entry.instances != 1;
         let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
         let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
         let update_fn = format_ident!("update_and_queue_{}", field_name);
         let apply_fn = format_ident!("apply_{}_setting", field_name);
 
-        let cache_field: Ident = if instances == 1 {
+        let cache_field: Ident = if !is_multi {
             field_name.clone()
         } else {
             format_ident!("active_{}", field_name)
@@ -1351,7 +1514,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             }
         });
 
-        if instances == 1 {
+        if !is_multi {
             bridge_queue_wrapper_items.push(quote! {
                 pub async fn #update_fn<F>(updater: F)
                     -> crate::tasks::storage::StorageResult<()>
@@ -1366,53 +1529,26 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                     ).await
                 }
             });
-
             bridge_load_stmts.push(quote! {
                 let #field_name = crate::tasks::storage::load_value::<$crate::#ty>(
                     supren_protocol::storage::entity_key::<$crate::#ty>(None)
                 ).await.unwrap_or_default().validate();
             });
-
-            // Dispatch arm — detect if this entry is a parent of an indexed instanced entry
-            if let Some((_child_entry, index_subfield)) =
-                indexed_parent_map.get(&field_name.to_string())
-            {
-                let parent_upper = to_screaming_snake(&ty_name);
-                let subfield_upper = index_subfield.to_string().to_uppercase();
-                let setting_id_const =
-                    format_ident!("{}_{}_{}", parent_upper, subfield_upper, "SETTING_ID");
-                let set_fn_name = format_ident!("set_{}", index_subfield);
-                bridge_dispatch_arms.push(quote! {
-                    __eg if __eg == $crate::#entity_group_const => {
-                        if $id == $crate::#setting_id_const && !$bytes.is_empty() {
-                            return #set_fn_name($bytes[0]).await;
-                        }
-                        #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
-                    }
-                });
-            } else {
-                bridge_dispatch_arms.push(quote! {
-                    __eg if __eg == $crate::#entity_group_const => {
-                        #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
-                    }
-                });
-            }
+            bridge_dispatch_arms.push(quote! {
+                __eg if __eg == $crate::#entity_group_const => {
+                    #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
+                }
+            });
         } else {
-            let indexed_by = entry
-                .indexed_by
-                .as_ref()
-                .expect("instanced registry entry requires `indexed_by(parent_field.subfield)`");
-            let parent_field = &indexed_by.0;
-            let index_subfield = &indexed_by.1;
-            let get_parent_fn = format_ident!("get_cached_{}", parent_field);
-
+            // Multi-instance: active index lives in _selection.field_name
             bridge_queue_wrapper_items.push(quote! {
                 pub async fn #update_fn<F>(updater: F)
                     -> crate::tasks::storage::StorageResult<()>
                 where
                     F: FnOnce(&mut $crate::#ty),
                 {
-                    let __instance = #get_parent_fn().#index_subfield as usize;
+                    let __instance = crate::tasks::storage::get_cached_app_cache()
+                        ._selection.#field_name as usize;
                     crate::tasks::storage::update_and_queue_entity(
                         supren_protocol::storage::entity_key::<$crate::#ty>(Some(__instance)),
                         |cache| cache.#cache_field,
@@ -1421,16 +1557,13 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                     ).await
                 }
             });
-
-            // Load depends on parent field being loaded first (ordered by registry position)
             bridge_load_stmts.push(quote! {
                 let #cache_field = crate::tasks::storage::load_value::<$crate::#ty>(
                     supren_protocol::storage::entity_key::<$crate::#ty>(
-                        Some(#parent_field.#index_subfield as usize)
+                        Some(_selection.#field_name as usize)
                     )
                 ).await.unwrap_or_default().validate();
             });
-
             bridge_dispatch_arms.push(quote! {
                 __eg if __eg == $crate::#entity_group_const => {
                     #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
@@ -1438,6 +1571,23 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             });
         }
     }
+
+    // Accessor and dispatch for _SelectionState.
+    // Writing a _SelectionState field triggers set_active_<entry_name>.
+    bridge_accessor_items.push(quote! {
+        pub fn get_cached__selection() -> &'static $crate::_SelectionState {
+            &crate::tasks::storage::get_cached_app_cache()._selection
+        }
+    });
+    // _selection must be loaded FIRST — multi-instance entries use it to pick their active slot.
+    bridge_load_stmts.insert(
+        0,
+        quote! {
+            let _selection = crate::tasks::storage::load_value::<$crate::_SelectionState>(
+                supren_protocol::storage::entity_key::<$crate::_SelectionState>(None)
+            ).await.unwrap_or_default();
+        },
+    );
 
     // Core cache struct fields (for AppCache construction in macros)
     let bridge_core_cache_fields: Vec<Ident> = input
@@ -1451,23 +1601,26 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                 format_ident!("active_{}", e.field_name)
             }
         })
+        .chain(std::iter::once(format_ident!("_selection")))
         .collect();
 
     // Flash-write statements for reset_all_to_defaults
     let mut bridge_reset_write_stmts: Vec<TokenStream> = Vec::new();
-    let reset_write_count = input.registry.entries.len();
+    // +1 for _SelectionState
+    let reset_write_count = input.registry.entries.len() + 1;
     let reset_count_lit = proc_macro2::Literal::usize_unsuffixed(reset_write_count);
 
     for entry in &input.registry.entries {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
-        let cache_field: Ident = if entry.instances == 1 {
+        let is_multi = entry.instances != 1;
+        let cache_field: Ident = if !is_multi {
             field_name.clone()
         } else {
             format_ident!("active_{}", field_name)
         };
 
-        if entry.instances == 1 {
+        if !is_multi {
             bridge_reset_write_stmts.push(quote! {
                 crate::tasks::storage::try_queue_flash_write(
                     supren_protocol::storage::entity_key::<$crate::#ty>(None),
@@ -1475,13 +1628,11 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                 )?;
             });
         } else {
-            let indexed_by = entry.indexed_by.as_ref().unwrap();
-            let parent_field = &indexed_by.0;
-            let index_subfield = &indexed_by.1;
+            // Use _selection to find the currently active instance
             bridge_reset_write_stmts.push(quote! {
                 {
                     let __reset_idx = crate::tasks::storage::get_cached_app_cache()
-                        .#parent_field.#index_subfield as usize;
+                        ._selection.#field_name as usize;
                     crate::tasks::storage::try_queue_flash_write(
                         supren_protocol::storage::entity_key::<$crate::#ty>(Some(__reset_idx)),
                         &__default_core.#cache_field,
@@ -1490,26 +1641,22 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             });
         }
     }
+    // Also reset _SelectionState itself
+    bridge_reset_write_stmts.push(quote! {
+        crate::tasks::storage::try_queue_flash_write(
+            supren_protocol::storage::entity_key::<$crate::_SelectionState>(None),
+            &__default_core._selection,
+        )?;
+    });
 
-    // set_active_X functions for each instanced entry
+    // set_active_<field_name> functions: called when a _SelectionState field is written.
+    // Active index now lives in _selection; no more parent entity writes needed.
     let mut bridge_set_active_fns: Vec<TokenStream> = Vec::new();
-    for entry in input.registry.entries.iter().filter(|e| e.instances > 1) {
+    for entry in input.registry.entries.iter().filter(|e| e.instances != 1) {
         let ty = &entry.ty;
         let field_name = &entry.field_name;
         let cache_field = format_ident!("active_{}", field_name);
-        let indexed_by = entry.indexed_by.as_ref().unwrap();
-        let parent_field = &indexed_by.0;
-        let index_subfield = &indexed_by.1;
-        let set_fn_name = format_ident!("set_{}", index_subfield);
-
-        // Find parent entry type
-        let parent_entry_ty = input
-            .registry
-            .entries
-            .iter()
-            .find(|e| e.field_name == *parent_field)
-            .map(|e| &e.ty)
-            .expect("indexed_by parent not found in registry");
+        let set_fn_name = format_ident!("set_active_{}", field_name);
 
         bridge_set_active_fns.push(quote! {
             pub async fn #set_fn_name(new_index: u8)
@@ -1530,7 +1677,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                 let __old_val;
                 {
                     let __snap = crate::tasks::storage::get_cached_app_cache();
-                    __old_index = __snap.#parent_field.#index_subfield as usize;
+                    __old_index = __snap._selection.#field_name as usize;
                     __old_val = __snap.#cache_field;
                 }
                 let __new_val = crate::tasks::storage::load_value::<$crate::#ty>(
@@ -1539,21 +1686,44 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                     )
                 ).await.unwrap_or_default().validate();
                 let mut __new_core = crate::tasks::storage::get_cached_app_cache().core;
-                __new_core.#parent_field.#index_subfield = new_index;
+                __new_core._selection.#field_name = new_index;
                 __new_core.#cache_field = __new_val;
                 crate::tasks::storage::update_cache_with_data(AppCache {
                     core: __new_core,
                     $($ext_fields_snapshot)*
                 }).await;
+                // Save the old instance back to flash, then persist the updated selection state.
                 crate::tasks::storage::try_queue_flash_write(
                     supren_protocol::storage::entity_key::<$crate::#ty>(Some(__old_index)),
                     &__old_val,
                 )?;
                 crate::tasks::storage::try_queue_flash_write(
-                    supren_protocol::storage::entity_key::<$crate::#parent_entry_ty>(None),
-                    &__new_core.#parent_field,
+                    supren_protocol::storage::entity_key::<$crate::_SelectionState>(None),
+                    &__new_core._selection,
                 )?;
                 Ok(())
+            }
+        });
+    }
+    // __supren_core_dispatch! arm for _SelectionState: routes writes to set_active_<field> fns.
+    {
+        let sel_eg = selection_group_idx;
+        let mut sel_arms: Vec<TokenStream> = Vec::new();
+        for entry in multi_entries.iter() {
+            let fname = &entry.field_name;
+            let fname_upper = fname.to_string().to_uppercase();
+            let setting_id_const = format_ident!("SELECTION_STATE_{}_SETTING_ID", fname_upper);
+            let set_fn_name = format_ident!("set_active_{}", fname);
+            sel_arms.push(quote! {
+                if $id == $crate::#setting_id_const && !$bytes.is_empty() {
+                    return #set_fn_name($bytes[0]).await;
+                }
+            });
+        }
+        bridge_dispatch_arms.push(quote! {
+            __eg if __eg == #sel_eg => {
+                #(#sel_arms)*
+                Err(crate::tasks::storage::StorageError::StorageFailed)
             }
         });
     }
@@ -1564,46 +1734,33 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     let mut bridge_batch_indexed_arms: Vec<TokenStream> = Vec::new();
     let mut bridge_batch_entity_arms: Vec<TokenStream> = Vec::new();
 
+    // _SelectionState writes → call set_active_<field>
+    for entry in multi_entries.iter() {
+        let fname = &entry.field_name;
+        let fname_upper = fname.to_string().to_uppercase();
+        let setting_id_const = format_ident!("SELECTION_STATE_{}_SETTING_ID", fname_upper);
+        let set_fn_name = format_ident!("set_active_{}", fname);
+        bridge_batch_indexed_arms.push(quote! {
+            for __i in 0..$count {
+                if !$active[__i] { continue; }
+                let (__id, __len, __value) = $items[__i];
+                if __id == $crate::#setting_id_const && __len > 0 {
+                    $active[__i] = false;
+                    match #set_fn_name(__value[0]).await {
+                        Ok(()) => $success += 1,
+                        Err(_) => { $failed_mask |= 1u16 << __i; $failed_count += 1; }
+                    }
+                }
+            }
+        });
+    }
+
     for entry in &input.registry.entries {
         let field_name = &entry.field_name;
-        let instances = entry.instances;
         let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
         let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
         let update_fn = format_ident!("update_and_queue_{}", field_name);
         let apply_fn = format_ident!("apply_{}_setting", field_name);
-
-        if instances > 1 {
-            let indexed_by = entry.indexed_by.as_ref().unwrap();
-            let index_subfield = &indexed_by.1;
-            let set_fn_name = format_ident!("set_{}", index_subfield);
-            let parent_field = &indexed_by.0;
-            let parent_entry_ty_name = input
-                .registry
-                .entries
-                .iter()
-                .find(|e| e.field_name == *parent_field)
-                .map(|e| e.ty.segments.last().unwrap().ident.to_string())
-                .unwrap();
-            let setting_id_const = format_ident!(
-                "{}_{}_{}",
-                to_screaming_snake(&parent_entry_ty_name),
-                index_subfield.to_string().to_uppercase(),
-                "SETTING_ID"
-            );
-            bridge_batch_indexed_arms.push(quote! {
-                for __i in 0..$count {
-                    if !$active[__i] { continue; }
-                    let (__id, __len, __value) = $items[__i];
-                    if __id == $crate::#setting_id_const && __len > 0 {
-                        $active[__i] = false;
-                        match #set_fn_name(__value[0]).await {
-                            Ok(()) => $success += 1,
-                            Err(_) => { $failed_mask |= 1u16 << __i; $failed_count += 1; }
-                        }
-                    }
-                }
-            });
-        }
 
         bridge_batch_entity_arms.push(quote! {
             {
@@ -1736,6 +1893,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
 
     Ok(quote! {
         #(#struct_tokens)*
+        #selection_state_def
         #(#extra_impls)*
         #(#count_assertions)*
         #all_descriptors_static
@@ -1746,6 +1904,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         #(#id_constants)*
         #schema_hash_const
         #meta_constants
+        #entity_group_names_static
         #core_entity_init_support
         #dispatch
         #bridge_macros
@@ -1881,7 +2040,7 @@ pub(crate) fn generate_struct(s: &StructDef) -> Result<TokenStream> {
     })
 }
 
-fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
+fn generate_dispatch(registry: &RegistryDef, selection_group_idx: u8) -> Result<TokenStream> {
     let mut get_arms: Vec<TokenStream> = Vec::new();
     let mut default_arms: Vec<TokenStream> = Vec::new();
     let mut apply_fns: Vec<TokenStream> = Vec::new();
@@ -1895,6 +2054,7 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
         let field_name = &entry.field_name;
         let group_idx = group_idx as u8;
         let instances = entry.instances;
+        let is_multi = instances != 1;
 
         let default_static_name =
             format_ident!("DEFAULT_{}", field_name.to_string().to_uppercase());
@@ -1906,7 +2066,7 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
         let group_const_ident = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
         group_constants.push(quote! { pub const #group_const_ident: u8 = #group_idx; });
 
-        let cache_field = if instances == 1 {
+        let cache_field = if !is_multi {
             quote! { cache.#field_name }
         } else {
             let active_name = format_ident!("active_{}", field_name);
@@ -1962,22 +2122,21 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
             }
         });
 
-        // entity_instance_count arm for this group
-        instance_count_arms.push(quote! { #group_idx => #instances });
+        // entity_instance_count arm (generated into regular fn scope, no $crate needed)
+        instance_count_arms.push(quote! {
+            #group_idx => <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT
+        });
 
-        // __supren_load_instance! arm — only needed for multi-instance groups
-        if instances > 1 {
+        // __supren_load_instance! arm — only for multi-instance groups
+        if is_multi {
             let active_field = format_ident!("active_{}", field_name);
-            let indexed_by = entry
-                .indexed_by
-                .as_ref()
-                .expect("instanced registry entry requires indexed_by");
-            let parent_field = &indexed_by.0;
-            let index_subfield = &indexed_by.1;
             load_instance_arms.push(quote! {
                 #group_idx => {
-                    let __active = $cache.#parent_field.#index_subfield as usize;
-                    if $idx != __active && $idx < #instances {
+                    // Active index lives in _selection, not a parent entity field.
+                    let __active = $cache._selection.#field_name as usize;
+                    if $idx != __active
+                        && $idx < <$crate::#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT
+                    {
                         let __key = supren_protocol::storage::entity_key::<$crate::#ty>(Some($idx));
                         if let Some(__val) = crate::tasks::storage::load_value::<$crate::#ty>(__key).await {
                             $cache.#active_field = __val;
@@ -1987,6 +2146,37 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
             });
         }
     }
+    // _SelectionState: non-instanced, always 1 instance
+    instance_count_arms.push(quote! { #selection_group_idx => 1usize });
+    // entity group constant
+    group_constants.push(quote! {
+        pub const SELECTION_STATE_ENTITY_GROUP: u8 = #selection_group_idx;
+    });
+    // dispatch_get for _SelectionState
+    get_arms.push(quote! {
+        #selection_group_idx => {
+            let offset = desc.field_offset as usize;
+            let base = &cache._selection as *const _SelectionState as *const u8;
+            let bytes = unsafe { core::slice::from_raw_parts(base.add(offset), 1) };
+            supren_protocol::EntityValue::from_bytes(supren_protocol::DataType::U8, bytes)
+        }
+    });
+    // apply__selection_setting helper (field_offset → direct u8 write)
+    apply_fns.push(quote! {
+        pub fn apply__selection_setting(id: u16, bytes: &[u8], target: &mut _SelectionState) -> bool {
+            let desc = match find_setting_descriptor(id) {
+                Some(d) if d.entity_group == #selection_group_idx => d,
+                _ => return false,
+            };
+            if bytes.is_empty() { return false; }
+            let offset = desc.field_offset as usize;
+            unsafe {
+                let dest = (target as *mut _SelectionState as *mut u8).add(offset);
+                *dest = bytes[0];
+            }
+            true
+        }
+    });
 
     Ok(quote! {
         #(#group_constants)*
@@ -2028,7 +2218,6 @@ fn generate_dispatch(registry: &RegistryDef) -> Result<TokenStream> {
         }
 
         /// Returns the number of instances for a given entity group index.
-        /// Non-instanced groups always have 1 instance.
         pub fn entity_instance_count(group: u8) -> usize {
             match group {
                 #(#instance_count_arms,)*
