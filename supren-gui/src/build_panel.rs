@@ -507,20 +507,35 @@ impl BuildPanel {
                             SettingsMsg::SetInstanceOk(instance_idx, id) => {
                                 if let Some(v) = state.pending_instance.remove(&(instance_idx, id))
                                 {
-                                    // Persist into the local snapshot so future browsing is correct.
+                                    // Resolve entity_group from schema so the snapshot key is
+                                    // correct for any future multi-instance entity, not just Profile.
+                                    let entity_group = state
+                                        .schema
+                                        .iter()
+                                        .find(|e| e.id == id)
+                                        .map(|e| e.entity_group)
+                                        .unwrap_or(1);
                                     state
                                         .all_instances
-                                        .entry((1u8, instance_idx))
+                                        .entry((entity_group, instance_idx))
                                         .or_default()
                                         .insert(id, v.clone());
-                                    // Also update values if this is the active slot.
-                                    let active = state
+                                    // Update live values only for the active profile slot.
+                                    // Guard with active_profile_id so this only fires for the
+                                    // entity_group that owns the profile selector.
+                                    let profile_group = state
                                         .active_profile_id
-                                        .and_then(|aid| state.values.get(&aid))
-                                        .and_then(|b| b.first().copied())
-                                        .unwrap_or(0);
-                                    if instance_idx == active {
-                                        state.values.insert(id, v);
+                                        .and_then(|aid| state.schema.iter().find(|e| e.id == aid))
+                                        .map(|e| e.entity_group);
+                                    if Some(entity_group) == profile_group {
+                                        let active = state
+                                            .active_profile_id
+                                            .and_then(|aid| state.values.get(&aid))
+                                            .and_then(|b| b.first().copied())
+                                            .unwrap_or(0);
+                                        if instance_idx == active {
+                                            state.values.insert(id, v);
+                                        }
                                     }
                                 }
                                 state.last_error = None;

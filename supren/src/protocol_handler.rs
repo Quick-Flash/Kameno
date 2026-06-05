@@ -10,7 +10,6 @@
 //! validation; this module handles the actual reads/writes and any
 //! Supren-specific constraints (e.g. Profile instance slots).
 
-use supren_core::settings::{Profile, apply_profiles_setting};
 use supren_core::telemetry::SYSTEM_TELEMETRY;
 use supren_protocol::{
     SettingDescriptor,
@@ -23,12 +22,11 @@ use supren_protocol::{
 
 use crate::boards::{
     SCHEMA_HASH, all_entity_group_names, all_setting_descriptors, dispatch_apply_setting,
-    dispatch_get, dispatch_get_default, dispatch_set_multiple, entity_instance_count,
-    load_instance_into_cache, reset_all_to_defaults,
+    dispatch_get, dispatch_get_default, dispatch_set_instance, dispatch_set_multiple,
+    entity_instance_count, load_instance_into_cache, reset_all_to_defaults,
 };
 use crate::tasks::storage::{
-    StorageError, flash_queue_len, get_cached_app_cache, try_queue_flash_write,
-    wait_for_flash_queue_empty,
+    StorageError, flash_queue_len, get_cached_app_cache, wait_for_flash_queue_empty,
 };
 
 const DEVICE_ID: u32 = 0x53555052; // "SUPR"
@@ -103,31 +101,9 @@ impl AppDispatch for SuprenApp {
         entity_group: u8,
         bytes: &[u8],
     ) -> Result<(), ErrorCode> {
-        use supren_protocol::storage::{StorageEntity, entity_key};
-
-        // Only Profile (entity_group 1) supports instanced writes in Supren.
-        if entity_group != 1 || instance_idx as usize >= <Profile as StorageEntity>::INSTANCE_COUNT
-        {
-            return Err(ErrorCode::InvalidEntity);
-        }
-
-        let key = entity_key::<Profile>(Some(instance_idx as usize));
-        let mut profile = crate::tasks::storage::load_value::<Profile>(key)
+        dispatch_set_instance(entity_group, instance_idx, id, bytes)
             .await
-            .unwrap_or_default()
-            .validate();
-        apply_profiles_setting(id, bytes, &mut profile);
-
-        try_queue_flash_write(key, &profile).map_err(storage_err_to_code)?;
-
-        // If this is the active slot, also update the live cache.
-        let active = get_cached_app_cache()._selection.profiles;
-        if instance_idx == active
-            && let Ok(()) = crate::boards::update_and_queue_profiles(|p| *p = profile).await
-        {
-        }
-
-        Ok(())
+            .map_err(storage_err_to_code)
     }
 }
 

@@ -180,6 +180,8 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
     let mut ext_instance_count_arms: Vec<TokenStream> = Vec::new();
     // Arms for load_instance_into_cache (extended groups, instanced only)
     let mut ext_load_instance_arms: Vec<TokenStream> = Vec::new();
+    // Arms for dispatch_set_instance (extended multi-instance groups only)
+    let mut ext_set_instance_arms: Vec<TokenStream> = Vec::new();
 
     for (group_offset_usize, entry) in input.registry.iter().enumerate() {
         let group_offset = group_offset_usize as u8;
@@ -504,9 +506,12 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
             #group_offset => <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT
         });
 
-        // load_instance_into_cache arm — only for multi-instance extended groups
+        // load_instance_into_cache / dispatch_set_instance arms — only for multi-instance extended groups
         if instances != 1 {
             let active_field = format_ident!("active_{}", field_name);
+            let apply_fn = format_ident!("apply_{}_setting", field_name);
+            let update_fn = format_ident!("update_and_queue_{}", field_name);
+
             ext_load_instance_arms.push(quote! {
                 #group_offset => {
                     if __idx < <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
@@ -515,6 +520,26 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
                             cache.#active_field = __val;
                         }
                     }
+                }
+            });
+
+            ext_set_instance_arms.push(quote! {
+                if __local == #group_offset {
+                    let __idx = instance_idx as usize;
+                    if __idx >= <#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
+                        return Err(crate::tasks::storage::StorageError::InvalidProfileIndex);
+                    }
+                    let __key = supren_protocol::storage::entity_key::<#ty>(Some(__idx));
+                    let mut __entity = crate::tasks::storage::load_value::<#ty>(__key)
+                        .await
+                        .unwrap_or_default()
+                        .validate();
+                    #apply_fn(id, &__entity);
+                    crate::tasks::storage::try_queue_flash_write(__key, &__entity)?;
+                    // Note: extended entities don't use _SelectionState for active tracking.
+                    // If the entity is always single-active, update the cache directly.
+                    let _ = #update_fn(|__p| *__p = __entity).await;
+                    return Ok(());
                 }
             });
         }
@@ -821,6 +846,26 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         }
 
         #(#apply_fns)*
+
+        /// Write `bytes` to field `id` in instance `instance_idx` of `entity_group`.
+        /// Caller (protocol engine) is responsible for descriptor validation.
+        /// Returns `InvalidProfileIndex` if `instance_idx` is out of range,
+        /// or `StorageFailed` if the entity_group is not multi-instance.
+        pub async fn dispatch_set_instance(
+            entity_group: u8,
+            instance_idx: u8,
+            id: u16,
+            bytes: &[u8],
+        ) -> crate::tasks::storage::StorageResult<()> {
+            // Core multi-instance entities (e.g. Profile)
+            if entity_group < #base::SETTINGS_ENTITY_GROUP_COUNT {
+                return #base_crate::__supren_set_instance!(entity_group, instance_idx, id, bytes);
+            }
+            // Extended multi-instance entities
+            let __local = entity_group - #base::SETTINGS_ENTITY_GROUP_COUNT;
+            #(#ext_set_instance_arms)*
+            Err(crate::tasks::storage::StorageError::StorageFailed)
+        }
     };
 
     Ok(quote! {

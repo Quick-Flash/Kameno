@@ -1883,12 +1883,64 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         }
     };
 
+    // __supren_set_instance!(group, instance_idx, id, bytes)
+    // Write `bytes` to field `id` in instance `instance_idx` of entity group `group`.
+    // One arm per multi-instance core registry entry.  Each arm:
+    //   1. Bounds-checks instance_idx
+    //   2. Loads the entity from flash
+    //   3. Applies the field change in-place
+    //   4. Queues a flash write back
+    //   5. If this is the active slot, also updates the live cache
+    // Falls through to Err(StorageFailed) when no arm matches (non-instanced entity_group).
+    let mut set_instance_arms: Vec<TokenStream> = Vec::new();
+    for entry in multi_entries.iter() {
+        let field_name = &entry.field_name;
+        let ty = &entry.ty;
+        let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
+        let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
+        let apply_fn = format_ident!("apply_{}_setting", field_name);
+        let update_fn = format_ident!("update_and_queue_{}", field_name);
+
+        set_instance_arms.push(quote! {
+            if $group == $crate::#entity_group_const {
+                let __idx = $instance_idx as usize;
+                if __idx >= <$crate::#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
+                    return Err(crate::tasks::storage::StorageError::InvalidProfileIndex);
+                }
+                let __key = supren_protocol::storage::entity_key::<$crate::#ty>(Some(__idx));
+                let mut __entity = crate::tasks::storage::load_value::<$crate::#ty>(__key)
+                    .await
+                    .unwrap_or_default()
+                    .validate();
+                $crate::#apply_fn($id, $bytes, &mut __entity);
+                crate::tasks::storage::try_queue_flash_write(__key, &__entity)?;
+                let __active_idx = crate::tasks::storage::get_cached_app_cache()
+                    ._selection.#field_name as usize;
+                if __idx == __active_idx {
+                    #update_fn(|__p| *__p = __entity).await.ok();
+                }
+                return Ok(());
+            }
+        });
+    }
+    let bridge_set_instance_macro = quote! {
+        #[allow(clippy::crate_in_macro_def)]
+        #[macro_export]
+        macro_rules! __supren_set_instance {
+            ($group:expr, $instance_idx:expr, $id:expr, $bytes:expr) => {{
+                #(#set_instance_arms)*
+                Err(crate::tasks::storage::StorageError::StorageFailed)
+            }};
+        }
+    };
+
     let bridge_macros = quote! {
         #bridge_core_fns_macro
         #bridge_active_fns_macro
         #bridge_load_core_macro
         #bridge_core_dispatch_macro
         #bridge_batch_apply_core_macro
+        #bridge_set_instance_macro
     };
 
     Ok(quote! {
