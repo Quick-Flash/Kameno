@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -3204,31 +3204,40 @@ fn read_next_proto_frame(
     port: &mut Box<dyn serialport::SerialPort>,
     cobs: &mut supren_protocol::frame::CobsDecoder,
     buf: &mut [u8],
+    pending: &mut VecDeque<OwnedFrame>,
     timeout: Duration,
     cancel: &mpsc::Receiver<SettingsCmd>,
 ) -> Option<OwnedFrame> {
     use supren_protocol::frame::decode_frame;
     use supren_protocol::messages::MessageType;
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
+    loop {
+        // Return any frames buffered from previous reads before touching the port.
+        if let Some(f) = pending.pop_front() {
+            return Some(f);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
         // Exit immediately if the settings panel was closed (cmd_tx dropped).
         if matches!(cancel.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
             return None;
         }
         match port.read(buf) {
             Ok(n) => {
+                // Process ALL bytes from this read so no frame is ever discarded.
                 for &byte in &buf[..n] {
                     if cobs.feed(byte).is_some() {
                         if let Ok(f) = decode_frame(cobs.buffer_mut()) {
                             let msg_type = f.msg_type;
                             let payload = f.payload.to_vec();
                             cobs.clear();
-                            if msg_type == MessageType::LogMessage as u8 {
-                                continue;
+                            if msg_type != MessageType::LogMessage as u8 {
+                                pending.push_back(OwnedFrame { msg_type, payload });
                             }
-                            return Some(OwnedFrame { msg_type, payload });
+                        } else {
+                            cobs.clear();
                         }
-                        cobs.clear();
                     }
                 }
             }
@@ -3237,7 +3246,6 @@ fn read_next_proto_frame(
             Err(_) => return None,
         }
     }
-    None
 }
 
 fn decode_entity_info(payload: &[u8]) -> Option<SchemaEntry> {
@@ -3936,6 +3944,7 @@ fn run_settings_protocol(
     use supren_protocol::messages::MessageType;
 
     let mut buf = [0u8; 1024];
+    let mut pending: VecDeque<OwnedFrame> = VecDeque::new();
     let mut seq: u8 = 0;
 
     // Retry the full connection cycle (port open + DTR + Hello) up to 6 times.
@@ -4001,10 +4010,12 @@ fn run_settings_protocol(
             }
 
             let mut cobs = CobsDecoder::new();
+            pending.clear();
             match read_next_proto_frame(
                 &mut p,
                 &mut cobs,
                 &mut buf,
+                &mut pending,
                 Duration::from_millis(700),
                 &rx,
             ) {
@@ -4047,7 +4058,7 @@ fn run_settings_protocol(
     let mut schema: Vec<SchemaEntry> = Vec::new();
     let mut group_names: HashMap<u8, String> = HashMap::new();
     loop {
-        let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
+        let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, &mut pending, timeout, &rx) else {
             let _ = tx.send(SettingsMsg::Done);
             return;
         };
@@ -4074,7 +4085,7 @@ fn run_settings_protocol(
     // GetAllSettings — values are truncated to 8 bytes per the ValueChunk wire format
     send_frame!(MessageType::GetAllSettingsReq, &[]);
     loop {
-        let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) else {
+        let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, &mut pending, timeout, &rx) else {
             let _ = tx.send(SettingsMsg::Done);
             return;
         };
@@ -4084,7 +4095,6 @@ fn run_settings_protocol(
                 let _ = tx.send(SettingsMsg::Values(vals));
             }
         } else if f.msg_type == MessageType::GetAllDone as u8 {
-            let _ = tx.send(SettingsMsg::ValuesDone);
             break;
         }
     }
@@ -4103,7 +4113,7 @@ fn run_settings_protocol(
         let payload = sid.to_le_bytes();
         send_frame!(MessageType::GetReq, &payload);
         if let Some(f) =
-            read_next_proto_frame(&mut port, &mut cobs, &mut buf, Duration::from_secs(2), &rx)
+            read_next_proto_frame(&mut port, &mut cobs, &mut buf, &mut pending, Duration::from_secs(2), &rx)
             && f.msg_type == MessageType::GetResp as u8
             && f.payload.len() >= 2
         {
@@ -4113,6 +4123,9 @@ fn run_settings_protocol(
             }
         }
     }
+
+    // All values (including full strings) are now loaded — signal Ready.
+    let _ = tx.send(SettingsMsg::ValuesDone);
 
     // Load all instances of every entity group so the GUI can browse without touching
     // the device's active profile.
@@ -4127,28 +4140,28 @@ fn run_settings_protocol(
         // InstanceContext payload: [entity_group: u8, instance_idx: u8]
         let mut current_group: u8 = 0;
         let mut current_instance: u8 = 0;
-        let mut pending: Vec<(u16, Vec<u8>)> = Vec::new();
+        let mut batch: Vec<(u16, Vec<u8>)> = Vec::new();
 
-        while let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) {
+        while let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, &mut pending, timeout, &rx) {
             if f.msg_type == MessageType::InstanceContext as u8 {
-                if !pending.is_empty() {
+                if !batch.is_empty() {
                     let _ = tx.send(SettingsMsg::InstanceBatch(
                         current_group,
                         current_instance,
-                        pending.clone(),
+                        batch.clone(),
                     ));
-                    pending.clear();
+                    batch.clear();
                 }
                 current_group = f.payload.first().copied().unwrap_or(0);
                 current_instance = f.payload.get(1).copied().unwrap_or(0);
             } else if f.msg_type == MessageType::ValueChunk as u8 {
-                pending.extend(decode_value_chunk(&f.payload));
+                batch.extend(decode_value_chunk(&f.payload));
             } else if f.msg_type == MessageType::GetAllDone as u8 {
-                if !pending.is_empty() {
+                if !batch.is_empty() {
                     let _ = tx.send(SettingsMsg::InstanceBatch(
                         current_group,
                         current_instance,
-                        pending,
+                        batch,
                     ));
                 }
                 let _ = tx.send(SettingsMsg::AllInstancesDone);
@@ -4171,6 +4184,7 @@ fn run_settings_protocol(
                     &mut port,
                     &mut cobs,
                     &mut buf,
+                    &mut pending,
                     Duration::from_secs(2),
                     &rx,
                 ) {
@@ -4200,6 +4214,7 @@ fn run_settings_protocol(
                     &mut port,
                     &mut cobs,
                     &mut buf,
+                    &mut pending,
                     Duration::from_secs(2),
                     &rx,
                 ) {
