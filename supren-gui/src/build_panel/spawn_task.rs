@@ -12,10 +12,17 @@ use supren_build::read_memory_summary;
 
 use super::BuildPanel;
 use super::build_options::{BuildProfile, DefmtTransport};
-use super::helpers::{clean_log_line, is_at_bottom, is_firmware_build, parse_defmt_table, project_root};
+use super::helpers::{
+    clean_log_line, is_at_bottom, is_firmware_build, parse_defmt_table, project_root,
+};
 use super::task_tab::{MAX_TABS, Msg, TaskStatus, TaskTab};
 
-pub fn spawn_task(panel: &mut BuildPanel, command: &str, label: &str, cx: &mut Context<BuildPanel>) {
+pub fn spawn_task(
+    panel: &mut BuildPanel,
+    command: &str,
+    label: &str,
+    cx: &mut Context<BuildPanel>,
+) {
     // Already running → focus it, refuse duplicate
     if let Some(idx) = panel
         .tabs
@@ -347,9 +354,7 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
 
     std::thread::spawn(move || {
         // Try to load defmt table when transport is USB
-        let defmt_table: Option<defmt_decoder::Table> = if defmt_transport
-            == DefmtTransport::Usb
-        {
+        let defmt_table: Option<defmt_decoder::Table> = if defmt_transport == DefmtTransport::Usb {
             match elf_path {
                 None => {
                     let _ = tx.send(Msg::Line(

@@ -6,9 +6,11 @@ use embassy_rp::spi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
-use crate::boards::get_cached_global_settings;
-use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
-use crate::tasks::mcp23017::UI_CONTROLS;
+use crate::boards::{
+    THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT, get_cached_global_settings,
+    update_and_queue_hardware_settings,
+};
+use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::CACHE_UPDATE_COUNT;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -20,8 +22,9 @@ use embassy_time::Delay;
 use embassy_time::Instant;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use oled_async::{Builder, prelude::*};
+use supren_core::ui::calibration::CalibrationWizard;
 use supren_core::ui::display::DisplayData;
-use supren_core::ui::menu::{MenuSystem, handle_ui_controls};
+use supren_core::ui::menu::{MenuState, MenuSystem, handle_ui_controls};
 use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::macros::looprate_to_interval_us;
 use task_runtime::task_handle::TaskHandle;
@@ -132,6 +135,9 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
         looprate_to_interval_us(settings.target_fps as u32),
     ));
 
+    // Calibration wizard state (Some only while MenuState::Calibration is active)
+    let mut calib_wizard: Option<CalibrationWizard> = None;
+
     // Main display loop
     loop {
         // Handle button input
@@ -145,6 +151,40 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
 
         // Check for transition conditions
         menu_system.transition(settings.startup_time_ms as u64);
+
+        // Calibration wizard lifecycle
+        let is_calibration = matches!(menu_system.current_page, MenuState::Calibration);
+        if is_calibration {
+            if calib_wizard.is_none() {
+                calib_wizard = Some(CalibrationWizard::new());
+            }
+        } else {
+            calib_wizard = None;
+        }
+
+        // Feed raw IO into the wizard — drain all buffered transitions to preserve ordering.
+        if let Some(ref mut w) = calib_wizard {
+            while let Ok(raw) = RAW_IO.try_receive() {
+                w.update(raw);
+            }
+        }
+
+        // Save and exit when calibration completes
+        if let Some(result) = calib_wizard.as_ref().and_then(|w| w.final_result()) {
+            let ui = result.ui;
+            let enc = result.encoder;
+            match update_and_queue_hardware_settings(|s| {
+                s.io_config.ui = ui;
+                s.io_config.encoder = enc;
+            })
+            .await
+            {
+                Ok(()) => defmt::info!("calibration queued for flash"),
+                Err(e) => defmt::warn!("calibration save failed: {:?}", defmt::Debug2Format(&e)),
+            }
+            calib_wizard = None;
+            menu_system.goto_main();
+        }
 
         // Clear display
         disp.clear();
@@ -167,6 +207,7 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
             Instant::now().as_micros(),
             startup_instant.as_micros(),
             settings,
+            calib_wizard.as_ref(),
         );
 
         // Draw menu overlay (if applicable)

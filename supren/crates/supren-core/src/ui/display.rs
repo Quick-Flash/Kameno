@@ -15,6 +15,7 @@ use heapless::String;
 
 use crate::io::RadioIOState;
 use crate::settings::GlobalSettings;
+use crate::ui::calibration::{CalibrationStep, CalibrationWizard};
 use crate::ui::font::{Font, TextLayout};
 use crate::ui::menu::MenuState;
 
@@ -140,6 +141,7 @@ pub struct DisplayData<const N2: usize, const N3: usize> {
 /// Renders the current menu state to the display
 #[inline(never)]
 #[unsafe(link_section = ".data.ramfunc")]
+#[allow(clippy::too_many_arguments)]
 pub fn render_display<D, const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>(
     display: &mut D,
     menu_state: &MenuState,
@@ -148,6 +150,7 @@ pub fn render_display<D, const TASKS: usize, const CORES: usize, const N2: usize
     current_instant_us: u64,
     startup_instant_us: u64,
     settings: &GlobalSettings,
+    calibration: Option<&CalibrationWizard>,
 ) where
     D: DrawTarget<Color = BinaryColor>,
 {
@@ -164,7 +167,7 @@ pub fn render_display<D, const TASKS: usize, const CORES: usize, const N2: usize
             render_main_menu(display, data, cpu_stats);
         }
         MenuState::Calibration => {
-            render_calibration(display);
+            render_calibration(display, calibration);
         }
         MenuState::Settings => {
             render_settings(display);
@@ -307,20 +310,49 @@ fn render_main_menu<D, const TASKS: usize, const CORES: usize, const N2: usize, 
     }
 }
 
-fn render_calibration<D>(display: &mut D)
+fn render_calibration<D>(display: &mut D, wizard: Option<&CalibrationWizard>)
 where
     D: DrawTarget<Color = BinaryColor>,
 {
     let mut layout = TextLayout::new(
         display,
-        Font::LargeBold,
+        Font::Header,
         Alignment::Center,
-        Baseline::Middle,
-        0,
-        50,
+        Baseline::Top,
+        2,
+        5,
     );
+    layout.text_newline("CALIBRATE");
 
-    layout.text_newline("Calibration");
+    let Some(w) = wizard else {
+        return;
+    };
+
+    if w.settling {
+        layout.set_font(Font::Medium);
+        layout.add_space();
+        layout.text_newline("DON'T PRESS");
+        layout.text_newline("ANYTHING");
+        layout.add_space();
+        layout.text_newline("Learning");
+        layout.text_newline("resting state");
+        return;
+    }
+
+    layout.set_font(Font::Medium);
+    layout.text_newline(&format_int!(
+        "Step {} / {}",
+        w.step.index() + 1,
+        CalibrationStep::TOTAL
+    ));
+
+    layout.add_space();
+
+    let (action, name) = w.step.prompt();
+    layout.set_font(Font::LargeBold);
+    layout.text_newline(action);
+    layout.set_font(Font::Header);
+    layout.text_newline(name);
 }
 
 fn render_settings<D>(display: &mut D)

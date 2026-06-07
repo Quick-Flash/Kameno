@@ -4,9 +4,9 @@
 
 mod build_options;
 mod helpers;
+pub mod settings;
 mod spawn_task;
 mod task_tab;
-pub mod settings;
 
 use std::collections::HashMap;
 use std::time::Duration;

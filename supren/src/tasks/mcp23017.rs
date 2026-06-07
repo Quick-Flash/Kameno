@@ -7,6 +7,7 @@ use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
 use crate::driver::mcp23017::Mcp23017;
 use embassy_rp::gpio::{Input, Pull};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Instant, Timer};
 use supren_core::{RadioIO, RadioIOState, UIControls};
@@ -18,6 +19,9 @@ pub static IO_STATE: Signal<
     RadioIOState<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT>,
 > = Signal::new();
 pub static UI_CONTROLS: Signal<CriticalSectionRawMutex, UIControls> = Signal::new();
+/// Raw MCP23017 GPIO bitmask before io_config processing. Buffered for calibration wizard
+/// so each transition is processed in order (temporal ordering matters for encoder A/B).
+pub static RAW_IO: Channel<CriticalSectionRawMutex, u32, 8> = Channel::new();
 
 #[macro_export]
 macro_rules! define_mcp23017_task {
@@ -122,6 +126,10 @@ pub async fn mcp23017_task_impl<I2C, SCL, SDA, IntA, IntB, IRQ>(
         )
         .await;
 
+        // Read INTCAP before GPIO: INTCAP is latched at the moment the interrupt fired,
+        // capturing which pin(s) had changed at that instant. Reading GPIO clears the
+        // interrupt, so INTCAP must come first to preserve the temporal snapshot.
+        let intcap = expander.read_int_capture().await.unwrap_or(previous_state);
         let current_state = expander.read_gpio().await.unwrap_or(previous_state);
 
         let now = Instant::now();
@@ -135,6 +143,10 @@ pub async fn mcp23017_task_impl<I2C, SCL, SDA, IntA, IntB, IRQ>(
         // Signal the raw state if other tasks need it
         IO_STATE.signal(radio_state);
         UI_CONTROLS.signal(radio_state.ui);
+        // Pack intcap in high 16 bits, current gpio in low 16 bits.
+        RAW_IO
+            .try_send(((intcap as u32) << 16) | (current_state as u32))
+            .ok();
 
         previous_state = current_state;
 

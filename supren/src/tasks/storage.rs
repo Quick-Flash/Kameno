@@ -97,7 +97,9 @@ pub async fn run_storage_task(handle: &'static TaskHandle) {
     use task_runtime::event_task;
     event_task!(handle = handle, {
         let req = FLASH_QUEUE.receive().await;
-        store_raw(req.key, &req.data[..req.len]).await.ok();
+        if store_raw(req.key, &req.data[..req.len]).await.is_err() {
+            defmt::warn!("storage: flash write failed for key={}", req.key);
+        }
     });
 }
 
@@ -224,6 +226,10 @@ where
     let mut updated = read(get_cached_app_cache());
     updater(&mut updated);
     if updated == read(get_cached_app_cache()) {
+        defmt::trace!(
+            "update_and_queue_entity key={}: no change, skipping write",
+            storage_key
+        );
         return Ok(());
     }
     let req = FlashRequest::new(storage_key, &updated).ok_or(StorageError::SerializationFailed)?;
@@ -254,10 +260,18 @@ pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> Storag
 async fn store_raw(key: u16, bytes: &[u8]) -> StorageResult<()> {
     let mut storage = STORAGE.lock().await;
     let map = storage.as_mut().ok_or(StorageError::FlashNotInitialized)?;
-    let mut buf = [0u8; MAX_DATA_SIZE];
-    map.store_item(&mut buf, &key, &bytes)
-        .await
-        .map_err(|_| StorageError::StorageFailed)
+    // Buffer must hold key bytes (2 for u16) + value bytes together — sequential-storage
+    // serializes both into the same slice before writing to flash.
+    let mut buf = [0u8; MAX_DATA_SIZE + 2];
+    map.store_item(&mut buf, &key, &bytes).await.map_err(|e| {
+        defmt::warn!(
+            "store_raw key={} len={} failed: {:?}",
+            key,
+            bytes.len(),
+            defmt::Debug2Format(&e)
+        );
+        StorageError::StorageFailed
+    })
 }
 
 // Serialize + store. Used only during init (not the queue path).
@@ -281,7 +295,8 @@ where
 {
     let mut storage = STORAGE.lock().await;
     let map = storage.as_mut()?;
-    let mut buf = [0u8; MAX_DATA_SIZE];
+    // Same +2 overhead as store_raw: buffer must hold key + value together.
+    let mut buf = [0u8; MAX_DATA_SIZE + 2];
     if let Ok(Some(bytes)) = map.fetch_item::<&[u8]>(&mut buf, &key).await {
         from_bytes::<T>(bytes).ok()
     } else {

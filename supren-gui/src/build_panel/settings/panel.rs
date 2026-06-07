@@ -14,15 +14,13 @@ use ui::{
 };
 
 use super::super::BuildPanel;
-use crate::scrollbar::{Scrollbar, ScrollbarShow};
 use super::protocol::run_settings_protocol;
 use super::widgets::{
-    apply_button, commit_inline_edit, constraint_hint, format_setting_value, setting_type_label,
-    step_btn, str_djb2, StepBtnParams,
+    StepBtnParams, apply_button, commit_inline_edit, constraint_hint, format_setting_value,
+    setting_type_label, step_btn, str_djb2,
 };
-use super::{
-    InlineEditor, SettingsCmd, SettingsMsg, SettingsState, SettingsStatus,
-};
+use super::{InlineEditor, SettingsCmd, SettingsMsg, SettingsState, SettingsStatus};
+use crate::scrollbar::{Scrollbar, ScrollbarShow};
 
 pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
     if panel.settings.is_some() {
@@ -155,8 +153,7 @@ pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                                     && let Some(&new_idx) = v.first()
                                 {
                                     state.viewed_profile = new_idx;
-                                    if let Some(slot) = state.all_instances.get(&(1u8, new_idx))
-                                    {
+                                    if let Some(slot) = state.all_instances.get(&(1u8, new_idx)) {
                                         for (&sid, bytes) in slot {
                                             state.values.insert(sid, bytes.clone());
                                         }
@@ -170,9 +167,7 @@ pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                             state.last_error = Some(msg);
                         }
                         SettingsMsg::SetInstanceOk(instance_idx, id) => {
-                            if let Some(v) =
-                                state.pending_instance.remove(&(instance_idx, id))
-                            {
+                            if let Some(v) = state.pending_instance.remove(&(instance_idx, id)) {
                                 // Resolve entity_group from schema so the snapshot key is
                                 // correct for any future multi-instance entity, not just Profile.
                                 let entity_group = state
@@ -215,8 +210,7 @@ pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                         }
                         SettingsMsg::Done => {
                             if !matches!(state.status, SettingsStatus::Error(_)) {
-                                state.status =
-                                    SettingsStatus::Error("Disconnected".to_string());
+                                state.status = SettingsStatus::Error("Disconnected".to_string());
                             }
                             cx.notify();
                             return true;
@@ -286,9 +280,8 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
                                 let _ = s.cmd_tx.try_send(SettingsCmd::Set(id, bytes));
                             }
                             for ((inst, id), bytes) in s.pending_instance.clone() {
-                                let _ = s
-                                    .cmd_tx
-                                    .try_send(SettingsCmd::SetInstance(inst, id, bytes));
+                                let _ =
+                                    s.cmd_tx.try_send(SettingsCmd::SetInstance(inst, id, bytes));
                             }
                         }
                         cx.notify();
@@ -507,14 +500,9 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
                                     move |this: &mut BuildPanel, _, ev: &InputEvent, cx| {
                                         if matches!(ev, InputEvent::PressEnter { .. }) {
                                             if let Some(s) = &mut this.settings {
-                                                let text =
-                                                    s.profile_editing.as_ref().map(|e| {
-                                                        e.read(cx)
-                                                            .state
-                                                            .read(cx)
-                                                            .value()
-                                                            .to_string()
-                                                    });
+                                                let text = s.profile_editing.as_ref().map(|e| {
+                                                    e.read(cx).state.read(cx).value().to_string()
+                                                });
                                                 s.profile_editing = None;
                                                 if let Some(text) = text
                                                     && let Ok(idx) = text.trim().parse::<u8>()
@@ -551,44 +539,42 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
                                 )
                             })
                             .when(all_instances_loaded && cur == active_profile, |el| {
-                                el.child(
-                                    div().text_xs().text_color(rgb(0x34d399)).child("active"),
-                                )
+                                el.child(div().text_xs().text_color(rgb(0x34d399)).child("active"))
                             })
                             .into_any_element()
                     };
 
                     // "Set Active" — makes the viewed profile the device's active profile.
                     // Only shown when viewing a non-active slot.
-                    let set_active_btn: Option<AnyElement> =
-                        if all_instances_loaded && cur != active_profile {
-                            active_profile_id.map(|ap_id| {
-                                div()
-                                    .id(ElementId::Integer(0xB005u64))
-                                    .px_2()
-                                    .py_px()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .bg(rgb(0x1f6feb))
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(0x388bfd)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(s) = &mut this.settings {
-                                            s.pending.insert(ap_id, vec![cur]);
-                                            let _ = s
-                                                .cmd_tx
-                                                .try_send(SettingsCmd::Set(ap_id, vec![cur]));
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("Set Active")
-                                    .into_any_element()
-                            })
-                        } else {
-                            None
-                        };
+                    let set_active_btn: Option<AnyElement> = if all_instances_loaded
+                        && cur != active_profile
+                    {
+                        active_profile_id.map(|ap_id| {
+                            div()
+                                .id(ElementId::Integer(0xB005u64))
+                                .px_2()
+                                .py_px()
+                                .rounded_sm()
+                                .text_xs()
+                                .bg(rgb(0x1f6feb))
+                                .text_color(rgb(0xffffff))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x388bfd)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(s) = &mut this.settings {
+                                        s.pending.insert(ap_id, vec![cur]);
+                                        let _ =
+                                            s.cmd_tx.try_send(SettingsCmd::Set(ap_id, vec![cur]));
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("Set Active")
+                                .into_any_element()
+                        })
+                    } else {
+                        None
+                    };
 
                     // "Go to active" — jump to whichever slot the device is running.
                     let restore_btn: Option<AnyElement> =
@@ -684,9 +670,8 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
             } else {
                 rgb(0x161b22)
             };
-            let eid = (20u64 + depth as u64) << 48
-                | (group as u64) << 32
-                | str_djb2(&path_so_far) as u64;
+            let eid =
+                (20u64 + depth as u64) << 48 | (group as u64) << 32 | str_djb2(&path_so_far) as u64;
 
             let hdr = div()
                 .id(ElementId::Integer(eid))
@@ -929,21 +914,18 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
                                 .rounded_sm()
                                 .text_xs()
                                 .cursor_pointer()
-                                .when(active, |el| {
-                                    el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff))
-                                })
+                                .when(active, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
                                 .when(!active, |el| {
-                                    el.bg(rgb(0x21262d)).text_color(rgb(0x8b949e)).hover(|s| {
-                                        s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9))
-                                    })
+                                    el.bg(rgb(0x21262d))
+                                        .text_color(rgb(0x8b949e))
+                                        .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(s) = &mut this.settings {
                                         if viewing_active {
                                             s.pending.insert(id, vec![v]);
                                         } else {
-                                            s.pending_instance
-                                                .insert((viewed_idx, id), vec![v]);
+                                            s.pending_instance.insert((viewed_idx, id), vec![v]);
                                         }
                                     }
                                     cx.notify();
