@@ -6,23 +6,111 @@ use core::fmt::Write;
 use embedded_graphics::image::GetPixel;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::{
-    image::{Image, ImageRaw},
-    pixelcolor::BinaryColor,
+    image::ImageRaw,
+    pixelcolor::{BinaryColor, Rgb565},
     prelude::*,
-    text::{Alignment, Baseline},
 };
 use heapless::String;
+use matrix_gui::prelude::*;
+use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
 
 use crate::io::RadioIOState;
-use crate::settings::GlobalSettings;
 use crate::ui::calibration::{CalibrationStep, CalibrationWizard};
-use crate::ui::font::{Font, TextLayout};
-use crate::ui::menu::MenuState;
 
 use task_runtime::cpu_monitor::CpuStats;
 
-pub const DISPLAY_WIDTH: i32 = 128;
-pub const DISPLAY_HEIGHT: i32 = 160;
+pub const DISPLAY_WIDTH: i32 = 240;
+pub const DISPLAY_HEIGHT: i32 = 320;
+
+const TITLE_FONT: UiFont<'static> = &[&FONT_10X20];
+const BODY_FONT: UiFont<'static> = &[&FONT_6X10];
+
+/// Supren's color theme — "Tokyo Night" (the `bg_dark`/Storm variant): a
+/// near-black navy background, muted slate-blue chrome (borders), and a
+/// single soft-lavender foreground for *all* body text. Unlike a per-region
+/// rainbow, real Tokyo Night spends almost the whole screen on `bg`/`fg`/
+/// `comment` and reserves its blues/greens/yellows for syntax highlights —
+/// so here too, every region shares the same text color, and the palette's
+/// blue is reserved solely for headers (`ACCENT_TITLE`) to mark them as
+/// distinct without turning the screen into a grab-bag of hues. Color choice
+/// is free at render time (only pixel/region count affects cost), so this
+/// doesn't trade away any of the cost work above.
+pub fn supren_style() -> Style<Rgb565> {
+    Style {
+        background_color: TOKYO_BG,
+        border_color: TOKYO_COMMENT,
+        text_color: TOKYO_FG,
+        border_width: 1,
+        default_font: BODY_FONT,
+        default_padding: Size::new(2, 2),
+        corner_radius: 6,
+    }
+}
+
+/// Color for the full-frame canvas clear (`back_fbuf.clear(...)`) —
+/// deliberately distinct from (and, for Tokyo Night, darker than)
+/// `supren_style().background_color`. Widgets clear their own regions to the
+/// style's background, so a matching canvas color would make every region
+/// blend into one undifferentiated field; a darker canvas instead lets each
+/// widget panel stand out against the backdrop. Paired with `supren_style()`
+/// so a future theme picker swaps both together.
+pub fn supren_canvas_color() -> Rgb565 {
+    TOKYO_BG_CANVAS
+}
+
+// Tokyo Night `bg_dark` palette (https://github.com/enkia/tokyo-night-vscode-theme).
+// Deliberately small: one background, one foreground, one muted "chrome"
+// color for borders/de-emphasis, and a single accent reserved for headers —
+// matching how the real theme actually distributes color (mostly bg/fg, with
+// brighter hues used sparingly) rather than coloring every region distinctly.
+const TOKYO_BG: Rgb565 = rgb565!(0x16161E); // bg_dark — near-black navy
+const TOKYO_FG: Rgb565 = rgb565!(0xC0CAF5); // foreground — soft lavender-blue
+const TOKYO_COMMENT: Rgb565 = rgb565!(0x565F89); // comment — muted slate-blue chrome
+const TOKYO_BLUE: Rgb565 = rgb565!(0x7AA2F7); // sole accent — headers only
+
+// Darker than `TOKYO_BG` on purpose: this is the *canvas* color (the
+// full-frame clear), while `TOKYO_BG` is the color each widget clears its
+// own region to. Keeping them distinct makes widget panels read as panels —
+// separated from, and sitting on top of, the surrounding canvas — instead of
+// blending into one undifferentiated field.
+const TOKYO_BG_CANVAS: Rgb565 = rgb565!(0x04050A); // near-black — global canvas backdrop
+
+// All body text (names/values/counter/status) shares `supren_style`'s
+// `text_color` — no per-region override — so the stats table reads as one
+// unified block. Only headers get the accent, marking them as structurally
+// different (a title) rather than just "a different color for variety".
+const ACCENT_TITLE: Rgb565 = TOKYO_BLUE;
+
+// matrix-gui regions for every widget-rendered page. Coordinates are sized
+// for the 240x320 panel (DISPLAY_WIDTH x DISPLAY_HEIGHT); MENU_OVERLAY mirrors
+// the geometry the menu overlay used to compute by hand (10px padding, 30px
+// top offset, 5 items at 16px each plus a 20px header).
+matrix_gui::free_form_region!(
+    RegionId,
+    (MAIN_MENU_TITLE, 0, 4, 240, 24),
+    // Stats table split three ways by how often each part actually changes:
+    // task/core *names* are compile-time-fixed (drawn once, never redrawn —
+    // same as the static "Settings"/"About" labels); their numeric *values*
+    // only change when fresh `CpuStats` arrive (~1 Hz, the cpu_monitor's
+    // report interval); the frame *counter* changes every frame. Putting
+    // names and values in side-by-side columns also fixes alignment for
+    // free — each column is laid out independently, so variable-width names
+    // can no longer push the numbers out of line.
+    (MAIN_MENU_NAMES, 4, 30, 104, 246),
+    (MAIN_MENU_VALUES, 104, 30, 132, 246),
+    // Counter/status get the same frequency-split treatment as names/values:
+    // the live frame count changes every frame and stays in its own tiny
+    // region, while target-fps and button-state (which only change on input
+    // or settings updates) live in MAIN_MENU_STATUS so they don't drag a
+    // bigger redraw along for the ride each frame.
+    (MAIN_MENU_COUNTER, 4, 276, 232, 14),
+    (MAIN_MENU_STATUS, 4, 286, 232, 34),
+    (CALIBRATION_TITLE, 0, 4, 240, 24),
+    (CALIBRATION_BODY, 4, 40, 232, 270),
+    (SETTINGS_BODY, 0, 0, 240, 320),
+    (ABOUT_BODY, 0, 0, 240, 320),
+    (MENU_OVERLAY, 10, 30, 220, 100),
+);
 
 // Specialized fast formatter for decimal percentages (e.g., "45.6%")
 macro_rules! format_percent {
@@ -30,7 +118,7 @@ macro_rules! format_percent {
         let tenths = ($value * 10.0) as i32;
         let whole = tenths / 10;
         let frac = tenths % 10;
-        let mut s: String<4> = String::new();
+        let mut s: String<5> = String::new();
         // Manual formatting to avoid write! overhead
         if whole >= 100 {
             let _ = s.push((b'0' + (whole / 100) as u8) as char);
@@ -49,64 +137,26 @@ macro_rules! format_percent {
     }};
 }
 
-// Formatter for ticks + percentage
-macro_rules! format_ticks_percent {
-    ($ticks:expr, $percent:expr) => {{
-        let percent_str = format_percent!($percent);
-        let mut s: String<16> = String::new();
-        // Manual integer formatting for ticks
-        let mut ticks = $ticks;
-        let mut buf = [0u8; 10];
-        let mut len = 0;
-        if ticks == 0 {
-            buf[len] = b'0';
-            len += 1;
-        } else {
-            while ticks > 0 {
-                buf[len] = b'0' + (ticks % 10) as u8;
-                len += 1;
-                ticks /= 10;
-            }
-            // Reverse the buffer
-            for i in 0..len / 2 {
-                buf.swap(i, len - 1 - i);
-            }
-        }
-        for i in 0..len {
-            let _ = s.push(buf[i] as char);
-        }
-        let _ = s.push(' ');
-        for c in percent_str.chars() {
-            let _ = s.push(c);
-        }
-        s
-    }};
-}
-
-// Specialized fast formatter for simple integers
-macro_rules! format_int {
-    ($($arg:tt)*) => {{
-        let mut s: String<12> = String::new();
-        let _ = write!(s, $($arg)*);
-        s
-    }};
-}
-
-/// A custom drawable that only draws `BinaryColor::On` pixels
-/// from a `ImageRaw<BinaryColor>`, skipping `Off` pixels.
+/// A custom drawable that draws a 1-bit `ImageRaw<BinaryColor>` source asset
+/// onto an `Rgb565` target, painting `On` pixels in `color` and skipping `Off`
+/// pixels (so the target shows through — i.e. "transparent").
+///
+/// Lets the existing 1-bit `.raw` assets keep working as placeholders on the
+/// new color display until they're replaced with native `Rgb565` artwork.
 pub struct TransparentImage<'a> {
     raw: &'a ImageRaw<'a, BinaryColor>,
     pos: Point,
+    color: Rgb565,
 }
 
 impl<'a> TransparentImage<'a> {
-    pub fn new(raw: &'a ImageRaw<BinaryColor>, pos: Point) -> Self {
-        Self { raw, pos }
+    pub fn new(raw: &'a ImageRaw<BinaryColor>, pos: Point, color: Rgb565) -> Self {
+        Self { raw, pos, color }
     }
 }
 
 impl<'a> Drawable for TransparentImage<'a> {
-    type Color = BinaryColor;
+    type Color = Rgb565;
     type Output = ();
 
     fn draw<D>(&self, target: &mut D) -> Result<Self::Output, D::Error>
@@ -120,7 +170,7 @@ impl<'a> Drawable for TransparentImage<'a> {
                 let p = Point::new(x, y);
 
                 if self.raw.pixel(p) == Some(BinaryColor::On) {
-                    Pixel(p + self.pos, BinaryColor::On).draw(target)?;
+                    Pixel(p + self.pos, self.color).draw(target)?;
                 }
             }
         }
@@ -138,53 +188,13 @@ pub struct DisplayData<const N2: usize, const N3: usize> {
     pub io_state: RadioIOState<N2, N3>,
 }
 
-/// Renders the current menu state to the display
-#[inline(never)]
-#[unsafe(link_section = ".data.ramfunc")]
-#[allow(clippy::too_many_arguments)]
-pub fn render_display<D, const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>(
-    display: &mut D,
-    menu_state: &MenuState,
-    data: &DisplayData<N2, N3>,
-    cpu_stats: &CpuStats<TASKS, CORES>,
-    current_instant_us: u64,
-    startup_instant_us: u64,
-    settings: &GlobalSettings,
-    calibration: Option<&CalibrationWizard>,
-) where
-    D: DrawTarget<Color = BinaryColor>,
-{
-    match menu_state {
-        MenuState::Startup { .. } => {
-            render_startup(
-                display,
-                current_instant_us,
-                startup_instant_us,
-                settings.animation_time_ms,
-            );
-        }
-        MenuState::MainMenu => {
-            render_main_menu(display, data, cpu_stats);
-        }
-        MenuState::Calibration => {
-            render_calibration(display, calibration);
-        }
-        MenuState::Settings => {
-            render_settings(display);
-        }
-        MenuState::About => {
-            render_about(display);
-        }
-    }
-}
-
-fn render_startup<D>(
+pub fn render_startup<D>(
     display: &mut D,
     current_instant_us: u64,
     startup_instant_us: u64,
     animation_time_ms: u16,
 ) where
-    D: DrawTarget<Color = BinaryColor>,
+    D: DrawTarget<Color = Rgb565>,
 {
     const SUPREN_WIDTH: u32 = 94;
     const SUPREN_HEIGHT: u32 = 86;
@@ -206,9 +216,10 @@ fn render_startup<D>(
             SUPREN_WIDTH,
         );
 
-        let supren = Image::new(
+        let supren = TransparentImage::new(
             &raw_supren,
             Point::new((DISPLAY_WIDTH - SUPREN_WIDTH as i32) / 2, SUPREN_Y),
+            TOKYO_FG,
         );
         supren.draw(display).ok();
     }
@@ -220,7 +231,7 @@ fn render_startup<D>(
         Point::new(0, current_y),
         Size::new(DISPLAY_WIDTH as u32, QUETZAL_HEIGHT - 33),
     )
-    .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
+    .into_styled(PrimitiveStyle::with_fill(supren_canvas_color()))
     .draw(display)
     .ok();
 
@@ -232,157 +243,179 @@ fn render_startup<D>(
     let quetzal = TransparentImage::new(
         &raw_quetzal,
         Point::new((DISPLAY_WIDTH - QUETZAL_WIDTH as i32) / 2, current_y),
+        TOKYO_FG,
     );
     quetzal.draw(display).ok();
 }
 
-#[inline]
-fn render_main_menu<D, const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>(
-    display: &mut D,
+pub fn render_main_menu<
+    D,
+    const TASKS: usize,
+    const CORES: usize,
+    const N2: usize,
+    const N3: usize,
+>(
+    ui: &mut Ui<'_, D, Rgb565>,
     data: &DisplayData<N2, N3>,
     cpu_stats: &CpuStats<TASKS, CORES>,
 ) where
-    D: DrawTarget<Color = BinaryColor>,
+    D: DrawTarget<Color = Rgb565>,
 {
     use crate::io::ButtonAction;
 
-    let mut layout = TextLayout::new(
-        display,
-        Font::Header,
-        Alignment::Center,
-        Baseline::Top,
-        0,
-        0,
-    );
+    // Names and values are laid out as two side-by-side columns built in
+    // lockstep (one `writeln!` pair per row): names are entirely
+    // compile-time-fixed (task/core identities never change at runtime), so
+    // the caller draws MAIN_MENU_NAMES exactly once and leaves it alone
+    // forever — same treatment as the static "Settings"/"About" labels.
+    // Values change only when fresh `CpuStats` arrive (~1 Hz, the
+    // cpu_monitor's report rate); the caller marks MAIN_MENU_VALUES dirty
+    // only then. Splitting the columns also fixes alignment for free — each
+    // is laid out independently, so variable-width names can't shove the
+    // numbers out of line the way they did in one combined string.
+    let mut names: String<128> = String::new();
+    let mut values: String<256> = String::new();
 
-    layout.text_newline("CPU USAGE");
-
-    layout.set_font(Font::Medium);
-    layout.set_alignment(Alignment::Left);
-
-    layout.text_no_newline("TASK");
-    layout.set_alignment(Alignment::Right);
-    layout.text_newline("AVG TICKS    % ");
-    layout.set_alignment(Alignment::Left);
-
+    let _ = writeln!(names, "TASK");
+    // `format_percent!` and the raw tick/run counts are all variable-width
+    // (1-3 vs. 4-6 digits, "5.0%" vs. "100.0%"...) — right-justify each to a
+    // fixed column width so rows line up regardless of magnitude. `{:>N}`
+    // pads any `Display` value (including the `heapless::String` that
+    // `format_percent!` returns), so this works the same for numbers and
+    // pre-formatted strings alike.
+    let _ = writeln!(values, "{:>6} {:>6}  {:>5}", "TICKS", "%", "RUNS");
     for executor_stat in cpu_stats.executor_stats.iter() {
-        layout.set_font(Font::MediumSmall);
-        layout.text_no_newline(&format_int!("CORE {}: ", executor_stat.core));
-
-        layout.set_alignment(Alignment::Right);
-        layout.text_newline(&format_ticks_percent!(
+        let _ = writeln!(names, "CORE {}", executor_stat.core);
+        let _ = writeln!(
+            values,
+            "{:>6} {:>6}",
             executor_stat.task_ticks,
-            executor_stat.total_cpu_percent
-        ));
-
-        layout.set_alignment(Alignment::Left);
+            format_percent!(executor_stat.total_cpu_percent)
+        );
 
         for task_stat in cpu_stats.task_stats.iter() {
             if task_stat.core != executor_stat.core {
                 continue;
             }
 
-            layout.text_no_newline(task_stat.name);
-            layout.text_no_newline(":");
-
-            layout.set_alignment(Alignment::Right);
-            layout.text_newline(&format_ticks_percent!(
+            let _ = writeln!(names, "  {}", task_stat.name);
+            let _ = writeln!(
+                values,
+                "{:>6} {:>6}  x{:<4}",
                 task_stat.avg_runtime_ticks,
-                task_stat.cpu_percent
-            ));
-            layout.set_alignment(Alignment::Left);
+                format_percent!(task_stat.cpu_percent),
+                task_stat.run_count
+            );
         }
-        layout.text_newline(&format_int!("Idle: {}", executor_stat.non_task_ticks));
-        layout.add_space();
+        let _ = writeln!(names, "  Idle");
+        let _ = writeln!(values, "{:>6}", executor_stat.non_task_ticks);
+        let _ = writeln!(names);
+        let _ = writeln!(values);
     }
 
-    layout.text_newline(&format_int!("Count: {}", data.counter));
-    layout.text_newline(&format_int!("Target: {} FPS", data.target_fps));
+    // The live frame count is the only thing here that changes every single
+    // frame — keep it alone in its own tiny region. Target-fps and
+    // button-state only change on settings updates or input events (far
+    // rarer), so they go in MAIN_MENU_STATUS instead; lumping them in with
+    // the counter would force a region 3x the size to redraw 120x/sec for
+    // content that's static almost all the time.
+    let mut counter: String<32> = String::new();
+    let _ = writeln!(counter, "Count: {}", data.counter);
 
-    match data.io_state.ui.left {
-        ButtonAction::None => layout.text_newline("left none"),
-        ButtonAction::Pressed => layout.text_newline("left pressed"),
-        ButtonAction::Released => layout.text_newline("left released"),
-        ButtonAction::Tapped => layout.text_newline("left tapped"),
-        ButtonAction::DoubleTapped => layout.text_newline("left double tapped"),
-        ButtonAction::Held => layout.text_newline("left held"),
-        ButtonAction::HeldRepeating => layout.text_newline("left held repeating"),
-    }
+    let mut status: String<64> = String::new();
+    let _ = writeln!(status, "Target: {} FPS", data.target_fps);
+
+    let left_state = match data.io_state.ui.left {
+        ButtonAction::None => "left none",
+        ButtonAction::Pressed => "left pressed",
+        ButtonAction::Released => "left released",
+        ButtonAction::Tapped => "left tapped",
+        ButtonAction::DoubleTapped => "left double tapped",
+        ButtonAction::Held => "left held",
+        ButtonAction::HeldRepeating => "left held repeating",
+    };
+    let _ = writeln!(status, "{left_state}");
+
+    ui.add(
+        Label::new(MAIN_MENU_TITLE, "CPU USAGE")
+            .with_font(TITLE_FONT)
+            .with_align(HorizontalAlign::Center)
+            .with_color(ACCENT_TITLE),
+    );
+    // Names/values/counter/status intentionally do NOT override color here —
+    // they fall through to `supren_style`'s shared `text_color`, so the whole
+    // stats table reads as one unified block rather than a different hue per
+    // region (only the title gets the accent treatment, above).
+    ui.add(PlainText::new(MAIN_MENU_NAMES, &names).with_font(BODY_FONT));
+    ui.add(PlainText::new(MAIN_MENU_VALUES, &values).with_font(BODY_FONT));
+    ui.add(PlainText::new(MAIN_MENU_COUNTER, &counter).with_font(BODY_FONT));
+    ui.add(PlainText::new(MAIN_MENU_STATUS, &status).with_font(BODY_FONT));
 }
 
-fn render_calibration<D>(display: &mut D, wizard: Option<&CalibrationWizard>)
+pub fn render_calibration<D>(ui: &mut Ui<'_, D, Rgb565>, wizard: Option<&CalibrationWizard>)
 where
-    D: DrawTarget<Color = BinaryColor>,
+    D: DrawTarget<Color = Rgb565>,
 {
-    let mut layout = TextLayout::new(
-        display,
-        Font::Header,
-        Alignment::Center,
-        Baseline::Top,
-        2,
-        5,
+    ui.add(
+        Label::new(CALIBRATION_TITLE, "CALIBRATE")
+            .with_font(TITLE_FONT)
+            .with_align(HorizontalAlign::Center)
+            .with_color(ACCENT_TITLE),
     );
-    layout.text_newline("CALIBRATE");
 
     let Some(w) = wizard else {
         return;
     };
 
+    let mut body: String<256> = String::new();
+
     if w.settling {
-        layout.set_font(Font::Medium);
-        layout.add_space();
-        layout.text_newline("DON'T PRESS");
-        layout.text_newline("ANYTHING");
-        layout.add_space();
-        layout.text_newline("Learning");
-        layout.text_newline("resting state");
-        return;
+        let _ = writeln!(body, "DON'T PRESS");
+        let _ = writeln!(body, "ANYTHING");
+        let _ = writeln!(body);
+        let _ = writeln!(body, "Learning");
+        let _ = writeln!(body, "resting state");
+    } else {
+        let _ = writeln!(
+            body,
+            "Step {} / {}",
+            w.step.index() + 1,
+            CalibrationStep::TOTAL
+        );
+        let _ = writeln!(body);
+
+        let (action, name) = w.step.prompt();
+        let _ = writeln!(body, "{action}");
+        let _ = writeln!(body, "{name}");
     }
 
-    layout.set_font(Font::Medium);
-    layout.text_newline(&format_int!(
-        "Step {} / {}",
-        w.step.index() + 1,
-        CalibrationStep::TOTAL
-    ));
-
-    layout.add_space();
-
-    let (action, name) = w.step.prompt();
-    layout.set_font(Font::LargeBold);
-    layout.text_newline(action);
-    layout.set_font(Font::Header);
-    layout.text_newline(name);
+    ui.add(
+        PlainText::new(CALIBRATION_BODY, &body)
+            .with_font(BODY_FONT)
+            .with_align(HorizontalAlign::Center),
+    );
 }
 
-fn render_settings<D>(display: &mut D)
+pub fn render_settings<D>(ui: &mut Ui<'_, D, Rgb565>)
 where
-    D: DrawTarget<Color = BinaryColor>,
+    D: DrawTarget<Color = Rgb565>,
 {
-    let mut layout = TextLayout::new(
-        display,
-        Font::LargeBold,
-        Alignment::Center,
-        Baseline::Middle,
-        0,
-        50,
+    ui.add(
+        Label::new(SETTINGS_BODY, "Settings")
+            .with_font(TITLE_FONT)
+            .with_align(HorizontalAlign::Center)
+            .with_color(ACCENT_TITLE),
     );
-
-    layout.text_newline("Settings");
 }
 
-fn render_about<D>(display: &mut D)
+pub fn render_about<D>(ui: &mut Ui<'_, D, Rgb565>)
 where
-    D: DrawTarget<Color = BinaryColor>,
+    D: DrawTarget<Color = Rgb565>,
 {
-    let mut layout = TextLayout::new(
-        display,
-        Font::LargeBold,
-        Alignment::Center,
-        Baseline::Middle,
-        0,
-        50,
+    ui.add(
+        Label::new(ABOUT_BODY, "About")
+            .with_font(TITLE_FONT)
+            .with_align(HorizontalAlign::Center)
+            .with_color(ACCENT_TITLE),
     );
-
-    layout.text_newline("About");
 }

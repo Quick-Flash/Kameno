@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Supren is embedded firmware for an RC radio transmitter, written in Rust using the [Embassy](https://embassy.dev/) async framework. It targets the Adafruit RP2350 Feather board (ARM Cortex-M33, `thumbv8m.main-none-eabihf`).
 
-Hardware: RP2350 + SH1108 128×160 OLED display + 2× MCP23017 I2C GPIO expanders + NeoPixel LED + DFPlayer Mini audio module + USB.
+Hardware: RP2350 + ST7789 240×320 RGB TFT display + 2× MCP23017 I2C GPIO expanders + NeoPixel LED + DFPlayer Mini audio module + USB.
 
 ## Commands
 

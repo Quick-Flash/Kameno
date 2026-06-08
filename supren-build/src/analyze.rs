@@ -188,8 +188,17 @@ fn extract_size_value(line: &str, key: &str) -> Result<u64, DynError> {
 fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), DynError> {
     let content = fs::read_to_string(path)?;
 
-    for line in content.lines() {
-        let line = line.trim();
+    for raw_line in content.lines() {
+        // Top-level output sections (.data, .bss, .text, ...) start at column
+        // zero; the linker map nests each section's object files and then each
+        // object's symbols underneath at increasing indentation, all sharing
+        // the same address range. Summing every line double- and triple-counts
+        // the same bytes, so only the unindented section lines are counted.
+        if raw_line.starts_with(' ') || raw_line.starts_with('\t') {
+            continue;
+        }
+
+        let line = raw_line.trim();
 
         if line.is_empty() || line.starts_with("VMA") {
             continue;
@@ -197,7 +206,8 @@ fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), Dyn
 
         let parts: Vec<&str> = line.split_whitespace().collect();
 
-        if parts.len() >= 3
+        if parts.len() >= 5
+            && parts[4].starts_with('.')
             && let (Ok(addr), Ok(size)) = (parse_address(parts[0]), parse_address(parts[2]))
             && size > 0
         {

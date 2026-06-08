@@ -4,5 +4,4 @@
 
 pub mod calibration;
 pub mod display;
-pub mod font;
 pub mod menu;

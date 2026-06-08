@@ -11,6 +11,9 @@ supren-settings-macros = { path = "../supren-settings-macros" }
 
 embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
+matrix-gui = { version = "0.3.0", features = ["part"] }
+multi-mono-font = "0.5"
+enum-iterator = "2.3"
 heapless = { workspace = true }
 serde = { workspace = true }
 postcard = { workspace = true }
