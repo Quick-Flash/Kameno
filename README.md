@@ -17,6 +17,9 @@ Supren comes from Esperanto meaning upwards.
 - Adafruit RP2350 Feather
 - ST7789 240×320 RGB TFT display
 - 2x MCP23017 i2c expanders
+- NeoPixel status LED
+- DFPlayer Mini audio module
+- USB CDC serial
 
 ## Building
 - Built using cargo xtask
