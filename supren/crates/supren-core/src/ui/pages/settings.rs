@@ -5,16 +5,20 @@
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use matrix_gui::prelude::*;
 
-use crate::ui::display::{ACCENT_TITLE, SETTINGS_BODY, TITLE_FONT};
+use crate::ui::display::{ACCENT_TITLE, TITLE_FONT};
+
+matrix_gui::free_form_region!(RegionId, (BODY, 0, 0, 240, 320),);
 
 pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    ui.add(
-        Label::new(SETTINGS_BODY, "Settings")
-            .with_font(TITLE_FONT)
-            .with_align(HorizontalAlign::Center)
-            .with_color(ACCENT_TITLE),
-    );
+    ui.lazy_draw(BODY.id(), |ui| {
+        ui.add(
+            Label::new(BODY, "Settings")
+                .with_font(TITLE_FONT)
+                .with_align(HorizontalAlign::Center)
+                .with_color(ACCENT_TITLE),
+        )
+    });
 }

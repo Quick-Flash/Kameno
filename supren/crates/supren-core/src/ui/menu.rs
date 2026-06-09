@@ -4,10 +4,7 @@
 
 use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
-use crate::ui::display::MENU_OVERLAY;
 use embassy_time::Instant;
-use matrix_gui::prelude::*;
-use multi_mono_font::ascii::FONT_6X10;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MenuState {
@@ -16,14 +13,14 @@ pub enum MenuState {
     Calibration,
     Settings,
     About,
+    Menu,
 }
 
-/// Simple page/state manager with optional menu overlay
+/// Top-level page router. Navigation menu is a full page (`MenuState::Menu`)
+/// rather than an overlay, eliminating all overlay dirty-tracking complexity.
 pub struct MenuSystem {
     pub current_page: MenuState,
-    pub menu_open: bool,           // Whether the menu overlay is shown
-    pub selected_item: usize,      // Currently selected menu item (0-3)
-    menu_items: [&'static str; 5], // Menu item labels
+    from_page: MenuState,
 }
 
 impl MenuSystem {
@@ -32,10 +29,31 @@ impl MenuSystem {
             current_page: MenuState::Startup {
                 startup_time: Instant::now(),
             },
-            menu_open: false,
-            selected_item: 0,
-            menu_items: ["Main", "Calibration", "Settings", "About", "Exit"],
+            from_page: MenuState::MainMenu,
         }
+    }
+
+    /// Navigate to the menu page, remembering the current page to return to.
+    /// No-ops if already on the menu page.
+    pub fn open_menu(&mut self) {
+        if matches!(self.current_page, MenuState::Menu) {
+            return;
+        }
+        self.from_page = match self.current_page {
+            MenuState::Startup { .. } => MenuState::MainMenu,
+            p => p,
+        };
+        self.current_page = MenuState::Menu;
+    }
+
+    /// Return to the page that was active when `open_menu` was called.
+    pub fn exit_menu(&mut self) {
+        self.current_page = self.from_page;
+    }
+
+    /// Page to return to when the user selects "Back" on the menu.
+    pub fn from_page(&self) -> MenuState {
+        self.from_page
     }
 }
 
@@ -56,119 +74,42 @@ impl MenuSystem {
 
     pub fn goto_page(&mut self, page: MenuState) {
         self.current_page = page;
-        self.menu_open = false; // Close menu when changing pages
     }
 
     pub fn goto_main(&mut self) {
         self.current_page = MenuState::MainMenu;
-        self.menu_open = false;
-    }
-
-    pub fn toggle_menu(&mut self) {
-        self.menu_open = !self.menu_open;
-        if self.menu_open {
-            self.selected_item = 0; // Reset selection when opening
-        }
-    }
-
-    pub fn navigate_up(&mut self) {
-        if self.selected_item > 0 {
-            self.selected_item -= 1;
-        } else {
-            self.selected_item = self.menu_items.len() - 1; // Wrap to bottom
-        }
-    }
-
-    pub fn navigate_down(&mut self) {
-        if self.selected_item < self.menu_items.len() - 1 {
-            self.selected_item += 1;
-        } else {
-            self.selected_item = 0; // Wrap to top
-        }
-    }
-
-    pub fn select_current(&mut self) -> MenuAction {
-        if self.menu_open {
-            match self.selected_item {
-                0 => {
-                    self.goto_page(MenuState::MainMenu);
-                    MenuAction::GotoPage(MenuState::MainMenu)
-                }
-                1 => {
-                    self.goto_page(MenuState::Calibration);
-                    MenuAction::GotoPage(MenuState::Calibration)
-                }
-                2 => {
-                    self.goto_page(MenuState::Settings);
-                    MenuAction::GotoPage(MenuState::Settings)
-                }
-                3 => {
-                    self.goto_page(MenuState::About);
-                    MenuAction::GotoPage(MenuState::About)
-                }
-                4 => {
-                    self.menu_open = false;
-                    MenuAction::Exit
-                }
-                _ => MenuAction::None,
-            }
-        } else {
-            MenuAction::None
-        }
-    }
-
-    /// Draw the menu overlay (only when menu_open is true)
-    /// Call this AFTER drawing your page content to overlay the menu on top
-    pub fn draw_menu_overlay<D>(&self, ui: &mut Ui<'_, D, Rgb565>)
-    where
-        D: DrawTarget<Color = Rgb565>,
-    {
-        if !self.menu_open {
-            return; // Don't draw if menu is closed
-        }
-
-        // ListBox highlights item `selected_item` only when `selected_item > 0`
-        // and treats it as 1-based, so our 0-based index needs a +1 offset.
-        ui.add(
-            ListBox::new(MENU_OVERLAY, &self.menu_items)
-                .with_font(&[&FONT_6X10])
-                .with_align(HorizontalAlign::Center)
-                .with_padding(4, 0)
-                .with_border(2)
-                .with_selected_item(self.selected_item as i32 + 1),
-        );
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub enum MenuAction {
     None,
-    GotoPage(MenuState),
-    Exit,
+    /// Encoder/d-pad moved: advance focus to next menu item.
+    FocusNext,
+    /// Encoder/d-pad moved: retreat focus to previous menu item.
+    FocusPrev,
+    /// Center button pressed: trigger the currently focused item.
+    FocusTrigger,
 }
 
 fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
-    // Menu is open, handle navigation
     if ui_controls.up == ButtonAction::Pressed
         || ui_controls.up == ButtonAction::Held
         || ui_controls.up == ButtonAction::HeldRepeating
         || ui_controls.encoder == EncoderAction::ClockwiseDetent
     {
-        menu.navigate_up();
-        MenuAction::None
+        MenuAction::FocusPrev
     } else if ui_controls.down == ButtonAction::Pressed
         || ui_controls.down == ButtonAction::Held
         || ui_controls.down == ButtonAction::HeldRepeating
         || ui_controls.encoder == EncoderAction::CounterClockwiseDetent
     {
-        menu.navigate_down();
-        MenuAction::None
+        MenuAction::FocusNext
     } else if ui_controls.left == ButtonAction::Pressed {
-        menu.menu_open = false;
+        menu.exit_menu();
         MenuAction::None
     } else if ui_controls.center == ButtonAction::Pressed {
-        menu.select_current();
-        MenuAction::None
+        MenuAction::FocusTrigger
     } else {
         MenuAction::None
     }
@@ -177,68 +118,20 @@ fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuA
 pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
     match menu.current_page {
         MenuState::Startup { .. } => {
-            // During startup, allow skipping to main menu
             if ui_controls.center == ButtonAction::Held {
                 menu.goto_main();
-                MenuAction::GotoPage(MenuState::MainMenu)
+                MenuAction::None
             } else {
                 MenuAction::None
             }
         }
-        MenuState::MainMenu => {
-            if menu.menu_open {
-                menu_selection_state(menu, ui_controls)
+        MenuState::Menu => menu_selection_state(menu, ui_controls),
+        _ => {
+            if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
             } else {
-                // Menu is closed, only respond to Select to open it
-                if ui_controls.center == ButtonAction::Held {
-                    menu.toggle_menu();
-                    MenuAction::None
-                } else {
-                    MenuAction::None
-                }
-                // ButtonEvent::Back => MenuAction::Exit, // Optional: exit app
-            }
-        }
-        MenuState::Calibration => {
-            if menu.menu_open {
-                menu_selection_state(menu, ui_controls)
-            } else {
-                // Menu is closed, only respond to Select to open it
-                if ui_controls.center == ButtonAction::Held {
-                    menu.toggle_menu();
-                    MenuAction::None
-                } else {
-                    MenuAction::None
-                }
-                // ButtonEvent::Back => MenuAction::Exit, // Optional: exit app
-            }
-        }
-        MenuState::Settings => {
-            if menu.menu_open {
-                menu_selection_state(menu, ui_controls)
-            } else {
-                // Menu is closed, only respond to Select to open it
-                if ui_controls.center == ButtonAction::Held {
-                    menu.toggle_menu();
-                    MenuAction::None
-                } else {
-                    MenuAction::None
-                }
-                // ButtonEvent::Back => MenuAction::Exit, // Optional: exit app
-            }
-        }
-        MenuState::About => {
-            if menu.menu_open {
-                menu_selection_state(menu, ui_controls)
-            } else {
-                // Menu is closed, only respond to Select to open it
-                if ui_controls.center == ButtonAction::Held {
-                    menu.toggle_menu();
-                    MenuAction::None
-                } else {
-                    MenuAction::None
-                }
-                // ButtonEvent::Back => MenuAction::Exit, // Optional: exit app
+                MenuAction::None
             }
         }
     }
