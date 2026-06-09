@@ -5,3 +5,4 @@
 pub mod calibration;
 pub mod display;
 pub mod menu;
+pub mod pages;

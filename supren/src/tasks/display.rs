@@ -32,11 +32,11 @@ use supren_core::io::ButtonAction;
 use supren_core::ui::calibration::CalibrationWizard;
 use supren_core::ui::display::{
     CALIBRATION_BODY, DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, MAIN_MENU_COUNTER,
-    MAIN_MENU_STATUS, MAIN_MENU_VALUES, MENU_OVERLAY, REGIONID_COUNT, RegionId, render_about,
-    render_calibration, render_main_menu, render_settings, render_startup, supren_canvas_color,
-    supren_style,
+    MAIN_MENU_STATUS, MAIN_MENU_VALUES, MENU_OVERLAY, REGIONID_COUNT, RegionId,
+    supren_canvas_color, supren_style,
 };
 use supren_core::ui::menu::{MenuState, MenuSystem, handle_ui_controls};
+use supren_core::ui::pages::{about, calibration, main_menu, settings, startup};
 use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::macros::looprate_to_interval_us;
 use task_runtime::task_handle::TaskHandle;
@@ -359,7 +359,7 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
                             // selectable theme.
                             back_fbuf.clear(canvas_color).unwrap();
 
-                            render_startup(
+                            startup::render(
                                 &mut back_fbuf,
                                 Instant::now().as_micros(),
                                 startup_instant.as_micros(),
@@ -474,7 +474,7 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
                                 Ui::new_fullscreen(&mut back_fbuf, back_widget_states, &style);
                             match current_page {
                                 MenuState::MainMenu => {
-                                    render_main_menu::<
+                                    main_menu::render::<
                                         _,
                                         TOTAL_TASKS,
                                         TOTAL_CORES,
@@ -485,10 +485,10 @@ pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
                                     );
                                 }
                                 MenuState::Calibration => {
-                                    render_calibration(&mut ui, calib_wizard.as_ref());
+                                    calibration::render(&mut ui, calib_wizard.as_ref());
                                 }
-                                MenuState::Settings => render_settings(&mut ui),
-                                MenuState::About => render_about(&mut ui),
+                                MenuState::Settings => settings::render(&mut ui),
+                                MenuState::About => about::render(&mut ui),
                                 MenuState::Startup { .. } => unreachable!(),
                             }
                             menu_system.draw_menu_overlay(&mut ui);
