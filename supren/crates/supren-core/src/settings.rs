@@ -7,6 +7,9 @@ use supren_settings_macros::define_settings;
 
 pub const VERSION: u16 = 0;
 pub const NUM_PROFILES: usize = 64;
+/// `entity_group` index of the `Profile` registry entry — matches its
+/// position (0-based) in the `registry { ... }` block below.
+pub const PROFILES_ENTITY_GROUP: u8 = 1;
 
 define_settings! {
     pub struct GlobalSettings {

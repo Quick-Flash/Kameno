@@ -2,12 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use core::fmt::Write as _;
+
 use embedded_graphics::image::{GetPixel, ImageRaw};
 use embedded_graphics::pixelcolor::{BinaryColor, Rgb565};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
+use embedded_graphics::text::{Alignment, Text};
+use heapless::String;
+use multi_mono_font::MultiMonoTextStyle;
 
-use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_FG, supren_canvas_color};
+use crate::telemetry::SYSTEM_TELEMETRY;
+use crate::ui::display::{BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_FG, supren_canvas_color};
 
 /// A custom drawable that draws a 1-bit `ImageRaw<BinaryColor>` source asset
 /// onto an `Rgb565` target, painting `On` pixels in `color` and skipping `Off`
@@ -113,4 +119,44 @@ pub fn render<D>(
         TOKYO_FG,
     );
     quetzal.draw(display).ok();
+
+    // Surface the last recorded panic (persisted across a RUN-pin reset in
+    // .uninit SRAM) directly on screen — there is no debug probe, so this is
+    // the only way to learn the panic site without USB/defmt being up yet.
+    let crash_count = SYSTEM_TELEMETRY.crash_count();
+    if crash_count > 0 {
+        let crash_info = SYSTEM_TELEMETRY.crash_info();
+        let line = crash_info & 0xFFFF;
+        let file_hash = crash_info >> 16;
+
+        let mut msg: String<48> = String::new();
+        let _ = write!(msg, "PANIC x{} h{:04x} L{}", crash_count, file_hash, line);
+
+        let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
+        Text::with_alignment(
+            &msg,
+            Point::new(DISPLAY_WIDTH / 2, DISPLAY_HEIGHT - 4),
+            style,
+            Alignment::Center,
+        )
+        .draw(display)
+        .ok();
+    }
+
+    // Peak core0 stack usage measured during the *previous* run (see
+    // `stack_paint`). A value at or near the full stack region size means the
+    // previous run overflowed its stack.
+    let stack_hwm = SYSTEM_TELEMETRY.stack_hwm();
+    let mut stack_msg: String<32> = String::new();
+    let _ = write!(stack_msg, "STACK {}B", stack_hwm);
+
+    let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
+    Text::with_alignment(
+        &stack_msg,
+        Point::new(DISPLAY_WIDTH / 2, DISPLAY_HEIGHT - 14),
+        style,
+        Alignment::Center,
+    )
+    .draw(display)
+    .ok();
 }

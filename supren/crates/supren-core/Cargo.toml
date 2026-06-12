@@ -19,9 +19,6 @@ serde = { workspace = true }
 postcard = { workspace = true }
 memoffset = { workspace = true }
 
-[features]
-default = []
-
 [dev-dependencies]
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
 supren-settings-macros = { path = "../supren-settings-macros" }

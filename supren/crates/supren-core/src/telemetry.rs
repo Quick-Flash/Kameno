@@ -9,6 +9,7 @@ pub struct SystemTelemetry {
     pub frame_count: AtomicU32,
     pub crash_count: AtomicU32,
     pub crash_info: AtomicU32,
+    pub stack_hwm: AtomicU32,
 }
 
 impl SystemTelemetry {
@@ -18,6 +19,7 @@ impl SystemTelemetry {
             frame_count: AtomicU32::new(0),
             crash_count: AtomicU32::new(0),
             crash_info: AtomicU32::new(0),
+            stack_hwm: AtomicU32::new(0),
         }
     }
 
@@ -40,6 +42,16 @@ impl SystemTelemetry {
     pub fn init_from_crash_record(&self, count: u32, info: u32) {
         self.crash_count.store(count, Ordering::Relaxed);
         self.crash_info.store(info, Ordering::Relaxed);
+    }
+
+    /// Highest core0 stack usage (in bytes, measured from `_stack_start`)
+    /// observed during the *previous* run, via `stack_paint::measure_and_repaint`.
+    pub fn stack_hwm(&self) -> u32 {
+        self.stack_hwm.load(Ordering::Relaxed)
+    }
+
+    pub fn init_stack_hwm(&self, bytes: u32) {
+        self.stack_hwm.store(bytes, Ordering::Relaxed);
     }
 }
 

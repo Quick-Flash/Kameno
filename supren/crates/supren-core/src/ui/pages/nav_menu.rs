@@ -6,7 +6,7 @@ use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use matrix_gui::prelude::*;
 
-use crate::ui::display::{ACCENT_TITLE, TITLE_FONT};
+use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 use crate::ui::menu::MenuState;
 
 matrix_gui::free_form_region!(
@@ -17,6 +17,7 @@ matrix_gui::free_form_region!(
     (BTN_SETTINGS, 20, 116, 200, 28),
     (BTN_ABOUT, 20, 152, 200, 28),
     (BTN_BACK, 20, 188, 200, 28),
+    (HINT, 0, 302, 240, 14),
 );
 
 /// Full-page navigation menu. Returns the `MenuState` to navigate to when the
@@ -60,6 +61,15 @@ where
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(back_page);
     }
+
+    ui.lazy_draw(HINT.id(), |ui| {
+        ui.add(
+            Label::new(HINT, "< back   ^v: nav   ctr: select")
+                .with_font(BODY_FONT)
+                .with_color(TOKYO_COMMENT)
+                .with_align(HorizontalAlign::Center),
+        )
+    });
 
     None
 }

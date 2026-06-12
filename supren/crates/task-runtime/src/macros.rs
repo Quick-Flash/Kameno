@@ -6,7 +6,38 @@ pub const fn looprate_to_interval_us(rate_hz: u32) -> u64 {
     1_000_000 / rate_hz as u64
 }
 
-/// Periodic task that runs at a fixed loop rate
+/// Advances a fixed-rate `deadline` by one `interval`, anchored to the
+/// original schedule (no drift vs. wall-clock time).
+///
+/// If the previous tick ran long enough that the new deadline is still in
+/// the past, that's allowed up to one `interval` of slack — a tick that's
+/// only slightly late still fires right away. Beyond that, skip forward by
+/// whole `interval`s until the deadline is within that slack again, rather
+/// than returning a deadline that's already (further) elapsed for every
+/// missed tick. Without this, callers using `Timer::at(deadline)` in a loop
+/// would fire a burst of back-to-back zero-delay ticks to "catch up" after
+/// any overrun larger than one interval.
+pub fn advance_deadline(
+    deadline: embassy_time::Instant,
+    interval: embassy_time::Duration,
+) -> embassy_time::Instant {
+    let now = embassy_time::Instant::now();
+    let interval_ticks = interval.as_ticks().max(1);
+    let elapsed_ticks = now.as_ticks().saturating_sub(deadline.as_ticks());
+    let periods = 1 + elapsed_ticks.saturating_sub(interval_ticks) / interval_ticks;
+    deadline + interval * periods as u32
+}
+
+/// Periodic task that runs at a fixed loop rate.
+///
+/// Uses a fixed-rate deadline (`next_deadline += interval` each tick, anchored
+/// to wall-clock time, no drift) rather than `embassy_time::Ticker`, whose
+/// `next()` accumulates debt (`expires_at += duration` even when already
+/// overdue): if the body occasionally overruns `interval` (e.g. an `.await`
+/// on a flash write), `Ticker` fires a burst of back-to-back zero-delay
+/// iterations afterward to "catch up". Here, an overrun deadline is instead
+/// skipped forward silently — the body just runs at most once per real
+/// `interval`, never bursts.
 #[macro_export]
 macro_rules! periodic_task {
     (
@@ -14,14 +45,11 @@ macro_rules! periodic_task {
         looprate = $rate_hz:expr,
         $body:block
     ) => {{
-        let interval_us = $crate::macros::looprate_to_interval_us($rate_hz);
-        let mut ticker = embassy_time::Ticker::every(embassy_time::Duration::from_micros(interval_us));
-
-        loop {
+        $crate::periodic_task!(
+            handle = $handle,
+            interval_us = $crate::macros::looprate_to_interval_us($rate_hz),
             $body
-            $handle.update_stats();
-            ticker.next().await;
-        }
+        )
     }};
 
     (
@@ -29,12 +57,15 @@ macro_rules! periodic_task {
         interval_us = $interval_us:expr,
         $body:block
     ) => {{
-        let mut ticker = embassy_time::Ticker::every(embassy_time::Duration::from_micros($interval_us));
+        let interval = embassy_time::Duration::from_micros($interval_us);
+        let mut next_deadline = embassy_time::Instant::now() + interval;
 
         loop {
             $body
             $handle.update_stats();
-            ticker.next().await;
+
+            next_deadline = $crate::macros::advance_deadline(next_deadline, interval);
+            embassy_time::Timer::at(next_deadline).await;
         }
     }};
 }

@@ -18,6 +18,7 @@ supren-settings-macros = { path = "crates/supren-settings-macros" }
 task-runtime = { path = "crates/task-runtime" }
 
 cortex-m-rt = "0.7.5"
+critical-section = { workspace = true }
 defmt = { workspace = true }
 defmt-rtt = { version = "1.1.0", optional = true }
 embassy-executor = { version = "0.10.0", features = [

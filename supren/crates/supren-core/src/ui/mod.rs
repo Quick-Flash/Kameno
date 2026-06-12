@@ -7,3 +7,4 @@ pub mod display;
 pub mod menu;
 pub mod pages;
 pub mod renderer;
+pub mod widgets;

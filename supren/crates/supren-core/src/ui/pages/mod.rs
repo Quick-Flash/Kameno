@@ -13,5 +13,7 @@ pub mod about;
 pub mod calibration;
 pub mod main_menu;
 pub mod nav_menu;
+pub mod profile_select;
 pub mod settings;
+pub mod settings_group;
 pub mod startup;

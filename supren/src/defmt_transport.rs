@@ -14,9 +14,11 @@ use embassy_sync::channel::Channel;
 pub static LOG_CHANNEL: Channel<CriticalSectionRawMutex, heapless::Vec<u8, 256>, 16> =
     Channel::new();
 
-static LOGGER_TAKEN: AtomicBool = AtomicBool::new(false);
+static TAKEN: AtomicBool = AtomicBool::new(false);
 
-// Safety: only accessed while LOGGER_TAKEN is held (acts as a mutex).
+// Safety: only accessed while a critical section is held (acts as a mutex
+// across cores and interrupts).
+static mut CS_RESTORE: critical_section::RestoreState = critical_section::RestoreState::invalid();
 static mut ENCODER: Encoder = Encoder::new();
 static mut FRAME_BUF: heapless::Vec<u8, 256> = heapless::Vec::new();
 
@@ -25,14 +27,23 @@ struct UsbLogger;
 
 unsafe impl defmt::Logger for UsbLogger {
     fn acquire() {
-        while LOGGER_TAKEN
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            core::hint::spin_loop();
+        // SAFETY: paired with the corresponding `critical_section::release()`
+        // in `release()` below. This disables interrupts (and takes a
+        // hardware spinlock across cores), which is required: without it, an
+        // interrupt handler that itself logs (e.g. the UART break-error
+        // handler) could preempt this critical section, fail the old
+        // CAS-based lock, and busy-spin forever — the holder it's waiting on
+        // can never resume to release the lock, deadlocking the core.
+        let restore = unsafe { critical_section::acquire() };
+
+        if TAKEN.load(Ordering::Relaxed) {
+            panic!("defmt logger taken reentrantly");
         }
-        // SAFETY: LOGGER_TAKEN held — exclusive access to ENCODER and FRAME_BUF.
+        TAKEN.store(true, Ordering::Relaxed);
+
+        // SAFETY: critical section held — exclusive access to the statics below.
         unsafe {
+            *addr_of_mut!(CS_RESTORE) = restore;
             (*addr_of_mut!(FRAME_BUF)).clear();
             (*addr_of_mut!(ENCODER)).start_frame(|bytes| {
                 let _ = (*addr_of_mut!(FRAME_BUF)).extend_from_slice(bytes);
@@ -43,7 +54,7 @@ unsafe impl defmt::Logger for UsbLogger {
     unsafe fn flush() {}
 
     unsafe fn release() {
-        // SAFETY: called after acquire(), LOGGER_TAKEN is held.
+        // SAFETY: called after acquire(), critical section is held.
         unsafe {
             (*addr_of_mut!(ENCODER)).end_frame(|bytes| {
                 let _ = (*addr_of_mut!(FRAME_BUF)).extend_from_slice(bytes);
@@ -55,12 +66,15 @@ unsafe impl defmt::Logger for UsbLogger {
                 let _ = LOG_CHANNEL.try_send(vec);
             }
             (*addr_of_mut!(FRAME_BUF)).clear();
+
+            TAKEN.store(false, Ordering::Relaxed);
+            let restore = *addr_of_mut!(CS_RESTORE);
+            critical_section::release(restore);
         }
-        LOGGER_TAKEN.store(false, Ordering::Release);
     }
 
     unsafe fn write(bytes: &[u8]) {
-        // SAFETY: called between acquire() and release(), LOGGER_TAKEN is held.
+        // SAFETY: called between acquire() and release(), critical section is held.
         unsafe {
             (*addr_of_mut!(ENCODER)).write(bytes, |encoded| {
                 let _ = (*addr_of_mut!(FRAME_BUF)).extend_from_slice(encoded);

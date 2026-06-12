@@ -36,8 +36,6 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
     let mut io_state: RadioIOState<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT> =
         RadioIOState::empty();
 
-    defmt::info!("main_loop_task started, target fps={}", app.target_fps());
-
     let mut frame: u32 = 0;
     let fps = app.target_fps() as u32;
 

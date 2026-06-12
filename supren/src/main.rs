@@ -11,6 +11,7 @@ mod boot_config;
 mod driver;
 mod panic_handler;
 mod protocol_handler;
+mod stack_paint;
 mod tasks;
 
 #[cfg(feature = "defmt-over-usb")]
@@ -43,6 +44,9 @@ async fn main(spawner: Spawner) {
 
     let (crash_count, crash_info) = panic_handler::read_crash_record();
     supren_core::telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
+
+    let stack_hwm = stack_paint::measure_and_repaint();
+    supren_core::telemetry::SYSTEM_TELEMETRY.init_stack_hwm(stack_hwm);
 
     boards::init_and_spawn(spawner, p).await;
 

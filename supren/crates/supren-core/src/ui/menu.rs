@@ -12,8 +12,25 @@ pub enum MenuState {
     MainMenu,
     Calibration,
     Settings,
+    SettingsGroup(u8),
+    ProfileSelect,
     About,
     Menu,
+}
+
+impl MenuState {
+    pub fn page_id(self) -> u16 {
+        match self {
+            MenuState::Startup { .. } => 0,
+            MenuState::MainMenu => 1,
+            MenuState::Calibration => 2,
+            MenuState::Settings => 3,
+            MenuState::SettingsGroup(g) => 0x0100 | g as u16,
+            MenuState::ProfileSelect => 6,
+            MenuState::About => 4,
+            MenuState::Menu => 5,
+        }
+    }
 }
 
 /// Top-level page router. Navigation menu is a full page (`MenuState::Menu`)
@@ -90,28 +107,38 @@ pub enum MenuAction {
     FocusPrev,
     /// Center button pressed: trigger the currently focused item.
     FocusTrigger,
+    /// Left button pressed: renderer decides whether to cancel edit or navigate back.
+    MenuBack,
+    /// Right button held on the main menu: jump straight to profile switching.
+    OpenProfileSelect,
 }
 
-fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
-    if ui_controls.up == ButtonAction::Pressed
-        || ui_controls.up == ButtonAction::Held
-        || ui_controls.up == ButtonAction::HeldRepeating
-        || ui_controls.encoder == EncoderAction::ClockwiseDetent
+fn encoder_direction(controls: UIControls) -> MenuAction {
+    if controls.up == ButtonAction::Pressed
+        || controls.up == ButtonAction::Held
+        || controls.up == ButtonAction::HeldRepeating
+        || controls.encoder == EncoderAction::ClockwiseDetent
     {
         MenuAction::FocusPrev
-    } else if ui_controls.down == ButtonAction::Pressed
-        || ui_controls.down == ButtonAction::Held
-        || ui_controls.down == ButtonAction::HeldRepeating
-        || ui_controls.encoder == EncoderAction::CounterClockwiseDetent
+    } else if controls.down == ButtonAction::Pressed
+        || controls.down == ButtonAction::Held
+        || controls.down == ButtonAction::HeldRepeating
+        || controls.encoder == EncoderAction::CounterClockwiseDetent
     {
         MenuAction::FocusNext
-    } else if ui_controls.left == ButtonAction::Pressed {
-        menu.exit_menu();
-        MenuAction::None
-    } else if ui_controls.center == ButtonAction::Pressed {
+    } else if controls.center == ButtonAction::Pressed {
         MenuAction::FocusTrigger
     } else {
         MenuAction::None
+    }
+}
+
+fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
+    if ui_controls.left == ButtonAction::Pressed {
+        menu.exit_menu();
+        MenuAction::None
+    } else {
+        encoder_direction(ui_controls)
     }
 }
 
@@ -126,6 +153,49 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             }
         }
         MenuState::Menu => menu_selection_state(menu, ui_controls),
+        MenuState::Settings => {
+            if ui_controls.left == ButtonAction::Pressed {
+                menu.goto_page(MenuState::Menu);
+                MenuAction::None
+            } else if ui_controls.right == ButtonAction::Held {
+                MenuAction::OpenProfileSelect
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::SettingsGroup(_) => {
+            if ui_controls.left == ButtonAction::Pressed {
+                MenuAction::MenuBack
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::ProfileSelect => {
+            if ui_controls.left == ButtonAction::Pressed {
+                MenuAction::MenuBack
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::MainMenu => {
+            if ui_controls.right == ButtonAction::Held {
+                MenuAction::OpenProfileSelect
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                MenuAction::None
+            }
+        }
         _ => {
             if ui_controls.center == ButtonAction::Held {
                 menu.open_menu();
