@@ -138,6 +138,9 @@ pub async fn init_storage<D>(
         Ordering::Release,
     );
 
+    // A version mismatch (or unreadable GlobalSettings) means the persisted layout is
+    // stale — wipe and reinitialize to current defaults. Bumping `VERSION` after a
+    // settings-layout change forces this one-time clean reinit (see settings.rs).
     if !crate::boards::check_storage_version().await {
         erase_storage_region().await;
         crate::boards::init_entity_defaults().await;

@@ -6,85 +6,22 @@ use crate::boards::get_cached_global_settings;
 use crate::driver::dfplayer::{DfPlayer, TimeSource};
 use crate::tasks::storage::CACHE_UPDATE_COUNT;
 use core::sync::atomic::Ordering;
-use embassy_rp::Peri;
-use embassy_rp::gpio::{Input, Pull};
-use embassy_rp::interrupt::typelevel::Binding;
-use embassy_rp::uart::{BufferedUart, Config as UartConfig, DataBits, Parity, StopBits};
+use embassy_rp::gpio::Input;
+use embassy_rp::uart::BufferedUart;
 use embassy_time::{Duration, Instant, Timer};
-use static_cell::StaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-#[macro_export]
-macro_rules! define_dfplayer_task {
-    (
-        uart = $uart:ty,
-        irq = $irq:ty,
-        uart_tx = $uart_tx:ty,
-        uart_rx = $uart_rx:ty,
-        busy_pin = $busy_pin:ty
-    ) => {
-        #[embassy_executor::task]
-        pub async fn dfplayer_task(
-            handle: &'static task_runtime::task_handle::TaskHandle,
-            uart_peripheral: embassy_rp::Peri<'static, $uart>,
-            uart_tx: embassy_rp::Peri<'static, $uart_tx>,
-            uart_rx: embassy_rp::Peri<'static, $uart_rx>,
-            busy_pin: embassy_rp::Peri<'static, $busy_pin>,
-            _irq: $irq,
-        ) {
-            $crate::tasks::dfplayer::dfplayer_task_impl::<
-                                        $uart,
-                                        $irq,
-                                        $uart_tx,
-                                        $uart_rx,
-                                        $busy_pin,
-                                    >(handle, uart_peripheral, uart_tx, uart_rx, busy_pin, _irq)
-                                    .await;
-        }
-    };
-}
-
-pub async fn dfplayer_task_impl<UART, IRQ, UartTx, UartRx, BusyPin>(
+/// DFPlayer Mini task. The UART and the busy sense line are constructed in the
+/// board's `init_and_spawn` (physical pins chosen at runtime from the stored
+/// hardware settings) and handed in already type-erased, so this task is not
+/// generic over the pin set.
+#[embassy_executor::task]
+pub async fn dfplayer_task(
     handle: &'static TaskHandle,
-    uart_peripheral: Peri<'static, UART>,
-    uart_tx: Peri<'static, UartTx>,
-    uart_rx: Peri<'static, UartRx>,
-    busy_pin: Peri<'static, BusyPin>,
-    _irq: IRQ,
-) where
-    UART: embassy_rp::uart::Instance,
-    IRQ: Binding<
-            <UART as embassy_rp::uart::Instance>::Interrupt,
-            embassy_rp::uart::BufferedInterruptHandler<UART>,
-        >,
-    UartTx: embassy_rp::uart::TxPin<UART>,
-    UartRx: embassy_rp::uart::RxPin<UART>,
-    BusyPin: embassy_rp::gpio::Pin,
-{
-    let mut _busy = Input::new(busy_pin, Pull::None);
-
-    // We need a UART port to communicate with the DFPlayer Mini, defaults should be fine. But these valuesHere do work:
-    let mut uart_config = UartConfig::default();
-    uart_config.baudrate = 9600;
-    uart_config.data_bits = DataBits::DataBits8;
-    uart_config.stop_bits = StopBits::STOP1;
-    uart_config.parity = Parity::ParityNone;
-
-    static TX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-    let tx_buf = &mut TX_BUF.init([0; 64])[..];
-    static RX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-    let rx_buf = &mut RX_BUF.init([0; 64])[..];
-    let mut uart = BufferedUart::new(
-        uart_peripheral,
-        uart_tx,
-        uart_rx,
-        _irq,
-        tx_buf,
-        rx_buf,
-        uart_config,
-    );
-
+    mut uart: BufferedUart,
+    _busy: Input<'static>,
+) {
     // now we can create the DFPlayer Mini instance. See driver documentation for more information on the parameters.
     let feedback_enable = true;
     let timeout_ms = 1000;

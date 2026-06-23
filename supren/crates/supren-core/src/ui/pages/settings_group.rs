@@ -55,15 +55,22 @@ pub fn short_name(full_name: &'static str) -> &'static str {
     }
 }
 
-/// First path segment of `short_name`, e.g. `ui.left.pin` -> `ui`. Settings
-/// whose `short_name` has no further nesting (Global/Profile, both flat
-/// structs) fall back to the whole `short_name`, so every setting becomes its
-/// own category and `use_categories` won't bucket them.
+/// The category a setting is bucketed under in its group's category list.
+///
+/// Buckets by the entity's immediate sub-group: a deeply-nested field (≥3 path
+/// segments, e.g. `io_config.ui.left.pin`) groups by its *second* segment (`ui`),
+/// while a shallow field (e.g. `display.spi`) groups by its *first* segment
+/// (`display`). Flat structs (Global/Profile leaves like `volume`, a single
+/// segment) fall back to the whole name, so every setting becomes its own category
+/// and `use_categories` won't bucket them.
 pub fn category_of(full_name: &'static str) -> &'static str {
-    let short = short_name(full_name);
-    match short.as_bytes().iter().position(|&b| b == b'.') {
-        Some(pos) => &short[..pos],
-        None => short,
+    let mut parts = full_name.split('.');
+    let first = parts.next().unwrap_or(full_name);
+    let second = parts.next();
+    let has_third = parts.next().is_some();
+    match second {
+        Some(sub) if has_third => sub,
+        _ => first,
     }
 }
 
@@ -72,8 +79,11 @@ pub fn name_within_category(full_name: &'static str) -> &'static str {
     short_name(short_name(full_name))
 }
 
-/// Max distinct categories tracked per settings group.
-pub const MAX_CATEGORIES: usize = 8;
+/// Max distinct categories tracked per settings group. Sized with headroom over the
+/// hardware group's current bucketing (io_config's ui/encoder/trims/switches plus one
+/// per peripheral: display/mcp23017/dfplayer/neopixel) so adding a peripheral or an
+/// io_config sub-group can't silently drop a category off the menu.
+pub const MAX_CATEGORIES: usize = 16;
 
 /// Distinct categories for `group`, in first-seen order, paired with how many
 /// settings fall into each.

@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embassy_rp::spi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 
@@ -11,13 +10,12 @@ use crate::boards::{
     dispatch_apply_setting, dispatch_get, get_cached_active_profiles, get_cached_global_settings,
     get_cached_hardware_settings, load_instance_into_cache, update_and_queue_hardware_settings,
 };
+use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
-use embassy_rp::gpio::{Level, Output};
-use embassy_rp::spi::Config as SpiConfig;
-use embassy_rp::spi::Spi;
+use embassy_rp::gpio::Output;
 use embassy_time::Delay;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_hal_bus::spi::ExclusiveDevice;
@@ -53,73 +51,20 @@ const FRAMEBUF_SIZE: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 
 static mut FRAMEBUF_A: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 static mut FRAMEBUF_B: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 
-#[macro_export]
-macro_rules! define_display_task {
-    (
-        spi   = $spi:ty,
-        sck   = $sck:ty,
-        mosi  = $mosi:ty,
-        dma   = $dma:ty,
-        cs    = $cs:ty,
-        dc    = $dc:ty,
-        reset = $reset:ty
-    ) => {
-        #[embassy_executor::task]
-        pub async fn display_task(
-            handle: &'static task_runtime::task_handle::TaskHandle,
-            spi: embassy_rp::Peri<'static, $spi>,
-            sck: embassy_rp::Peri<'static, $sck>,
-            mosi: embassy_rp::Peri<'static, $mosi>,
-            dma: embassy_rp::Peri<'static, $dma>,
-            _irq: $crate::Irqs,
-            cs_pin: embassy_rp::Peri<'static, $cs>,
-            dc_pin: embassy_rp::Peri<'static, $dc>,
-            reset_pin: embassy_rp::Peri<'static, $reset>,
-        ) {
-            $crate::tasks::display::display_task_impl::<$spi, $sck, $mosi, $dma, $cs, $dc, $reset>(
-                handle, spi, sck, mosi, dma, _irq, cs_pin, dc_pin, reset_pin,
-            )
-            .await;
-        }
-    };
-}
-
-// #[allow(clippy::too_many_arguments)]
-pub async fn display_task_impl<SPI, SCK, MOSI, DMA, CsPin, DcPin, ResetPin>(
+/// Display task. The SPI bus and the cs/dc/reset GPIO lines are constructed in the
+/// board's `init_and_spawn` (which picks the physical pins at runtime from the stored
+/// hardware settings) and handed in already type-erased, so this task is not generic
+/// over the pin set.
+#[embassy_executor::task]
+pub async fn display_task(
     handle: &'static TaskHandle,
-    spi: embassy_rp::Peri<'static, SPI>,
-    sck: embassy_rp::Peri<'static, SCK>,
-    mosi: embassy_rp::Peri<'static, MOSI>,
-    dma: embassy_rp::Peri<'static, DMA>,
-    _irq: crate::Irqs,
-    cs_pin: embassy_rp::Peri<'static, CsPin>,
-    dc_pin: embassy_rp::Peri<'static, DcPin>,
-    reset_pin: embassy_rp::Peri<'static, ResetPin>,
-) where
-    SPI: embassy_rp::spi::Instance,
-    SCK: embassy_rp::spi::ClkPin<SPI>,
-    MOSI: embassy_rp::spi::MosiPin<SPI>,
-    DMA: embassy_rp::dma::ChannelInstance,
-    CsPin: embassy_rp::gpio::Pin,
-    DcPin: embassy_rp::gpio::Pin,
-    ResetPin: embassy_rp::gpio::Pin,
-    crate::Irqs: embassy_rp::interrupt::typelevel::Binding<
-            <DMA as embassy_rp::dma::ChannelInstance>::Interrupt,
-            embassy_rp::dma::InterruptHandler<DMA>,
-        >,
-{
+    spi: AnySpiBus,
+    cs: Output<'static>,
+    dc: Output<'static>,
+    reset: Output<'static>,
+) {
     let mut delay = Delay;
 
-    let mut spi_config = SpiConfig::default();
-    spi_config.frequency = 80_000_000;
-    spi_config.phase = spi::Phase::CaptureOnFirstTransition;
-    spi_config.polarity = spi::Polarity::IdleLow;
-
-    let cs = Output::new(cs_pin, Level::High);
-    let dc = Output::new(dc_pin, Level::High);
-    let reset = Output::new(reset_pin, Level::High);
-
-    let spi = Spi::new_txonly(spi, sck, mosi, dma, _irq, spi_config);
     let spi_dev = ExclusiveDevice::new(spi, cs, delay.clone()).expect("SPI device creation failed");
     let di = SpiInterface::new(spi_dev, dc);
 

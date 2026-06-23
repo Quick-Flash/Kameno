@@ -8,8 +8,10 @@
 
 mod boards;
 mod boot_config;
+mod bus;
 mod driver;
 mod panic_handler;
+mod pin_pool;
 mod protocol_handler;
 mod stack_paint;
 mod tasks;

@@ -4,8 +4,9 @@
 
 use crate::boards::get_cached_hardware_settings;
 use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
+use crate::bus::AnyI2c;
 use crate::driver::mcp23017::Mcp23017;
-use embassy_rp::gpio::{Input, Pull};
+use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
@@ -23,61 +24,17 @@ pub static UI_CONTROLS: Signal<CriticalSectionRawMutex, UIControls> = Signal::ne
 /// so each transition is processed in order (temporal ordering matters for encoder A/B).
 pub static RAW_IO: Channel<CriticalSectionRawMutex, u32, 8> = Channel::new();
 
-#[macro_export]
-macro_rules! define_mcp23017_task {
-    (
-        i2c = $i2c:ty,
-        scl = $scl:ty,
-        sda = $sda:ty,
-        inta = $inta:ty,
-        intb = $intb:ty,
-        irq = $irq:ty
-    ) => {
-        #[embassy_executor::task]
-        pub async fn mcp23017_task(
-            handle: &'static task_runtime::task_handle::TaskHandle,
-            i2c: embassy_rp::Peri<'static, $i2c>,
-            scl: embassy_rp::Peri<'static, $scl>,
-            sda: embassy_rp::Peri<'static, $sda>,
-            inta: embassy_rp::Peri<'static, $inta>,
-            intb: embassy_rp::Peri<'static, $intb>,
-            _irq: $irq,
-        ) {
-            $crate::tasks::mcp23017::mcp23017_task_impl::<$i2c, $scl, $sda, $inta, $intb, $irq>(
-                handle, i2c, scl, sda, inta, intb, _irq,
-            )
-            .await;
-        }
-    };
-}
-
-pub async fn mcp23017_task_impl<I2C, SCL, SDA, IntA, IntB, IRQ>(
+/// MCP23017 GPIO-expander task. The I2C bus and the two interrupt input lines are
+/// constructed in the board's `init_and_spawn` (physical pins chosen at runtime from
+/// the stored hardware settings) and handed in already type-erased, so this task is
+/// not generic over the pin set.
+#[embassy_executor::task]
+pub async fn mcp23017_task(
     handle: &'static TaskHandle,
-    i2c: embassy_rp::Peri<'static, I2C>,
-    scl: embassy_rp::Peri<'static, SCL>,
-    sda: embassy_rp::Peri<'static, SDA>,
-    inta: embassy_rp::Peri<'static, IntA>,
-    intb: embassy_rp::Peri<'static, IntB>,
-    _irq: IRQ,
-) where
-    I2C: embassy_rp::i2c::Instance,
-    SCL: embassy_rp::i2c::SclPin<I2C>,
-    SDA: embassy_rp::i2c::SdaPin<I2C>,
-    IntA: embassy_rp::gpio::Pin,
-    IntB: embassy_rp::gpio::Pin,
-    IRQ: embassy_rp::interrupt::typelevel::Binding<
-            <I2C as embassy_rp::i2c::Instance>::Interrupt,
-            embassy_rp::i2c::InterruptHandler<I2C>,
-        >,
-{
-    let mut i2c_config = embassy_rp::i2c::Config::default();
-    i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
-
-    let mut inta_pin = Input::new(inta, Pull::Up);
-    let mut intb_pin = Input::new(intb, Pull::Up);
-
-    let i2c = embassy_rp::i2c::I2c::new_async(i2c, scl, sda, _irq, i2c_config);
-
+    i2c: AnyI2c,
+    mut inta_pin: Input<'static>,
+    mut intb_pin: Input<'static>,
+) {
     let mut expander = Mcp23017::new_default(i2c);
 
     let mut mcp_exists = false;

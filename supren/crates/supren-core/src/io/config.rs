@@ -124,6 +124,83 @@ pub struct EncoderConfig {
     pub b: InputConfig,
 }
 
+/// Hardware selection for the ST7789 display. `spi` chooses which SPI controller
+/// drives the bus (its sck/mosi pins follow the board's canonical wiring for that
+/// controller); `cs`/`dc`/`reset` are independent GPIO lines given as pin numbers.
+/// A board may fix any field with `#[readonly]` in its `extend_registry!`.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct DisplayPins {
+    pub spi: u8,
+    pub cs: u8,
+    pub dc: u8,
+    pub reset: u8,
+}
+
+/// Hardware selection for the MCP23017 GPIO expander. `i2c` chooses which I2C
+/// controller drives the bus (its sda/scl pins follow the board's canonical wiring);
+/// `inta`/`intb` are the MCP23017 interrupt lines as GPIO pin numbers. Named for the
+/// device rather than the bus because the interrupt lines are MCP23017-specific.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct Mcp23017Pins {
+    pub i2c: u8,
+    pub inta: u8,
+    pub intb: u8,
+}
+
+/// Hardware selection for the NeoPixel. `pio` chooses which PIO block (0/1/2) drives
+/// the single WS2812 `data` line; `data` is the GPIO pin number (PIO can drive any
+/// pin, so this menu can be as wide as the board's free-pin budget allows).
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct NeoPixelPins {
+    pub pio: u8,
+    pub data: u8,
+}
+
+/// Hardware selection for the DFPlayer Mini. `uart` chooses which UART controller
+/// drives the bus (its tx/rx pins follow the board's canonical wiring); `busy` is the
+/// busy-sense GPIO line as a pin number.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct DfPlayerPins {
+    pub uart: u8,
+    pub busy: u8,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, postcard::experimental::max_size::MaxSize)]
 #[repr(C)]
 pub struct SwitchesConfig<const N2: usize, const N3: usize> {
