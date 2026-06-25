@@ -412,9 +412,19 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         // Load block for refresh_cache
         if instances == 1 {
             ext_load_blocks.push(quote! {
-                let #field_name = crate::tasks::storage::load_value::<#ty>(
-                    supren_protocol::storage::entity_key::<#ty>(None)
-                ).await.unwrap_or_default().validate();
+                let #field_name = {
+                    let __key = supren_protocol::storage::entity_key::<#ty>(None);
+                    match crate::tasks::storage::load_value::<#ty>(__key).await {
+                        Some(v) => v.validate(),
+                        None => {
+                            // Schema changed or first boot: write defaults so the next
+                            // boot finds valid data rather than falling back forever.
+                            let __default = #ty::const_default();
+                            crate::tasks::storage::store_value(__key, &__default).await.ok();
+                            __default
+                        }
+                    }
+                };
             });
             ext_cache_field_names.push(field_name.clone());
         } else {

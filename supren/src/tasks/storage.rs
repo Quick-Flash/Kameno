@@ -31,6 +31,12 @@ const _: () = assert!(
 
 use MAX_ENTITY_SIZE as MAX_DATA_SIZE;
 
+// sequential-storage reads round_up(item_len, WORD_SIZE) bytes into the buffer during any
+// map scan. embassy-rp async flash has READ_SIZE=4, so WORD_SIZE=4. Item data layout:
+// u16 key (always 2 bytes, fixed LE) + raw value bytes (no length prefix — &[u8] Value
+// impl copies bytes verbatim). So item_len = MAX_DATA_SIZE+2, rounded up to multiple of 4.
+const STORE_BUF_SIZE: usize = (MAX_DATA_SIZE + 2 + 3) & !3;
+
 // --- ERROR TYPES ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageError {
@@ -263,9 +269,7 @@ pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> Storag
 async fn store_raw(key: u16, bytes: &[u8]) -> StorageResult<()> {
     let mut storage = STORAGE.lock().await;
     let map = storage.as_mut().ok_or(StorageError::FlashNotInitialized)?;
-    // Buffer must hold key bytes (2 for u16) + value bytes together — sequential-storage
-    // serializes both into the same slice before writing to flash.
-    let mut buf = [0u8; MAX_DATA_SIZE + 2];
+    let mut buf = [0u8; STORE_BUF_SIZE];
     map.store_item(&mut buf, &key, &bytes).await.map_err(|e| {
         defmt::warn!(
             "store_raw key={} len={} failed: {:?}",
@@ -298,8 +302,7 @@ where
 {
     let mut storage = STORAGE.lock().await;
     let map = storage.as_mut()?;
-    // Same +2 overhead as store_raw: buffer must hold key + value together.
-    let mut buf = [0u8; MAX_DATA_SIZE + 2];
+    let mut buf = [0u8; STORE_BUF_SIZE];
     if let Ok(Some(bytes)) = map.fetch_item::<&[u8]>(&mut buf, &key).await {
         from_bytes::<T>(bytes).ok()
     } else {
