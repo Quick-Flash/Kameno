@@ -13,7 +13,7 @@ use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 
 use crate::telemetry::SYSTEM_TELEMETRY;
-use crate::ui::display::{BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_FG, supren_canvas_color};
+use crate::ui::display::{BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_FG};
 
 /// A custom drawable that draws a 1-bit `ImageRaw<BinaryColor>` source asset
 /// onto an `Rgb565` target, painting `On` pixels in `color` and skipping `Off`
@@ -57,23 +57,32 @@ impl<'a> Drawable for TransparentImage<'a> {
     }
 }
 
-/// Startup is a continuous animation drawn directly onto the framebuffer
-/// (not matrix-gui widgets) — it clears and redraws its own moving parts each
-/// frame across most of the screen, so it's always a full-frame update
-/// regardless of dirty-region tracking.
+const QUETZAL_HEIGHT: i32 = 98;
+
+/// Startup animation. Returns `(current_quetzal_y, (dirty_y0, dirty_y1))`.
+///
+/// `prev_quetzal_y`: the quetzal Y used when this framebuffer was last rendered
+/// (ping-pong: caller tracks one value per physical buffer). `None` on first
+/// render of a buffer — triggers a full clear so stale content is wiped.
+/// `canvas_color`: background fill passed in so we don't recompute it.
 pub fn render<D>(
     display: &mut D,
     current_instant_us: u64,
     startup_instant_us: u64,
     animation_time_ms: u16,
-) where
+    prev_quetzal_y: Option<i32>,
+    canvas_color: Rgb565,
+) -> (i32, (i32, i32))
+where
     D: DrawTarget<Color = Rgb565>,
 {
     const SUPREN_WIDTH: u32 = 94;
     const SUPREN_HEIGHT: u32 = 86;
+    const QUETZAL_WIDTH: u32 = 124;
     const START_Y: i32 = 164;
     const END_Y: i32 = -98;
     const SUPREN_Y: i32 = (DISPLAY_HEIGHT - SUPREN_HEIGHT as i32) / 2;
+    const SUPREN_BOTTOM: i32 = SUPREN_Y + SUPREN_HEIGHT as i32;
 
     let animation_us = animation_time_ms as u32 * 1000;
     let elapsed_us = current_instant_us.saturating_sub(startup_instant_us) as u32;
@@ -82,6 +91,40 @@ pub fn render<D>(
     let total_movement = START_Y - END_Y;
     let movement = (total_movement * animation_time_us as i32) / animation_us as i32;
     let current_y = START_Y - movement;
+
+    // Dirty region = union of where the quetzal is now and where it was in
+    // this buffer's last render. The quetzal only moves upward (decreasing y),
+    // so dirty_y0 = current_y, dirty_y1 = prev_y + QUETZAL_HEIGHT covers both.
+    // On first render (prev_quetzal_y == None) clear the whole buffer so any
+    // stale content from a previous session is wiped before the animation starts.
+    //
+    // Extra: while the quetzal overlaps SUPREN we extend dirty_y1 to SUPREN's
+    // bottom row. Without this, rows below the quetzal's bottom edge in the
+    // ping-ponged buffer would hold stale quetzal pixels from earlier renders of
+    // that buffer, making SUPREN appear already-revealed instead of gradually
+    // uncovered as the quetzal flies past.
+    let (dirty_y0, dirty_y1) = if let Some(prev_y) = prev_quetzal_y {
+        let y0 = current_y.max(0);
+        let y1 = (prev_y + QUETZAL_HEIGHT).min(DISPLAY_HEIGHT);
+        let y1 = if current_y <= SUPREN_Y - 10 && current_y + QUETZAL_HEIGHT >= SUPREN_Y {
+            y1.max(SUPREN_BOTTOM.min(DISPLAY_HEIGHT))
+        } else {
+            y1
+        };
+        (y0, y1.max(y0))
+    } else {
+        (0, DISPLAY_HEIGHT)
+    };
+
+    if dirty_y1 > dirty_y0 {
+        Rectangle::new(
+            Point::new(0, dirty_y0),
+            Size::new(DISPLAY_WIDTH as u32, (dirty_y1 - dirty_y0) as u32),
+        )
+        .into_styled(PrimitiveStyle::with_fill(canvas_color))
+        .draw(display)
+        .ok();
+    }
 
     if current_y <= SUPREN_Y - 10 {
         let raw_supren: ImageRaw<BinaryColor> = ImageRaw::new(
@@ -97,14 +140,15 @@ pub fn render<D>(
         supren.draw(display).ok();
     }
 
-    const QUETZAL_WIDTH: u32 = 124;
-    const QUETZAL_HEIGHT: u32 = 98;
-
+    // Clear the top portion of the quetzal's bounding box so SUPREN is only
+    // visible through the bottom part of the quetzal as it flies past. This
+    // is what creates the gradual reveal: the "hidden" window shrinks as the
+    // quetzal moves upward and the cleared band rises above SUPREN's top edge.
     Rectangle::new(
         Point::new(0, current_y),
-        Size::new(DISPLAY_WIDTH as u32, QUETZAL_HEIGHT - 33),
+        Size::new(DISPLAY_WIDTH as u32, (QUETZAL_HEIGHT - 33) as u32),
     )
-    .into_styled(PrimitiveStyle::with_fill(supren_canvas_color()))
+    .into_styled(PrimitiveStyle::with_fill(canvas_color))
     .draw(display)
     .ok();
 
@@ -159,4 +203,6 @@ pub fn render<D>(
     )
     .draw(display)
     .ok();
+
+    (current_y, (dirty_y0, dirty_y1))
 }

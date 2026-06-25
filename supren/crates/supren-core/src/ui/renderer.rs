@@ -72,6 +72,9 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     settings_focus_force: [bool; 2],
     pending_calib_result: Option<CalibrationResult>,
     startup_instant: Instant,
+    // Per-buffer quetzal Y from each buffer's last startup render (None = never
+    // rendered into this buffer yet). Ping-pong requires two independent values.
+    startup_buf_quetzal_y: [Option<i32>; 2],
 
     // Settings data snapshots (fed by display task)
     settings_gs: GlobalSettings,
@@ -141,6 +144,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             settings_focus_force: [false, false],
             pending_calib_result: None,
             startup_instant: Instant::now(),
+            startup_buf_quetzal_y: [None, None],
 
             settings_gs: GlobalSettings::const_default(),
             settings_profile: Profile::const_default(),
@@ -696,15 +700,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         let current_page = self.menu_system.current_page;
 
         if let MenuState::Startup { .. } = current_page {
-            fbuf.clear(canvas_color).ok();
-            startup::render(
+            let prev_y = self.startup_buf_quetzal_y[back_idx];
+            let (current_y, dirty) = startup::render(
                 fbuf,
                 Instant::now().as_micros(),
                 self.startup_instant.as_micros(),
                 animation_time_ms,
+                prev_y,
+                canvas_color,
             );
+            self.startup_buf_quetzal_y[back_idx] = Some(current_y);
             self.buffer_page_kind[back_idx] = Some(current_page.page_id());
-            return Some((0, DISPLAY_HEIGHT));
+            return Some(dirty);
         }
 
         let page_id = current_page.page_id();
