@@ -109,14 +109,9 @@ pub async fn run_storage_task(handle: &'static TaskHandle) {
     });
 }
 
-#[macro_export]
-macro_rules! define_storage_task {
-    () => {
-        #[embassy_executor::task]
-        pub async fn storage_task(handle: &'static task_runtime::task_handle::TaskHandle) {
-            $crate::tasks::storage::run_storage_task(handle).await;
-        }
-    };
+#[embassy_executor::task]
+pub async fn storage_task(handle: &'static TaskHandle) {
+    run_storage_task(handle).await;
 }
 
 // --- INITIALIZATION ---

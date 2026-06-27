@@ -61,3 +61,106 @@ impl Default for PinPool {
         Self::new()
     }
 }
+
+// ── Runtime pin-selection macros ─────────────────────────────────────────────
+//
+// These work with `PinPool` and the typed `Option<Peri<PIN_n>>` token pattern
+// used in board `init_and_spawn`. They carry no Feather-specific knowledge and
+// are reusable for any RP2350 board that does runtime peripheral selection.
+
+/// Bind each listed pin as a typed `Option<Peri<PIN_n>>` local. Whichever
+/// consumer claims it first gets it; everything still `Some` afterwards is
+/// swept into the GPIO pool via [`reclaim_into_pool!`].
+#[macro_export]
+macro_rules! pin_options {
+    ($p:ident, [ $($name:ident => $pin:ident),+ $(,)? ]) => {
+        $( let mut $name = Some($p.$pin); )+
+    };
+}
+
+/// Claim a plain-GPIO `Output` from the pool: try the configured pin, else the
+/// default. Panics only if both are already taken (a self-conflicting config).
+#[macro_export]
+macro_rules! claim_output {
+    ($pool:expr, $sel:expr, default $d:literal, $level:expr) => {
+        Output::new(
+            $pool
+                .take($sel)
+                .or_else(|| $pool.take($d))
+                .expect("gpio pin pool exhausted (conflicting pin assignment)"),
+            $level,
+        )
+    };
+}
+
+/// Claim a plain-GPIO `Input` from the pool. See [`claim_output!`] for the
+/// fallback behaviour.
+#[macro_export]
+macro_rules! claim_input {
+    ($pool:expr, $sel:expr, default $d:literal, $pull:expr) => {
+        Input::new(
+            $pool
+                .take($sel)
+                .or_else(|| $pool.take($d))
+                .expect("gpio pin pool exhausted (conflicting pin assignment)"),
+            $pull,
+        )
+    };
+}
+
+/// Select the WS2812 data pin from the typed `Option` tokens for an
+/// already-built PIO common/state-machine/program.
+#[macro_export]
+macro_rules! ws2812_take_pin {
+    ($variant:ident, $common:expr, $sm:expr, $dma:expr, $irq:expr, $prog:expr,
+     $sel:expr, default $dopt:ident, [ $($lit:literal => $opt:ident),+ $(,)? ]) => {
+        match $sel {
+            $(
+                $lit => match $opt.take() {
+                    Some(__pin) => AnyWs2812::$variant(PioWs2812::new($common, $sm, $dma, $irq, __pin, $prog)),
+                    None => AnyWs2812::$variant(PioWs2812::new($common, $sm, $dma, $irq,
+                        $dopt.take().expect("neopixel default pin unavailable"), $prog)),
+                },
+            )+
+            _ => AnyWs2812::$variant(PioWs2812::new($common, $sm, $dma, $irq,
+                $dopt.take().expect("neopixel default pin unavailable"), $prog)),
+        }
+    };
+}
+
+/// Build the `AnyWs2812` for the selected PIO instance and data pin.
+#[macro_export]
+macro_rules! build_neopixel {
+    ($p:ident, $irq:expr, $dma:ident, pio = $pio_sel:expr, data = $data_sel:expr,
+     default $dopt:ident, [ $($lit:literal => $opt:ident),+ $(,)? ]) => {
+        match $pio_sel {
+            1 => {
+                let Pio { mut common, sm0, .. } = Pio::new($p.PIO1, $irq);
+                let program = PioWs2812Program::new(&mut common);
+                $crate::ws2812_take_pin!(Pio1, &mut common, sm0, $p.$dma, $irq, &program,
+                    $data_sel, default $dopt, [ $($lit => $opt),+ ])
+            }
+            2 => {
+                let Pio { mut common, sm0, .. } = Pio::new($p.PIO2, $irq);
+                let program = PioWs2812Program::new(&mut common);
+                $crate::ws2812_take_pin!(Pio2, &mut common, sm0, $p.$dma, $irq, &program,
+                    $data_sel, default $dopt, [ $($lit => $opt),+ ])
+            }
+            _ => {
+                let Pio { mut common, sm0, .. } = Pio::new($p.PIO0, $irq);
+                let program = PioWs2812Program::new(&mut common);
+                $crate::ws2812_take_pin!(Pio0, &mut common, sm0, $p.$dma, $irq, &program,
+                    $data_sel, default $dopt, [ $($lit => $opt),+ ])
+            }
+        }
+    };
+}
+
+/// Sweep any still-unclaimed typed pin token into the GPIO pool, erased to
+/// `AnyPin`. Tokens a bus already took are `None` and silently skipped.
+#[macro_export]
+macro_rules! reclaim_into_pool {
+    ($pool:expr, [ $($n:literal => $opt:ident),+ $(,)? ]) => {
+        $( if let Some(__pin) = $opt.take() { $pool.insert($n, __pin.into()); } )+
+    };
+}

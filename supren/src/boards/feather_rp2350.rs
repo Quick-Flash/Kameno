@@ -40,7 +40,9 @@ use crate::tasks::display::display_task;
 use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
-use crate::{define_storage_task, define_usb_task};
+use crate::tasks::storage::storage_task;
+use crate::define_usb_task;
+use crate::{build_neopixel, claim_input, claim_output, pin_options, reclaim_into_pool};
 
 extend_registry! {
     base = supren_core::settings,
@@ -198,7 +200,6 @@ pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTA
     Signal::new();
 
 define_usb_task!(usb = USB, irq = Irqs);
-define_storage_task!();
 
 // ── Runtime peripheral selection ─────────────────────────────────────────────
 //
@@ -221,102 +222,6 @@ define_storage_task!();
 // owners would fail to compile — which keeps the per-board wiring provably
 // conflict-free. Bad flash data can't brick the board: unknown bus values hit the
 // default arm, and unknown/duplicate GPIO values fall back to the line's default pin.
-
-/// Bind each listed pin as a typed `Option<Peri<PIN_n>>` local. Whichever consumer
-/// claims it first (`bus.take()` or `neopixel.take()`) gets it; everything still
-/// `Some` afterwards is swept into the GPIO pool. Keeping the token *typed* (not
-/// erased) is what lets the neopixel feed it to `PioWs2812::new` without a fork.
-macro_rules! pin_options {
-    ($p:ident, [ $($name:ident => $pin:ident),+ $(,)? ]) => {
-        $( let mut $name = Some($p.$pin); )+
-    };
-}
-
-/// Claim a plain-GPIO `Output` from the pool: try the configured pin, else the
-/// default. Panics only if both are already taken (a self-conflicting custom config) —
-/// the stock config never conflicts because the defaults are distinct.
-macro_rules! claim_output {
-    ($pool:expr, $sel:expr, default $d:literal, $level:expr) => {
-        Output::new(
-            $pool
-                .take($sel)
-                .or_else(|| $pool.take($d))
-                .expect("gpio pin pool exhausted (conflicting pin assignment)"),
-            $level,
-        )
-    };
-}
-
-/// Claim a plain-GPIO `Input` from the pool. See [`claim_output`] for the fallback.
-macro_rules! claim_input {
-    ($pool:expr, $sel:expr, default $d:literal, $pull:expr) => {
-        Input::new(
-            $pool
-                .take($sel)
-                .or_else(|| $pool.take($d))
-                .expect("gpio pin pool exhausted (conflicting pin assignment)"),
-            $pull,
-        )
-    };
-}
-
-/// Select the WS2812 data pin from the typed `Option` tokens, for an already-built PIO
-/// `common`/state-machine/program. Takes the configured pin if still available, else
-/// falls back to the default token `$dopt` (PIN_21, never a bus pin so always free when
-/// the neopixel runs before the pool sweep). Concrete (typed) pin → no fork needed.
-macro_rules! ws2812_take_pin {
-    ($variant:ident, $common:expr, $sm:expr, $dma:expr, $irq:expr, $prog:expr,
-     $sel:expr, default $dopt:ident, [ $($lit:literal => $opt:ident),+ $(,)? ]) => {
-        match $sel {
-            $(
-                $lit => match $opt.take() {
-                    Some(__pin) => AnyWs2812::$variant(PioWs2812::new($common, $sm, $dma, $irq, __pin, $prog)),
-                    None => AnyWs2812::$variant(PioWs2812::new($common, $sm, $dma, $irq,
-                        $dopt.take().expect("neopixel default pin unavailable"), $prog)),
-                },
-            )+
-            _ => AnyWs2812::$variant(PioWs2812::new($common, $sm, $dma, $irq,
-                $dopt.take().expect("neopixel default pin unavailable"), $prog)),
-        }
-    };
-}
-
-/// Build the `AnyWs2812` for the selected PIO instance, then pick its data pin from the
-/// shared typed-`Option` tokens. The candidate list is written once and reused across
-/// all three PIO arms.
-macro_rules! build_neopixel {
-    ($p:ident, $irq:expr, $dma:ident, pio = $pio_sel:expr, data = $data_sel:expr,
-     default $dopt:ident, [ $($lit:literal => $opt:ident),+ $(,)? ]) => {
-        match $pio_sel {
-            1 => {
-                let Pio { mut common, sm0, .. } = Pio::new($p.PIO1, $irq);
-                let program = PioWs2812Program::new(&mut common);
-                ws2812_take_pin!(Pio1, &mut common, sm0, $p.$dma, $irq, &program,
-                    $data_sel, default $dopt, [ $($lit => $opt),+ ])
-            }
-            2 => {
-                let Pio { mut common, sm0, .. } = Pio::new($p.PIO2, $irq);
-                let program = PioWs2812Program::new(&mut common);
-                ws2812_take_pin!(Pio2, &mut common, sm0, $p.$dma, $irq, &program,
-                    $data_sel, default $dopt, [ $($lit => $opt),+ ])
-            }
-            _ => {
-                let Pio { mut common, sm0, .. } = Pio::new($p.PIO0, $irq);
-                let program = PioWs2812Program::new(&mut common);
-                ws2812_take_pin!(Pio0, &mut common, sm0, $p.$dma, $irq, &program,
-                    $data_sel, default $dopt, [ $($lit => $opt),+ ])
-            }
-        }
-    };
-}
-
-/// Sweep any still-unclaimed typed pin token (an idle bus instance's pin) into the
-/// GPIO pool, erased to `AnyPin`. A pin a bus already took is `None` and skipped.
-macro_rules! reclaim_into_pool {
-    ($pool:expr, [ $($n:literal => $opt:ident),+ $(,)? ]) => {
-        $( if let Some(__pin) = $opt.take() { $pool.insert($n, __pin.into()); } )+
-    };
-}
 
 pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     crate::tasks::storage::init_storage(p.FLASH, p.DMA_CH2, Irqs).await;
