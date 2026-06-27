@@ -26,10 +26,11 @@ pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
     if panel.settings.is_some() {
         return;
     }
-    // Signal monitor thread to release port; settings will retry port open.
+    // Release any other port owner before opening settings.
     if let Some(tx) = panel.monitor_stop_tx.take() {
         let _ = tx.try_send(());
     }
+    crate::build_panel::telemetry_panel::close_telemetry_panel(panel);
     let port_name = match &panel.device_status {
         super::super::DeviceStatus::Connected(p) => p.clone(),
         _ => return,

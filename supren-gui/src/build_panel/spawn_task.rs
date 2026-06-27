@@ -286,6 +286,9 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
         return;
     }
 
+    // Release telemetry panel's port before opening the monitor.
+    crate::build_panel::telemetry_panel::close_telemetry_panel(panel);
+
     // Use the current UI toggle — don't require a prior GUI build to activate defmt.
     let defmt_transport = panel.options.defmt;
     // Prefer a known ELF from the last build; fall back to the standard output path.

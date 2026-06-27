@@ -25,7 +25,7 @@ use supren_protocol::{
 
 use embassy_time::Instant;
 
-use crate::protocol_handler::{SuprenApp, send_all_instances, send_all_telemetry};
+use crate::protocol_handler::{SuprenApp, send_all_instances, send_all_telemetry, send_task_stats};
 
 // ── CDC ACM transport wrapper ─────────────────────────────────────────────────
 
@@ -294,6 +294,7 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
         Request::GetAllTelemetry => send_all_telemetry(transport, seq).await?,
         Request::GetAllInstances => send_all_instances(transport, seq).await?,
+        Request::GetTaskStats => send_task_stats(transport, seq).await?,
 
         // ── Storage-level operations ──────────────────────────────────────────
         Request::Sync => {

@@ -153,6 +153,11 @@ pub async fn display_task(
         }
 
         let cpu_stats_updated = if let Some(fresh) = CPU_STATE.try_take() {
+            supren_core::telemetry::SYSTEM_TELEMETRY.set_cpu_load(
+                fresh.executor_stats[0].total_cpu_percent,
+                fresh.executor_stats[1].total_cpu_percent,
+            );
+            *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh.clone());
             last_cpu_stats = fresh;
             true
         } else {

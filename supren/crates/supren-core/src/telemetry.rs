@@ -10,6 +10,10 @@ pub struct SystemTelemetry {
     pub crash_count: AtomicU32,
     pub crash_info: AtomicU32,
     pub stack_hwm: AtomicU32,
+    /// Core 0 total CPU load, scaled ×10 (0–1000 = 0.0–100.0 %).
+    pub cpu0_load_x10: AtomicU32,
+    /// Core 1 total CPU load, scaled ×10.
+    pub cpu1_load_x10: AtomicU32,
 }
 
 impl SystemTelemetry {
@@ -20,6 +24,8 @@ impl SystemTelemetry {
             crash_count: AtomicU32::new(0),
             crash_info: AtomicU32::new(0),
             stack_hwm: AtomicU32::new(0),
+            cpu0_load_x10: AtomicU32::new(0),
+            cpu1_load_x10: AtomicU32::new(0),
         }
     }
 
@@ -52,6 +58,27 @@ impl SystemTelemetry {
 
     pub fn init_stack_hwm(&self, bytes: u32) {
         self.stack_hwm.store(bytes, Ordering::Relaxed);
+    }
+
+    pub fn cpu0_load_x10(&self) -> u32 {
+        self.cpu0_load_x10.load(Ordering::Relaxed)
+    }
+
+    pub fn cpu1_load_x10(&self) -> u32 {
+        self.cpu1_load_x10.load(Ordering::Relaxed)
+    }
+
+    /// Update CPU load from the cpu_monitor snapshot. `core0_pct` and
+    /// `core1_pct` are the `total_cpu_percent` values from `ExecutorTotalStats`.
+    pub fn set_cpu_load(&self, core0_pct: f32, core1_pct: f32) {
+        self.cpu0_load_x10.store(
+            (core0_pct.clamp(0.0, 100.0) * 10.0) as u32,
+            Ordering::Relaxed,
+        );
+        self.cpu1_load_x10.store(
+            (core1_pct.clamp(0.0, 100.0) * 10.0) as u32,
+            Ordering::Relaxed,
+        );
     }
 }
 

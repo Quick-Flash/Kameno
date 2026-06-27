@@ -15,6 +15,19 @@ pub struct UIControls {
     pub encoder: EncoderAction,
 }
 
+impl UIControls {
+    /// Returns `true` if any button or encoder has a non-idle action this frame.
+    /// Used to suppress `UI_CONTROLS` signals when nothing has actually happened.
+    pub fn is_active(&self) -> bool {
+        !matches!(self.left, ButtonAction::None)
+            || !matches!(self.up, ButtonAction::None)
+            || !matches!(self.right, ButtonAction::None)
+            || !matches!(self.down, ButtonAction::None)
+            || !matches!(self.center, ButtonAction::None)
+            || !matches!(self.encoder, EncoderAction::None)
+    }
+}
+
 #[derive(Copy, Clone)]
 pub struct TrimButtons {
     pub roll_up: TrimButtonAction,

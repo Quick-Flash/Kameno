@@ -54,6 +54,7 @@ impl ExecutorTotalStats {
     }
 }
 
+#[derive(Clone)]
 pub struct CpuStats<const TASKS: usize, const CORES: usize> {
     pub task_stats: [TaskCpuStats; TASKS],
     pub executor_stats: [ExecutorTotalStats; CORES],

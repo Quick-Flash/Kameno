@@ -7,6 +7,8 @@ mod helpers;
 pub mod settings;
 mod spawn_task;
 mod task_tab;
+mod telemetry;
+mod telemetry_panel;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -56,6 +58,11 @@ pub struct BuildPanel {
     pub(crate) settings: Option<SettingsState>,
     /// Collapsed state for each settings section key. True = collapsed.
     pub(crate) section_collapsed: HashMap<String, bool>,
+    /// Latest telemetry polled by the background 3-s poller (for status bar
+    /// CPU bars). Kept across transient failures; cleared on disconnect.
+    pub(crate) device_telemetry: Option<telemetry::DeviceTelemetry>,
+    /// Live telemetry panel state (Some while the panel is open).
+    pub(crate) telemetry_panel: Option<telemetry_panel::TelemetryPanelState>,
 }
 
 impl BuildPanel {
@@ -79,10 +86,13 @@ impl BuildPanel {
             monitor_stop_tx: None,
             settings: None,
             section_collapsed: HashMap::new(),
+            device_telemetry: None,
+            telemetry_panel: None,
         }
     }
 
     pub fn init(&mut self, cx: &mut Context<Self>) {
+        // Device status poller
         cx.spawn(async move |this, cx| {
             loop {
                 let status = check_device_status();
@@ -97,6 +107,58 @@ impl BuildPanel {
                     std::thread::sleep(Duration::from_secs(2));
                 })
                 .await;
+            }
+        })
+        .detach();
+
+        // CPU telemetry poller — polls GetAllTelemetryReq every 3 s when the
+        // port is free (no serial monitor, no settings session open).
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_spawn(async {
+                    std::thread::sleep(Duration::from_secs(3));
+                })
+                .await;
+
+                // Only poll when connected and the port isn't in use.
+                let port_opt = this
+                    .update(cx, |panel, _| {
+                        if !panel.monitor_is_running()
+                            && panel.settings.is_none()
+                            && let DeviceStatus::Connected(p) = &panel.device_status
+                        {
+                            return Some(p.clone());
+                        }
+                        None
+                    })
+                    .ok()
+                    .flatten();
+
+                let result = if let Some(port_name) = port_opt {
+                    cx.background_spawn(
+                        async move { telemetry::poll_telemetry_once(&port_name) },
+                    )
+                    .await
+                } else {
+                    None
+                };
+
+                this.update(cx, |panel, cx| {
+                    // Keep the last good snapshot on transient failures; only
+                    // clear on disconnect or when we get a fresh reading.
+                    let is_connected =
+                        matches!(panel.device_status, DeviceStatus::Connected(_));
+                    if !is_connected {
+                        if panel.device_telemetry.is_some() {
+                            panel.device_telemetry = None;
+                            cx.notify();
+                        }
+                    } else if let Some(data) = result {
+                        panel.device_telemetry = Some(data);
+                        cx.notify();
+                    }
+                })
+                .ok();
             }
         })
         .detach();
@@ -138,8 +200,16 @@ impl BuildPanel {
         settings::panel::open_settings_panel(self, cx);
     }
 
+    fn open_telemetry_panel(&mut self, cx: &mut Context<Self>) {
+        telemetry_panel::open_telemetry_panel(self, cx);
+    }
+
     fn render_settings_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         settings::panel::render_settings_content(self, cx)
+    }
+
+    fn render_telemetry_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        telemetry_panel::render_telemetry_content(self, cx)
     }
 }
 
@@ -214,6 +284,7 @@ impl Render for BuildPanel {
                     // Monitor + Settings buttons — only when connected
                     .when(matches!(device_status, DeviceStatus::Connected(_)), |el| {
                         let settings_open = self.settings.is_some();
+                        let telemetry_open = self.telemetry_panel.is_some();
                         let monitor_running = self.monitor_is_running();
                         el.child(
                             div()
@@ -231,6 +302,30 @@ impl Render for BuildPanel {
                                     this.open_serial_monitor(cx);
                                 }))
                                 .child("Monitor"),
+                        )
+                        .child(
+                            div()
+                                .id("telemetry-btn")
+                                .w_full()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(rgb(0xffffff))
+                                .when(telemetry_open, |el| el.bg(rgb(0x0e7490)))
+                                .when(!telemetry_open, |el| {
+                                    el.bg(rgb(0x164e63))
+                                        .hover(|s| s.bg(rgb(0x0e7490)))
+                                        .cursor_pointer()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_telemetry_panel(cx);
+                                }))
+                                .child(if telemetry_open {
+                                    "Close Telemetry"
+                                } else {
+                                    "Telemetry"
+                                }),
                         )
                         .child(
                             div()
@@ -674,7 +769,9 @@ impl Render for BuildPanel {
         };
         let active_is_running =
             !self.tabs.is_empty() && matches!(self.tabs[active_tab].status, TaskStatus::Running);
-        let log_area: AnyElement = if self.settings.is_some() {
+        let log_area: AnyElement = if self.telemetry_panel.is_some() {
+            self.render_telemetry_content(cx)
+        } else if self.settings.is_some() {
             self.render_settings_content(cx)
         } else if self.tabs.is_empty() {
             div()
@@ -862,6 +959,56 @@ impl Render for BuildPanel {
             })
             // Spacer
             .child(div().flex_1())
+            // CPU load bars (right side)
+            .children({
+                let mut cpu_els: Vec<AnyElement> = Vec::new();
+                if let Some(ref cpu) = self.device_telemetry {
+                    for (label, pct) in [("C0", cpu.cpu0_pct), ("C1", cpu.cpu1_pct)] {
+                        let p = pct.clamp(0.0, 100.0);
+                        let bar_color = if p > 85.0 {
+                            rgb(0xf87171)
+                        } else if p > 60.0 {
+                            rgb(0xfbbf24)
+                        } else {
+                            rgb(0x34d399)
+                        };
+                        cpu_els.push(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(div().text_xs().text_color(rgb(0x484f58)).child(label))
+                                .child(
+                                    div()
+                                        .w(px(40.))
+                                        .h(px(4.))
+                                        .rounded_full()
+                                        .bg(rgb(0x21262d))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(bar_color)
+                                                .w(px(40.0 * p / 100.0)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(0x6b7280))
+                                        .child(format!("{:.0}%", p)),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    if !active_memory.is_empty() {
+                        cpu_els.push(
+                            div().w_px().h(px(12.)).bg(rgb(0x21262d)).into_any_element(),
+                        );
+                    }
+                }
+                cpu_els
+            })
             // Memory bars (right side)
             .children(active_memory.iter().map(|r| {
                 let pct = (r.used as f64 / r.total as f64).clamp(0.0, 1.0);

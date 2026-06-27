@@ -97,13 +97,21 @@ pub async fn mcp23017_task(
             now,
         );
 
-        // Signal the raw state if other tasks need it
+        // Always update the IO state for the main loop (switch positions, etc.)
         IO_STATE.signal(radio_state);
-        UI_CONTROLS.signal(radio_state.ui);
-        // Pack intcap in high 16 bits, current gpio in low 16 bits.
-        RAW_IO
-            .try_send(((intcap as u32) << 16) | (current_state as u32))
-            .ok();
+
+        // Only wake the display task when something actually happened: a GPIO
+        // edge fired (switch/button/encoder changed), or a time-based button
+        // state transition is active (Held, HeldRepeating). Idle timer ticks
+        // with no activity produce no UI_CONTROLS signal, avoiding spurious
+        // renders on static screens.
+        if current_state != previous_state || radio_state.ui.is_active() {
+            UI_CONTROLS.signal(radio_state.ui);
+            // Pack intcap in high 16 bits, current gpio in low 16 bits.
+            RAW_IO
+                .try_send(((intcap as u32) << 16) | (current_state as u32))
+                .ok();
+        }
 
         previous_state = current_state;
 

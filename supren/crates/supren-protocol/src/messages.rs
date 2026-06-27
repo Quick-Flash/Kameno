@@ -65,6 +65,11 @@ pub enum MessageType {
 
     LogMessage = 0xA0,
 
+    /// Request per-task CPU statistics. Response: stream of `TaskStatFrame` then `GetAllDone`.
+    GetTaskStatsReq = 0xC0,
+    /// Payload: [index:u8][core:u8][cpu_x10:u32LE][run_count:u32LE][name_len:u8][name:N]
+    TaskStatFrame = 0xC1,
+
     Error = 0xFF,
 }
 
@@ -107,6 +112,8 @@ impl MessageType {
             0x90 => Some(Self::SyncReq),
             0x91 => Some(Self::SyncResp),
             0xA0 => Some(Self::LogMessage),
+            0xC0 => Some(Self::GetTaskStatsReq),
+            0xC1 => Some(Self::TaskStatFrame),
             0xFF => Some(Self::Error),
             _ => None,
         }
@@ -158,6 +165,7 @@ pub enum Request {
     },
     ResetAll,
     Sync,
+    GetTaskStats,
 }
 
 #[derive(Debug)]

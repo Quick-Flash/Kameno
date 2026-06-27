@@ -190,6 +190,7 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         }
         MessageType::SyncReq => Some(Request::Sync),
         MessageType::ResetAllReq => Some(Request::ResetAll),
+        MessageType::GetTaskStatsReq => Some(Request::GetTaskStats),
         MessageType::SetMultipleReq => {
             if payload.is_empty() {
                 return None;
@@ -417,4 +418,27 @@ pub fn encode_event(id: u16, value: &[u8], buf: &mut [u8; EVENT_MAX_SIZE]) -> us
     buf[2] = len as u8;
     buf[3..3 + len].copy_from_slice(&value[..len]);
     3 + len
+}
+
+/// Max payload for a single `TaskStatFrame` (11-byte header + up to 64-byte name).
+pub const TASK_STAT_FRAME_MAX_SIZE: usize = 75;
+
+/// Encode TASK_STAT_FRAME: [index:1][core:1][cpu_x10:4LE][run_count:4LE][name_len:1][name:N]
+pub fn encode_task_stat_frame(
+    index: u8,
+    core: u8,
+    cpu_x10: u32,
+    run_count: u32,
+    name: &str,
+    buf: &mut [u8],
+) -> usize {
+    buf[0] = index;
+    buf[1] = core;
+    buf[2..6].copy_from_slice(&cpu_x10.to_le_bytes());
+    buf[6..10].copy_from_slice(&run_count.to_le_bytes());
+    let name_bytes = name.as_bytes();
+    let name_len = name_bytes.len().min(64) as u8;
+    buf[10] = name_len;
+    buf[11..11 + name_len as usize].copy_from_slice(&name_bytes[..name_len as usize]);
+    11 + name_len as usize
 }

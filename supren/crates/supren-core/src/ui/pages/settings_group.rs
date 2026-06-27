@@ -654,6 +654,9 @@ fn render_categories<D>(
 
         draw_scrollbar(ui, total, scroll);
 
+        if let Ok(ws) = ui.get_widget_state(LIST.id()) {
+            ws.set_status(RenderStatus::Rendered);
+        }
         Response::from_change(false)
     });
 
@@ -898,6 +901,9 @@ fn render_items<D>(
 
         draw_scrollbar(ui, total, scroll);
 
+        if let Ok(ws) = ui.get_widget_state(LIST.id()) {
+            ws.set_status(RenderStatus::Rendered);
+        }
         Response::from_change(false)
     });
 
