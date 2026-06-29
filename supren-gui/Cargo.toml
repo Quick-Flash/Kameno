@@ -7,7 +7,11 @@ edition.workspace = true
 [dependencies]
 # GUI framework (WGPUI fork using WGPU)
 gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "3458d987317e30f6cda800e03822292e27ef4a33" }
-ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", branch = "main" }
+# Pinned to the WGPUI-Component commit that uses gpui-ce rev 3458d98 (matching the
+# gpui dep above) so both resolve to a single gpui-ce. Do NOT float on branch="main":
+# main moved to gpui-ce 2c1cd08, which uses winit::platform::linux (removed in winit 0.30)
+# and fails to compile on Linux.
+ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", rev = "3e386a01cf3e0e3c0f86eed7f3e3b9835ce54f70" }
 
 # Supren libraries
 supren-build = { path = "../supren-build" }
