@@ -5,13 +5,14 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
-# GUI framework (WGPUI fork using WGPU)
-gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "3458d987317e30f6cda800e03822292e27ef4a33" }
-# Pinned to the WGPUI-Component commit that uses gpui-ce rev 3458d98 (matching the
-# gpui dep above) so both resolve to a single gpui-ce. Do NOT float on branch="main":
-# main moved to gpui-ce 2c1cd08, which uses winit::platform::linux (removed in winit 0.30)
-# and fails to compile on Linux.
-ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", rev = "3e386a01cf3e0e3c0f86eed7f3e3b9835ce54f70" }
+# GUI framework (WGPUI fork using WGPU).
+# Both pinned to exact revs so the build is reproducible (Cargo.lock is committed).
+# ui (WGPUI-Component eda52132) pins gpui-ce 31fbf358 internally, matching the gpui rev
+# below, so both resolve to a SINGLE gpui-ce. Keep these in sync: if you bump one, bump
+# the other to a matching pair. Do NOT use branch="main" — it floated onto a gpui-ce rev
+# that referenced winit::platform::linux (removed in winit 0.30) and broke Linux builds.
+gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "31fbf35800b4cfc2ddf202a1c16a2971251ca84c" }
+ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", rev = "eda5213258be50bf5a9556ff9a68221bd5f449cd" }
 
 # Supren libraries
 supren-build = { path = "../supren-build" }

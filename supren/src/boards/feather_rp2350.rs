@@ -34,6 +34,7 @@ use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
 use crate::bus::{AnyI2c, AnySpiBus, AnyWs2812};
+use crate::define_usb_task;
 use crate::pin_pool::PinPool;
 use crate::tasks::dfplayer::dfplayer_task;
 use crate::tasks::display::display_task;
@@ -41,7 +42,6 @@ use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::storage::storage_task;
-use crate::define_usb_task;
 use crate::{build_neopixel, claim_input, claim_output, pin_options, reclaim_into_pool};
 
 extend_registry! {

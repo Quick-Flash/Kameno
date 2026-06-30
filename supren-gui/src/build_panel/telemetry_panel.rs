@@ -8,8 +8,8 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, *};
 
-use super::telemetry::{DeviceTelemetry, TaskStat, request_task_stats, request_telemetry};
 use super::BuildPanel;
+use super::telemetry::{DeviceTelemetry, TaskStat, request_task_stats, request_telemetry};
 
 pub enum TelemetryStatus {
     Connecting,
@@ -18,7 +18,11 @@ pub enum TelemetryStatus {
 }
 
 pub enum TelemetryMsg {
-    Update { data: DeviceTelemetry, fps: f32, tasks: Vec<TaskStat> },
+    Update {
+        data: DeviceTelemetry,
+        fps: f32,
+        tasks: Vec<TaskStat>,
+    },
     Disconnected,
 }
 
@@ -87,7 +91,10 @@ pub fn open_telemetry_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
                     .unwrap_or(0.0);
                 prev_frame_count = Some(data.frame_count);
                 let tasks = request_task_stats(&mut port);
-                if msg_tx.send(TelemetryMsg::Update { data, fps, tasks }).is_err() {
+                if msg_tx
+                    .send(TelemetryMsg::Update { data, fps, tasks })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -156,7 +163,10 @@ pub fn close_telemetry_panel(panel: &mut BuildPanel) {
     }
 }
 
-pub fn render_telemetry_content(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) -> AnyElement {
+pub fn render_telemetry_content(
+    panel: &mut BuildPanel,
+    cx: &mut Context<BuildPanel>,
+) -> AnyElement {
     let Some(state) = &panel.telemetry_panel else {
         return div().into_any_element();
     };
@@ -183,7 +193,10 @@ pub fn render_telemetry_content(panel: &mut BuildPanel, cx: &mut Context<BuildPa
     let crash_detail = if data.crash_count > 0 {
         let line = data.crash_info & 0xFFFF;
         let file_hash = data.crash_info >> 16;
-        Some(format!("×{}  h{:04x} L{}", data.crash_count, file_hash, line))
+        Some(format!(
+            "×{}  h{:04x} L{}",
+            data.crash_count, file_hash, line
+        ))
     } else {
         None
     };
@@ -256,10 +269,7 @@ pub fn render_telemetry_content(panel: &mut BuildPanel, cx: &mut Context<BuildPa
                         .flex()
                         .gap_4()
                         .child(stat_card("UPTIME", uptime_str))
-                        .child(stat_card(
-                            "FRAMES",
-                            format!("{}", data.frame_count),
-                        ))
+                        .child(stat_card("FRAMES", format!("{}", data.frame_count)))
                         .child(stat_card("FPS", format!("{:.1}", fps))),
                 )
                 // ── CPU section ──────────────────────────────────────────────
@@ -268,12 +278,7 @@ pub fn render_telemetry_content(panel: &mut BuildPanel, cx: &mut Context<BuildPa
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0x6b7280))
-                                .child("CPU LOAD"),
-                        )
+                        .child(div().text_xs().text_color(rgb(0x6b7280)).child("CPU LOAD"))
                         .child(cpu_bar_row("Core 0", data.cpu0_pct))
                         .child(cpu_bar_row("Core 1", data.cpu1_pct)),
                 )
@@ -289,12 +294,7 @@ pub fn render_telemetry_content(panel: &mut BuildPanel, cx: &mut Context<BuildPa
                                     .flex()
                                     .items_center()
                                     .gap_3()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(0x6b7280))
-                                            .child("TASKS"),
-                                    )
+                                    .child(div().text_xs().text_color(rgb(0x6b7280)).child("TASKS"))
                                     .child(
                                         div()
                                             .text_xs()

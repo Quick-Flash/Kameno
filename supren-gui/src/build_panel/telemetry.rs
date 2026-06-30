@@ -133,10 +133,10 @@ fn read_task_stats_response(port: &mut Box<dyn serialport::SerialPort>) -> Vec<T
                             if msg_type == MessageType::GetAllDone as u8 {
                                 return tasks;
                             }
-                            if msg_type == MSG_TASK_STAT_FRAME {
-                                if let Some(stat) = parse_task_stat_frame(&payload) {
-                                    tasks.push(stat);
-                                }
+                            if msg_type == MSG_TASK_STAT_FRAME
+                                && let Some(stat) = parse_task_stat_frame(&payload)
+                            {
+                                tasks.push(stat);
                             }
                         } else {
                             cobs.clear();

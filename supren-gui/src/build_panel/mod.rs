@@ -135,10 +135,8 @@ impl BuildPanel {
                     .flatten();
 
                 let result = if let Some(port_name) = port_opt {
-                    cx.background_spawn(
-                        async move { telemetry::poll_telemetry_once(&port_name) },
-                    )
-                    .await
+                    cx.background_spawn(async move { telemetry::poll_telemetry_once(&port_name) })
+                        .await
                 } else {
                     None
                 };
@@ -146,8 +144,7 @@ impl BuildPanel {
                 this.update(cx, |panel, cx| {
                     // Keep the last good snapshot on transient failures; only
                     // clear on disconnect or when we get a fresh reading.
-                    let is_connected =
-                        matches!(panel.device_status, DeviceStatus::Connected(_));
+                    let is_connected = matches!(panel.device_status, DeviceStatus::Connected(_));
                     if !is_connected {
                         if panel.device_telemetry.is_some() {
                             panel.device_telemetry = None;
@@ -1002,9 +999,7 @@ impl Render for BuildPanel {
                         );
                     }
                     if !active_memory.is_empty() {
-                        cpu_els.push(
-                            div().w_px().h(px(12.)).bg(rgb(0x21262d)).into_any_element(),
-                        );
+                        cpu_els.push(div().w_px().h(px(12.)).bg(rgb(0x21262d)).into_any_element());
                     }
                 }
                 cpu_els
