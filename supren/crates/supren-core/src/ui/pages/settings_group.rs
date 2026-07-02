@@ -26,11 +26,49 @@ matrix_gui::free_form_region!(
     (HINT, 0, 302, 240, 14),
 );
 
-const ROW_H: i32 = 12;
+pub const ROW_H: i32 = 12;
 pub const MAX_VISIBLE: usize = 22;
 const NAME_X: i32 = 4;
 const VALUE_X: i32 = 236; // right-align anchor
-const LIST_TOP: i32 = 32;
+pub const LIST_TOP: i32 = 32;
+/// Width of the scrollbar column at the right edge (see `draw_scrollbar`'s
+/// `TRACK_W`). The row-recolor fast path skips these columns so the scrollbar
+/// isn't corrupted when the highlight passes over it.
+pub const SCROLLBAR_W: i32 = 2;
+
+/// Height of the hardware vertical-scroll area (the list region), in pixels.
+pub const VSA_PX: i32 = MAX_VISIBLE as i32 * ROW_H;
+
+/// Framebuffer/GRAM slot top-y where list item `item` is stored in the circular
+/// scroll buffer. Storage is a fixed ring (item `i` always lives at the same
+/// slot); the panel's VSCSAD rotates the ring so the current top item is shown
+/// at the top of the list. At `scroll == 0` this equals the on-screen row
+/// position, so unscrolled rendering is unchanged.
+pub fn slot_top(item: usize) -> i32 {
+    LIST_TOP + (item as i32 * ROW_H).rem_euclid(VSA_PX)
+}
+
+/// Pixel scroll offset within the ring for a top-row index `scroll`.
+pub fn ring_offset_px(scroll: usize) -> i32 {
+    (scroll as i32 * ROW_H).rem_euclid(VSA_PX)
+}
+
+/// The ring slot top-y that should appear at on-screen list offset `screen_off`
+/// (pixels below `LIST_TOP`) for the given `scroll`. Used to place screen-fixed
+/// chrome — the scrollbar thumb — into the scrolling ring so VSCSAD rotates it
+/// back to its fixed screen position.
+pub fn slot_for_screen_off(scroll: usize, screen_off: i32) -> i32 {
+    LIST_TOP + (ring_offset_px(scroll) + screen_off).rem_euclid(VSA_PX)
+}
+
+/// Vertical span `(y0, y1)` covering the visible rows `view_a..=view_b` (given
+/// in either order) within the `LIST` region. Lets the renderer transmit only
+/// the rows that changed on a selection move rather than the whole screen.
+pub fn row_band(view_a: usize, view_b: usize) -> (i32, i32) {
+    let lo = view_a.min(view_b) as i32;
+    let hi = view_a.max(view_b) as i32;
+    (LIST_TOP + lo * ROW_H, LIST_TOP + (hi + 1) * ROW_H)
+}
 
 fn group_title(group_id: u8) -> &'static str {
     match group_id {
@@ -547,19 +585,21 @@ where
     }
 
     const TRACK_X: i32 = 238;
-    const TRACK_W: u32 = 2;
+    const TRACK_W: u32 = SCROLLBAR_W as u32;
     const TRACK_H: i32 = MAX_VISIBLE as i32 * ROW_H;
     const MIN_THUMB_H: i32 = 8;
 
     let thumb_h = (TRACK_H * MAX_VISIBLE as i32 / total as i32).max(MIN_THUMB_H);
     let max_scroll = total - MAX_VISIBLE;
-    let thumb_y = LIST_TOP
-        + if max_scroll > 0 {
-            (TRACK_H - thumb_h) * scroll as i32 / max_scroll as i32
-        } else {
-            0
-        };
+    // On-screen offset of the thumb below the list top.
+    let thumb_off = if max_scroll > 0 {
+        (TRACK_H - thumb_h) * scroll as i32 / max_scroll as i32
+    } else {
+        0
+    };
 
+    // The track is uniform, so it's rotation-invariant under VSCSAD — draw it
+    // once spanning the whole scroll area.
     ui.draw(
         &Rectangle::new(
             Point::new(TRACK_X, LIST_TOP),
@@ -569,18 +609,44 @@ where
     )
     .ok();
 
+    // The thumb is screen-fixed chrome, so it must be written into the ring at
+    // the slot that VSCSAD rotates back to `thumb_off`. That slot range can
+    // wrap the VSA boundary, so draw it in up to two segments.
+    let thumb_style = PrimitiveStyleBuilder::new()
+        .fill_color(TOKYO_COMMENT)
+        .build();
+    let slot_start = (ring_offset_px(scroll) + thumb_off).rem_euclid(VSA_PX);
+    let first_h = (VSA_PX - slot_start).min(thumb_h);
     ui.draw(
         &Rectangle::new(
-            Point::new(TRACK_X, thumb_y),
-            Size::new(TRACK_W, thumb_h as u32),
+            Point::new(TRACK_X, LIST_TOP + slot_start),
+            Size::new(TRACK_W, first_h as u32),
         )
-        .into_styled(
-            PrimitiveStyleBuilder::new()
-                .fill_color(TOKYO_COMMENT)
-                .build(),
-        ),
+        .into_styled(thumb_style),
     )
     .ok();
+    if thumb_h > first_h {
+        // The hardware VSA is one line taller than the 264px ring (the extra
+        // line is the blank scroll seam, scanned between the ring's wrap). When
+        // the thumb straddles the wrap its two halves are split by that seam
+        // line on screen — paint the seam too so there's no 1px gap.
+        ui.draw(
+            &Rectangle::new(
+                Point::new(TRACK_X, LIST_TOP + VSA_PX),
+                Size::new(TRACK_W, 1),
+            )
+            .into_styled(thumb_style),
+        )
+        .ok();
+        ui.draw(
+            &Rectangle::new(
+                Point::new(TRACK_X, LIST_TOP),
+                Size::new(TRACK_W, (thumb_h - first_h) as u32),
+            )
+            .into_styled(thumb_style),
+        )
+        .ok();
+    }
 }
 
 /// Top-level page for a group bucketed by `use_categories` — lists each
@@ -592,6 +658,7 @@ fn render_categories<D>(
     descs: &[SettingDescriptor],
     scroll: usize,
     selected: usize,
+    redraw_band: Option<(i32, i32)>,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -612,15 +679,29 @@ fn render_categories<D>(
     let total = cats.len();
 
     ui.lazy_draw(LIST.id(), |ui| {
-        ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
-            .ok();
+        if redraw_band.is_none() {
+            ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
+                .ok();
+        }
 
         for (row, (name, count)) in cats.iter().enumerate() {
             if row < scroll || row >= scroll + MAX_VISIBLE {
                 continue;
             }
-            let view_row = (row - scroll) as i32;
-            let row_top = LIST_TOP + view_row * ROW_H;
+            // Circular ring slot (HW scroll); equals the screen row at scroll 0.
+            let row_top = slot_top(row);
+            if !row_in_band(redraw_band, row_top) {
+                continue;
+            }
+            // On a partial redraw, clear this row's background before
+            // repainting (the whole-LIST fill above is skipped).
+            if redraw_band.is_some() {
+                ui.draw(
+                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
+                        .into_styled(panel_bg_style()),
+                )
+                .ok();
+            }
             let text_y = row_top + ROW_H - 2;
 
             let is_selected = row == selected;
@@ -652,6 +733,9 @@ fn render_categories<D>(
             .ok();
         }
 
+        // Always redraw the scrollbar last: a selected row's full-width
+        // highlight paints over the scrollbar column, so it must be repainted
+        // on top — even on a partial redraw — or it vanishes under the cursor.
         draw_scrollbar(ui, total, scroll);
 
         if let Ok(ws) = ui.get_widget_state(LIST.id()) {
@@ -691,11 +775,15 @@ pub fn render<D>(
     is_editable: bool,
     cursor_blink_on: bool,
     cursor_selected: bool,
+    // `None` redraws every visible row; `Some((y0, y1))` redraws only the LIST
+    // rows overlapping that pixel band (a selection move's old + new rows), so
+    // the common case rasterizes 2 rows instead of all `MAX_VISIBLE`.
+    redraw_band: Option<(i32, i32)>,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
     if category.is_none() && use_categories(descs, group_id) {
-        render_categories(ui, group_id, descs, scroll, selected);
+        render_categories(ui, group_id, descs, scroll, selected, redraw_band);
         return;
     }
 
@@ -715,7 +803,18 @@ pub fn render<D>(
         is_editable,
         cursor_blink_on,
         cursor_selected,
+        redraw_band,
     );
+}
+
+/// Whether the row at `row_top` overlaps `band` (a pixel range). On a full
+/// redraw (`None`) every row qualifies; on a partial redraw only the rows in
+/// the band are repainted and the rest keep their prior framebuffer content.
+fn row_in_band(band: Option<(i32, i32)>, row_top: i32) -> bool {
+    match band {
+        None => true,
+        Some((y0, y1)) => row_top < y1 && row_top + ROW_H > y0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -735,6 +834,7 @@ fn render_items<D>(
     is_editable: bool,
     cursor_blink_on: bool,
     cursor_selected: bool,
+    redraw_band: Option<(i32, i32)>,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -791,8 +891,10 @@ fn render_items<D>(
     let mut editing_text_field = false;
 
     ui.lazy_draw(LIST.id(), |ui| {
-        ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
-            .ok();
+        if redraw_band.is_none() {
+            ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
+                .ok();
+        }
 
         let mut row = 0usize;
         for desc in descs.iter().filter(|d| in_group(d)) {
@@ -803,8 +905,21 @@ fn render_items<D>(
             if row >= scroll + MAX_VISIBLE {
                 break;
             }
-            let view_row = (row - scroll) as i32;
-            let row_top = LIST_TOP + view_row * ROW_H;
+            // Circular ring slot (HW scroll); equals the screen row at scroll 0.
+            let row_top = slot_top(row);
+            if !row_in_band(redraw_band, row_top) {
+                row += 1;
+                continue;
+            }
+            // On a partial redraw, clear this row's background before
+            // repainting (the whole-LIST fill above is skipped).
+            if redraw_band.is_some() {
+                ui.draw(
+                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
+                        .into_styled(panel_bg_style()),
+                )
+                .ok();
+            }
             let text_y = row_top + ROW_H - 2;
 
             let is_selected = row == selected;
@@ -899,6 +1014,8 @@ fn render_items<D>(
             row += 1;
         }
 
+        // Always last, on top of the rows' full-width highlights (see
+        // `render_categories`).
         draw_scrollbar(ui, total, scroll);
 
         if let Ok(ws) = ui.get_widget_state(LIST.id()) {

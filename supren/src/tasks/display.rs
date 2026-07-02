@@ -51,6 +51,55 @@ const FRAMEBUF_SIZE: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 
 static mut FRAMEBUF_A: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 static mut FRAMEBUF_B: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 
+// ── Hardware vertical scroll geometry (ST7789 VSCRDEF/VSCSAD) ────────────────
+// The scroll region is the settings-list area; the title and hint sit in the
+// fixed areas so they don't scroll. VSCRDEF/VSCSAD operate in NATIVE line
+// coordinates (0..319), which the driver does NOT rotate. With the panel at
+// Rotation::Deg180, native_line = 319 - user_y, so the user-space top/bottom
+// margins map to the native bottom/top fixed areas respectively:
+//   list user y [32, 296)  -> native lines [24, 288)  (the 264px scroll area)
+//   title/top user y [0,32) -> native [288,320)        -> bottom fixed area
+//   hint/bottom user y [296,320) -> native [0,24)      -> top fixed area
+// These are the first knobs to tune on hardware: if the list is shifted or
+// clipped when entering a group, TFA/BFA are off; if it looks pre-scrolled,
+// SCROLL_BASE is off.
+//
+// TFA is 23 (not 24) on purpose: the VSA's bottom boundary line doesn't scroll
+// (it's the scroll seam), so the scroll area is extended one line down into the
+// blank slack below the last row. That puts the stuck seam line on a blank
+// pixel instead of the bottom row of list text, leaving VSA = 265 native lines
+// while the content ring stays 264 (22 rows); the extra line is always blank.
+const SCROLL_TFA: u16 = 23; // native top fixed area (hint + bottom margin)
+const SCROLL_BFA: u16 = 32; // native bottom fixed area (title + top margin)
+/// VSCSAD value for "no scroll" — the frame-memory line shown at the top of
+/// the vertical scroll area. Equals the TFA for an un-scrolled region.
+const SCROLL_BASE: u16 = SCROLL_TFA;
+/// Height of the scroll area in native lines (mirrors `settings_group::VSA_PX`).
+const SCROLL_VSA: i32 = 264;
+/// Sign mapping the ring scroll offset to the VSCSAD register. Under Deg180 the
+/// native scan is reversed, so the default negates the offset. **If the list
+/// scrolls the wrong way (or shows the wrong rows) on hardware, this is the one
+/// knob to flip** (-1 ↔ +1).
+const SCROLL_DIR: i32 = -1;
+
+/// Converts a ring scroll offset (px within the VSA) to the VSCSAD register
+/// value. Kept here next to the other hardware scroll constants so the Deg180
+/// mapping has a single home.
+fn scroll_offset_to_vscsad(ring_px: i32) -> u16 {
+    (SCROLL_BASE as i32 + (SCROLL_DIR * ring_px).rem_euclid(SCROLL_VSA)) as u16
+}
+
+// Scrollbar column geometry (mirrors `settings_group`), used to retransmit just
+// the 2px-wide scrollbar after a partial scroll step (the thumb moves outside
+// the redrawn row band). Spans the VSA plus the one seam line below it.
+const SCROLLBAR_X: u16 = 238; // settings_group draw_scrollbar TRACK_X
+const SCROLLBAR_W: u16 = 2; // settings_group::SCROLLBAR_W
+const SCROLLBAR_TOP: u16 = 32; // settings_group::LIST_TOP
+const SCROLLBAR_H: u16 = SCROLL_VSA as u16 + 1;
+// Gather buffer for the non-contiguous scrollbar column (row-major 2×H pixels).
+static mut SCROLLBAR_COL: [u8; SCROLLBAR_W as usize * SCROLLBAR_H as usize * 2] =
+    [0; SCROLLBAR_W as usize * SCROLLBAR_H as usize * 2];
+
 /// Display task. The SPI bus and the cs/dc/reset GPIO lines are constructed in the
 /// board's `init_and_spawn` (which picks the physical pins at runtime from the stored
 /// hardware settings) and handed in already type-erased, so this task is not generic
@@ -122,6 +171,11 @@ pub async fn display_task(
     let mut back_is_a = true;
     let mut pending_dirty_rows: Option<(i32, i32)> = None;
     let mut input_received = false;
+    // Whether the previous frame used single-buffer (list) mode, so we can set
+    // up / tear down the hardware vertical scroll region on the transition.
+    let mut prev_single_buffer = false;
+    // Last VSCSAD value written, to avoid redundant register writes.
+    let mut last_vscsad: u16 = SCROLL_BASE;
 
     event_task!(handle = handle, {
         // Wait for the next frame deadline, applying button/raw-IO input to
@@ -138,12 +192,16 @@ pub async fn display_task(
             {
                 embassy_futures::select::Either3::First(()) => break,
                 embassy_futures::select::Either3::Second(ui_controls) => {
-                    renderer.handle_input(ui_controls);
-                    input_received = true;
+                    // Only flag a render if the input actually changed something
+                    // — a held button bound to nothing on this page is a no-op
+                    // and shouldn't drive per-frame redraws.
+                    input_received |= renderer.handle_input(ui_controls);
                 }
                 embassy_futures::select::Either3::Third(raw) => {
+                    // Raw IO only feeds the always-rendered pages (startup, main
+                    // menu, calibration), which redraw on their own cadence, so
+                    // it never needs to force a render here.
                     renderer.feed_raw_io(raw);
-                    input_received = true;
                 }
             }
         }
@@ -247,7 +305,109 @@ pub async fn display_task(
         // budget. Pages that animate on their own (startup, main menu,
         // calibration), or a buffer that's still showing a stale page after
         // a navigation, always render.
-        if renderer.should_render(back_is_a) || input_received || cache_changed {
+        // Set up the hardware vertical scroll region when entering the list
+        // page, and tear it down (restore full-screen, no scroll) when leaving.
+        let single_buffer = renderer.wants_single_buffer();
+        if single_buffer != prev_single_buffer {
+            if single_buffer {
+                disp.set_vertical_scroll_region(SCROLL_TFA, SCROLL_BFA)
+                    .await
+                    .ok();
+                disp.set_vertical_scroll_offset(SCROLL_BASE).await.ok();
+                last_vscsad = SCROLL_BASE;
+            } else {
+                disp.set_vertical_scroll_offset(0).await.ok();
+                disp.set_vertical_scroll_region(0, 0).await.ok();
+            }
+            prev_single_buffer = single_buffer;
+        }
+
+        if single_buffer {
+            // Single-buffer list mode: render the page into one fixed buffer
+            // and transmit its dirty band sequentially (no ping-pong). The
+            // upcoming hardware scroll needs the panel's GRAM — not a second
+            // MCU frame — as the persistent surface, and the per-frame work
+            // here is tiny (a row recolor or a one-row scroll write), so the
+            // render/transmit overlap isn't worth the dual-buffer bookkeeping.
+            // `render` is always called with `back_is_a = true` (buffer 0).
+            if renderer.should_render(true) || input_received || cache_changed {
+                let dirty = {
+                    let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
+                        &mut framebuf_a[..],
+                        DISPLAY_WIDTH as usize,
+                        DISPLAY_HEIGHT as usize,
+                    );
+                    renderer.render(
+                        &mut back_fbuf,
+                        true,
+                        &data,
+                        &last_cpu_stats,
+                        cpu_stats_updated,
+                        &style,
+                        canvas_color,
+                        settings.animation_time_ms,
+                    )
+                };
+                if let Some(swap) = renderer.take_row_swap() {
+                    swap.apply(
+                        &mut framebuf_a[..],
+                        DISPLAY_WIDTH as usize,
+                        DISPLAY_HEIGHT as usize,
+                    );
+                }
+                if let Some((y0, y1)) = dirty {
+                    let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
+                    let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
+                    let height = y1.saturating_sub(y0);
+                    if height > 0 {
+                        let stride = DISPLAY_WIDTH as usize * 2;
+                        let bytes = &framebuf_a[y0 as usize * stride..y1 as usize * stride];
+                        disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
+                            .await
+                            .unwrap();
+                    }
+                }
+                // Rotate the panel to the new scroll position immediately after
+                // the row band (which holds the moved highlight) reaches GRAM,
+                // and BEFORE the slower scrollbar-column transfer. Otherwise the
+                // panel can scan the new highlight under the old scroll for the
+                // duration of the scrollbar transfer, flashing it at the very
+                // edge for a frame before the scroll catches up.
+                if let Some(px) = renderer.take_scroll_offset() {
+                    let vscsad = scroll_offset_to_vscsad(px);
+                    if vscsad != last_vscsad {
+                        disp.set_vertical_scroll_offset(vscsad).await.ok();
+                        last_vscsad = vscsad;
+                    }
+                }
+                // On a partial scroll step the row band above doesn't cover the
+                // scrollbar (the thumb moved elsewhere), so gather and retransmit
+                // the 2px scrollbar column from the freshly drawn framebuffer.
+                if renderer.take_transmit_scrollbar() {
+                    let col = unsafe { &mut *core::ptr::addr_of_mut!(SCROLLBAR_COL) };
+                    let stride = DISPLAY_WIDTH as usize * 2;
+                    let px_w = SCROLLBAR_W as usize * 2;
+                    let mut n = 0;
+                    for y in SCROLLBAR_TOP..SCROLLBAR_TOP + SCROLLBAR_H {
+                        let off = y as usize * stride + SCROLLBAR_X as usize * 2;
+                        col[n..n + px_w].copy_from_slice(&framebuf_a[off..off + px_w]);
+                        n += px_w;
+                    }
+                    disp.show_raw_data(
+                        SCROLLBAR_X,
+                        SCROLLBAR_TOP,
+                        SCROLLBAR_W,
+                        SCROLLBAR_H,
+                        &col[..n],
+                    )
+                    .await
+                    .ok();
+                }
+            }
+            // A stale band from before must not be replayed when we return to
+            // the ping-pong path on the next page.
+            pending_dirty_rows = None;
+        } else if renderer.should_render(back_is_a) || input_received || cache_changed {
             let (front_bytes, back_storage): (&[u8], &mut [u8]) = if back_is_a {
                 (&framebuf_b[..], &mut framebuf_a[..])
             } else {
@@ -272,21 +432,34 @@ pub async fn display_task(
                             .await
                     },
                     async {
-                        let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
-                            back_storage,
-                            DISPLAY_WIDTH as usize,
-                            DISPLAY_HEIGHT as usize,
-                        );
-                        renderer.render(
-                            &mut back_fbuf,
-                            back_is_a,
-                            &data,
-                            &last_cpu_stats,
-                            cpu_stats_updated,
-                            &style,
-                            canvas_color,
-                            settings.animation_time_ms,
-                        )
+                        let dirty = {
+                            let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
+                                &mut *back_storage,
+                                DISPLAY_WIDTH as usize,
+                                DISPLAY_HEIGHT as usize,
+                            );
+                            renderer.render(
+                                &mut back_fbuf,
+                                back_is_a,
+                                &data,
+                                &last_cpu_stats,
+                                cpu_stats_updated,
+                                &style,
+                                canvas_color,
+                                settings.animation_time_ms,
+                            )
+                        };
+                        // In-place row recolor for an in-view selection move —
+                        // applied to the raw back-buffer bytes instead of
+                        // re-rendering any text (see `RowSwap`).
+                        if let Some(swap) = renderer.take_row_swap() {
+                            swap.apply(
+                                back_storage,
+                                DISPLAY_WIDTH as usize,
+                                DISPLAY_HEIGHT as usize,
+                            );
+                        }
+                        dirty
                     },
                 )
                 .await;

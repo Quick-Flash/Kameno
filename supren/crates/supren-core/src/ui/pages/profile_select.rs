@@ -29,6 +29,15 @@ const ROW_H: i32 = 12;
 const MAX_VISIBLE: usize = 22;
 const LIST_TOP: i32 = 32;
 
+/// Vertical span `(y0, y1)` covering the visible rows `view_a..=view_b` (given
+/// in either order) within the `LIST` region. Lets the renderer transmit only
+/// the rows that changed on a selection move rather than the whole screen.
+pub fn row_band(view_a: usize, view_b: usize) -> (i32, i32) {
+    let lo = view_a.min(view_b) as i32;
+    let hi = view_a.max(view_b) as i32;
+    (LIST_TOP + lo * ROW_H, LIST_TOP + (hi + 1) * ROW_H)
+}
+
 /// Renders a `[u8; 16]` profile name into `out`, trimming the trailing run
 /// of `\0` padding and rendering any embedded `\0` ("blank" char, see
 /// `adjust_text_char`) as a space rather than the font's missing-glyph `?`.
@@ -41,6 +50,7 @@ fn push_name(out: &mut String<24>, bytes: &[u8; 16]) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render<D>(
     ui: &mut Ui<'_, D, Rgb565>,
     selected: u8,
@@ -48,6 +58,9 @@ pub fn render<D>(
     active: u8,
     active_name: &str,
     names: &[[u8; 16]; NUM_PROFILES],
+    // `None` redraws every visible row; `Some((y0, y1))` redraws only the rows
+    // overlapping that pixel band — the old + new selected row on a move.
+    redraw_band: Option<(i32, i32)>,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -66,8 +79,10 @@ pub fn render<D>(
     let inv_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG);
 
     ui.lazy_draw(LIST.id(), |ui| {
-        ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
-            .ok();
+        if redraw_band.is_none() {
+            ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
+                .ok();
+        }
 
         for view_row in 0..MAX_VISIBLE {
             let idx = scroll as usize + view_row;
@@ -75,6 +90,18 @@ pub fn render<D>(
                 break;
             }
             let row_top = LIST_TOP + view_row as i32 * ROW_H;
+            if let Some((y0, y1)) = redraw_band {
+                if row_top >= y1 || row_top + ROW_H <= y0 {
+                    continue;
+                }
+                // Clear this row's background before repainting (the whole-LIST
+                // fill above is skipped on a partial redraw).
+                ui.draw(
+                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
+                        .into_styled(panel_bg_style()),
+                )
+                .ok();
+            }
             let text_y = row_top + ROW_H - 2;
 
             let is_selected = idx as u8 == selected;

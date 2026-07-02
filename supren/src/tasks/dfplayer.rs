@@ -60,8 +60,9 @@ pub async fn dfplayer_task(
     // Wait for the DFPlayer Mini to initialize
     Timer::after(Duration::from_millis(500)).await;
 
+    let mut last_volume = get_cached_global_settings().volume;
     for _ in 0..10 {
-        match dfplayer.set_volume(12).await {
+        match dfplayer.set_volume(last_volume).await {
             Ok(_) => break,
             Err(_) => Timer::after_millis(5).await,
         }
@@ -75,7 +76,6 @@ pub async fn dfplayer_task(
     }
 
     let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
-    let mut last_volume = get_cached_global_settings().volume;
 
     event_task!(handle = handle, {
         Timer::after_millis(500).await;
@@ -83,7 +83,7 @@ pub async fn dfplayer_task(
         let current_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
         if current_version != last_cache_version {
             last_cache_version = current_version;
-            let new_volume = get_cached_global_settings().volume;
+            let new_volume = ((get_cached_global_settings().volume as f32 / 100.0) * 30.0) as u8;
             if new_volume != last_volume {
                 last_volume = new_volume;
                 for _ in 0..3 {

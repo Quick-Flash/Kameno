@@ -17,7 +17,6 @@ enum-iterator = "2.3"
 heapless = { workspace = true }
 serde = { workspace = true }
 postcard = { workspace = true }
-memoffset = { workspace = true }
 
 [dev-dependencies]
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }

@@ -5,6 +5,7 @@
 use embassy_time::Instant;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::primitives::Rectangle;
 use matrix_gui::prelude::*;
 use supren_protocol::entity::{DataType, SettingDescriptor};
@@ -14,7 +15,9 @@ use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
-use crate::ui::display::{DISPLAY_HEIGHT, DisplayData};
+use crate::ui::display::{
+    DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+};
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, calibration as page_cal, main_menu, nav_menu, profile_select, settings, settings_group,
@@ -28,6 +31,91 @@ fn extend_dirty_rows(dirty: &mut Option<(i32, i32)>, rect: Rectangle) {
         Some((lo, hi)) => (lo.min(y0), hi.max(y1)),
         None => (y0, y1),
     });
+}
+
+/// Unions a `(y0, y1)` row band into an accumulating dirty range. A band of
+/// `(0, DISPLAY_HEIGHT)` subsumes any other, so coarse changes that pass it
+/// always win over a pending precise band for the same buffer.
+fn union_band(dst: &mut Option<(i32, i32)>, band: (i32, i32)) {
+    *dst = Some(match *dst {
+        Some((lo, hi)) => (lo.min(band.0), hi.max(band.1)),
+        None => band,
+    });
+}
+
+/// An in-place recolor of two list rows in the raw framebuffer: un-highlight
+/// `clear_top` (selection colors → normal) and highlight `set_top` (normal →
+/// selection). Lets an in-view selection move recolor ~2 rows instead of
+/// re-rasterizing any text. Produced by `render` and applied by the display
+/// task to the back buffer's bytes (see `UiRenderer::take_row_swap`).
+#[derive(Clone, Copy)]
+pub struct RowSwap {
+    clear_top: Option<i32>,
+    set_top: Option<i32>,
+    row_h: i32,
+    /// Recolor x-extent; excludes the scrollbar column when one is present.
+    width: i32,
+}
+
+impl RowSwap {
+    /// Recolors the rows in `buf` — raw big-endian `Rgb565`, `fb_width`×`fb_height`.
+    pub fn apply(&self, buf: &mut [u8], fb_width: usize, fb_height: usize) {
+        let normal_bg = RawU16::from(TOKYO_BG).into_inner();
+        let normal_fg = RawU16::from(TOKYO_FG).into_inner();
+        let sel_bg = RawU16::from(TOKYO_COMMENT).into_inner();
+        let sel_fg = RawU16::from(TOKYO_BG).into_inner();
+        if let Some(top) = self.set_top {
+            recolor_row(
+                buf, fb_width, fb_height, top, self.row_h, self.width, normal_bg, sel_bg,
+                normal_fg, sel_fg,
+            );
+        }
+        if let Some(top) = self.clear_top {
+            recolor_row(
+                buf, fb_width, fb_height, top, self.row_h, self.width, sel_bg, normal_bg, sel_fg,
+                normal_fg,
+            );
+        }
+    }
+}
+
+/// Remaps `from_bg → to_bg` and `from_fg → to_fg` over a single full-width row
+/// of the raw framebuffer. Single pass, reading each pixel's original value, so
+/// it stays unambiguous even though `sel_fg == normal_bg` (`TOKYO_BG`).
+#[allow(clippy::too_many_arguments)]
+fn recolor_row(
+    buf: &mut [u8],
+    fb_width: usize,
+    fb_height: usize,
+    top: i32,
+    row_h: i32,
+    width: i32,
+    from_bg: u16,
+    to_bg: u16,
+    from_fg: u16,
+    to_fg: u16,
+) {
+    let y0 = top.clamp(0, fb_height as i32) as usize;
+    let y1 = (top + row_h).clamp(0, fb_height as i32) as usize;
+    let x_end = (width.max(0) as usize).min(fb_width);
+    let stride = fb_width * 2;
+    for y in y0..y1 {
+        let row = y * stride;
+        for x in 0..x_end {
+            let off = row + x * 2;
+            let v = u16::from_be_bytes([buf[off], buf[off + 1]]);
+            let nv = if v == from_bg {
+                to_bg
+            } else if v == from_fg {
+                to_fg
+            } else {
+                continue;
+            };
+            let b = nv.to_be_bytes();
+            buf[off] = b[0];
+            buf[off + 1] = b[1];
+        }
+    }
 }
 
 /// Per-region "needs redraw" flags for one page, duplicated across the two
@@ -99,6 +187,31 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     sgrp_edit_blink_anchor: Instant,
     sgrp_edit_id: u16,
     sgrp_focus_force: [bool; 2],
+    /// Per-buffer dirty row band paired with `sgrp_focus_force`: the rows that
+    /// actually changed since each buffer was last drawn, so a selection move
+    /// transmits only those rows instead of the whole screen. Invariant:
+    /// `sgrp_focus_force[i]` is true iff `sgrp_focus_dirty[i]` is `Some`.
+    sgrp_focus_dirty: [Option<(i32, i32)>; 2],
+    /// The list item index each buffer currently shows highlighted (`None` when
+    /// unknown — e.g. just after a full repaint while editing). Its ring slot is
+    /// recomputed via `slot_top`, so the in-place row-recolor fast path works
+    /// whether or not the list is scrolled.
+    sgrp_hl_row: [Option<i32>; 2],
+    /// Set during `render` when a selection move was handled by an in-place
+    /// row recolor instead of a redraw; taken and applied by the display task.
+    pending_row_swap: Option<RowSwap>,
+    /// Ring scroll offset (pixels within the VSA) of the current settings-list
+    /// scroll, stashed for the display task to convert to a VSCSAD register
+    /// write. `None` when not rendering the list page.
+    pending_scroll_px: Option<i32>,
+    /// Set by `sgrp_mark_nav` for a single-row hardware scroll step: the slot
+    /// band of the 3 rows that change. Consumed in the focus branch to redraw
+    /// just those rows instead of the whole list.
+    sgrp_scroll_step: Option<(i32, i32)>,
+    /// Set during `render` when only part of the list was redrawn but the
+    /// scrollbar moved (a scroll step), so the display task must also retransmit
+    /// the scrollbar column.
+    pending_scrollbar: bool,
     /// `Some(category)` while drilled into a category of a bucketed group
     /// (see `settings_group::use_categories`); `None` while browsing the
     /// category list (or the flat list, for groups that aren't bucketed).
@@ -109,6 +222,9 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     psel_selected: u8,
     psel_scroll: u8,
     psel_focus_force: [bool; 2],
+    /// Per-buffer dirty row band paired with `psel_focus_force` — see
+    /// `sgrp_focus_dirty`.
+    psel_focus_dirty: [Option<(i32, i32)>; 2],
     pending_profile_change: Option<u8>,
     /// Page to return to on `left` — `Settings` when entered via "Switch
     /// Profile", `MainMenu` when entered via the right-hold shortcut.
@@ -162,12 +278,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             sgrp_edit_blink_anchor: Instant::now(),
             sgrp_edit_id: 0,
             sgrp_focus_force: [false, false],
+            sgrp_focus_dirty: [None, None],
+            sgrp_hl_row: [None, None],
+            pending_row_swap: None,
+            pending_scroll_px: None,
+            sgrp_scroll_step: None,
+            pending_scrollbar: false,
             sgrp_category: None,
             pending_setting: None,
 
             psel_selected: 0,
             psel_scroll: 0,
             psel_focus_force: [false, false],
+            psel_focus_dirty: [None, None],
             pending_profile_change: None,
             psel_return_page: MenuState::Settings,
             profile_names: [[0; 16]; crate::settings::NUM_PROFILES],
@@ -231,11 +354,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     pub fn update_profile_names(&mut self, names: &[[u8; 16]; crate::settings::NUM_PROFILES]) {
         self.profile_names = *names;
         if matches!(self.menu_system.current_page, MenuState::ProfileSelect) {
-            self.psel_focus_force = [true, true];
+            self.psel_mark((0, DISPLAY_HEIGHT));
         }
     }
 
-    pub fn handle_input(&mut self, controls: UIControls) {
+    /// Applies a button/encoder event. Returns whether it changed anything that
+    /// needs a redraw, so the display task can avoid re-rendering for no-op held
+    /// buttons (e.g. holding a button bound to nothing on the current page).
+    ///
+    /// A "change" is a non-`None` menu action, a page change, or (in text-edit
+    /// mode) a change to the edited field/cursor — deliberately not the redraw
+    /// flags, which persist across full repaints and so can't tell a fresh input
+    /// apart from a stale pending redraw.
+    pub fn handle_input(&mut self, controls: UIControls) -> bool {
         let prev_page = self.menu_system.current_page;
 
         // Text-edit mode handles raw controls directly (including center
@@ -246,11 +377,24 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             && self.sgrp_editing
             && self.sgrp_field_is_text(g)
         {
+            let before = (
+                self.sgrp_edit_bytes,
+                self.sgrp_edit_cursor,
+                self.sgrp_edit_char_selected,
+                self.sgrp_editing,
+            );
             self.handle_text_edit_input(g, controls);
-            return;
+            return before
+                != (
+                    self.sgrp_edit_bytes,
+                    self.sgrp_edit_cursor,
+                    self.sgrp_edit_char_selected,
+                    self.sgrp_editing,
+                );
         }
 
         let action = handle_ui_controls(&mut self.menu_system, controls);
+        let acted = !matches!(action, MenuAction::None);
 
         match (prev_page, action) {
             (MenuState::Menu, MenuAction::FocusNext) if self.menu_focus.focus_next() => {
@@ -279,20 +423,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     if let Some(d) = self.sgrp_current_desc(g) {
                         settings_group::adjust(d, &mut self.sgrp_edit_bytes, 1);
                     }
-                    self.sgrp_focus_force = [true, true];
-                } else if self.sgrp_in_category_list(g) {
-                    let total = settings_group::categories(self.descriptor_table, g).len();
-                    if total > 0 {
-                        self.sgrp_selected = (self.sgrp_selected + 1) % total;
-                        self.update_sgrp_scroll(total);
-                        self.sgrp_focus_force = [true, true];
-                    }
+                    self.sgrp_mark((0, DISPLAY_HEIGHT));
                 } else {
-                    let total = self.sgrp_current_total(g);
+                    let total = if self.sgrp_in_category_list(g) {
+                        settings_group::categories(self.descriptor_table, g).len()
+                    } else {
+                        self.sgrp_current_total(g)
+                    };
                     if total > 0 {
+                        let old_sel = self.sgrp_selected;
+                        let old_scroll = self.sgrp_scroll;
                         self.sgrp_selected = (self.sgrp_selected + 1) % total;
                         self.update_sgrp_scroll(total);
-                        self.sgrp_focus_force = [true, true];
+                        self.sgrp_mark_nav(old_sel, old_scroll);
                     }
                 }
             }
@@ -301,28 +444,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     if let Some(d) = self.sgrp_current_desc(g) {
                         settings_group::adjust(d, &mut self.sgrp_edit_bytes, -1);
                     }
-                    self.sgrp_focus_force = [true, true];
-                } else if self.sgrp_in_category_list(g) {
-                    let total = settings_group::categories(self.descriptor_table, g).len();
-                    if total > 0 {
-                        self.sgrp_selected = if self.sgrp_selected == 0 {
-                            total - 1
-                        } else {
-                            self.sgrp_selected - 1
-                        };
-                        self.update_sgrp_scroll(total);
-                        self.sgrp_focus_force = [true, true];
-                    }
+                    self.sgrp_mark((0, DISPLAY_HEIGHT));
                 } else {
-                    let total = self.sgrp_current_total(g);
+                    let total = if self.sgrp_in_category_list(g) {
+                        settings_group::categories(self.descriptor_table, g).len()
+                    } else {
+                        self.sgrp_current_total(g)
+                    };
                     if total > 0 {
+                        let old_sel = self.sgrp_selected;
+                        let old_scroll = self.sgrp_scroll;
                         self.sgrp_selected = if self.sgrp_selected == 0 {
                             total - 1
                         } else {
                             self.sgrp_selected - 1
                         };
                         self.update_sgrp_scroll(total);
-                        self.sgrp_focus_force = [true, true];
+                        self.sgrp_mark_nav(old_sel, old_scroll);
                     }
                 }
             }
@@ -330,14 +468,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 if self.sgrp_editing {
                     self.pending_setting = Some((self.sgrp_edit_id, self.sgrp_edit_bytes));
                     self.sgrp_editing = false;
-                    self.sgrp_focus_force = [true, true];
+                    self.sgrp_mark((0, DISPLAY_HEIGHT));
                 } else if self.sgrp_in_category_list(g) {
                     let cats = settings_group::categories(self.descriptor_table, g);
                     if let Some((cat, _)) = cats.get(self.sgrp_selected) {
                         self.sgrp_category = Some(*cat);
                         self.sgrp_selected = 0;
                         self.sgrp_scroll = 0;
-                        self.sgrp_focus_force = [true, true];
+                        self.sgrp_mark((0, DISPLAY_HEIGHT));
                     }
                 } else if settings_group::is_editable(g) {
                     // Enter edit mode — copy current field bytes
@@ -350,19 +488,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.sgrp_edit_blink_anchor = Instant::now();
                         self.sgrp_edit_id = d.id;
                         self.sgrp_editing = true;
-                        self.sgrp_focus_force = [true, true];
+                        self.sgrp_mark((0, DISPLAY_HEIGHT));
                     }
                 }
             }
             (MenuState::SettingsGroup(_), MenuAction::MenuBack) => {
                 if self.sgrp_editing {
                     self.sgrp_editing = false;
-                    self.sgrp_focus_force = [true, true];
+                    self.sgrp_mark((0, DISPLAY_HEIGHT));
                 } else if self.sgrp_category.is_some() {
                     self.sgrp_category = None;
                     self.sgrp_selected = 0;
                     self.sgrp_scroll = 0;
-                    self.sgrp_focus_force = [true, true];
+                    self.sgrp_mark((0, DISPLAY_HEIGHT));
                 } else {
                     self.menu_system.goto_page(MenuState::Settings);
                 }
@@ -370,19 +508,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
             (MenuState::ProfileSelect, MenuAction::FocusNext) => {
                 let total = crate::settings::NUM_PROFILES;
+                let old_sel = self.psel_selected;
+                let old_scroll = self.psel_scroll;
                 self.psel_selected = ((self.psel_selected as usize + 1) % total) as u8;
                 self.update_psel_scroll();
-                self.psel_focus_force = [true, true];
+                self.psel_mark_nav(old_sel, old_scroll);
             }
             (MenuState::ProfileSelect, MenuAction::FocusPrev) => {
                 let total = crate::settings::NUM_PROFILES;
+                let old_sel = self.psel_selected;
+                let old_scroll = self.psel_scroll;
                 self.psel_selected = if self.psel_selected == 0 {
                     (total - 1) as u8
                 } else {
                     self.psel_selected - 1
                 };
                 self.update_psel_scroll();
-                self.psel_focus_force = [true, true];
+                self.psel_mark_nav(old_sel, old_scroll);
             }
             (MenuState::ProfileSelect, MenuAction::FocusTrigger) => {
                 self.pending_profile_change = Some(self.psel_selected);
@@ -397,7 +539,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.psel_selected = self.active_profile_idx;
                 self.psel_scroll = self.active_profile_idx.saturating_sub(10);
                 self.update_psel_scroll();
-                self.psel_focus_force = [true, true];
+                self.psel_mark((0, DISPLAY_HEIGHT));
                 self.request_profile_names = true;
                 self.menu_system.goto_page(MenuState::ProfileSelect);
             }
@@ -414,6 +556,111 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             && !matches!(prev_page, MenuState::Settings)
         {
             self.settings_focus.clear_focus();
+        }
+
+        // A non-`None` action always did something; a `None` action still
+        // matters if it changed pages (open/close menu, back).
+        acted || self.menu_system.current_page != prev_page
+    }
+
+    /// Flags the SettingsGroup page for redraw on both buffers, unioning
+    /// `band` into each buffer's pending dirty rows. Pass the changed row span
+    /// for a selection move, or `(0, DISPLAY_HEIGHT)` for changes that affect
+    /// the whole page (entering/leaving edit mode, scrolling, category drilling).
+    fn sgrp_mark(&mut self, band: (i32, i32)) {
+        // Any full/recolor mark supersedes a queued scroll step (e.g. a second
+        // non-scrolling move in the same frame).
+        self.sgrp_scroll_step = None;
+        self.sgrp_focus_force = [true, true];
+        union_band(&mut self.sgrp_focus_dirty[0], band);
+        union_band(&mut self.sgrp_focus_dirty[1], band);
+    }
+
+    /// Marks a SettingsGroup selection move from `old_sel`/`old_scroll` to the
+    /// current `sgrp_selected`/`sgrp_scroll`. Three cases:
+    /// - no scroll → recolor the two affected rows (the `sgrp_mark` band);
+    /// - a single-row scroll → a hardware scroll step: only the 3 consecutive
+    ///   rows around the new selection change (the de-highlighted old selection,
+    ///   the new selection, and the newly revealed row), so redraw just those +
+    ///   bump VSCSAD (set up in the focus branch);
+    /// - anything larger (e.g. wrap-around) → full repaint.
+    fn sgrp_mark_nav(&mut self, old_sel: usize, old_scroll: usize) {
+        if self.sgrp_scroll == old_scroll {
+            // No scroll: recolor the old + new selected rows at their ring
+            // slots. Adjacent items give a 2-row band; on the rare ring wrap the
+            // union spans the list (still correct, just transmits more).
+            let a = settings_group::slot_top(old_sel);
+            let b = settings_group::slot_top(self.sgrp_selected);
+            self.sgrp_mark((a.min(b), a.max(b) + settings_group::ROW_H));
+            return;
+        }
+        // Single-row scroll: try a 3-row partial. Under MARGIN=1 the new
+        // selection sits one row from the edge, so its two neighbours are the
+        // other two changed rows. Skip when a neighbour would be off-list or the
+        // three rows straddle the ring wrap (those fall back to a full repaint).
+        let sel = self.sgrp_selected;
+        // `sgrp_scroll_step` already set ⇒ a second scroll step this frame;
+        // a single 3-row band can't express two steps, so fall back to full.
+        if self.sgrp_scroll.abs_diff(old_scroll) == 1 && sel >= 1 && self.sgrp_scroll_step.is_none()
+        {
+            let slot_lo = settings_group::slot_top(sel - 1);
+            let slot_hi = settings_group::slot_top(sel + 1);
+            if slot_hi == slot_lo + 2 * settings_group::ROW_H {
+                self.sgrp_scroll_step = Some((slot_lo, slot_hi + settings_group::ROW_H));
+                self.sgrp_focus_force = [true, true];
+                return;
+            }
+        }
+        self.sgrp_mark((0, DISPLAY_HEIGHT));
+    }
+
+    /// `sgrp_mark` for the ProfileSelect page.
+    fn psel_mark(&mut self, band: (i32, i32)) {
+        self.psel_focus_force = [true, true];
+        union_band(&mut self.psel_focus_dirty[0], band);
+        union_band(&mut self.psel_focus_dirty[1], band);
+    }
+
+    /// `sgrp_mark_nav` for the ProfileSelect page.
+    fn psel_mark_nav(&mut self, old_sel: u8, old_scroll: u8) {
+        let band = if self.psel_scroll == old_scroll {
+            profile_select::row_band(
+                (old_sel - old_scroll) as usize,
+                (self.psel_selected - self.psel_scroll) as usize,
+            )
+        } else {
+            (0, DISPLAY_HEIGHT)
+        };
+        self.psel_mark(band);
+    }
+
+    /// Consumes the in-place row recolor produced by the last `render`, if any.
+    /// The display task applies it to the back buffer's raw bytes.
+    pub fn take_row_swap(&mut self) -> Option<RowSwap> {
+        self.pending_row_swap.take()
+    }
+
+    /// Consumes the settings-list ring scroll offset (px within the VSA) from
+    /// the last `render`. The display task converts it to a VSCSAD write so the
+    /// panel rotates the circular row storage to the current scroll position.
+    pub fn take_scroll_offset(&mut self) -> Option<i32> {
+        self.pending_scroll_px.take()
+    }
+
+    /// Whether the last `render` was a partial scroll step that moved the
+    /// scrollbar, so the display task must retransmit the scrollbar column
+    /// (the thumb moved outside the redrawn row band).
+    pub fn take_transmit_scrollbar(&mut self) -> bool {
+        core::mem::take(&mut self.pending_scrollbar)
+    }
+
+    /// Number of rows on the current SettingsGroup view (category list or item
+    /// list) — used to decide whether a scrollbar is present.
+    fn sgrp_total(&self, g: u8) -> usize {
+        if self.sgrp_in_category_list(g) {
+            settings_group::categories(self.descriptor_table, g).len()
+        } else {
+            self.sgrp_current_total(g)
         }
     }
 
@@ -479,7 +726,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             ButtonAction::Held | ButtonAction::HeldRepeating
         ) {
             self.sgrp_editing = false;
-            self.sgrp_focus_force = [true, true];
+            self.sgrp_mark((0, DISPLAY_HEIGHT));
             return;
         }
 
@@ -490,7 +737,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         ) {
             self.pending_setting = Some((self.sgrp_edit_id, self.sgrp_edit_bytes));
             self.sgrp_editing = false;
-            self.sgrp_focus_force = [true, true];
+            self.sgrp_mark((0, DISPLAY_HEIGHT));
             return;
         }
 
@@ -499,7 +746,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if controls.center == ButtonAction::Pressed {
             self.sgrp_edit_char_selected = !self.sgrp_edit_char_selected;
             self.sgrp_edit_blink_anchor = Instant::now();
-            self.sgrp_focus_force = [true, true];
+            self.sgrp_mark((0, DISPLAY_HEIGHT));
         }
 
         // Once selected, up/down and the encoder cycle the character at the
@@ -515,7 +762,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.sgrp_edit_cursor,
                     -1,
                 );
-                self.sgrp_focus_force = [true, true];
+                self.sgrp_mark((0, DISPLAY_HEIGHT));
             } else if matches!(
                 controls.down,
                 ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
@@ -526,7 +773,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.sgrp_edit_cursor,
                     1,
                 );
-                self.sgrp_focus_force = [true, true];
+                self.sgrp_mark((0, DISPLAY_HEIGHT));
             }
         }
 
@@ -553,7 +800,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if cursor_right {
             self.sgrp_edit_cursor = (self.sgrp_edit_cursor + 1) % max_len;
             self.sgrp_edit_blink_anchor = Instant::now();
-            self.sgrp_focus_force = [true, true];
+            self.sgrp_mark((0, DISPLAY_HEIGHT));
         } else if cursor_left {
             self.sgrp_edit_cursor = if self.sgrp_edit_cursor == 0 {
                 max_len - 1
@@ -561,7 +808,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.sgrp_edit_cursor - 1
             };
             self.sgrp_edit_blink_anchor = Instant::now();
-            self.sgrp_focus_force = [true, true];
+            self.sgrp_mark((0, DISPLAY_HEIGHT));
         }
     }
 
@@ -684,6 +931,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         continuous || stale_buffer
     }
 
+    /// True for pages rendered into a single buffer rather than the two
+    /// ping-ponged ones — currently the settings list, which uses hardware
+    /// vertical scrolling and so treats the panel's GRAM (not a second MCU
+    /// frame) as the persistent surface to scroll. Other pages keep the
+    /// double-buffered render/transmit overlap. When true, `render` is always
+    /// called with `back_is_a = true` (buffer index 0).
+    pub fn wants_single_buffer(&self) -> bool {
+        matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render<D: DrawTarget<Color = Rgb565>>(
         &mut self,
@@ -741,6 +998,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         };
 
         let mut dirty_rows: Option<(i32, i32)> = None;
+        // When set, the list page redraws only the rows overlapping this band
+        // (a selection move's old + new row) instead of every visible row.
+        let mut sgrp_partial: Option<(i32, i32)> = None;
+        let mut psel_partial: Option<(i32, i32)> = None;
+        // Set when a SettingsGroup selection move was handled by an in-place
+        // row recolor (`pending_row_swap`); the page's text render is skipped.
+        self.pending_row_swap = None;
+        self.pending_scroll_px = None;
+        self.pending_scrollbar = false;
+        let mut skip_sgrp_render = false;
 
         if needs_full_repaint {
             fbuf.clear(canvas_color).ok();
@@ -773,10 +1040,59 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.settings_focus_force[back_idx] = false;
                     dirty_rows = Some((0, DISPLAY_HEIGHT));
                 }
-                MenuState::SettingsGroup(_) if self.sgrp_focus_force[back_idx] => {
+                MenuState::SettingsGroup(_) if self.sgrp_scroll_step.is_some() => {
+                    // Single-row hardware scroll step: redraw only the 3 changed
+                    // rows at their ring slots and bump VSCSAD (set after the
+                    // draw). The scrollbar moved, so flag its column for retransmit.
                     self.sgrp_focus_force[back_idx] = false;
-                    back_page_ws.force_redraw_all();
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
+                    self.sgrp_focus_dirty[back_idx] = None;
+                    let step = self.sgrp_scroll_step.take().unwrap();
+                    back_page_ws.force_redraw(settings_group::RegionId::List);
+                    sgrp_partial = Some(step);
+                    self.pending_scrollbar = true;
+                    dirty_rows = Some(step);
+                }
+                MenuState::SettingsGroup(g) if self.sgrp_focus_force[back_idx] => {
+                    self.sgrp_focus_force[back_idx] = false;
+                    let band = self.sgrp_focus_dirty[back_idx]
+                        .take()
+                        .unwrap_or((0, DISPLAY_HEIGHT));
+                    if band != (0, DISPLAY_HEIGHT)
+                        && let Some(old_item) = self.sgrp_hl_row[back_idx]
+                    {
+                        // In-view selection move (scrolled or not): recolor the
+                        // old + new selected rows at their ring slots in place —
+                        // no text re-rasterization, no LIST redraw. The scrollbar
+                        // column is excluded so the full-width highlight swap
+                        // can't corrupt it.
+                        let row_h = settings_group::ROW_H;
+                        let width = if self.sgrp_total(g) > settings_group::MAX_VISIBLE {
+                            DISPLAY_WIDTH - settings_group::SCROLLBAR_W
+                        } else {
+                            DISPLAY_WIDTH
+                        };
+                        let differs = old_item as usize != self.sgrp_selected;
+                        self.pending_row_swap = Some(RowSwap {
+                            clear_top: differs
+                                .then_some(settings_group::slot_top(old_item as usize)),
+                            set_top: differs
+                                .then_some(settings_group::slot_top(self.sgrp_selected)),
+                            row_h,
+                            width,
+                        });
+                        self.sgrp_hl_row[back_idx] = Some(self.sgrp_selected as i32);
+                        skip_sgrp_render = true;
+                    } else if band != (0, DISPLAY_HEIGHT) {
+                        // Highlighted item unknown (e.g. first move after a
+                        // mid-edit repaint): redraw just the changed rows' text.
+                        back_page_ws.force_redraw(settings_group::RegionId::List);
+                        sgrp_partial = Some(band);
+                    } else {
+                        // Whole-page change: repaint the full list at its ring
+                        // slots and transmit the whole area.
+                        back_page_ws.force_redraw_all();
+                    }
+                    dirty_rows = Some(band);
                 }
                 MenuState::SettingsGroup(_) if self.sgrp_editing_text() => {
                     // Blinking cursor: redraw the list every tick so the
@@ -786,8 +1102,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 MenuState::ProfileSelect if self.psel_focus_force[back_idx] => {
                     self.psel_focus_force[back_idx] = false;
-                    back_page_ws.force_redraw_all();
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
+                    let band = self.psel_focus_dirty[back_idx]
+                        .take()
+                        .unwrap_or((0, DISPLAY_HEIGHT));
+                    if band == (0, DISPLAY_HEIGHT) {
+                        back_page_ws.force_redraw_all();
+                    } else {
+                        back_page_ws.force_redraw(profile_select::RegionId::List);
+                        psel_partial = Some(band);
+                    }
+                    dirty_rows = Some(band);
                 }
                 _ => {}
             }
@@ -831,6 +1155,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.settings_focus.clear_focus();
                     }
                 }
+                // Skipped when the selection move was handled by an in-place
+                // row recolor (`pending_row_swap`) — no text to redraw.
+                MenuState::SettingsGroup(_) if skip_sgrp_render => {}
                 MenuState::SettingsGroup(g) => {
                     let is_editable = settings_group::is_editable(g);
                     // Blink the text-edit cursor block at ~1Hz unless the
@@ -857,7 +1184,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         is_editable,
                         cursor_blink_on,
                         self.sgrp_edit_char_selected,
+                        sgrp_partial,
                     );
+                    // Record which item this buffer now shows highlighted (by
+                    // index, so its ring slot can be recomputed) for a later
+                    // in-view recolor. Cleared while editing (the selected row
+                    // uses the edit color, not the plain selection color the
+                    // recolor assumes).
+                    self.sgrp_hl_row[back_idx] = if self.sgrp_editing {
+                        None
+                    } else {
+                        Some(self.sgrp_selected as i32)
+                    };
                 }
                 MenuState::ProfileSelect => {
                     let active_name = self.settings_profile.name_str();
@@ -868,6 +1206,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.active_profile_idx,
                         active_name,
                         &self.profile_names,
+                        psel_partial,
                     );
                 }
                 MenuState::About => about::render(&mut ui),
@@ -883,6 +1222,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
 
         self.buffer_page_kind[back_idx] = Some(page_id);
+
+        // Tell the display task where the circular list ring is scrolled to, so
+        // it can rotate the panel (VSCSAD) to match the slot-based row storage.
+        if let MenuState::SettingsGroup(_) = current_page {
+            self.pending_scroll_px = Some(settings_group::ring_offset_px(self.sgrp_scroll));
+        }
 
         dirty_rows
     }
