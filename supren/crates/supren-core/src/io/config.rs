@@ -143,6 +143,9 @@ pub struct DisplayPins {
     pub cs: u8,
     pub dc: u8,
     pub reset: u8,
+    /// GPIO driving the display backlight via PWM (dimming). Any GPIO works —
+    /// the PWM slice is derived from the pin at board init.
+    pub backlight: u8,
 }
 
 /// Hardware selection for the MCP23017 GPIO expander. `i2c` chooses which I2C

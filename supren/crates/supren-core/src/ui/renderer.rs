@@ -883,24 +883,30 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    pub fn feed_raw_io(&mut self, sample: u32) {
+    pub fn feed_raw_io(&mut self, sample: u32, now_ms: u64) {
         if let Some(ref mut w) = self.calib_wizard {
-            w.update(sample);
+            w.update(sample, now_ms);
         }
     }
 
-    pub fn update(&mut self, startup_time_ms: u64) {
+    pub fn update(&mut self, startup_time_ms: u64, now_ms: u64) {
         self.menu_system.transition(startup_time_ms);
 
         match self.menu_system.current_page {
             MenuState::Calibration => {
                 if self.calib_wizard.is_none() {
-                    self.calib_wizard = Some(CalibrationWizard::new());
+                    self.calib_wizard = Some(CalibrationWizard::new(now_ms));
                 }
             }
             _ => {
                 self.calib_wizard = None;
             }
+        }
+
+        // Drive the settling timer every frame so it finishes on schedule even
+        // if the user (correctly) presses nothing during the settling prompt.
+        if let Some(w) = self.calib_wizard.as_mut() {
+            w.tick(now_ms);
         }
 
         if let Some(result) = self.calib_wizard.as_ref().and_then(|w| w.final_result()) {

@@ -14,6 +14,7 @@ use embassy_rp::peripherals::{
 };
 use embassy_rp::pio::Pio;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
+use embassy_rp::pwm::Pwm;
 use embassy_rp::spi::{Config as SpiConfig, Spi};
 use embassy_rp::uart::{BufferedUart, Config as UartConfig, DataBits, Parity, StopBits};
 use embassy_rp::{bind_interrupts, dma, i2c, spi, uart, usb};
@@ -37,12 +38,14 @@ use crate::bus::{AnyI2c, AnySpiBus, AnyWs2812};
 use crate::define_usb_task;
 use crate::pin_pool::PinPool;
 use crate::tasks::dfplayer::dfplayer_task;
-use crate::tasks::display::display_task;
+use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::storage::storage_task;
-use crate::{build_neopixel, claim_input, claim_output, pin_options, reclaim_into_pool};
+use crate::{
+    build_backlight, build_neopixel, claim_input, claim_output, pin_options, reclaim_into_pool,
+};
 
 extend_registry! {
     base = supren_core::settings,
@@ -151,6 +154,7 @@ extend_registry! {
             cs: u8 = 20 in 0..=29,
             dc: u8 = 25 in 0..=29,
             reset: u8 = 24 in 0..=29,
+            backlight: u8 = 7 in 0..=29, // PWM dimming; slice derived from the pin
         },
         mcp23017: Mcp23017Pins {
             i2c: u8 = 1 in 0..=1, // 0 → I2C0 (sda12/scl13), 1 → I2C1 (sda2/scl3)
@@ -341,6 +345,36 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         ]
     );
 
+    // ── Display backlight (PWM dimming) ───────────────────────────────────
+    // Runtime-selectable pin (default GPIO7). Each GPIO maps to a fixed PWM
+    // slice + channel (see the arm table), so unlike the plain cs/dc/reset
+    // GPIOs the slice is chosen alongside the pin here, before the pool sweep,
+    // so the typed token isn't reclaimed. Brightness is driven from the
+    // `backlight` global setting by the display task.
+    let backlight_pwm = build_backlight!(
+        p,
+        d.backlight,
+        backlight_config(get_cached_global_settings().backlight),
+        default (PWM_SLICE3, t7, b),
+        [
+            0 => (PWM_SLICE0, t0, a),   1 => (PWM_SLICE0, t1, b),
+            2 => (PWM_SLICE1, t2, a),   3 => (PWM_SLICE1, t3, b),
+            4 => (PWM_SLICE2, t4, a),   5 => (PWM_SLICE2, t5, b),
+            6 => (PWM_SLICE3, t6, a),   7 => (PWM_SLICE3, t7, b),
+            8 => (PWM_SLICE4, t8, a),   9 => (PWM_SLICE4, t9, b),
+            10 => (PWM_SLICE5, t10, a), 11 => (PWM_SLICE5, t11, b),
+            12 => (PWM_SLICE6, t12, a), 13 => (PWM_SLICE6, t13, b),
+            14 => (PWM_SLICE7, t14, a), 15 => (PWM_SLICE7, t15, b),
+            16 => (PWM_SLICE0, t16, a), 17 => (PWM_SLICE0, t17, b),
+            18 => (PWM_SLICE1, t18, a), 19 => (PWM_SLICE1, t19, b),
+            20 => (PWM_SLICE2, t20, a), 21 => (PWM_SLICE2, t21, b),
+            22 => (PWM_SLICE3, t22, a), 23 => (PWM_SLICE3, t23, b),
+            24 => (PWM_SLICE4, t24, a), 25 => (PWM_SLICE4, t25, b),
+            26 => (PWM_SLICE5, t26, a), 27 => (PWM_SLICE5, t27, b),
+            28 => (PWM_SLICE6, t28, a), 29 => (PWM_SLICE6, t29, b),
+        ]
+    );
+
     // ── GPIO pool: every token not claimed by a bus or the neopixel above ─────────
     let mut gpio = PinPool::new();
     reclaim_into_pool!(
@@ -388,7 +422,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             },
             {
                 name = "DISPLAY",
-                task = display_task(spi, cs, dc, reset)
+                task = display_task(spi, cs, dc, reset, backlight_pwm)
             },
             {
                 name = "MCP23017",

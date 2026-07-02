@@ -18,6 +18,7 @@ define_settings! {
         auto_save_interval: u8 = 10 in 0..=60,
         target_fps: u16 = 60 in 10..=120,
         volume: u8 = 25 in 0..=100,
+        backlight: u8 = 80 in 5..=100,
         startup_time_ms: u16 = 3000 in 0..=10000,
         animation_time_ms: u16 = 2000 in 0..=5000,
         overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO find more valid clock settings

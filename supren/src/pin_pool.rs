@@ -156,6 +156,43 @@ macro_rules! build_neopixel {
     };
 }
 
+/// Constructs a `Pwm` output on the given slice/pin for channel `a` or `b`.
+#[macro_export]
+macro_rules! pwm_output {
+    (a, $slice:expr, $pin:expr, $cfg:expr) => {
+        Pwm::new_output_a($slice, $pin, $cfg)
+    };
+    (b, $slice:expr, $pin:expr, $cfg:expr) => {
+        Pwm::new_output_b($slice, $pin, $cfg)
+    };
+}
+
+/// Select the backlight PWM pin from the typed `Option` tokens. Each pin maps
+/// to a fixed PWM slice + channel (`a`/`b`), so the arms carry all three. A pin
+/// already taken by a bus (or an unknown value) falls back to the default,
+/// exactly like [`ws2812_take_pin!`]. `$cfg` is consumed once (only one arm
+/// runs).
+#[macro_export]
+macro_rules! build_backlight {
+    ($p:ident, $sel:expr, $cfg:expr,
+     default ($dslice:ident, $dopt:ident, $dch:ident),
+     [ $($lit:literal => ($slice:ident, $opt:ident, $ch:ident)),+ $(,)? ]) => {
+        match $sel {
+            $(
+                $lit => match $opt.take() {
+                    Some(__pin) => $crate::pwm_output!($ch, $p.$slice, __pin, $cfg),
+                    None => $crate::pwm_output!(
+                        $dch, $p.$dslice,
+                        $dopt.take().expect("backlight default pin unavailable"), $cfg),
+                },
+            )+
+            _ => $crate::pwm_output!(
+                $dch, $p.$dslice,
+                $dopt.take().expect("backlight default pin unavailable"), $cfg),
+        }
+    };
+}
+
 /// Sweep any still-unclaimed typed pin token into the GPIO pool, erased to
 /// `AnyPin`. Tokens a bus already took are `None` and silently skipped.
 #[macro_export]

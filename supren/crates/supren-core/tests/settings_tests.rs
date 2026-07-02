@@ -13,7 +13,7 @@ use supren_protocol::{EntityValue, ProtocolSettings};
 // GlobalSettings: version, auto_save_interval, target_fps, volume,
 //                 startup_time_ms, animation_time_ms, overclock_preset = 7 fields
 // active_profile/profiles index now lives in _SelectionState (auto-generated).
-const GS_COUNT: usize = 7;
+const GS_COUNT: usize = 8;
 // Profile: name, counter, brightness, contrast, gamma, pixel_clock = 6 fields
 const PROFILE_COUNT: usize = 6;
 // _SelectionState: profiles = 1 field
@@ -179,8 +179,8 @@ fn test_apply_global_settings_setting() {
 fn test_apply_profiles_setting() {
     let mut profile = Profile::default();
 
-    // ID 10 = brightness (u8, default=128, range 0..=255)
-    assert!(apply_profiles_setting(10, &[200u8], &mut profile));
+    // ID 11 = brightness (u8, default=128, range 0..=255)
+    assert!(apply_profiles_setting(11, &[200u8], &mut profile));
     assert_eq!(profile.brightness, 200);
 
     // Wrong group (GlobalSettings id=4=volume) must fail
@@ -197,8 +197,8 @@ fn test_dispatch_get_default() {
         panic!("expected U8");
     }
 
-    // ID 10 = brightness, default=128
-    let val = dispatch_get_default(10).unwrap();
+    // ID 11 = brightness, default=128
+    let val = dispatch_get_default(11).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 128);
     } else {

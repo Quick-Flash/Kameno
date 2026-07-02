@@ -4,10 +4,12 @@
 
 use crate::io::{Active, EncoderConfig, InputConfig, UIButtonsConfig};
 
-/// Settling frames before detection begins (~2s at 30 FPS).
+/// Wall-clock settling duration before detection begins.
 /// During this time the wizard observes the resting pin state so it can
-/// handle Active::High inputs (normally-LOW pins) correctly.
-const SETTLE_FRAMES: u8 = 60;
+/// handle Active::High inputs (normally-LOW pins) correctly. Time-based (not
+/// frame-based) so it completes on schedule regardless of how often — or
+/// whether — the wizard is fed samples while idle.
+const SETTLE_MS: u64 = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CalibrationStep {
@@ -74,7 +76,7 @@ pub struct CalibrationResult {
 
 /// Detects MCP23017 pin assignments for UI buttons and encoder via user interaction.
 ///
-/// Settling period: the wizard first observes `SETTLE_FRAMES` frames of idle GPIO to
+/// Settling period: the wizard first observes idle GPIO for `SETTLE_MS` to
 /// learn the true resting state. This correctly handles Active::High inputs (normally-LOW
 /// pins) without assuming pull-up 0xFFFF.
 ///
@@ -87,8 +89,8 @@ pub struct CalibrationWizard {
     pub step: CalibrationStep,
     /// True while the wizard is observing idle state (not yet accepting input).
     pub settling: bool,
-    /// Counts down from SETTLE_FRAMES to 0. Exposed so the renderer can show progress.
-    pub settle_frames_remaining: u8,
+    /// Wall-clock instant (ms) at which the settling phase ends.
+    settle_deadline_ms: u64,
     /// Learned GPIO state with no buttons pressed (set continuously during settling).
     baseline: u32,
     /// Previous raw IO sample, for edge detection.
@@ -99,11 +101,11 @@ pub struct CalibrationWizard {
 }
 
 impl CalibrationWizard {
-    pub fn new() -> Self {
+    pub fn new(now_ms: u64) -> Self {
         Self {
             step: CalibrationStep::ButtonLeft,
             settling: true,
-            settle_frames_remaining: SETTLE_FRAMES,
+            settle_deadline_ms: now_ms + SETTLE_MS,
             baseline: 0,
             prev_io: 0,
             used_mask: 0,
@@ -144,11 +146,20 @@ impl CalibrationWizard {
         }
     }
 
+    /// Advances the settling timer without a sample. Called once per frame so
+    /// the settling phase completes on its wall-clock schedule even when the
+    /// device is idle and no RAW_IO edges (and thus no `update` calls) arrive.
+    pub fn tick(&mut self, now_ms: u64) {
+        if self.settling && now_ms >= self.settle_deadline_ms {
+            self.settling = false;
+        }
+    }
+
     /// Feed a packed sample from RAW_IO. Returns true if the step advanced.
     ///
     /// `sample` encoding: high 16 bits = INTCAP (GPIO state at interrupt time),
-    /// low 16 bits = current GPIO state.
-    pub fn update(&mut self, sample: u32) -> bool {
+    /// low 16 bits = current GPIO state. `now_ms` is the current wall-clock time.
+    pub fn update(&mut self, sample: u32, now_ms: u64) -> bool {
         let gpio = sample & 0xFFFF;
         let intcap = (sample >> 16) & 0xFFFF;
 
@@ -156,9 +167,7 @@ impl CalibrationWizard {
         if self.settling {
             self.baseline = gpio;
             self.prev_io = gpio;
-            if self.settle_frames_remaining > 0 {
-                self.settle_frames_remaining -= 1;
-            } else {
+            if now_ms >= self.settle_deadline_ms {
                 self.settling = false;
             }
             return false;
@@ -223,7 +232,7 @@ impl CalibrationWizard {
 
 impl Default for CalibrationWizard {
     fn default() -> Self {
-        Self::new()
+        Self::new(0)
     }
 }
 
@@ -253,12 +262,11 @@ mod tests {
         (gpio as u32) | ((gpio as u32) << 16)
     }
 
-    /// Drives the wizard through `SETTLE_FRAMES + 1` idle frames so it learns
-    /// `baseline` and exits the settling phase.
+    /// Feeds one idle sample so the wizard learns `baseline`, then ticks past
+    /// the settling deadline so it starts accepting input.
     fn settle(wizard: &mut CalibrationWizard, baseline: u16) {
-        for _ in 0..=SETTLE_FRAMES {
-            wizard.update(idle_sample(baseline));
-        }
+        wizard.update(idle_sample(baseline), 0);
+        wizard.tick(SETTLE_MS);
         assert!(!wizard.settling, "wizard should have exited settling");
     }
 
@@ -267,34 +275,42 @@ mod tests {
     /// press edge advanced the current step.
     fn press_and_release(wizard: &mut CalibrationWizard, baseline: u16, pin: u8) -> bool {
         let pressed = baseline ^ (1u16 << pin);
-        let advanced = wizard.update(gpio_sample(pressed));
-        wizard.update(gpio_sample(baseline));
+        let advanced = wizard.update(gpio_sample(pressed), SETTLE_MS);
+        wizard.update(gpio_sample(baseline), SETTLE_MS);
         advanced
     }
 
     #[test]
     fn test_settling_phase_learns_baseline_and_ignores_input() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         assert!(wizard.settling);
-        assert_eq!(wizard.settle_frames_remaining, SETTLE_FRAMES);
 
-        for i in 0..SETTLE_FRAMES {
-            let advanced = wizard.update(idle_sample(0xFFFF));
-            assert!(!advanced, "settling phase must not advance the step");
-            assert_eq!(wizard.settle_frames_remaining, SETTLE_FRAMES - 1 - i);
-        }
-        assert!(wizard.settling, "still settling on the last counted frame");
+        // Before the deadline, samples set the baseline but never advance.
+        let advanced = wizard.update(idle_sample(0xFFFF), SETTLE_MS - 1);
+        assert!(!advanced, "settling phase must not advance the step");
+        assert!(wizard.settling, "still settling before the deadline");
 
-        // The next frame is the one that flips settling off.
-        let advanced = wizard.update(idle_sample(0xFFFF));
+        // A sample at/after the deadline flips settling off.
+        let advanced = wizard.update(idle_sample(0xFFFF), SETTLE_MS);
         assert!(!advanced);
         assert!(!wizard.settling);
         assert_eq!(wizard.step, CalibrationStep::ButtonLeft);
     }
 
     #[test]
+    fn test_settling_completes_from_ticks_alone() {
+        // Regression: with edge-gated RAW_IO no samples arrive while idle, so
+        // settling must finish from per-frame ticks with zero `update` calls.
+        let mut wizard = CalibrationWizard::new(0);
+        wizard.tick(SETTLE_MS - 1);
+        assert!(wizard.settling, "still settling before the deadline");
+        wizard.tick(SETTLE_MS);
+        assert!(!wizard.settling, "ticks alone must end settling");
+    }
+
+    #[test]
     fn test_detects_active_low_when_baseline_is_high() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
@@ -311,7 +327,7 @@ mod tests {
 
     #[test]
     fn test_detects_active_high_when_baseline_is_low() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0x0000;
         settle(&mut wizard, baseline);
 
@@ -327,7 +343,7 @@ mod tests {
 
     #[test]
     fn test_used_pin_cannot_be_reassigned() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
@@ -343,7 +359,7 @@ mod tests {
 
     #[test]
     fn test_encoder_a_prefers_intcap_first_changed_pin() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
@@ -357,7 +373,7 @@ mod tests {
         // that turned first and must be assigned to EncoderA ("A").
         let gpio = baseline ^ (1 << 5) ^ (1 << 6);
         let intcap = baseline ^ (1 << 5);
-        let advanced = wizard.update((gpio as u32) | ((intcap as u32) << 16));
+        let advanced = wizard.update((gpio as u32) | ((intcap as u32) << 16), SETTLE_MS);
 
         assert!(advanced);
         assert_eq!(wizard.result.encoder.a.pin, 5);
@@ -366,7 +382,7 @@ mod tests {
 
     #[test]
     fn test_encoder_a_falls_back_to_gpio_when_intcap_uninformative() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
@@ -380,7 +396,7 @@ mod tests {
         // pin the live GPIO shows as changed.
         let gpio = baseline ^ (1 << 6);
         let intcap = baseline;
-        let advanced = wizard.update((gpio as u32) | ((intcap as u32) << 16));
+        let advanced = wizard.update((gpio as u32) | ((intcap as u32) << 16), SETTLE_MS);
 
         assert!(advanced);
         assert_eq!(wizard.result.encoder.a.pin, 6);
@@ -388,13 +404,13 @@ mod tests {
 
     #[test]
     fn test_final_result_is_none_until_done() {
-        let wizard = CalibrationWizard::new();
+        let wizard = CalibrationWizard::new(0);
         assert!(wizard.final_result().is_none());
     }
 
     #[test]
     fn test_full_calibration_sequence_produces_final_result() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
@@ -418,7 +434,7 @@ mod tests {
 
     #[test]
     fn test_update_ignored_once_calibration_is_done() {
-        let mut wizard = CalibrationWizard::new();
+        let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 

@@ -16,6 +16,7 @@ use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
 use embassy_rp::gpio::Output;
+use embassy_rp::pwm::{Config as PwmConfig, Pwm};
 use embassy_time::Delay;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_hal_bus::spi::ExclusiveDevice;
@@ -100,10 +101,28 @@ const SCROLLBAR_H: u16 = SCROLL_VSA as u16 + 1;
 static mut SCROLLBAR_COL: [u8; SCROLLBAR_W as usize * SCROLLBAR_H as usize * 2] =
     [0; SCROLLBAR_W as usize * SCROLLBAR_H as usize * 2];
 
-/// Display task. The SPI bus and the cs/dc/reset GPIO lines are constructed in the
-/// board's `init_and_spawn` (which picks the physical pins at runtime from the stored
-/// hardware settings) and handed in already type-erased, so this task is not generic
-/// over the pin set.
+// ── Backlight PWM dimming ─────────────────────────────────────────────────
+/// PWM `top` (counter wrap). Duty = `compare_b / (top + 1)`; a compare of
+/// `top + 1` drives the output fully high. Chosen so the PWM frequency
+/// (`sys_clk / (BL_TOP + 1)`, no divider) sits at ~20–37 kHz across the
+/// 150–275 MHz clock presets — above audible range and flicker-free.
+const BL_TOP: u16 = 7499;
+
+/// Builds a PWM config for a backlight brightness percentage (0–100).
+/// `compare_b = brightness * 75` maps 0 → off and 100 → `BL_TOP + 1` (full on).
+/// Public so the board can build the initial `Pwm` before handing it to the task.
+pub fn backlight_config(brightness: u8) -> PwmConfig {
+    let mut cfg = PwmConfig::default();
+    cfg.top = BL_TOP;
+    cfg.compare_b = brightness.min(100) as u16 * 75;
+    cfg
+}
+
+/// Display task. The SPI bus, the cs/dc/reset GPIO lines, and the backlight PWM
+/// are constructed in the board's `init_and_spawn` (which picks the physical
+/// pins at runtime from the stored hardware settings) and handed in already
+/// type-erased, so this task is not generic over the pin set. The backlight
+/// brightness is driven from the `backlight` global setting on cache changes.
 #[embassy_executor::task]
 pub async fn display_task(
     handle: &'static TaskHandle,
@@ -111,6 +130,7 @@ pub async fn display_task(
     cs: Output<'static>,
     dc: Output<'static>,
     reset: Output<'static>,
+    mut backlight: Pwm<'static>,
 ) {
     let mut delay = Delay;
 
@@ -154,6 +174,7 @@ pub async fn display_task(
 
     let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
     let mut settings = get_cached_global_settings();
+    backlight.set_config(&backlight_config(settings.backlight));
     let hw = get_cached_hardware_settings();
     let hw_bytes = unsafe {
         core::slice::from_raw_parts(
@@ -201,7 +222,7 @@ pub async fn display_task(
                     // Raw IO only feeds the always-rendered pages (startup, main
                     // menu, calibration), which redraw on their own cadence, so
                     // it never needs to force a render here.
-                    renderer.feed_raw_io(raw);
+                    renderer.feed_raw_io(raw, embassy_time::Instant::now().as_millis());
                 }
             }
         }
@@ -222,7 +243,10 @@ pub async fn display_task(
             false
         };
 
-        renderer.update(settings.startup_time_ms as u64);
+        renderer.update(
+            settings.startup_time_ms as u64,
+            embassy_time::Instant::now().as_millis(),
+        );
 
         if let Some((id, bytes)) = renderer.take_pending_setting() {
             match dispatch_apply_setting(id, &bytes).await {
@@ -281,6 +305,9 @@ pub async fn display_task(
                     new_settings.target_fps as u32,
                 ));
                 next_deadline = embassy_time::Instant::now() + frame_interval;
+            }
+            if new_settings.backlight != settings.backlight {
+                backlight.set_config(&backlight_config(new_settings.backlight));
             }
             settings = new_settings;
             let new_hw = get_cached_hardware_settings();
