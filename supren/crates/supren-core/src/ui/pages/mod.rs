@@ -11,9 +11,16 @@
 
 pub mod about;
 pub mod calibration;
+pub mod game_pause;
+pub mod games;
+pub mod high_scores;
 pub mod main_menu;
 pub mod nav_menu;
 pub mod profile_select;
 pub mod settings;
 pub mod settings_group;
 pub mod startup;
+pub mod tetris;
+pub mod tetris_initials;
+pub mod tetris_menu;
+pub mod tetris_theme;

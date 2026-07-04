@@ -107,11 +107,17 @@ pub async fn mcp23017_task(
         // renders on static screens.
         if current_state != previous_state || radio_state.ui.is_active() {
             UI_CONTROLS.signal(radio_state.ui);
-            // Pack intcap in high 16 bits, current gpio in low 16 bits.
-            RAW_IO
-                .try_send(((intcap as u32) << 16) | (current_state as u32))
-                .ok();
         }
+
+        // RAW_IO is NOT edge-gated: the calibration wizard must observe the
+        // resting GPIO state during its settling window to learn a correct
+        // baseline (and thus pin polarity), even when the user is — as
+        // instructed — pressing nothing. Idle samples arrive every poll
+        // timeout (~50ms); try_send drops them harmlessly when nothing is
+        // consuming. Pack intcap in high 16 bits, current gpio in low 16 bits.
+        RAW_IO
+            .try_send(((intcap as u32) << 16) | (current_state as u32))
+            .ok();
 
         previous_state = current_state;
 

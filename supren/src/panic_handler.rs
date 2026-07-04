@@ -5,7 +5,8 @@
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-const CRASH_MAGIC: u32 = 0x43525348; // "CRSH"
+const CRASH_MAGIC: u32 = 0x43525348; // "CRSH" — Rust panic (info = file-hash<<16 | line)
+const HARDFAULT_MAGIC: u32 = 0x48464C54; // "HFLT" — hard fault (info = faulting PC)
 
 #[repr(C)]
 struct CrashRecord {
@@ -43,19 +44,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         0
     };
 
-    // Read previous record (if valid) to preserve crash count across resets.
-    let old_count = unsafe {
-        let r = (core::ptr::addr_of!(CRASH_RECORD) as *const CrashRecord).read();
-        if r.magic == CRASH_MAGIC { r.count } else { 0 }
-    };
-
-    unsafe {
-        (core::ptr::addr_of_mut!(CRASH_RECORD) as *mut CrashRecord).write(CrashRecord {
-            magic: CRASH_MAGIC,
-            count: old_count.saturating_add(1),
-            info: info_word,
-        });
-    }
+    write_crash_record(CRASH_MAGIC, info_word);
 
     if let Some(loc) = info.location() {
         defmt::error!("PANIC at {}:{}", loc.file(), loc.line());
@@ -70,6 +59,51 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 }
 
+/// Writes the crash record, preserving the crash count across resets
+/// (a prior valid record of either kind carries its count over).
+fn write_crash_record(magic: u32, info: u32) {
+    let old_count = unsafe {
+        let r = (core::ptr::addr_of!(CRASH_RECORD) as *const CrashRecord).read();
+        if r.magic == CRASH_MAGIC || r.magic == HARDFAULT_MAGIC {
+            r.count
+        } else {
+            0
+        }
+    };
+    unsafe {
+        (core::ptr::addr_of_mut!(CRASH_RECORD) as *mut CrashRecord).write(CrashRecord {
+            magic,
+            count: old_count.saturating_add(1),
+            info,
+        });
+    }
+}
+
+/// Hard faults (bus errors, wild pointers, miscompiled traps) never reach the
+/// panic handler — and `panic = "immediate-abort"` means even panics don't.
+/// Capture the faulting PC *and* LR: a wild jump (e.g. through a null
+/// function pointer) faults with PC at the bogus target, and LR then names
+/// the call site. LR is stored in the count slot (its low 31 bits — flash
+/// and RAM addresses never use bit 31, which stays the hard-fault flag).
+/// Decode against the matching unstripped build with `llvm-objdump`.
+#[cortex_m_rt::exception]
+unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
+    unsafe {
+        core::arch::asm!("cpsid i", options(nomem, nostack));
+    }
+    let lr = frame.lr();
+    unsafe {
+        (core::ptr::addr_of_mut!(CRASH_RECORD) as *mut CrashRecord).write(CrashRecord {
+            magic: HARDFAULT_MAGIC,
+            count: lr & 0x7FFF_FFFF,
+            info: frame.pc(),
+        });
+    }
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
 fn fnv16(data: &[u8]) -> u16 {
     let mut hash: u32 = 2_166_136_261;
     for &b in data {
@@ -80,15 +114,17 @@ fn fnv16(data: &[u8]) -> u16 {
 }
 
 /// Read crash telemetry from the `.uninit` record that persists across soft resets.
-/// Returns `(crash_count, crash_info)` where `crash_info` is
-/// `(fnv16(file) << 16) | line_number`.
+/// Returns `(crash_count, crash_info)`. For a panic, `crash_info` is
+/// `(fnv16(file) << 16) | line_number` and `crash_count` counts crashes.
+/// For a hard fault, `crash_info` is the faulting PC and `crash_count` is
+/// the fault-time LR (call site) with the top bit set as the marker.
 pub fn read_crash_record() -> (u32, u32) {
     unsafe {
         let r = (core::ptr::addr_of!(CRASH_RECORD) as *const CrashRecord).read();
-        if r.magic == CRASH_MAGIC {
-            (r.count, r.info)
-        } else {
-            (0, 0)
+        match r.magic {
+            CRASH_MAGIC => (r.count, r.info),
+            HARDFAULT_MAGIC => (r.count | 0x8000_0000, r.info),
+            _ => (0, 0),
         }
     }
 }

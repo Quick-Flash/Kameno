@@ -20,7 +20,7 @@ cargo xtask build-release-deploy    # Build + flash to device
 cargo xtask deploy                  # Flash existing supren.uf2 (auto-detects BOOTSEL mode)
 cargo xtask clippy                  # Lint (embedded + xtask, -D warnings)
 cargo xtask fmt                     # cargo fmt
-cargo xtask test                    # Run tests (supren-core + supren-protocol only)
+cargo xtask test                    # Run tests (supren-core + supren-games + supren-protocol)
 cargo xtask check-licenses          # Verify MPL-2.0 headers on all files
 cargo xtask pre-commit              # Full check: fmt + clippy + test + clean builds + licenses
 cargo xtask clean                   # Remove target/, supren.uf2, memory.map
@@ -29,6 +29,7 @@ cargo xtask clean                   # Remove target/, supren.uf2, memory.map
 Run a specific crate's tests directly:
 ```sh
 cargo test -p supren-core
+cargo test -p supren-games
 cargo test -p supren-protocol
 ```
 
@@ -44,6 +45,7 @@ supren/               # Firmware binary (no_std, thumbv8m target)
     driver/           # Low-level hardware drivers (MCP23017, DFPlayer, NeoPixel)
     tasks/            # Embassy async tasks (display, mcp23017, usb_serial, etc.)
   crates/
+    games/            # supren-games: games subsystem (Tetris core, RNG, session/gravity)
     supren-core/      # Hardware-agnostic logic (settings types, IO abstractions, UI data)
     supren-protocol/  # Binary USB protocol (codec, frames, messages, entity descriptors)
     supren-protocol-derive/  # #[derive(Protocol)] proc macro
@@ -107,7 +109,7 @@ Custom binary protocol over USB CDC serial using COBS framing. The USB task (`ta
 
 ### Embedded vs. Host Crates
 
-Only `supren-core` and `supren-protocol` are testable on the host (they avoid hardware dependencies). The firmware binary itself (`supren`) is `#![no_std]` and requires the cross-compilation target. `xtask` always runs on native.
+Only `supren-core`, `supren-games`, and `supren-protocol` are testable on the host (they avoid hardware dependencies). The firmware binary itself (`supren`) is `#![no_std]` and requires the cross-compilation target. `xtask` always runs on native.
 
 ## Key Constraints
 

@@ -12,7 +12,9 @@ use crate::boards::{
 };
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
-use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
+use crate::tasks::storage::{
+    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, get_cached_app_cache, load_value, try_queue_flash_write,
+};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
 use embassy_rp::gpio::Output;
@@ -172,6 +174,15 @@ pub async fn display_task(
 
     renderer.set_descriptor_table(all_setting_descriptors());
 
+    // High-score table lives under its own flash key, outside the settings
+    // registry. Loaded lazily on the first event-loop pass below rather than
+    // here — same runtime context as the profile-name flash reads. (An init
+    // load was once suspected of a boot hard fault; the true cause turned out
+    // to be a codegen-units=1 miscompile — see the root Cargo.toml — but the
+    // lazy load is harmless and keeps task init lean, so it stays.)
+    let mut high_scores = supren_games::HighScores::default();
+    let mut high_scores_loaded = false;
+
     let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
     let mut settings = get_cached_global_settings();
     backlight.set_config(&backlight_config(settings.backlight));
@@ -277,6 +288,24 @@ pub async fn display_task(
                 }
             }
             renderer.update_profile_names(&names);
+        }
+
+        if !high_scores_loaded {
+            high_scores_loaded = true;
+            high_scores = load_value(GAME_SCORES_KEY).await.unwrap_or_default();
+            renderer.set_high_scores(high_scores);
+        }
+
+        if let Some(entry) = renderer.take_pending_score() {
+            if high_scores.submit(entry) {
+                match try_queue_flash_write(GAME_SCORES_KEY, &high_scores) {
+                    Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
+                    Err(e) => {
+                        defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e))
+                    }
+                }
+                renderer.set_high_scores(high_scores);
+            }
         }
 
         if let Some(result) = renderer.take_calib_result() {

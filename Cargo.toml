@@ -4,6 +4,7 @@ cargo-features = ["panic-immediate-abort"]
 resolver = "2"
 members = [
     "supren",
+    "supren/crates/games",
     "supren/crates/supren-core",
     "supren/crates/task-runtime",
     "supren/crates/supren-protocol",
@@ -35,7 +36,13 @@ memoffset = "0.9"
 [profile.release]
 opt-level = 3
 lto = "fat"
-codegen-units = 1
+# KEEP AT 2 — do not "optimize" back to 1. With codegen-units = 1 + fat LTO,
+# rustc 1.98.0-nightly (13f1859f2) emits a firmware image that hard-faults at
+# boot (silently: panic-immediate-abort leaves no trace). Bisected 2026-07-03:
+# identical source boots at CGU=2 and dies at CGU=1 — a compilation-roll
+# sensitivity (latent UB in unsafe code, or an LLVM miscompile), not a source
+# bug. If you change this, verify boot on hardware.
+codegen-units = 2
 debug = 0
 strip = true
 overflow-checks = false

@@ -8,7 +8,9 @@ use embassy_time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MenuState {
-    Startup { startup_time: Instant },
+    Startup {
+        startup_time: Instant,
+    },
     MainMenu,
     Calibration,
     Settings,
@@ -16,6 +18,18 @@ pub enum MenuState {
     ProfileSelect,
     About,
     Menu,
+    /// Games list — pick a game to play.
+    Games,
+    /// Tetris start menu: Start Game / High Scores / Back.
+    TetrisMenu,
+    /// Tetris gameplay.
+    Tetris,
+    /// In-game pause menu (center held during gameplay).
+    GamePause,
+    /// Tetris high-score table.
+    HighScores,
+    /// Arcade-style initials entry after making the high-score table.
+    TetrisInitials,
 }
 
 impl MenuState {
@@ -29,6 +43,12 @@ impl MenuState {
             MenuState::ProfileSelect => 6,
             MenuState::About => 4,
             MenuState::Menu => 5,
+            MenuState::Games => 7,
+            MenuState::Tetris => 8,
+            MenuState::GamePause => 9,
+            MenuState::HighScores => 10,
+            MenuState::TetrisMenu => 11,
+            MenuState::TetrisInitials => 12,
         }
     }
 }
@@ -189,6 +209,62 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::MainMenu => {
             if ui_controls.right == ButtonAction::Held {
                 MenuAction::OpenProfileSelect
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                MenuAction::None
+            }
+        }
+        MenuState::Games => {
+            if ui_controls.left == ButtonAction::Pressed {
+                menu.goto_page(MenuState::Menu);
+                MenuAction::None
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::TetrisMenu => {
+            if ui_controls.left == ButtonAction::Pressed {
+                menu.goto_page(MenuState::Games);
+                MenuAction::None
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        // Gameplay input is consumed by the renderer before `handle_ui_controls`
+        // runs; only a held center reaches this arm and pauses the game.
+        MenuState::Tetris => {
+            if ui_controls.center == ButtonAction::Held {
+                menu.goto_page(MenuState::GamePause);
+            }
+            MenuAction::None
+        }
+        // Initials entry consumes all input in the renderer; nothing (not even
+        // the nav-menu shortcut) may navigate away mid-entry.
+        MenuState::TetrisInitials => MenuAction::None,
+        MenuState::GamePause => {
+            if ui_controls.left == ButtonAction::Pressed {
+                // Left resumes — mirrors "left = back" everywhere else.
+                menu.goto_page(MenuState::Tetris);
+                MenuAction::None
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::HighScores => {
+            if ui_controls.left == ButtonAction::Pressed {
+                menu.goto_page(MenuState::TetrisMenu);
+                MenuAction::None
             } else if ui_controls.center == ButtonAction::Held {
                 menu.open_menu();
                 MenuAction::None

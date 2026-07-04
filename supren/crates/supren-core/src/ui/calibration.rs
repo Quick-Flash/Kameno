@@ -91,6 +91,10 @@ pub struct CalibrationWizard {
     pub settling: bool,
     /// Wall-clock instant (ms) at which the settling phase ends.
     settle_deadline_ms: u64,
+    /// At least one RAW_IO sample has set `baseline`. Settling never ends
+    /// without this: a zero baseline would invert every pull-up pin's
+    /// polarity and misassign the first step to a resting-high pin.
+    baseline_valid: bool,
     /// Learned GPIO state with no buttons pressed (set continuously during settling).
     baseline: u32,
     /// Previous raw IO sample, for edge detection.
@@ -106,6 +110,7 @@ impl CalibrationWizard {
             step: CalibrationStep::ButtonLeft,
             settling: true,
             settle_deadline_ms: now_ms + SETTLE_MS,
+            baseline_valid: false,
             baseline: 0,
             prev_io: 0,
             used_mask: 0,
@@ -147,10 +152,11 @@ impl CalibrationWizard {
     }
 
     /// Advances the settling timer without a sample. Called once per frame so
-    /// the settling phase completes on its wall-clock schedule even when the
-    /// device is idle and no RAW_IO edges (and thus no `update` calls) arrive.
+    /// the settling phase completes on its wall-clock schedule while the
+    /// device is idle. Never ends settling before a baseline sample has been
+    /// observed — detection against the zeroed default would misfire.
     pub fn tick(&mut self, now_ms: u64) {
-        if self.settling && now_ms >= self.settle_deadline_ms {
+        if self.settling && self.baseline_valid && now_ms >= self.settle_deadline_ms {
             self.settling = false;
         }
     }
@@ -167,6 +173,7 @@ impl CalibrationWizard {
         if self.settling {
             self.baseline = gpio;
             self.prev_io = gpio;
+            self.baseline_valid = true;
             if now_ms >= self.settle_deadline_ms {
                 self.settling = false;
             }
@@ -298,14 +305,19 @@ mod tests {
     }
 
     #[test]
-    fn test_settling_completes_from_ticks_alone() {
-        // Regression: with edge-gated RAW_IO no samples arrive while idle, so
-        // settling must finish from per-frame ticks with zero `update` calls.
+    fn test_settling_needs_time_and_a_baseline_sample() {
+        // Ticks alone must never end settling: without a baseline sample the
+        // wizard would detect against a zeroed baseline and misassign the
+        // first step to whatever resting-high pin has the lowest number.
         let mut wizard = CalibrationWizard::new(0);
-        wizard.tick(SETTLE_MS - 1);
-        assert!(wizard.settling, "still settling before the deadline");
-        wizard.tick(SETTLE_MS);
-        assert!(!wizard.settling, "ticks alone must end settling");
+        wizard.tick(SETTLE_MS + 1000);
+        assert!(wizard.settling, "no baseline sample yet — keep settling");
+
+        // One idle sample validates the baseline; the next tick past the
+        // deadline ends settling even with no further samples.
+        wizard.update(idle_sample(0xFFFF), SETTLE_MS + 1001);
+        wizard.tick(SETTLE_MS + 1002);
+        assert!(!wizard.settling, "sample + elapsed deadline ends settling");
     }
 
     #[test]

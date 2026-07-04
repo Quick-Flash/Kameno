@@ -15,8 +15,9 @@ matrix_gui::free_form_region!(
     (BTN_MAIN, 20, 44, 200, 28),
     (BTN_CALIBRATION, 20, 80, 200, 28),
     (BTN_SETTINGS, 20, 116, 200, 28),
-    (BTN_ABOUT, 20, 152, 200, 28),
-    (BTN_BACK, 20, 188, 200, 28),
+    (BTN_GAMES, 20, 152, 200, 28),
+    (BTN_ABOUT, 20, 188, 200, 28),
+    (BTN_BACK, 20, 224, 200, 28),
     (HINT, 0, 302, 240, 14),
 );
 
@@ -54,6 +55,9 @@ where
     }
     if ui.add(Button::new(BTN_SETTINGS, "Settings")).is_clicked() {
         return Some(MenuState::Settings);
+    }
+    if ui.add(Button::new(BTN_GAMES, "Games")).is_clicked() {
+        return Some(MenuState::Games);
     }
     if ui.add(Button::new(BTN_ABOUT, "About")).is_clicked() {
         return Some(MenuState::About);

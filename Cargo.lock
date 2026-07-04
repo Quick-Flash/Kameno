@@ -6813,6 +6813,7 @@ dependencies = [
  "smart-leds",
  "static_cell",
  "supren-core",
+ "supren-games",
  "supren-protocol",
  "supren-settings-macros",
  "task-runtime",
@@ -6838,9 +6839,17 @@ dependencies = [
  "multi-mono-font",
  "postcard",
  "serde",
+ "supren-games",
  "supren-protocol",
  "supren-settings-macros",
  "task-runtime",
+]
+
+[[package]]
+name = "supren-games"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

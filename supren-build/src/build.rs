@@ -296,6 +296,7 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
     for pkg in &[
         "supren-build",
         "supren-core",
+        "supren-games",
         "supren-protocol",
         "supren-settings-macros",
         "supren-gui",
@@ -327,6 +328,9 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
 
     println!("▶ Running tests on supren-core...");
     run_command("cargo", ["test", "-p", "supren-core"], project_root, &[])?;
+
+    println!("▶ Running tests on supren-games...");
+    run_command("cargo", ["test", "-p", "supren-games"], project_root, &[])?;
 
     println!("▶ Running tests on supren-protocol...");
     run_command(

@@ -13,6 +13,7 @@ defmt-over-usb = []
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }
+supren-games = { path = "crates/games" }
 supren-protocol = { path = "crates/supren-protocol" }
 supren-settings-macros = { path = "crates/supren-settings-macros" }
 task-runtime = { path = "crates/task-runtime" }

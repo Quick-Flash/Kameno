@@ -253,6 +253,13 @@ where
 
 pub const FLASH_QUEUE_CAPACITY: usize = FLASH_QUEUE_DEPTH;
 
+/// Storage key for the games' high-score table (`supren_games::HighScores`).
+/// Keys 0x4000.. are reserved for game data, far above the settings registry's
+/// chained keys (which grow upward from 1) — game data lives outside the
+/// settings/protocol system on purpose: it's state written by the firmware,
+/// not user configuration.
+pub const GAME_SCORES_KEY: u16 = 0x4000;
+
 /// Non-blocking: serialize `value` and push to the flash write queue.
 pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> StorageResult<()> {
     let req = FlashRequest::new(key, value).ok_or(StorageError::SerializationFailed)?;
