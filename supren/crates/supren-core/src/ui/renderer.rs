@@ -22,13 +22,24 @@ use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, calibration as page_cal, game_pause, games as games_menu, high_scores, main_menu,
     nav_menu, profile_select, settings, settings_group, startup, tetris as page_tetris,
-    tetris_initials, tetris_menu,
+    tetris_initials, tetris_menu, tetris_options,
 };
-use supren_games::{HighScores, ScoreEntry, TetrisSession};
+use supren_games::{
+    GameMode, HighScores, ScoreEntry, SprintEntry, SprintScores, TetrisOptions, TetrisSession,
+};
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
 /// table when the score didn't place (retry still works during the dwell).
 const GAME_OVER_DWELL_MS: u64 = 2500;
+
+/// Down-press pairs closer than this are a hard drop.
+const DOUBLE_DOWN_MS: u64 = 300;
+
+/// A qualifying result awaiting initials before submission.
+enum PendingResult {
+    Marathon(ScoreEntry),
+    Sprint { time_ms: u32, level: u8 },
+}
 
 fn extend_dirty_rows(dirty: &mut Option<(i32, i32)>, rect: Rectangle) {
     let y0 = rect.top_left.y;
@@ -166,7 +177,12 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     pause_sel: usize,
     pause_go: bool,
     tmenu_sel: usize,
-    tmenu_go: bool,
+    /// Options page: selected row, whether its value is being edited, and
+    /// the pre-edit value for left-button cancel.
+    topt_sel: usize,
+    topt_editing: bool,
+    topt_backup: u8,
+    topt_force: [bool; 2],
     last_status: Option<(u16, ButtonAction)>,
     buffer_page_kind: [Option<u16>; 2],
     focus_force: [bool; 2],
@@ -179,7 +195,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     initials_cursor: usize,
     initials_force: [bool; 2],
     /// The qualifying result awaiting initials before submission.
-    pending_initials_entry: Option<ScoreEntry>,
+    pending_initials_entry: Option<PendingResult>,
     pending_calib_result: Option<CalibrationResult>,
     /// Live Tetris game while on the Tetris page (or paused behind the pause
     /// or nav menu); dropped when navigating anywhere else.
@@ -189,6 +205,26 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     high_scores: HighScores,
     /// A finished game's result awaiting merge + persist by the display task.
     pending_score: Option<ScoreEntry>,
+    /// A finished sprint awaiting merge + persist by the display task.
+    pending_sprint: Option<SprintEntry>,
+    /// Sprint best times, loaded/persisted alongside the marathon table.
+    sprint_scores: SprintScores,
+    /// Which table the high-scores page shows (marathon or sprint).
+    hs_view: u8,
+    /// Mode the next game starts in (chosen on the start menu).
+    game_mode: GameMode,
+    /// The just-finished sprint's time, shown under the sprint table.
+    last_game_time: Option<u32>,
+    /// Previous down-press time, for double-press hard-drop detection.
+    last_down_ms: u64,
+    /// Per-buffer visual key of the last-rendered tetris frame — unchanged
+    /// key means the frame is identical and render+transmit can be skipped.
+    tet_key: [u64; 2],
+    /// Player-chosen game options (start level, garbage height), loaded from
+    /// flash by the display task and persisted when changed.
+    tetris_opts: TetrisOptions,
+    /// A changed options value awaiting persist by the display task.
+    pending_opts: Option<TetrisOptions>,
     /// The just-finished game's score, shown under the high-score table.
     /// Cleared when High Scores is opened from the menu instead.
     last_game_score: Option<u32>,
@@ -284,6 +320,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     gp_rs: PageRenderState<{ game_pause::REGIONID_COUNT }>,
     hs_rs: PageRenderState<{ high_scores::REGIONID_COUNT }>,
     tmn_rs: PageRenderState<{ tetris_menu::REGIONID_COUNT }>,
+    topt_rs: PageRenderState<{ tetris_options::REGIONID_COUNT }>,
     ti_rs: PageRenderState<{ tetris_initials::REGIONID_COUNT }>,
 }
 
@@ -300,7 +337,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             pause_sel: 0,
             pause_go: false,
             tmenu_sel: 0,
-            tmenu_go: false,
+            topt_sel: 0,
+            topt_editing: false,
+            topt_backup: 0,
+            topt_force: [false, false],
             last_status: None,
             buffer_page_kind: [None, None],
             focus_force: [false, false],
@@ -316,6 +356,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             tetris: None,
             high_scores: HighScores::default(),
             pending_score: None,
+            pending_sprint: None,
+            sprint_scores: SprintScores::default(),
+            hs_view: high_scores::VIEW_MARATHON,
+            game_mode: GameMode::Marathon,
+            last_game_time: None,
+            last_down_ms: 0,
+            tet_key: [u64::MAX, u64::MAX],
+            tetris_opts: TetrisOptions::default(),
+            pending_opts: None,
             last_game_score: None,
             game_over_at_ms: None,
             startup_instant: Instant::now(),
@@ -367,6 +416,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             gp_rs: PageRenderState::new(),
             hs_rs: PageRenderState::new(),
             tmn_rs: PageRenderState::new(),
+            topt_rs: PageRenderState::new(),
             ti_rs: PageRenderState::new(),
         }
     }
@@ -384,6 +434,46 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// A finished game's result for the display task to merge and persist.
     pub fn take_pending_score(&mut self) -> Option<ScoreEntry> {
         self.pending_score.take()
+    }
+
+    /// Fed by the display task: sprint bests at startup and after merges.
+    pub fn set_sprint_scores(&mut self, scores: SprintScores) {
+        self.sprint_scores = scores;
+        if matches!(self.menu_system.current_page, MenuState::HighScores) {
+            self.buffer_page_kind = [None, None];
+        }
+    }
+
+    /// A finished sprint for the display task to merge and persist.
+    pub fn take_pending_sprint(&mut self) -> Option<SprintEntry> {
+        self.pending_sprint.take()
+    }
+
+    /// Fed by the display task at startup: the persisted game options.
+    pub fn set_tetris_options(&mut self, opts: TetrisOptions) {
+        self.tetris_opts = opts.sanitized();
+        if matches!(self.menu_system.current_page, MenuState::TetrisMenu) {
+            self.buffer_page_kind = [None, None];
+        }
+    }
+
+    /// A changed options value for the display task to persist.
+    pub fn take_pending_tetris_options(&mut self) -> Option<TetrisOptions> {
+        self.pending_opts.take()
+    }
+
+    /// Mutable ref + wrap bound for the options row under the cursor.
+    fn topt_value(&mut self) -> (&mut u8, u8) {
+        match self.topt_sel {
+            tetris_options::ITEM_LEVEL => (
+                &mut self.tetris_opts.start_level,
+                supren_games::MAX_START_LEVEL,
+            ),
+            _ => (
+                &mut self.tetris_opts.garbage_height,
+                supren_games::MAX_GARBAGE_HEIGHT,
+            ),
+        }
     }
 
     pub fn set_descriptor_table(&mut self, table: &'static [SettingDescriptor]) {
@@ -542,8 +632,81 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.tmenu_focus_force = [true, true];
             }
             (MenuState::TetrisMenu, MenuAction::FocusTrigger) => {
-                self.tmenu_go = true;
+                match self.tmenu_sel {
+                    tetris_menu::ITEM_START => {
+                        // Fresh game on Start; `update` creates the session.
+                        self.game_mode = GameMode::Marathon;
+                        self.tetris = None;
+                        self.menu_system.goto_page(MenuState::Tetris);
+                    }
+                    tetris_menu::ITEM_SPRINT => {
+                        self.game_mode = GameMode::Sprint;
+                        self.tetris = None;
+                        self.menu_system.goto_page(MenuState::Tetris);
+                    }
+                    tetris_menu::ITEM_OPTIONS => {
+                        self.topt_sel = 0;
+                        self.topt_editing = false;
+                        self.menu_system.goto_page(MenuState::TetrisOptions);
+                    }
+                    tetris_menu::ITEM_SCORES => {
+                        // Browsing from the menu — no "your score" line.
+                        self.last_game_score = None;
+                        self.menu_system.goto_page(MenuState::HighScores);
+                    }
+                    _ => self.menu_system.goto_page(MenuState::Games),
+                }
                 self.tmenu_focus_force = [true, true];
+            }
+            // Options page: click-to-edit. Up/down navigates rows, or adjusts
+            // the value while editing; center toggles edit (confirm persists);
+            // left cancels the edit (restoring the pre-edit value) or leaves.
+            (MenuState::TetrisOptions, MenuAction::FocusPrev) => {
+                if self.topt_editing {
+                    let (v, max) = self.topt_value();
+                    *v = if *v >= max { 0 } else { *v + 1 };
+                } else {
+                    self.topt_sel = (self.topt_sel + tetris_options::ITEM_COUNT - 1)
+                        % tetris_options::ITEM_COUNT;
+                }
+                self.topt_force = [true, true];
+            }
+            (MenuState::TetrisOptions, MenuAction::FocusNext) => {
+                if self.topt_editing {
+                    let (v, max) = self.topt_value();
+                    *v = if *v == 0 { max } else { *v - 1 };
+                } else {
+                    self.topt_sel = (self.topt_sel + 1) % tetris_options::ITEM_COUNT;
+                }
+                self.topt_force = [true, true];
+            }
+            (MenuState::TetrisOptions, MenuAction::FocusTrigger) => {
+                if self.topt_editing {
+                    // Confirm: keep the value, persist.
+                    self.topt_editing = false;
+                    self.pending_opts = Some(self.tetris_opts);
+                } else if self.topt_sel == tetris_options::ITEM_BACK {
+                    self.menu_system.goto_page(MenuState::TetrisMenu);
+                } else {
+                    self.topt_backup = *self.topt_value().0;
+                    self.topt_editing = true;
+                }
+                self.topt_force = [true, true];
+            }
+            (MenuState::HighScores, MenuAction::FocusNext | MenuAction::FocusPrev) => {
+                self.hs_view ^= 1;
+                self.buffer_page_kind = [None, None];
+            }
+            (MenuState::TetrisOptions, MenuAction::MenuBack) => {
+                if self.topt_editing {
+                    // Cancel: restore the pre-edit value.
+                    let backup = self.topt_backup;
+                    *self.topt_value().0 = backup;
+                    self.topt_editing = false;
+                    self.topt_force = [true, true];
+                } else {
+                    self.menu_system.goto_page(MenuState::TetrisMenu);
+                }
             }
 
             (MenuState::SettingsGroup(g), MenuAction::FocusNext) => {
@@ -700,7 +863,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             && !matches!(prev_page, MenuState::TetrisMenu)
         {
             self.tmenu_sel = 0;
-            self.tmenu_go = false;
         }
 
         // A non-`None` action always did something; a `None` action still
@@ -1041,7 +1203,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             )
         };
 
-        if s.game.is_game_over() {
+        if s.game.is_game_over() || s.is_sprint_done() {
             if c.center == ButtonAction::Pressed {
                 // Retry: drop the session; `update` creates a fresh one.
                 self.tetris = None;
@@ -1056,16 +1218,25 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
         let mut changed = false;
         if pressed(c.left) || c.encoder == EncoderAction::CounterClockwiseDetent {
-            changed |= s.game.move_left();
+            changed |= s.move_left();
         }
         if pressed(c.right) || c.encoder == EncoderAction::ClockwiseDetent {
-            changed |= s.game.move_right();
+            changed |= s.move_right();
         }
-        // Soft drop is a held state, not per-event moves: while active the
-        // session accelerates gravity (and scores each row).
+        // Double-press down = hard drop; single press engages soft drop
+        // (a held state: the session accelerates gravity and scores rows).
+        if c.down == ButtonAction::Pressed {
+            let now = Instant::now().as_millis();
+            if now.saturating_sub(self.last_down_ms) <= DOUBLE_DOWN_MS {
+                self.last_down_ms = 0;
+                s.hard_drop();
+                return true;
+            }
+            self.last_down_ms = now;
+        }
         s.set_soft_drop(pressed(c.down));
         if c.up == ButtonAction::Pressed || c.center == ButtonAction::Pressed {
-            changed |= s.game.rotate();
+            changed |= s.rotate();
         }
         changed
     }
@@ -1100,9 +1271,21 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         } else if c.left == ButtonAction::Pressed {
             self.initials_cursor = self.initials_cursor.saturating_sub(1);
         } else if c.center == ButtonAction::Pressed {
-            if let Some(mut entry) = self.pending_initials_entry.take() {
-                entry.initials = self.initials;
-                self.pending_score = Some(entry);
+            match self.pending_initials_entry.take() {
+                Some(PendingResult::Marathon(mut entry)) => {
+                    entry.initials = self.initials;
+                    self.pending_score = Some(entry);
+                    self.hs_view = high_scores::VIEW_MARATHON;
+                }
+                Some(PendingResult::Sprint { time_ms, level }) => {
+                    self.pending_sprint = Some(SprintEntry {
+                        time_ms,
+                        level,
+                        initials: self.initials,
+                    });
+                    self.hs_view = high_scores::VIEW_SPRINT;
+                }
+                None => {}
             }
             self.menu_system.goto_page(MenuState::HighScores);
             return true;
@@ -1135,31 +1318,63 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
         match self.menu_system.current_page {
             MenuState::Tetris => {
+                let opts = self.tetris_opts;
+                let mode = self.game_mode;
                 let s = self
                     .tetris
-                    .get_or_insert_with(|| TetrisSession::new(now_ms));
+                    .get_or_insert_with(|| TetrisSession::with_options(now_ms, opts, mode));
                 s.tick(now_ms);
-                if let Some(entry) = s.take_game_over_score() {
-                    self.last_game_score = Some(entry.score);
-                    if self.high_scores.would_place(entry.score) {
-                        // Qualifies: collect initials before submitting.
+                // Sprint won: qualify for the time table or dwell on FINISH.
+                if let Some(t) = s.take_sprint_result() {
+                    self.last_game_time = Some(t);
+                    let level = s.game.level() as u8;
+                    if self.sprint_scores.would_place(t) {
                         self.initials = *b"AAA";
                         self.initials_cursor = 0;
-                        self.pending_initials_entry = Some(entry);
+                        self.pending_initials_entry =
+                            Some(PendingResult::Sprint { time_ms: t, level });
                         self.menu_system.goto_page(MenuState::TetrisInitials);
                     } else {
-                        // Doesn't place: let the GAME OVER box dwell, then
-                        // advance to the table (with this score shown below).
                         self.game_over_at_ms = Some(now_ms);
                     }
                 }
-                if !self.tetris.as_ref().is_some_and(|s| s.game.is_game_over()) {
+                if let Some(entry) = s.take_game_over_score() {
+                    if s.mode == GameMode::Marathon {
+                        self.last_game_score = Some(entry.score);
+                        if self.high_scores.would_place(entry.score) {
+                            // Qualifies: collect initials before submitting.
+                            self.initials = *b"AAA";
+                            self.initials_cursor = 0;
+                            self.pending_initials_entry = Some(PendingResult::Marathon(entry));
+                            self.menu_system.goto_page(MenuState::TetrisInitials);
+                        } else {
+                            // Doesn't place: dwell, then show the table
+                            // (with this score below it).
+                            self.game_over_at_ms = Some(now_ms);
+                        }
+                    } else {
+                        // Sprint top-out: nothing to submit — dwell, then
+                        // show the sprint table.
+                        self.last_game_time = None;
+                        self.game_over_at_ms = Some(now_ms);
+                    }
+                }
+                let frozen = self
+                    .tetris
+                    .as_ref()
+                    .is_some_and(|s| s.game.is_game_over() || s.is_sprint_done());
+                if !frozen {
                     // Fresh/retried game: cancel any pending auto-advance.
                     self.game_over_at_ms = None;
                 } else if let Some(t) = self.game_over_at_ms
                     && now_ms >= t + GAME_OVER_DWELL_MS
                 {
                     self.game_over_at_ms = None;
+                    self.hs_view = if self.game_mode == GameMode::Sprint {
+                        high_scores::VIEW_SPRINT
+                    } else {
+                        high_scores::VIEW_MARATHON
+                    };
                     self.menu_system.goto_page(MenuState::HighScores);
                 }
             }
@@ -1200,18 +1415,42 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// calibration), or while the back buffer still shows a stale page after
     /// a navigation (it takes two frames, one per ping-ponged buffer, for a
     /// page change to fully repaint both buffers).
+    /// Compact fingerprint of everything that affects tetris pixels this
+    /// frame: the session change stamp plus the time-driven animation phases
+    /// (clear blink, danger pulse, sprint clock deciseconds). Frames with an
+    /// unchanged key are pixel-identical and skip render + transmit.
+    fn tetris_visual_key(&self) -> u64 {
+        let Some(s) = self.tetris.as_ref() else {
+            return u64::MAX - 1;
+        };
+        let now_ms = Instant::now().as_millis();
+        let blink = s.clear_blink(now_ms).unwrap_or(false) as u64;
+        let danger = !s.game.is_game_over()
+            && s.game.board[..4]
+                .iter()
+                .any(|row| row.iter().any(|c| c.is_some()));
+        let pulse = if danger { (now_ms / 250) & 1 } else { 0 };
+        let clock_ds = if s.mode == GameMode::Sprint && !s.is_sprint_done() {
+            (s.elapsed_ms() / 100) & 0xFF_FFFF
+        } else {
+            0
+        };
+        (s.stamp() as u64) | (blink << 32) | (pulse << 33) | (clock_ds << 34)
+    }
+
     pub fn should_render(&self, back_is_a: bool) -> bool {
         let continuous = matches!(
             self.menu_system.current_page,
-            MenuState::Startup { .. }
-                | MenuState::MainMenu
-                | MenuState::Calibration
-                | MenuState::Tetris
+            MenuState::Startup { .. } | MenuState::MainMenu | MenuState::Calibration
         ) || self.sgrp_editing_text();
         let back_idx = usize::from(!back_is_a);
         let stale_buffer =
             self.buffer_page_kind[back_idx] != Some(self.menu_system.current_page.page_id());
-        continuous || stale_buffer
+        // Tetris renders only when its visual state actually changed for
+        // this buffer — idle frames (waiting on gravity) skip entirely.
+        let tetris_dirty = matches!(self.menu_system.current_page, MenuState::Tetris)
+            && self.tet_key[back_idx] != self.tetris_visual_key();
+        continuous || stale_buffer || tetris_dirty
     }
 
     /// True for pages rendered into a single buffer rather than the two
@@ -1282,6 +1521,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             MenuState::GamePause => self.gp_rs.back(back_is_a),
             MenuState::HighScores => self.hs_rs.back(back_is_a),
             MenuState::TetrisMenu => self.tmn_rs.back(back_is_a),
+            MenuState::TetrisOptions => self.topt_rs.back(back_is_a),
             MenuState::TetrisInitials => self.ti_rs.back(back_is_a),
             MenuState::Startup { .. } => unreachable!(),
         };
@@ -1339,6 +1579,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 MenuState::TetrisMenu if self.tmenu_focus_force[back_idx] => {
                     self.tmenu_focus_force[back_idx] = false;
+                    dirty_rows = Some((0, DISPLAY_HEIGHT));
+                }
+                MenuState::TetrisOptions if self.topt_force[back_idx] => {
+                    self.topt_force[back_idx] = false;
                     dirty_rows = Some((0, DISPLAY_HEIGHT));
                 }
                 MenuState::TetrisInitials if self.initials_force[back_idx] => {
@@ -1537,11 +1781,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                 }
                 MenuState::Tetris => {
+                    // Record what this buffer now shows, for render gating.
+                    self.tet_key[back_idx] = self.tetris_visual_key();
                     page_tetris::render(
                         &mut ui,
                         self.tetris.as_ref(),
                         Instant::now().as_millis(),
                         self.high_scores.entries[0].score,
+                        self.sprint_scores.entries[0].time_ms,
                     );
                 }
                 MenuState::GamePause => {
@@ -1561,30 +1808,38 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         }
                     }
                 }
-                MenuState::HighScores => {
-                    high_scores::render(&mut ui, &self.high_scores, self.last_game_score)
-                }
+                MenuState::HighScores => high_scores::render(
+                    &mut ui,
+                    &self.high_scores,
+                    &self.sprint_scores,
+                    self.hs_view,
+                    self.last_game_score,
+                    self.last_game_time,
+                ),
                 MenuState::TetrisMenu => {
-                    let go = core::mem::take(&mut self.tmenu_go);
-                    if let Some(page) = tetris_menu::render(&mut ui, self.tmenu_sel, go) {
-                        if matches!(page, MenuState::Tetris) {
-                            // Fresh game on Start; `update` creates the session.
-                            self.tetris = None;
-                        }
-                        if matches!(page, MenuState::HighScores) {
-                            // Browsing from the menu — no "your score" line.
-                            self.last_game_score = None;
-                        }
-                        self.menu_system.goto_page(page);
-                    }
+                    tetris_menu::render(&mut ui, self.tmenu_sel);
+                }
+                MenuState::TetrisOptions => {
+                    tetris_options::render(
+                        &mut ui,
+                        &self.tetris_opts,
+                        self.topt_sel,
+                        self.topt_editing,
+                    );
                 }
                 MenuState::TetrisInitials => {
-                    let score = self
-                        .pending_initials_entry
-                        .as_ref()
-                        .map(|e| e.score)
-                        .unwrap_or(0);
-                    tetris_initials::render(&mut ui, score, &self.initials, self.initials_cursor);
+                    let mut value: heapless::String<16> = heapless::String::new();
+                    match self.pending_initials_entry.as_ref() {
+                        Some(PendingResult::Sprint { time_ms, .. }) => {
+                            crate::ui::pages::tetris_theme::fmt_time(*time_ms, &mut value);
+                        }
+                        Some(PendingResult::Marathon(e)) => {
+                            use core::fmt::Write;
+                            let _ = write!(value, "{}", e.score);
+                        }
+                        None => {}
+                    }
+                    tetris_initials::render(&mut ui, &value, &self.initials, self.initials_cursor);
                 }
                 MenuState::Startup { .. } => unreachable!(),
             }

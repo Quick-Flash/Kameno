@@ -8,13 +8,15 @@
 
 #![no_std]
 
+pub mod options;
 pub mod rng;
 pub mod scores;
 pub mod session;
 pub mod tetris;
 
-pub use scores::{HighScores, NUM_SCORES, ScoreEntry};
-pub use session::TetrisSession;
+pub use options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, TetrisOptions};
+pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
+pub use session::{GameMode, SPRINT_LINES, TetrisSession};
 
 #[cfg(test)]
 mod tests {
@@ -257,6 +259,38 @@ mod tests {
     }
 
     #[test]
+    fn test_options_start_level_and_garbage() {
+        let mut game = Tetris::with_options(FixedRng(3), 5, 4);
+        assert_eq!(game.level(), 5, "starts at the chosen level");
+        game.lines = 20;
+        assert_eq!(game.level(), 7, "cleared lines add on top");
+        game.lines = 500;
+        assert_eq!(game.level(), 29, "still caps at 29");
+
+        // Garbage: only within the bottom 4 rows, and no row may be full
+        // (each keeps a gap) — nothing clears for free at spawn.
+        let game = Tetris::with_options(FixedRng(3), 0, 4);
+        for y in 0..BOARD_HEIGHT {
+            let filled = game.board[y].iter().filter(|c| c.is_some()).count();
+            if y < BOARD_HEIGHT - 4 {
+                assert_eq!(filled, 0, "row {y} above the garbage must be empty");
+            } else {
+                assert!(filled < BOARD_WIDTH, "garbage row {y} must keep a gap");
+            }
+        }
+        assert!(!game.is_clearing());
+
+        // Sanitize clamps out-of-range stored values.
+        let opts = TetrisOptions {
+            start_level: 200,
+            garbage_height: 200,
+        }
+        .sanitized();
+        assert_eq!(opts.start_level, MAX_START_LEVEL);
+        assert_eq!(opts.garbage_height, MAX_GARBAGE_HEIGHT);
+    }
+
+    #[test]
     fn test_game_over_score_reported_once() {
         let mut s = TetrisSession::new(0);
         assert!(s.take_game_over_score().is_none(), "not over yet");
@@ -266,6 +300,127 @@ mod tests {
         let entry = s.take_game_over_score().expect("first take reports");
         assert_eq!(entry.score, 123);
         assert!(s.take_game_over_score().is_none(), "reported exactly once");
+    }
+
+    #[test]
+    fn test_lock_delay_grace_and_move_reset() {
+        let mut s = TetrisSession::new(0);
+        s.game.current_piece = o_piece();
+        s.game.piece_pos = (3, 16); // rows 17–18... land at 18–19
+        s.set_soft_drop(true);
+        let mut now = 0;
+        // Drop until grounded (drop_distance == 0).
+        while s.game.drop_distance() > 0 {
+            now += 50;
+            s.tick(now);
+        }
+        let pieces_y = s.game.piece_pos.1;
+        // Grounded: ticks within the lock delay must NOT lock.
+        s.set_soft_drop(false);
+        s.tick(now + 100);
+        assert_eq!(s.game.piece_pos.1, pieces_y, "still sliding, not locked");
+        assert!(
+            s.game.board[19][3].is_none(),
+            "not locked into the board yet"
+        );
+        // A successful move resets the timer.
+        s.tick(now + 200);
+        assert!(s.move_left());
+        // Past the original deadline but within the reset one: still unlocked.
+        s.tick(now + 600);
+        assert!(s.game.board[19].iter().all(|c| c.is_none()));
+        // Let the reset deadline expire: locks.
+        s.tick(now + 200 + 501);
+        assert!(
+            s.game.board[19].iter().any(|c| c.is_some()),
+            "locked after the (reset) delay expired"
+        );
+    }
+
+    #[test]
+    fn test_hard_drop_locks_and_scores() {
+        let mut s = TetrisSession::new(0);
+        s.game.current_piece = o_piece();
+        s.game.piece_pos = (3, 0);
+        s.tick(1); // establish last_now
+        let d = s.game.drop_distance() as u32;
+        assert!(d > 0);
+        s.hard_drop();
+        // Locked at the bottom (+1 lock bonus at level 0), +2/cell dropped.
+        assert!(s.game.board[19][3].is_some());
+        assert_eq!(s.game.score, 2 * d + 1);
+        // Soft drop is disarmed until a release.
+        s.set_soft_drop(true);
+        assert!(!s.tick(60), "soft drop must not engage while disarmed");
+        s.set_soft_drop(false);
+        s.set_soft_drop(true);
+        assert!(s.tick(120), "re-armed after release");
+    }
+
+    #[test]
+    fn test_sprint_finishes_at_target_lines() {
+        let mut s = TetrisSession::with_options(0, TetrisOptions::default(), GameMode::Sprint);
+        assert!(!s.is_sprint_done());
+        // Cheat the line counter to the brink, then clear one more.
+        s.game.lines = SPRINT_LINES - 1;
+        rig_double_clear(&mut s.game);
+        s.game.current_piece = o_piece();
+        s.game.piece_pos = (3, 0);
+        s.tick(1);
+        s.hard_drop();
+        assert!(s.game.is_clearing());
+        // Blink window passes, rows collapse, target reached.
+        let mut now = 1;
+        while !s.is_sprint_done() {
+            now += 100;
+            s.tick(now);
+            assert!(now < 5000, "sprint should have finished");
+        }
+        let t = s.take_sprint_result().expect("reports once");
+        assert!(t > 0);
+        assert!(s.take_sprint_result().is_none(), "exactly once");
+        assert!(!s.tick(now + 100), "game frozen after the finish");
+    }
+
+    #[test]
+    fn test_sprint_clock_excludes_pauses() {
+        let mut s = TetrisSession::with_options(0, TetrisOptions::default(), GameMode::Sprint);
+        s.tick(100);
+        s.tick(200);
+        assert_eq!(s.elapsed_ms(), 200);
+        // A long gap (nav/pause menu) must not count.
+        s.tick(10_000);
+        assert_eq!(s.elapsed_ms(), 200);
+        s.tick(10_100);
+        assert_eq!(s.elapsed_ms(), 300);
+    }
+
+    #[test]
+    fn test_sprint_scores_ascending_with_empty_slots() {
+        let mut t = SprintScores::default();
+        assert!(!t.would_place(0), "zero time never places");
+        assert!(t.would_place(90_000), "empty table takes anything");
+        for time in [90_000, 60_000, 75_000] {
+            assert!(t.submit(SprintEntry {
+                time_ms: time,
+                level: 0,
+                initials: *b"AAA",
+            }));
+        }
+        let times: [u32; 5] = core::array::from_fn(|i| t.entries[i].time_ms);
+        assert_eq!(
+            times,
+            [60_000, 75_000, 90_000, 0, 0],
+            "ascending, empties last"
+        );
+        assert!(t.would_place(65_000));
+        assert!(t.submit(SprintEntry {
+            time_ms: 65_000,
+            level: 0,
+            initials: *b"BBB",
+        }));
+        let times: [u32; 5] = core::array::from_fn(|i| t.entries[i].time_ms);
+        assert_eq!(times, [60_000, 65_000, 75_000, 90_000, 0]);
     }
 
     #[test]

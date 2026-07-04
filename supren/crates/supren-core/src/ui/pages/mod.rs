@@ -23,4 +23,5 @@ pub mod startup;
 pub mod tetris;
 pub mod tetris_initials;
 pub mod tetris_menu;
+pub mod tetris_options;
 pub mod tetris_theme;

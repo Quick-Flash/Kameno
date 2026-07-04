@@ -47,7 +47,7 @@ fn tile_rect(i: usize) -> Rectangle {
 /// header, the score you earned, and three beveled letter tiles (the cursor
 /// tile is solid, like a focused menu button). Up/down changes the letter,
 /// left/right moves, center confirms.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, score: u32, initials: &[u8; 3], cursor: usize)
+pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, value: &str, initials: &[u8; 3], cursor: usize)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -67,8 +67,8 @@ where
         Alignment::Center,
     ))
     .ok();
-    let mut txt: String<12> = String::new();
-    let _ = write!(txt, "{score}");
+    let mut txt: String<16> = String::new();
+    let _ = write!(txt, "{value}");
     ui.draw(&Text::with_alignment(
         &txt,
         Point::new(DISPLAY_WIDTH / 2, 108),

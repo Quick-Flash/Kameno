@@ -86,6 +86,7 @@ fn glyph(c: u8) -> [u8; 5] {
         b'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
         b'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
         b'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        b'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
         b'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
         b'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
         b'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
@@ -100,6 +101,16 @@ fn glyph(c: u8) -> [u8; 5] {
         b'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
         _ => [0; 5],
     }
+}
+
+/// Formats a sprint time as `m:ss.d` into `out` (e.g. `1:23.4`).
+pub(crate) fn fmt_time(ms: u32, out: &mut heapless::String<16>) {
+    use core::fmt::Write;
+    let total_ds = ms / 100;
+    let minutes = total_ds / 600;
+    let seconds = (total_ds / 10) % 60;
+    let tenths = total_ds % 10;
+    let _ = write!(out, "{minutes}:{seconds:02}.{tenths}");
 }
 
 /// A stable color for a level — cycles through the piece palette so each
@@ -190,6 +201,73 @@ pub(crate) fn draw_menu_button<D>(
         Point::new(center_x, baseline_y),
         MultiMonoTextStyle::new(TITLE_FONT, text_color),
         Alignment::Center,
+    ))
+    .ok();
+}
+
+/// A themed adjustable-option row: same bar visuals as `draw_menu_button`,
+/// but with the label left-aligned and the current value right-aligned.
+pub(crate) fn draw_option_row<D>(
+    ui: &mut Ui<'_, D, Rgb565>,
+    rect: Rectangle,
+    label: &str,
+    value: &str,
+    color: Color,
+    focused: bool,
+) where
+    D: DrawTarget<Color = Rgb565>,
+{
+    use embedded_graphics::text::{Alignment, Text};
+    use multi_mono_font::MultiMonoTextStyle;
+
+    use crate::ui::display::{TITLE_FONT, TOKYO_BG, TOKYO_FG};
+
+    let (light, base, dark) = cell_shades(color);
+    let w = rect.size.width;
+    let h = rect.size.height;
+    if focused {
+        ui.draw(&rect.into_styled(fill(base))).ok();
+        ui.draw(&Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)))
+            .ok();
+        ui.draw(&Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)))
+            .ok();
+        ui.draw(
+            &Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
+                .into_styled(fill(dark)),
+        )
+        .ok();
+        ui.draw(
+            &Rectangle::new(rect.top_left + Point::new(w as i32 - 2, 0), Size::new(2, h))
+                .into_styled(fill(dark)),
+        )
+        .ok();
+    } else {
+        ui.draw(&rect.into_styled(fill(TOKYO_BG))).ok();
+        ui.draw(
+            &rect.into_styled(
+                PrimitiveStyleBuilder::new()
+                    .stroke_color(dark)
+                    .stroke_width(1)
+                    .build(),
+            ),
+        )
+        .ok();
+    }
+    let text_color = if focused { TOKYO_BG } else { TOKYO_FG };
+    let baseline_y = rect.top_left.y + (rect.size.height as i32 + 14) / 2;
+    let style = MultiMonoTextStyle::new(TITLE_FONT, text_color);
+    ui.draw(&Text::with_alignment(
+        label,
+        Point::new(rect.top_left.x + 10, baseline_y),
+        style,
+        Alignment::Left,
+    ))
+    .ok();
+    ui.draw(&Text::with_alignment(
+        value,
+        Point::new(rect.top_left.x + rect.size.width as i32 - 10, baseline_y),
+        style,
+        Alignment::Right,
     ))
     .ok();
 }

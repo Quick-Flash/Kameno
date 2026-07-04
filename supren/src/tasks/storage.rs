@@ -259,6 +259,10 @@ pub const FLASH_QUEUE_CAPACITY: usize = FLASH_QUEUE_DEPTH;
 /// settings/protocol system on purpose: it's state written by the firmware,
 /// not user configuration.
 pub const GAME_SCORES_KEY: u16 = 0x4000;
+/// Storage key for the player's tetris options (`supren_games::TetrisOptions`).
+pub const TETRIS_OPTIONS_KEY: u16 = 0x4001;
+/// Storage key for the sprint best-times table (`supren_games::SprintScores`).
+pub const SPRINT_SCORES_KEY: u16 = 0x4002;
 
 /// Non-blocking: serialize `value` and push to the flash write queue.
 pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> StorageResult<()> {

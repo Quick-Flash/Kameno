@@ -17,8 +17,9 @@ use multi_mono_font::MultiMonoTextStyle;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::pages::tetris_theme::{
-    cell_shades, draw_block, draw_block_word, fill, level_variant, word_width,
+    cell_shades, draw_block, draw_block_word, fill, fmt_time, level_variant, word_width,
 };
+use supren_games::{GameMode, SPRINT_LINES};
 
 /// Faint playfield grid — just above `TOKYO_BG`, visible but unobtrusive.
 const GRID_COLOR: Rgb565 = rgb565!(0x252838);
@@ -136,6 +137,7 @@ pub fn render<D>(
     session: Option<&TetrisSession>,
     now_ms: u64,
     best_score: u32,
+    best_sprint_ms: u32,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -155,7 +157,21 @@ pub fn render<D>(
     let blink_on = s.clear_blink(now_ms).unwrap_or(false);
 
     let level = s.game.level();
-    let level_accent = cell_shades(crate::ui::pages::tetris_theme::level_color(level)).1;
+    // Danger: the stack reaches the top four rows — pulse the frames red.
+    let danger = !s.game.is_game_over()
+        && s.game.board[..4]
+            .iter()
+            .any(|row| row.iter().any(|c| c.is_some()));
+    let level_accent = if danger {
+        let (_, red, red_dark) = cell_shades(supren_games::tetris::Color::Red);
+        if (now_ms / 250).is_multiple_of(2) {
+            red
+        } else {
+            red_dark
+        }
+    } else {
+        cell_shades(crate::ui::pages::tetris_theme::level_color(level)).1
+    };
 
     // Mini blocks flanking the title, in the level color — a little arcade
     // marquee that recolors on level-up.
@@ -256,6 +272,46 @@ pub fn render<D>(
         }
     }
 
+    // Sprint finished: FINISH box with the final time, arcade style.
+    if s.is_sprint_done() {
+        let board = BOARD.rectangle();
+        let box_w: u32 = 110;
+        let box_x = board.top_left.x + (board.size.width as i32 - box_w as i32) / 2;
+        let go_box = Rectangle::new(Point::new(box_x, 98), Size::new(box_w, 92));
+        let (_, green, green_dark) = cell_shades(supren_games::tetris::Color::Green);
+        ui.draw(&go_box.into_styled(fill(TOKYO_BG))).ok();
+        ui.draw(
+            &go_box.into_styled(
+                PrimitiveStyleBuilder::new()
+                    .stroke_color(green)
+                    .stroke_width(2)
+                    .build(),
+            ),
+        )
+        .ok();
+        ui.draw(
+            &Rectangle::new(
+                go_box.top_left + Point::new(2, go_box.size.height as i32 - 4),
+                Size::new(box_w - 4, 2),
+            )
+            .into_styled(fill(green_dark)),
+        )
+        .ok();
+        const FIN_BLOCK: i32 = 6;
+        let fx =
+            board.top_left.x + (board.size.width as i32 - word_width(b"FINISH", FIN_BLOCK)) / 2;
+        draw_block_word(ui, b"FINISH", Point::new(fx, 116), FIN_BLOCK);
+        let mut t: String<16> = String::new();
+        fmt_time(s.elapsed_ms().min(u32::MAX as u64) as u32, &mut t);
+        ui.draw(&Text::with_alignment(
+            &t,
+            Point::new(box_x + box_w as i32 / 2, 168),
+            MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
+            Alignment::Center,
+        ))
+        .ok();
+    }
+
     // Game over: spell it out in blocks over the board, arcade style — on a
     // solid framed box so it reads cleanly over the locked stack.
     if s.game.is_game_over() {
@@ -333,12 +389,43 @@ pub fn render<D>(
     )
     .ok();
 
-    let sections: [(&str, u32); 4] = [
-        ("SCORE", s.game.score),
-        ("LEVEL", level),
-        ("LINES", s.game.lines),
-        ("BEST", best_score.max(s.game.score)),
-    ];
+    // Marathon: score-chasing sections. Sprint: the race clock, lines
+    // remaining out of the target, and the best time to beat.
+    let mut sections: [(&str, String<16>); 4] = Default::default();
+    match s.mode {
+        GameMode::Marathon => {
+            let mut v: String<16> = String::new();
+            let _ = write!(v, "{}", s.game.score);
+            sections[0] = ("SCORE", v);
+            let mut v: String<16> = String::new();
+            let _ = write!(v, "{level}");
+            sections[1] = ("LEVEL", v);
+            let mut v: String<16> = String::new();
+            let _ = write!(v, "{}", s.game.lines);
+            sections[2] = ("LINES", v);
+            let mut v: String<16> = String::new();
+            let _ = write!(v, "{}", best_score.max(s.game.score));
+            sections[3] = ("BEST", v);
+        }
+        GameMode::Sprint => {
+            let mut v: String<16> = String::new();
+            fmt_time(s.elapsed_ms().min(u32::MAX as u64) as u32, &mut v);
+            sections[0] = ("TIME", v);
+            let mut v: String<16> = String::new();
+            let _ = write!(v, "{level}");
+            sections[1] = ("LEVEL", v);
+            let mut v: String<16> = String::new();
+            let _ = write!(v, "{}/{}", s.game.lines.min(SPRINT_LINES), SPRINT_LINES);
+            sections[2] = ("LINES", v);
+            let mut v: String<16> = String::new();
+            if best_sprint_ms > 0 {
+                fmt_time(best_sprint_ms, &mut v);
+            } else {
+                let _ = write!(v, "-");
+            }
+            sections[3] = ("BEST", v);
+        }
+    }
     for (i, (name, value)) in sections.iter().enumerate() {
         let label_y = 106 + i as i32 * 40;
         ui.draw(&Text::with_alignment(
@@ -348,15 +435,13 @@ pub fn render<D>(
             Alignment::Center,
         ))
         .ok();
-        let mut v: String<12> = String::new();
-        let _ = write!(v, "{value}");
         let style = if *name == "LEVEL" {
             level_style
         } else {
             value_style
         };
         ui.draw(&Text::with_alignment(
-            &v,
+            value,
             Point::new(cx, label_y + 20),
             style,
             Alignment::Center,

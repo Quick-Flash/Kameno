@@ -30,6 +30,8 @@ pub enum MenuState {
     HighScores,
     /// Arcade-style initials entry after making the high-score table.
     TetrisInitials,
+    /// Tetris options: starting level, garbage height.
+    TetrisOptions,
 }
 
 impl MenuState {
@@ -49,6 +51,7 @@ impl MenuState {
             MenuState::HighScores => 10,
             MenuState::TetrisMenu => 11,
             MenuState::TetrisInitials => 12,
+            MenuState::TetrisOptions => 13,
         }
     }
 }
@@ -249,6 +252,17 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         // Initials entry consumes all input in the renderer; nothing (not even
         // the nav-menu shortcut) may navigate away mid-entry.
         MenuState::TetrisInitials => MenuAction::None,
+        MenuState::TetrisOptions => {
+            if ui_controls.left == ButtonAction::Pressed {
+                // Renderer decides: cancel the value edit, or leave the page.
+                MenuAction::MenuBack
+            } else if ui_controls.center == ButtonAction::Held {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
         MenuState::GamePause => {
             if ui_controls.left == ButtonAction::Pressed {
                 // Left resumes — mirrors "left = back" everywhere else.
@@ -269,7 +283,8 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 menu.open_menu();
                 MenuAction::None
             } else {
-                MenuAction::None
+                // Up/down (or encoder) toggles marathon <-> sprint tables.
+                encoder_direction(ui_controls)
             }
         }
         _ => {

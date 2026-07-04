@@ -114,11 +114,26 @@ pub struct Tetris<R: RandomGenerator> {
     /// next rotation goes counter-clockwise, toggling back to the spawn
     /// orientation instead of drifting through the box.
     rot_flipped: bool,
+    /// Level the game began at — added to the lines-derived level.
+    start_level: u8,
     rng: R,
 }
 
 pub trait RandomGenerator {
     fn next_random(&mut self) -> usize;
+}
+
+/// Uniform-ish color pick for garbage cells.
+fn color_from_index(i: usize) -> Color {
+    match i % 7 {
+        0 => Color::Cyan,
+        1 => Color::Yellow,
+        2 => Color::Purple,
+        3 => Color::Orange,
+        4 => Color::Blue,
+        5 => Color::Green,
+        _ => Color::Red,
+    }
 }
 
 impl<R: RandomGenerator> Tetris<R> {
@@ -135,6 +150,7 @@ impl<R: RandomGenerator> Tetris<R> {
             game_over: false,
             clearing: 0,
             rot_flipped: false,
+            start_level: 0,
             rng,
         };
         // Check initial spawn
@@ -144,14 +160,34 @@ impl<R: RandomGenerator> Tetris<R> {
         game
     }
 
+    /// Like [`Self::new`], but starting at `start_level` (speed, scoring and
+    /// palette follow it) with `garbage_rows` of random-colored garbage
+    /// pre-filled at the bottom. Each garbage row keeps at least one gap, so
+    /// nothing clears for free.
+    pub fn with_options(rng: R, start_level: u8, garbage_rows: u8) -> Self {
+        let mut game = Self::new(rng);
+        game.start_level = start_level.min(29);
+        let rows = garbage_rows.min(BOARD_HEIGHT as u8 / 2) as usize;
+        for y in (BOARD_HEIGHT - rows)..BOARD_HEIGHT {
+            let gap = game.rng.next_random() % BOARD_WIDTH;
+            for x in 0..BOARD_WIDTH {
+                if x != gap && game.rng.next_random().is_multiple_of(2) {
+                    game.board[y][x] = Some(color_from_index(game.rng.next_random()));
+                }
+            }
+        }
+        game
+    }
+
     pub fn is_game_over(&self) -> bool {
         self.game_over
     }
 
-    /// Current level — one per 10 lines cleared, capped so the speed table
-    /// (and score multiplier) stops growing at 29 like the NES original.
+    /// Current level — the starting level plus one per 10 lines cleared,
+    /// capped so the speed table (and score multiplier) stops growing at 29
+    /// like the NES original.
     pub fn level(&self) -> u32 {
-        (self.lines / 10).min(29)
+        (self.start_level as u32 + self.lines / 10).min(29)
     }
 
     /// Bitmask of rows currently held in the line-clear phase.

@@ -13,7 +13,8 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, get_cached_app_cache, load_value, try_queue_flash_write,
+    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY,
+    get_cached_app_cache, load_value, try_queue_flash_write,
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -181,6 +182,7 @@ pub async fn display_task(
     // to be a codegen-units=1 miscompile — see the root Cargo.toml — but the
     // lazy load is harmless and keeps task init lean, so it stays.)
     let mut high_scores = supren_games::HighScores::default();
+    let mut sprint_scores = supren_games::SprintScores::default();
     let mut high_scores_loaded = false;
 
     let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
@@ -294,6 +296,31 @@ pub async fn display_task(
             high_scores_loaded = true;
             high_scores = load_value(GAME_SCORES_KEY).await.unwrap_or_default();
             renderer.set_high_scores(high_scores);
+            renderer.set_tetris_options(
+                load_value::<supren_games::TetrisOptions>(TETRIS_OPTIONS_KEY)
+                    .await
+                    .unwrap_or_default(),
+            );
+            sprint_scores = load_value(SPRINT_SCORES_KEY).await.unwrap_or_default();
+            renderer.set_sprint_scores(sprint_scores);
+        }
+
+        if let Some(entry) = renderer.take_pending_sprint() {
+            if sprint_scores.submit(entry) {
+                match try_queue_flash_write(SPRINT_SCORES_KEY, &sprint_scores) {
+                    Ok(()) => defmt::info!("sprint time {} queued for flash", entry.time_ms),
+                    Err(e) => {
+                        defmt::warn!("sprint save failed: {:?}", defmt::Debug2Format(&e))
+                    }
+                }
+                renderer.set_sprint_scores(sprint_scores);
+            }
+        }
+
+        if let Some(opts) = renderer.take_pending_tetris_options() {
+            if let Err(e) = try_queue_flash_write(TETRIS_OPTIONS_KEY, &opts) {
+                defmt::warn!("tetris options save failed: {:?}", defmt::Debug2Format(&e));
+            }
         }
 
         if let Some(entry) = renderer.take_pending_score() {

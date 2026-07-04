@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::options::TetrisOptions;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::Tetris;
@@ -26,33 +27,260 @@ const CLEAR_BLINK_TOTAL_MS: u64 = 600;
 /// Blink half-period: rows toggle visible/hidden at this rate.
 const CLEAR_BLINK_PHASE_MS: u64 = 150;
 
-/// A running Tetris game plus its wall-clock timing (gravity and the
-/// line-clear blink). Hardware-agnostic: the UI feeds it `now_ms` ticks and
-/// control events, and renders from `self.game`'s public state.
+/// Grace period after a piece touches down before it locks; successful
+/// moves/rotations during it reset the timer (up to `MAX_LOCK_RESETS`).
+const LOCK_DELAY_MS: u64 = 500;
+const MAX_LOCK_RESETS: u8 = 10;
+
+/// Sprint mode target: first to clear this many lines, lowest time wins.
+pub const SPRINT_LINES: u32 = 40;
+
+/// Tick-to-tick gaps larger than this are treated as pauses (nav/pause menu)
+/// and excluded from the sprint clock.
+const PAUSE_GAP_MS: u64 = 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GameMode {
+    /// Endless, score-chasing classic.
+    Marathon,
+    /// 40-line race against the clock.
+    Sprint,
+}
+
+/// A running Tetris game plus its wall-clock timing (gravity, lock delay,
+/// the line-clear blink, and the sprint clock). Hardware-agnostic: the UI
+/// feeds it `now_ms` ticks and control events, and renders from `self.game`'s
+/// public state. All piece inputs route through the session so lock-delay
+/// resets and the change stamp stay accurate.
 pub struct TetrisSession {
     pub game: Tetris<XorShift64>,
+    pub mode: GameMode,
     /// When the last gravity step ran. The next runs `drop_interval()` later,
     /// so toggling soft drop reshapes the deadline naturally in both
     /// directions (engage → soon, release → back to the slow cadence).
     last_drop_ms: u64,
     /// Down is held: gravity runs at `SOFT_DROP_MS` and each row scores.
     soft_drop: bool,
+    /// Cleared by a hard drop; soft drop stays off until down is released,
+    /// so the tail of the double-press doesn't fast-fall the next piece.
+    soft_drop_armed: bool,
     /// Set when the game entered the line-clear phase; rows collapse
     /// `CLEAR_BLINK_TOTAL_MS` later.
     clear_started_ms: Option<u64>,
+    /// Grounded-piece lock deadline, and how many times moves have reset it.
+    lock_deadline_ms: Option<u64>,
+    lock_resets: u8,
+    /// Last `tick` time — lets input handlers reference "now" without taking
+    /// a clock parameter (at most one frame stale).
+    last_now_ms: u64,
+    /// Active play time, excluding pauses (gaps > `PAUSE_GAP_MS`).
+    elapsed_ms: u64,
+    /// Sprint finished (reached `SPRINT_LINES`); the game freezes.
+    sprint_done: bool,
+    sprint_reported: bool,
     /// The final score has been reported via `take_game_over_score`.
     score_reported: bool,
+    /// Bumped on every visible game-state change — the renderer skips
+    /// re-rendering frames whose stamp (plus animation phases) is unchanged.
+    stamp: u32,
 }
 
 impl TetrisSession {
     pub fn new(now_ms: u64) -> Self {
+        Self::with_options(now_ms, TetrisOptions::default(), GameMode::Marathon)
+    }
+
+    pub fn with_options(now_ms: u64, opts: TetrisOptions, mode: GameMode) -> Self {
+        let opts = opts.sanitized();
         Self {
-            game: Tetris::new(XorShift64::new(now_ms)),
+            game: Tetris::with_options(
+                XorShift64::new(now_ms),
+                opts.start_level,
+                opts.garbage_height,
+            ),
+            mode,
             last_drop_ms: now_ms,
             soft_drop: false,
+            soft_drop_armed: true,
             clear_started_ms: None,
+            lock_deadline_ms: None,
+            lock_resets: 0,
+            last_now_ms: now_ms,
+            elapsed_ms: 0,
+            sprint_done: false,
+            sprint_reported: false,
             score_reported: false,
+            stamp: 0,
         }
+    }
+
+    /// Monotonic change counter for render gating.
+    pub fn stamp(&self) -> u32 {
+        self.stamp
+    }
+
+    /// Active play time in ms (pauses excluded).
+    pub fn elapsed_ms(&self) -> u64 {
+        self.elapsed_ms
+    }
+
+    pub fn is_sprint_done(&self) -> bool {
+        self.sprint_done
+    }
+
+    /// A successful move/rotation while grounded earns more lock-delay time,
+    /// up to the reset cap — classic "move reset" behavior.
+    fn reset_lock_delay(&mut self) {
+        if self.lock_deadline_ms.is_some() && self.lock_resets < MAX_LOCK_RESETS {
+            self.lock_resets += 1;
+            self.lock_deadline_ms = Some(self.last_now_ms + LOCK_DELAY_MS);
+        }
+    }
+
+    fn frozen(&self) -> bool {
+        self.game.is_game_over() || self.sprint_done
+    }
+
+    pub fn move_left(&mut self) -> bool {
+        if self.frozen() {
+            return false;
+        }
+        let moved = self.game.move_left();
+        if moved {
+            self.reset_lock_delay();
+            self.stamp += 1;
+        }
+        moved
+    }
+
+    pub fn move_right(&mut self) -> bool {
+        if self.frozen() {
+            return false;
+        }
+        let moved = self.game.move_right();
+        if moved {
+            self.reset_lock_delay();
+            self.stamp += 1;
+        }
+        moved
+    }
+
+    pub fn rotate(&mut self) -> bool {
+        if self.frozen() {
+            return false;
+        }
+        let turned = self.game.rotate();
+        if turned {
+            self.reset_lock_delay();
+            self.stamp += 1;
+        }
+        turned
+    }
+
+    /// Instantly drops the piece to its landing spot and locks it (no lock
+    /// delay), scoring 2×(level+1) per cell — the classic hard-drop bonus.
+    pub fn hard_drop(&mut self) {
+        if self.frozen() || self.game.is_clearing() {
+            return;
+        }
+        let d = self.game.drop_distance() as u32;
+        self.game.score += 2 * d * (self.game.level() + 1);
+        while !self.game.move_down() {}
+        self.lock_deadline_ms = None;
+        self.lock_resets = 0;
+        self.last_drop_ms = self.last_now_ms;
+        // The double-press's held tail must not fast-fall the next piece.
+        self.soft_drop = false;
+        self.soft_drop_armed = false;
+        self.stamp += 1;
+    }
+
+    /// Tracks whether down is held. While active, gravity accelerates to
+    /// `SOFT_DROP_MS` and each gravity row scores soft-drop points. Ignored
+    /// (until a release re-arms it) right after a hard drop.
+    pub fn set_soft_drop(&mut self, active: bool) {
+        if !active {
+            self.soft_drop_armed = true;
+        }
+        self.soft_drop = active && self.soft_drop_armed;
+    }
+
+    fn drop_interval(&self) -> u64 {
+        let base = LEVEL_DROP_MS[(self.game.level() as usize).min(LEVEL_DROP_MS.len() - 1)];
+        if self.soft_drop {
+            // Soft drop can only speed gravity up, never slow it down (at
+            // the top levels gravity is already faster than the soft drop).
+            base.min(SOFT_DROP_MS)
+        } else {
+            base
+        }
+    }
+
+    /// True while completed rows are blinking, with the current blink phase —
+    /// `Some(true)` = rows drawn highlighted, `Some(false)` = rows hidden.
+    pub fn clear_blink(&self, now_ms: u64) -> Option<bool> {
+        let start = self.clear_started_ms?;
+        Some((now_ms.saturating_sub(start) / CLEAR_BLINK_PHASE_MS).is_multiple_of(2))
+    }
+
+    /// Advances time: the sprint clock, the line-clear blink window, the
+    /// grounded-piece lock delay, and gravity. Returns whether the game state
+    /// changed. Pause gaps (> `PAUSE_GAP_MS` between ticks) don't advance the
+    /// sprint clock, and gravity resyncs instead of bursting.
+    pub fn tick(&mut self, now_ms: u64) -> bool {
+        let delta = now_ms.saturating_sub(self.last_now_ms);
+        self.last_now_ms = now_ms;
+        if self.frozen() {
+            return false;
+        }
+        if delta <= PAUSE_GAP_MS {
+            self.elapsed_ms += delta;
+        }
+
+        // Line-clear phase: hold gravity while the rows blink, then collapse.
+        if self.game.is_clearing() {
+            let started = *self.clear_started_ms.get_or_insert(now_ms);
+            if now_ms.saturating_sub(started) < CLEAR_BLINK_TOTAL_MS {
+                return false;
+            }
+            self.game.finish_clear();
+            self.clear_started_ms = None;
+            self.last_drop_ms = now_ms;
+            if self.mode == GameMode::Sprint && self.game.lines >= SPRINT_LINES {
+                self.sprint_done = true;
+            }
+            self.stamp += 1;
+            return true;
+        }
+
+        // Grounded: the lock delay owns the piece — gravity pauses while the
+        // player can still slide/rotate, then the piece locks.
+        if self.game.drop_distance() == 0 {
+            let deadline = *self.lock_deadline_ms.get_or_insert(now_ms + LOCK_DELAY_MS);
+            if now_ms < deadline {
+                return false;
+            }
+            self.game.move_down(); // locks (and may enter the clear phase)
+            self.lock_deadline_ms = None;
+            self.lock_resets = 0;
+            self.last_drop_ms = now_ms;
+            self.stamp += 1;
+            return true;
+        }
+        // Airborne again (slid off a ledge): the timer no longer applies.
+        self.lock_deadline_ms = None;
+
+        if now_ms.saturating_sub(self.last_drop_ms) < self.drop_interval() {
+            return false;
+        }
+        if self.soft_drop {
+            self.game.soft_drop();
+        } else {
+            self.game.move_down();
+        }
+        self.last_drop_ms = now_ms;
+        self.stamp += 1;
+        true
     }
 
     /// Returns the final result exactly once, the first time it's called
@@ -70,60 +298,12 @@ impl TetrisSession {
         })
     }
 
-    fn drop_interval(&self) -> u64 {
-        let base = LEVEL_DROP_MS[(self.game.level() as usize).min(LEVEL_DROP_MS.len() - 1)];
-        if self.soft_drop {
-            // Soft drop can only speed gravity up, never slow it down (at
-            // the top levels gravity is already faster than the soft drop).
-            base.min(SOFT_DROP_MS)
-        } else {
-            base
+    /// Returns the sprint finish time exactly once when the race is won.
+    pub fn take_sprint_result(&mut self) -> Option<u32> {
+        if !self.sprint_done || self.sprint_reported {
+            return None;
         }
-    }
-
-    /// Tracks whether down is held. While active, gravity accelerates to
-    /// `SOFT_DROP_MS` and each gravity row scores a soft-drop point.
-    pub fn set_soft_drop(&mut self, active: bool) {
-        self.soft_drop = active;
-    }
-
-    /// True while completed rows are blinking, with the current blink phase —
-    /// `Some(true)` = rows drawn highlighted, `Some(false)` = rows hidden.
-    pub fn clear_blink(&self, now_ms: u64) -> Option<bool> {
-        let start = self.clear_started_ms?;
-        Some((now_ms.saturating_sub(start) / CLEAR_BLINK_PHASE_MS).is_multiple_of(2))
-    }
-
-    /// Advances time: runs the line-clear blink window and gravity. Returns
-    /// whether the game state changed. If `now_ms` is far past the gravity
-    /// deadline (e.g. the game was paused behind the nav menu), a single drop
-    /// is applied and the timer resyncs — no burst of catch-up drops.
-    pub fn tick(&mut self, now_ms: u64) -> bool {
-        if self.game.is_game_over() {
-            return false;
-        }
-
-        // Line-clear phase: hold gravity while the rows blink, then collapse.
-        if self.game.is_clearing() {
-            let started = *self.clear_started_ms.get_or_insert(now_ms);
-            if now_ms.saturating_sub(started) < CLEAR_BLINK_TOTAL_MS {
-                return false;
-            }
-            self.game.finish_clear();
-            self.clear_started_ms = None;
-            self.last_drop_ms = now_ms;
-            return true;
-        }
-
-        if now_ms.saturating_sub(self.last_drop_ms) < self.drop_interval() {
-            return false;
-        }
-        if self.soft_drop {
-            self.game.soft_drop();
-        } else {
-            self.game.move_down();
-        }
-        self.last_drop_ms = now_ms;
-        true
+        self.sprint_reported = true;
+        Some(self.elapsed_ms.min(u32::MAX as u64) as u32)
     }
 }

@@ -1,0 +1,32 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Player-chosen game options, persisted by the firmware under their own
+//! flash key (game data, not settings — same handling as [`crate::scores`]).
+
+use serde::{Deserialize, Serialize};
+
+/// Highest selectable starting level.
+pub const MAX_START_LEVEL: u8 = 19;
+/// Highest selectable garbage height (rows), keeping spawn room clear.
+pub const MAX_GARBAGE_HEIGHT: u8 = 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TetrisOptions {
+    /// Level the game starts at — speed, scoring multiplier and palette all
+    /// follow it, classic style.
+    pub start_level: u8,
+    /// Rows of random garbage pre-filled at the bottom of the board.
+    pub garbage_height: u8,
+}
+
+impl TetrisOptions {
+    /// Clamped copy — guards values loaded from flash.
+    pub fn sanitized(self) -> Self {
+        Self {
+            start_level: self.start_level.min(MAX_START_LEVEL),
+            garbage_height: self.garbage_height.min(MAX_GARBAGE_HEIGHT),
+        }
+    }
+}

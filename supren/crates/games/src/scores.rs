@@ -37,6 +37,61 @@ pub struct HighScores {
     pub entries: [ScoreEntry; NUM_SCORES],
 }
 
+/// One finished sprint. `time_ms == 0` marks an empty slot.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SprintEntry {
+    pub time_ms: u32,
+    pub level: u8,
+    /// Player initials, classic arcade style (ASCII uppercase).
+    pub initials: [u8; 3],
+}
+
+impl Default for SprintEntry {
+    fn default() -> Self {
+        Self {
+            time_ms: 0,
+            level: 0,
+            initials: *b"AAA",
+        }
+    }
+}
+
+/// Top-N sprint table for one game — sorted ascending by time (lower is
+/// better), empty slots (0) last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SprintScores {
+    pub entries: [SprintEntry; NUM_SCORES],
+}
+
+impl SprintScores {
+    /// Whether a finished sprint with `time_ms` would make the table.
+    pub fn would_place(&self, time_ms: u32) -> bool {
+        time_ms > 0
+            && self
+                .entries
+                .iter()
+                .any(|e| e.time_ms == 0 || time_ms < e.time_ms)
+    }
+
+    /// Inserts `entry` at its rank if it beats an existing slot (or fills an
+    /// empty one). Returns true if the table changed.
+    pub fn submit(&mut self, entry: SprintEntry) -> bool {
+        if entry.time_ms == 0 {
+            return false;
+        }
+        let Some(rank) = self
+            .entries
+            .iter()
+            .position(|e| e.time_ms == 0 || entry.time_ms < e.time_ms)
+        else {
+            return false;
+        };
+        self.entries[rank..].rotate_right(1);
+        self.entries[rank] = entry;
+        true
+    }
+}
+
 impl HighScores {
     /// Whether a game ending with `score` would make the table — checked
     /// before asking the player for initials.
