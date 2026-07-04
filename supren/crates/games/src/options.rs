@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Highest selectable starting level.
-pub const MAX_START_LEVEL: u8 = 19;
+pub const MAX_START_LEVEL: u8 = 20;
 /// Highest selectable garbage height (rows), keeping spawn room clear.
 pub const MAX_GARBAGE_HEIGHT: u8 = 10;
 

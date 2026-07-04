@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Tetris game core, originally adapted from `no_std_tetris` by Petr Gadorek
-//! (<https://github.com/Hahihula/no_std_tetris>), MIT licensed — see
-//! `LICENSE-MIT` in this crate. Extended well beyond upstream with classic
+//! (<https://github.com/Hahihula/no_std_tetris>), Extended well beyond upstream with classic
 //! Tetris mechanics: guideline piece colors, next-piece preview, NES-style
 //! scoring (line clears × level multiplier, soft-drop points), levels every
 //! 10 lines, and a two-phase line clear (full rows are held in a `clearing`

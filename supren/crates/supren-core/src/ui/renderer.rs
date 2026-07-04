@@ -1348,9 +1348,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             self.pending_initials_entry = Some(PendingResult::Marathon(entry));
                             self.menu_system.goto_page(MenuState::TetrisInitials);
                         } else {
-                            // Doesn't place: dwell, then show the table
-                            // (with this score below it).
-                            self.game_over_at_ms = Some(now_ms);
+                            // Doesn't place: skip initials, show table immediately.
+                            self.hs_view = high_scores::VIEW_MARATHON;
+                            self.menu_system.goto_page(MenuState::HighScores);
                         }
                     } else {
                         // Sprint top-out: nothing to submit — dwell, then
