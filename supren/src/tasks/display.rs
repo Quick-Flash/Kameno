@@ -305,34 +305,30 @@ pub async fn display_task(
             renderer.set_sprint_scores(sprint_scores);
         }
 
-        if let Some(entry) = renderer.take_pending_sprint() {
-            if sprint_scores.submit(entry) {
-                match try_queue_flash_write(SPRINT_SCORES_KEY, &sprint_scores) {
-                    Ok(()) => defmt::info!("sprint time {} queued for flash", entry.time_ms),
-                    Err(e) => {
-                        defmt::warn!("sprint save failed: {:?}", defmt::Debug2Format(&e))
-                    }
-                }
-                renderer.set_sprint_scores(sprint_scores);
+        if let Some(entry) = renderer.take_pending_sprint()
+            && sprint_scores.submit(entry)
+        {
+            match try_queue_flash_write(SPRINT_SCORES_KEY, &sprint_scores) {
+                Ok(()) => defmt::info!("sprint time {} queued for flash", entry.time_ms),
+                Err(e) => defmt::warn!("sprint save failed: {:?}", defmt::Debug2Format(&e)),
             }
+            renderer.set_sprint_scores(sprint_scores);
         }
 
-        if let Some(opts) = renderer.take_pending_tetris_options() {
-            if let Err(e) = try_queue_flash_write(TETRIS_OPTIONS_KEY, &opts) {
-                defmt::warn!("tetris options save failed: {:?}", defmt::Debug2Format(&e));
-            }
+        if let Some(opts) = renderer.take_pending_tetris_options()
+            && let Err(e) = try_queue_flash_write(TETRIS_OPTIONS_KEY, &opts)
+        {
+            defmt::warn!("tetris options save failed: {:?}", defmt::Debug2Format(&e));
         }
 
-        if let Some(entry) = renderer.take_pending_score() {
-            if high_scores.submit(entry) {
-                match try_queue_flash_write(GAME_SCORES_KEY, &high_scores) {
-                    Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
-                    Err(e) => {
-                        defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e))
-                    }
-                }
-                renderer.set_high_scores(high_scores);
+        if let Some(entry) = renderer.take_pending_score()
+            && high_scores.submit(entry)
+        {
+            match try_queue_flash_write(GAME_SCORES_KEY, &high_scores) {
+                Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
+                Err(e) => defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e)),
             }
+            renderer.set_high_scores(high_scores);
         }
 
         if let Some(result) = renderer.take_calib_result() {
