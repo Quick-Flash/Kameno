@@ -20,14 +20,16 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, game_initials, game_pause, game_scores, games as games_menu,
-    main_menu, nav_menu, profile_select, settings, settings_group, snake as page_snake, snake_menu,
-    snake_options, startup, tetris as page_tetris, tetris_menu, tetris_options,
+    about, calibration as page_cal, game2048 as page_2048, game2048_menu, game_initials,
+    game_pause, game_scores, games as games_menu, main_menu, nav_menu, profile_select, settings,
+    settings_group, snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris,
+    tetris_menu, tetris_options,
 };
 use supren_games::{
-    GameId, GameMode, HighScores, ScoreEntry, Snake, SnakeOptions, SprintEntry, SprintScores,
-    TetrisOptions, TetrisSession,
+    Game2048, GameId, GameMode, HighScores, ScoreEntry, Snake, SnakeOptions, SprintEntry,
+    SprintScores, TetrisOptions, TetrisSession,
 };
+use supren_games::game2048::Move as Move2048;
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
 /// table when the score didn't place (retry still works during the dwell).
@@ -52,6 +54,7 @@ enum PendingResult {
 enum GameSession {
     Tetris(TetrisSession),
     Snake(Snake),
+    Game2048(Game2048),
 }
 
 impl GameSession {
@@ -59,6 +62,7 @@ impl GameSession {
         match self {
             Self::Tetris(s) => s.game.is_game_over() || s.is_sprint_done(),
             Self::Snake(s) => s.game_over,
+            Self::Game2048(s) => s.game_over,
         }
     }
 
@@ -83,6 +87,7 @@ impl GameSession {
                 (s.stamp() as u64) | (blink << 32) | (pulse << 33) | (clock_ds << 34)
             }
             Self::Snake(s) => s.stamp() as u64 | (1 << 62),
+            Self::Game2048(s) => s.stamp() as u64 | (1 << 61),
         }
     }
 }
@@ -548,6 +553,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.active_game {
             GameId::Tetris => tetris_options::ITEM_COUNT,
             GameId::Snake => snake_options::ITEM_COUNT,
+            GameId::Game2048 => 0, // no options page
         }
     }
 
@@ -556,6 +562,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.active_game {
             GameId::Tetris => tetris_options::ITEM_BACK,
             GameId::Snake => snake_options::ITEM_BACK,
+            GameId::Game2048 => 0,
         }
     }
 
@@ -585,6 +592,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 _ => {}
             },
+            GameId::Game2048 => {}
         }
     }
 
@@ -605,6 +613,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.active_game {
             GameId::Tetris => self.pending_opts = Some(self.tetris_opts),
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
+            GameId::Game2048 => {}
         }
     }
 
@@ -816,6 +825,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             self.menu_system.goto_page(MenuState::GameOptions);
                         }
                         snake_menu::ITEM_SCORES => {
+                            self.last_game_score = None;
+                            self.hs_view = game_scores::VIEW_MARATHON;
+                            self.menu_system.goto_page(MenuState::GameScores);
+                        }
+                        _ => self.menu_system.goto_page(MenuState::Games),
+                    },
+                    GameId::Game2048 => match self.tmenu_sel {
+                        game2048_menu::ITEM_START => {
+                            self.session = None;
+                            self.menu_system.goto_page(MenuState::GamePlay);
+                        }
+                        game2048_menu::ITEM_SCORES => {
                             self.last_game_score = None;
                             self.hs_view = game_scores::VIEW_MARATHON;
                             self.menu_system.goto_page(MenuState::GameScores);
@@ -1375,8 +1396,29 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.session {
             Some(GameSession::Tetris(_)) => self.tetris_input(c),
             Some(GameSession::Snake(_)) => self.snake_input(c),
+            Some(GameSession::Game2048(_)) => self.game2048_input(c),
             None => false,
         }
+    }
+
+    /// Maps raw controls to a 2048 slide: each d-pad press is one move.
+    fn game2048_input(&mut self, c: UIControls) -> bool {
+        let Some(GameSession::Game2048(g)) = self.session.as_mut() else {
+            return false;
+        };
+        let pressed = |b: ButtonAction| matches!(b, ButtonAction::Pressed);
+        let mv = if pressed(c.up) {
+            Move2048::Up
+        } else if pressed(c.down) {
+            Move2048::Down
+        } else if pressed(c.left) {
+            Move2048::Left
+        } else if pressed(c.right) {
+            Move2048::Right
+        } else {
+            return false;
+        };
+        g.make_move(mv)
     }
 
     /// Maps raw controls to Snake steering: d-pad sets an absolute heading
@@ -1506,6 +1548,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             (&self.session, self.active_game),
             (Some(GameSession::Tetris(_)), GameId::Tetris)
                 | (Some(GameSession::Snake(_)), GameId::Snake)
+                | (Some(GameSession::Game2048(_)), GameId::Game2048)
         );
         if !matches_active {
             self.session = Some(match self.active_game {
@@ -1519,6 +1562,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.snake_needs_full = true;
                     GameSession::Snake(Snake::with_size(now_ms, w, h, self.snake_opts.wrap))
                 }
+                GameId::Game2048 => GameSession::Game2048(Game2048::new(now_ms)),
             });
         }
     }
@@ -1584,6 +1628,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                 }
             }
+            Some(GameSession::Game2048(s)) => {
+                if let Some(entry) = s.take_game_over_score() {
+                    self.last_game_score = Some(entry.score);
+                    if self.scores[GameId::Game2048.index()].would_place(entry.score) {
+                        self.initials = *b"AAA";
+                        self.initials_cursor = 0;
+                        self.pending_initials_entry = Some(PendingResult::Points {
+                            game: GameId::Game2048,
+                            entry,
+                        });
+                        self.menu_system.goto_page(MenuState::GameInitials);
+                    } else {
+                        self.hs_view = game_scores::VIEW_MARATHON;
+                        self.menu_system.goto_page(MenuState::GameScores);
+                    }
+                }
+            }
             None => {}
         }
 
@@ -1629,6 +1690,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     Some(GameSession::Snake(s)) => {
                         s.tick(now_ms);
                     }
+                    // 2048 is turn-based: state changes only on input.
+                    Some(GameSession::Game2048(_)) => {}
                     None => {}
                 }
                 self.handle_game_endings(now_ms);
@@ -1675,6 +1738,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.active_game {
             GameId::Tetris => tetris_menu::ITEM_COUNT,
             GameId::Snake => snake_menu::ITEM_COUNT,
+            GameId::Game2048 => game2048_menu::ITEM_COUNT,
         }
     }
 
@@ -1832,6 +1896,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         // Snake repaints its own HUD + board (different regions
                         // than tetris) — mark the whole frame so the top strip
                         // and board actually re-transmit each step.
+                        dirty_rows = Some((0, DISPLAY_HEIGHT));
+                    }
+                    GameId::Game2048 => {
+                        // 2048 draws its HUD + board directly (not region-gated,
+                        // and GamePlay's WidgetStates is tetris-shaped), so just
+                        // mark the frame for re-transmit each move.
                         dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
                 },
@@ -2062,6 +2132,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             self.scores[GameId::Tetris.index()].entries[0].score,
                             self.sprint_scores.entries[0].time_ms,
                         ),
+                        Some(GameSession::Game2048(s)) => {
+                            let best = self.scores[GameId::Game2048.index()].entries[0].score;
+                            page_2048::render(&mut ui, s, best);
+                        }
                         Some(GameSession::Snake(s)) => {
                             let best = self.scores[GameId::Snake.index()].entries[0].score;
                             // Snake is single-buffered, so the persistent buffer
@@ -2119,12 +2193,21 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             table: &self.scores[GameId::Tetris.index()],
                             your_score: self.last_game_score,
                             sub_unit: "lines",
+                            show_level: true,
                         },
                         (GameId::Snake, _) => game_scores::Model::Points {
                             header: b"SNAKE",
                             table: &self.scores[GameId::Snake.index()],
                             your_score: self.last_game_score,
                             sub_unit: "food",
+                            show_level: false,
+                        },
+                        (GameId::Game2048, _) => game_scores::Model::Points {
+                            header: b"2048",
+                            table: &self.scores[GameId::Game2048.index()],
+                            your_score: self.last_game_score,
+                            sub_unit: "best",
+                            show_level: false,
                         },
                     };
                     // The view toggle hint only applies where two views exist.
@@ -2138,6 +2221,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 MenuState::GameMenu => match self.active_game {
                     GameId::Tetris => tetris_menu::render(&mut ui, self.tmenu_sel),
                     GameId::Snake => snake_menu::render(&mut ui, self.tmenu_sel),
+                    GameId::Game2048 => game2048_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
                     GameId::Tetris => tetris_options::render(
@@ -2152,6 +2236,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.gopt_sel,
                         self.gopt_editing,
                     ),
+                    // 2048 has no options page; never navigated here.
+                    GameId::Game2048 => {}
                 },
                 MenuState::GameInitials => {
                     let mut value: heapless::String<16> = heapless::String::new();

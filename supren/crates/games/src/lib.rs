@@ -9,6 +9,7 @@
 #![no_std]
 
 pub mod color;
+pub mod game2048;
 pub mod options;
 pub mod rng;
 pub mod scores;
@@ -17,6 +18,7 @@ pub mod snake;
 pub mod tetris;
 
 pub use color::Color;
+pub use game2048::Game2048;
 pub use options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, SnakeOptions, SnakeSize, TetrisOptions};
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use session::{GameMode, SPRINT_LINES, TetrisSession};
@@ -29,15 +31,17 @@ pub use snake::Snake;
 pub enum GameId {
     Tetris,
     Snake,
+    Game2048,
 }
 
 impl GameId {
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 3;
 
     pub fn index(self) -> usize {
         match self {
             Self::Tetris => 0,
             Self::Snake => 1,
+            Self::Game2048 => 2,
         }
     }
 }
@@ -555,6 +559,60 @@ mod tests {
         now += 300;
         s.tick(now);
         assert!(s.game_over, "folded into own body");
+    }
+
+    #[test]
+    fn test_2048_new_has_two_tiles() {
+        use game2048::Game2048;
+        let g = Game2048::new(7);
+        let tiles = g.board.iter().flatten().filter(|&&v| v != 0).count();
+        assert_eq!(tiles, 2);
+        assert!(g.board.iter().flatten().all(|&v| v == 0 || v == 2 || v == 4));
+    }
+
+    #[test]
+    fn test_2048_slide_merge_and_score() {
+        use game2048::{Game2048, Move};
+        let mut g = Game2048::new(1);
+        g.board = [[2, 2, 4, 4], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        g.score = 0;
+        assert!(g.make_move(Move::Left));
+        assert_eq!(g.board[0][0], 4);
+        assert_eq!(g.board[0][1], 8);
+        assert_eq!(g.score, 12);
+        g.board = [[2, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        assert!(!g.make_move(Move::Left));
+    }
+
+    #[test]
+    fn test_2048_merges_once_per_move() {
+        use game2048::{Game2048, Move};
+        let mut g = Game2048::new(1);
+        g.board = [[2, 2, 2, 2], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        g.score = 0;
+        assert!(g.make_move(Move::Left));
+        assert_eq!(g.board[0][0], 4);
+        assert_eq!(g.board[0][1], 4);
+        assert_eq!(g.board[0][2], 0);
+        assert_eq!(g.score, 8);
+    }
+
+    #[test]
+    fn test_2048_no_move_when_stuck() {
+        use game2048::{Game2048, Move};
+        let mut g = Game2048::new(1);
+        g.board = [[2, 4, 2, 4], [4, 2, 4, 2], [2, 4, 2, 4], [4, 2, 4, 2]];
+        assert!(!g.make_move(Move::Left), "no move possible on a checkerboard");
+        assert!(!g.game_over, "game_over is only set after a real move");
+    }
+
+    #[test]
+    fn test_2048_up_merges_columns() {
+        use game2048::{Game2048, Move};
+        let mut g = Game2048::new(1);
+        g.board = [[2, 0, 0, 0], [2, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+        assert!(g.make_move(Move::Up));
+        assert_eq!(g.board[0][0], 4, "column merged upward");
     }
 
     #[test]

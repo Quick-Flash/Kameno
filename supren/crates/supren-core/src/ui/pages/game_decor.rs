@@ -12,7 +12,7 @@ use embedded_graphics::prelude::Point;
 use matrix_gui::prelude::*;
 use supren_games::GameId;
 
-use super::{snake_theme, tetris_theme};
+use super::{game2048_theme, snake_theme, tetris_theme};
 
 /// Draws the active game's bottom-of-menu decoration at `top_left`.
 pub(crate) fn draw<D>(game: GameId, ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
@@ -22,5 +22,6 @@ where
     match game {
         GameId::Tetris => tetris_theme::draw_stack(ui, top_left),
         GameId::Snake => snake_theme::draw_snake(ui, top_left),
+        GameId::Game2048 => game2048_theme::draw_2048_decor(ui, top_left),
     }
 }

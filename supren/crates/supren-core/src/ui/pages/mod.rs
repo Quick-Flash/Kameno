@@ -12,6 +12,9 @@
 pub mod about;
 pub mod board;
 pub mod calibration;
+pub mod game2048;
+pub mod game2048_menu;
+pub mod game2048_theme;
 pub mod game_decor;
 pub mod game_initials;
 pub mod game_pause;

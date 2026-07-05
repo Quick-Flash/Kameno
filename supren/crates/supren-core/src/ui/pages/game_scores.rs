@@ -40,6 +40,9 @@ pub enum Model<'a> {
         your_score: Option<u32>,
         /// Unit label for the sub-line, e.g. "lines" or "food".
         sub_unit: &'static str,
+        /// Whether to prefix the sub-line with the level (`L{n}`). Games with
+        /// no levels (e.g. 2048, where `lines` carries the best tile) omit it.
+        show_level: bool,
     },
     /// A best-times table (tetris sprint).
     Times {
@@ -112,13 +115,20 @@ where
                 (e.initials, v, sub, e.time_ms == 0)
             }
             Model::Points {
-                table, sub_unit, ..
+                table,
+                sub_unit,
+                show_level,
+                ..
             } => {
                 let e = &table.entries[i];
                 let mut v: String<16> = String::new();
                 let _ = write!(v, "{}", e.score);
                 let mut sub: String<20> = String::new();
-                let _ = write!(sub, "L{}  {} {}", e.level, e.lines, sub_unit);
+                if *show_level {
+                    let _ = write!(sub, "L{}  {} {}", e.level, e.lines, sub_unit);
+                } else {
+                    let _ = write!(sub, "{} {}", e.lines, sub_unit);
+                }
                 (e.initials, v, sub, e.score == 0)
             }
         };

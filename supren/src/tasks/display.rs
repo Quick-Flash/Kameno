@@ -13,8 +13,9 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY, SPRINT_SCORES_KEY,
-    TETRIS_OPTIONS_KEY, game_scores_key, get_cached_app_cache, load_value, try_queue_flash_write,
+    CACHE_UPDATE_COUNT, GAME2048_SCORES_KEY, GAME_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY,
+    SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY, game_scores_key, get_cached_app_cache, load_value,
+    try_queue_flash_write,
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -297,6 +298,7 @@ pub async fn display_task(
             for (game, key) in [
                 (supren_games::GameId::Tetris, GAME_SCORES_KEY),
                 (supren_games::GameId::Snake, SNAKE_SCORES_KEY),
+                (supren_games::GameId::Game2048, GAME2048_SCORES_KEY),
             ] {
                 game_scores[game.index()] = load_value(key).await.unwrap_or_default();
                 renderer.set_high_scores(game, game_scores[game.index()]);

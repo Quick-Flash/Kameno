@@ -267,12 +267,15 @@ pub const SPRINT_SCORES_KEY: u16 = 0x4002;
 pub const SNAKE_SCORES_KEY: u16 = 0x4003;
 /// Storage key for the player's snake options (`supren_games::SnakeOptions`).
 pub const SNAKE_OPTIONS_KEY: u16 = 0x4004;
+/// Storage key for the 2048 high-score table (`supren_games::HighScores`).
+pub const GAME2048_SCORES_KEY: u16 = 0x4005;
 
 /// Flash key for a game's points table.
 pub fn game_scores_key(game: supren_games::GameId) -> u16 {
     match game {
         supren_games::GameId::Tetris => GAME_SCORES_KEY,
         supren_games::GameId::Snake => SNAKE_SCORES_KEY,
+        supren_games::GameId::Game2048 => GAME2048_SCORES_KEY,
     }
 }
 
