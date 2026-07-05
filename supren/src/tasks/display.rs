@@ -13,8 +13,8 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY,
-    get_cached_app_cache, load_value, try_queue_flash_write,
+    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY, SPRINT_SCORES_KEY,
+    TETRIS_OPTIONS_KEY, game_scores_key, get_cached_app_cache, load_value, try_queue_flash_write,
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -175,13 +175,13 @@ pub async fn display_task(
 
     renderer.set_descriptor_table(all_setting_descriptors());
 
-    // High-score table lives under its own flash key, outside the settings
-    // registry. Loaded lazily on the first event-loop pass below rather than
-    // here — same runtime context as the profile-name flash reads. (An init
-    // load was once suspected of a boot hard fault; the true cause turned out
-    // to be a codegen-units=1 miscompile — see the root Cargo.toml — but the
-    // lazy load is harmless and keeps task init lean, so it stays.)
-    let mut high_scores = supren_games::HighScores::default();
+    // Score tables live under their own flash keys (one per game), outside
+    // the settings registry. Loaded lazily on the first event-loop pass below
+    // rather than here — same runtime context as the profile-name flash
+    // reads. (An init load was once suspected of a boot hard fault; the true
+    // cause turned out to be a codegen-units=1 miscompile — see the root
+    // Cargo.toml — but the lazy load is harmless and keeps task init lean.)
+    let mut game_scores = [supren_games::HighScores::default(); supren_games::GameId::COUNT];
     let mut sprint_scores = supren_games::SprintScores::default();
     let mut high_scores_loaded = false;
 
@@ -207,7 +207,7 @@ pub async fn display_task(
     let mut input_received = false;
     // Whether the previous frame used single-buffer (list) mode, so we can set
     // up / tear down the hardware vertical scroll region on the transition.
-    let mut prev_single_buffer = false;
+    let mut prev_hw_scroll = false;
     // Last VSCSAD value written, to avoid redundant register writes.
     let mut last_vscsad: u16 = SCROLL_BASE;
 
@@ -294,10 +294,20 @@ pub async fn display_task(
 
         if !high_scores_loaded {
             high_scores_loaded = true;
-            high_scores = load_value(GAME_SCORES_KEY).await.unwrap_or_default();
-            renderer.set_high_scores(high_scores);
+            for (game, key) in [
+                (supren_games::GameId::Tetris, GAME_SCORES_KEY),
+                (supren_games::GameId::Snake, SNAKE_SCORES_KEY),
+            ] {
+                game_scores[game.index()] = load_value(key).await.unwrap_or_default();
+                renderer.set_high_scores(game, game_scores[game.index()]);
+            }
             renderer.set_tetris_options(
                 load_value::<supren_games::TetrisOptions>(TETRIS_OPTIONS_KEY)
+                    .await
+                    .unwrap_or_default(),
+            );
+            renderer.set_snake_options(
+                load_value::<supren_games::SnakeOptions>(SNAKE_OPTIONS_KEY)
                     .await
                     .unwrap_or_default(),
             );
@@ -321,14 +331,20 @@ pub async fn display_task(
             defmt::warn!("tetris options save failed: {:?}", defmt::Debug2Format(&e));
         }
 
-        if let Some(entry) = renderer.take_pending_score()
-            && high_scores.submit(entry)
+        if let Some(opts) = renderer.take_pending_snake_options()
+            && let Err(e) = try_queue_flash_write(SNAKE_OPTIONS_KEY, &opts)
         {
-            match try_queue_flash_write(GAME_SCORES_KEY, &high_scores) {
+            defmt::warn!("snake options save failed: {:?}", defmt::Debug2Format(&e));
+        }
+
+        if let Some((game, entry)) = renderer.take_pending_score()
+            && game_scores[game.index()].submit(entry)
+        {
+            match try_queue_flash_write(game_scores_key(game), &game_scores[game.index()]) {
                 Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
                 Err(e) => defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e)),
             }
-            renderer.set_high_scores(high_scores);
+            renderer.set_high_scores(game, game_scores[game.index()]);
         }
 
         if let Some(result) = renderer.take_calib_result() {
@@ -387,8 +403,11 @@ pub async fn display_task(
         // Set up the hardware vertical scroll region when entering the list
         // page, and tear it down (restore full-screen, no scroll) when leaving.
         let single_buffer = renderer.wants_single_buffer();
-        if single_buffer != prev_single_buffer {
-            if single_buffer {
+        // Hardware vertical scroll is settings-only; a single-buffered page
+        // (e.g. Snake) must NOT enable it or the whole frame would shift.
+        let hw_scroll = renderer.wants_hw_scroll();
+        if hw_scroll != prev_hw_scroll {
+            if hw_scroll {
                 disp.set_vertical_scroll_region(SCROLL_TFA, SCROLL_BFA)
                     .await
                     .ok();
@@ -398,7 +417,7 @@ pub async fn display_task(
                 disp.set_vertical_scroll_offset(0).await.ok();
                 disp.set_vertical_scroll_region(0, 0).await.ok();
             }
-            prev_single_buffer = single_buffer;
+            prev_hw_scroll = hw_scroll;
         }
 
         if single_buffer {

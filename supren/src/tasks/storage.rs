@@ -263,6 +263,18 @@ pub const GAME_SCORES_KEY: u16 = 0x4000;
 pub const TETRIS_OPTIONS_KEY: u16 = 0x4001;
 /// Storage key for the sprint best-times table (`supren_games::SprintScores`).
 pub const SPRINT_SCORES_KEY: u16 = 0x4002;
+/// Storage key for the snake high-score table (`supren_games::HighScores`).
+pub const SNAKE_SCORES_KEY: u16 = 0x4003;
+/// Storage key for the player's snake options (`supren_games::SnakeOptions`).
+pub const SNAKE_OPTIONS_KEY: u16 = 0x4004;
+
+/// Flash key for a game's points table.
+pub fn game_scores_key(game: supren_games::GameId) -> u16 {
+    match game {
+        supren_games::GameId::Tetris => GAME_SCORES_KEY,
+        supren_games::GameId::Snake => SNAKE_SCORES_KEY,
+    }
+}
 
 /// Non-blocking: serialize `value` and push to the flash write queue.
 pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> StorageResult<()> {

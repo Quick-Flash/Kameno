@@ -8,15 +8,39 @@
 
 #![no_std]
 
+pub mod color;
 pub mod options;
 pub mod rng;
 pub mod scores;
 pub mod session;
+pub mod snake;
 pub mod tetris;
 
-pub use options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, TetrisOptions};
+pub use color::Color;
+pub use options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, SnakeOptions, SnakeSize, TetrisOptions};
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use session::{GameMode, SPRINT_LINES, TetrisSession};
+pub use snake::Snake;
+
+/// Which game — the UI routes its shared flow pages (start menu, gameplay,
+/// pause, scores, initials) on this. Adding a game: add a variant, a core
+/// module, its two pages, and a scores key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameId {
+    Tetris,
+    Snake,
+}
+
+impl GameId {
+    pub const COUNT: usize = 2;
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Tetris => 0,
+            Self::Snake => 1,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -421,6 +445,116 @@ mod tests {
         }));
         let times: [u32; 5] = core::array::from_fn(|i| t.entries[i].time_ms);
         assert_eq!(times, [60_000, 65_000, 75_000, 90_000, 0]);
+    }
+
+    #[test]
+    fn test_snake_moves_grows_and_dies() {
+        use snake::{Direction, Snake};
+
+        let mut s = Snake::new(0);
+        assert_eq!(s.len, 3);
+        let head0 = s.segment(0);
+        // One step per interval, heading up.
+        assert!(!s.tick(100), "before the step interval");
+        assert!(s.tick(310));
+        assert_eq!(s.segment(0), (head0.0, head0.1 - 1));
+
+        // Reversal (down while heading up) is rejected at application time.
+        s.set_direction(Direction::Down);
+        let head1 = s.segment(0);
+        assert!(s.tick(620));
+        assert_eq!(s.segment(0), (head1.0, head1.1 - 1), "still heading up");
+
+        // Eating: plant food directly above the head.
+        let head2 = s.segment(0);
+        s.food = (head2.0, head2.1 - 1);
+        let (len0, score0) = (s.len, s.score);
+        assert!(s.tick(930));
+        assert_eq!(s.len, len0 + 1);
+        assert_eq!(s.score, score0 + snake::FOOD_SCORE);
+        assert_eq!(s.foods, 1);
+
+        // Wall: drive up until the top kills it.
+        let mut now = 930;
+        while !s.game_over {
+            now += 300;
+            s.tick(now);
+            assert!(now < 30_000, "should have hit the wall");
+        }
+        let e = s.take_game_over_score().expect("reports once");
+        assert_eq!(e.score, s.score);
+        assert!(s.take_game_over_score().is_none());
+        // Default game is 10×20.
+        assert_eq!((12, 16), (s.width(), s.height()));
+    }
+
+    #[test]
+    fn test_snake_size_presets_and_bounds() {
+        use options::SnakeSize;
+        use snake::Snake;
+        assert_eq!(SnakeSize::Small.dims(), (12, 16));
+        assert_eq!(SnakeSize::default(), SnakeSize::Small);
+        assert_eq!(SnakeSize::Small.next(), SnakeSize::Medium);
+        assert_eq!(SnakeSize::Large.next(), SnakeSize::Small);
+
+        let (w, h) = SnakeSize::Large.dims();
+        let mut s = Snake::with_size(0, w, h, false);
+        assert_eq!((s.width(), s.height()), (w, h));
+        // Play stays within the chosen bounds: drive right into the wall.
+        let mut now = 0;
+        while !s.game_over {
+            s.set_direction(snake::Direction::Right);
+            now += 300;
+            s.tick(now);
+            assert!(now < 30_000);
+        }
+        // The wall it hit is the chosen width, not the max.
+        assert!(s.segment(0).0 < w);
+    }
+
+    #[test]
+    fn test_snake_wrap_edges() {
+        use snake::{Direction, Snake};
+        // Wrap mode: driving off the left edge re-enters from the right.
+        let mut s = Snake::with_size(0, 12, 16, true);
+        s.food = (11, 15); // off the leftward path, so no growth
+        assert_eq!(s.segment(0), (6, 8));
+        s.set_direction(Direction::Left);
+        let mut now = 0;
+        // 6 steps reach column 0; the 7th wraps to column 11.
+        for _ in 0..7 {
+            now += 300;
+            s.tick(now);
+        }
+        assert!(!s.game_over, "wrap mode never dies on a wall");
+        assert_eq!(s.segment(0), (11, 8), "re-entered from the far edge");
+    }
+
+    #[test]
+    fn test_snake_self_collision() {
+        use snake::{Direction, Snake};
+
+        let mut s = Snake::new(0);
+        // Grow enough to be able to hit ourselves: feed 4 foods manually.
+        let mut now = 0;
+        for _ in 0..4 {
+            let head = s.segment(0);
+            s.food = (head.0, head.1 - 1);
+            now += 300;
+            assert!(s.tick(now));
+        }
+        assert_eq!(s.len, 7);
+        // Tight left-down-right turn folds the head back into the body.
+        s.set_direction(Direction::Left);
+        now += 300;
+        s.tick(now);
+        s.set_direction(Direction::Down);
+        now += 300;
+        s.tick(now);
+        s.set_direction(Direction::Right);
+        now += 300;
+        s.tick(now);
+        assert!(s.game_over, "folded into own body");
     }
 
     #[test]

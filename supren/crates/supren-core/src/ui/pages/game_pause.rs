@@ -7,11 +7,12 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use matrix_gui::prelude::*;
-use supren_games::tetris::Color;
+use supren_games::{Color, GameId};
 
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
-use crate::ui::pages::tetris_theme::{
-    STACK_H, draw_block_word, draw_menu_button, draw_stack, word_width,
+use crate::ui::display::{ACCENT_TITLE, BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
+use crate::ui::pages::game_decor;
+use crate::ui::pages::game_theme::{
+    DECOR_H, draw_block_word, draw_menu_button, draw_title_text, word_width,
 };
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
@@ -40,16 +41,25 @@ pub enum PauseAction {
     Quit,
 }
 
-/// In-game pause menu, in the game's own visual language: block-letter
-/// "PAUSED", themed block-bar buttons, and the locked-piece stack.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, selected: usize, activate: bool) -> Option<PauseAction>
+/// In-game pause menu, in the active game's visual language: block-letter
+/// "PAUSED", themed block-bar buttons, and that game's own decoration.
+pub fn render<D>(
+    ui: &mut Ui<'_, D, Rgb565>,
+    game: GameId,
+    selected: usize,
+    activate: bool,
+) -> Option<PauseAction>
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    // Raw-primitive decorations — see tetris_menu for the redraw rationale.
-    let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
-    draw_block_word(ui, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
-    draw_stack(ui, Point::new(0, 296 - STACK_H));
+    // Header: block letters are Tetris's signature; other games get plain text.
+    if game == GameId::Tetris {
+        let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
+        draw_block_word(ui, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
+    } else {
+        draw_title_text(ui, "PAUSED", 34, ACCENT_TITLE);
+    }
+    game_decor::draw(game, ui, Point::new(0, 296 - DECOR_H));
 
     for (i, (label, color)) in ITEMS.iter().enumerate() {
         draw_menu_button(ui, item_rect(i), label, *color, i == selected);

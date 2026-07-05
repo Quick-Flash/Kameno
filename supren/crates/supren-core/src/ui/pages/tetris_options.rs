@@ -14,9 +14,10 @@ use supren_games::TetrisOptions;
 use supren_games::tetris::Color;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
-use crate::ui::pages::tetris_theme::{
-    STACK_H, draw_block_word, draw_menu_button, draw_option_row, draw_stack, word_width,
+use crate::ui::pages::game_theme::{
+    DECOR_H, draw_block_word, draw_menu_button, draw_option_row, word_width,
 };
+use crate::ui::pages::tetris_theme::draw_stack;
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
 
@@ -43,7 +44,7 @@ where
 {
     let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
     draw_block_word(ui, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
-    draw_stack(ui, Point::new(0, 296 - STACK_H));
+    draw_stack(ui, Point::new(0, 296 - DECOR_H));
 
     let rows: [(&str, u8, Color); 2] = [
         ("LEVEL", opts.start_level, Color::Cyan),

@@ -45,7 +45,9 @@ supren/               # Firmware binary (no_std, thumbv8m target)
     driver/           # Low-level hardware drivers (MCP23017, DFPlayer, NeoPixel)
     tasks/            # Embassy async tasks (display, mcp23017, usb_serial, etc.)
   crates/
-    games/            # supren-games: games subsystem (Tetris core, RNG, session/gravity)
+    games/            # supren-games: games subsystem (Tetris, Snake, shared palette/scores/RNG)
+                      #   adding a game: GameId variant + core module + menu/play pages + a flash key;
+                      #   pause/scores/initials/game-over flows are shared, routed on the renderer's active_game
     supren-core/      # Hardware-agnostic logic (settings types, IO abstractions, UI data)
     supren-protocol/  # Binary USB protocol (codec, frames, messages, entity descriptors)
     supren-protocol-derive/  # #[derive(Protocol)] proc macro

@@ -10,9 +10,8 @@ use matrix_gui::prelude::*;
 use supren_games::tetris::Color;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
-use crate::ui::pages::tetris_theme::{
-    STACK_H, draw_block_word, draw_menu_button, draw_stack, word_width,
-};
+use crate::ui::pages::game_theme::{DECOR_H, draw_block_word, draw_menu_button, word_width};
+use crate::ui::pages::tetris_theme::draw_stack;
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
 
@@ -43,7 +42,7 @@ where
     // redraws are cheap and always correct.
     let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
     draw_block_word(ui, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
-    draw_stack(ui, Point::new(0, 296 - STACK_H));
+    draw_stack(ui, Point::new(0, 296 - DECOR_H));
 
     draw_menu_button(
         ui,

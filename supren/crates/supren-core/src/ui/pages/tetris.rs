@@ -16,9 +16,11 @@ use embedded_graphics::text::{Alignment, Text};
 use multi_mono_font::MultiMonoTextStyle;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
-use crate::ui::pages::tetris_theme::{
-    cell_shades, draw_block, draw_block_word, fill, fmt_time, level_variant, word_width,
+use crate::ui::pages::board::{BoardGeometry, draw_grid};
+use crate::ui::pages::game_theme::{
+    cell_shades, draw_block, draw_block_word, fill, fmt_time, palette_color, word_width,
 };
+use crate::ui::pages::tetris_theme::level_variant;
 use supren_games::{GameMode, SPRINT_LINES};
 
 /// Faint playfield grid — just above `TOKYO_BG`, visible but unobtrusive.
@@ -31,12 +33,6 @@ matrix_gui::free_form_region!(
     (PANEL, 150, 44, 86, 264),
     (HINT, 0, 308, 240, 12),
 );
-
-/// Cell pitch in pixels; blocks are drawn 1px smaller for a grid gap.
-const CELL: i32 = 13;
-const BLOCK: u32 = 12;
-/// Playfield origin — inside the BOARD frame's 1px border + 1px padding.
-const ORIGIN: Point = Point::new(10, 46);
 
 /// Next-piece preview: smaller cells, drawn inside the panel below the
 /// "NEXT" label (fixed offsets within the PANEL region).
@@ -72,30 +68,6 @@ where
     }
 }
 
-/// Faint cell grid inside the playfield, drawn under the blocks — makes
-/// column/row positions easier to judge.
-fn draw_grid<D>(ui: &mut Ui<'_, D, Rgb565>)
-where
-    D: DrawTarget<Color = Rgb565>,
-{
-    let h = (BOARD_HEIGHT as i32 * CELL - 1) as u32;
-    let w = (BOARD_WIDTH as i32 * CELL - 1) as u32;
-    for i in 1..BOARD_WIDTH as i32 {
-        ui.draw(
-            &Rectangle::new(ORIGIN + Point::new(i * CELL - 1, 0), Size::new(1, h))
-                .into_styled(fill(GRID_COLOR)),
-        )
-        .ok();
-    }
-    for j in 1..BOARD_HEIGHT as i32 {
-        ui.draw(
-            &Rectangle::new(ORIGIN + Point::new(0, j * CELL - 1), Size::new(w, 1))
-                .into_styled(fill(GRID_COLOR)),
-        )
-        .ok();
-    }
-}
-
 /// Level progress: 10 mini blocks along the panel bottom, one per line
 /// toward the next level, in the current level's cycle color. Empty slots
 /// are dark outlines.
@@ -105,14 +77,12 @@ fn draw_level_progress<D>(
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
-    use crate::ui::pages::tetris_theme::level_color;
-
     const P_BLOCK: i32 = 8;
     let panel = PANEL.rectangle();
     let x0 = panel.top_left.x + (panel.size.width as i32 - 10 * P_BLOCK) / 2;
     let y = panel.top_left.y + panel.size.height as i32 - P_BLOCK - 5;
     let filled = (game.lines % 10) as i32;
-    let color = level_color(game.level());
+    let color = palette_color(game.level());
     for i in 0..10 {
         let p = Point::new(x0 + i * P_BLOCK, y);
         if i < filled {
@@ -170,18 +140,13 @@ pub fn render<D>(
             red_dark
         }
     } else {
-        cell_shades(crate::ui::pages::tetris_theme::level_color(level)).1
+        cell_shades(palette_color(level)).1
     };
 
     // Mini blocks flanking the title, in the level color — a little arcade
     // marquee that recolors on level-up.
     for (bx, by) in [(20, 10), (28, 18), (204, 10), (212, 18)] {
-        draw_block(
-            ui,
-            Point::new(bx, by),
-            7,
-            crate::ui::pages::tetris_theme::level_color(level),
-        );
+        draw_block(ui, Point::new(bx, by), 7, palette_color(level));
     }
 
     // Playfield: frame + background, then every occupied cell (locked blocks
@@ -193,7 +158,8 @@ pub fn render<D>(
             .into_styled(board_frame_style(level_accent)),
     )
     .ok();
-    draw_grid(ui);
+    let geo = BoardGeometry::inside(BOARD.rectangle(), BOARD_WIDTH as i32, BOARD_HEIGHT as i32);
+    draw_grid(ui, &geo, GRID_COLOR);
 
     // Ghost piece: outline at the landing position, under everything. Uses
     // the base shade — the dark shade is invisible against the board bg for
@@ -206,16 +172,13 @@ pub fn render<D>(
             let gx = (s.game.piece_pos.0 + dx as i8) as i32;
             let gy = (s.game.piece_pos.1 + ghost_d + dy as i8) as i32;
             ui.draw(
-                &Rectangle::new(
-                    ORIGIN + Point::new(gx * CELL, gy * CELL),
-                    Size::new(BLOCK, BLOCK),
-                )
-                .into_styled(
-                    PrimitiveStyleBuilder::new()
-                        .stroke_color(ghost)
-                        .stroke_width(1)
-                        .build(),
-                ),
+                &Rectangle::new(geo.cell_point(gx, gy), Size::new(geo.block(), geo.block()))
+                    .into_styled(
+                        PrimitiveStyleBuilder::new()
+                            .stroke_color(ghost)
+                            .stroke_width(1)
+                            .build(),
+                    ),
             )
             .ok();
         }
@@ -223,14 +186,14 @@ pub fn render<D>(
     for y in 0..BOARD_HEIGHT {
         let row_clearing = clearing & (1 << y) != 0;
         for x in 0..BOARD_WIDTH {
-            let top_left = ORIGIN + Point::new(x as i32 * CELL, y as i32 * CELL);
+            let top_left = geo.cell_point(x as i32, y as i32);
             if row_clearing {
                 // Completed row: blink solid <-> empty before collapsing. The
                 // empty phase is what makes it read as a blink — flashing
                 // between two solid colors felt static.
                 if blink_on {
                     ui.draw(
-                        &Rectangle::new(top_left, Size::new(BLOCK, BLOCK))
+                        &Rectangle::new(top_left, Size::new(geo.block(), geo.block()))
                             .into_styled(fill(TOKYO_FG)),
                     )
                     .ok();
@@ -253,13 +216,13 @@ pub fn render<D>(
                 // Everything recolors with the level — the whole board shifts
                 // palette on level-up, NES style.
                 let lc = level_variant(c, level);
-                draw_block(ui, top_left, BLOCK, lc);
+                draw_block(ui, top_left, geo.block(), lc);
                 if active {
                     // Falling piece: full light outline so it pops against
                     // the locked stack.
                     let (light, _, _) = cell_shades(lc);
                     ui.draw(
-                        &Rectangle::new(top_left, Size::new(BLOCK, BLOCK)).into_styled(
+                        &Rectangle::new(top_left, Size::new(geo.block(), geo.block())).into_styled(
                             PrimitiveStyleBuilder::new()
                                 .stroke_color(light)
                                 .stroke_width(1)
@@ -361,13 +324,7 @@ pub fn render<D>(
     let cx = panel.top_left.x + panel.size.width as i32 / 2;
     let label_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let value_style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
-    let level_style = MultiMonoTextStyle::new(
-        TITLE_FONT,
-        crate::ui::pages::tetris_theme::cell_shades(crate::ui::pages::tetris_theme::level_color(
-            level,
-        ))
-        .1,
-    );
+    let level_style = MultiMonoTextStyle::new(TITLE_FONT, cell_shades(palette_color(level)).1);
 
     ui.draw(&Text::with_alignment(
         "NEXT",

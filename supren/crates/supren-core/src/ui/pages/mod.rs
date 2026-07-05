@@ -10,18 +10,25 @@
 //! shared `Style` is what makes the theme swappable as a unit.
 
 pub mod about;
+pub mod board;
 pub mod calibration;
+pub mod game_decor;
+pub mod game_initials;
 pub mod game_pause;
+pub mod game_scores;
+pub mod game_theme;
 pub mod games;
-pub mod high_scores;
 pub mod main_menu;
 pub mod nav_menu;
 pub mod profile_select;
 pub mod settings;
 pub mod settings_group;
+pub mod snake;
+pub mod snake_menu;
+pub mod snake_options;
+pub mod snake_theme;
 pub mod startup;
 pub mod tetris;
-pub mod tetris_initials;
 pub mod tetris_menu;
 pub mod tetris_options;
 pub mod tetris_theme;

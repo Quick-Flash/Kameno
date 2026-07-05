@@ -12,11 +12,12 @@ use embedded_graphics::text::{Alignment, Text};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use supren_games::tetris::Color;
+use supren_games::{Color, GameId};
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_COMMENT, TOKYO_FG};
-use crate::ui::pages::tetris_theme::{
-    STACK_H, draw_block_word, draw_menu_button, draw_stack, word_width,
+use crate::ui::pages::game_decor;
+use crate::ui::pages::game_theme::{
+    DECOR_H, draw_block_word, draw_menu_button, draw_title_text, word_width,
 };
 
 matrix_gui::free_form_region!(
@@ -47,17 +48,32 @@ fn tile_rect(i: usize) -> Rectangle {
 /// header, the score you earned, and three beveled letter tiles (the cursor
 /// tile is solid, like a focused menu button). Up/down changes the letter,
 /// left/right moves, center confirms.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, value: &str, initials: &[u8; 3], cursor: usize)
-where
+pub fn render<D>(
+    ui: &mut Ui<'_, D, Rgb565>,
+    game: GameId,
+    value: &str,
+    initials: &[u8; 3],
+    cursor: usize,
+) where
     D: DrawTarget<Color = Rgb565>,
 {
-    let header_x = (DISPLAY_WIDTH - word_width(HEADER_WORD, HEADER_BLOCK)) / 2;
-    draw_block_word(
-        ui,
-        HEADER_WORD,
-        Point::new(header_x, HEADER_Y),
-        HEADER_BLOCK,
-    );
+    // Block letters are Tetris's signature; other games get plain text.
+    if game == GameId::Tetris {
+        let header_x = (DISPLAY_WIDTH - word_width(HEADER_WORD, HEADER_BLOCK)) / 2;
+        draw_block_word(
+            ui,
+            HEADER_WORD,
+            Point::new(header_x, HEADER_Y),
+            HEADER_BLOCK,
+        );
+    } else {
+        draw_title_text(
+            ui,
+            "HIGH SCORE",
+            HEADER_Y + 20,
+            crate::ui::display::ACCENT_TITLE,
+        );
+    }
 
     // "NEW BEST" tag + the earned score, front and center.
     ui.draw(&Text::with_alignment(
@@ -85,7 +101,7 @@ where
         draw_menu_button(ui, tile_rect(i), s, TILE_COLORS[i], i == cursor);
     }
 
-    draw_stack(ui, Point::new(0, 296 - STACK_H));
+    game_decor::draw(game, ui, Point::new(0, 296 - DECOR_H));
 
     ui.lazy_draw(HINT.id(), |ui| {
         ui.add(

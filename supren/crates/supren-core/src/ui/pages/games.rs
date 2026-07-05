@@ -6,23 +6,28 @@ use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use matrix_gui::prelude::*;
 
+use supren_games::GameId;
+
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
-use crate::ui::menu::MenuState;
 
 matrix_gui::free_form_region!(
     RegionId,
     (TITLE, 0, 4, 240, 28),
     (BTN_TETRIS, 20, 44, 200, 28),
-    (BTN_BACK, 20, 80, 200, 28),
+    (BTN_SNAKE, 20, 80, 200, 28),
+    (BTN_BACK, 20, 116, 200, 28),
     (HINT, 0, 302, 240, 14),
 );
 
-/// Games list. Returns the `MenuState` to navigate to when the user activates
-/// a button, or `None` if nothing was selected this frame.
-pub fn render<'a, D>(
-    ui: &mut Ui<'a, D, Rgb565>,
-    focus_state: &'a mut FocusState<8>,
-) -> Option<MenuState>
+/// What the user picked on the games list.
+pub enum Dest {
+    Game(GameId),
+    Back,
+}
+
+/// Games list. Returns the destination when the user activates a button, or
+/// `None` if nothing was selected this frame.
+pub fn render<'a, D>(ui: &mut Ui<'a, D, Rgb565>, focus_state: &'a mut FocusState<8>) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -38,10 +43,13 @@ where
     ui.set_focus_state(focus_state);
 
     if ui.add(Button::new(BTN_TETRIS, "Tetris")).is_clicked() {
-        return Some(MenuState::TetrisMenu);
+        return Some(Dest::Game(GameId::Tetris));
+    }
+    if ui.add(Button::new(BTN_SNAKE, "Snake")).is_clicked() {
+        return Some(Dest::Game(GameId::Snake));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
-        return Some(MenuState::Menu);
+        return Some(Dest::Back);
     }
 
     ui.lazy_draw(HINT.id(), |ui| {

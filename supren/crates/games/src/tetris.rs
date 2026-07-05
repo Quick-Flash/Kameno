@@ -12,18 +12,7 @@
 pub const BOARD_WIDTH: usize = 10;
 pub const BOARD_HEIGHT: usize = 20;
 
-/// Piece colors following the Tetris guideline: each tetromino has a fixed,
-/// recognizable color.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Color {
-    Cyan,   // I
-    Yellow, // O
-    Purple, // T
-    Orange, // L
-    Blue,   // J
-    Green,  // S
-    Red,    // Z
-}
+pub use crate::color::Color;
 
 // Tetromino struct
 #[derive(Clone, Copy)]
@@ -122,18 +111,7 @@ pub trait RandomGenerator {
     fn next_random(&mut self) -> usize;
 }
 
-/// Uniform-ish color pick for garbage cells.
-fn color_from_index(i: usize) -> Color {
-    match i % 7 {
-        0 => Color::Cyan,
-        1 => Color::Yellow,
-        2 => Color::Purple,
-        3 => Color::Orange,
-        4 => Color::Blue,
-        5 => Color::Green,
-        _ => Color::Red,
-    }
-}
+use crate::color::color_from_index;
 
 impl<R: RandomGenerator> Tetris<R> {
     pub fn new(mut rng: R) -> Self {

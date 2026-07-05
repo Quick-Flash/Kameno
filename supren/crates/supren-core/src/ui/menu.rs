@@ -20,18 +20,18 @@ pub enum MenuState {
     Menu,
     /// Games list — pick a game to play.
     Games,
-    /// Tetris start menu: Start Game / High Scores / Back.
-    TetrisMenu,
-    /// Tetris gameplay.
-    Tetris,
+    /// The active game's start menu (renderer routes on its `active_game`).
+    GameMenu,
+    /// The active game, playing.
+    GamePlay,
     /// In-game pause menu (center held during gameplay).
     GamePause,
-    /// Tetris high-score table.
-    HighScores,
-    /// Arcade-style initials entry after making the high-score table.
-    TetrisInitials,
-    /// Tetris options: starting level, garbage height.
-    TetrisOptions,
+    /// The active game's score tables.
+    GameScores,
+    /// Arcade-style initials entry after making a score table.
+    GameInitials,
+    /// A game's options page (game-specific rows; renderer routes on active_game).
+    GameOptions,
 }
 
 impl MenuState {
@@ -46,12 +46,12 @@ impl MenuState {
             MenuState::About => 4,
             MenuState::Menu => 5,
             MenuState::Games => 7,
-            MenuState::Tetris => 8,
+            MenuState::GamePlay => 8,
             MenuState::GamePause => 9,
-            MenuState::HighScores => 10,
-            MenuState::TetrisMenu => 11,
-            MenuState::TetrisInitials => 12,
-            MenuState::TetrisOptions => 13,
+            MenuState::GameScores => 10,
+            MenuState::GameMenu => 11,
+            MenuState::GameInitials => 12,
+            MenuState::GameOptions => 13,
         }
     }
 }
@@ -230,7 +230,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        MenuState::TetrisMenu => {
+        MenuState::GameMenu => {
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::Games);
                 MenuAction::None
@@ -243,7 +243,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         }
         // Gameplay input is consumed by the renderer before `handle_ui_controls`
         // runs; only a held center reaches this arm and pauses the game.
-        MenuState::Tetris => {
+        MenuState::GamePlay => {
             if ui_controls.center == ButtonAction::Held {
                 menu.goto_page(MenuState::GamePause);
             }
@@ -251,8 +251,8 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         }
         // Initials entry consumes all input in the renderer; nothing (not even
         // the nav-menu shortcut) may navigate away mid-entry.
-        MenuState::TetrisInitials => MenuAction::None,
-        MenuState::TetrisOptions => {
+        MenuState::GameInitials => MenuAction::None,
+        MenuState::GameOptions => {
             if ui_controls.left == ButtonAction::Pressed {
                 // Renderer decides: cancel the value edit, or leave the page.
                 MenuAction::MenuBack
@@ -266,7 +266,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::GamePause => {
             if ui_controls.left == ButtonAction::Pressed {
                 // Left resumes — mirrors "left = back" everywhere else.
-                menu.goto_page(MenuState::Tetris);
+                menu.goto_page(MenuState::GamePlay);
                 MenuAction::None
             } else if ui_controls.center == ButtonAction::Held {
                 menu.open_menu();
@@ -275,9 +275,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        MenuState::HighScores => {
+        MenuState::GameScores => {
             if ui_controls.left == ButtonAction::Pressed {
-                menu.goto_page(MenuState::TetrisMenu);
+                menu.goto_page(MenuState::GameMenu);
                 MenuAction::None
             } else if ui_controls.center == ButtonAction::Held {
                 menu.open_menu();
