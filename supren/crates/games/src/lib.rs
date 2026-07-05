@@ -16,13 +16,18 @@ pub mod scores;
 pub mod session;
 pub mod snake;
 pub mod tetris;
+pub mod uncleworm;
 
 pub use color::Color;
 pub use game2048::Game2048;
-pub use options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, SnakeOptions, SnakeSize, TetrisOptions};
+pub use options::{
+    MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, SnakeOptions, SnakeSize, TetrisOptions, UncleWormOptions,
+    WormSpeed,
+};
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use session::{GameMode, SPRINT_LINES, TetrisSession};
 pub use snake::Snake;
+pub use uncleworm::UncleWorm;
 
 /// Which game — the UI routes its shared flow pages (start menu, gameplay,
 /// pause, scores, initials) on this. Adding a game: add a variant, a core
@@ -32,16 +37,18 @@ pub enum GameId {
     Tetris,
     Snake,
     Game2048,
+    UncleWorm,
 }
 
 impl GameId {
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 4;
 
     pub fn index(self) -> usize {
         match self {
             Self::Tetris => 0,
             Self::Snake => 1,
             Self::Game2048 => 2,
+            Self::UncleWorm => 3,
         }
     }
 }
@@ -567,7 +574,12 @@ mod tests {
         let g = Game2048::new(7);
         let tiles = g.board.iter().flatten().filter(|&&v| v != 0).count();
         assert_eq!(tiles, 2);
-        assert!(g.board.iter().flatten().all(|&v| v == 0 || v == 2 || v == 4));
+        assert!(
+            g.board
+                .iter()
+                .flatten()
+                .all(|&v| v == 0 || v == 2 || v == 4)
+        );
     }
 
     #[test]
@@ -602,7 +614,10 @@ mod tests {
         use game2048::{Game2048, Move};
         let mut g = Game2048::new(1);
         g.board = [[2, 4, 2, 4], [4, 2, 4, 2], [2, 4, 2, 4], [4, 2, 4, 2]];
-        assert!(!g.make_move(Move::Left), "no move possible on a checkerboard");
+        assert!(
+            !g.make_move(Move::Left),
+            "no move possible on a checkerboard"
+        );
         assert!(!g.game_over, "game_over is only set after a real move");
     }
 

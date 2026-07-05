@@ -10,8 +10,8 @@ use matrix_gui::prelude::*;
 use supren_games::Color;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
-use crate::ui::pages::game2048_theme::{DECOR_H, draw_2048_decor, draw_2048_title};
 use crate::ui::pages::game_theme::draw_menu_button;
+use crate::ui::pages::game2048_theme::{DECOR_H, draw_2048_decor, draw_2048_title};
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
 

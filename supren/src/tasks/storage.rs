@@ -269,6 +269,10 @@ pub const SNAKE_SCORES_KEY: u16 = 0x4003;
 pub const SNAKE_OPTIONS_KEY: u16 = 0x4004;
 /// Storage key for the 2048 high-score table (`supren_games::HighScores`).
 pub const GAME2048_SCORES_KEY: u16 = 0x4005;
+/// Storage key for the Uncle Worm high-score table (`supren_games::HighScores`).
+pub const UNCLEWORM_SCORES_KEY: u16 = 0x4006;
+/// Storage key for Uncle Worm options (`supren_games::UncleWormOptions`).
+pub const UNCLEWORM_OPTIONS_KEY: u16 = 0x4007;
 
 /// Flash key for a game's points table.
 pub fn game_scores_key(game: supren_games::GameId) -> u16 {
@@ -276,6 +280,7 @@ pub fn game_scores_key(game: supren_games::GameId) -> u16 {
         supren_games::GameId::Tetris => GAME_SCORES_KEY,
         supren_games::GameId::Snake => SNAKE_SCORES_KEY,
         supren_games::GameId::Game2048 => GAME2048_SCORES_KEY,
+        supren_games::GameId::UncleWorm => UNCLEWORM_SCORES_KEY,
     }
 }
 

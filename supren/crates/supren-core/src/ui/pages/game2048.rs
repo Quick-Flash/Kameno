@@ -19,8 +19,8 @@ use supren_games::game2048::SIZE;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::pages::board::BoardGeometry;
-use crate::ui::pages::game2048_theme::{BOARD_BG, draw_2048_title, draw_tile};
 use crate::ui::pages::game_theme::fill;
+use crate::ui::pages::game2048_theme::{BOARD_BG, draw_2048_title, draw_tile};
 
 matrix_gui::free_form_region!(RegionId, (HUD, 0, 2, 240, 20), (BOARD, 2, 26, 236, 236),);
 
@@ -59,7 +59,12 @@ where
         for c in 0..SIZE {
             let p = geo.cell_point(c as i32, r as i32);
             // A 1px gutter between tiles reads as the classic 2048 grid.
-            draw_tile(ui, p + Point::new(1, 1), (geo.cell - 2).max(1) as u32, g.board[r][c]);
+            draw_tile(
+                ui,
+                p + Point::new(1, 1),
+                (geo.cell - 2).max(1) as u32,
+                g.board[r][c],
+            );
         }
     }
 

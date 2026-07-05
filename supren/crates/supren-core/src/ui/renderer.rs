@@ -20,16 +20,17 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, game2048 as page_2048, game2048_menu, game_initials,
-    game_pause, game_scores, games as games_menu, main_menu, nav_menu, profile_select, settings,
+    about, calibration as page_cal, game_initials, game_pause, game_scores, game2048 as page_2048,
+    game2048_menu, games as games_menu, main_menu, nav_menu, profile_select, settings,
     settings_group, snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris,
-    tetris_menu, tetris_options,
-};
-use supren_games::{
-    Game2048, GameId, GameMode, HighScores, ScoreEntry, Snake, SnakeOptions, SprintEntry,
-    SprintScores, TetrisOptions, TetrisSession,
+    tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu, uncleworm_options,
 };
 use supren_games::game2048::Move as Move2048;
+use supren_games::uncleworm::Apple as WormApple;
+use supren_games::{
+    Game2048, GameId, GameMode, HighScores, ScoreEntry, Snake, SnakeOptions, SprintEntry,
+    SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
+};
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
 /// table when the score didn't place (retry still works during the dwell).
@@ -55,6 +56,7 @@ enum GameSession {
     Tetris(TetrisSession),
     Snake(Snake),
     Game2048(Game2048),
+    UncleWorm(UncleWorm),
 }
 
 impl GameSession {
@@ -63,6 +65,7 @@ impl GameSession {
             Self::Tetris(s) => s.game.is_game_over() || s.is_sprint_done(),
             Self::Snake(s) => s.game_over,
             Self::Game2048(s) => s.game_over,
+            Self::UncleWorm(s) => s.game_over,
         }
     }
 
@@ -88,6 +91,7 @@ impl GameSession {
             }
             Self::Snake(s) => s.stamp() as u64 | (1 << 62),
             Self::Game2048(s) => s.stamp() as u64 | (1 << 61),
+            Self::UncleWorm(s) => s.stamp() as u64 | (1 << 60),
         }
     }
 }
@@ -282,6 +286,21 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     snake_prev_len: usize,
     snake_prev_stamp: u32,
     snake_needs_full: bool,
+    /// Uncle Worm incremental-render state — mirrors the snake fields, plus
+    /// the previous apple / level / gate state so those transitions force the
+    /// right repaint.
+    worm_prev_tail: (i16, i16),
+    worm_prev_len: usize,
+    worm_prev_stamp: u32,
+    worm_prev_level: u16,
+    worm_prev_apple: Option<WormApple>,
+    worm_prev_complete: bool,
+    worm_needs_full: bool,
+    /// Player-chosen Uncle Worm options (speed), loaded from flash and
+    /// persisted when changed.
+    worm_opts: UncleWormOptions,
+    gopt_backup_worm: UncleWormOptions,
+    pending_worm_opts: Option<UncleWormOptions>,
     /// Player-chosen game options (start level, garbage height), loaded from
     /// flash by the display task and persisted when changed.
     tetris_opts: TetrisOptions,
@@ -433,6 +452,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             snake_prev_len: 0,
             snake_prev_stamp: 0,
             snake_needs_full: true,
+            worm_prev_tail: (0, 0),
+            worm_prev_len: 0,
+            worm_prev_stamp: 0,
+            worm_prev_level: 0,
+            worm_prev_apple: None,
+            worm_prev_complete: false,
+            worm_needs_full: true,
+            worm_opts: UncleWormOptions::default(),
+            gopt_backup_worm: UncleWormOptions::default(),
+            pending_worm_opts: None,
             tetris_opts: TetrisOptions::default(),
             snake_opts: SnakeOptions::default(),
             pending_opts: None,
@@ -548,11 +577,25 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.pending_snake_opts.take()
     }
 
+    /// Fed by the display task at startup: the persisted Uncle Worm options.
+    pub fn set_uncleworm_options(&mut self, opts: UncleWormOptions) {
+        self.worm_opts = opts;
+        if matches!(self.menu_system.current_page, MenuState::GameOptions) {
+            self.buffer_page_kind = [None, None];
+        }
+    }
+
+    /// A changed Uncle Worm options value for the display task to persist.
+    pub fn take_pending_uncleworm_options(&mut self) -> Option<UncleWormOptions> {
+        self.pending_worm_opts.take()
+    }
+
     /// Row count of the active game's options page.
     fn game_options_items(&self) -> usize {
         match self.active_game {
             GameId::Tetris => tetris_options::ITEM_COUNT,
             GameId::Snake => snake_options::ITEM_COUNT,
+            GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
             GameId::Game2048 => 0, // no options page
         }
     }
@@ -562,6 +605,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.active_game {
             GameId::Tetris => tetris_options::ITEM_BACK,
             GameId::Snake => snake_options::ITEM_BACK,
+            GameId::UncleWorm => uncleworm_options::ITEM_BACK,
             GameId::Game2048 => 0,
         }
     }
@@ -592,6 +636,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 _ => {}
             },
+            GameId::UncleWorm => {
+                if self.gopt_sel == uncleworm_options::ITEM_SPEED {
+                    self.worm_opts.speed = if up {
+                        self.worm_opts.speed.next()
+                    } else {
+                        self.worm_opts.speed.prev()
+                    };
+                }
+            }
             GameId::Game2048 => {}
         }
     }
@@ -600,12 +653,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     fn game_option_snapshot(&mut self) {
         self.gopt_backup_tetris = self.tetris_opts;
         self.gopt_backup_snake = self.snake_opts;
+        self.gopt_backup_worm = self.worm_opts;
     }
 
     /// Restores the pre-edit options (edit cancelled).
     fn game_option_restore(&mut self) {
         self.tetris_opts = self.gopt_backup_tetris;
         self.snake_opts = self.gopt_backup_snake;
+        self.worm_opts = self.gopt_backup_worm;
     }
 
     /// Persists the active game's options via the pending slot.
@@ -613,6 +668,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.active_game {
             GameId::Tetris => self.pending_opts = Some(self.tetris_opts),
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
+            GameId::UncleWorm => self.pending_worm_opts = Some(self.worm_opts),
             GameId::Game2048 => {}
         }
     }
@@ -837,6 +893,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             self.menu_system.goto_page(MenuState::GamePlay);
                         }
                         game2048_menu::ITEM_SCORES => {
+                            self.last_game_score = None;
+                            self.hs_view = game_scores::VIEW_MARATHON;
+                            self.menu_system.goto_page(MenuState::GameScores);
+                        }
+                        _ => self.menu_system.goto_page(MenuState::Games),
+                    },
+                    GameId::UncleWorm => match self.tmenu_sel {
+                        uncleworm_menu::ITEM_START => {
+                            self.session = None;
+                            self.menu_system.goto_page(MenuState::GamePlay);
+                        }
+                        uncleworm_menu::ITEM_OPTIONS => {
+                            self.gopt_sel = 0;
+                            self.gopt_editing = false;
+                            self.menu_system.goto_page(MenuState::GameOptions);
+                        }
+                        uncleworm_menu::ITEM_SCORES => {
                             self.last_game_score = None;
                             self.hs_view = game_scores::VIEW_MARATHON;
                             self.menu_system.goto_page(MenuState::GameScores);
@@ -1397,8 +1470,36 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::Tetris(_)) => self.tetris_input(c),
             Some(GameSession::Snake(_)) => self.snake_input(c),
             Some(GameSession::Game2048(_)) => self.game2048_input(c),
+            Some(GameSession::UncleWorm(_)) => self.worm_input(c),
             None => false,
         }
+    }
+
+    /// Maps raw controls to Uncle Worm steering by latching a turn direction
+    /// from the current button snapshot: left/right curve the worm while held,
+    /// released = straight. The core applies the latched turn once per forward
+    /// step, so turning rate follows the speed setting.
+    fn worm_input(&mut self, c: UIControls) -> bool {
+        let Some(GameSession::UncleWorm(g)) = self.session.as_mut() else {
+            return false;
+        };
+        let pressed = |b: ButtonAction| {
+            matches!(
+                b,
+                ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
+            )
+        };
+        let steer = if pressed(c.left) {
+            -1
+        } else if pressed(c.right) {
+            1
+        } else {
+            0
+        };
+        g.set_steer(steer);
+        // Steering changes future motion, not the current frame's pixels — the
+        // stamp-gated render redraws on the next step.
+        false
     }
 
     /// Maps raw controls to a 2048 slide: each d-pad press is one move.
@@ -1549,6 +1650,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             (Some(GameSession::Tetris(_)), GameId::Tetris)
                 | (Some(GameSession::Snake(_)), GameId::Snake)
                 | (Some(GameSession::Game2048(_)), GameId::Game2048)
+                | (Some(GameSession::UncleWorm(_)), GameId::UncleWorm)
         );
         if !matches_active {
             self.session = Some(match self.active_game {
@@ -1563,6 +1665,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameSession::Snake(Snake::with_size(now_ms, w, h, self.snake_opts.wrap))
                 }
                 GameId::Game2048 => GameSession::Game2048(Game2048::new(now_ms)),
+                GameId::UncleWorm => {
+                    self.worm_needs_full = true;
+                    GameSession::UncleWorm(UncleWorm::with_speed(now_ms, self.worm_opts.speed))
+                }
             });
         }
     }
@@ -1645,6 +1751,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                 }
             }
+            Some(GameSession::UncleWorm(s)) => {
+                if let Some(entry) = s.take_game_over_score() {
+                    self.last_game_score = Some(entry.score);
+                    if self.scores[GameId::UncleWorm.index()].would_place(entry.score) {
+                        self.initials = *b"AAA";
+                        self.initials_cursor = 0;
+                        self.pending_initials_entry = Some(PendingResult::Points {
+                            game: GameId::UncleWorm,
+                            entry,
+                        });
+                        self.menu_system.goto_page(MenuState::GameInitials);
+                    } else {
+                        self.hs_view = game_scores::VIEW_MARATHON;
+                        self.menu_system.goto_page(MenuState::GameScores);
+                    }
+                }
+            }
             None => {}
         }
 
@@ -1692,6 +1815,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                     // 2048 is turn-based: state changes only on input.
                     Some(GameSession::Game2048(_)) => {}
+                    Some(GameSession::UncleWorm(s)) => {
+                        s.tick(now_ms);
+                    }
                     None => {}
                 }
                 self.handle_game_endings(now_ms);
@@ -1739,6 +1865,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_menu::ITEM_COUNT,
             GameId::Snake => snake_menu::ITEM_COUNT,
             GameId::Game2048 => game2048_menu::ITEM_COUNT,
+            GameId::UncleWorm => uncleworm_menu::ITEM_COUNT,
         }
     }
 
@@ -1772,11 +1899,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// double-buffered render/transmit overlap. When true, `render` is always
     /// called with `back_is_a = true` (buffer index 0).
     pub fn wants_single_buffer(&self) -> bool {
-        // Settings list (hardware scroll) and Snake (incremental cell updates)
-        // both want a single persistent surface rather than the ping-pong.
+        // Settings list (hardware scroll), Snake, and Uncle Worm (incremental
+        // updates) all want a single persistent surface, not the ping-pong.
         matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
             || (matches!(self.menu_system.current_page, MenuState::GamePlay)
-                && self.active_game == GameId::Snake)
+                && matches!(self.active_game, GameId::Snake | GameId::UncleWorm))
     }
 
     /// Whether the current page uses the panel's hardware vertical scroll
@@ -1902,6 +2029,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         // 2048 draws its HUD + board directly (not region-gated,
                         // and GamePlay's WidgetStates is tetris-shaped), so just
                         // mark the frame for re-transmit each move.
+                        dirty_rows = Some((0, DISPLAY_HEIGHT));
+                    }
+                    GameId::UncleWorm => {
+                        // Full-frame redraw each worm step (drawn directly, like
+                        // 2048); mark the frame for re-transmit.
                         dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
                 },
@@ -2136,6 +2268,39 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             let best = self.scores[GameId::Game2048.index()].entries[0].score;
                             page_2048::render(&mut ui, s, best);
                         }
+                        Some(GameSession::UncleWorm(s)) => {
+                            let best = self.scores[GameId::UncleWorm.index()].entries[0].score;
+                            // Single-buffered, so one-step deltas are valid.
+                            // Full repaint on entry / new game / level change /
+                            // multi-step jumps; otherwise just this step's dots.
+                            let stamp = s.stamp();
+                            let delta = stamp.wrapping_sub(self.worm_prev_stamp);
+                            if needs_full_repaint
+                                || self.worm_needs_full
+                                || s.level != self.worm_prev_level
+                                || delta > 1
+                            {
+                                page_worm::render(&mut ui, s, best);
+                                self.worm_needs_full = false;
+                            } else if delta == 1 {
+                                let cleared =
+                                    (s.len == self.worm_prev_len).then_some(self.worm_prev_tail);
+                                page_worm::render_step(
+                                    &mut ui,
+                                    s,
+                                    cleared,
+                                    self.worm_prev_apple,
+                                    self.worm_prev_complete,
+                                    best,
+                                );
+                            }
+                            self.worm_prev_tail = s.segment(s.len - 1);
+                            self.worm_prev_len = s.len;
+                            self.worm_prev_stamp = stamp;
+                            self.worm_prev_level = s.level;
+                            self.worm_prev_apple = s.apple();
+                            self.worm_prev_complete = s.lvl_complete;
+                        }
                         Some(GameSession::Snake(s)) => {
                             let best = self.scores[GameId::Snake.index()].entries[0].score;
                             // Snake is single-buffered, so the persistent buffer
@@ -2209,6 +2374,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             sub_unit: "best",
                             show_level: false,
                         },
+                        (GameId::UncleWorm, _) => game_scores::Model::Points {
+                            header: b"UNCLE WORM",
+                            table: &self.scores[GameId::UncleWorm.index()],
+                            your_score: self.last_game_score,
+                            sub_unit: "lv",
+                            show_level: false,
+                        },
                     };
                     // The view toggle hint only applies where two views exist.
                     game_scores::render(
@@ -2222,6 +2394,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::Tetris => tetris_menu::render(&mut ui, self.tmenu_sel),
                     GameId::Snake => snake_menu::render(&mut ui, self.tmenu_sel),
                     GameId::Game2048 => game2048_menu::render(&mut ui, self.tmenu_sel),
+                    GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
                     GameId::Tetris => tetris_options::render(
@@ -2233,6 +2406,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::Snake => snake_options::render(
                         &mut ui,
                         &self.snake_opts,
+                        self.gopt_sel,
+                        self.gopt_editing,
+                    ),
+                    GameId::UncleWorm => uncleworm_options::render(
+                        &mut ui,
+                        &self.worm_opts,
                         self.gopt_sel,
                         self.gopt_editing,
                     ),

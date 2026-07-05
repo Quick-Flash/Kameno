@@ -75,7 +75,11 @@ impl Game2048 {
             return;
         }
         let (r, c) = empty[self.rng.next_random() % n];
-        self.board[r][c] = if self.rng.next_random().is_multiple_of(10) { 4 } else { 2 };
+        self.board[r][c] = if self.rng.next_random().is_multiple_of(10) {
+            4
+        } else {
+            2
+        };
     }
 
     /// Slides one line toward index 0, merging equal neighbours once each.

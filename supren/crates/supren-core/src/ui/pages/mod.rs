@@ -35,3 +35,7 @@ pub mod tetris;
 pub mod tetris_menu;
 pub mod tetris_options;
 pub mod tetris_theme;
+pub mod uncleworm;
+pub mod uncleworm_menu;
+pub mod uncleworm_options;
+pub mod uncleworm_theme;

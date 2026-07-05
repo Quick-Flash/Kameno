@@ -13,9 +13,9 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    CACHE_UPDATE_COUNT, GAME2048_SCORES_KEY, GAME_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY,
-    SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY, game_scores_key, get_cached_app_cache, load_value,
-    try_queue_flash_write,
+    CACHE_UPDATE_COUNT, GAME_SCORES_KEY, GAME2048_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY,
+    SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY, UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY,
+    game_scores_key, get_cached_app_cache, load_value, try_queue_flash_write,
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -299,6 +299,7 @@ pub async fn display_task(
                 (supren_games::GameId::Tetris, GAME_SCORES_KEY),
                 (supren_games::GameId::Snake, SNAKE_SCORES_KEY),
                 (supren_games::GameId::Game2048, GAME2048_SCORES_KEY),
+                (supren_games::GameId::UncleWorm, UNCLEWORM_SCORES_KEY),
             ] {
                 game_scores[game.index()] = load_value(key).await.unwrap_or_default();
                 renderer.set_high_scores(game, game_scores[game.index()]);
@@ -310,6 +311,11 @@ pub async fn display_task(
             );
             renderer.set_snake_options(
                 load_value::<supren_games::SnakeOptions>(SNAKE_OPTIONS_KEY)
+                    .await
+                    .unwrap_or_default(),
+            );
+            renderer.set_uncleworm_options(
+                load_value::<supren_games::UncleWormOptions>(UNCLEWORM_OPTIONS_KEY)
                     .await
                     .unwrap_or_default(),
             );
@@ -337,6 +343,12 @@ pub async fn display_task(
             && let Err(e) = try_queue_flash_write(SNAKE_OPTIONS_KEY, &opts)
         {
             defmt::warn!("snake options save failed: {:?}", defmt::Debug2Format(&e));
+        }
+
+        if let Some(opts) = renderer.take_pending_uncleworm_options()
+            && let Err(e) = try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, &opts)
+        {
+            defmt::warn!("worm options save failed: {:?}", defmt::Debug2Format(&e));
         }
 
         if let Some((game, entry)) = renderer.take_pending_score()
