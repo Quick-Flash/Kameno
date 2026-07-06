@@ -10,6 +10,11 @@
 //! shared `Style` is what makes the theme swappable as a unit.
 
 pub mod about;
+pub mod blockdude;
+pub mod blockdude_art;
+pub mod blockdude_levels;
+pub mod blockdude_menu;
+pub mod blockdude_theme;
 pub mod board;
 pub mod calibration;
 pub mod game2048;

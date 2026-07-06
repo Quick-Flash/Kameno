@@ -273,6 +273,10 @@ pub const GAME2048_SCORES_KEY: u16 = 0x4005;
 pub const UNCLEWORM_SCORES_KEY: u16 = 0x4006;
 /// Storage key for Uncle Worm options (`supren_games::UncleWormOptions`).
 pub const UNCLEWORM_OPTIONS_KEY: u16 = 0x4007;
+/// Storage key for Block Dude progress (per-level best moves + unlock). Block
+/// Dude tracks its own progress rather than a shared high-score table, so this
+/// is used by its own load/save path (Phase 3), not `game_scores_key`.
+pub const BLOCKDUDE_PROGRESS_KEY: u16 = 0x4008;
 
 /// Flash key for a game's points table.
 pub fn game_scores_key(game: supren_games::GameId) -> u16 {
@@ -281,6 +285,9 @@ pub fn game_scores_key(game: supren_games::GameId) -> u16 {
         supren_games::GameId::Snake => SNAKE_SCORES_KEY,
         supren_games::GameId::Game2048 => GAME2048_SCORES_KEY,
         supren_games::GameId::UncleWorm => UNCLEWORM_SCORES_KEY,
+        // Block Dude uses its own progress store, not a points table; this is
+        // never called for it, but the match must be exhaustive.
+        supren_games::GameId::BlockDude => BLOCKDUDE_PROGRESS_KEY,
     }
 }
 

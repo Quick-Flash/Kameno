@@ -8,6 +8,7 @@
 
 #![no_std]
 
+pub mod blockdude;
 pub mod color;
 pub mod game2048;
 pub mod options;
@@ -18,6 +19,7 @@ pub mod snake;
 pub mod tetris;
 pub mod uncleworm;
 
+pub use blockdude::{BlockDude, BlockDudeProgress};
 pub use color::Color;
 pub use game2048::Game2048;
 pub use options::{
@@ -38,10 +40,11 @@ pub enum GameId {
     Snake,
     Game2048,
     UncleWorm,
+    BlockDude,
 }
 
 impl GameId {
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 5;
 
     pub fn index(self) -> usize {
         match self {
@@ -49,6 +52,7 @@ impl GameId {
             Self::Snake => 1,
             Self::Game2048 => 2,
             Self::UncleWorm => 3,
+            Self::BlockDude => 4,
         }
     }
 }

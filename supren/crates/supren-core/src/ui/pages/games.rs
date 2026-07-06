@@ -17,7 +17,8 @@ matrix_gui::free_form_region!(
     (BTN_SNAKE, 20, 80, 200, 28),
     (BTN_2048, 20, 116, 200, 28),
     (BTN_WORM, 20, 152, 200, 28),
-    (BTN_BACK, 20, 188, 200, 28),
+    (BTN_BLOCKDUDE, 20, 188, 200, 28),
+    (BTN_BACK, 20, 224, 200, 28),
     (HINT, 0, 302, 240, 14),
 );
 
@@ -55,6 +56,12 @@ where
     }
     if ui.add(Button::new(BTN_WORM, "Uncle Worm")).is_clicked() {
         return Some(Dest::Game(GameId::UncleWorm));
+    }
+    if ui
+        .add(Button::new(BTN_BLOCKDUDE, "Block Dude"))
+        .is_clicked()
+    {
+        return Some(Dest::Game(GameId::BlockDude));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

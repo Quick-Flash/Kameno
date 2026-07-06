@@ -20,16 +20,19 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, game_initials, game_pause, game_scores, game2048 as page_2048,
+    about, blockdude as page_bd, blockdude_levels as page_bd_levels, blockdude_menu,
+    calibration as page_cal, game_initials, game_pause, game_scores, game2048 as page_2048,
     game2048_menu, games as games_menu, main_menu, nav_menu, profile_select, settings,
     settings_group, snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris,
     tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu, uncleworm_options,
 };
+use supren_games::blockdude::NUM_LEVELS as BD_LEVELS;
 use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
 use supren_games::{
-    Game2048, GameId, GameMode, HighScores, ScoreEntry, Snake, SnakeOptions, SprintEntry,
-    SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
+    BlockDude, BlockDudeProgress, Game2048, GameId, GameMode, HighScores, ScoreEntry, Snake,
+    SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm,
+    UncleWormOptions,
 };
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
@@ -57,6 +60,7 @@ enum GameSession {
     Snake(Snake),
     Game2048(Game2048),
     UncleWorm(UncleWorm),
+    BlockDude(BlockDude),
 }
 
 impl GameSession {
@@ -66,6 +70,9 @@ impl GameSession {
             Self::Snake(s) => s.game_over,
             Self::Game2048(s) => s.game_over,
             Self::UncleWorm(s) => s.game_over,
+            // Block Dude has no death; level advance / campaign end is handled
+            // in its input path, so the shared "frozen" flow never applies.
+            Self::BlockDude(_) => false,
         }
     }
 
@@ -92,6 +99,7 @@ impl GameSession {
             Self::Snake(s) => s.stamp() as u64 | (1 << 62),
             Self::Game2048(s) => s.stamp() as u64 | (1 << 61),
             Self::UncleWorm(s) => s.stamp() as u64 | (1 << 60),
+            Self::BlockDude(g) => g.stamp() as u64 | (1 << 59),
         }
     }
 }
@@ -301,6 +309,15 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     worm_opts: UncleWormOptions,
     gopt_backup_worm: UncleWormOptions,
     pending_worm_opts: Option<UncleWormOptions>,
+    /// Block Dude: the level a new/restarted session starts on.
+    bd_level: usize,
+    /// Level-select cursor, per-level best moves (0 = none), and how many
+    /// levels are unlocked. Persisted in Phase 3; for now all are unlocked.
+    bd_sel: usize,
+    bd_best_moves: [u16; BD_LEVELS],
+    bd_unlocked: usize,
+    /// A new best move-count awaiting persist by the display task.
+    pending_bd_progress: Option<BlockDudeProgress>,
     /// Player-chosen game options (start level, garbage height), loaded from
     /// flash by the display task and persisted when changed.
     tetris_opts: TetrisOptions,
@@ -462,6 +479,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             worm_opts: UncleWormOptions::default(),
             gopt_backup_worm: UncleWormOptions::default(),
             pending_worm_opts: None,
+            bd_level: 0,
+            bd_sel: 0,
+            bd_best_moves: [0; BD_LEVELS],
+            // All levels are always open (no gating).
+            bd_unlocked: BD_LEVELS,
+            pending_bd_progress: None,
             tetris_opts: TetrisOptions::default(),
             snake_opts: SnakeOptions::default(),
             pending_opts: None,
@@ -596,7 +619,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_options::ITEM_COUNT,
             GameId::Snake => snake_options::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
-            GameId::Game2048 => 0, // no options page
+            GameId::Game2048 | GameId::BlockDude => 0, // no options page
         }
     }
 
@@ -606,7 +629,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_options::ITEM_BACK,
             GameId::Snake => snake_options::ITEM_BACK,
             GameId::UncleWorm => uncleworm_options::ITEM_BACK,
-            GameId::Game2048 => 0,
+            GameId::Game2048 | GameId::BlockDude => 0,
         }
     }
 
@@ -645,7 +668,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     };
                 }
             }
-            GameId::Game2048 => {}
+            GameId::Game2048 | GameId::BlockDude => {}
         }
     }
 
@@ -669,7 +692,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => self.pending_opts = Some(self.tetris_opts),
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
             GameId::UncleWorm => self.pending_worm_opts = Some(self.worm_opts),
-            GameId::Game2048 => {}
+            GameId::Game2048 | GameId::BlockDude => {}
         }
     }
 
@@ -916,6 +939,21 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         }
                         _ => self.menu_system.goto_page(MenuState::Games),
                     },
+                    GameId::BlockDude => match self.tmenu_sel {
+                        blockdude_menu::ITEM_START => {
+                            // Start from level 1 (Phase 3.2: resume at the
+                            // furthest unlocked level instead).
+                            self.bd_level = 0;
+                            self.session = None;
+                            self.menu_system.goto_page(MenuState::GamePlay);
+                        }
+                        blockdude_menu::ITEM_LEVELS => {
+                            // Reuse the GameScores page slot as the level list.
+                            self.bd_sel = self.bd_level.min(self.bd_unlocked.saturating_sub(1));
+                            self.menu_system.goto_page(MenuState::GameScores);
+                        }
+                        _ => self.menu_system.goto_page(MenuState::Games),
+                    },
                 }
                 self.tmenu_focus_force = [true, true];
             }
@@ -952,10 +990,31 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 self.gopt_force = [true, true];
             }
-            (MenuState::GameScores, MenuAction::FocusNext | MenuAction::FocusPrev) => {
-                if self.active_game == GameId::Tetris {
+            (MenuState::GameScores, MenuAction::FocusNext) => {
+                if self.active_game == GameId::BlockDude {
+                    let last = self.bd_unlocked.saturating_sub(1);
+                    self.bd_sel = (self.bd_sel + 1).min(last);
+                    self.buffer_page_kind = [None, None];
+                } else if self.active_game == GameId::Tetris {
                     self.hs_view ^= 1;
                     self.buffer_page_kind = [None, None];
+                }
+            }
+            (MenuState::GameScores, MenuAction::FocusPrev) => {
+                if self.active_game == GameId::BlockDude {
+                    self.bd_sel = self.bd_sel.saturating_sub(1);
+                    self.buffer_page_kind = [None, None];
+                } else if self.active_game == GameId::Tetris {
+                    self.hs_view ^= 1;
+                    self.buffer_page_kind = [None, None];
+                }
+            }
+            (MenuState::GameScores, MenuAction::FocusTrigger) => {
+                if self.active_game == GameId::BlockDude {
+                    // Play the selected level.
+                    self.bd_level = self.bd_sel;
+                    self.session = None;
+                    self.menu_system.goto_page(MenuState::GamePlay);
                 }
             }
             (MenuState::GameOptions, MenuAction::MenuBack) => {
@@ -1471,8 +1530,103 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::Snake(_)) => self.snake_input(c),
             Some(GameSession::Game2048(_)) => self.game2048_input(c),
             Some(GameSession::UncleWorm(_)) => self.worm_input(c),
+            Some(GameSession::BlockDude(_)) => self.blockdude_input(c),
             None => false,
         }
+    }
+
+    /// Best move-count for a Block Dude level (0 = none yet).
+    fn bd_best(&self, level: usize) -> u16 {
+        self.bd_best_moves.get(level).copied().unwrap_or(0)
+    }
+
+    /// Fed by the display task at startup: the persisted Block Dude progress.
+    pub fn set_blockdude_progress(&mut self, p: BlockDudeProgress) {
+        self.bd_best_moves = p.best_moves;
+        if matches!(self.menu_system.current_page, MenuState::GameScores) {
+            self.buffer_page_kind = [None, None];
+        }
+    }
+
+    /// A changed Block Dude progress for the display task to persist.
+    pub fn take_pending_blockdude_progress(&mut self) -> Option<BlockDudeProgress> {
+        self.pending_bd_progress.take()
+    }
+
+    /// Records a solved level's move-count as the new best if it beats the
+    /// stored one (or there was none), and queues it for persistence.
+    fn bd_record_best(&mut self, level: usize, moves: u16) {
+        if let Some(best) = self.bd_best_moves.get_mut(level)
+            && (*best == 0 || moves < *best)
+        {
+            *best = moves;
+            self.pending_bd_progress = Some(BlockDudeProgress {
+                best_moves: self.bd_best_moves,
+            });
+        }
+    }
+
+    /// Maps controls to Block Dude: left/right walk and auto-climb single steps
+    /// (repeating while held), down grabs/drops a block, and up (or the encoder
+    /// dial) undoes — one step per press, walking back through a deep history.
+    /// Center is left for pausing only, so it never costs a move. When a level
+    /// is solved, any press advances (or, on the last level, back to the menu).
+    fn blockdude_input(&mut self, c: UIControls) -> bool {
+        use supren_games::blockdude::Action;
+        let pressed = |b: ButtonAction| matches!(b, ButtonAction::Pressed);
+        // Walking repeats while a direction is held; undo/grab are one-shot.
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        let dialed = matches!(
+            c.encoder,
+            EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
+        );
+
+        let Some(GameSession::BlockDude(g)) = self.session.as_mut() else {
+            return false;
+        };
+
+        if g.won {
+            // Wait for a fresh press, then move on.
+            let any = pressed(c.left)
+                || pressed(c.right)
+                || pressed(c.up)
+                || pressed(c.down)
+                || c.center == ButtonAction::Pressed
+                || dialed;
+            if any {
+                if g.advance_level() {
+                    self.bd_level = g.level;
+                } else {
+                    self.menu_system.goto_page(MenuState::GameMenu);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        let action = if held(c.left) {
+            Action::Left
+        } else if held(c.right) {
+            Action::Right
+        } else if pressed(c.up) {
+            Action::Up
+        } else if pressed(c.down) {
+            Action::Grab
+        } else if c.encoder == EncoderAction::CounterClockwiseDetent {
+            Action::Undo
+        } else if c.encoder == EncoderAction::ClockwiseDetent {
+            Action::Redo
+        } else {
+            return false;
+        };
+        let changed = g.input(action);
+        if g.won {
+            let (level, moves) = (g.level, g.moves);
+            self.bd_level = level;
+            self.bd_record_best(level, moves);
+        }
+        changed
     }
 
     /// Maps raw controls to Uncle Worm steering by latching a turn direction
@@ -1651,6 +1805,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 | (Some(GameSession::Snake(_)), GameId::Snake)
                 | (Some(GameSession::Game2048(_)), GameId::Game2048)
                 | (Some(GameSession::UncleWorm(_)), GameId::UncleWorm)
+                | (Some(GameSession::BlockDude(_)), GameId::BlockDude)
         );
         if !matches_active {
             self.session = Some(match self.active_game {
@@ -1669,6 +1824,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.worm_needs_full = true;
                     GameSession::UncleWorm(UncleWorm::with_speed(now_ms, self.worm_opts.speed))
                 }
+                GameId::BlockDude => GameSession::BlockDude(BlockDude::new(self.bd_level)),
             });
         }
     }
@@ -1768,6 +1924,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                 }
             }
+            // Block Dude handles level advance / campaign end in its input path.
+            Some(GameSession::BlockDude(_)) => {}
             None => {}
         }
 
@@ -1813,8 +1971,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     Some(GameSession::Snake(s)) => {
                         s.tick(now_ms);
                     }
-                    // 2048 is turn-based: state changes only on input.
+                    // Turn-based games change only on input.
                     Some(GameSession::Game2048(_)) => {}
+                    Some(GameSession::BlockDude(_)) => {}
                     Some(GameSession::UncleWorm(s)) => {
                         s.tick(now_ms);
                     }
@@ -1866,6 +2025,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => snake_menu::ITEM_COUNT,
             GameId::Game2048 => game2048_menu::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_menu::ITEM_COUNT,
+            GameId::BlockDude => blockdude_menu::ITEM_COUNT,
         }
     }
 
@@ -2034,6 +2194,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::UncleWorm => {
                         // Full-frame redraw each worm step (drawn directly, like
                         // 2048); mark the frame for re-transmit.
+                        dirty_rows = Some((0, DISPLAY_HEIGHT));
+                    }
+                    GameId::BlockDude => {
+                        // Turn-based; the whole scrolled board is redrawn per
+                        // move — mark the frame for re-transmit.
                         dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
                 },
@@ -2325,6 +2490,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             self.snake_prev_len = s.len;
                             self.snake_prev_stamp = stamp;
                         }
+                        Some(GameSession::BlockDude(g)) => {
+                            page_bd::render(&mut ui, g, self.bd_best(g.level));
+                        }
                         None => {}
                     }
                 }
@@ -2346,6 +2514,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             }
                         }
                     }
+                }
+                MenuState::GameScores if self.active_game == GameId::BlockDude => {
+                    // Block Dude reuses this page slot for its level select.
+                    page_bd_levels::render(
+                        &mut ui,
+                        self.bd_sel,
+                        &self.bd_best_moves,
+                        self.bd_unlocked,
+                    );
                 }
                 MenuState::GameScores => {
                     let model = match (self.active_game, self.hs_view) {
@@ -2381,6 +2558,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             sub_unit: "lv",
                             show_level: false,
                         },
+                        // Block Dude uses per-level best moves, not this table;
+                        // its menu never opens GameScores, so this is unreachable.
+                        (GameId::BlockDude, _) => game_scores::Model::Points {
+                            header: b"BLOCK DUDE",
+                            table: &self.scores[GameId::BlockDude.index()],
+                            your_score: None,
+                            sub_unit: "",
+                            show_level: false,
+                        },
                     };
                     // The view toggle hint only applies where two views exist.
                     game_scores::render(
@@ -2395,6 +2581,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::Snake => snake_menu::render(&mut ui, self.tmenu_sel),
                     GameId::Game2048 => game2048_menu::render(&mut ui, self.tmenu_sel),
                     GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
+                    GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
                     GameId::Tetris => tetris_options::render(
@@ -2415,8 +2602,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.gopt_sel,
                         self.gopt_editing,
                     ),
-                    // 2048 has no options page; never navigated here.
-                    GameId::Game2048 => {}
+                    // These have no options page; never navigated here.
+                    GameId::Game2048 | GameId::BlockDude => {}
                 },
                 MenuState::GameInitials => {
                     let mut value: heapless::String<16> = heapless::String::new();
