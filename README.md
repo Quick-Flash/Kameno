@@ -86,3 +86,48 @@ Supren comes from Esperanto meaning upwards.
   - [x] USB CDC support
   - [x] Serial Protocol
   - [ ] UI for updating/changing settings
+- [ ] Games
+  - [ ] multiplayer via bluetooth
+  - [ ] tetris
+    - [x] base implementation
+    - [ ] multiplayer modes
+  - [ ] snake
+    - [x] base implementation
+    - [ ] make animation smooth
+    - [ ] multiplayer modes
+  - [ ] uncle worm
+    - [x] base implementation
+    - [ ] better main screen
+    - [ ] multiplayer 
+  - [ ] 2048
+    - [x] base implementation
+    - [ ] better use deadspace
+  - [ ] Block-dude
+    - [x] original 11 levels
+    - [ ] additional bonus levels
+    - [ ] Speedrunner high scores
+  - [ ] chess
+    - [ ] base implementation
+    - [ ] multiplayer
+    - [ ] AI with different levels
+    - [ ] puzzles
+  - [ ] checkers
+    - [ ] base implementation
+    - [ ] multiplayer
+    - [ ] AI with different layers
+  - [ ] minesweeper
+  - [ ] arduventure
+  - [ ] ardynia
+  - [ ] mystic balloon
+  - [ ] dark & under 1/2
+  - [ ] pong
+  - [ ] picross
+  - [ ] sudoku
+  - [ ] breakout
+  - [ ] sokoban
+  - [ ] farkle
+  - [ ] samegame
+  - [ ] knight move
+  - [ ] arduman
+  - [ ] micro city
+  - [ ] Dazzle Dash
