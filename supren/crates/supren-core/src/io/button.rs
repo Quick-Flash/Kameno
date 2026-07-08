@@ -8,7 +8,7 @@ use crate::io::detector::DoubleTapDetector;
 use crate::io::radio_io::InputHelper;
 use embassy_time::{Duration, Instant};
 
-const HELD_TIME: Duration = Duration::from_millis(500);
+const HELD_TIME: Duration = Duration::from_millis(250);
 const REPEAT_DELAY: Duration = Duration::from_millis(100);
 
 pub struct Button {

@@ -15,8 +15,8 @@ define_settings! {
     pub struct GlobalSettings {
         #[readonly]
         version: u16 = VERSION,
-        auto_save_interval: u8 = 10 in 0..=60,
-        target_fps: u16 = 60 in 10..=120,
+        auto_save_interval: u8 = 250 in 1..=250,
+        target_fps: u16 = 60 in 60..=120,
         volume: u8 = 25 in 0..=100,
         backlight: u8 = 80 in 5..=100,
         startup_time_ms: u16 = 3000 in 0..=10000,
@@ -27,10 +27,6 @@ define_settings! {
     pub struct Profile {
         name: [u8; 16] = "",
         counter: u32 = 0 in 0..=4294967295,
-        brightness: u8 = 128 in 0..=255,
-        contrast: u8 = 128 in 0..=255,
-        gamma: f32 = 2.2 in 0.5..=5.0,
-        pixel_clock: u32 = 25000000 in 0..=100000000,
     }
 
     registry {

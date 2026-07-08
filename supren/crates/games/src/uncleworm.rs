@@ -32,8 +32,8 @@ pub const WORM_R: i16 = 4;
 /// Forward distance per step (px). Small enough that the trail points overlap
 /// into a smooth tube, large enough to move at a good clip.
 const STEP_PX: f32 = 3.0;
-/// Heading change per step while steering (radians). ~7° — controllable.
-const TURN_RAD: f32 = 7.0 * PI / 180.0;
+/// Heading change per step while steering (radians). ~8° — controllable.
+const TURN_RAD: f32 = 8.0 * PI / 180.0;
 
 /// Trail points bound — the worm resets each level, so its length never
 /// exceeds the initial length plus one level's apple growth.
