@@ -18,7 +18,8 @@ matrix_gui::free_form_region!(
     (BTN_2048, 20, 116, 200, 28),
     (BTN_WORM, 20, 152, 200, 28),
     (BTN_BLOCKDUDE, 20, 188, 200, 28),
-    (BTN_BACK, 20, 224, 200, 28),
+    (BTN_CELESTE, 20, 224, 200, 28),
+    (BTN_BACK, 20, 260, 200, 28),
     (HINT, 0, 302, 240, 14),
 );
 
@@ -62,6 +63,9 @@ where
         .is_clicked()
     {
         return Some(Dest::Game(GameId::BlockDude));
+    }
+    if ui.add(Button::new(BTN_CELESTE, "Celeste")).is_clicked() {
+        return Some(Dest::Game(GameId::Celeste));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

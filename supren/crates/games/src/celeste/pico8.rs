@@ -1,0 +1,84 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! PICO-8 platform abstraction — the game logic calls these drawing / data /
+//! input / audio methods instead of touching hardware directly. A concrete
+//! implementation (software framebuffer, or direct-to-display) is plugged in
+//! by the caller.
+
+/// The set of PICO-8 platform calls the game logic needs.
+///
+/// Every method here maps to one of the `CELESTE_P8_CALLBACK_TYPE` values
+/// from the original C port. The game calls these during `update()` and
+/// `draw()` — the implementation decides *how* they become pixels / sounds.
+pub trait Pico8 {
+    // ── Rendering ───────────────────────────────────────────────────────
+
+    /// Draw an 8×8 sprite from the sprite sheet.
+    /// `sprite`: index (0..255), laid out 16 per row in the 128×128 sheet.
+    /// `cols`/`rows`: always 1 in Celeste Classic.
+    fn spr(&mut self, sprite: i32, x: i32, y: i32, cols: i32, rows: i32, flip_x: bool, flip_y: bool);
+
+    /// Draw a filled rectangle (inclusive corners).
+    fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32);
+
+    /// Draw a filled circle.
+    fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32);
+
+    /// Draw a line (Bresenham).
+    fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32);
+
+    /// Print a string in the PICO-8 font (4-px character advance).
+    fn print(&mut self, text: &str, x: i32, y: i32, col: i32);
+
+    /// Draw a region of the tile map.
+    /// `mx,my`: map cell origin. `tx,ty`: screen pixel origin.
+    /// `mw,mh`: region size in cells. `mask`: flag filter.
+    fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32);
+
+    // ── Palette ─────────────────────────────────────────────────────────
+
+    /// Swap palette entry `a` to display as color `b`.
+    fn pal(&mut self, a: i32, b: i32);
+
+    /// Reset the palette to the default 16 PICO-8 colors.
+    fn pal_reset(&mut self);
+
+    // ── Camera ──────────────────────────────────────────────────────────
+
+    /// Set the camera offset (all subsequent draws are shifted by `-x, -y`).
+    fn camera(&mut self, x: i32, y: i32);
+
+    // ── Data ────────────────────────────────────────────────────────────
+
+    /// Map get: return the sprite index at tile `(x, y)` in the map.
+    fn mget(&self, x: i32, y: i32) -> i32;
+
+    /// Flag get: return whether `flag` is set on `tile`.
+    fn fget(&self, tile: i32, flag: i32) -> bool;
+
+    // ── Input ───────────────────────────────────────────────────────────
+
+    /// Return `true` if button `b` is currently held.
+    /// 0=left, 1=right, 2=up, 3=down, 4=jump(O), 5=dash(X).
+    fn btn(&self, b: i32) -> bool;
+
+    // ── Audio (stubs for now) ───────────────────────────────────────────
+
+    /// Start a music track. `track=-1` stops music. `fade` is in ms.
+    fn music(&mut self, track: i32, fade: i32, mask: i32);
+
+    /// Play a sound effect.
+    fn sfx(&mut self, id: i32);
+}
+
+/// Button indices matching the PICO-8 convention.
+pub mod buttons {
+    pub const LEFT: i32 = 0;
+    pub const RIGHT: i32 = 1;
+    pub const UP: i32 = 2;
+    pub const DOWN: i32 = 3;
+    pub const JUMP: i32 = 4;
+    pub const DASH: i32 = 5;
+}

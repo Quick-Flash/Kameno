@@ -26,5 +26,7 @@ where
         GameId::UncleWorm => uncleworm_theme::draw_worm_decor(ui, top_left),
         // Block Dude only uses this (via the pause screen) — show its controls.
         GameId::BlockDude => blockdude_theme::draw_pause_controls(ui, top_left),
+        // Celeste has no menu decoration.
+        GameId::Celeste => {}
     }
 }

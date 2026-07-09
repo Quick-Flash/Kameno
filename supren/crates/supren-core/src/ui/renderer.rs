@@ -21,17 +21,19 @@ use crate::ui::display::{
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, blockdude as page_bd, blockdude_levels as page_bd_levels, blockdude_menu,
-    calibration as page_cal, game_initials, game_pause, game_scores, game2048 as page_2048,
-    game2048_menu, games as games_menu, main_menu, nav_menu, profile_select, settings,
-    settings_group, snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris,
-    tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu, uncleworm_options,
+    calibration as page_cal, celeste as page_celeste, celeste_menu, game_initials, game_pause,
+    game_scores, game2048 as page_2048, game2048_menu, games as games_menu, main_menu, nav_menu,
+    profile_select, settings, settings_group, snake as page_snake, snake_menu, snake_options,
+    startup, tetris as page_tetris, tetris_menu, tetris_options, uncleworm as page_worm,
+    uncleworm_menu, uncleworm_options,
 };
 use supren_games::blockdude::NUM_LEVELS as BD_LEVELS;
 use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
+use supren_games::celeste::renderer::{PIXEL_COUNT, Pico8Screen};
 use supren_games::{
-    BlockDude, BlockDudeProgress, Game2048, GameId, GameMode, HighScores, ScoreEntry, Snake,
-    SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm,
+    BlockDude, BlockDudeProgress, CelesteGame, Game2048, GameId, GameMode, HighScores, ScoreEntry,
+    Snake, SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm,
     UncleWormOptions,
 };
 
@@ -61,6 +63,7 @@ enum GameSession {
     Game2048(Game2048),
     UncleWorm(UncleWorm),
     BlockDude(BlockDude),
+    Celeste,
 }
 
 impl GameSession {
@@ -73,6 +76,8 @@ impl GameSession {
             // Block Dude has no death; level advance / campaign end is handled
             // in its input path, so the shared "frozen" flow never applies.
             Self::BlockDude(_) => false,
+            // Celeste loops forever; there's no game-over state.
+            Self::Celeste => false,
         }
     }
 
@@ -100,6 +105,8 @@ impl GameSession {
             Self::Game2048(s) => s.stamp() as u64 | (1 << 61),
             Self::UncleWorm(s) => s.stamp() as u64 | (1 << 60),
             Self::BlockDude(g) => g.stamp() as u64 | (1 << 59),
+            // Celeste stamp is checked externally via self.celeste_game.
+            Self::Celeste => 1 << 58,
         }
     }
 }
@@ -318,6 +325,11 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     bd_unlocked: usize,
     /// A new best move-count awaiting persist by the display task.
     pending_bd_progress: Option<BlockDudeProgress>,
+    /// Celeste game + screen live outside the GameSession enum to avoid
+    /// bloating it with the large CelesteGame (~8 KB) + Pico8Screen (~16 KB).
+    celeste_game: Option<CelesteGame>,
+    celeste_pixels: [u8; PIXEL_COUNT],
+    celeste_buttons: u8,
     /// Player-chosen game options (start level, garbage height), loaded from
     /// flash by the display task and persisted when changed.
     tetris_opts: TetrisOptions,
@@ -485,6 +497,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             // All levels are always open (no gating).
             bd_unlocked: BD_LEVELS,
             pending_bd_progress: None,
+            celeste_game: None,
+            celeste_pixels: [0; PIXEL_COUNT],
+            celeste_buttons: 0,
             tetris_opts: TetrisOptions::default(),
             snake_opts: SnakeOptions::default(),
             pending_opts: None,
@@ -619,7 +634,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_options::ITEM_COUNT,
             GameId::Snake => snake_options::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
-            GameId::Game2048 | GameId::BlockDude => 0, // no options page
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => 0, // no options page
         }
     }
 
@@ -629,7 +644,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_options::ITEM_BACK,
             GameId::Snake => snake_options::ITEM_BACK,
             GameId::UncleWorm => uncleworm_options::ITEM_BACK,
-            GameId::Game2048 | GameId::BlockDude => 0,
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => 0,
         }
     }
 
@@ -668,7 +683,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     };
                 }
             }
-            GameId::Game2048 | GameId::BlockDude => {}
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
         }
     }
 
@@ -692,7 +707,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => self.pending_opts = Some(self.tetris_opts),
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
             GameId::UncleWorm => self.pending_worm_opts = Some(self.worm_opts),
-            GameId::Game2048 | GameId::BlockDude => {}
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
         }
     }
 
@@ -951,6 +966,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             // Reuse the GameScores page slot as the level list.
                             self.bd_sel = self.bd_level.min(self.bd_unlocked.saturating_sub(1));
                             self.menu_system.goto_page(MenuState::GameScores);
+                        }
+                        _ => self.menu_system.goto_page(MenuState::Games),
+                    },
+                    GameId::Celeste => match self.tmenu_sel {
+                        celeste_menu::ITEM_START => {
+                            self.session = None;
+                            self.menu_system.goto_page(MenuState::GamePlay);
                         }
                         _ => self.menu_system.goto_page(MenuState::Games),
                     },
@@ -1531,6 +1553,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::Game2048(_)) => self.game2048_input(c),
             Some(GameSession::UncleWorm(_)) => self.worm_input(c),
             Some(GameSession::BlockDude(_)) => self.blockdude_input(c),
+            Some(GameSession::Celeste) => self.celeste_input(c),
             None => false,
         }
     }
@@ -1627,6 +1650,38 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             self.bd_record_best(level, moves);
         }
         changed
+    }
+
+    /// Maps raw controls to Celeste: d-pad for movement, center/up for jump,
+    /// down for dash. Button state is latched into `celeste_buttons` so the
+    /// game reads it during `update`.
+    fn celeste_input(&mut self, c: UIControls) -> bool {
+        if !matches!(self.session, Some(GameSession::Celeste)) {
+            return false;
+        }
+        let held = |b: ButtonAction| {
+            matches!(
+                b,
+                ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
+            )
+        };
+        let mut btns: u8 = 0;
+        if held(c.left) { btns |= 1 << 0; }
+        if held(c.right) { btns |= 1 << 1; }
+        if held(c.up) { btns |= 1 << 2; }
+        if held(c.down) { btns |= 1 << 3; }
+        // PICO-8 button 4 = jump (Z/C key) → center button
+        if c.center == ButtonAction::Pressed || held(c.up) { btns |= 1 << 4; }
+        // PICO-8 button 5 = dash (X/V key) → down button (or encoder detent)
+        let dash = held(c.down)
+            || matches!(
+                c.encoder,
+                EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
+            );
+        if dash { btns |= 1 << 5; }
+        self.celeste_buttons = btns;
+        // Input is always consumed; the game reads buttons on the next update.
+        true
     }
 
     /// Maps raw controls to Uncle Worm steering by latching a turn direction
@@ -1796,6 +1851,29 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
+    /// Initialises the Celeste game in its `Option` field and zeros the
+    /// pixel buffer.  The pixel buffer lives inline on the renderer (in
+    /// the task future's static storage) so there is no 16 KB stack
+    /// temporary.  `CelesteGame::new` is in a separate `#[inline(never)]`
+    /// helper so the ~10 KB struct gets its own stack frame.
+    #[inline(never)]
+    fn init_celeste_session(&mut self) {
+        let seed = Instant::now().as_millis() as u32;
+        // First call creates the game; subsequent calls reuse it.
+        // CelesteGame::new() uses const arrays → no large stack temps.
+        let game = self.celeste_game.get_or_insert_with(|| CelesteGame::new(0));
+        // reset() uses loops → no large stack temps.
+        game.reset(seed);
+        // Use .fill(0) instead of array assignment to avoid 16 KB stack temp.
+        self.celeste_pixels.fill(0);
+        self.celeste_buttons = 0;
+        // Build a temporary Pico8Screen referencing the pixel buffer for init.
+        let mut screen = Pico8Screen::new(&mut self.celeste_pixels);
+        if let Some(g) = self.celeste_game.as_mut() {
+            g.init(&mut screen);
+        }
+    }
+
     /// Creates (or replaces with the right variant) the session for the
     /// active game.
     fn ensure_session(&mut self, now_ms: u64) {
@@ -1806,8 +1884,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 | (Some(GameSession::Game2048(_)), GameId::Game2048)
                 | (Some(GameSession::UncleWorm(_)), GameId::UncleWorm)
                 | (Some(GameSession::BlockDude(_)), GameId::BlockDude)
+                | (Some(GameSession::Celeste), GameId::Celeste)
         );
         if !matches_active {
+            if self.active_game != GameId::Celeste {
+                self.celeste_game = None;
+                self.celeste_buttons = 0;
+            }
             self.session = Some(match self.active_game {
                 GameId::Tetris => GameSession::Tetris(TetrisSession::with_options(
                     now_ms,
@@ -1825,6 +1908,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameSession::UncleWorm(UncleWorm::with_speed(now_ms, self.worm_opts.speed))
                 }
                 GameId::BlockDude => GameSession::BlockDude(BlockDude::new(self.bd_level)),
+                GameId::Celeste => {
+                    self.init_celeste_session();
+                    GameSession::Celeste
+                }
             });
         }
     }
@@ -1926,6 +2013,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             }
             // Block Dude handles level advance / campaign end in its input path.
             Some(GameSession::BlockDude(_)) => {}
+            // Celeste has no game-over / score submission flow.
+            Some(GameSession::Celeste) => {}
             None => {}
         }
 
@@ -1977,6 +2066,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     Some(GameSession::UncleWorm(s)) => {
                         s.tick(now_ms);
                     }
+                    Some(GameSession::Celeste) => {
+                        if let Some(game) = self.celeste_game.as_mut() {
+                            let mut screen = Pico8Screen::new(&mut self.celeste_pixels);
+                            screen.set_buttons_raw(self.celeste_buttons);
+                            game.update(&mut screen);
+                            game.draw(&mut screen);
+                        }
+                    }
                     None => {}
                 }
                 self.handle_game_endings(now_ms);
@@ -1992,6 +2089,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             }
             _ => {
                 self.session = None;
+                self.celeste_game = None;
+                self.celeste_buttons = 0;
             }
         }
 
@@ -2026,15 +2125,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Game2048 => game2048_menu::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_menu::ITEM_COUNT,
             GameId::BlockDude => blockdude_menu::ITEM_COUNT,
+            GameId::Celeste => celeste_menu::ITEM_COUNT,
         }
     }
 
     /// Visual fingerprint of the running game (see `GameSession::visual_key`).
     fn game_visual_key(&self) -> u64 {
-        self.session
-            .as_ref()
-            .map(|s| s.visual_key())
-            .unwrap_or(u64::MAX - 1)
+        match self.session.as_ref() {
+            Some(GameSession::Celeste) => {
+                // Celeste state lives outside the enum; use its frame counter.
+                self.celeste_game
+                    .as_ref()
+                    .map(|g| g.stamp() as u64 | (1 << 58))
+                    .unwrap_or(u64::MAX - 1)
+            }
+            Some(s) => s.visual_key(),
+            None => u64::MAX - 1,
+        }
     }
 
     pub fn should_render(&self, back_is_a: bool) -> bool {
@@ -2199,6 +2306,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::BlockDude => {
                         // Turn-based; the whole scrolled board is redrawn per
                         // move — mark the frame for re-transmit.
+                        dirty_rows = Some((0, DISPLAY_HEIGHT));
+                    }
+                    GameId::Celeste => {
+                        // Real-time game; full-frame redraw each frame.
                         dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
                 },
@@ -2493,6 +2604,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         Some(GameSession::BlockDude(g)) => {
                             page_bd::render(&mut ui, g, self.bd_best(g.level));
                         }
+                        Some(GameSession::Celeste) => {
+                            page_celeste::render(&mut ui, &self.celeste_pixels);
+                        }
                         None => {}
                     }
                 }
@@ -2567,6 +2681,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             sub_unit: "",
                             show_level: false,
                         },
+                        // Celeste has no score table; menu never opens GameScores.
+                        (GameId::Celeste, _) => game_scores::Model::Points {
+                            header: b"CELESTE",
+                            table: &self.scores[GameId::Celeste.index()],
+                            your_score: None,
+                            sub_unit: "",
+                            show_level: false,
+                        },
                     };
                     // The view toggle hint only applies where two views exist.
                     game_scores::render(
@@ -2582,6 +2704,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::Game2048 => game2048_menu::render(&mut ui, self.tmenu_sel),
                     GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
                     GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
+                    GameId::Celeste => celeste_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
                     GameId::Tetris => tetris_options::render(
@@ -2603,7 +2726,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.gopt_editing,
                     ),
                     // These have no options page; never navigated here.
-                    GameId::Game2048 | GameId::BlockDude => {}
+                    GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
                 },
                 MenuState::GameInitials => {
                     let mut value: heapless::String<16> = heapless::String::new();

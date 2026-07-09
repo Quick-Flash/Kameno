@@ -288,6 +288,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> u16 {
         // Block Dude uses its own progress store, not a points table; this is
         // never called for it, but the match must be exhaustive.
         supren_games::GameId::BlockDude => BLOCKDUDE_PROGRESS_KEY,
+        // Celeste has no score table; never called.
+        supren_games::GameId::Celeste => BLOCKDUDE_PROGRESS_KEY,
     }
 }
 

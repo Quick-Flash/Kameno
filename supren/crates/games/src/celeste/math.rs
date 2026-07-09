@@ -1,0 +1,227 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! PICO-8 math functions — faithful ports of the decomp'd routines from
+//! ccleste's float-mode path. These must match the original's behaviour
+//! exactly (modulo, sin, rng) to keep gameplay 1:1.
+
+use libm::{fabsf, floorf, fmaxf, fminf, fmodf, sinf};
+
+// ── PICO-8 RNG (decomp'd) ──────────────────────────────────────────────
+
+/// PICO-8 RNG state — two 32-bit halves.
+#[derive(Clone, Copy)]
+pub struct Pico8Rng {
+    pub lo: u32,
+    pub hi: u32,
+}
+
+impl Pico8Rng {
+    pub const fn new() -> Self {
+        // Non-zero defaults; `srand` should be called before use.
+        Self { lo: 0, hi: 1 }
+    }
+
+    /// Seed the RNG (decomp'd pico8_srand).
+    pub fn srand(&mut self, mut seed: u32) {
+        if seed == 0 {
+            self.hi = 0x6000_9755;
+            seed = 0xDEAD_BEEF;
+        } else {
+            self.hi = seed ^ 0xBEAD_29BA;
+        }
+        for _ in 0..0x20 {
+            self.hi = self.hi.rotate_left(16).wrapping_add(seed);
+            seed = seed.wrapping_add(self.hi);
+        }
+        self.lo = seed;
+    }
+
+    /// Return a random integer in `[0, max)`. Returns 0 when `max == 0`.
+    pub fn random(&mut self, max: u32) -> u32 {
+        if max == 0 {
+            return 0;
+        }
+        self.hi = self.hi.rotate_left(16).wrapping_add(self.lo);
+        self.lo = self.lo.wrapping_add(self.hi);
+        self.hi % max
+    }
+}
+
+// ── Scalar helpers ──────────────────────────────────────────────────────
+
+/// `pico8 rnd(max)` — random float in `[0, max)`.
+#[inline]
+pub fn p8_rnd(rng: &mut Pico8Rng, max: f32) -> f32 {
+    let n = rng.random((max * 65536.0) as u32);
+    n as f32 / 65536.0
+}
+
+/// `pico8 sin(x)` — PICO-8 sin is negated and uses turns (0..1 = full circle).
+#[inline]
+pub fn p8_sin(x: f32) -> f32 {
+    -sinf(x * core::f32::consts::TAU)
+}
+
+/// `pico8 cos(x)` — `cos(x) = -sin(x + 0.25)`.
+#[inline]
+pub fn p8_cos(x: f32) -> f32 {
+    -p8_sin(x + 0.25)
+}
+
+/// `pico8 flr(x)` — floor, returning f32 (like the original C uses int casts
+/// in places, but the float version returns float for arithmetic compat).
+#[inline]
+pub fn p8_flr(x: f32) -> f32 {
+    floorf(x)
+}
+
+/// `pico8 flr(x)` as `i32`.
+#[inline]
+pub fn p8_flr_i(x: f32) -> i32 {
+    floorf(x) as i32
+}
+
+/// Clamped pico8 `max(a, b)`.
+#[inline]
+pub fn p8_max(a: f32, b: f32) -> f32 {
+    fmaxf(a, b)
+}
+
+/// Clamped pico8 `min(a, b)`.
+#[inline]
+pub fn p8_min(a: f32, b: f32) -> f32 {
+    fminf(a, b)
+}
+
+/// Pico8 `abs(x)`.
+#[inline]
+pub fn p8_abs(x: f32) -> f32 {
+    fabsf(x)
+}
+
+/// Pico8-style modulo: `((a % b) + b) % b` (always non-negative).
+#[inline]
+pub fn p8_modulo(a: f32, b: f32) -> f32 {
+    fmodf(fmodf(a, b) + b, b)
+}
+
+// ── Game helpers (from celeste.c) ───────────────────────────────────────
+
+/// Clamp `val` to `[a, b]`.
+#[inline]
+pub fn clamp(val: f32, a: f32, b: f32) -> f32 {
+    p8_max(a, p8_min(b, val))
+}
+
+/// Approach `target` from `val` by at most `amount`.
+#[inline]
+pub fn appr(val: f32, target: f32, amount: f32) -> f32 {
+    if val > target {
+        p8_max(val - amount, target)
+    } else {
+        p8_min(val + amount, target)
+    }
+}
+
+/// Sign of a value: -1, 0, or 1.
+#[inline]
+pub fn sign(v: f32) -> f32 {
+    if v > 0.0 {
+        1.0
+    } else if v < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// 50/50 coin flip.
+#[inline]
+pub fn maybe(rng: &mut Pico8Rng) -> bool {
+    p8_rnd(rng, 1.0) < 0.5
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pico8_srand_nonzero() {
+        let mut rng = Pico8Rng::new();
+        rng.srand(42);
+        // After seeding, both halves should be deterministic and non-zero.
+        assert_ne!(rng.lo, 0);
+        assert_ne!(rng.hi, 0);
+        // Two calls with the same seed must produce the same sequence.
+        let mut rng2 = Pico8Rng::new();
+        rng2.srand(42);
+        assert_eq!(rng.random(100), rng2.random(100));
+        assert_eq!(rng.random(1000), rng2.random(1000));
+    }
+
+    #[test]
+    fn test_pico8_srand_zero() {
+        let mut rng = Pico8Rng::new();
+        rng.srand(0);
+        // seed=0 uses the special path; state should be deterministic.
+        assert_ne!(rng.lo, 0);
+        assert_ne!(rng.hi, 0);
+        let mut rng2 = Pico8Rng::new();
+        rng2.srand(0);
+        assert_eq!(rng.lo, rng2.lo);
+        assert_eq!(rng.hi, rng2.hi);
+    }
+
+    #[test]
+    fn test_random_in_range() {
+        let mut rng = Pico8Rng::new();
+        rng.srand(123);
+        for _ in 0..200 {
+            let v = rng.random(10);
+            assert!(v < 10);
+        }
+        assert_eq!(rng.random(0), 0);
+    }
+
+    #[test]
+    fn test_p8_rnd_range() {
+        let mut rng = Pico8Rng::new();
+        rng.srand(99);
+        for _ in 0..200 {
+            let v = p8_rnd(&mut rng, 5.0);
+            assert!(v >= 0.0 && v < 5.0);
+        }
+    }
+
+    #[test]
+    fn test_p8_sin_cos() {
+        // sin(0) in PICO-8 is -sin(0) = 0
+        assert!((p8_sin(0.0)).abs() < 1e-6);
+        // sin(0.25) in PICO-8 = -sin(pi/2) = -1
+        assert!((p8_sin(0.25) - (-1.0)).abs() < 1e-5);
+        // cos(0) = -sin(0.25) = 1
+        assert!((p8_cos(0.0) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_p8_modulo() {
+        assert!((p8_modulo(5.5, 3.0) - 2.5).abs() < 1e-6);
+        assert!((p8_modulo(-1.0, 3.0) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_helpers() {
+        assert_eq!(sign(5.0), 1.0);
+        assert_eq!(sign(-3.0), -1.0);
+        assert_eq!(sign(0.0), 0.0);
+        assert_eq!(clamp(10.0, 0.0, 5.0), 5.0);
+        assert_eq!(clamp(-2.0, 0.0, 5.0), 0.0);
+        assert_eq!(appr(5.0, 3.0, 1.0), 4.0);
+        assert_eq!(appr(1.0, 3.0, 1.0), 2.0);
+        assert_eq!(appr(3.0, 3.0, 1.0), 3.0);
+    }
+}
