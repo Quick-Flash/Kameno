@@ -131,3 +131,4 @@ Supren comes from Esperanto meaning upwards.
   - [ ] arduman
   - [ ] micro city
   - [ ] Dazzle Dash
+  - [ ] Celeste pico 8 port
