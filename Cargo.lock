@@ -6835,6 +6835,7 @@ dependencies = [
  "embedded-graphics",
  "enum-iterator",
  "heapless 0.9.3",
+ "lcd-async",
  "matrix-gui",
  "multi-mono-font",
  "postcard",

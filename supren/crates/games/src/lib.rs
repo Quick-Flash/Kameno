@@ -21,7 +21,7 @@ pub mod tetris;
 pub mod uncleworm;
 
 pub use blockdude::{BlockDude, BlockDudeProgress};
-pub use celeste::CelesteGame;
+pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
 pub use color::Color;
 pub use game2048::Game2048;
 pub use options::{

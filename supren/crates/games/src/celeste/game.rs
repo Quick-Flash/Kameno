@@ -13,7 +13,15 @@ pub(crate) fn tile_at(room: Vec2i, x: i32, y: i32, p8: &dyn Pico8) -> i32 {
     p8.mget(room.x * 16 + x, room.y * 16 + y)
 }
 
-pub(crate) fn tile_flag_at(room: Vec2i, x: i32, y: i32, w: i32, h: i32, flag: i32, p8: &dyn Pico8) -> bool {
+pub(crate) fn tile_flag_at(
+    room: Vec2i,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    flag: i32,
+    p8: &dyn Pico8,
+) -> bool {
     let x0 = p8_max(0.0, p8_flr(x as f32 / 8.0)) as i32;
     let x1 = p8_min(15.0, (x + w - 1) as f32 / 8.0) as i32;
     let y0 = p8_max(0.0, p8_flr(y as f32 / 8.0)) as i32;
@@ -44,13 +52,17 @@ pub(crate) fn spikes_at(room: Vec2i, x: f32, y: f32, w: i32, h: i32, xspd: f32, 
     for i in x0..=x1 {
         for j in y0..=y1 {
             let tile = data::mget(room.x * 16 + i, room.y * 16 + j);
-            if tile == 17 && (p8_modulo(y + h as f32 - 1.0, 8.0) >= 6.0 || (y + h as f32) == (j * 8 + 8) as f32) && yspd >= 0.0 {
-                return true;
-            } else if tile == 27 && p8_modulo(y, 8.0) <= 2.0 && yspd <= 0.0 {
-                return true;
-            } else if tile == 43 && p8_modulo(x, 8.0) <= 2.0 && xspd <= 0.0 {
-                return true;
-            } else if tile == 59 && (p8_modulo(x + w as f32 - 1.0, 8.0) >= 6.0 || (x + w as f32) == (i * 8 + 8) as f32) && xspd >= 0.0 {
+            let hit_top = tile == 17
+                && (p8_modulo(y + h as f32 - 1.0, 8.0) >= 6.0
+                    || (y + h as f32) == (j * 8 + 8) as f32)
+                && yspd >= 0.0;
+            let hit_bottom = tile == 27 && p8_modulo(y, 8.0) <= 2.0 && yspd <= 0.0;
+            let hit_left = tile == 43 && p8_modulo(x, 8.0) <= 2.0 && xspd <= 0.0;
+            let hit_right = tile == 59
+                && (p8_modulo(x + w as f32 - 1.0, 8.0) >= 6.0
+                    || (x + w as f32) == (i * 8 + 8) as f32)
+                && xspd >= 0.0;
+            if hit_top || hit_bottom || hit_left || hit_right {
                 return true;
             }
         }
@@ -79,19 +91,49 @@ impl CelesteGame {
         let mut pos = 0;
         // minutes
         {
-            let mut tmp = [0u8; 10]; let mut v = m; let mut n = 0;
-            if v == 0 { buf[pos] = b'0'; pos += 1; }
-            else { while v > 0 { tmp[n] = b'0' + (v % 10) as u8; n += 1; v /= 10; }
-                   for i in (0..n).rev() { buf[pos] = tmp[i]; pos += 1; } }
+            let mut tmp = [0u8; 10];
+            let mut v = m;
+            let mut n = 0;
+            if v == 0 {
+                buf[pos] = b'0';
+                pos += 1;
+            } else {
+                while v > 0 {
+                    tmp[n] = b'0' + (v % 10) as u8;
+                    n += 1;
+                    v /= 10;
+                }
+                for i in (0..n).rev() {
+                    buf[pos] = tmp[i];
+                    pos += 1;
+                }
+            }
         }
-        buf[pos] = b':'; pos += 1;
+        buf[pos] = b':';
+        pos += 1;
         // seconds (zero-padded to 2 digits)
-        if s < 10 { buf[pos] = b'0'; pos += 1; }
+        if s < 10 {
+            buf[pos] = b'0';
+            pos += 1;
+        }
         {
-            let mut tmp = [0u8; 10]; let mut v = s; let mut n = 0;
-            if v == 0 { buf[pos] = b'0'; pos += 1; }
-            else { while v > 0 { tmp[n] = b'0' + (v % 10) as u8; n += 1; v /= 10; }
-                   for i in (0..n).rev() { buf[pos] = tmp[i]; pos += 1; } }
+            let mut tmp = [0u8; 10];
+            let mut v = s;
+            let mut n = 0;
+            if v == 0 {
+                buf[pos] = b'0';
+                pos += 1;
+            } else {
+                while v > 0 {
+                    tmp[n] = b'0' + (v % 10) as u8;
+                    n += 1;
+                    v /= 10;
+                }
+                for i in (0..n).rev() {
+                    buf[pos] = tmp[i];
+                    pos += 1;
+                }
+            }
         }
         let time_str = core::str::from_utf8(&buf[..pos]).unwrap_or("0:00");
         p8.print(time_str, x as i32, y as i32, 7);
@@ -101,37 +143,59 @@ impl CelesteGame {
 
     pub(crate) fn obj_is_solid(&self, idx: usize, ox: f32, oy: f32) -> bool {
         let o = &self.objects[idx];
-        if oy > 0.0 && !self.obj_check(idx, ObjType::Platform, ox, 0.0)
-                     && self.obj_check(idx, ObjType::Platform, ox, oy) {
+        if oy > 0.0
+            && !self.obj_check(idx, ObjType::Platform, ox, 0.0)
+            && self.obj_check(idx, ObjType::Platform, ox, oy)
+        {
             return true;
         }
         let p8: &dyn Pico8 = &DummyP8; // tile checks don't need full p8
-        solid_at(self.room,
-                 (o.x + o.hitbox.x as f32 + ox) as i32,
-                 (o.y + o.hitbox.y as f32 + oy) as i32,
-                 o.hitbox.w, o.hitbox.h, p8)
-        || self.obj_check(idx, ObjType::FallFloor, ox, oy)
-        || self.obj_check(idx, ObjType::FakeWall, ox, oy)
+        solid_at(
+            self.room,
+            (o.x + o.hitbox.x as f32 + ox) as i32,
+            (o.y + o.hitbox.y as f32 + oy) as i32,
+            o.hitbox.w,
+            o.hitbox.h,
+            p8,
+        ) || self.obj_check(idx, ObjType::FallFloor, ox, oy)
+            || self.obj_check(idx, ObjType::FakeWall, ox, oy)
     }
 
     pub(crate) fn obj_is_ice(&self, idx: usize, ox: f32, oy: f32) -> bool {
         let o = &self.objects[idx];
         let p8: &dyn Pico8 = &DummyP8;
-        ice_at(self.room,
-               (o.x + o.hitbox.x as f32 + ox) as i32,
-               (o.y + o.hitbox.y as f32 + oy) as i32,
-               o.hitbox.w, o.hitbox.h, p8)
+        ice_at(
+            self.room,
+            (o.x + o.hitbox.x as f32 + ox) as i32,
+            (o.y + o.hitbox.y as f32 + oy) as i32,
+            o.hitbox.w,
+            o.hitbox.h,
+            p8,
+        )
     }
 
-    pub(crate) fn obj_collide(&self, idx: usize, obj_type: ObjType, ox: f32, oy: f32) -> Option<usize> {
+    pub(crate) fn obj_collide(
+        &self,
+        idx: usize,
+        obj_type: ObjType,
+        ox: f32,
+        oy: f32,
+    ) -> Option<usize> {
         let me = &self.objects[idx];
         for i in 0..MAX_OBJECTS {
             let other = &self.objects[i];
-            if other.active && other.obj_type == obj_type && i != idx && other.collideable
-                && other.x + (other.hitbox.x as f32) + (other.hitbox.w as f32) > me.x + (me.hitbox.x as f32) + ox
-                && other.y + (other.hitbox.y as f32) + (other.hitbox.h as f32) > me.y + (me.hitbox.y as f32) + oy
-                && other.x + (other.hitbox.x as f32) < me.x + (me.hitbox.x as f32) + (me.hitbox.w as f32) + ox
-                && other.y + (other.hitbox.y as f32) < me.y + (me.hitbox.y as f32) + (me.hitbox.h as f32) + oy
+            if other.active
+                && other.obj_type == obj_type
+                && i != idx
+                && other.collideable
+                && other.x + (other.hitbox.x as f32) + (other.hitbox.w as f32)
+                    > me.x + (me.hitbox.x as f32) + ox
+                && other.y + (other.hitbox.y as f32) + (other.hitbox.h as f32)
+                    > me.y + (me.hitbox.y as f32) + oy
+                && other.x + (other.hitbox.x as f32)
+                    < me.x + (me.hitbox.x as f32) + (me.hitbox.w as f32) + ox
+                && other.y + (other.hitbox.y as f32)
+                    < me.y + (me.hitbox.y as f32) + (me.hitbox.h as f32) + oy
             {
                 return Some(i);
             }
@@ -268,10 +332,12 @@ impl CelesteGame {
     }
 
     pub(crate) fn next_room(&mut self, p8: &mut dyn Pico8) {
-        if self.room.x == 2 && self.room.y == 1 { p8.music(30, 500, 7); }
-        else if self.room.x == 3 && self.room.y == 1 { p8.music(20, 500, 7); }
-        else if self.room.x == 4 && self.room.y == 2 { p8.music(30, 500, 7); }
-        else if self.room.x == 5 && self.room.y == 3 { p8.music(30, 500, 7); }
+        let room = (self.room.x, self.room.y);
+        if room == (3, 1) {
+            p8.music(20, 500, 7);
+        } else if room == (2, 1) || room == (4, 2) || room == (5, 3) {
+            p8.music(30, 500, 7);
+        }
 
         if self.room.x == 7 {
             self.load_room(0, self.room.y + 1, p8);
@@ -294,11 +360,15 @@ impl CelesteGame {
             for ty in 0..=15 {
                 let tile = p8.mget(self.room.x * 16 + tx, self.room.y * 16 + ty);
                 if tile == 11 {
-                    if let Some(obj) = self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32, p8) {
+                    if let Some(obj) =
+                        self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32, p8)
+                    {
                         self.objects[obj].dir = -1.0;
                     }
                 } else if tile == 12 {
-                    if let Some(obj) = self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32, p8) {
+                    if let Some(obj) =
+                        self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32, p8)
+                    {
                         self.objects[obj].dir = 1.0;
                     }
                 } else {
@@ -366,13 +436,18 @@ impl CelesteGame {
         self.room_just_loaded = false;
         let mut i = 0;
         while i < MAX_OBJECTS {
-            if !self.objects[i].active { i += 1; continue; }
+            if !self.objects[i].active {
+                i += 1;
+                continue;
+            }
             let spd_x = self.objects[i].spd.x;
             let spd_y = self.objects[i].spd.y;
             self.obj_move(i, spd_x, spd_y);
             let this_id = self.objects[i].id;
             self.obj_type_update(i, p8);
-            if self.room_just_loaded { self.room_just_loaded = false; }
+            if self.room_just_loaded {
+                self.room_just_loaded = false;
+            }
             // loading jank: if object was destroyed/replaced, redo this slot
             if !self.objects[i].active || self.objects[i].id != this_id {
                 continue; // redo same index
@@ -399,7 +474,9 @@ impl CelesteGame {
     // ── Draw loop ───────────────────────────────────────────────────
 
     pub fn draw(&mut self, p8: &mut dyn Pico8) {
-        if self.freeze > 0 { return; }
+        if self.freeze > 0 {
+            return;
+        }
         p8.pal_reset();
 
         // start_game flash palette effect
@@ -415,8 +492,12 @@ impl CelesteGame {
                 c = 0;
             }
             if c < 10 {
-                p8.pal(6, c); p8.pal(12, c); p8.pal(13, c);
-                p8.pal(5, c); p8.pal(1, c); p8.pal(7, c);
+                p8.pal(6, c);
+                p8.pal(12, c);
+                p8.pal(13, c);
+                p8.pal(5, c);
+                p8.pal(1, c);
+                p8.pal(7, c);
             }
         }
 
@@ -436,10 +517,13 @@ impl CelesteGame {
                 self.clouds[i].x += self.clouds[i].spd;
                 let c = &self.clouds[i];
                 let col = if self.new_bg { 14 } else { 1 };
-                p8.rectfill(c.x as i32, c.y as i32,
-                            (c.x + c.w) as i32,
-                            (c.y + 4.0 + (1.0 - c.w / 64.0) * 12.0) as i32,
-                            col);
+                p8.rectfill(
+                    c.x as i32,
+                    c.y as i32,
+                    (c.x + c.w) as i32,
+                    (c.y + 4.0 + (1.0 - c.w / 64.0) * 12.0) as i32,
+                    col,
+                );
                 if self.clouds[i].x > 128.0 {
                     self.clouds[i].x = -self.clouds[i].w;
                     self.clouds[i].y = p8_rnd(&mut self.rng, 120.0);
@@ -483,8 +567,13 @@ impl CelesteGame {
             p.x += p.spd;
             p.y += p8_sin(p.off);
             p.off += p8_min(0.05, p.spd / 32.0);
-            p8.rectfill(p.x as i32, p.y as i32,
-                        (p.x + p.s) as i32, (p.y + p.s) as i32, p.c as i32);
+            p8.rectfill(
+                p.x as i32,
+                p.y as i32,
+                (p.x + p.s) as i32,
+                (p.y + p.s) as i32,
+                p.c as i32,
+            );
             if p.x > 132.0 {
                 p.x = -4.0;
                 p.y = p8_rnd(&mut self.rng, 128.0);
@@ -498,11 +587,17 @@ impl CelesteGame {
                 p.x += p.spd2.x;
                 p.y += p.spd2.y;
                 p.t -= 1.0;
-                if p.t <= 0.0 { p.active = false; }
+                if p.t <= 0.0 {
+                    p.active = false;
+                }
                 let r = p.t / 5.0;
-                p8.rectfill((p.x - r) as i32, (p.y - r) as i32,
-                            (p.x + r) as i32, (p.y + r) as i32,
-                            14 + p8_modulo(p.t, 2.0) as i32);
+                p8.rectfill(
+                    (p.x - r) as i32,
+                    (p.y - r) as i32,
+                    (p.x + r) as i32,
+                    (p.y + r) as i32,
+                    14 + p8_modulo(p.t, 2.0) as i32,
+                );
             }
         }
 
@@ -512,11 +607,14 @@ impl CelesteGame {
         p8.rectfill(-5, 128, 133, 133, 0);
         p8.rectfill(128, -5, 133, 133, 0);
 
-        // title screen credits
+        // title screen credits. The original "x+c" prompt is gone — the UI
+        // layer draws a real START/LOAD menu instead (see `ui/pages/
+        // celeste.rs::render_title_menu`), which also replaces btn(4)/
+        // btn(5) as the way to begin a game (see `confirm_start`). Sits
+        // above that menu, with a gap left for it below.
         if self.is_title() {
-            p8.print("x+c", 58, 80, 5);
-            p8.print("matt thorson", 42, 96, 5);
-            p8.print("noel berry", 46, 102, 5);
+            p8.print("matt thorson", 42, 66, 5);
+            p8.print("noel berry", 46, 74, 5);
         }
     }
 }
@@ -526,7 +624,9 @@ impl CelesteGame {
 struct DummyP8;
 
 impl Pico8 for DummyP8 {
-    fn btn(&self, _k: i32) -> bool { false }
+    fn btn(&self, _k: i32) -> bool {
+        false
+    }
     fn sfx(&mut self, _n: i32) {}
     fn music(&mut self, _n: i32, _fade: i32, _mask: i32) {}
     fn camera(&mut self, _x: i32, _y: i32) {}
@@ -553,16 +653,32 @@ impl Pico8 for DummyP8 {
 mod tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{PIXEL_COUNT, Pico8Screen};
-    use crate::celeste::{ObjType, Vec2i, MAX_OBJECTS};
+    use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
+    use crate::celeste::{MAX_OBJECTS, ObjType, Vec2i};
 
-    /// Helper: create a game + screen, init, and return both.
-    /// The pixel buffer is heap-allocated and leaked (tests don't care).
+    /// Native (scale=1, crop=0) RGB565 test buffer size: 128×128×2 bytes.
+    const NATIVE_BYTES: usize = 128 * 128 * 2;
+
+    /// Helper: create a game + screen, init, and return both. State and
+    /// pixel buffer are heap-allocated and leaked (tests don't care) so the
+    /// returned `Pico8Screen<'static>` can outlive this function.
     fn make_game(seed: u32) -> (CelesteGame, Pico8Screen<'static>) {
-        let buf: &'static mut [u8; PIXEL_COUNT] =
-            alloc::boxed::Box::leak(alloc::boxed::Box::new([0u8; PIXEL_COUNT]));
+        let state: &'static mut Pico8State =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
+        let buf: &'static mut [u8; NATIVE_BYTES] =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new([0u8; NATIVE_BYTES]));
         let mut game = CelesteGame::new(seed);
-        let mut screen = Pico8Screen::new(buf);
+        let mut screen = Pico8Screen::with_target(
+            state,
+            ScreenTarget {
+                buf,
+                stride_px: 128,
+                origin_x: 0,
+                origin_y: 0,
+                scale: 1,
+                crop_x: 0,
+            },
+        );
         game.init(&mut screen);
         (game, screen)
     }
@@ -609,9 +725,9 @@ mod tests {
         let room = Vec2i { x: 0, y: 0 };
         // spikes_at checks spike tiles based on movement direction.
         // Ensure it doesn't panic for various directions.
-        let _ = spikes_at(room, 64.0, 64.0, 8, 8, 1.0, 0.0);  // moving right
+        let _ = spikes_at(room, 64.0, 64.0, 8, 8, 1.0, 0.0); // moving right
         let _ = spikes_at(room, 64.0, 64.0, 8, 8, -1.0, 0.0); // moving left
-        let _ = spikes_at(room, 64.0, 64.0, 8, 8, 0.0, 1.0);  // moving down
+        let _ = spikes_at(room, 64.0, 64.0, 8, 8, 0.0, 1.0); // moving down
         let _ = spikes_at(room, 64.0, 64.0, 8, 8, 0.0, -1.0); // moving up
     }
 
@@ -641,7 +757,9 @@ mod tests {
         game.load_room(0, 0, &mut screen);
         assert_eq!(game.level_index(), 0);
         // Room 0 should have a PlayerSpawn object
-        let has_spawn = game.objects.iter()
+        let has_spawn = game
+            .objects
+            .iter()
             .any(|o| o.active && o.obj_type == ObjType::PlayerSpawn);
         assert!(has_spawn, "Room 0,0 should contain a PlayerSpawn");
     }
@@ -656,9 +774,19 @@ mod tests {
             assert_eq!(game.level_index(), level);
             // Every gameplay room should have at least one object (PlayerSpawn at minimum)
             let active_count = game.objects.iter().filter(|o| o.active).count();
-            assert!(active_count > 0, "Room ({},{}) level {} has no objects", rx, ry, level);
-            assert!(active_count <= MAX_OBJECTS,
-                    "Room ({},{}) exceeds MAX_OBJECTS", rx, ry);
+            assert!(
+                active_count > 0,
+                "Room ({},{}) level {} has no objects",
+                rx,
+                ry,
+                level
+            );
+            assert!(
+                active_count <= MAX_OBJECTS,
+                "Room ({},{}) exceeds MAX_OBJECTS",
+                rx,
+                ry
+            );
         }
     }
 
@@ -669,10 +797,15 @@ mod tests {
             let rx = level % 8;
             let ry = level / 8;
             game.load_room(rx, ry, &mut screen);
-            let has_spawn = game.objects.iter()
+            let has_spawn = game
+                .objects
+                .iter()
                 .any(|o| o.active && o.obj_type == ObjType::PlayerSpawn);
-            assert!(has_spawn,
-                    "Room ({},{}) level {} missing PlayerSpawn", rx, ry, level);
+            assert!(
+                has_spawn,
+                "Room ({},{}) level {} missing PlayerSpawn",
+                rx, ry, level
+            );
         }
     }
 
@@ -687,7 +820,9 @@ mod tests {
             game.update(&mut screen);
             game.draw(&mut screen);
         }
-        let has_player = game.objects.iter()
+        let has_player = game
+            .objects
+            .iter()
             .any(|o| o.active && o.obj_type == ObjType::Player);
         assert!(has_player, "After 30 frames, a Player object should exist");
     }
@@ -777,29 +912,38 @@ mod tests {
 
     #[test]
     fn framebuffer_has_nonzero_pixels_after_draw() {
-        let (mut game, mut screen) = make_game(42);
+        // `draw()` now writes RGB565 straight into the destination buffer
+        // (no separate indexed-to-RGB565 conversion pass), so checking the
+        // buffer directly covers what the old `render_to_rgb565_produces_
+        // valid_output` test checked too. Uses locally-scoped (non-leaked)
+        // state/buffer, unlike `make_game`, since nothing needs to outlive
+        // this function.
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut game = CelesteGame::new(42);
+        let mut screen = Pico8Screen::with_target(
+            &mut state,
+            ScreenTarget {
+                buf: &mut buf,
+                stride_px: 128,
+                origin_x: 0,
+                origin_y: 0,
+                scale: 1,
+                crop_x: 0,
+            },
+        );
+        game.init(&mut screen);
         game.load_room(0, 0, &mut screen);
         for _ in 0..30 {
             game.update(&mut screen);
         }
         game.draw(&mut screen);
+        drop(screen);
         // The framebuffer should not be all-zero (draw fills with bg color + draws objects)
-        let nonzero = screen.pixels.iter().filter(|&&p| p != 0).count();
-        assert!(nonzero > 0, "Framebuffer should have visible pixels after draw");
-    }
-
-    #[test]
-    fn render_to_rgb565_produces_valid_output() {
-        let (mut game, mut screen) = make_game(42);
-        game.load_room(0, 0, &mut screen);
-        for _ in 0..30 {
-            game.update(&mut screen);
-        }
-        game.draw(&mut screen);
-        let mut rgb565 = [0u16; 128 * 128];
-        screen.render_to_rgb565(&mut rgb565);
-        // Should have non-zero RGB565 values
-        let nonzero = rgb565.iter().filter(|&&p| p != 0).count();
-        assert!(nonzero > 0, "RGB565 output should have visible pixels");
+        let nonzero = buf.chunks_exact(2).filter(|px| *px != [0, 0]).count();
+        assert!(
+            nonzero > 0,
+            "Framebuffer should have visible pixels after draw"
+        );
     }
 }

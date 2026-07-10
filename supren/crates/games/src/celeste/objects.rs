@@ -7,6 +7,7 @@
 
 use super::game::spikes_at;
 use super::*;
+use core::f32::consts::FRAC_1_SQRT_2;
 
 impl CelesteGame {
     // ── Dispatch ────────────────────────────────────────────────────────
@@ -47,33 +48,83 @@ impl CelesteGame {
             ObjType::Key => self.key_update(idx, p8),
             ObjType::Chest => self.chest_update(idx, p8),
             ObjType::Lifeup => self.lifeup_update(idx),
-            ObjType::Message | ObjType::BigChest | ObjType::Orb
-            | ObjType::Flag | ObjType::RoomTitle => {}
+            ObjType::Message
+            | ObjType::BigChest
+            | ObjType::Orb
+            | ObjType::Flag
+            | ObjType::RoomTitle => {}
         }
     }
 
     pub(crate) fn draw_object(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let obj = &self.objects[idx];
         let has_custom = match obj.obj_type {
-            ObjType::Player => { self.player_draw(idx, p8); true }
-            ObjType::PlayerSpawn => { self.player_spawn_draw(idx, p8); true }
-            ObjType::Balloon => { self.balloon_draw(idx, p8); true }
-            ObjType::Platform => { self.platform_draw(idx, p8); true }
-            ObjType::FallFloor => { self.fall_floor_draw(idx, p8); true }
-            ObjType::FlyFruit => { self.fly_fruit_draw(idx, p8); true }
-            ObjType::FakeWall => { self.fake_wall_draw(idx, p8); true }
-            ObjType::Lifeup => { self.lifeup_draw(idx, p8); true }
-            ObjType::Message => { self.message_draw(idx, p8); true }
-            ObjType::BigChest => { self.big_chest_draw(idx, p8); true }
-            ObjType::Orb => { self.orb_draw(idx, p8); true }
-            ObjType::Flag => { self.flag_draw(idx, p8); true }
-            ObjType::RoomTitle => { self.room_title_draw(idx, p8); true }
+            ObjType::Player => {
+                self.player_draw(idx, p8);
+                true
+            }
+            ObjType::PlayerSpawn => {
+                self.player_spawn_draw(idx, p8);
+                true
+            }
+            ObjType::Balloon => {
+                self.balloon_draw(idx, p8);
+                true
+            }
+            ObjType::Platform => {
+                self.platform_draw(idx, p8);
+                true
+            }
+            ObjType::FallFloor => {
+                self.fall_floor_draw(idx, p8);
+                true
+            }
+            ObjType::FlyFruit => {
+                self.fly_fruit_draw(idx, p8);
+                true
+            }
+            ObjType::FakeWall => {
+                self.fake_wall_draw(idx, p8);
+                true
+            }
+            ObjType::Lifeup => {
+                self.lifeup_draw(idx, p8);
+                true
+            }
+            ObjType::Message => {
+                self.message_draw(idx, p8);
+                true
+            }
+            ObjType::BigChest => {
+                self.big_chest_draw(idx, p8);
+                true
+            }
+            ObjType::Orb => {
+                self.orb_draw(idx, p8);
+                true
+            }
+            ObjType::Flag => {
+                self.flag_draw(idx, p8);
+                true
+            }
+            ObjType::RoomTitle => {
+                self.room_title_draw(idx, p8);
+                true
+            }
             _ => false,
         };
         if !has_custom {
             let o = &self.objects[idx];
             if o.spr > 0.0 {
-                p8.spr(o.spr as i32, o.x as i32, o.y as i32, 1, 1, o.flip_x, o.flip_y);
+                p8.spr(
+                    o.spr as i32,
+                    o.x as i32,
+                    o.y as i32,
+                    1,
+                    1,
+                    o.flip_x,
+                    o.flip_y,
+                );
             }
         }
     }
@@ -91,23 +142,42 @@ impl CelesteGame {
         o.dash_effect_time = 0;
         o.dash_target = Vec2::default();
         o.dash_accel = Vec2::default();
-        o.hitbox = Hitbox { x: 1, y: 3, w: 6, h: 5 };
+        o.hitbox = Hitbox {
+            x: 1,
+            y: 3,
+            w: 6,
+            h: 5,
+        };
         o.spr_off = 0.0;
         o.was_on_ground = false;
         self.create_hair(idx);
     }
 
     fn player_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        if self.pause_player { return; }
+        if self.pause_player {
+            return;
+        }
 
-        let input = if p8.btn(1) { 1 } else if p8.btn(0) { -1 } else { 0 };
+        let input = if p8.btn(1) {
+            1
+        } else if p8.btn(0) {
+            -1
+        } else {
+            0
+        };
 
         // spike / bottom death — switch to dummy copy
         let do_kill = {
             let o = &self.objects[idx];
-            spikes_at(self.room, o.x + o.hitbox.x as f32, o.y + o.hitbox.y as f32,
-                      o.hitbox.w, o.hitbox.h, o.spd.x, o.spd.y)
-            || o.y > 128.0
+            spikes_at(
+                self.room,
+                o.x + o.hitbox.x as f32,
+                o.y + o.hitbox.y as f32,
+                o.hitbox.w,
+                o.hitbox.h,
+                o.spd.x,
+                o.spd.y,
+            ) || o.y > 128.0
         };
         if do_kill {
             self.kill_player(idx, p8);
@@ -164,9 +234,14 @@ impl CelesteGame {
             }
 
             if p8_abs(self.objects[idx].spd.x) > maxrun {
-                self.objects[idx].spd.x = appr(self.objects[idx].spd.x, sign(self.objects[idx].spd.x) * maxrun, deccel);
+                self.objects[idx].spd.x = appr(
+                    self.objects[idx].spd.x,
+                    sign(self.objects[idx].spd.x) * maxrun,
+                    deccel,
+                );
             } else {
-                self.objects[idx].spd.x = appr(self.objects[idx].spd.x, input as f32 * maxrun, accel);
+                self.objects[idx].spd.x =
+                    appr(self.objects[idx].spd.x, input as f32 * maxrun, accel);
             }
 
             if self.objects[idx].spd.x != 0.0 {
@@ -180,7 +255,10 @@ impl CelesteGame {
             }
 
             // wall slide
-            if input != 0 && self.obj_is_solid(idx, input as f32, 0.0) && !self.obj_is_ice(idx, input as f32, 0.0) {
+            if input != 0
+                && self.obj_is_solid(idx, input as f32, 0.0)
+                && !self.obj_is_ice(idx, input as f32, 0.0)
+            {
                 maxfall = 0.4;
                 if p8_rnd(&mut self.rng, 10.0) < 2.0 {
                     let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
@@ -202,9 +280,13 @@ impl CelesteGame {
                     let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
                     self.init_object(ObjType::Smoke, ox, oy + 4.0, p8);
                 } else {
-                    let wall_dir = if self.obj_is_solid(idx, -3.0, 0.0) { -1 }
-                                   else if self.obj_is_solid(idx, 3.0, 0.0) { 1 }
-                                   else { 0 };
+                    let wall_dir = if self.obj_is_solid(idx, -3.0, 0.0) {
+                        -1
+                    } else if self.obj_is_solid(idx, 3.0, 0.0) {
+                        1
+                    } else {
+                        0
+                    };
                     if wall_dir != 0 {
                         self.psfx(2, p8);
                         self.objects[idx].jbuffer = 0;
@@ -220,7 +302,7 @@ impl CelesteGame {
 
             // dash
             let d_full = 5.0_f32;
-            let d_half = d_full * 0.70710678118;
+            let d_half = d_full * FRAC_1_SQRT_2;
             if self.objects[idx].djump > 0 && dash {
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
                 self.init_object(ObjType::Smoke, ox, oy, p8);
@@ -228,7 +310,13 @@ impl CelesteGame {
                 self.objects[idx].dash_time = 4;
                 self.has_dashed = true;
                 self.objects[idx].dash_effect_time = 10;
-                let v_input = if p8.btn(2) { -1 } else if p8.btn(3) { 1 } else { 0 };
+                let v_input = if p8.btn(2) {
+                    -1
+                } else if p8.btn(3) {
+                    1
+                } else {
+                    0
+                };
                 if input != 0 {
                     if v_input != 0 {
                         self.objects[idx].spd.x = input as f32 * d_half;
@@ -255,10 +343,10 @@ impl CelesteGame {
                     self.objects[idx].dash_target.y *= 0.75;
                 }
                 if self.objects[idx].spd.y != 0.0 {
-                    self.objects[idx].dash_accel.x *= 0.70710678118;
+                    self.objects[idx].dash_accel.x *= FRAC_1_SQRT_2;
                 }
                 if self.objects[idx].spd.x != 0.0 {
-                    self.objects[idx].dash_accel.y *= 0.70710678118;
+                    self.objects[idx].dash_accel.y *= FRAC_1_SQRT_2;
                 }
             } else if dash && self.objects[idx].djump <= 0 {
                 self.psfx(9, p8);
@@ -270,7 +358,11 @@ impl CelesteGame {
         // animation
         self.objects[idx].spr_off += 0.25;
         if !on_ground {
-            self.objects[idx].spr = if self.obj_is_solid(idx, input as f32, 0.0) { 5.0 } else { 3.0 };
+            self.objects[idx].spr = if self.obj_is_solid(idx, input as f32, 0.0) {
+                5.0
+            } else {
+                3.0
+            };
         } else if p8.btn(3) {
             self.objects[idx].spr = 6.0;
         } else if p8.btn(2) {
@@ -299,7 +391,15 @@ impl CelesteGame {
         let facing = if self.objects[idx].flip_x { -1 } else { 1 };
         self.draw_hair(idx, facing, p8);
         let o = &self.objects[idx];
-        p8.spr(o.spr as i32, o.x as i32, o.y as i32, 1, 1, o.flip_x, o.flip_y);
+        p8.spr(
+            o.spr as i32,
+            o.x as i32,
+            o.y as i32,
+            1,
+            1,
+            o.flip_x,
+            o.flip_y,
+        );
         Self::unset_hair_color(p8);
     }
 
@@ -309,7 +409,8 @@ impl CelesteGame {
         let o = &mut self.objects[idx];
         for i in 0..5 {
             o.hair[i] = Hair {
-                x: o.x, y: o.y,
+                x: o.x,
+                y: o.y,
                 size: p8_max(1.0, p8_min(2.0, 3.0 - i as f32)),
                 is_last: i == 4,
             };
@@ -317,9 +418,13 @@ impl CelesteGame {
     }
 
     fn set_hair_color(&self, djump: i32, p8: &mut dyn Pico8) {
-        let c = if djump == 1 { 8 }
-                else if djump == 2 { 7 + (p8_flr_i(self.frames as f32 / 3.0) % 2) * 4 }
-                else { 12 };
+        let c = if djump == 1 {
+            8
+        } else if djump == 2 {
+            7 + (p8_flr_i(self.frames as f32 / 3.0) % 2) * 4
+        } else {
+            12
+        };
         p8.pal(8, c);
     }
 
@@ -334,7 +439,9 @@ impl CelesteGame {
             p8.circfill(h.x as i32, h.y as i32, h.size as i32, 8);
             last_x = h.x;
             last_y = h.y;
-            if h.is_last { break; }
+            if h.is_last {
+                break;
+            }
         }
     }
 
@@ -397,7 +504,15 @@ impl CelesteGame {
         self.set_hair_color(self.max_djump, p8);
         self.draw_hair(idx, 1, p8);
         let o = &self.objects[idx];
-        p8.spr(o.spr as i32, o.x as i32, o.y as i32, 1, 1, o.flip_x, o.flip_y);
+        p8.spr(
+            o.spr as i32,
+            o.x as i32,
+            o.y as i32,
+            1,
+            1,
+            o.flip_x,
+            o.flip_y,
+        );
         Self::unset_hair_color(p8);
     }
 
@@ -417,21 +532,21 @@ impl CelesteGame {
                 self.objects[idx].delay = 0;
             }
         } else if self.objects[idx].spr as i32 == 18 {
-            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0) {
-                if self.objects[hit].spd.y >= 0.0 {
-                    self.objects[idx].spr = 19.0;
-                    self.objects[hit].y = self.objects[idx].y - 4.0;
-                    self.objects[hit].spd.x *= 0.2;
-                    self.objects[hit].spd.y = -3.0;
-                    self.objects[hit].djump = self.max_djump;
-                    self.objects[idx].delay = 10;
-                    let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                    self.init_object(ObjType::Smoke, ox, oy, p8);
-                    if let Some(below) = self.obj_collide(idx, ObjType::FallFloor, 0.0, 1.0) {
-                        self.break_fall_floor(below, p8);
-                    }
-                    self.psfx(8, p8);
+            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0)
+                && self.objects[hit].spd.y >= 0.0
+            {
+                self.objects[idx].spr = 19.0;
+                self.objects[hit].y = self.objects[idx].y - 4.0;
+                self.objects[hit].spd.x *= 0.2;
+                self.objects[hit].spd.y = -3.0;
+                self.objects[hit].djump = self.max_djump;
+                self.objects[idx].delay = 10;
+                let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
+                self.init_object(ObjType::Smoke, ox, oy, p8);
+                if let Some(below) = self.obj_collide(idx, ObjType::FallFloor, 0.0, 1.0) {
+                    self.break_fall_floor(below, p8);
                 }
+                self.psfx(8, p8);
             }
         } else if self.objects[idx].delay > 0 {
             self.objects[idx].delay -= 1;
@@ -459,7 +574,12 @@ impl CelesteGame {
         o.offset = p8_rnd(&mut self.rng, 1.0);
         o.start = o.y;
         o.timer = 0;
-        o.hitbox = Hitbox { x: -1, y: -1, w: 10, h: 10 };
+        o.hitbox = Hitbox {
+            x: -1,
+            y: -1,
+            w: 10,
+            h: 10,
+        };
     }
 
     fn balloon_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
@@ -468,15 +588,15 @@ impl CelesteGame {
             let start = self.objects[idx].start;
             let offset = self.objects[idx].offset;
             self.objects[idx].y = start + p8_sin(offset) * 2.0;
-            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0) {
-                if self.objects[hit].djump < self.max_djump {
-                    self.psfx(6, p8);
-                    let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                    self.init_object(ObjType::Smoke, ox, oy, p8);
-                    self.objects[hit].djump = self.max_djump;
-                    self.objects[idx].spr = 0.0;
-                    self.objects[idx].timer = 60;
-                }
+            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0)
+                && self.objects[hit].djump < self.max_djump
+            {
+                self.psfx(6, p8);
+                let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
+                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.objects[hit].djump = self.max_djump;
+                self.objects[idx].spr = 0.0;
+                self.objects[idx].timer = 60;
             }
         } else if self.objects[idx].timer > 0 {
             self.objects[idx].timer -= 1;
@@ -527,8 +647,9 @@ impl CelesteGame {
     fn fall_floor_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].state == 0 {
             if self.obj_check(idx, ObjType::Player, 0.0, -1.0)
-            || self.obj_check(idx, ObjType::Player, -1.0, 0.0)
-            || self.obj_check(idx, ObjType::Player, 1.0, 0.0) {
+                || self.obj_check(idx, ObjType::Player, -1.0, 0.0)
+                || self.obj_check(idx, ObjType::Player, 1.0, 0.0)
+            {
                 self.break_fall_floor(idx, p8);
             }
         } else if self.objects[idx].state == 1 {
@@ -553,7 +674,11 @@ impl CelesteGame {
     fn fall_floor_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         if o.state != 2 {
-            let s = if o.state != 1 { 23 } else { 23 + (15 - o.delay) / 5 };
+            let s = if o.state != 1 {
+                23
+            } else {
+                23 + (15 - o.delay) / 5
+            };
             p8.spr(s, o.x as i32, o.y as i32, 1, 1, false, false);
         }
     }
@@ -619,9 +744,13 @@ impl CelesteGame {
                 }
             }
             self.objects[idx].spd.y = appr(self.objects[idx].spd.y, -3.5, 0.25);
-            if self.objects[idx].y < -16.0 { do_destroy = true; }
+            if self.objects[idx].y < -16.0 {
+                do_destroy = true;
+            }
         } else {
-            if self.has_dashed { self.objects[idx].fly = true; }
+            if self.has_dashed {
+                self.objects[idx].fly = true;
+            }
             self.objects[idx].step += 0.05;
             let step = self.objects[idx].step;
             self.objects[idx].spd.y = p8_sin(step) * 0.5;
@@ -636,7 +765,9 @@ impl CelesteGame {
             self.init_object(ObjType::Lifeup, ox, oy, p8);
             do_destroy = true;
         }
-        if do_destroy { self.destroy_object(idx); }
+        if do_destroy {
+            self.destroy_object(idx);
+        }
     }
 
     fn fly_fruit_draw(&self, idx: usize, p8: &mut dyn Pico8) {
@@ -650,33 +781,59 @@ impl CelesteGame {
         } else {
             off = p8_modulo(off + 0.25, 3.0);
         }
-        p8.spr(45 + off as i32, o.x as i32 - 6, o.y as i32 - 2, 1, 1, true, false);
+        p8.spr(
+            45 + off as i32,
+            o.x as i32 - 6,
+            o.y as i32 - 2,
+            1,
+            1,
+            true,
+            false,
+        );
         p8.spr(o.spr as i32, o.x as i32, o.y as i32, 1, 1, false, false);
-        p8.spr(45 + off as i32, o.x as i32 + 6, o.y as i32 - 2, 1, 1, false, false);
+        p8.spr(
+            45 + off as i32,
+            o.x as i32 + 6,
+            o.y as i32 - 2,
+            1,
+            1,
+            false,
+            false,
+        );
     }
 
     // ── FakeWall ────────────────────────────────────────────────────────
 
     fn fake_wall_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        self.objects[idx].hitbox = Hitbox { x: -1, y: -1, w: 18, h: 18 };
-        if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0) {
-            if self.objects[hit].dash_effect_time > 0 {
-                self.objects[hit].spd.x = -sign(self.objects[hit].spd.x) * 1.5;
-                self.objects[hit].spd.y = -1.5;
-                self.objects[hit].dash_time = -1;
-                self.sfx_timer = 20;
-                p8.sfx(16);
-                let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
-                self.init_object(ObjType::Smoke, ox + 8.0, oy, p8);
-                self.init_object(ObjType::Smoke, ox, oy + 8.0, p8);
-                self.init_object(ObjType::Smoke, ox + 8.0, oy + 8.0, p8);
-                self.init_object(ObjType::Fruit, ox + 4.0, oy + 4.0, p8);
-                self.destroy_object(idx);
-                return;
-            }
+        self.objects[idx].hitbox = Hitbox {
+            x: -1,
+            y: -1,
+            w: 18,
+            h: 18,
+        };
+        if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0)
+            && self.objects[hit].dash_effect_time > 0
+        {
+            self.objects[hit].spd.x = -sign(self.objects[hit].spd.x) * 1.5;
+            self.objects[hit].spd.y = -1.5;
+            self.objects[hit].dash_time = -1;
+            self.sfx_timer = 20;
+            p8.sfx(16);
+            let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
+            self.init_object(ObjType::Smoke, ox, oy, p8);
+            self.init_object(ObjType::Smoke, ox + 8.0, oy, p8);
+            self.init_object(ObjType::Smoke, ox, oy + 8.0, p8);
+            self.init_object(ObjType::Smoke, ox + 8.0, oy + 8.0, p8);
+            self.init_object(ObjType::Fruit, ox + 4.0, oy + 4.0, p8);
+            self.destroy_object(idx);
+            return;
         }
-        self.objects[idx].hitbox = Hitbox { x: 0, y: 0, w: 16, h: 16 };
+        self.objects[idx].hitbox = Hitbox {
+            x: 0,
+            y: 0,
+            w: 16,
+            h: 16,
+        };
     }
 
     fn fake_wall_draw(&self, idx: usize, p8: &mut dyn Pico8) {
@@ -765,13 +922,16 @@ impl CelesteGame {
 
     fn platform_update(&mut self, idx: usize) {
         self.objects[idx].spd.x = self.objects[idx].dir * 0.65;
-        if self.objects[idx].x < -16.0 { self.objects[idx].x = 128.0; }
-        else if self.objects[idx].x > 128.0 { self.objects[idx].x = -16.0; }
-        if !self.obj_check(idx, ObjType::Player, 0.0, 0.0) {
-            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, -1.0) {
-                let move_amt = self.objects[idx].x - self.objects[idx].last;
-                self.obj_move_x(hit, move_amt, 1.0);
-            }
+        if self.objects[idx].x < -16.0 {
+            self.objects[idx].x = 128.0;
+        } else if self.objects[idx].x > 128.0 {
+            self.objects[idx].x = -16.0;
+        }
+        if !self.obj_check(idx, ObjType::Player, 0.0, 0.0)
+            && let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, -1.0)
+        {
+            let move_amt = self.objects[idx].x - self.objects[idx].last;
+            self.obj_move_x(hit, move_amt, 1.0);
         }
         self.objects[idx].last = self.objects[idx].x;
     }
@@ -785,7 +945,8 @@ impl CelesteGame {
     // ── Message ─────────────────────────────────────────────────────────
 
     fn message_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        self.objects[idx].text = "-- celeste mountain --#this memorial to those# perished on the climb";
+        self.objects[idx].text =
+            "-- celeste mountain --#this memorial to those# perished on the climb";
         if self.obj_check(idx, ObjType::Player, 4.0, 0.0) {
             let text_len = self.objects[idx].text.len() as f32;
             if self.objects[idx].index < text_len {
@@ -831,20 +992,20 @@ impl CelesteGame {
 
     fn big_chest_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].state == 0 {
-            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 8.0) {
-                if self.obj_is_solid(hit, 0.0, 1.0) {
-                    p8.music(-1, 500, 7);
-                    p8.sfx(37);
-                    self.pause_player = true;
-                    self.objects[hit].spd.x = 0.0;
-                    self.objects[hit].spd.y = 0.0;
-                    self.objects[idx].state = 1;
-                    let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                    self.init_object(ObjType::Smoke, ox, oy, p8);
-                    self.init_object(ObjType::Smoke, ox + 8.0, oy, p8);
-                    self.objects[idx].timer = 60;
-                    self.objects[idx].particle_count = 0;
-                }
+            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 8.0)
+                && self.obj_is_solid(hit, 0.0, 1.0)
+            {
+                p8.music(-1, 500, 7);
+                p8.sfx(37);
+                self.pause_player = true;
+                self.objects[hit].spd.x = 0.0;
+                self.objects[hit].spd.y = 0.0;
+                self.objects[idx].state = 1;
+                let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
+                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.init_object(ObjType::Smoke, ox + 8.0, oy, p8);
+                self.objects[idx].timer = 60;
+                self.objects[idx].particle_count = 0;
             }
             let o = &self.objects[idx];
             p8.spr(96, o.x as i32, o.y as i32, 1, 1, false, false);
@@ -879,8 +1040,13 @@ impl CelesteGame {
                 let cp = &self.chest_particles[i];
                 let ox = self.objects[idx].x;
                 let oy = self.objects[idx].y;
-                p8.line(ox as i32 + cp.x as i32, oy as i32 + 8 - cp.y as i32,
-                        ox as i32 + cp.x as i32, p8_min(oy + 8.0 - cp.y + cp.h, oy + 8.0) as i32, 7);
+                p8.line(
+                    ox as i32 + cp.x as i32,
+                    oy as i32 + 8 - cp.y as i32,
+                    ox as i32 + cp.x as i32,
+                    p8_min(oy + 8.0 - cp.y + cp.h, oy + 8.0) as i32,
+                    7,
+                );
             }
         }
         let o = &self.objects[idx];
@@ -900,26 +1066,32 @@ impl CelesteGame {
     fn orb_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.objects[idx].spd.y = appr(self.objects[idx].spd.y, 0.0, 0.5);
         let mut destroy_self = false;
-        if self.objects[idx].spd.y == 0.0 {
-            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0) {
-                self.music_timer = 45;
-                p8.sfx(51);
-                self.freeze = 10;
-                self.shake = 10;
-                destroy_self = true;
-                self.max_djump = 2;
-                self.objects[hit].djump = 2;
-            }
+        if self.objects[idx].spd.y == 0.0
+            && let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0)
+        {
+            self.music_timer = 45;
+            p8.sfx(51);
+            self.freeze = 10;
+            self.shake = 10;
+            destroy_self = true;
+            self.max_djump = 2;
+            self.objects[hit].djump = 2;
         }
         let o = &self.objects[idx];
         p8.spr(102, o.x as i32, o.y as i32, 1, 1, false, false);
         let off = self.frames as f32 / 30.0;
         for i in 0..=7 {
             let angle = off + i as f32 / 8.0;
-            p8.circfill(o.x as i32 + 4 + (p8_cos(angle) * 8.0) as i32,
-                        o.y as i32 + 4 + (p8_sin(angle) * 8.0) as i32, 1, 7);
+            p8.circfill(
+                o.x as i32 + 4 + (p8_cos(angle) * 8.0) as i32,
+                o.y as i32 + 4 + (p8_sin(angle) * 8.0) as i32,
+                1,
+                7,
+            );
         }
-        if destroy_self { self.destroy_object(idx); }
+        if destroy_self {
+            self.destroy_object(idx);
+        }
     }
 
     // ── Flag ────────────────────────────────────────────────────────────
@@ -930,7 +1102,9 @@ impl CelesteGame {
         o.score = 0;
         o.show = false;
         for i in 0..FRUIT_COUNT {
-            if self.got_fruit[i] { self.objects[idx].score += 1; }
+            if self.got_fruit[i] {
+                self.objects[idx].score += 1;
+            }
         }
     }
 
@@ -988,18 +1162,39 @@ impl CelesteGame {
 fn fmt_int<'a>(prefix: &str, val: i32, buf: &'a mut [u8; 16]) -> &'a str {
     let mut pos = 0;
     for b in prefix.bytes() {
-        if pos < 16 { buf[pos] = b; pos += 1; }
+        if pos < 16 {
+            buf[pos] = b;
+            pos += 1;
+        }
     }
     let mut tmp = [0u8; 10];
     let mut v = val;
     if v == 0 {
-        if pos < 16 { buf[pos] = b'0'; pos += 1; }
+        if pos < 16 {
+            buf[pos] = b'0';
+            pos += 1;
+        }
     } else {
         let neg = v < 0;
-        if neg { v = -v; if pos < 16 { buf[pos] = b'-'; pos += 1; } }
+        if neg {
+            v = -v;
+            if pos < 16 {
+                buf[pos] = b'-';
+                pos += 1;
+            }
+        }
         let mut n = 0;
-        while v > 0 { tmp[n] = b'0' + (v % 10) as u8; n += 1; v /= 10; }
-        for i in (0..n).rev() { if pos < 16 { buf[pos] = tmp[i]; pos += 1; } }
+        while v > 0 {
+            tmp[n] = b'0' + (v % 10) as u8;
+            n += 1;
+            v /= 10;
+        }
+        for i in (0..n).rev() {
+            if pos < 16 {
+                buf[pos] = tmp[i];
+                pos += 1;
+            }
+        }
     }
     core::str::from_utf8(&buf[..pos]).unwrap_or("")
 }
@@ -1009,14 +1204,29 @@ fn fmt_int_suffix<'a>(val: i32, suffix: &str, buf: &'a mut [u8; 16]) -> &'a str 
     let mut tmp = [0u8; 10];
     let mut v = val;
     if v == 0 {
-        if pos < 16 { buf[pos] = b'0'; pos += 1; }
+        if pos < 16 {
+            buf[pos] = b'0';
+            pos += 1;
+        }
     } else {
         let mut n = 0;
-        while v > 0 { tmp[n] = b'0' + (v % 10) as u8; n += 1; v /= 10; }
-        for i in (0..n).rev() { if pos < 16 { buf[pos] = tmp[i]; pos += 1; } }
+        while v > 0 {
+            tmp[n] = b'0' + (v % 10) as u8;
+            n += 1;
+            v /= 10;
+        }
+        for i in (0..n).rev() {
+            if pos < 16 {
+                buf[pos] = tmp[i];
+                pos += 1;
+            }
+        }
     }
     for b in suffix.bytes() {
-        if pos < 16 { buf[pos] = b; pos += 1; }
+        if pos < 16 {
+            buf[pos] = b;
+            pos += 1;
+        }
     }
     core::str::from_utf8(&buf[..pos]).unwrap_or("")
 }

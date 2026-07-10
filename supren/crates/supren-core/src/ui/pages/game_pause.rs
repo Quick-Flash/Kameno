@@ -17,7 +17,9 @@ use crate::ui::pages::game_theme::{
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
 
-/// Number of menu items, for the renderer's selection wrap.
+/// Number of menu items, for the renderer's selection wrap. Celeste doesn't
+/// use this page at all — see `ui/pages/celeste.rs::render_pause_overlay`
+/// for its own PICO-8-styled pause screen.
 pub const ITEM_COUNT: usize = 3;
 
 const LOGO_WORD: &[u8] = b"PAUSED";

@@ -261,15 +261,15 @@ mod tests {
 
         button.update(true, now);
 
-        // Just before held threshold
-        let action = button.update(true, now + Duration::from_millis(499));
+        // Just before held threshold (HELD_TIME = 250ms)
+        let action = button.update(true, now + Duration::from_millis(249));
         assert_eq!(action, ButtonAction::None);
 
         // Release just before it becomes held
-        let action = button.update(false, now + Duration::from_millis(499));
+        let action = button.update(false, now + Duration::from_millis(249));
         assert_eq!(action, ButtonAction::Released);
 
-        // Should still detect tap
+        // Should still detect tap once the tap window (200ms after release) elapses
         let action = button.update(false, now + Duration::from_millis(700));
         assert_eq!(action, ButtonAction::Tapped);
     }

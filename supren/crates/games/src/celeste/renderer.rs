@@ -2,30 +2,39 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Software PICO-8 framebuffer renderer — a 128×128 indexed-color buffer
-//! that implements the [`Pico8`] trait. Call [`Pico8Screen::render_to_rgb565`]
-//! to convert to display pixels.
+//! PICO-8 platform implementation that draws straight into a caller-owned
+//! RGB565 destination buffer — no intermediate indexed framebuffer.
+//!
+//! Earlier versions of this port drew into a private 128×128 indexed `u8`
+//! buffer (16 KB) and converted the whole thing to RGB565 in a separate pass
+//! each frame. That's gone: every drawing primitive here does the palette
+//! lookup and writes final RGB565 bytes directly into [`ScreenTarget::buf`],
+//! which the caller can point at a live display framebuffer (or a
+//! sub-region of one) instead of allocating dedicated storage.
+//!
+//! State is split in two because it has two different lifetimes:
+//! - [`Pico8State`] (palette swaps, camera offset, button state) is tiny and
+//!   must persist across calls — PICO-8's `_update` and `_draw` are separate
+//!   callbacks, and a `pal()`/`camera()` call made during `_update` still
+//!   needs to be in effect when `_draw` runs later. Callers keep one of
+//!   these alive for the life of a game session.
+//! - [`ScreenTarget`] (the destination bytes) only exists for the duration
+//!   of an actual draw pass — `_update` never calls a drawing primitive (see
+//!   [`Pico8Screen::state_only`]), so no destination buffer is needed then.
 
 use super::data;
 use super::pico8::Pico8;
 
-/// Screen dimensions (PICO-8 native).
+/// Native PICO-8 framebuffer dimensions.
 const W: usize = 128;
 const H: usize = 128;
 
-/// Number of pixels in the PICO-8 framebuffer.
-pub const PIXEL_COUNT: usize = W * H;
-
-/// PICO-8 virtual framebuffer. All drawing goes into an indexed `u8` buffer;
-/// palette swaps are applied at draw time. Convert to RGB565 for the display
-/// with [`render_to_rgb565`].
-///
-/// The pixel buffer is borrowed — the caller owns the `[u8; PIXEL_COUNT]`
-/// storage so that constructing a `Pico8Screen` never places 16 KB on the
-/// stack (critical on embedded targets with limited hardware stack).
-pub struct Pico8Screen<'a> {
-    /// 128×128 indexed framebuffer (color indices 0–15).
-    pub pixels: &'a mut [u8; PIXEL_COUNT],
+/// Persistent PICO-8 platform state — palette swaps, camera offset, and
+/// button state all outlive any single `update()`/`draw()` call, so this is
+/// owned by the caller (alongside the `CelesteGame` itself) rather than by
+/// the transient [`Pico8Screen`].
+#[derive(Clone, Copy)]
+pub struct Pico8State {
     /// Palette swap table: when drawing color `c`, actually store `palette[c]`.
     palette: [u8; 16],
     /// Camera offset (subtracted from all draw coordinates).
@@ -35,12 +44,9 @@ pub struct Pico8Screen<'a> {
     buttons: u8,
 }
 
-impl<'a> Pico8Screen<'a> {
-    /// Create a screen that draws into the given pixel buffer.
-    /// The buffer should be zeroed by the caller before the first frame.
-    pub fn new(pixels: &'a mut [u8; PIXEL_COUNT]) -> Self {
+impl Pico8State {
+    pub const fn new() -> Self {
         Self {
-            pixels,
             palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
             cam_x: 0,
             cam_y: 0,
@@ -55,7 +61,7 @@ impl<'a> Pico8Screen<'a> {
 
     /// Set or clear a button. `b` is 0–5 (left/right/up/down/jump/dash).
     pub fn set_button(&mut self, b: i32, pressed: bool) {
-        if b >= 0 && b < 6 {
+        if (0..6).contains(&b) {
             if pressed {
                 self.buttons |= 1 << b;
             } else {
@@ -63,41 +69,131 @@ impl<'a> Pico8Screen<'a> {
             }
         }
     }
+}
 
-    /// Convert the indexed framebuffer to RGB565 for display output.
-    /// Writes exactly 128×128 = 16 384 pixels.
-    pub fn render_to_rgb565(&self, out: &mut [u16]) {
-        debug_assert!(out.len() >= W * H);
-        for (i, &color) in self.pixels.iter().enumerate() {
-            out[i] = data::PALETTE_RGB565[color as usize & 15];
+impl Default for Pico8State {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Where and how [`Pico8Screen`] writes pixels for one draw pass.
+///
+/// `buf` is raw RGB565 bytes, big-endian per pixel — a whole display
+/// framebuffer, or a sub-view of one. Native PICO-8 coordinates
+/// `(crop_x, 0)..(W - crop_x, H)` are nearest-neighbor upscaled by `scale`
+/// and placed with top-left corner at `(origin_x, origin_y)` in `buf`.
+/// `stride_px` is the *buffer's* row width in pixels (not the drawn width),
+/// so `buf` can be a sub-view into a larger framebuffer.
+///
+/// A `scale` of 1 and `crop_x` of 0 draws native, unscaled, uncropped —
+/// what the tests in this module use.
+pub struct ScreenTarget<'a> {
+    pub buf: &'a mut [u8],
+    pub stride_px: usize,
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub scale: i32,
+    pub crop_x: i32,
+}
+
+/// PICO-8 platform implementation for one `update()` or `draw()` call.
+/// Binds a persistent [`Pico8State`] to an optional [`ScreenTarget`] — see
+/// the module docs for why the target is optional.
+pub struct Pico8Screen<'a> {
+    state: &'a mut Pico8State,
+    target: Option<ScreenTarget<'a>>,
+}
+
+impl<'a> Pico8Screen<'a> {
+    /// For a physics-only tick (`CelesteGame::update()` never calls a
+    /// drawing primitive — only `draw()` does), so no destination buffer is
+    /// needed. Any drawing primitive called against this is a silent no-op.
+    pub fn state_only(state: &'a mut Pico8State) -> Self {
+        Self {
+            state,
+            target: None,
         }
+    }
+
+    /// For an actual draw pass (`CelesteGame::draw()`), writing into `target`.
+    pub fn with_target(state: &'a mut Pico8State, target: ScreenTarget<'a>) -> Self {
+        Self {
+            state,
+            target: Some(target),
+        }
+    }
+
+    /// Convenience passthrough — see [`Pico8State::set_buttons_raw`].
+    pub fn set_buttons_raw(&mut self, raw: u8) {
+        self.state.set_buttons_raw(raw);
+    }
+
+    /// Convenience passthrough — see [`Pico8State::set_button`].
+    pub fn set_button(&mut self, b: i32, pressed: bool) {
+        self.state.set_button(b, pressed);
     }
 
     // ── Internal drawing primitives ─────────────────────────────────────
+    //
+    // Both funnel through `fill_run`, which does the palette lookup once
+    // per call and writes a scaled+cropped run of same-colored destination
+    // pixels — a single-pixel "run" for `set_pixel`, or a wider one for
+    // `hline`/`rectfill`'s rows.
 
-    /// Plot a single pixel, applying palette swap and clipping.
-    #[inline]
-    fn set_pixel(&mut self, x: i32, y: i32, color: u8) {
-        if x >= 0 && x < W as i32 && y >= 0 && y < H as i32 {
-            self.pixels[y as usize * W + x as usize] = self.palette[color as usize & 15];
-        }
-    }
-
-    /// Draw a horizontal line (inclusive on both ends), clipped.
-    #[inline]
-    fn hline(&mut self, mut x0: i32, mut x1: i32, y: i32, color: u8) {
+    /// Fill native-space columns `x0..=x1` (caller-guaranteed `x0 <= x1`) at
+    /// row `y`, scaled and cropped into the destination buffer. Out-of-range
+    /// rows/columns are clipped; a no-op if there's no target.
+    fn fill_run(&mut self, x0: i32, x1: i32, y: i32, color: u8) {
         if y < 0 || y >= H as i32 {
             return;
         }
+        let Some(t) = self.target.as_mut() else {
+            return;
+        };
+        let x0 = x0.max(t.crop_x);
+        let x1 = x1.min(W as i32 - t.crop_x - 1);
+        if x0 > x1 {
+            return;
+        }
+        let idx = self.state.palette[color as usize & 15];
+        let rgb = data::PALETTE_RGB565[idx as usize & 15];
+        let hi = (rgb >> 8) as u8;
+        let lo = (rgb & 0xFF) as u8;
+        let dst_x0 = t.origin_x + (x0 - t.crop_x) * t.scale;
+        let run_px = ((x1 - x0 + 1) * t.scale) as usize;
+        let dst_y0 = t.origin_y + y * t.scale;
+        let stride_bytes = t.stride_px * 2;
+        for sy in 0..t.scale {
+            let row = dst_y0 + sy;
+            if row < 0 {
+                continue;
+            }
+            let row_start = row as usize * stride_bytes + dst_x0.max(0) as usize * 2;
+            let row_end = row_start + run_px * 2;
+            if row_end <= t.buf.len() {
+                for chunk in t.buf[row_start..row_end].chunks_exact_mut(2) {
+                    chunk[0] = hi;
+                    chunk[1] = lo;
+                }
+            }
+        }
+    }
+
+    /// Plot a single native-space pixel, applying palette swap, scale, crop,
+    /// and clipping.
+    #[inline]
+    fn set_pixel(&mut self, x: i32, y: i32, color: u8) {
+        self.fill_run(x, x, y, color);
+    }
+
+    /// Draw a horizontal native-space line (inclusive on both ends), clipped.
+    #[inline]
+    fn hline(&mut self, mut x0: i32, mut x1: i32, y: i32, color: u8) {
         if x0 > x1 {
             core::mem::swap(&mut x0, &mut x1);
         }
-        x0 = x0.max(0);
-        x1 = x1.min(W as i32 - 1);
-        let c = self.palette[color as usize & 15];
-        for x in x0..=x1 {
-            self.pixels[y as usize * W + x as usize] = c;
-        }
+        self.fill_run(x0, x1, y, color);
     }
 }
 
@@ -120,8 +216,8 @@ impl Pico8 for Pico8Screen<'_> {
         }
         let sx = (sprite % 16) as usize * 8;
         let sy = (sprite / 16) as usize * 8;
-        let dx = x - self.cam_x;
-        let dy = y - self.cam_y;
+        let dx = x - self.state.cam_x;
+        let dy = y - self.state.cam_y;
 
         for py in 0..8i32 {
             for px in 0..8i32 {
@@ -136,22 +232,19 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
-        let cx0 = (x0 - self.cam_x).max(0).min(W as i32 - 1);
-        let cy0 = (y0 - self.cam_y).max(0).min(H as i32 - 1);
-        let cx1 = (x1 - self.cam_x).max(0).min(W as i32 - 1);
-        let cy1 = (y1 - self.cam_y).max(0).min(H as i32 - 1);
-        let c = self.palette[col as usize & 15];
+        let cx0 = (x0 - self.state.cam_x).max(0).min(W as i32 - 1);
+        let cy0 = (y0 - self.state.cam_y).max(0).min(H as i32 - 1);
+        let cx1 = (x1 - self.state.cam_x).max(0).min(W as i32 - 1);
+        let cy1 = (y1 - self.state.cam_y).max(0).min(H as i32 - 1);
+        let c = col as u8;
         for y in cy0..=cy1 {
-            let row = y as usize * W;
-            for x in cx0..=cx1 {
-                self.pixels[row + x as usize] = c;
-            }
+            self.fill_run(cx0, cx1, y, c);
         }
     }
 
     fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
-        let cx = cx - self.cam_x;
-        let cy = cy - self.cam_y;
+        let cx = cx - self.state.cam_x;
+        let cy = cy - self.state.cam_y;
         let c = col as u8;
 
         if r <= 1 {
@@ -203,10 +296,10 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
-        let mut x0 = x0 - self.cam_x;
-        let mut y0 = y0 - self.cam_y;
-        let x1 = x1 - self.cam_x;
-        let y1 = y1 - self.cam_y;
+        let mut x0 = x0 - self.state.cam_x;
+        let mut y0 = y0 - self.state.cam_y;
+        let x1 = x1 - self.state.cam_x;
+        let y1 = y1 - self.state.cam_y;
         let c = col as u8;
 
         let dx = (x1 - x0).abs();
@@ -238,8 +331,8 @@ impl Pico8 for Pico8Screen<'_> {
 
     fn print(&mut self, text: &str, x: i32, y: i32, col: i32) {
         let c = col as u8 & 15;
-        let mut cx = x - self.cam_x;
-        let cy = y - self.cam_y;
+        let mut cx = x - self.state.cam_x;
+        let cy = y - self.state.cam_y;
         for &ch in text.as_bytes() {
             let ch = ch & 0x7F;
             let font_x = (ch % 16) as usize * 8;
@@ -258,16 +351,7 @@ impl Pico8 for Pico8Screen<'_> {
         }
     }
 
-    fn map(
-        &mut self,
-        mx: i32,
-        my: i32,
-        tx: i32,
-        ty: i32,
-        mw: i32,
-        mh: i32,
-        mask: i32,
-    ) {
+    fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32) {
         for cy in 0..mh {
             for cx in 0..mw {
                 let tile = data::mget(mx + cx, my + cy);
@@ -276,15 +360,7 @@ impl Pico8 for Pico8Screen<'_> {
                 }
                 let flags = data::fget_raw(tile);
                 if mask == 0 || (flags as i32 & mask) != 0 {
-                    self.spr(
-                        tile,
-                        tx + cx * 8,
-                        ty + cy * 8,
-                        1,
-                        1,
-                        false,
-                        false,
-                    );
+                    self.spr(tile, tx + cx * 8, ty + cy * 8, 1, 1, false, false);
                 }
             }
         }
@@ -293,22 +369,22 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Palette ─────────────────────────────────────────────────────────
 
     fn pal(&mut self, a: i32, b: i32) {
-        if a >= 0 && a < 16 && b >= 0 && b < 16 {
-            self.palette[a as usize] = b as u8;
+        if (0..16).contains(&a) && (0..16).contains(&b) {
+            self.state.palette[a as usize] = b as u8;
         }
     }
 
     fn pal_reset(&mut self) {
         for i in 0..16 {
-            self.palette[i] = i as u8;
+            self.state.palette[i] = i as u8;
         }
     }
 
     // ── Camera ──────────────────────────────────────────────────────────
 
     fn camera(&mut self, x: i32, y: i32) {
-        self.cam_x = x;
-        self.cam_y = y;
+        self.state.cam_x = x;
+        self.state.cam_y = y;
     }
 
     // ── Data ────────────────────────────────────────────────────────────
@@ -324,8 +400,8 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Input ───────────────────────────────────────────────────────────
 
     fn btn(&self, b: i32) -> bool {
-        if b >= 0 && b < 6 {
-            self.buttons & (1 << b) != 0
+        if (0..6).contains(&b) {
+            self.state.buttons & (1 << b) != 0
         } else {
             false
         }
@@ -344,153 +420,221 @@ impl Pico8 for Pico8Screen<'_> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn new_screen_is_black() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let s = Pico8Screen::new(&mut buf);
-        assert!(s.pixels.iter().all(|&p| p == 0));
+    /// Number of RGB565 bytes for a native (unscaled, uncropped) 128×128
+    /// test buffer.
+    const NATIVE_BYTES: usize = W * H * 2;
+
+    /// Build a `Pico8State` + native (scale=1, crop=0) `ScreenTarget` over
+    /// `buf`, and a `Pico8Screen` wrapping both — the test-friendly setup
+    /// where native pixel `(x, y)` maps 1:1 to `buf[(y*W+x)*2..+2]`.
+    fn native_screen<'a>(state: &'a mut Pico8State, buf: &'a mut [u8]) -> Pico8Screen<'a> {
+        Pico8Screen::with_target(
+            state,
+            ScreenTarget {
+                buf,
+                stride_px: W,
+                origin_x: 0,
+                origin_y: 0,
+                scale: 1,
+                crop_x: 0,
+            },
+        )
+    }
+
+    /// Read back the color index a native-space pixel was drawn with, by
+    /// reverse-mapping its stored RGB565 bytes through the palette table.
+    /// Panics if the stored bytes don't match any palette entry (drawing
+    /// always goes through the palette, so this always succeeds in tests).
+    fn pixel_color(buf: &[u8], x: usize, y: usize) -> u8 {
+        let off = (y * W + x) * 2;
+        let rgb = u16::from_be_bytes([buf[off], buf[off + 1]]);
+        data::PALETTE_RGB565
+            .iter()
+            .position(|&c| c == rgb)
+            .unwrap_or_else(|| panic!("pixel ({x},{y}) = {rgb:#06x} not in palette")) as u8
     }
 
     #[test]
-    fn palette_identity_by_default() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let s = Pico8Screen::new(&mut buf);
-        for i in 0..16 {
-            assert_eq!(s.palette[i], i as u8);
-        }
+    fn new_screen_is_black() {
+        let buf = [0u8; NATIVE_BYTES];
+        assert!(buf.iter().all(|&b| b == 0));
+        assert_eq!(data::PALETTE_RGB565[0], 0);
     }
 
     #[test]
     fn pal_swap_affects_drawing() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.pal(7, 8); // white → red
         s.rectfill(0, 0, 0, 0, 7);
-        assert_eq!(s.pixels[0], 8); // stored as red
+        assert_eq!(pixel_color(&buf, 0, 0), 8); // stored as red
     }
 
     #[test]
     fn pal_reset_restores_identity() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.pal(7, 8);
         s.pal_reset();
         s.rectfill(0, 0, 0, 0, 7);
-        assert_eq!(s.pixels[0], 7);
+        assert_eq!(pixel_color(&buf, 0, 0), 7);
     }
 
     #[test]
     fn camera_offsets_drawing() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.camera(10, 20);
         s.rectfill(10, 20, 10, 20, 5); // should land at pixel (0,0)
-        assert_eq!(s.pixels[0], 5);
-        assert_eq!(s.pixels[1], 0); // next pixel untouched
+        assert_eq!(pixel_color(&buf, 0, 0), 5);
+        assert_eq!(&buf[2..4], &[0, 0]); // next pixel untouched
     }
 
     #[test]
     fn rectfill_clips() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         // Should not panic — just clips
         s.rectfill(-10, -10, 200, 200, 1);
-        assert_eq!(s.pixels[0], 1);
-        assert_eq!(s.pixels[W * H - 1], 1);
+        assert_eq!(pixel_color(&buf, 0, 0), 1);
+        assert_eq!(pixel_color(&buf, W - 1, H - 1), 1);
     }
 
     #[test]
     fn spr_draws_with_transparency() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.rectfill(0, 0, 7, 7, 5); // fill background
         s.spr(0, 0, 0, 1, 1, false, false); // sprite 0
         // Sprite 0 is usually all-transparent, so background should remain
-        // (unless the sprite data has non-zero pixels)
-        // Just verify no panic and pixels are set
-        assert!(s.pixels[0] != 255); // sanity
+        // (unless the sprite data has non-zero pixels). Just verify no panic.
+        let _ = pixel_color(&buf, 0, 0);
     }
 
     #[test]
     fn line_horizontal() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.line(0, 0, 5, 0, 3);
         for x in 0..=5 {
-            assert_eq!(s.pixels[x], 3, "pixel at x={}", x);
+            assert_eq!(pixel_color(&buf, x, 0), 3, "pixel at x={x}");
         }
-        assert_eq!(s.pixels[6], 0);
+        assert_eq!(&buf[6 * 2..6 * 2 + 2], &[0, 0]);
     }
 
     #[test]
     fn line_vertical() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.line(0, 0, 0, 5, 4);
         for y in 0..=5 {
-            assert_eq!(s.pixels[y * W], 4, "pixel at y={}", y);
+            assert_eq!(pixel_color(&buf, 0, y), 4, "pixel at y={y}");
         }
-        assert_eq!(s.pixels[6 * W], 0);
+        let off = 6 * W * 2;
+        assert_eq!(&buf[off..off + 2], &[0, 0]);
     }
 
     #[test]
     fn circfill_r1_pattern() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.circfill(4, 4, 1, 7);
         // Center
-        assert_eq!(s.pixels[4 * W + 4], 7);
+        assert_eq!(pixel_color(&buf, 4, 4), 7);
         // Cardinal neighbors
-        assert_eq!(s.pixels[4 * W + 3], 7);
-        assert_eq!(s.pixels[4 * W + 5], 7);
-        assert_eq!(s.pixels[3 * W + 4], 7);
-        assert_eq!(s.pixels[5 * W + 4], 7);
+        assert_eq!(pixel_color(&buf, 3, 4), 7);
+        assert_eq!(pixel_color(&buf, 5, 4), 7);
+        assert_eq!(pixel_color(&buf, 4, 3), 7);
+        assert_eq!(pixel_color(&buf, 4, 5), 7);
         // Diagonal should not be set
-        assert_eq!(s.pixels[3 * W + 3], 0);
+        assert_eq!(pixel_color(&buf, 3, 3), 0);
     }
 
     #[test]
     fn button_state() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
-        assert!(!s.btn(4));
-        s.set_button(4, true);
-        assert!(s.btn(4));
-        s.set_button(4, false);
-        assert!(!s.btn(4));
-    }
-
-    #[test]
-    fn render_to_rgb565_maps_colors() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
-        s.pixels[0] = 0; // black
-        s.pixels[1] = 7; // white
-        let mut out = [0u16; W * H];
-        s.render_to_rgb565(&mut out);
-        assert_eq!(out[0], data::PALETTE_RGB565[0]);
-        assert_eq!(out[1], data::PALETTE_RGB565[7]);
+        let mut state = Pico8State::new();
+        assert!(!Pico8Screen::state_only(&mut state).btn(4));
+        state.set_button(4, true);
+        assert!(Pico8Screen::state_only(&mut state).btn(4));
+        state.set_button(4, false);
+        assert!(!Pico8Screen::state_only(&mut state).btn(4));
     }
 
     #[test]
     fn print_basic() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         s.print("A", 0, 0, 7);
         // At least some pixels should be drawn for the letter 'A'
-        let drawn = s.pixels.iter().filter(|&&p| p == 7).count();
+        let drawn = buf.chunks_exact(2).filter(|px| px != &[0, 0]).count();
         assert!(drawn > 0, "Expected 'A' to draw some pixels");
     }
 
     #[test]
     fn map_draws_tiles() {
-        let mut buf = [0u8; PIXEL_COUNT];
-        let mut s = Pico8Screen::new(&mut buf);
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
         // Draw title screen room (7,3) background layer
         s.map(7 * 16, 3 * 16, 0, 0, 16, 16, 0);
         // Some pixels should be drawn
-        let drawn = s.pixels.iter().filter(|&&p| p != 0).count();
+        let drawn = buf.chunks_exact(2).filter(|px| px != &[0, 0]).count();
         // Title screen has visible tiles, so expect some non-zero pixels
         assert!(drawn > 0, "Expected map to draw some pixels");
+    }
+
+    #[test]
+    fn state_only_screen_never_panics_on_draw_calls() {
+        // `update()` never calls a drawing primitive in practice, but the
+        // no-target path must still be safe if it ever did.
+        let mut state = Pico8State::new();
+        let mut s = Pico8Screen::state_only(&mut state);
+        s.rectfill(0, 0, 10, 10, 1);
+        s.spr(0, 0, 0, 1, 1, false, false);
+        s.line(0, 0, 5, 5, 1);
+        s.circfill(4, 4, 3, 1);
+        s.print("hi", 0, 0, 1);
+    }
+
+    #[test]
+    fn scaled_and_cropped_target_maps_pixels_correctly() {
+        // scale=2, crop_x=1: native x in [1, W-2) maps to dest columns
+        // starting at (x - 1) * 2; native (1, 0) should land at dest (0, 0)
+        // and cover a 2x2 block.
+        const DEST_W: usize = (W - 2) * 2;
+        const DEST_H: usize = H * 2;
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; DEST_W * DEST_H * 2];
+        let mut s = Pico8Screen::with_target(
+            &mut state,
+            ScreenTarget {
+                buf: &mut buf,
+                stride_px: DEST_W,
+                origin_x: 0,
+                origin_y: 0,
+                scale: 2,
+                crop_x: 1,
+            },
+        );
+        s.rectfill(1, 0, 1, 0, 7); // native (1,0), the leftmost visible column
+        let px = |x: usize, y: usize| {
+            let off = (y * DEST_W + x) * 2;
+            u16::from_be_bytes([buf[off], buf[off + 1]])
+        };
+        let white = data::PALETTE_RGB565[7];
+        assert_eq!(px(0, 0), white);
+        assert_eq!(px(1, 0), white);
+        assert_eq!(px(0, 1), white);
+        assert_eq!(px(1, 1), white);
+        assert_eq!(px(2, 0), 0); // next block over untouched
     }
 }

@@ -3,24 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_core::settings::{
-    _SelectionState, AppCache, GlobalSettings, PROFILE_GAMMA_SETTING_ID, PROFILE_NAME_SETTING_ID,
+    _SelectionState, AppCache, GlobalSettings, PROFILE_COUNTER_SETTING_ID, PROFILE_NAME_SETTING_ID,
     Profile, all_setting_descriptors, apply_global_settings_setting, apply_profiles_setting,
     dispatch_get, dispatch_get_default, find_setting_descriptor, validate_setting,
 };
 use supren_protocol::storage::entity_key;
 use supren_protocol::{EntityValue, ProtocolSettings};
 
-// GlobalSettings: version, auto_save_interval, target_fps, volume,
-//                 startup_time_ms, animation_time_ms, overclock_preset = 7 fields
+// GlobalSettings: version, auto_save_interval, target_fps, volume, backlight,
+//                 startup_time_ms, animation_time_ms, overclock_preset = 8 fields
 // active_profile/profiles index now lives in _SelectionState (auto-generated).
 const GS_COUNT: usize = 8;
-// Profile: name, counter, brightness, contrast, gamma, pixel_clock = 6 fields
-const PROFILE_COUNT: usize = 6;
+// Profile: name, counter = 2 fields
+const PROFILE_COUNT: usize = 2;
 // _SelectionState: profiles = 1 field
 const SELECTION_COUNT: usize = 1;
 
 // Profile IDs start immediately after GlobalSettings
-// GS_COUNT+1=name, GS_COUNT+2=counter, GS_COUNT+3=brightness, ...
+// GS_COUNT+1=name, GS_COUNT+2=counter
 
 #[test]
 fn test_settings_validation() {
@@ -46,8 +46,9 @@ fn test_settings_validated_setters() {
     settings.set_target_fps(500);
     assert_eq!(settings.target_fps, 120);
 
+    // target_fps's valid range is 60..=120 — below-range clamps to the floor.
     settings.set_target_fps(5);
-    assert_eq!(settings.target_fps, 10);
+    assert_eq!(settings.target_fps, 60);
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn test_partial_eq_generated() {
     assert_eq!(a, b);
 
     let mut c = Profile::default();
-    c.brightness = 0;
+    c.counter = 1;
     assert_ne!(a, c);
 }
 
@@ -171,7 +172,7 @@ fn test_apply_global_settings_setting() {
     // Out-of-range (volume max=100) must fail
     assert!(!apply_global_settings_setting(4, &[101u8], &mut gs));
 
-    // Wrong group (Profile id=10=brightness) must fail
+    // Wrong group (Profile id=10=counter) must fail
     assert!(!apply_global_settings_setting(10, &[200u8], &mut gs));
 }
 
@@ -179,9 +180,13 @@ fn test_apply_global_settings_setting() {
 fn test_apply_profiles_setting() {
     let mut profile = Profile::default();
 
-    // ID 11 = brightness (u8, default=128, range 0..=255)
-    assert!(apply_profiles_setting(11, &[200u8], &mut profile));
-    assert_eq!(profile.brightness, 200);
+    // ID 10 = counter (u32, default=0, range 0..=4294967295)
+    assert!(apply_profiles_setting(
+        PROFILE_COUNTER_SETTING_ID,
+        &42u32.to_le_bytes(),
+        &mut profile
+    ));
+    assert_eq!(profile.counter, 42);
 
     // Wrong group (GlobalSettings id=4=volume) must fail
     assert!(!apply_profiles_setting(4, &[50u8], &mut profile));
@@ -197,12 +202,12 @@ fn test_dispatch_get_default() {
         panic!("expected U8");
     }
 
-    // ID 11 = brightness, default=128
-    let val = dispatch_get_default(11).unwrap();
-    if let EntityValue::U8(v) = val {
-        assert_eq!(v, 128);
+    // ID 10 = counter, default=0
+    let val = dispatch_get_default(PROFILE_COUNTER_SETTING_ID).unwrap();
+    if let EntityValue::U32(v) = val {
+        assert_eq!(v, 0);
     } else {
-        panic!("expected U8");
+        panic!("expected U32");
     }
 }
 
@@ -217,24 +222,4 @@ fn test_apply_bytes_trailing_cleared() {
     ));
     assert_eq!(&profile.name[..2], b"Hi");
     assert_eq!(&profile.name[2..], &[0u8; 14]);
-}
-
-#[test]
-fn test_validate_f32_nan_rejected() {
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &f32::NAN.to_le_bytes()).is_err());
-}
-
-#[test]
-fn test_validate_f32_inf_rejected() {
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &f32::INFINITY.to_le_bytes()).is_err());
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &f32::NEG_INFINITY.to_le_bytes()).is_err());
-}
-
-#[test]
-fn test_validate_f32_range() {
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &2.2f32.to_le_bytes()).is_ok());
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &0.5f32.to_le_bytes()).is_ok());
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &5.0f32.to_le_bytes()).is_ok());
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &0.4f32.to_le_bytes()).is_err());
-    assert!(validate_setting(PROFILE_GAMMA_SETTING_ID, &5.1f32.to_le_bytes()).is_err());
 }

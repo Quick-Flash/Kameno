@@ -29,7 +29,20 @@ const _: () = assert!(
     "Persistent storage overflow! Reduce persistent storage usage!"
 );
 
-use MAX_ENTITY_SIZE as MAX_DATA_SIZE;
+// Game-data entities (HighScores, SprintScores, BlockDudeProgress,
+// CelesteSaveSlots, etc. — see GAME_SCORES_KEY and friends below) are stored
+// outside the settings registry, so `MAX_ENTITY_SIZE` (computed only from
+// registered settings) doesn't account for them, even though they share this
+// same flash-write buffer. Keep this >= the largest serialized size among
+// them; postcard varint-encodes integers, so worst case can exceed a
+// struct's raw byte size (e.g. a 30-bit fruit-collected bitmask can need up
+// to 5 bytes once high bits are set).
+const GAME_DATA_MAX_SIZE: usize = 128;
+const MAX_DATA_SIZE: usize = if MAX_ENTITY_SIZE > GAME_DATA_MAX_SIZE {
+    MAX_ENTITY_SIZE
+} else {
+    GAME_DATA_MAX_SIZE
+};
 
 // sequential-storage reads round_up(item_len, WORD_SIZE) bytes into the buffer during any
 // map scan. embassy-rp async flash has READ_SIZE=4, so WORD_SIZE=4. Item data layout:
@@ -277,6 +290,10 @@ pub const UNCLEWORM_OPTIONS_KEY: u16 = 0x4007;
 /// Dude tracks its own progress rather than a shared high-score table, so this
 /// is used by its own load/save path (Phase 3), not `game_scores_key`.
 pub const BLOCKDUDE_PROGRESS_KEY: u16 = 0x4008;
+/// Storage key for Celeste's save slots (`supren_games::celeste::CelesteSaveSlots`).
+/// All slots are stored as one entity (small either way — a checkpoint is a
+/// handful of integers, not a full game snapshot).
+pub const CELESTE_SAVES_KEY: u16 = 0x4009;
 
 /// Flash key for a game's points table.
 pub fn game_scores_key(game: supren_games::GameId) -> u16 {

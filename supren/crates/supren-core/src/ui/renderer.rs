@@ -21,20 +21,20 @@ use crate::ui::display::{
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, blockdude as page_bd, blockdude_levels as page_bd_levels, blockdude_menu,
-    calibration as page_cal, celeste as page_celeste, celeste_menu, game_initials, game_pause,
-    game_scores, game2048 as page_2048, game2048_menu, games as games_menu, main_menu, nav_menu,
-    profile_select, settings, settings_group, snake as page_snake, snake_menu, snake_options,
-    startup, tetris as page_tetris, tetris_menu, tetris_options, uncleworm as page_worm,
-    uncleworm_menu, uncleworm_options,
+    calibration as page_cal, celeste as page_celeste, game_initials, game_pause, game_scores,
+    game2048 as page_2048, game2048_menu, games as games_menu, main_menu, nav_menu, profile_select,
+    settings, settings_group, snake as page_snake, snake_menu, snake_options, startup,
+    tetris as page_tetris, tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu,
+    uncleworm_options,
 };
 use supren_games::blockdude::NUM_LEVELS as BD_LEVELS;
+use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
 use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
-use supren_games::celeste::renderer::{PIXEL_COUNT, Pico8Screen};
 use supren_games::{
-    BlockDude, BlockDudeProgress, CelesteGame, Game2048, GameId, GameMode, HighScores, ScoreEntry,
-    Snake, SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm,
-    UncleWormOptions,
+    BlockDude, BlockDudeProgress, CelesteCheckpoint, CelesteGame, CelesteSaveSlots, Game2048,
+    GameId, GameMode, HighScores, SAVE_SLOTS, ScoreEntry, Snake, SnakeOptions, SprintEntry,
+    SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
 };
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
@@ -325,11 +325,33 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     bd_unlocked: usize,
     /// A new best move-count awaiting persist by the display task.
     pending_bd_progress: Option<BlockDudeProgress>,
-    /// Celeste game + screen live outside the GameSession enum to avoid
-    /// bloating it with the large CelesteGame (~8 KB) + Pico8Screen (~16 KB).
+    /// Celeste game state lives outside the GameSession enum to avoid
+    /// bloating it with the large CelesteGame (~12 KB). `Pico8State` (palette/
+    /// camera/buttons) is tiny — there's no separate pixel buffer anymore;
+    /// `draw()` writes straight into the display framebuffer (see
+    /// `ui/pages/celeste.rs`).
     celeste_game: Option<CelesteGame>,
-    celeste_pixels: [u8; PIXEL_COUNT],
+    celeste_pico8: Pico8State,
     celeste_buttons: u8,
+    /// Persisted save slots (loaded from flash at startup) and a dirty flag
+    /// for the display task to persist after a save.
+    celeste_saves: CelesteSaveSlots,
+    pending_celeste_saves: Option<CelesteSaveSlots>,
+    /// Set by picking "LOAD GAME" + a filled slot; consumed by
+    /// `init_celeste_session` on the next fresh session to jump straight
+    /// into that checkpoint instead of the title screen.
+    pending_celeste_load: Option<CelesteCheckpoint>,
+    /// The save/load slot-picker overlay on top of `GamePause`/`GameMenu`
+    /// (see `ui/pages/celeste.rs`) — `None` means those pages render
+    /// normally. Cursor position within the list is `celeste_save_sel`.
+    celeste_save_ui: Option<page_celeste::SaveUiMode>,
+    celeste_save_sel: usize,
+    /// Cursor position on Celeste's own title-screen START/LOAD menu (see
+    /// `ui/pages/celeste.rs::render_title_menu`).
+    celeste_title_sel: usize,
+    /// Cursor position on Celeste's own pause menu (see `ui/pages/
+    /// celeste.rs::render_pause_overlay`).
+    celeste_pause_sel: usize,
     /// Player-chosen game options (start level, garbage height), loaded from
     /// flash by the display task and persisted when changed.
     tetris_opts: TetrisOptions,
@@ -498,8 +520,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             bd_unlocked: BD_LEVELS,
             pending_bd_progress: None,
             celeste_game: None,
-            celeste_pixels: [0; PIXEL_COUNT],
+            celeste_pico8: Pico8State::new(),
             celeste_buttons: 0,
+            celeste_saves: CelesteSaveSlots::const_default(),
+            pending_celeste_saves: None,
+            pending_celeste_load: None,
+            celeste_save_ui: None,
+            celeste_save_sel: 0,
+            celeste_title_sel: 0,
+            celeste_pause_sel: 0,
             tetris_opts: TetrisOptions::default(),
             snake_opts: SnakeOptions::default(),
             pending_opts: None,
@@ -812,6 +841,29 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 );
         }
 
+        // The save/load slot picker consumes everything, on whichever page
+        // hosts it — Celeste's own title screen for Load, the pause menu
+        // for Save (see `ui/pages/celeste.rs`) — checked before the
+        // GamePlay/GameInitials short-circuits below since it must win
+        // over gameplay's own raw-control handling on the title screen.
+        // `handle_ui_controls` would otherwise send a bare "left" straight
+        // past it (GamePause navigates away entirely on left, with no
+        // `MenuBack` action for this handler to intercept) instead of just
+        // closing the overlay.
+        if self.celeste_save_ui.is_some()
+            && matches!(prev_page, MenuState::GamePause | MenuState::GamePlay)
+        {
+            return self.celeste_save_ui_input(controls);
+        }
+
+        // Celeste's pause screen is fully custom (PICO-8 style, drawn over
+        // the still-visible game — see `ui/pages/celeste.rs::
+        // render_pause_overlay`), so it bypasses `game_pause`/`handle_ui_
+        // controls` entirely too, the same way the save picker does above.
+        if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste {
+            return self.celeste_pause_input(controls);
+        }
+
         // Gameplay consumes raw controls directly — game moves, not menu
         // navigation. A held center still falls through, pausing the game.
         if matches!(prev_page, MenuState::GamePlay) && controls.center != ButtonAction::Held {
@@ -969,13 +1021,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         }
                         _ => self.menu_system.goto_page(MenuState::Games),
                     },
-                    GameId::Celeste => match self.tmenu_sel {
-                        celeste_menu::ITEM_START => {
-                            self.session = None;
-                            self.menu_system.goto_page(MenuState::GamePlay);
-                        }
-                        _ => self.menu_system.goto_page(MenuState::Games),
-                    },
+                    // GameMenu is never entered with Celeste active (see the
+                    // Games-list dispatch above); defensively bounce back
+                    // rather than panic if this is ever somehow reached.
+                    GameId::Celeste => self.menu_system.goto_page(MenuState::Games),
                 }
                 self.tmenu_focus_force = [true, true];
             }
@@ -1031,13 +1080,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.buffer_page_kind = [None, None];
                 }
             }
-            (MenuState::GameScores, MenuAction::FocusTrigger) => {
-                if self.active_game == GameId::BlockDude {
-                    // Play the selected level.
-                    self.bd_level = self.bd_sel;
-                    self.session = None;
-                    self.menu_system.goto_page(MenuState::GamePlay);
-                }
+            (MenuState::GameScores, MenuAction::FocusTrigger)
+                if self.active_game == GameId::BlockDude =>
+            {
+                // Play the selected level.
+                self.bd_level = self.bd_sel;
+                self.session = None;
+                self.menu_system.goto_page(MenuState::GamePlay);
             }
             (MenuState::GameOptions, MenuAction::MenuBack) => {
                 if self.gopt_editing {
@@ -1576,6 +1625,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.pending_bd_progress.take()
     }
 
+    /// Fed by the display task at startup: the persisted Celeste save slots.
+    pub fn set_celeste_saves(&mut self, saves: CelesteSaveSlots) {
+        self.celeste_saves = saves;
+    }
+
+    /// A changed set of Celeste save slots for the display task to persist.
+    pub fn take_pending_celeste_saves(&mut self) -> Option<CelesteSaveSlots> {
+        self.pending_celeste_saves.take()
+    }
+
     /// Records a solved level's move-count as the new best if it beats the
     /// stored one (or there was none), and queues it for persistence.
     fn bd_record_best(&mut self, level: usize, moves: u16) {
@@ -1667,13 +1726,36 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if !matches!(self.session, Some(GameSession::Celeste)) {
             return false;
         }
+        // The title screen has its own discrete START/LOAD menu (see
+        // `celeste_title_input`) instead of continuous movement — there's
+        // nothing to steer there anyway, and this also means real button
+        // state never reaches `celeste_buttons` while it's showing, so a
+        // stale jump/dash held at the moment the menu opened can't sneak a
+        // `confirm_start()`/`begin_game()` through once real play starts.
+        if self
+            .celeste_game
+            .as_ref()
+            .is_some_and(CelesteGame::is_title)
+        {
+            return self.celeste_title_input(c);
+        }
         let mut btns: u8 = 0;
-        if c.raw.left { btns |= 1 << 0; }
-        if c.raw.right { btns |= 1 << 1; }
-        if c.raw.up { btns |= 1 << 2; }
-        if c.raw.down { btns |= 1 << 3; }
+        if c.raw.left {
+            btns |= 1 << 0;
+        }
+        if c.raw.right {
+            btns |= 1 << 1;
+        }
+        if c.raw.up {
+            btns |= 1 << 2;
+        }
+        if c.raw.down {
+            btns |= 1 << 3;
+        }
         // PICO-8 button 4 = jump (Z/C key) → up
-        if c.raw.up { btns |= 1 << 4; }
+        if c.raw.up {
+            btns |= 1 << 4;
+        }
         // PICO-8 button 5 = dash (X/V key) → center/down (or encoder detent)
         let dash = c.raw.center
             || c.raw.down
@@ -1681,10 +1763,164 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 c.encoder,
                 EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
             );
-        if dash { btns |= 1 << 5; }
+        if dash {
+            btns |= 1 << 5;
+        }
         self.celeste_buttons = btns;
         // Input is always consumed; the game reads buttons on the next update.
         true
+    }
+
+    /// Drives Celeste's own title-screen START/LOAD menu (see `ui/pages/
+    /// celeste.rs::render_title_menu`): up/down move the cursor, center
+    /// picks the highlighted item. START calls `confirm_start()` directly
+    /// (bypassing the original jump/dash-button trigger entirely); LOAD
+    /// opens the save-slot picker in Load mode.
+    fn celeste_title_input(&mut self, c: UIControls) -> bool {
+        // No more separate pre-game "start/back" screen (see the Games-list
+        // dispatch), so the title screen itself needs a way back out.
+        if c.left == ButtonAction::Pressed {
+            self.menu_system.goto_page(MenuState::Games);
+            return true;
+        }
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.celeste_title_sel = (self.celeste_title_sel + page_celeste::TITLE_ITEM_COUNT - 1)
+                % page_celeste::TITLE_ITEM_COUNT;
+            return true;
+        }
+        if held(c.down) {
+            self.celeste_title_sel = (self.celeste_title_sel + 1) % page_celeste::TITLE_ITEM_COUNT;
+            return true;
+        }
+        if c.center == ButtonAction::Pressed {
+            match self.celeste_title_sel {
+                page_celeste::TITLE_ITEM_START => {
+                    if let Some(game) = self.celeste_game.as_mut() {
+                        let mut screen = Pico8Screen::state_only(&mut self.celeste_pico8);
+                        game.confirm_start(&mut screen);
+                    }
+                }
+                _ => {
+                    self.celeste_save_ui = Some(page_celeste::SaveUiMode::Load);
+                    self.celeste_save_sel = 0;
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Drives Celeste's own pause menu (see `ui/pages/celeste.rs::
+    /// render_pause_overlay`): up/down move the cursor, center picks the
+    /// highlighted item, left resumes (mirrors "left = back" everywhere
+    /// else). Bypasses `game_pause` entirely — see the `handle_input` call
+    /// site for why.
+    fn celeste_pause_input(&mut self, c: UIControls) -> bool {
+        if c.left == ButtonAction::Pressed {
+            self.menu_system.goto_page(MenuState::GamePlay);
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.celeste_pause_sel = (self.celeste_pause_sel + page_celeste::PAUSE_ITEM_COUNT - 1)
+                % page_celeste::PAUSE_ITEM_COUNT;
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        if held(c.down) {
+            self.celeste_pause_sel = (self.celeste_pause_sel + 1) % page_celeste::PAUSE_ITEM_COUNT;
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        if c.center == ButtonAction::Pressed {
+            match self.celeste_pause_sel {
+                page_celeste::PAUSE_ITEM_RESUME => {
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+                page_celeste::PAUSE_ITEM_SAVE => {
+                    self.celeste_save_ui = Some(page_celeste::SaveUiMode::Save);
+                    self.celeste_save_sel = 0;
+                }
+                page_celeste::PAUSE_ITEM_RESTART => {
+                    self.session = None;
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+                _ => {
+                    // No more separate pre-game menu to quit "back" to — a
+                    // fresh session lands on the title screen, which has its
+                    // own START/LOAD menu.
+                    self.session = None;
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+            }
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        false
+    }
+
+    /// Drives the save/load slot-picker overlay: up/down move the cursor,
+    /// center picks the highlighted slot (saving into it, or loading from
+    /// it if it's filled — picking an empty slot while loading is a no-op,
+    /// the picker just stays open), left cancels back to the underlying
+    /// page. See `ui/pages/celeste.rs::render_save_slots`.
+    fn celeste_save_ui_input(&mut self, c: UIControls) -> bool {
+        let Some(mode) = self.celeste_save_ui else {
+            return false;
+        };
+        // Pokes GamePause's dirty/force-redraw flag; harmless when the
+        // overlay is actually on GamePlay's title screen instead (Load),
+        // since GamePlay+Celeste always recomputes its own narrow dirty
+        // band from `game_visual_key()`/`stamp()`, not this flag.
+        let mark_dirty = |this: &mut Self| {
+            this.pause_focus_force = [true, true];
+        };
+
+        if c.left == ButtonAction::Pressed {
+            self.celeste_save_ui = None;
+            mark_dirty(self);
+            return true;
+        }
+        if c.up == ButtonAction::Pressed || c.up == ButtonAction::HeldRepeating {
+            self.celeste_save_sel = (self.celeste_save_sel + SAVE_SLOTS - 1) % SAVE_SLOTS;
+            mark_dirty(self);
+            return true;
+        }
+        if c.down == ButtonAction::Pressed || c.down == ButtonAction::HeldRepeating {
+            self.celeste_save_sel = (self.celeste_save_sel + 1) % SAVE_SLOTS;
+            mark_dirty(self);
+            return true;
+        }
+        if c.center == ButtonAction::Pressed {
+            match mode {
+                page_celeste::SaveUiMode::Save => {
+                    if let Some(game) = self.celeste_game.as_ref() {
+                        self.celeste_saves.slots[self.celeste_save_sel] = Some(game.checkpoint());
+                        self.pending_celeste_saves = Some(self.celeste_saves);
+                    }
+                    self.celeste_save_ui = None;
+                    mark_dirty(self);
+                    return true;
+                }
+                page_celeste::SaveUiMode::Load => {
+                    if let Some(cp) = self.celeste_saves.slots[self.celeste_save_sel] {
+                        // Already on GamePlay (this is the title screen) —
+                        // just drop the session so `ensure_session` rebuilds
+                        // it fresh next tick and picks up `pending_celeste_load`.
+                        self.pending_celeste_load = Some(cp);
+                        self.session = None;
+                        self.celeste_save_ui = None;
+                        return true;
+                    }
+                    // Empty slot: nothing to load, stay in the picker.
+                }
+            }
+        }
+        false
     }
 
     /// Maps raw controls to Uncle Worm steering by latching a turn direction
@@ -1856,11 +2092,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    /// Initialises the Celeste game in its `Option` field and zeros the
-    /// pixel buffer.  The pixel buffer lives inline on the renderer (in
-    /// the task future's static storage) so there is no 16 KB stack
-    /// temporary.  `CelesteGame::new` is in a separate `#[inline(never)]`
-    /// helper so the ~10 KB struct gets its own stack frame.
+    /// Initialises the Celeste game in its `Option` field and resets
+    /// platform state (palette/camera/buttons). `CelesteGame::new` is in a
+    /// separate `#[inline(never)]` helper so the ~12 KB struct gets its own
+    /// stack frame.
     #[inline(never)]
     fn init_celeste_session(&mut self) {
         let seed = Instant::now().as_millis() as u32;
@@ -1869,13 +2104,20 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         let game = self.celeste_game.get_or_insert_with(|| CelesteGame::new(0));
         // reset() uses loops → no large stack temps.
         game.reset(seed);
-        // Use .fill(0) instead of array assignment to avoid 16 KB stack temp.
-        self.celeste_pixels.fill(0);
+        self.celeste_pico8 = Pico8State::new();
         self.celeste_buttons = 0;
-        // Build a temporary Pico8Screen referencing the pixel buffer for init.
-        let mut screen = Pico8Screen::new(&mut self.celeste_pixels);
+        self.celeste_title_sel = 0;
+        // init()/load_checkpoint() never draw (only update()/draw() do —
+        // draw() needs an actual destination buffer, which isn't available
+        // here), so a state-only screen is enough for both.
+        let mut screen = Pico8Screen::state_only(&mut self.celeste_pico8);
         if let Some(g) = self.celeste_game.as_mut() {
             g.init(&mut screen);
+            // A save slot was picked from the start menu: skip the title
+            // screen and jump straight into that checkpoint's room.
+            if let Some(cp) = self.pending_celeste_load.take() {
+                g.load_checkpoint(&cp, &mut screen);
+            }
         }
     }
 
@@ -2073,10 +2315,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                     Some(GameSession::Celeste) => {
                         if let Some(game) = self.celeste_game.as_mut() {
-                            let mut screen = Pico8Screen::new(&mut self.celeste_pixels);
-                            screen.set_buttons_raw(self.celeste_buttons);
+                            self.celeste_pico8.set_buttons_raw(self.celeste_buttons);
                             // Fixed 30 Hz physics regardless of render fps —
-                            // see `CelesteGame::advance`.
+                            // see `CelesteGame::advance`. This never draws
+                            // (advance() only ticks update()); the actual
+                            // draw() call happens in `render()`, where a real
+                            // destination buffer is available.
+                            let mut screen = Pico8Screen::state_only(&mut self.celeste_pico8);
                             game.advance(&mut screen, now_ms);
                         }
                     }
@@ -2131,7 +2376,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Game2048 => game2048_menu::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_menu::ITEM_COUNT,
             GameId::BlockDude => blockdude_menu::ITEM_COUNT,
-            GameId::Celeste => celeste_menu::ITEM_COUNT,
+            // GameMenu is never entered with Celeste active — selecting it
+            // goes straight to its own title screen (GamePlay). `1` avoids
+            // a divide-by-zero if this is ever reached anyway.
+            GameId::Celeste => 1,
         }
     }
 
@@ -2187,7 +2435,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render<D: DrawTarget<Color = Rgb565>>(
+    pub fn render<D: DrawTarget<Color = Rgb565> + page_celeste::RawPixelBytes>(
         &mut self,
         fbuf: &mut D,
         back_is_a: bool,
@@ -2532,7 +2780,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
                         if let games_menu::Dest::Game(game) = dest {
                             self.active_game = game;
-                            self.menu_system.goto_page(MenuState::GameMenu);
+                            if game == GameId::Celeste {
+                                // No separate "start/back" pre-game screen —
+                                // its own title screen (with the START/LOAD
+                                // menu) is the entry point.
+                                self.session = None;
+                                self.menu_system.goto_page(MenuState::GamePlay);
+                            } else {
+                                self.menu_system.goto_page(MenuState::GameMenu);
+                            }
                         } else {
                             self.menu_system.goto_page(MenuState::Menu);
                         }
@@ -2614,10 +2870,29 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         Some(GameSession::BlockDude(g)) => {
                             page_bd::render(&mut ui, g, self.bd_best(g.level));
                         }
+                        Some(GameSession::Celeste) if needs_full_repaint => {
+                            page_celeste::render_borders(&mut ui);
+                        }
                         Some(GameSession::Celeste) => {
-                            page_celeste::render(&mut ui, &self.celeste_pixels, needs_full_repaint);
+                            // The actual game pixels are drawn after this
+                            // `ui`-scoped block ends (below), straight into
+                            // `fbuf`'s raw bytes — `ui` holds an exclusive
+                            // borrow of `fbuf` for this whole block, so it
+                            // can't happen here too.
                         }
                         None => {}
+                    }
+                }
+                MenuState::GamePause if self.active_game == GameId::Celeste => {
+                    // Celeste's pause (and the save-slot picker reached from
+                    // it) are drawn entirely in PICO-8 style, not through
+                    // `game_pause`'s generic widgets — only the static
+                    // borders go through `ui` here; the PICO-8 content
+                    // (frozen game frame + pause box, or the slot picker)
+                    // draws in the raw pass below, after `ui`'s borrow of
+                    // `fbuf` ends. See `ui/pages/celeste.rs`.
+                    if needs_full_repaint {
+                        page_celeste::render_borders(&mut ui);
                     }
                 }
                 MenuState::GamePause => {
@@ -2714,7 +2989,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::Game2048 => game2048_menu::render(&mut ui, self.tmenu_sel),
                     GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
                     GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
-                    GameId::Celeste => celeste_menu::render(&mut ui, self.tmenu_sel),
+                    // Never entered — see the Games-list dispatch.
+                    GameId::Celeste => {}
                 },
                 MenuState::GameOptions => match self.active_game {
                     GameId::Tetris => tetris_options::render(
@@ -2759,6 +3035,47 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     );
                 }
                 MenuState::Startup { .. } => unreachable!(),
+            }
+        }
+
+        // Celeste draws straight into `fbuf`'s raw RGB565 bytes rather than
+        // through `ui` — `ui`'s exclusive borrow of `fbuf` has just ended
+        // (the block above), so this is free to reborrow it. See
+        // `ui/pages/celeste.rs` for why: no separate 16 KB indexed pixel
+        // buffer, no separate scale/convert blit pass.
+        if let Some(mode) = self.celeste_save_ui
+            && matches!(current_page, MenuState::GamePlay | MenuState::GamePause)
+        {
+            // The save/load slot picker — reached from Celeste's own title
+            // screen (Load) or the pause menu (Save), see `ui/pages/
+            // celeste.rs`. No persistent state needed here (no palette
+            // swaps/camera use on a static list).
+            let target = page_celeste::game_screen_target(fbuf);
+            let mut menu_pico8 = Pico8State::new();
+            let mut screen = Pico8Screen::with_target(&mut menu_pico8, target);
+            page_celeste::render_save_slots(
+                &mut screen,
+                mode,
+                &self.celeste_saves,
+                self.celeste_save_sel,
+            );
+        } else if matches!(current_page, MenuState::GamePlay | MenuState::GamePause)
+            && matches!(self.session, Some(GameSession::Celeste))
+            && let Some(game) = self.celeste_game.as_mut()
+        {
+            let target = page_celeste::game_screen_target(fbuf);
+            let mut screen = Pico8Screen::with_target(&mut self.celeste_pico8, target);
+            // Redraws the current (frozen, while paused) frame either way —
+            // draw() only reads object state, never advances physics, so
+            // this is safe to call repeatedly and keeps both back buffers
+            // correct regardless of what they last held.
+            game.draw(&mut screen);
+            if matches!(current_page, MenuState::GamePause) {
+                // A small box over the still-visible game, not a full-screen
+                // takeover — see `ui/pages/celeste.rs::render_pause_overlay`.
+                page_celeste::render_pause_overlay(&mut screen, self.celeste_pause_sel);
+            } else if game.is_title() {
+                page_celeste::render_title_menu(&mut screen, self.celeste_title_sel);
             }
         }
 

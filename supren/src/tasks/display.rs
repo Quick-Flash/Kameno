@@ -13,10 +13,10 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    BLOCKDUDE_PROGRESS_KEY, CACHE_UPDATE_COUNT, GAME_SCORES_KEY, GAME2048_SCORES_KEY,
-    SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY, SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY,
-    UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY, game_scores_key, get_cached_app_cache, load_value,
-    try_queue_flash_write,
+    BLOCKDUDE_PROGRESS_KEY, CACHE_UPDATE_COUNT, CELESTE_SAVES_KEY, GAME_SCORES_KEY,
+    GAME2048_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY, SPRINT_SCORES_KEY,
+    TETRIS_OPTIONS_KEY, UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY, game_scores_key,
+    get_cached_app_cache, load_value, try_queue_flash_write,
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -325,6 +325,11 @@ pub async fn display_task(
                     .await
                     .unwrap_or_default(),
             );
+            renderer.set_celeste_saves(
+                load_value::<supren_games::CelesteSaveSlots>(CELESTE_SAVES_KEY)
+                    .await
+                    .unwrap_or_default(),
+            );
             sprint_scores = load_value(SPRINT_SCORES_KEY).await.unwrap_or_default();
             renderer.set_sprint_scores(sprint_scores);
         }
@@ -364,6 +369,12 @@ pub async fn display_task(
                 "blockdude progress save failed: {:?}",
                 defmt::Debug2Format(&e)
             );
+        }
+
+        if let Some(saves) = renderer.take_pending_celeste_saves()
+            && let Err(e) = try_queue_flash_write(CELESTE_SAVES_KEY, &saves)
+        {
+            defmt::warn!("celeste save failed: {:?}", defmt::Debug2Format(&e));
         }
 
         if let Some((game, entry)) = renderer.take_pending_score()

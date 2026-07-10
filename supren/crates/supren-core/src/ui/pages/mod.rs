@@ -11,14 +11,13 @@
 
 pub mod about;
 pub mod blockdude;
-pub mod celeste;
-pub mod celeste_menu;
 pub mod blockdude_art;
 pub mod blockdude_levels;
 pub mod blockdude_menu;
 pub mod blockdude_theme;
 pub mod board;
 pub mod calibration;
+pub mod celeste;
 pub mod game2048;
 pub mod game2048_menu;
 pub mod game2048_theme;

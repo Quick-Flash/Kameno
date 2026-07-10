@@ -12,16 +12,23 @@
 //!
 //! # Usage
 //!
+//! `advance()` and `draw()` are split because they need different platform
+//! state: `advance()` only ticks physics (`update()`, gated to a fixed
+//! 30 Hz — see its docs) and never draws, so it only needs a
+//! [`renderer::Pico8Screen::state_only`] screen; `draw()` needs an actual
+//! destination buffer ([`renderer::Pico8Screen::with_target`]), and should
+//! be called separately whenever the caller actually has one to draw into.
+//! Both share the same persistent [`renderer::Pico8State`] (palette, camera,
+//! buttons), which must outlive both calls.
+//!
 //! ```ignore
 //! let mut celeste = CelesteGame::new(seed);
-//! // each time the host polls (any rate) — internally paced to 30 fps:
-//! celeste.advance(&mut platform, now_ms);
+//! let mut state = Pico8State::new();
+//! // each time the host polls (any rate) — physics internally paced to 30 fps:
+//! let ticked = celeste.advance(&mut Pico8Screen::state_only(&mut state), now_ms);
+//! // whenever there's an actual framebuffer to draw into:
+//! celeste.draw(&mut Pico8Screen::with_target(&mut state, target));
 //! ```
-//!
-//! `update()`/`draw()` are also public for callers that want to drive the
-//! simulation themselves at an exact, known 30 Hz (e.g. tests), but real
-//! hosts should prefer [`CelesteGame::advance`] so physics speed doesn't
-//! depend on how often the caller happens to poll.
 
 pub mod data;
 mod game;
@@ -29,9 +36,11 @@ pub mod math;
 mod objects;
 pub mod pico8;
 pub mod renderer;
+pub mod save;
 
 pub use math::Pico8Rng;
 pub use pico8::Pico8;
+pub use save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
 
 use math::{
     appr, clamp, maybe, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd,
@@ -101,7 +110,12 @@ pub struct Hair {
 
 impl Hair {
     pub const fn const_default() -> Self {
-        Self { x: 0.0, y: 0.0, size: 0.0, is_last: false }
+        Self {
+            x: 0.0,
+            y: 0.0,
+            size: 0.0,
+            is_last: false,
+        }
     }
 }
 
@@ -117,7 +131,12 @@ pub struct Cloud {
 
 impl Cloud {
     pub const fn const_default() -> Self {
-        Self { x: 0.0, y: 0.0, spd: 0.0, w: 0.0 }
+        Self {
+            x: 0.0,
+            y: 0.0,
+            spd: 0.0,
+            w: 0.0,
+        }
     }
 }
 
@@ -141,8 +160,14 @@ impl Particle {
     pub const fn const_default() -> Self {
         Self {
             active: false,
-            x: 0.0, y: 0.0, s: 0.0, spd: 0.0,
-            off: 0.0, c: 0.0, h: 0.0, t: 0.0,
+            x: 0.0,
+            y: 0.0,
+            s: 0.0,
+            spd: 0.0,
+            off: 0.0,
+            c: 0.0,
+            h: 0.0,
+            t: 0.0,
             spd2: Vec2 { x: 0.0, y: 0.0 },
         }
     }
@@ -515,11 +540,21 @@ impl CelesteGame {
         self.max_djump = 1;
         self.start_game = false;
         self.start_game_flash = 0;
-        for c in &mut self.clouds { *c = Cloud::const_default(); }
-        for p in &mut self.particles { *p = Particle::const_default(); }
-        for p in &mut self.dead_particles { *p = Particle::const_default(); }
-        for o in &mut self.objects { *o = Object::const_default(); }
-        for p in &mut self.chest_particles { *p = Particle::const_default(); }
+        for c in &mut self.clouds {
+            *c = Cloud::const_default();
+        }
+        for p in &mut self.particles {
+            *p = Particle::const_default();
+        }
+        for p in &mut self.dead_particles {
+            *p = Particle::const_default();
+        }
+        for o in &mut self.objects {
+            *o = Object::const_default();
+        }
+        for p in &mut self.chest_particles {
+            *p = Particle::const_default();
+        }
         self.next_obj_id = 0;
         self.room_just_loaded = false;
         self.total_frames = 0;
@@ -535,24 +570,26 @@ impl CelesteGame {
         self.title_screen(p8);
     }
 
-    /// Drives the game at PICO-8's fixed 30 Hz rate, independent of how often
-    /// the caller polls. `update()`/`draw()` are a 1:1 port of PICO-8's
-    /// frame-stepped `_update`/`_draw` — every physics constant (gravity,
-    /// jump/dash velocities, timers) assumes exactly one `update()` call per
-    /// 1/30 s of simulated time, so calling it once per *render* frame is
-    /// only correct if the display also happens to run at 30 fps. Faster (or
-    /// slower, or jittery) render loops must not change simulated speed.
+    /// Ticks physics at PICO-8's fixed 30 Hz rate, independent of how often
+    /// the caller polls. `update()` is a 1:1 port of PICO-8's frame-stepped
+    /// `_update` — every physics constant (gravity, jump/dash velocities,
+    /// timers) assumes exactly one `update()` call per 1/30 s of simulated
+    /// time, so calling it once per *render* frame is only correct if the
+    /// display also happens to run at 30 fps. Faster (or slower, or jittery)
+    /// render loops must not change simulated speed.
     ///
     /// `now_ms` is real wall-clock time. This advances by as many 30 Hz
     /// simulation frames as have actually elapsed, catching up up to
     /// `MAX_CATCHUP_FRAMES` in one call so a brief stall doesn't produce slow
     /// motion — but beyond that it resyncs to `now_ms` rather than bursting
     /// through a long backlog (e.g. after the pause menu was open a while).
-    /// `draw()` runs at most once per call, after any ticking, so the caller
-    /// always sees the latest simulated frame without redrawing more than
-    /// once per poll. Returns whether at least one simulation frame ran —
-    /// callers can skip re-transmitting the framebuffer when it's `false`,
-    /// though `stamp()` not changing already signals the same thing.
+    ///
+    /// This never calls `draw()` — only `update()` mutates game state, and
+    /// `draw()` is the caller's responsibility, called separately whenever
+    /// it actually has a destination buffer to draw into (see
+    /// `Pico8Screen::with_target`). Returns whether at least one simulation
+    /// frame ran, i.e. whether there's anything new to draw; `stamp()` not
+    /// changing signals the same thing.
     pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
         const FRAME_MS: u64 = 33; // 1000/30 Hz, matching PICO-8's own rate.
         const MAX_CATCHUP_FRAMES: u8 = 4;
@@ -572,10 +609,6 @@ impl CelesteGame {
             deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
-
-        if ticked {
-            self.draw(p8);
-        }
         ticked
     }
 
@@ -584,9 +617,66 @@ impl CelesteGame {
         self.room.x % 8 + self.room.y * 8
     }
 
+    /// Captures a checkpoint of current progress — see `save` module docs
+    /// for why this isn't a full physics snapshot.
+    pub fn checkpoint(&self) -> CelesteCheckpoint {
+        let mut got_fruit = 0u32;
+        for (i, &f) in self.got_fruit.iter().enumerate() {
+            if f {
+                got_fruit |= 1 << i;
+            }
+        }
+        CelesteCheckpoint {
+            room_x: self.room.x,
+            room_y: self.room.y,
+            got_fruit,
+            deaths: self.deaths,
+            max_djump: self.max_djump,
+            minutes: self.minutes,
+            seconds: self.seconds,
+        }
+    }
+
+    /// Restores progress from a checkpoint and (re)loads its room — call
+    /// after `reset()`/`init()` (title screen setup), in place of the
+    /// player advancing past the title screen into `begin_game()`.
+    ///
+    /// Sets `got_fruit`/`deaths`/`max_djump`/elapsed time *before* loading
+    /// the room, since `load_room` uses `got_fruit` to skip spawning
+    /// already-collected fruit for that room.
+    pub fn load_checkpoint(&mut self, cp: &CelesteCheckpoint, p8: &mut dyn Pico8) {
+        self.deaths = cp.deaths;
+        self.max_djump = cp.max_djump.max(1);
+        self.minutes = cp.minutes;
+        self.seconds = cp.seconds;
+        for i in 0..FRUIT_COUNT {
+            self.got_fruit[i] = (cp.got_fruit & (1 << i)) != 0;
+        }
+        p8.music(0, 0, 7);
+        self.load_room(cp.room_x, cp.room_y, p8);
+    }
+
     /// Returns whether we're on the title screen.
     pub fn is_title(&self) -> bool {
         self.level_index() == 31
+    }
+
+    /// Begins the title-screen "start game" flash sequence — the same
+    /// effect PICO-8 Celeste gets from pressing jump/dash on the title
+    /// screen (`p8.btn(4)`/`btn(5)` in `update()`), but triggered directly
+    /// by the UI layer's own title-screen menu (see `ui/pages/
+    /// celeste.rs::render_title_menu`) instead of reading raw buttons.
+    /// `update()`'s existing flash-countdown-then-`begin_game()` logic is
+    /// unchanged; this only sets the same two fields it already watches. A
+    /// no-op off the title screen or once the transition has started.
+    pub fn confirm_start(&mut self, p8: &mut dyn Pico8) {
+        if !self.is_title() || self.start_game {
+            return;
+        }
+        p8.music(-1, 0, 0);
+        self.start_game_flash = 50;
+        self.start_game = true;
+        p8.sfx(38);
     }
 
     /// Monotonic frame counter — increments every `update()` call.
@@ -650,15 +740,17 @@ impl CelesteGame {
 mod advance_tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{PIXEL_COUNT, Pico8Screen};
+    use crate::celeste::renderer::{Pico8Screen, Pico8State};
 
-    /// Helper: create a game + screen, init, and return both. The pixel
-    /// buffer is heap-allocated and leaked (tests don't care).
+    /// Helper: create a game + screen, init, and return both. `advance()`
+    /// only ticks physics (never draws — see its docs), so the screen needs
+    /// no destination buffer, just persistent state (leaked so the returned
+    /// `Pico8Screen<'static>` can outlive this function).
     fn make_game(seed: u32) -> (CelesteGame, Pico8Screen<'static>) {
-        let buf: &'static mut [u8; PIXEL_COUNT] =
-            alloc::boxed::Box::leak(alloc::boxed::Box::new([0u8; PIXEL_COUNT]));
+        let state: &'static mut Pico8State =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
         let mut game = CelesteGame::new(seed);
-        let mut screen = Pico8Screen::new(buf);
+        let mut screen = Pico8Screen::state_only(state);
         game.init(&mut screen);
         (game, screen)
     }
@@ -709,3 +801,118 @@ mod advance_tests {
     }
 }
 
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+    extern crate alloc;
+    use crate::celeste::renderer::{Pico8Screen, Pico8State};
+
+    fn make_game(seed: u32) -> (CelesteGame, Pico8Screen<'static>) {
+        let state: &'static mut Pico8State =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
+        let mut game = CelesteGame::new(seed);
+        let mut screen = Pico8Screen::state_only(state);
+        game.init(&mut screen);
+        (game, screen)
+    }
+
+    #[test]
+    fn checkpoint_captures_progress() {
+        let (mut game, mut screen) = make_game(1);
+        game.load_room(2, 1, &mut screen); // room index 10
+        game.got_fruit[10] = true;
+        game.got_fruit[3] = true;
+        game.deaths = 5;
+        game.max_djump = 2;
+        game.minutes = 1;
+        game.seconds = 30;
+
+        let cp = game.checkpoint();
+        assert_eq!(cp.room_x, 2);
+        assert_eq!(cp.room_y, 1);
+        assert_eq!(cp.room_number(), 10);
+        assert_eq!(cp.fruit_count(), 2);
+        assert!(cp.got_fruit & (1 << 10) != 0);
+        assert!(cp.got_fruit & (1 << 3) != 0);
+        assert_eq!(cp.deaths, 5);
+        assert_eq!(cp.max_djump, 2);
+        assert_eq!(cp.minutes, 1);
+        assert_eq!(cp.seconds, 30);
+    }
+
+    #[test]
+    fn load_checkpoint_restores_room_and_progress() {
+        let (mut game, mut screen) = make_game(2);
+        game.load_room(2, 1, &mut screen);
+        game.got_fruit[10] = true;
+        game.deaths = 3;
+        game.max_djump = 2;
+        let cp = game.checkpoint();
+
+        // A fresh game (title screen) loading that checkpoint should land
+        // back in the same room with the same progress restored.
+        let (mut fresh, mut screen2) = make_game(2);
+        assert!(fresh.is_title());
+        fresh.load_checkpoint(&cp, &mut screen2);
+
+        assert!(!fresh.is_title());
+        assert_eq!(fresh.room.x, 2);
+        assert_eq!(fresh.room.y, 1);
+        assert_eq!(fresh.level_index(), 10);
+        assert!(fresh.got_fruit[10]);
+        assert_eq!(fresh.deaths, 3);
+        assert_eq!(fresh.max_djump, 2);
+    }
+
+    #[test]
+    fn load_checkpoint_skips_already_collected_fruit_on_respawn() {
+        // A fruit object should not respawn in a room whose checkpoint
+        // already marks it collected.
+        let (mut game, mut screen) = make_game(3);
+        game.load_room(0, 0, &mut screen);
+        let has_fruit_object = |g: &CelesteGame| {
+            g.objects
+                .iter()
+                .any(|o| o.active && o.obj_type == ObjType::Fruit)
+        };
+        // Room (0,0) has no fruit tile in practice for many seeds, so this
+        // test only asserts the *mechanism*: marking the room's fruit
+        // collected before load_room must not spawn a Fruit object there,
+        // matching normal load_room's own collected-fruit skip.
+        game.got_fruit[game.level_index() as usize] = true;
+        game.load_room(0, 0, &mut screen);
+        assert!(!has_fruit_object(&game));
+    }
+
+    #[test]
+    fn save_slots_default_to_empty() {
+        let saves = CelesteSaveSlots::default();
+        assert!(!saves.any_saved());
+        assert!(saves.slots.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn confirm_start_begins_the_flash_sequence_and_is_idempotent() {
+        let (mut game, mut screen) = make_game(4);
+        assert!(game.is_title());
+        game.confirm_start(&mut screen);
+        assert!(game.start_game);
+        assert_eq!(game.start_game_flash, 50);
+
+        // Calling it again mid-flash must not restart the countdown.
+        game.update(&mut screen);
+        let flash_after_one_tick = game.start_game_flash;
+        game.confirm_start(&mut screen);
+        assert_eq!(game.start_game_flash, flash_after_one_tick);
+    }
+
+    #[test]
+    fn confirm_start_eventually_begins_the_game() {
+        let (mut game, mut screen) = make_game(5);
+        game.confirm_start(&mut screen);
+        for _ in 0..100 {
+            game.update(&mut screen);
+        }
+        assert!(!game.is_title());
+    }
+}

@@ -100,11 +100,7 @@ pub const PALETTE_RGB888: [(u8, u8, u8); 16] = [
 #[inline]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
-    if x & 1 == 0 {
-        byte >> 4
-    } else {
-        byte & 0x0F
-    }
+    if x & 1 == 0 { byte >> 4 } else { byte & 0x0F }
 }
 
 /// Read a single pixel from the font bitmap. Returns `true` if the pixel

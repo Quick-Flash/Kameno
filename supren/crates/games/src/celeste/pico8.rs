@@ -18,7 +18,20 @@ pub trait Pico8 {
     /// Draw an 8×8 sprite from the sprite sheet.
     /// `sprite`: index (0..255), laid out 16 per row in the 128×128 sheet.
     /// `cols`/`rows`: always 1 in Celeste Classic.
-    fn spr(&mut self, sprite: i32, x: i32, y: i32, cols: i32, rows: i32, flip_x: bool, flip_y: bool);
+    // Mirrors PICO-8's own `spr()` signature exactly (1:1 port) — bundling
+    // args into a struct would be a fine change on its own merits, but
+    // would depart from that faithfulness for no functional gain here.
+    #[allow(clippy::too_many_arguments)]
+    fn spr(
+        &mut self,
+        sprite: i32,
+        x: i32,
+        y: i32,
+        cols: i32,
+        rows: i32,
+        flip_x: bool,
+        flip_y: bool,
+    );
 
     /// Draw a filled rectangle (inclusive corners).
     fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32);
@@ -35,6 +48,8 @@ pub trait Pico8 {
     /// Draw a region of the tile map.
     /// `mx,my`: map cell origin. `tx,ty`: screen pixel origin.
     /// `mw,mh`: region size in cells. `mask`: flag filter.
+    /// Mirrors PICO-8's own `map()` signature exactly — see `spr()`.
+    #[allow(clippy::too_many_arguments)]
     fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32);
 
     // ── Palette ─────────────────────────────────────────────────────────

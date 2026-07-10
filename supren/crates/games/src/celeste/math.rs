@@ -49,6 +49,12 @@ impl Pico8Rng {
     }
 }
 
+impl Default for Pico8Rng {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ── Scalar helpers ──────────────────────────────────────────────────────
 
 /// `pico8 rnd(max)` — random float in `[0, max)`.

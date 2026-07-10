@@ -12,6 +12,10 @@ supren-settings-macros = { path = "../supren-settings-macros" }
 
 embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
+# Only the `raw_framebuf` byte-buffer helper is used (no display-driver/SPI
+# code), to let Celeste draw straight into the display's own framebuffer
+# instead of a separate indexed pixel buffer — see ui/pages/celeste.rs.
+lcd-async = "0.1.3"
 matrix-gui = { version = "0.3.0", features = ["part"] }
 multi-mono-font = "0.5"
 enum-iterator = "2.3"
