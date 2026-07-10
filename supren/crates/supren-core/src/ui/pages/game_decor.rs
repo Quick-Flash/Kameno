@@ -31,5 +31,6 @@ where
         // Celeste has no menu decoration.
         GameId::Celeste => {}
         GameId::Minesweeper => minesweeper_theme::draw_ms_decor(ui, top_left),
+        GameId::Arduventure => {}
     }
 }

@@ -1,3 +1,6 @@
 # Celeste Classic Port Plan
 
-TODO clean up some of the code, otherwise we are done here :)
+TODO:
+Clean up some of the code (the math library could be cleaned up for instance)
+Update the graphics to be true 16bit.
+Keep a copy of the raw assets in this codebase, not just the binary converted assets.

@@ -23,8 +23,9 @@ matrix_gui::free_form_region!(
     (BTN_BLOCKDUDE, 20, 172, 200, 28),
     (BTN_CELESTE, 20, 204, 200, 28),
     (BTN_MINESWEEPER, 20, 236, 200, 28),
-    (BTN_BACK, 20, 268, 200, 28),
-    (HINT, 0, 302, 240, 14),
+    (BTN_ARDUVENTURE, 20, 268, 200, 28),
+    (BTN_BACK, 20, 300, 200, 14),
+    (HINT, 0, 316, 240, 4),
 );
 
 /// What the user picked on the games list.
@@ -35,7 +36,7 @@ pub enum Dest {
 
 /// Games list. Returns the destination when the user activates a button, or
 /// `None` if nothing was selected this frame.
-pub fn render<'a, D>(ui: &mut Ui<'a, D, Rgb565>, focus_state: &'a mut FocusState<8>) -> Option<Dest>
+pub fn render<'a, D>(ui: &mut Ui<'a, D, Rgb565>, focus_state: &'a mut FocusState<9>) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -76,6 +77,12 @@ where
         .is_clicked()
     {
         return Some(Dest::Game(GameId::Minesweeper));
+    }
+    if ui
+        .add(Button::new(BTN_ARDUVENTURE, "Arduventure"))
+        .is_clicked()
+    {
+        return Some(Dest::Game(GameId::Arduventure));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

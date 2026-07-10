@@ -21,7 +21,8 @@ use crate::ui::display::{
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, blockdude as page_bd, blockdude_levels as page_bd_levels, blockdude_menu,
-    calibration as page_cal, celeste as page_celeste, game_initials, game_pause, game_scores,
+    arduventure as page_ardu, calibration as page_cal, celeste as page_celeste, game_initials,
+    game_pause, game_scores,
     game2048 as page_2048, game2048_menu, games as games_menu, main_menu, minesweeper as page_ms,
     minesweeper_menu, minesweeper_options, nav_menu, profile_select, settings, settings_group,
     snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris, tetris_menu,
@@ -32,10 +33,10 @@ use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
 use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
 use supren_games::{
-    BlockDude, BlockDudeProgress, CelesteCheckpoint, CelesteGame, CelesteSaveSlots, Game2048,
-    GameId, GameMode, HighScores, Minesweeper, MinesweeperOptions, MinesweeperPreset, SAVE_SLOTS,
-    ScoreEntry, Snake, SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession,
-    UncleWorm, UncleWormOptions,
+    ArduventureGame, ArduventureSaveData, BlockDude, BlockDudeProgress, CelesteCheckpoint,
+    CelesteGame, CelesteSaveSlots, Game2048, GameId, GameMode, HighScores, Minesweeper,
+    MinesweeperOptions, MinesweeperPreset, SAVE_SLOTS, ScoreEntry, Snake, SnakeOptions,
+    SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
 };
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
@@ -66,6 +67,7 @@ enum GameSession {
     BlockDude(BlockDude),
     Celeste,
     Minesweeper(Minesweeper),
+    Arduventure,
 }
 
 impl GameSession {
@@ -83,6 +85,8 @@ impl GameSession {
             // Minesweeper handles all post-game controls itself (browse mode,
             // zoom, retry) — never enters the shared frozen-state path.
             Self::Minesweeper(_) => false,
+            // Arduventure loops forever (has its own game-over state internally).
+            Self::Arduventure => false,
         }
     }
 
@@ -125,6 +129,8 @@ impl GameSession {
                     | (timer_s << 36)
                     | ((m.flag_stamp as u64 & 0xFF) << 52)
             }
+            // Arduventure stamp is checked externally via self.arduventure_game.
+            Self::Arduventure => 1 << 56,
         }
     }
 }
@@ -259,7 +265,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     calib_wizard: Option<CalibrationWizard>,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
-    games_focus: FocusState<8>,
+    games_focus: FocusState<9>,
     /// Custom-drawn tetris menus own their selection (no matrix_gui focus):
     /// selected item index and a pending center-press activation.
     pause_sel: usize,
@@ -370,6 +376,16 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     /// Cursor position on Celeste's own pause menu (see `ui/pages/
     /// celeste.rs::render_pause_overlay`).
     celeste_pause_sel: usize,
+    /// Arduventure game state — lives outside GameSession like Celeste
+    /// to avoid bloating the enum. The 128×64 monochrome framebuffer is
+    /// blitted into the display buffer at 2× scale during render.
+    arduventure_game: Option<ArduventureGame>,
+    /// Cursor position on Arduventure's pause overlay.
+    ardu_pause_sel: usize,
+    /// Arduventure needs_full flag for first-frame border redraw.
+    ardu_needs_full: bool,
+    /// Deferred save data (loaded before game was created).
+    pending_ardu_load: Option<ArduventureSaveData>,
     /// Player-chosen Minesweeper options, loaded from flash and persisted when
     /// changed.
     ms_opts: MinesweeperOptions,
@@ -567,6 +583,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             celeste_save_sel: 0,
             celeste_title_sel: 0,
             celeste_pause_sel: 0,
+            arduventure_game: None,
+            ardu_pause_sel: 0,
+            ardu_needs_full: true,
+            pending_ardu_load: None,
             ms_opts: MinesweeperOptions::default(),
             gopt_backup_ms: MinesweeperOptions::default(),
             pending_ms_opts: None,
@@ -724,7 +744,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => snake_options::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
             GameId::Minesweeper => minesweeper_options::ITEM_COUNT,
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => 0, // no options page
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => 0, // no options page
         }
     }
 
@@ -735,7 +755,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => snake_options::ITEM_BACK,
             GameId::UncleWorm => uncleworm_options::ITEM_BACK,
             GameId::Minesweeper => minesweeper_options::ITEM_BACK,
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => 0,
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => 0,
         }
     }
 
@@ -819,7 +839,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 _ => {}
             },
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => {}
         }
     }
 
@@ -846,7 +866,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
             GameId::UncleWorm => self.pending_worm_opts = Some(self.worm_opts),
             GameId::Minesweeper => self.pending_ms_opts = Some(self.ms_opts),
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => {}
         }
     }
 
@@ -973,7 +993,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste {
             return self.celeste_pause_input(controls);
         }
-
+        // Arduventure's pause overlay mirrors Celeste's approach: a small
+        // box over the frozen game, drawn in the game's own mono font.
+        if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Arduventure {
+            return self.ardu_pause_input(controls);
+        }
         // Gameplay consumes raw controls directly — game moves, not menu
         // navigation. A held center still falls through, pausing the game.
         if matches!(prev_page, MenuState::GamePlay) && controls.center != ButtonAction::Held {
@@ -1134,7 +1158,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     // GameMenu is never entered with Celeste active (see the
                     // Games-list dispatch above); defensively bounce back
                     // rather than panic if this is ever somehow reached.
-                    GameId::Celeste => self.menu_system.goto_page(MenuState::Games),
+                    GameId::Celeste | GameId::Arduventure => self.menu_system.goto_page(MenuState::Games),
                     GameId::Minesweeper => match self.tmenu_sel {
                         minesweeper_menu::ITEM_START => {
                             self.session = None;
@@ -1370,6 +1394,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         {
             self.pause_sel = 0;
             self.pause_go = false;
+            self.ardu_pause_sel = 0;
         }
         if matches!(self.menu_system.current_page, MenuState::GameMenu)
             && !matches!(prev_page, MenuState::GameMenu)
@@ -1726,6 +1751,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::BlockDude(_)) => self.blockdude_input(c),
             Some(GameSession::Celeste) => self.celeste_input(c),
             Some(GameSession::Minesweeper(_)) => self.minesweeper_input(c),
+            Some(GameSession::Arduventure) => self.arduventure_input(c),
             None => false,
         }
     }
@@ -1756,6 +1782,30 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// A changed set of Celeste save slots for the display task to persist.
     pub fn take_pending_celeste_saves(&mut self) -> Option<CelesteSaveSlots> {
         self.pending_celeste_saves.take()
+    }
+
+    /// Fed by the display task at startup: the persisted Arduventure save.
+    pub fn set_arduventure_save(&mut self, data: ArduventureSaveData) {
+        if let Some(game) = self.arduventure_game.as_mut() {
+            game.set_loaded_save(data);
+        } else {
+            // Game not yet created — store for later.
+            self.pending_ardu_load = Some(data);
+        }
+    }
+
+    /// A pending Arduventure save for the display task to persist.
+    pub fn take_pending_arduventure_save(&mut self) -> Option<ArduventureSaveData> {
+        if let Some(game) = self.arduventure_game.as_mut() {
+            let save = game.take_pending_save();
+            if let Some(s) = save {
+                // Keep a copy so restarts still show CONTINUE.
+                self.pending_ardu_load = Some(s);
+            }
+            save
+        } else {
+            None
+        }
     }
 
     /// Records a solved level's move-count as the new best if it beats the
@@ -1892,6 +1942,75 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.celeste_buttons = btns;
         // Input is always consumed; the game reads buttons on the next update.
         true
+    }
+
+    /// Maps raw controls to Arduventure: D-pad for movement, center
+    /// for B (primary confirm — Arduboy convention), encoder detent
+    /// for A (secondary/cancel). Uses `c.raw` like Celeste so held
+    /// combos work correctly.
+    fn arduventure_input(&mut self, c: UIControls) -> bool {
+        if !matches!(self.session, Some(GameSession::Arduventure)) {
+            return false;
+        }
+        let Some(game) = self.arduventure_game.as_mut() else {
+            return false;
+        };
+        let buttons = supren_games::arduventure::ButtonState {
+            up: c.raw.up,
+            down: c.raw.down,
+            left: c.raw.left,
+            right: c.raw.right,
+            a: matches!(
+                c.encoder,
+                EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
+            ),
+            b: c.raw.center,
+        };
+        game.set_buttons(buttons);
+        true
+    }
+
+    /// Arduventure's pause overlay: up/down move cursor, center confirms,
+    /// left resumes. Mirrors `celeste_pause_input`.
+    fn ardu_pause_input(&mut self, c: UIControls) -> bool {
+        if c.left == ButtonAction::Pressed {
+            self.menu_system.goto_page(MenuState::GamePlay);
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.ardu_pause_sel = (self.ardu_pause_sel + page_ardu::PAUSE_ITEM_COUNT - 1)
+                % page_ardu::PAUSE_ITEM_COUNT;
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        if held(c.down) {
+            self.ardu_pause_sel = (self.ardu_pause_sel + 1) % page_ardu::PAUSE_ITEM_COUNT;
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        if c.center == ButtonAction::Pressed {
+            match self.ardu_pause_sel {
+                page_ardu::PAUSE_ITEM_RESUME => {
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+                page_ardu::PAUSE_ITEM_RESTART => {
+                    self.session = None;
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+                _ => {
+                    // QUIT — back to the games list.
+                    self.session = None;
+                    self.arduventure_game = None;
+                    self.menu_system.goto_page(MenuState::Games);
+                }
+            }
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        false
     }
 
     /// Drives Celeste's own title-screen START/LOAD menu (see `ui/pages/
@@ -2349,11 +2468,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 | (Some(GameSession::BlockDude(_)), GameId::BlockDude)
                 | (Some(GameSession::Celeste), GameId::Celeste)
                 | (Some(GameSession::Minesweeper(_)), GameId::Minesweeper)
+                | (Some(GameSession::Arduventure), GameId::Arduventure)
         );
         if !matches_active {
             if self.active_game != GameId::Celeste {
                 self.celeste_game = None;
                 self.celeste_buttons = 0;
+            }
+            if self.active_game != GameId::Arduventure {
+                self.arduventure_game = None;
             }
             self.session = Some(match self.active_game {
                 GameId::Tetris => GameSession::Tetris(TetrisSession::with_options(
@@ -2383,6 +2506,17 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.ms_prev_timer_s = u64::MAX;
                     self.ms_prev_flag_stamp = u32::MAX;
                     GameSession::Minesweeper(Minesweeper::new(now_ms, self.ms_opts))
+                }
+                GameId::Arduventure => {
+                    let game = self
+                        .arduventure_game
+                        .get_or_insert_with(ArduventureGame::new);
+                    game.reset();
+                    if let Some(save) = self.pending_ardu_load {
+                        game.set_loaded_save(save);
+                    }
+                    self.ardu_needs_full = true;
+                    GameSession::Arduventure
                 }
             });
         }
@@ -2490,6 +2624,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             // Minesweeper: no automatic navigation. The overlay stays until
             // the player explicitly retries (center) or returns to menu (left).
             Some(GameSession::Minesweeper(_)) => {}
+            // Arduventure handles game-over internally; no score submission.
+            Some(GameSession::Arduventure) => {}
             None => {}
         }
 
@@ -2554,6 +2690,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             game.advance(&mut screen, now_ms);
                         }
                     }
+                    Some(GameSession::Arduventure) => {
+                        if let Some(game) = self.arduventure_game.as_mut() {
+                            game.advance(now_ms);
+                        }
+                    }
                     None => {}
                 }
                 self.handle_game_endings(now_ms);
@@ -2571,6 +2712,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.session = None;
                 self.celeste_game = None;
                 self.celeste_buttons = 0;
+                self.arduventure_game = None;
             }
         }
 
@@ -2608,7 +2750,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             // GameMenu is never entered with Celeste active — selecting it
             // goes straight to its own title screen (GamePlay). `1` avoids
             // a divide-by-zero if this is ever reached anyway.
-            GameId::Celeste => 1,
+            GameId::Celeste | GameId::Arduventure => 1,
             GameId::Minesweeper => minesweeper_menu::ITEM_COUNT,
         }
     }
@@ -2621,6 +2763,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.celeste_game
                     .as_ref()
                     .map(|g| g.stamp() as u64 | (1 << 58))
+                    .unwrap_or(u64::MAX - 1)
+            }
+            Some(GameSession::Arduventure) => {
+                self.arduventure_game
+                    .as_ref()
+                    .map(|g| g.stamp() as u64 | (1 << 56))
                     .unwrap_or(u64::MAX - 1)
             }
             Some(s) => s.visual_key(),
@@ -2805,6 +2953,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                     GameId::Minesweeper => {
                         // dirty_rows set in the render arm (full vs incremental).
+                    }
+                    GameId::Arduventure => {
+                        dirty_rows =
+                            Some((page_ardu::OY, page_ardu::OY + page_ardu::SCALED_H));
                     }
                 },
                 MenuState::Games if self.games_focus_force[back_idx] => {
@@ -3016,7 +3168,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
                         if let games_menu::Dest::Game(game) = dest {
                             self.active_game = game;
-                            if game == GameId::Celeste {
+                            if matches!(game, GameId::Celeste | GameId::Arduventure) {
                                 // No separate "start/back" pre-game screen —
                                 // its own title screen (with the START/LOAD
                                 // menu) is the entry point.
@@ -3116,6 +3268,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             // borrow of `fbuf` for this whole block, so it
                             // can't happen here too.
                         }
+                        Some(GameSession::Arduventure) if needs_full_repaint => {
+                            page_ardu::render_borders(&mut ui);
+                        }
+                        Some(GameSession::Arduventure) => {
+                            // Actual game pixels are drawn in the raw pass
+                            // below (blit_to_rgb565), after `ui`'s borrow of
+                            // `fbuf` ends.
+                        }
                         Some(GameSession::Minesweeper(m)) => {
                             let now_ms = Instant::now().as_millis();
                             let timer_s = if !m.game_over && !m.won {
@@ -3184,6 +3344,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     // `fbuf` ends. See `ui/pages/celeste.rs`.
                     if needs_full_repaint {
                         page_celeste::render_borders(&mut ui);
+                    }
+                }
+                MenuState::GamePause if self.active_game == GameId::Arduventure => {
+                    // Like Celeste: the game's own mono framebuffer + pause
+                    // overlay is blitted in the raw pass below; the `ui`
+                    // pass only needs the black borders.
+                    if needs_full_repaint {
+                        page_ardu::render_borders(&mut ui);
                     }
                 }
                 MenuState::GamePause => {
@@ -3272,6 +3440,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             sub_unit: "sec",
                             show_level: false,
                         },
+                        (GameId::Arduventure, _) => game_scores::Model::Points {
+                            header: b"ARDUVENTURE",
+                            table: &self.scores[GameId::Arduventure.index()],
+                            your_score: None,
+                            sub_unit: "",
+                            show_level: false,
+                        },
                     };
                     // The view toggle hint only applies where two views exist.
                     game_scores::render(
@@ -3288,7 +3463,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
                     GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
                     // Never entered — see the Games-list dispatch.
-                    GameId::Celeste => {}
+                    GameId::Celeste | GameId::Arduventure => {}
                     GameId::Minesweeper => minesweeper_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
@@ -3317,7 +3492,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.gopt_editing,
                     ),
                     // These have no options page; never navigated here.
-                    GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
+                    GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => {}
                 },
                 MenuState::GameInitials => {
                     let mut value: heapless::String<16> = heapless::String::new();
@@ -3382,6 +3557,28 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             } else if game.is_title() {
                 page_celeste::render_title_menu(&mut screen, self.celeste_title_sel);
             }
+        }
+
+        // Arduventure: blit the 128×64 mono framebuffer into the display's
+        // raw RGB565 bytes at 2× scale with 4px crop per side.
+        // During GamePause the frozen game frame is drawn first, then the
+        // pause overlay is composited on top (like Celeste).
+        if matches!(current_page, MenuState::GamePlay | MenuState::GamePause)
+            && matches!(self.session, Some(GameSession::Arduventure))
+            && let Some(game) = self.arduventure_game.as_mut()
+        {
+            game.draw();
+            if matches!(current_page, MenuState::GamePause) {
+                game.draw_pause_overlay(self.ardu_pause_sel);
+            }
+            let stride_px = fbuf.width_px();
+            let dst = fbuf.as_mut_rgb565_bytes();
+            let p = page_ardu::blit_params();
+            // White on black — matches the original Arduboy monochrome display.
+            let fg = Rgb565::WHITE.into_storage().to_be_bytes();
+            let bg = Rgb565::BLACK.into_storage().to_be_bytes();
+            game.blit_to_rgb565(dst, stride_px, p.origin_x, p.origin_y, p.scale, fg, bg);
+            self.ardu_needs_full = false;
         }
 
         self.buffer_page_kind[back_idx] = Some(page_id);

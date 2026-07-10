@@ -8,6 +8,7 @@
 
 #![no_std]
 
+pub mod arduventure;
 pub mod blockdude;
 pub mod celeste;
 pub mod color;
@@ -21,6 +22,7 @@ pub mod snake;
 pub mod tetris;
 pub mod uncleworm;
 
+pub use arduventure::{ArduventureGame, ArduventureSaveData};
 pub use blockdude::{BlockDude, BlockDudeProgress};
 pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
 pub use color::Color;
@@ -47,10 +49,11 @@ pub enum GameId {
     BlockDude,
     Celeste,
     Minesweeper,
+    Arduventure,
 }
 
 impl GameId {
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
 
     pub fn index(self) -> usize {
         match self {
@@ -61,6 +64,7 @@ impl GameId {
             Self::BlockDude => 4,
             Self::Celeste => 5,
             Self::Minesweeper => 6,
+            Self::Arduventure => 7,
         }
     }
 }
