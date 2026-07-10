@@ -294,6 +294,10 @@ pub const BLOCKDUDE_PROGRESS_KEY: u16 = 0x4008;
 /// All slots are stored as one entity (small either way — a checkpoint is a
 /// handful of integers, not a full game snapshot).
 pub const CELESTE_SAVES_KEY: u16 = 0x4009;
+/// Storage key for the Minesweeper high-score table (`supren_games::HighScores`).
+pub const MINESWEEPER_SCORES_KEY: u16 = 0x400A;
+/// Storage key for the player's Minesweeper options (`supren_games::MinesweeperOptions`).
+pub const MINESWEEPER_OPTIONS_KEY: u16 = 0x400B;
 
 /// Flash key for a game's points table.
 pub fn game_scores_key(game: supren_games::GameId) -> u16 {
@@ -302,6 +306,7 @@ pub fn game_scores_key(game: supren_games::GameId) -> u16 {
         supren_games::GameId::Snake => SNAKE_SCORES_KEY,
         supren_games::GameId::Game2048 => GAME2048_SCORES_KEY,
         supren_games::GameId::UncleWorm => UNCLEWORM_SCORES_KEY,
+        supren_games::GameId::Minesweeper => MINESWEEPER_SCORES_KEY,
         // Block Dude uses its own progress store, not a points table; this is
         // never called for it, but the match must be exhaustive.
         supren_games::GameId::BlockDude => BLOCKDUDE_PROGRESS_KEY,

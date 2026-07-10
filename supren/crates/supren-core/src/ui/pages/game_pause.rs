@@ -61,7 +61,9 @@ where
     } else {
         draw_title_text(ui, "PAUSED", 34, ACCENT_TITLE);
     }
-    game_decor::draw(game, ui, Point::new(0, 296 - DECOR_H));
+    if game != GameId::Minesweeper {
+        game_decor::draw(game, ui, Point::new(0, 296 - DECOR_H));
+    }
 
     for (i, (label, color)) in ITEMS.iter().enumerate() {
         draw_menu_button(ui, item_rect(i), label, *color, i == selected);

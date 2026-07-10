@@ -12,6 +12,7 @@ pub mod blockdude;
 pub mod celeste;
 pub mod color;
 pub mod game2048;
+pub mod minesweeper;
 pub mod options;
 pub mod rng;
 pub mod scores;
@@ -24,9 +25,10 @@ pub use blockdude::{BlockDude, BlockDudeProgress};
 pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
 pub use color::Color;
 pub use game2048::Game2048;
+pub use minesweeper::Minesweeper;
 pub use options::{
-    MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, SnakeOptions, SnakeSize, TetrisOptions, UncleWormOptions,
-    WormSpeed,
+    MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, MinesweeperOptions, MinesweeperPreset, SnakeOptions,
+    SnakeSize, TetrisOptions, UncleWormOptions, WormSpeed,
 };
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use session::{GameMode, SPRINT_LINES, TetrisSession};
@@ -44,10 +46,11 @@ pub enum GameId {
     UncleWorm,
     BlockDude,
     Celeste,
+    Minesweeper,
 }
 
 impl GameId {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 
     pub fn index(self) -> usize {
         match self {
@@ -57,6 +60,7 @@ impl GameId {
             Self::UncleWorm => 3,
             Self::BlockDude => 4,
             Self::Celeste => 5,
+            Self::Minesweeper => 6,
         }
     }
 }

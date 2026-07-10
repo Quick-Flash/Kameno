@@ -22,10 +22,10 @@ use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, blockdude as page_bd, blockdude_levels as page_bd_levels, blockdude_menu,
     calibration as page_cal, celeste as page_celeste, game_initials, game_pause, game_scores,
-    game2048 as page_2048, game2048_menu, games as games_menu, main_menu, nav_menu, profile_select,
-    settings, settings_group, snake as page_snake, snake_menu, snake_options, startup,
-    tetris as page_tetris, tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu,
-    uncleworm_options,
+    game2048 as page_2048, game2048_menu, games as games_menu, main_menu, minesweeper as page_ms,
+    minesweeper_menu, minesweeper_options, nav_menu, profile_select, settings, settings_group,
+    snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris, tetris_menu,
+    tetris_options, uncleworm as page_worm, uncleworm_menu, uncleworm_options,
 };
 use supren_games::blockdude::NUM_LEVELS as BD_LEVELS;
 use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
@@ -33,8 +33,9 @@ use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
 use supren_games::{
     BlockDude, BlockDudeProgress, CelesteCheckpoint, CelesteGame, CelesteSaveSlots, Game2048,
-    GameId, GameMode, HighScores, SAVE_SLOTS, ScoreEntry, Snake, SnakeOptions, SprintEntry,
-    SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
+    GameId, GameMode, HighScores, Minesweeper, MinesweeperOptions, MinesweeperPreset, SAVE_SLOTS,
+    ScoreEntry, Snake, SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession,
+    UncleWorm, UncleWormOptions,
 };
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
@@ -64,6 +65,7 @@ enum GameSession {
     UncleWorm(UncleWorm),
     BlockDude(BlockDude),
     Celeste,
+    Minesweeper(Minesweeper),
 }
 
 impl GameSession {
@@ -78,6 +80,9 @@ impl GameSession {
             Self::BlockDude(_) => false,
             // Celeste loops forever; there's no game-over state.
             Self::Celeste => false,
+            // Minesweeper handles all post-game controls itself (browse mode,
+            // zoom, retry) — never enters the shared frozen-state path.
+            Self::Minesweeper(_) => false,
         }
     }
 
@@ -107,6 +112,19 @@ impl GameSession {
             Self::BlockDude(g) => g.stamp() as u64 | (1 << 59),
             // Celeste stamp is checked externally via self.celeste_game.
             Self::Celeste => 1 << 58,
+            Self::Minesweeper(m) => {
+                let now_ms = Instant::now().as_millis();
+                let timer_s = if !m.game_over && !m.won {
+                    (now_ms / 1000) & 0xFFFF
+                } else {
+                    0
+                };
+                (m.stamp as u64 & 0xFFFFF)
+                    | (1u64 << 57)
+                    | ((m.cursor_stamp as u64 & 0xFFFF) << 20)
+                    | (timer_s << 36)
+                    | ((m.flag_stamp as u64 & 0xFF) << 52)
+            }
         }
     }
 }
@@ -352,6 +370,26 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     /// Cursor position on Celeste's own pause menu (see `ui/pages/
     /// celeste.rs::render_pause_overlay`).
     celeste_pause_sel: usize,
+    /// Player-chosen Minesweeper options, loaded from flash and persisted when
+    /// changed.
+    ms_opts: MinesweeperOptions,
+    gopt_backup_ms: MinesweeperOptions,
+    pending_ms_opts: Option<MinesweeperOptions>,
+    /// Set when the player first moves the cursor after a game ends, dismissing
+    /// the end-of-game overlay so they can browse the full board.
+    ms_post_game_moved: bool,
+    /// Forces a full Minesweeper repaint on the next render (entry, overlay
+    /// dismiss, reveal, zoom, viewport scroll).
+    ms_needs_full: bool,
+    /// Cursor position as of the last rendered Minesweeper frame — used to
+    /// erase the old cursor highlight during incremental cursor repaints.
+    ms_prev_cursor: (u8, u8),
+    /// `m.stamp` as of the last Minesweeper render — changes trigger full repaint.
+    ms_prev_board_stamp: u32,
+    /// Timer seconds value last painted in the Minesweeper HUD.
+    ms_prev_timer_s: u64,
+    /// `m.flag_stamp` as of the last render — changes trigger single-cell repaint.
+    ms_prev_flag_stamp: u32,
     /// Player-chosen game options (start level, garbage height), loaded from
     /// flash by the display task and persisted when changed.
     tetris_opts: TetrisOptions,
@@ -529,6 +567,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             celeste_save_sel: 0,
             celeste_title_sel: 0,
             celeste_pause_sel: 0,
+            ms_opts: MinesweeperOptions::default(),
+            gopt_backup_ms: MinesweeperOptions::default(),
+            pending_ms_opts: None,
+            ms_post_game_moved: false,
+            ms_needs_full: true,
+            ms_prev_cursor: (0, 0),
+            ms_prev_board_stamp: u32::MAX,
+            ms_prev_timer_s: u64::MAX,
+            ms_prev_flag_stamp: u32::MAX,
             tetris_opts: TetrisOptions::default(),
             snake_opts: SnakeOptions::default(),
             pending_opts: None,
@@ -644,6 +691,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.pending_snake_opts.take()
     }
 
+    /// Fed by the display task at startup: the persisted Minesweeper options.
+    pub fn set_minesweeper_options(&mut self, opts: MinesweeperOptions) {
+        self.ms_opts = opts;
+        if matches!(self.menu_system.current_page, MenuState::GameOptions) {
+            self.buffer_page_kind = [None, None];
+        }
+    }
+
+    /// A changed Minesweeper options value for the display task to persist.
+    pub fn take_pending_minesweeper_options(&mut self) -> Option<MinesweeperOptions> {
+        self.pending_ms_opts.take()
+    }
+
     /// Fed by the display task at startup: the persisted Uncle Worm options.
     pub fn set_uncleworm_options(&mut self, opts: UncleWormOptions) {
         self.worm_opts = opts;
@@ -663,6 +723,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_options::ITEM_COUNT,
             GameId::Snake => snake_options::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
+            GameId::Minesweeper => minesweeper_options::ITEM_COUNT,
             GameId::Game2048 | GameId::BlockDude | GameId::Celeste => 0, // no options page
         }
     }
@@ -673,6 +734,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => tetris_options::ITEM_BACK,
             GameId::Snake => snake_options::ITEM_BACK,
             GameId::UncleWorm => uncleworm_options::ITEM_BACK,
+            GameId::Minesweeper => minesweeper_options::ITEM_BACK,
             GameId::Game2048 | GameId::BlockDude | GameId::Celeste => 0,
         }
     }
@@ -712,6 +774,51 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     };
                 }
             }
+            GameId::Minesweeper => match self.gopt_sel {
+                minesweeper_options::ITEM_PRESET => {
+                    self.ms_opts.preset = if up {
+                        self.ms_opts.preset.next()
+                    } else {
+                        self.ms_opts.preset.prev()
+                    };
+                }
+                minesweeper_options::ITEM_COLS => {
+                    if self.ms_opts.preset != MinesweeperPreset::Custom {
+                        self.ms_opts.preset = MinesweeperPreset::Custom;
+                    }
+                    if up && self.ms_opts.custom_cols < MinesweeperOptions::MAX_DIM {
+                        self.ms_opts.custom_cols += 1;
+                    } else if !up && self.ms_opts.custom_cols > MinesweeperOptions::MIN_DIM {
+                        self.ms_opts.custom_cols -= 1;
+                    }
+                }
+                minesweeper_options::ITEM_ROWS => {
+                    if self.ms_opts.preset != MinesweeperPreset::Custom {
+                        self.ms_opts.preset = MinesweeperPreset::Custom;
+                    }
+                    if up && self.ms_opts.custom_rows < MinesweeperOptions::MAX_DIM {
+                        self.ms_opts.custom_rows += 1;
+                    } else if !up && self.ms_opts.custom_rows > MinesweeperOptions::MIN_DIM {
+                        self.ms_opts.custom_rows -= 1;
+                    }
+                }
+                minesweeper_options::ITEM_MINES => {
+                    if self.ms_opts.preset != MinesweeperPreset::Custom {
+                        self.ms_opts.preset = MinesweeperPreset::Custom;
+                    }
+                    if up {
+                        self.ms_opts.custom_mine_pct = (self.ms_opts.custom_mine_pct + 1)
+                            .min(MinesweeperOptions::MAX_MINE_PCT);
+                    } else {
+                        self.ms_opts.custom_mine_pct = self
+                            .ms_opts
+                            .custom_mine_pct
+                            .saturating_sub(1)
+                            .max(MinesweeperOptions::MIN_MINE_PCT);
+                    }
+                }
+                _ => {}
+            },
             GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
         }
     }
@@ -721,6 +828,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.gopt_backup_tetris = self.tetris_opts;
         self.gopt_backup_snake = self.snake_opts;
         self.gopt_backup_worm = self.worm_opts;
+        self.gopt_backup_ms = self.ms_opts;
     }
 
     /// Restores the pre-edit options (edit cancelled).
@@ -728,6 +836,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.tetris_opts = self.gopt_backup_tetris;
         self.snake_opts = self.gopt_backup_snake;
         self.worm_opts = self.gopt_backup_worm;
+        self.ms_opts = self.gopt_backup_ms;
     }
 
     /// Persists the active game's options via the pending slot.
@@ -736,6 +845,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Tetris => self.pending_opts = Some(self.tetris_opts),
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
             GameId::UncleWorm => self.pending_worm_opts = Some(self.worm_opts),
+            GameId::Minesweeper => self.pending_ms_opts = Some(self.ms_opts),
             GameId::Game2048 | GameId::BlockDude | GameId::Celeste => {}
         }
     }
@@ -1025,6 +1135,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     // Games-list dispatch above); defensively bounce back
                     // rather than panic if this is ever somehow reached.
                     GameId::Celeste => self.menu_system.goto_page(MenuState::Games),
+                    GameId::Minesweeper => match self.tmenu_sel {
+                        minesweeper_menu::ITEM_START => {
+                            self.session = None;
+                            self.menu_system.goto_page(MenuState::GamePlay);
+                        }
+                        minesweeper_menu::ITEM_OPTIONS => {
+                            self.gopt_sel = 0;
+                            self.gopt_editing = false;
+                            self.menu_system.goto_page(MenuState::GameOptions);
+                        }
+                        _ => self.menu_system.goto_page(MenuState::Games),
+                    },
                 }
                 self.tmenu_focus_force = [true, true];
             }
@@ -1603,6 +1725,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::UncleWorm(_)) => self.worm_input(c),
             Some(GameSession::BlockDude(_)) => self.blockdude_input(c),
             Some(GameSession::Celeste) => self.celeste_input(c),
+            Some(GameSession::Minesweeper(_)) => self.minesweeper_input(c),
             None => false,
         }
     }
@@ -1923,6 +2046,99 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         false
     }
 
+    /// Maps raw controls to Minesweeper. D-pad moves the cursor (repeating
+    /// while held). Center reveals; on a revealed cell it chord-reveals if
+    /// flags match. Encoder: on a hidden cell = flag toggle; on a revealed
+    /// cell = zoom in (CW) / zoom out (CCW).
+    ///
+    /// Post-game: all directions pan the board (dismissing the overlay on
+    /// first move). Hold left = cursor left; tap left = menu. Center = new
+    /// game. Encoder always zooms in post-game.
+    fn minesweeper_input(&mut self, c: UIControls) -> bool {
+        let now_ms = Instant::now().as_millis();
+        let pressed =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+
+        let Some(GameSession::Minesweeper(m)) = self.session.as_mut() else {
+            return false;
+        };
+
+        let cw = c.encoder == EncoderAction::ClockwiseDetent;
+        let ccw = c.encoder == EncoderAction::CounterClockwiseDetent;
+
+        if m.game_over || m.won {
+            // Encoder always zooms in post-game.
+            if cw {
+                return m.zoom_in();
+            }
+            if ccw {
+                return m.zoom_out();
+            }
+            // All four d-pad directions pan the board; first move dismisses the overlay.
+            // (Exit via center-hold → global nav menu, or center tap → new game.)
+            let moved = if pressed(c.up) {
+                m.move_cursor(0, -1)
+            } else if pressed(c.down) {
+                m.move_cursor(0, 1)
+            } else if pressed(c.left) {
+                m.move_cursor(-1, 0)
+            } else if pressed(c.right) {
+                m.move_cursor(1, 0)
+            } else {
+                false
+            };
+            if moved {
+                if !self.ms_post_game_moved {
+                    self.ms_needs_full = true; // dismiss overlay → full repaint
+                }
+                self.ms_post_game_moved = true;
+                return true;
+            }
+            // Center = start a new game.
+            if c.center == ButtonAction::Pressed {
+                self.ms_post_game_moved = false;
+                self.session = None;
+                return true;
+            }
+            return false;
+        }
+
+        // Active gameplay.
+        if pressed(c.up) {
+            return m.move_cursor(0, -1);
+        }
+        if pressed(c.down) {
+            return m.move_cursor(0, 1);
+        }
+        if pressed(c.left) {
+            return m.move_cursor(-1, 0);
+        }
+        if pressed(c.right) {
+            return m.move_cursor(1, 0);
+        }
+
+        let (cx, cy) = m.cursor;
+
+        if c.center == ButtonAction::Pressed {
+            let cell = m.cell(cx, cy);
+            if cell.is_revealed() {
+                return m.chord_reveal(cx, cy, now_ms);
+            }
+            return m.reveal(cx, cy, now_ms);
+        }
+
+        // Encoder: flag on hidden cell, zoom on revealed cell.
+        if cw || ccw {
+            let cell = m.cell(cx, cy);
+            if !cell.is_revealed() {
+                return m.toggle_flag(cx, cy);
+            }
+            return if cw { m.zoom_in() } else { m.zoom_out() };
+        }
+
+        false
+    }
+
     /// Maps raw controls to Uncle Worm steering by latching a turn direction
     /// from the current button snapshot: left/right curve the worm while held,
     /// released = straight. The core applies the latched turn once per forward
@@ -2132,6 +2348,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 | (Some(GameSession::UncleWorm(_)), GameId::UncleWorm)
                 | (Some(GameSession::BlockDude(_)), GameId::BlockDude)
                 | (Some(GameSession::Celeste), GameId::Celeste)
+                | (Some(GameSession::Minesweeper(_)), GameId::Minesweeper)
         );
         if !matches_active {
             if self.active_game != GameId::Celeste {
@@ -2158,6 +2375,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 GameId::Celeste => {
                     self.init_celeste_session();
                     GameSession::Celeste
+                }
+                GameId::Minesweeper => {
+                    self.ms_post_game_moved = false;
+                    self.ms_needs_full = true;
+                    self.ms_prev_board_stamp = u32::MAX;
+                    self.ms_prev_timer_s = u64::MAX;
+                    self.ms_prev_flag_stamp = u32::MAX;
+                    GameSession::Minesweeper(Minesweeper::new(now_ms, self.ms_opts))
                 }
             });
         }
@@ -2262,6 +2487,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::BlockDude(_)) => {}
             // Celeste has no game-over / score submission flow.
             Some(GameSession::Celeste) => {}
+            // Minesweeper: no automatic navigation. The overlay stays until
+            // the player explicitly retries (center) or returns to menu (left).
+            Some(GameSession::Minesweeper(_)) => {}
             None => {}
         }
 
@@ -2310,6 +2538,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     // Turn-based games change only on input.
                     Some(GameSession::Game2048(_)) => {}
                     Some(GameSession::BlockDude(_)) => {}
+                    Some(GameSession::Minesweeper(_)) => {}
                     Some(GameSession::UncleWorm(s)) => {
                         s.tick(now_ms);
                     }
@@ -2380,6 +2609,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             // goes straight to its own title screen (GamePlay). `1` avoids
             // a divide-by-zero if this is ever reached anyway.
             GameId::Celeste => 1,
+            GameId::Minesweeper => minesweeper_menu::ITEM_COUNT,
         }
     }
 
@@ -2424,7 +2654,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         // updates) all want a single persistent surface, not the ping-pong.
         matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
             || (matches!(self.menu_system.current_page, MenuState::GamePlay)
-                && matches!(self.active_game, GameId::Snake | GameId::UncleWorm))
+                && matches!(
+                    self.active_game,
+                    GameId::Snake | GameId::UncleWorm | GameId::Minesweeper
+                ))
     }
 
     /// Whether the current page uses the panel's hardware vertical scroll
@@ -2569,6 +2802,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         // above — only the game area needs to go out again.
                         dirty_rows =
                             Some((page_celeste::OY, page_celeste::OY + page_celeste::SCALED_H));
+                    }
+                    GameId::Minesweeper => {
+                        // dirty_rows set in the render arm (full vs incremental).
                     }
                 },
                 MenuState::Games if self.games_focus_force[back_idx] => {
@@ -2880,6 +3116,61 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             // borrow of `fbuf` for this whole block, so it
                             // can't happen here too.
                         }
+                        Some(GameSession::Minesweeper(m)) => {
+                            let now_ms = Instant::now().as_millis();
+                            let timer_s = if !m.game_over && !m.won {
+                                now_ms / 1000
+                            } else {
+                                0
+                            };
+                            let board_stamp = m.stamp;
+                            let flag_stamp = m.flag_stamp;
+                            let do_full = needs_full_repaint
+                                || self.ms_needs_full
+                                || board_stamp != self.ms_prev_board_stamp;
+                            if do_full {
+                                page_ms::render(&mut ui, m, now_ms, !self.ms_post_game_moved);
+                                self.ms_needs_full = false;
+                                self.ms_prev_timer_s = timer_s;
+                                self.ms_prev_flag_stamp = flag_stamp;
+                                dirty_rows = Some((0, DISPLAY_HEIGHT));
+                            } else {
+                                // Incremental path: handle timer, flag, cursor
+                                // independently so concurrent changes all land.
+                                let timer_changed = timer_s != self.ms_prev_timer_s;
+                                let flag_changed = flag_stamp != self.ms_prev_flag_stamp;
+                                let cursor_moved = m.cursor != self.ms_prev_cursor;
+
+                                if timer_changed || flag_changed {
+                                    page_ms::render_hud(
+                                        &mut ui,
+                                        m,
+                                        now_ms,
+                                        !self.ms_post_game_moved,
+                                    );
+                                    union_band(&mut dirty_rows, (0, 22));
+                                    self.ms_prev_timer_s = timer_s;
+                                }
+                                if flag_changed {
+                                    if let Some(fc) = m.last_flagged {
+                                        let band = page_ms::render_cells(&mut ui, m, &[fc]);
+                                        if band.0 < band.1 {
+                                            union_band(&mut dirty_rows, band);
+                                        }
+                                    }
+                                    self.ms_prev_flag_stamp = flag_stamp;
+                                }
+                                if cursor_moved {
+                                    let prev = self.ms_prev_cursor;
+                                    let band = page_ms::render_cells(&mut ui, m, &[prev, m.cursor]);
+                                    if band.0 < band.1 {
+                                        union_band(&mut dirty_rows, band);
+                                    }
+                                }
+                            }
+                            self.ms_prev_cursor = m.cursor;
+                            self.ms_prev_board_stamp = board_stamp;
+                        }
                         None => {}
                     }
                 }
@@ -2974,6 +3265,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             sub_unit: "",
                             show_level: false,
                         },
+                        (GameId::Minesweeper, _) => game_scores::Model::Points {
+                            header: b"MINESWEEPER",
+                            table: &self.scores[GameId::Minesweeper.index()],
+                            your_score: self.last_game_score,
+                            sub_unit: "sec",
+                            show_level: false,
+                        },
                     };
                     // The view toggle hint only applies where two views exist.
                     game_scores::render(
@@ -2991,6 +3289,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
                     // Never entered — see the Games-list dispatch.
                     GameId::Celeste => {}
+                    GameId::Minesweeper => minesweeper_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
                     GameId::Tetris => tetris_options::render(
@@ -3008,6 +3307,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::UncleWorm => uncleworm_options::render(
                         &mut ui,
                         &self.worm_opts,
+                        self.gopt_sel,
+                        self.gopt_editing,
+                    ),
+                    GameId::Minesweeper => minesweeper_options::render(
+                        &mut ui,
+                        &self.ms_opts,
                         self.gopt_sel,
                         self.gopt_editing,
                     ),

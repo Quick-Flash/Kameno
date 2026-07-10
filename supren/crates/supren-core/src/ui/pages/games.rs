@@ -10,16 +10,20 @@ use supren_games::GameId;
 
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 
+// 8 rows (7 games + Back) need tighter 32px spacing than the original 36px
+// pattern to fit above HINT at y=302 — the old spacing would have pushed
+// BACK past the bottom of the screen.
 matrix_gui::free_form_region!(
     RegionId,
     (TITLE, 0, 4, 240, 28),
     (BTN_TETRIS, 20, 44, 200, 28),
-    (BTN_SNAKE, 20, 80, 200, 28),
-    (BTN_2048, 20, 116, 200, 28),
-    (BTN_WORM, 20, 152, 200, 28),
-    (BTN_BLOCKDUDE, 20, 188, 200, 28),
-    (BTN_CELESTE, 20, 224, 200, 28),
-    (BTN_BACK, 20, 260, 200, 28),
+    (BTN_SNAKE, 20, 76, 200, 28),
+    (BTN_2048, 20, 108, 200, 28),
+    (BTN_WORM, 20, 140, 200, 28),
+    (BTN_BLOCKDUDE, 20, 172, 200, 28),
+    (BTN_CELESTE, 20, 204, 200, 28),
+    (BTN_MINESWEEPER, 20, 236, 200, 28),
+    (BTN_BACK, 20, 268, 200, 28),
     (HINT, 0, 302, 240, 14),
 );
 
@@ -66,6 +70,12 @@ where
     }
     if ui.add(Button::new(BTN_CELESTE, "Celeste")).is_clicked() {
         return Some(Dest::Game(GameId::Celeste));
+    }
+    if ui
+        .add(Button::new(BTN_MINESWEEPER, "Minesweeper"))
+        .is_clicked()
+    {
+        return Some(Dest::Game(GameId::Minesweeper));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

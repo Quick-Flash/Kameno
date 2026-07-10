@@ -12,7 +12,9 @@ use embedded_graphics::prelude::Point;
 use matrix_gui::prelude::*;
 use supren_games::GameId;
 
-use super::{blockdude_theme, game2048_theme, snake_theme, tetris_theme, uncleworm_theme};
+use super::{
+    blockdude_theme, game2048_theme, minesweeper_theme, snake_theme, tetris_theme, uncleworm_theme,
+};
 
 /// Draws the active game's bottom-of-menu decoration at `top_left`.
 pub(crate) fn draw<D>(game: GameId, ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
@@ -28,5 +30,6 @@ where
         GameId::BlockDude => blockdude_theme::draw_pause_controls(ui, top_left),
         // Celeste has no menu decoration.
         GameId::Celeste => {}
+        GameId::Minesweeper => minesweeper_theme::draw_ms_decor(ui, top_left),
     }
 }
