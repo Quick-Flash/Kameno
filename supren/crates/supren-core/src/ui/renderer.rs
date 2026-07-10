@@ -1652,28 +1652,31 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         changed
     }
 
-    /// Maps raw controls to Celeste: d-pad for movement, center/up for jump,
-    /// down for dash. Button state is latched into `celeste_buttons` so the
-    /// game reads it during `update`.
+    /// Maps raw controls to Celeste: d-pad for movement, up for jump,
+    /// center/down for dash. Button state is latched into `celeste_buttons`
+    /// so the game reads it during `update`.
+    ///
+    /// Uses `c.raw` (physically-down-right-now) rather than the `ButtonAction`
+    /// edge/hold-repeat fields: this handler recomputes the *whole* button
+    /// snapshot whenever any one control changes, and the `ButtonAction`
+    /// fields for other still-held buttons can be caught mid-gap (between
+    /// their own hold/repeat pulses), misreporting them as released. `raw`
+    /// decodes straight from the GPIO word each time, so combos (e.g.
+    /// direction + jump) never drop out.
     fn celeste_input(&mut self, c: UIControls) -> bool {
         if !matches!(self.session, Some(GameSession::Celeste)) {
             return false;
         }
-        let held = |b: ButtonAction| {
-            matches!(
-                b,
-                ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
-            )
-        };
         let mut btns: u8 = 0;
-        if held(c.left) { btns |= 1 << 0; }
-        if held(c.right) { btns |= 1 << 1; }
-        if held(c.up) { btns |= 1 << 2; }
-        if held(c.down) { btns |= 1 << 3; }
-        // PICO-8 button 4 = jump (Z/C key) → center button
-        if c.center == ButtonAction::Pressed || held(c.up) { btns |= 1 << 4; }
-        // PICO-8 button 5 = dash (X/V key) → down button (or encoder detent)
-        let dash = held(c.down)
+        if c.raw.left { btns |= 1 << 0; }
+        if c.raw.right { btns |= 1 << 1; }
+        if c.raw.up { btns |= 1 << 2; }
+        if c.raw.down { btns |= 1 << 3; }
+        // PICO-8 button 4 = jump (Z/C key) → up
+        if c.raw.up { btns |= 1 << 4; }
+        // PICO-8 button 5 = dash (X/V key) → center/down (or encoder detent)
+        let dash = c.raw.center
+            || c.raw.down
             || matches!(
                 c.encoder,
                 EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
@@ -1688,19 +1691,17 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// from the current button snapshot: left/right curve the worm while held,
     /// released = straight. The core applies the latched turn once per forward
     /// step, so turning rate follows the speed setting.
+    ///
+    /// Uses `c.raw` since steering must reflect "is it down right now", not
+    /// the edge/hold-repeat pulses — see `celeste_input` for why the pulse
+    /// fields misfire when another control's edge triggers this recompute.
     fn worm_input(&mut self, c: UIControls) -> bool {
         let Some(GameSession::UncleWorm(g)) = self.session.as_mut() else {
             return false;
         };
-        let pressed = |b: ButtonAction| {
-            matches!(
-                b,
-                ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
-            )
-        };
-        let steer = if pressed(c.left) {
+        let steer = if c.raw.left {
             -1
-        } else if pressed(c.right) {
+        } else if c.raw.right {
             1
         } else {
             0
@@ -1783,7 +1784,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             }
             self.last_down_ms = now;
         }
-        s.set_soft_drop(pressed(c.down));
+        // Soft drop is a continuous held-state, not a discrete step, so it
+        // reads `c.raw` rather than the pulsed `ButtonAction` — otherwise
+        // gravity would only accelerate during hold/repeat pulses instead of
+        // the whole time down is held.
+        s.set_soft_drop(c.raw.down);
         if c.up == ButtonAction::Pressed || c.center == ButtonAction::Pressed {
             changed |= s.rotate();
         }
@@ -2070,8 +2075,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         if let Some(game) = self.celeste_game.as_mut() {
                             let mut screen = Pico8Screen::new(&mut self.celeste_pixels);
                             screen.set_buttons_raw(self.celeste_buttons);
-                            game.update(&mut screen);
-                            game.draw(&mut screen);
+                            // Fixed 30 Hz physics regardless of render fps —
+                            // see `CelesteGame::advance`.
+                            game.advance(&mut screen, now_ms);
                         }
                     }
                     None => {}
@@ -2309,8 +2315,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
                     GameId::Celeste => {
-                        // Real-time game; full-frame redraw each frame.
-                        dirty_rows = Some((0, DISPLAY_HEIGHT));
+                        // Real-time game; the 128×128 game area redraws every
+                        // frame, but the borders around it are static and were
+                        // already sent once in the `needs_full_repaint` branch
+                        // above — only the game area needs to go out again.
+                        dirty_rows =
+                            Some((page_celeste::OY, page_celeste::OY + page_celeste::SCALED_H));
                     }
                 },
                 MenuState::Games if self.games_focus_force[back_idx] => {
@@ -2605,7 +2615,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             page_bd::render(&mut ui, g, self.bd_best(g.level));
                         }
                         Some(GameSession::Celeste) => {
-                            page_celeste::render(&mut ui, &self.celeste_pixels);
+                            page_celeste::render(&mut ui, &self.celeste_pixels, needs_full_repaint);
                         }
                         None => {}
                     }

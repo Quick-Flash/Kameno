@@ -14,10 +14,14 @@
 //!
 //! ```ignore
 //! let mut celeste = CelesteGame::new(seed);
-//! // each frame (30 fps):
-//! celeste.update(&mut platform);
-//! celeste.draw(&mut platform);
+//! // each time the host polls (any rate) — internally paced to 30 fps:
+//! celeste.advance(&mut platform, now_ms);
 //! ```
+//!
+//! `update()`/`draw()` are also public for callers that want to drive the
+//! simulation themselves at an exact, known 30 Hz (e.g. tests), but real
+//! hosts should prefer [`CelesteGame::advance`] so physics speed doesn't
+//! depend on how often the caller happens to poll.
 
 pub mod data;
 mod game;
@@ -438,6 +442,9 @@ pub struct CelesteGame {
 
     // monotonic frame counter for render gating (never wraps in practice)
     total_frames: u32,
+
+    // wall-clock deadline (ms) for the next fixed-rate `update()` — see `advance()`.
+    next_tick_ms: Option<u64>,
 }
 
 impl CelesteGame {
@@ -476,6 +483,7 @@ impl CelesteGame {
             next_obj_id: 0,
             room_just_loaded: false,
             total_frames: 0,
+            next_tick_ms: None,
         }
     }
 
@@ -515,6 +523,7 @@ impl CelesteGame {
         self.next_obj_id = 0;
         self.room_just_loaded = false;
         self.total_frames = 0;
+        self.next_tick_ms = None;
     }
 
     /// Initialize the game — sets up clouds, particles, and loads the title
@@ -524,6 +533,50 @@ impl CelesteGame {
         self.init_clouds(p8);
         self.init_particles(p8);
         self.title_screen(p8);
+    }
+
+    /// Drives the game at PICO-8's fixed 30 Hz rate, independent of how often
+    /// the caller polls. `update()`/`draw()` are a 1:1 port of PICO-8's
+    /// frame-stepped `_update`/`_draw` — every physics constant (gravity,
+    /// jump/dash velocities, timers) assumes exactly one `update()` call per
+    /// 1/30 s of simulated time, so calling it once per *render* frame is
+    /// only correct if the display also happens to run at 30 fps. Faster (or
+    /// slower, or jittery) render loops must not change simulated speed.
+    ///
+    /// `now_ms` is real wall-clock time. This advances by as many 30 Hz
+    /// simulation frames as have actually elapsed, catching up up to
+    /// `MAX_CATCHUP_FRAMES` in one call so a brief stall doesn't produce slow
+    /// motion — but beyond that it resyncs to `now_ms` rather than bursting
+    /// through a long backlog (e.g. after the pause menu was open a while).
+    /// `draw()` runs at most once per call, after any ticking, so the caller
+    /// always sees the latest simulated frame without redrawing more than
+    /// once per poll. Returns whether at least one simulation frame ran —
+    /// callers can skip re-transmitting the framebuffer when it's `false`,
+    /// though `stamp()` not changing already signals the same thing.
+    pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
+        const FRAME_MS: u64 = 33; // 1000/30 Hz, matching PICO-8's own rate.
+        const MAX_CATCHUP_FRAMES: u8 = 4;
+
+        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
+        let mut ticked = false;
+        let mut caught_up = 0;
+        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+            self.update(p8);
+            deadline += FRAME_MS;
+            ticked = true;
+            caught_up += 1;
+        }
+        if now_ms >= deadline {
+            // Still behind after the catch-up cap — resync instead of a
+            // long-running backlog bursting out over many future calls.
+            deadline = now_ms + FRAME_MS;
+        }
+        self.next_tick_ms = Some(deadline);
+
+        if ticked {
+            self.draw(p8);
+        }
+        ticked
     }
 
     /// Returns the current level index (0..31).
@@ -592,3 +645,67 @@ impl CelesteGame {
         self.load_room(0, 0, p8);
     }
 }
+
+#[cfg(test)]
+mod advance_tests {
+    use super::*;
+    extern crate alloc;
+    use crate::celeste::renderer::{PIXEL_COUNT, Pico8Screen};
+
+    /// Helper: create a game + screen, init, and return both. The pixel
+    /// buffer is heap-allocated and leaked (tests don't care).
+    fn make_game(seed: u32) -> (CelesteGame, Pico8Screen<'static>) {
+        let buf: &'static mut [u8; PIXEL_COUNT] =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new([0u8; PIXEL_COUNT]));
+        let mut game = CelesteGame::new(seed);
+        let mut screen = Pico8Screen::new(buf);
+        game.init(&mut screen);
+        (game, screen)
+    }
+
+    #[test]
+    fn advance_does_not_tick_before_frame_interval_elapses() {
+        let (mut game, mut screen) = make_game(1);
+        assert!(!game.advance(&mut screen, 1_000));
+        assert_eq!(game.stamp(), 0);
+        // Still short of the 33 ms deadline set by the first call.
+        assert!(!game.advance(&mut screen, 1_010));
+        assert_eq!(game.stamp(), 0);
+    }
+
+    #[test]
+    fn advance_ticks_once_the_frame_interval_elapses() {
+        let (mut game, mut screen) = make_game(2);
+        assert!(!game.advance(&mut screen, 1_000)); // arms the 1_033 deadline
+        assert!(game.advance(&mut screen, 1_033));
+        assert_eq!(game.stamp(), 1);
+    }
+
+    #[test]
+    fn advance_caps_catchup_after_a_long_stall() {
+        let (mut game, mut screen) = make_game(3);
+        assert!(!game.advance(&mut screen, 0)); // arms the 33 ms deadline
+        // A huge real-time gap (e.g. the pause menu was open a while) must
+        // not replay hundreds of simulated frames in one call.
+        assert!(game.advance(&mut screen, 10_000));
+        assert_eq!(game.stamp(), 4); // MAX_CATCHUP_FRAMES, not 300+.
+        // Resynced to now — no backlog left to burst through later.
+        assert!(!game.advance(&mut screen, 10_001));
+        assert_eq!(game.stamp(), 4);
+    }
+
+    #[test]
+    fn advance_runs_at_a_fixed_rate_regardless_of_poll_rate() {
+        // Poll far faster than the 30 Hz simulation rate for a simulated
+        // second and confirm physics still only advanced ~30 frames — not
+        // once per poll (which is what broke when the render loop sped up).
+        let (mut game, mut screen) = make_game(4);
+        let mut now_ms: u64 = 0;
+        while now_ms <= 1_000 {
+            game.advance(&mut screen, now_ms);
+            now_ms += 5; // ~200 Hz poll rate
+        }
+        assert!((28..=31).contains(&game.stamp()), "stamp={}", game.stamp());
+    }
+}
+

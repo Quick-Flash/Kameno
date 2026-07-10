@@ -10,7 +10,7 @@ use crate::{
     io::button::Button,
     io::config::{InputConfig, RadioIOConfig},
     io::encoder::Encoder,
-    io::state::{RadioIOState, Switches, TrimButtons, UIControls},
+    io::state::{RadioIOState, RawDpad, Switches, TrimButtons, UIControls},
     io::switch::{ThreePositionSwitch, TwoPositionSwitch},
     io::trim_button::TrimButton,
 };
@@ -61,6 +61,18 @@ impl RadioIO {
         // Update UI buttons
         let ui_actions = InputHelper::update_buttons(&mut self.ui_buttons, &ui_configs, io, now);
 
+        // Raw "physically down this instant" snapshot, decoded straight from
+        // `io` — deliberately bypasses the edge/hold-repeat state machine
+        // above so real-time games can read continuous button state without
+        // racing other buttons' pulse timing. See `UIControls::raw`.
+        let raw = RawDpad {
+            left: InputHelper::apply_active(io, &ui_configs[0]),
+            up: InputHelper::apply_active(io, &ui_configs[1]),
+            right: InputHelper::apply_active(io, &ui_configs[2]),
+            down: InputHelper::apply_active(io, &ui_configs[3]),
+            center: InputHelper::apply_active(io, &ui_configs[4]),
+        };
+
         // Update encoder
         let encoder = InputHelper::update_encoder(&mut self.encoder, &config.encoder, io);
 
@@ -80,6 +92,7 @@ impl RadioIO {
                 down: ui_actions[3],
                 center: ui_actions[4],
                 encoder,
+                raw,
             },
             trims: TrimButtons {
                 roll_up: trim_actions[0],

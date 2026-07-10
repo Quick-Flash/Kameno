@@ -13,6 +13,30 @@ pub struct UIControls {
     pub down: ButtonAction,
     pub center: ButtonAction,
     pub encoder: EncoderAction,
+    /// Raw "is this button physically down right now" snapshot, decoded
+    /// straight from the GPIO word each poll — independent of the
+    /// `ButtonAction` edge/hold-repeat state machine above.
+    ///
+    /// The `ButtonAction` fields are edge-triggered pulses (`Pressed` once,
+    /// then `None` until `Held` fires at the hold threshold, then
+    /// `HeldRepeating` pulses at the repeat interval) — great for menu
+    /// navigation, but a real-time game recomputing its whole input snapshot
+    /// on *any* button's edge will catch other still-held buttons mid-gap
+    /// and misread them as released. Use `raw` for continuous/real-time
+    /// state (movement, soft drop, steering); use the `ButtonAction` fields
+    /// for discrete/edge-triggered input (menu nav, one-shot moves,
+    /// hold-to-repeat stepping).
+    pub raw: RawDpad,
+}
+
+/// Per-button "physically down this instant" snapshot — see [`UIControls::raw`].
+#[derive(Copy, Clone, Default)]
+pub struct RawDpad {
+    pub left: bool,
+    pub up: bool,
+    pub right: bool,
+    pub down: bool,
+    pub center: bool,
 }
 
 impl UIControls {
@@ -63,6 +87,7 @@ impl<const N2: usize, const N3: usize> RadioIOState<N2, N3> {
                 down: ButtonAction::None,
                 center: ButtonAction::None,
                 encoder: EncoderAction::None,
+                raw: RawDpad::default(),
             },
             trims: TrimButtons {
                 roll_up: TrimButtonAction::None,
