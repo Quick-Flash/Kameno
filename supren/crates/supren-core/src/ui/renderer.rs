@@ -33,7 +33,7 @@ use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
 use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
 use supren_games::{
-    ArduventureGame, ArduventureSaveData, BlockDude, BlockDudeProgress, CelesteCheckpoint,
+    ArduventureGame, ArduventureSaveSlots, BlockDude, BlockDudeProgress, CelesteCheckpoint,
     CelesteGame, CelesteSaveSlots, Game2048, GameId, GameMode, HighScores, Minesweeper,
     MinesweeperOptions, MinesweeperPreset, SAVE_SLOTS, ScoreEntry, Snake, SnakeOptions,
     SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
@@ -380,12 +380,10 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     /// to avoid bloating the enum. The 128×64 monochrome framebuffer is
     /// blitted into the display buffer at 2× scale during render.
     arduventure_game: Option<ArduventureGame>,
-    /// Cursor position on Arduventure's pause overlay.
-    ardu_pause_sel: usize,
     /// Arduventure needs_full flag for first-frame border redraw.
     ardu_needs_full: bool,
-    /// Deferred save data (loaded before game was created).
-    pending_ardu_load: Option<ArduventureSaveData>,
+    /// Deferred save slots (loaded before game was created).
+    pending_ardu_load: Option<ArduventureSaveSlots>,
     /// Player-chosen Minesweeper options, loaded from flash and persisted when
     /// changed.
     ms_opts: MinesweeperOptions,
@@ -584,7 +582,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             celeste_title_sel: 0,
             celeste_pause_sel: 0,
             arduventure_game: None,
-            ardu_pause_sel: 0,
             ardu_needs_full: true,
             pending_ardu_load: None,
             ms_opts: MinesweeperOptions::default(),
@@ -993,14 +990,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste {
             return self.celeste_pause_input(controls);
         }
-        // Arduventure's pause overlay mirrors Celeste's approach: a small
-        // box over the frozen game, drawn in the game's own mono font.
-        if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Arduventure {
-            return self.ardu_pause_input(controls);
-        }
         // Gameplay consumes raw controls directly — game moves, not menu
-        // navigation. A held center still falls through, pausing the game.
-        if matches!(prev_page, MenuState::GamePlay) && controls.center != ButtonAction::Held {
+        // navigation. A held center still falls through, pausing the game
+        // (except Arduventure, which has no pause menu — its own in-game
+        // menu, reached via the A button, already covers Save/Exit, so a
+        // held center is just routed into the game like any other input).
+        if matches!(prev_page, MenuState::GamePlay)
+            && (controls.center != ButtonAction::Held || self.active_game == GameId::Arduventure)
+        {
             return self.game_input(controls);
         }
 
@@ -1394,7 +1391,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         {
             self.pause_sel = 0;
             self.pause_go = false;
-            self.ardu_pause_sel = 0;
         }
         if matches!(self.menu_system.current_page, MenuState::GameMenu)
             && !matches!(prev_page, MenuState::GameMenu)
@@ -1784,28 +1780,31 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.pending_celeste_saves.take()
     }
 
-    /// Fed by the display task at startup: the persisted Arduventure save.
-    pub fn set_arduventure_save(&mut self, data: ArduventureSaveData) {
+    /// Fed by the display task at startup: the persisted Arduventure save
+    /// slots.
+    pub fn set_arduventure_saves(&mut self, data: ArduventureSaveSlots) {
         if let Some(game) = self.arduventure_game.as_mut() {
-            game.set_loaded_save(data);
+            game.set_loaded_saves(data);
         } else {
             // Game not yet created — store for later.
             self.pending_ardu_load = Some(data);
         }
     }
 
-    /// A pending Arduventure save for the display task to persist.
-    pub fn take_pending_arduventure_save(&mut self) -> Option<ArduventureSaveData> {
-        if let Some(game) = self.arduventure_game.as_mut() {
-            let save = game.take_pending_save();
-            if let Some(s) = save {
-                // Keep a copy so restarts still show CONTINUE.
-                self.pending_ardu_load = Some(s);
-            }
-            save
-        } else {
-            None
-        }
+    /// The full save-slots array, updated with a pending save (if one was
+    /// triggered by the player) for the display task to persist as one
+    /// entity.
+    pub fn take_pending_arduventure_saves(&mut self) -> Option<ArduventureSaveSlots> {
+        let game = self.arduventure_game.as_mut()?;
+        let (slot, value) = game.take_pending_save()?;
+        // Keep pending_ardu_load in sync so a fresh session (e.g. leaving
+        // to the games list and coming back without a flash round-trip)
+        // sees the new save (or deletion) too. `value` is already the new
+        // slot contents — `None` means the player deleted it.
+        let mut slots = self.pending_ardu_load.unwrap_or_default();
+        slots.slots[slot as usize] = value;
+        self.pending_ardu_load = Some(slots);
+        Some(slots)
     }
 
     /// Records a solved level's move-count as the new best if it beats the
@@ -1970,61 +1969,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         true
     }
 
-    /// Arduventure's pause overlay: up/down move cursor, center confirms,
-    /// left resumes. Mirrors `celeste_pause_input`.
-    fn ardu_pause_input(&mut self, c: UIControls) -> bool {
-        if c.left == ButtonAction::Pressed {
-            self.menu_system.goto_page(MenuState::GamePlay);
-            self.pause_focus_force = [true, true];
-            return true;
-        }
-        let held =
-            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
-        if held(c.up) {
-            self.ardu_pause_sel = (self.ardu_pause_sel + page_ardu::PAUSE_ITEM_COUNT - 1)
-                % page_ardu::PAUSE_ITEM_COUNT;
-            self.pause_focus_force = [true, true];
-            return true;
-        }
-        if held(c.down) {
-            self.ardu_pause_sel = (self.ardu_pause_sel + 1) % page_ardu::PAUSE_ITEM_COUNT;
-            self.pause_focus_force = [true, true];
-            return true;
-        }
-        if c.center == ButtonAction::Pressed {
-            match self.ardu_pause_sel {
-                page_ardu::PAUSE_ITEM_RESUME => {
-                    self.menu_system.goto_page(MenuState::GamePlay);
-                }
-                page_ardu::PAUSE_ITEM_RESTART => {
-                    self.session = None;
-                    self.menu_system.goto_page(MenuState::GamePlay);
-                }
-                _ => {
-                    // QUIT — back to the games list.
-                    self.session = None;
-                    self.arduventure_game = None;
-                    self.menu_system.goto_page(MenuState::Games);
-                }
-            }
-            self.pause_focus_force = [true, true];
-            return true;
-        }
-        false
-    }
 
-    /// Drives Celeste's own title-screen START/LOAD menu (see `ui/pages/
-    /// celeste.rs::render_title_menu`): up/down move the cursor, center
-    /// picks the highlighted item. START calls `confirm_start()` directly
-    /// (bypassing the original jump/dash-button trigger entirely); LOAD
-    /// opens the save-slot picker in Load mode.
+    /// Drives Celeste's own title-screen START/LOAD/QUIT menu (see
+    /// `ui/pages/celeste.rs::render_title_menu`): up/down move the cursor,
+    /// center picks the highlighted item. START calls `confirm_start()`
+    /// directly (bypassing the original jump/dash-button trigger
+    /// entirely); LOAD opens the save-slot picker in Load mode; QUIT
+    /// leaves Celeste for the games list — the title screen's own
+    /// explicit way out (no more separate pre-game "start/back" screen —
+    /// see the Games-list dispatch), replacing a left-press shortcut.
     fn celeste_title_input(&mut self, c: UIControls) -> bool {
-        // No more separate pre-game "start/back" screen (see the Games-list
-        // dispatch), so the title screen itself needs a way back out.
-        if c.left == ButtonAction::Pressed {
-            self.menu_system.goto_page(MenuState::Games);
-            return true;
-        }
         let held =
             |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
         if held(c.up) {
@@ -2043,6 +1997,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         let mut screen = Pico8Screen::state_only(&mut self.celeste_pico8);
                         game.confirm_start(&mut screen);
                     }
+                }
+                page_celeste::TITLE_ITEM_QUIT => {
+                    self.menu_system.goto_page(MenuState::Games);
                 }
                 _ => {
                     self.celeste_save_ui = Some(page_celeste::SaveUiMode::Load);
@@ -2087,14 +2044,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.celeste_save_ui = Some(page_celeste::SaveUiMode::Save);
                     self.celeste_save_sel = 0;
                 }
-                page_celeste::PAUSE_ITEM_RESTART => {
-                    self.session = None;
-                    self.menu_system.goto_page(MenuState::GamePlay);
-                }
                 _ => {
-                    // No more separate pre-game menu to quit "back" to — a
-                    // fresh session lands on the title screen, which has its
-                    // own START/LOAD menu.
+                    // PAUSE_ITEM_QUIT — no more separate pre-game menu to
+                    // quit "back" to — a fresh session lands on the title
+                    // screen, which has its own START/LOAD/QUIT menu.
                     self.session = None;
                     self.menu_system.goto_page(MenuState::GamePlay);
                 }
@@ -2512,8 +2465,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         .arduventure_game
                         .get_or_insert_with(ArduventureGame::new);
                     game.reset();
-                    if let Some(save) = self.pending_ardu_load {
-                        game.set_loaded_save(save);
+                    if let Some(slots) = self.pending_ardu_load {
+                        game.set_loaded_saves(slots);
                     }
                     self.ardu_needs_full = true;
                     GameSession::Arduventure
@@ -2693,6 +2646,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     Some(GameSession::Arduventure) => {
                         if let Some(game) = self.arduventure_game.as_mut() {
                             game.advance(now_ms);
+                            // "Exit" on the main menu — the pause menu's old
+                            // Quit equivalent, since Arduventure has none.
+                            if game.take_exit_request() {
+                                self.session = None;
+                                self.arduventure_game = None;
+                                self.menu_system.goto_page(MenuState::Games);
+                            }
                         }
                     }
                     None => {}
@@ -2768,7 +2728,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::Arduventure) => {
                 self.arduventure_game
                     .as_ref()
-                    .map(|g| g.stamp() as u64 | (1 << 56))
+                    .map(ArduventureGame::visual_dirty_key)
                     .unwrap_or(u64::MAX - 1)
             }
             Some(s) => s.visual_key(),
@@ -2955,8 +2915,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         // dirty_rows set in the render arm (full vs incremental).
                     }
                     GameId::Arduventure => {
-                        dirty_rows =
-                            Some((page_ardu::OY, page_ardu::OY + page_ardu::SCALED_H));
+                        // dirty_rows set below, in the raw draw pass — see
+                        // ArduventureGame::dirty_native_row_range().
                     }
                 },
                 MenuState::Games if self.games_focus_force[back_idx] => {
@@ -3346,14 +3306,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         page_celeste::render_borders(&mut ui);
                     }
                 }
-                MenuState::GamePause if self.active_game == GameId::Arduventure => {
-                    // Like Celeste: the game's own mono framebuffer + pause
-                    // overlay is blitted in the raw pass below; the `ui`
-                    // pass only needs the black borders.
-                    if needs_full_repaint {
-                        page_ardu::render_borders(&mut ui);
-                    }
-                }
                 MenuState::GamePause => {
                     let go = core::mem::take(&mut self.pause_go);
                     if let Some(action) =
@@ -3560,17 +3512,20 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
 
         // Arduventure: blit the 128×64 mono framebuffer into the display's
-        // raw RGB565 bytes at 2× scale with 4px crop per side.
-        // During GamePause the frozen game frame is drawn first, then the
-        // pause overlay is composited on top (like Celeste).
-        if matches!(current_page, MenuState::GamePlay | MenuState::GamePause)
+        // raw RGB565 bytes at 2× scale with 4px crop per side. No pause
+        // menu — Arduventure has no GamePause state to draw here at all.
+        if matches!(current_page, MenuState::GamePlay)
             && matches!(self.session, Some(GameSession::Arduventure))
             && let Some(game) = self.arduventure_game.as_mut()
         {
             game.draw();
-            if matches!(current_page, MenuState::GamePause) {
-                game.draw_pause_overlay(self.ardu_pause_sel);
-            }
+            // Must be called exactly once per draw() (see its doc comment) —
+            // right here, after every drawing call above, before anything
+            // else touches fb.buf. `back_idx` (not a hardcoded buffer) is
+            // required: the diff must be tracked per ping-ponged display
+            // buffer, or an animation that changes once and then holds
+            // steady only ever reaches one of the two buffers.
+            let native_dirty = game.dirty_native_row_range(back_idx);
             let stride_px = fbuf.width_px();
             let dst = fbuf.as_mut_rgb565_bytes();
             let p = page_ardu::blit_params();
@@ -3579,6 +3534,22 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             let bg = Rgb565::BLACK.into_storage().to_be_bytes();
             game.blit_to_rgb565(dst, stride_px, p.origin_x, p.origin_y, p.scale, fg, bg);
             self.ardu_needs_full = false;
+
+            // Shrink the transmitted band to just the rows that actually
+            // changed instead of the full game viewport computed above —
+            // full-page changes (dialogue opening, entering a menu) still
+            // send everything, but the common case (idle animation ticks,
+            // a couple of tiles) sends far less, which also shrinks the
+            // window during which an in-flight SPI write can race the
+            // panel's own scanout and tear.
+            if !needs_full_repaint
+                && let Some((r0, r1)) = native_dirty
+            {
+                union_band(
+                    &mut dirty_rows,
+                    (p.origin_y + r0 as i32 * p.scale, p.origin_y + r1 as i32 * p.scale),
+                );
+            }
         }
 
         self.buffer_page_kind[back_idx] = Some(page_id);

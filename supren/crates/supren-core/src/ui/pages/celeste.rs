@@ -137,20 +137,23 @@ pub enum SaveUiMode {
     Load,
 }
 
-/// Row indices into `render_title_menu`'s two items.
+/// Row indices into `render_title_menu`'s three items.
 pub const TITLE_ITEM_START: usize = 0;
 pub const TITLE_ITEM_LOAD: usize = 1;
-pub const TITLE_ITEM_COUNT: usize = 2;
+pub const TITLE_ITEM_QUIT: usize = 2;
+pub const TITLE_ITEM_COUNT: usize = 3;
 
-/// Title-screen START/LOAD menu, drawn over Celeste's own title screen —
-/// not part of the faithful 1:1 port (original PICO-8 Celeste has no save
-/// system, and starts on jump/dash rather than a menu), so it's layered on
-/// from here rather than touching `CelesteGame`'s own title-screen draw.
-/// Sits below the game's own credits text (see `CelesteGame::draw`, printed
-/// at y=64/72) with a clear gap so nothing overlaps. Picking START calls
-/// `CelesteGame::confirm_start`; LOAD opens `render_save_slots`.
+/// Title-screen START/LOAD/QUIT menu, drawn over Celeste's own title
+/// screen — not part of the faithful 1:1 port (original PICO-8 Celeste has
+/// no save system, and starts on jump/dash rather than a menu), so it's
+/// layered on from here rather than touching `CelesteGame`'s own
+/// title-screen draw. Sits below the game's own credits text (see
+/// `CelesteGame::draw`, printed at y=64/72) with a clear gap so nothing
+/// overlaps. Picking START calls `CelesteGame::confirm_start`; LOAD opens
+/// `render_save_slots`; QUIT leaves Celeste for the games list — the
+/// title screen's own explicit way out, replacing a left-press shortcut.
 pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
-    const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD"];
+    const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD", "QUIT"];
     for (i, label) in ITEMS.into_iter().enumerate() {
         let y = 87 + i as i32 * 10;
         let color = if i == selected { 7 } else { 6 };
@@ -163,12 +166,11 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
     }
 }
 
-/// Row indices into `render_pause_overlay`'s four items.
+/// Row indices into `render_pause_overlay`'s three items.
 pub const PAUSE_ITEM_RESUME: usize = 0;
 pub const PAUSE_ITEM_SAVE: usize = 1;
-pub const PAUSE_ITEM_RESTART: usize = 2;
-pub const PAUSE_ITEM_QUIT: usize = 3;
-pub const PAUSE_ITEM_COUNT: usize = 4;
+pub const PAUSE_ITEM_QUIT: usize = 2;
+pub const PAUSE_ITEM_COUNT: usize = 3;
 
 /// Celeste's pause menu — a small bordered box over the still-visible
 /// (frozen) game, in the game's own PICO-8 font/palette, rather than
@@ -177,7 +179,7 @@ pub const PAUSE_ITEM_COUNT: usize = 4;
 /// raw draw pass) and this only paints the box on top — no full-canvas
 /// clear — so the room stays visible around it.
 pub fn render_pause_overlay(screen: &mut Pico8Screen<'_>, selected: usize) {
-    const ITEMS: [&str; PAUSE_ITEM_COUNT] = ["RESUME", "SAVE", "RESTART", "QUIT"];
+    const ITEMS: [&str; PAUSE_ITEM_COUNT] = ["RESUME", "SAVE", "QUIT"];
     const X0: i32 = 20;
     const Y0: i32 = 38;
     const X1: i32 = 108;

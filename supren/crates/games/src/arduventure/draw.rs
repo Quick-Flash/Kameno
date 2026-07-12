@@ -14,10 +14,15 @@
 //! - **PlusMask**: interleaved sprite+mask bytes; mask=1 means "write this pixel"
 //! - **Erase**: sprite=1 → pixel off, sprite=0 → unchanged (cuts holes)
 
-/// Framebuffer width in pixels.
+/// Framebuffer width in pixels. Unchanged from the original Arduboy —
+/// only height was extended (see FB_H).
 pub const FB_W: usize = 128;
-/// Framebuffer height in pixels.
-pub const FB_H: usize = 64;
+/// Framebuffer height in pixels. Real Arduboy hardware was 64; extended
+/// here to show more of the world above/below the player during
+/// gameplay. Must stay a multiple of 8 (page-addressed format — see the
+/// module doc comment). Non-gameplay screens (menus, battle, etc.) still
+/// only draw into the original top 64 rows; the rest stays blank there.
+pub const FB_H: usize = 96;
 /// Number of vertical pages (8 pixels each).
 const FB_PAGES: usize = FB_H / 8;
 /// Total framebuffer size in bytes.
@@ -318,10 +323,10 @@ mod tests {
         // Should not panic
         fb.set_pixel(-1, 0, 1);
         fb.set_pixel(0, -1, 1);
-        fb.set_pixel(128, 0, 1);
-        fb.set_pixel(0, 64, 1);
+        fb.set_pixel(FB_W as i16, 0, 1);
+        fb.set_pixel(0, FB_H as i16, 1);
         assert_eq!(fb.get_pixel(-1, 0), 0);
-        assert_eq!(fb.get_pixel(128, 0), 0);
+        assert_eq!(fb.get_pixel(FB_W as i16, 0), 0);
     }
 
     #[test]

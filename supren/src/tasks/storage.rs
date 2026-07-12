@@ -30,14 +30,18 @@ const _: () = assert!(
 );
 
 // Game-data entities (HighScores, SprintScores, BlockDudeProgress,
-// CelesteSaveSlots, etc. — see GAME_SCORES_KEY and friends below) are stored
-// outside the settings registry, so `MAX_ENTITY_SIZE` (computed only from
-// registered settings) doesn't account for them, even though they share this
-// same flash-write buffer. Keep this >= the largest serialized size among
-// them; postcard varint-encodes integers, so worst case can exceed a
-// struct's raw byte size (e.g. a 30-bit fruit-collected bitmask can need up
-// to 5 bytes once high bits are set).
-const GAME_DATA_MAX_SIZE: usize = 128;
+// CelesteSaveSlots, ArduventureSaveSlots, etc. — see GAME_SCORES_KEY and
+// friends below) are stored outside the settings registry, so
+// `MAX_ENTITY_SIZE` (computed only from registered settings) doesn't
+// account for them, even though they share this same flash-write buffer.
+// Keep this >= the largest serialized size among them; postcard
+// varint-encodes integers, so worst case can exceed a struct's raw byte
+// size (e.g. a 30-bit fruit-collected bitmask can need up to 5 bytes once
+// high bits are set). ArduventureSaveSlots (3 slots, all fields maxed) is
+// the current largest at 159 bytes, measured with postcard::to_allocvec —
+// verify empirically rather than re-deriving by hand if this ever needs
+// to grow again.
+const GAME_DATA_MAX_SIZE: usize = 192;
 const MAX_DATA_SIZE: usize = if MAX_ENTITY_SIZE > GAME_DATA_MAX_SIZE {
     MAX_ENTITY_SIZE
 } else {
@@ -313,9 +317,7 @@ pub fn game_scores_key(game: supren_games::GameId) -> u16 {
         // never called for it, but the match must be exhaustive.
         supren_games::GameId::BlockDude => BLOCKDUDE_PROGRESS_KEY,
         // Celeste/Arduventure have no score table; never called.
-        supren_games::GameId::Celeste | supren_games::GameId::Arduventure => {
-            BLOCKDUDE_PROGRESS_KEY
-        }
+        supren_games::GameId::Celeste | supren_games::GameId::Arduventure => BLOCKDUDE_PROGRESS_KEY,
     }
 }
 

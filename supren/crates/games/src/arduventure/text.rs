@@ -38,8 +38,11 @@ fn find_begin(index: u8, data_array: &[u8]) -> usize {
 ///
 /// If `start_point` is 0, the word length is stored in `text_box[0]` and
 /// characters start at `text_box[1]`. Otherwise characters are placed
-/// starting at `text_box[start_point]`.
-pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_index: u8) {
+/// starting at `text_box[start_point]`. Returns the word's length in
+/// characters, so callers building a line out of several words/numbers can
+/// chain positions (`pos += fill_with_word(...)`) instead of hand-deriving
+/// magic offsets — see `ArduventureGame::draw_player_stats`.
+pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_index: u8) -> u8 {
     let start_word = find_begin(word_index, &data::LIBRARY);
     let size_word = data::LIBRARY[start_word] as usize;
     let dest_start = if start_point == 0 { 1 } else { start_point as usize };
@@ -52,13 +55,15 @@ pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_
     if start_point == 0 {
         text_box[0] = size_word as u8;
     }
+    size_word as u8
 }
 
 /// Convert an integer to character glyphs and store in `text_box`.
 ///
 /// Uses font glyphs 27–36 for digits '0'–'9'. The original does
 /// `digit_char - 21` where digit_char is ASCII ('0'=48), giving 48-21=27.
-pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, number: i16) {
+/// Returns the number of characters written — see `fill_with_word`.
+pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, number: i16) -> u8 {
     let dest_start = if start_point == 0 { 1 } else { start_point as usize };
 
     // Convert to decimal string manually (no_std compatible)
@@ -101,6 +106,7 @@ pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, num
     if start_point == 0 {
         text_box[0] = len as u8;
     }
+    len as u8
 }
 
 /// Copy the player name into `text_box` at `start_point`.
@@ -204,6 +210,36 @@ pub struct DrawTextBoxResult {
     pub roll_text: bool,
 }
 
+/// Shared glyph-drawing loop: renders up to `limit` characters of
+/// `text_box` (1-indexed past the length byte, matching `text_box[0]`'s
+/// role as the sentence length). Used by both `draw_text_box` (which
+/// computes `limit` itself, possibly advancing roll state first) and
+/// `draw_text_box_at` (which takes an already-known roll amount and does
+/// no state mutation at all — see its doc comment for why that matters).
+fn draw_chars(
+    fb: &mut Framebuffer,
+    text_box: &[u8; TEXT_BOX_SIZE],
+    x: u8,
+    y: u8,
+    color: bool,
+    limit: usize,
+) {
+    let mut x_offset: u8 = 0;
+    let mut y_offset: u8 = 0;
+
+    for &ch in text_box.iter().take(limit).skip(1) {
+        if ch == data::NEWLINE {
+            y_offset += 6;
+            x_offset = 0;
+        } else {
+            let draw_x = x as i16 + x_offset as i16;
+            let draw_y = y as i16 + y_offset as i16;
+            fb.draw_font_glyph(draw_x, draw_y, &data::FONT, ch, color);
+            x_offset += 6;
+        }
+    }
+}
+
 /// Render `text_box` contents to the framebuffer.
 pub fn draw_text_box(
     fb: &mut Framebuffer,
@@ -233,26 +269,55 @@ pub fn draw_text_box(
         text_box[0] as usize + 1
     };
 
-    let mut x_offset: u8 = 0;
-    let mut y_offset: u8 = 0;
-
-    for &ch in text_box.iter().take(limit).skip(1) {
-        if ch == data::NEWLINE {
-            y_offset += 6;
-            x_offset = 0;
-        } else {
-            let draw_x = params.x as i16 + x_offset as i16;
-            let draw_y = params.y as i16 + y_offset as i16;
-            fb.draw_font_glyph(draw_x, draw_y, &data::FONT, ch, params.color);
-            x_offset += 6;
-        }
-    }
+    draw_chars(fb, text_box, params.x, params.y, params.color, limit);
 
     DrawTextBoxResult {
         text_roll_amount: roll_amount,
         text_reset,
         roll_text: roll,
     }
+}
+
+/// State-only counterpart to `draw_text_box`'s rolling logic: advances the
+/// roll counter and computes `text_reset`, without touching the
+/// framebuffer. First press (while still rolling) skips to the end;
+/// second press (once fully revealed) signals the caller may close the
+/// box. Pairs with `draw_text_box_at`.
+///
+/// Exists so callers whose `draw()` can be render-gated (see
+/// `ArduventureGame::visual_dirty_key`) can advance this exactly once per
+/// real tick from their *update* path, instead of from draw() — draw()
+/// mutating this was safe only when it ran unconditionally every tick;
+/// under gating it can run zero or more times for a given tick, which
+/// used to desync the reveal and silently break the "press B to close"
+/// check (see the caller in `ArduventureGame::state_game_playing`).
+pub fn advance_text_roll(text_box: &[u8; TEXT_BOX_SIZE], roll_amount: u8, b_just_pressed: bool) -> (u8, bool) {
+    let mut roll_amount = roll_amount;
+    let mut text_reset = false;
+    if b_just_pressed {
+        if roll_amount < text_box[0] {
+            roll_amount = text_box[0];
+        } else {
+            text_reset = true;
+        }
+    } else if roll_amount < text_box[0] {
+        roll_amount += 1;
+    }
+    (roll_amount, text_reset)
+}
+
+/// Pure render of an already-computed roll amount (see `advance_text_roll`)
+/// — draws up to `roll_amount` characters without advancing anything, so
+/// it's safe to call any number of times per tick under render gating.
+pub fn draw_text_box_at(
+    fb: &mut Framebuffer,
+    text_box: &[u8; TEXT_BOX_SIZE],
+    x: u8,
+    y: u8,
+    color: bool,
+    roll_amount: u8,
+) {
+    draw_chars(fb, text_box, x, y, color, roll_amount as usize + 1);
 }
 
 /// Draw a filled rectangle using the 5×8 "full block" font glyph (index 56).

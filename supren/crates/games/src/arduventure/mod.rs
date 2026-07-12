@@ -41,9 +41,20 @@ pub struct Npc {
 
 // ── Constants ───────────────────────────────────────────────────────────
 
-/// Arduboy screen dimensions (native).
+/// Arduboy screen dimensions (native). Height was extended from the real
+/// hardware's 64 — see `draw::FB_H`'s doc comment.
 pub const SCREEN_W: u8 = 128;
-pub const SCREEN_H: u8 = 64;
+pub const SCREEN_H: u8 = draw::FB_H as u8;
+
+/// Max `mini_cam_y` (see `draw_game_map`) — chosen so `mini_cam_y +
+/// SCREEN_H` (the highest world Y the minimap loop reaches) stays at 240,
+/// matching what `176 + 64` (the original camera max + original
+/// SCREEN_H) already was before SCREEN_H grew. Keeps the same reachable
+/// chunk_y range as before; not load-bearing for correctness on its own
+/// now that `world::get_map_fog` safely handles out-of-range input, but
+/// avoids the minimap unnecessarily showing "undiscovered" past the
+/// world's actual edge.
+const MINI_CAM_Y_MAX: u8 = 240 - SCREEN_H;
 
 /// World dimensions in chunks.
 pub const LEVEL_CHUNK_W: u8 = 32;
@@ -79,6 +90,51 @@ pub const EXP_TOTAL: u8 = 200;
 /// Eye blink speed (every N frames).
 pub const EYES_SPEED: u8 = 4;
 
+/// Ordered (Bayer) 4×4 dither threshold matrix — see `dither_erase`.
+pub const BAYER_4X4: [[u8; 4]; 4] = [
+    [0, 8, 2, 10],
+    [12, 4, 14, 6],
+    [3, 11, 1, 9],
+    [15, 7, 13, 5],
+];
+/// Number of distinct steps `dither_erase` supports (thresholds 0..=15,
+/// plus level=0 meaning "erase nothing").
+pub const DITHER_LEVELS: u8 = 17;
+
+/// Title screen sequence (see `draw_menu_intro`): the "presents" text
+/// dither-fades in, sits shown for a bit, dither-fades out, then the logo
+/// dither-fades in and sits with a blinking "press start" until the
+/// player presses a button, at which point it dither-fades out into the
+/// main menu (see `state_menu_intro`'s `fade_counter` handling for that
+/// last part).
+///
+/// Each fade steps through `DITHER_LEVELS` (17) levels, `DITHER_STEP_
+/// FRAMES` real frames apart (~0.85s per fade) — deliberate without being
+/// sluggish. These (and `global_counter`, which counts through all of
+/// them) are u16, not u8 — early on this was a u8 budget shared across 4
+/// phases here (splash fade-in, splash shown, splash fade-out, logo
+/// fade-in), which meant every request to make one phase last longer
+/// meant shaving frames off another to stay under 255. Widened once that
+/// became a recurring fight instead of a one-off.
+pub const DITHER_STEP_FRAMES: u8 = 3;
+pub const SPLASH_FADE_IN_FRAMES: u16 = DITHER_LEVELS as u16 * DITHER_STEP_FRAMES as u16;
+/// How long the splash sits fully visible once faded in, before fading
+/// back out, in frames at 60 Hz. Also (as `SPLASH_FRAMES`, the end of
+/// this phase) how long an impatient press-any-button skip is allowed to
+/// instantly jump to the main menu instead of interrupting a fade.
+pub const SPLASH_HOLD_FRAMES: u16 = 150;
+pub const SPLASH_FRAMES: u16 = SPLASH_FADE_IN_FRAMES + SPLASH_HOLD_FRAMES;
+pub const SPLASH_FADE_OUT_FRAMES: u16 = DITHER_LEVELS as u16 * DITHER_STEP_FRAMES as u16;
+pub const SPLASH_FADE_OUT_ENDS_AT: u16 = SPLASH_FRAMES + SPLASH_FADE_OUT_FRAMES;
+pub const LOGO_FADE_IN_FRAMES: u16 = DITHER_LEVELS as u16 * DITHER_STEP_FRAMES as u16;
+pub const LOGO_SHOWN_AT: u16 = SPLASH_FADE_OUT_ENDS_AT + LOGO_FADE_IN_FRAMES;
+
+/// Menu cursor hold-to-repeat timing, in frames at 60 Hz — how long a
+/// direction must be held before it starts auto-repeating, and how often
+/// it repeats after that. See `nav_repeat_fires`.
+pub const NAV_REPEAT_DELAY: u16 = 20;
+pub const NAV_REPEAT_INTERVAL: u16 = 6;
+
 /// Inn rest price.
 pub const INN_PRICE: u16 = 5;
 
@@ -105,7 +161,14 @@ pub const BATTLE_MAX_REWARDS: u8 = 3;
 pub enum GameState {
     MenuIntro = 0,
     MenuMain = 1,
-    MenuContinue = 2,
+    /// Unified "Play" entry point: shows all 3 save slots + Back. Picking a
+    /// filled slot loads it; picking an empty one starts a fresh game tied
+    /// to that slot. Was `MenuContinue` back when there was a separate
+    /// "New Game" menu item — kept the numeric value.
+    MenuPlay = 2,
+    /// Unreachable in normal play now that "New Game" isn't its own menu
+    /// item (see MenuPlay) — starting fresh goes straight to `GameNew`.
+    /// Left defined (harmless) rather than renumbering everything after it.
     MenuNew = 3,
     MenuSound = 4,
     MenuCredits = 5,
@@ -132,6 +195,13 @@ pub enum GameState {
     GameInn = 26,
     BattleRewards = 27,
     Reboot = 28,
+    /// "Delete this save? Y/N" — reached from MenuPlay's delete toggle.
+    ConfirmDeleteSave = 29,
+    /// "Quit? Y/N" — reached from the in-game Inventory menu's "Quit"
+    /// row. Yes leaves gameplay for the title/logo screen.
+    ConfirmQuit = 30,
+    /// "Exit game? Y/N" — reached from the main menu's "Exit" row.
+    ConfirmExit = 31,
 }
 
 impl GameState {
@@ -139,7 +209,7 @@ impl GameState {
         match v {
             0 => Self::MenuIntro,
             1 => Self::MenuMain,
-            2 => Self::MenuContinue,
+            2 => Self::MenuPlay,
             3 => Self::MenuNew,
             4 => Self::MenuSound,
             5 => Self::MenuCredits,
@@ -165,6 +235,9 @@ impl GameState {
             25 => Self::GameShop,
             26 => Self::GameInn,
             27 => Self::BattleRewards,
+            29 => Self::ConfirmDeleteSave,
+            30 => Self::ConfirmQuit,
+            31 => Self::ConfirmExit,
             _ => Self::Reboot,
         }
     }
@@ -512,6 +585,30 @@ impl Default for ArduventureSaveData {
     }
 }
 
+/// Number of Arduventure save slots.
+pub const ARDUVENTURE_SAVE_SLOTS: usize = 3;
+
+/// All save slots, persisted as a single flash entity (mirrors
+/// `celeste::CelesteSaveSlots`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ArduventureSaveSlots {
+    pub slots: [Option<ArduventureSaveData>; ARDUVENTURE_SAVE_SLOTS],
+}
+
+impl ArduventureSaveSlots {
+    pub const fn const_default() -> Self {
+        Self {
+            slots: [None; ARDUVENTURE_SAVE_SLOTS],
+        }
+    }
+}
+
+impl Default for ArduventureSaveSlots {
+    fn default() -> Self {
+        Self::const_default()
+    }
+}
+
 /// Text buffer size (matches original `textBox[75]`).
 pub const TEXT_BOX_SIZE: usize = 75;
 
@@ -519,6 +616,27 @@ pub const TEXT_BOX_SIZE: usize = 75;
 pub struct ArduventureGame {
     // ── Framebuffer ─────────────────────────────────────────────────
     pub fb: draw::Framebuffer,
+    /// Snapshot of `fb.buf` as of the previous `draw()` call *for each of
+    /// the firmware's two ping-ponged display buffers*, used by
+    /// `dirty_native_row_range()` to find how much of the frame actually
+    /// needs re-transmitting. `None` means "no prior frame for this
+    /// buffer" — treat everything as dirty.
+    ///
+    /// Must be per-buffer, not a single shared snapshot: the firmware
+    /// renders to only one back buffer per real tick, alternating between
+    /// them. A single snapshot compares against "whatever was last drawn
+    /// to either buffer" rather than "what's currently on the buffer
+    /// being rendered right now" — if the game's visuals change once and
+    /// then hold steady (e.g. the title screen's blinking "start" prompt
+    /// toggling on, then not changing again for several ticks), only the
+    /// buffer active on the tick of the actual change gets updated; the
+    /// other buffer never receives it, since the next tick's diff finds
+    /// no difference from the (now-matching) shared snapshot even though
+    /// that specific buffer still shows stale content. Symptom: animation
+    /// that changes state and holds appears frozen or intermittent
+    /// instead of reliably visible, depending on which buffer happens to
+    /// be "back" when the state actually changes.
+    prev_fb: [Option<[u8; draw::FB_SIZE]>; 2],
 
     // ── State machine ───────────────────────────────────────────────
     pub game_state: GameState,
@@ -530,7 +648,8 @@ pub struct ArduventureGame {
     pub enemy: Enemy,
 
     // ── Counters / flags ────────────────────────────────────────────
-    pub global_counter: u8,
+    /// u16, not u8 — see `SPLASH_FRAMES`'s doc comment for why.
+    pub global_counter: u16,
     pub current_letter: u8,
     pub cursor_x: u8,
     pub cursor_y: u8,
@@ -591,6 +710,14 @@ pub struct ArduventureGame {
     // ── Input ────────────────────────────────────────────────────────
     buttons: ButtonState,
     prev_buttons: ButtonState,
+    /// Consecutive real ticks each direction has been held, for menu
+    /// cursor hold-to-repeat (see `nav_repeat_fires`) — 0 while released,
+    /// 1 on the tick it's first pressed, incrementing every tick it stays
+    /// held.
+    up_held: u16,
+    down_held: u16,
+    left_held: u16,
+    right_held: u16,
 
     // ── Text ────────────────────────────────────────────────────────
     pub text_box: [u8; TEXT_BOX_SIZE],
@@ -603,11 +730,39 @@ pub struct ArduventureGame {
     /// Monotonic frame counter for render gating.
     total_frames: u32,
 
+    /// Set when the player confirms "Exit" on the main menu (via
+    /// `ConfirmExit`); consumed by the UI layer, which tears down the
+    /// session and returns to the games list. There's no pause menu — its
+    /// Save/Sound/Main Menu/Exit functionality lives in the main menu and
+    /// the in-game Inventory menu instead — so this is the only way to
+    /// leave Arduventure short of the firmware's own nav menu. (Inventory
+    /// also has an "Exit" row, but it just closes the menu like pressing
+    /// A — it doesn't set this.)
+    exit_requested: bool,
+    /// Where `GameState::MenuSound` (a shared "not implemented yet"
+    /// placeholder) returns to when closed, and which row to land the
+    /// cursor on there — it's reachable from both the main menu (row 1)
+    /// and the in-game Inventory menu (row 5).
+    sound_return_state: GameState,
+    sound_return_cursor: u8,
+
     // ── Save/load ───────────────────────────────────────────────────
-    /// Set when the player confirms a save; consumed by the UI layer.
-    pending_save: Option<ArduventureSaveData>,
-    /// Loaded save data (fed by the UI layer at startup); used by Continue.
-    loaded_save: Option<ArduventureSaveData>,
+    /// Set when the player confirms a save or delete for a slot; consumed
+    /// by the UI layer, which persists it under the slot index. `None` as
+    /// the payload means "delete this slot".
+    pending_save: Option<(u8, Option<ArduventureSaveData>)>,
+    /// All save slots (fed by the UI layer at startup, kept in sync on
+    /// save/delete); the source for both the save and load slot pickers.
+    save_slots: ArduventureSaveSlots,
+    /// Which slot the current playthrough is tied to — set on loading or
+    /// on starting fresh into an empty slot. Used to default the in-game
+    /// Save picker's cursor to the slot the player is already playing on.
+    active_slot: u8,
+    /// On `MenuPlay`, whether left/right has armed the highlighted slot
+    /// for deletion instead of loading it. Reset to `false` whenever the
+    /// cursor moves to a different row, so arming one slot can't carry
+    /// over and delete a different one by mistake.
+    slot_delete_selected: bool,
 }
 
 impl ArduventureGame {
@@ -661,7 +816,7 @@ impl ArduventureGame {
             battle_reward_numb: [0; 4],
 
             mini_cam_x: 0,
-            mini_cam_y: 176,
+            mini_cam_y: MINI_CAM_Y_MAX,
             cam_x: 0,
             cam_y: 0,
 
@@ -676,8 +831,13 @@ impl ArduventureGame {
 
             buttons: ButtonState::default(),
             prev_buttons: ButtonState::default(),
+            up_held: 0,
+            down_held: 0,
+            left_held: 0,
+            right_held: 0,
 
             fb: draw::Framebuffer::new(),
+            prev_fb: [None, None],
 
             text_box: [0; TEXT_BOX_SIZE],
             roll_text: false,
@@ -686,8 +846,13 @@ impl ArduventureGame {
             next_tick_ms: None,
             total_frames: 0,
 
+            exit_requested: false,
+            sound_return_state: GameState::MenuMain,
+            sound_return_cursor: 1,
             pending_save: None,
-            loaded_save: None,
+            save_slots: ArduventureSaveSlots::const_default(),
+            active_slot: 0,
+            slot_delete_selected: false,
         }
     }
 
@@ -699,6 +864,60 @@ impl ArduventureGame {
     /// Monotonic frame counter — increments every `update()` call.
     pub fn stamp(&self) -> u32 {
         self.total_frames
+    }
+
+    /// Render-gating key: changes only when something the display would
+    /// actually show has changed. `advance()` ticks (and thus `total_frames`)
+    /// happen at a fixed 60 Hz regardless of player input, so gating redraws
+    /// on the raw counter forces a full blit + panel transfer every tick even
+    /// standing still — the source of the idle CPU cost and most of the
+    /// tearing (constant whole-band SPI writes with no visual delta).
+    ///
+    /// Scoped to `GamePlaying` (the overworld and its dialogue box — see
+    /// below): every other state — menus, battle, transitions — keeps the
+    /// previous always-redraw-every-tick behavior, since they're visited far
+    /// less and enumerating their visual-affecting fields correctly would be
+    /// much riskier than the win is worth.
+    pub fn visual_dirty_key(&self) -> u64 {
+        if self.game_state != GameState::GamePlaying {
+            return self.total_frames as u64 | (1 << 56);
+        }
+        if self.found_something {
+            // Dialogue box: only the loaded sentence and how much of it is
+            // revealed affect the pixels (see advance_text_roll, called
+            // from state_game_playing() once per real tick) — this stops
+            // changing, and so stops forcing a redraw, once the text is
+            // fully shown and the player is just reading it. That's most
+            // of a dialogue's on-screen time, and was the dominant cost
+            // behind "CPU stays high while reading text".
+            let mut h: u64 = 0;
+            for term in [self.prev_sentence as u64, self.text_roll_amount as u64] {
+                h = h.wrapping_mul(0x100_0000_01b3).wrapping_add(term);
+            }
+            return h | (1 << 55);
+        }
+        // draw_player() advances player_frame every ANIMATION_SPEED frames
+        // while walking (and pins it to 1 the instant walking stops); mirror
+        // that cadence here instead of reading player_frame, which draw()
+        // itself mutates — this must be computed before draw() runs.
+        let walk_phase = self.frame_count / ANIMATION_SPEED as u32;
+        let mut h: u64 = 0;
+        for term in [
+            self.cam_x as u16 as u64,
+            self.cam_y as u16 as u64,
+            self.player_direction as u64,
+            self.player_walking as u64,
+            walk_phase as u64,
+            self.frame_boolean as u64,
+            // Drives eye-blink and NPC breath/hand-wave animation.
+            self.global_frame as u64,
+            self.npc.x as u16 as u64,
+            self.npc.y as u16 as u64,
+            self.npc.npc_type as u64,
+        ] {
+            h = h.wrapping_mul(0x100_0000_01b3).wrapping_add(term);
+        }
+        h | (1 << 56)
     }
 
     /// Snapshot the player into save data.
@@ -713,17 +932,26 @@ impl ArduventureGame {
         self.game_state = GameState::GamePlaying;
     }
 
-    /// Take a pending save (if one was triggered by the player) for
-    /// the UI layer to persist to flash.
-    pub fn take_pending_save(&mut self) -> Option<ArduventureSaveData> {
+    /// Take a pending save or delete (slot index + new value, if one was
+    /// triggered by the player) for the UI layer to persist to flash.
+    /// `None` as the value means the slot should be deleted.
+    pub fn take_pending_save(&mut self) -> Option<(u8, Option<ArduventureSaveData>)> {
         self.pending_save.take()
     }
 
-    /// Feed loaded save data from flash (called by UI layer at startup).
-    /// Sets `first_game = false` so the Continue option appears.
-    pub fn set_loaded_save(&mut self, data: ArduventureSaveData) {
-        self.loaded_save = Some(data);
-        self.first_game = false;
+    /// True (once) if the player selected "Exit" on the main menu, asking
+    /// to leave Arduventure entirely — the UI layer should tear down the
+    /// session and return to the games list.
+    pub fn take_exit_request(&mut self) -> bool {
+        core::mem::take(&mut self.exit_requested)
+    }
+
+    /// Feed loaded save slots from flash (called by the UI layer at
+    /// startup). Sets `first_game = false` if any slot has data, so the
+    /// Continue option appears.
+    pub fn set_loaded_saves(&mut self, slots: ArduventureSaveSlots) {
+        self.save_slots = slots;
+        self.first_game = !self.save_slots.slots.iter().any(Option::is_some);
     }
 
     /// Ticks game logic at a fixed 60 Hz rate, independent of poll rate.
@@ -753,57 +981,38 @@ impl ArduventureGame {
         &self.fb
     }
 
-    /// Draw a pause overlay on top of the current game frame.
-    /// `selected` is the highlighted menu item (0=RESUME, 1=RESTART, 2=QUIT).
-    pub fn draw_pause_overlay(&mut self, selected: usize) {
-        const ITEMS: [&[u8]; 3] = [
-            // RESUME:  R=18 E=5 S=19 U=21 M=13 E=5
-            &[18, 5, 19, 21, 13, 5],
-            // RESTART: R=18 E=5 S=19 T=20 A=1 R=18 T=20
-            &[18, 5, 19, 20, 1, 18, 20],
-            // QUIT:    Q=17 U=21 I=9 T=20
-            &[17, 21, 9, 20],
-        ];
-        const BOX_X: i16 = 24;
-        const BOX_Y: i16 = 8;
-        const BOX_W: i16 = 80;
-        const BOX_H: i16 = 48;
-        // White border
-        for x in BOX_X..BOX_X + BOX_W {
-            self.fb.set_pixel(x, BOX_Y, 1);
-            self.fb.set_pixel(x, BOX_Y + BOX_H - 1, 1);
-        }
-        for y in BOX_Y..BOX_Y + BOX_H {
-            self.fb.set_pixel(BOX_X, y, 1);
-            self.fb.set_pixel(BOX_X + BOX_W - 1, y, 1);
-        }
-        // Black interior
-        for y in (BOX_Y + 1)..(BOX_Y + BOX_H - 1) {
-            for x in (BOX_X + 1)..(BOX_X + BOX_W - 1) {
-                self.fb.set_pixel(x, y, 0);
+    /// Native (pre-scale) row range that changed since the *previous* call
+    /// to this method, or `None` if nothing did. Diffs `fb.buf` page by page
+    /// (each of the 8 pages covers 8 native rows) against a stored snapshot,
+    /// then updates that snapshot — so this must be called exactly once per
+    /// `draw()`, right after it, to shrink the SPI band the display task
+    /// re-transmits instead of always sending the full game viewport (the
+    /// source of visible tearing on big screen changes, e.g. opening a
+    /// dialogue box: only the changed rows need to move, not all 64).
+    /// `buf_idx` is which of the firmware's two ping-ponged display
+    /// buffers this draw is being transmitted to (0 or 1) — see
+    /// `prev_fb`'s doc comment for why this must be tracked per buffer.
+    pub fn dirty_native_row_range(&mut self, buf_idx: usize) -> Option<(i16, i16)> {
+        let prev = match &self.prev_fb[buf_idx] {
+            Some(p) => p,
+            None => {
+                self.prev_fb[buf_idx] = Some(self.fb.buf);
+                return Some((0, draw::FB_H as i16));
+            }
+        };
+        let mut first: Option<usize> = None;
+        let mut last: Option<usize> = None;
+        for page in 0..(draw::FB_H / 8) {
+            let start = page * draw::FB_W;
+            if self.fb.buf[start..start + draw::FB_W] != prev[start..start + draw::FB_W] {
+                first.get_or_insert(page);
+                last = Some(page);
             }
         }
-        // "PAUSED" title: P=16 A=1 U=21 S=19 E=5 D=4
-        let title: [u8; 6] = [16, 1, 21, 19, 5, 4];
-        let title_x = 64 - (title.len() as i16 * 6) / 2;
-        for (i, &glyph) in title.iter().enumerate() {
-            self.fb
-                .draw_font_glyph(title_x + i as i16 * 6, BOX_Y + 4, &data::FONT, glyph, true);
-        }
-        // Menu items
-        for (row, glyphs) in ITEMS.iter().enumerate() {
-            let y = BOX_Y + 18 + row as i16 * 10;
-            let label_x = 64 - (glyphs.len() as i16 * 6) / 2;
-            let color = row == selected;
-            // Draw "> " cursor for selected item
-            if row == selected {
-                self.fb
-                    .draw_font_glyph(label_x - 12, y, &data::FONT, 44, true);
-            }
-            for (i, &glyph) in glyphs.iter().enumerate() {
-                self.fb
-                    .draw_font_glyph(label_x + i as i16 * 6, y, &data::FONT, glyph, color);
-            }
+        self.prev_fb[buf_idx] = Some(self.fb.buf);
+        match (first, last) {
+            (Some(f), Some(l)) => Some(((f * 8) as i16, ((l + 1) * 8) as i16)),
+            _ => None,
         }
     }
 
@@ -823,7 +1032,7 @@ impl ArduventureGame {
         bg: [u8; 2],
     ) {
         let src = &self.fb.buf;
-        for page in 0..8usize {
+        for page in 0..(draw::FB_H / 8) {
             for x in 0..128usize {
                 let byte = src[x + page * 128];
                 for bit in 0..8usize {
@@ -880,21 +1089,27 @@ impl ArduventureGame {
             self.global_frame = self.global_frame.wrapping_add(1) % 80;
         }
 
+        // Hold-repeat counters — see `nav_up`/`nav_down`/etc.
+        self.up_held = if self.buttons.up { self.up_held.saturating_add(1) } else { 0 };
+        self.down_held = if self.buttons.down { self.down_held.saturating_add(1) } else { 0 };
+        self.left_held = if self.buttons.left { self.left_held.saturating_add(1) } else { 0 };
+        self.right_held = if self.buttons.right { self.right_held.saturating_add(1) } else { 0 };
+
         match self.game_state {
             GameState::MenuIntro => self.state_menu_intro(),
             GameState::MenuMain => self.state_menu_main(),
-            GameState::MenuContinue => {
-                if let Some(save) = self.loaded_save {
-                    self.player = save.to_player();
-                }
-                self.game_state = GameState::GamePlaying;
-            }
+            GameState::MenuPlay => self.state_menu_play(),
+            GameState::ConfirmDeleteSave => self.state_confirm_delete_save(),
+            GameState::ConfirmQuit => self.state_confirm_quit(),
+            GameState::ConfirmExit => self.state_confirm_exit(),
             GameState::MenuNew => self.state_menu_new(),
             GameState::MenuSound => {
-                // Sound is not implemented — just return to the main menu.
+                // Sound is not implemented — just return to wherever it was
+                // selected from (main menu row 1, or in-game Inventory row
+                // 5 — see `sound_return_state`/`sound_return_cursor`).
                 if self.just_pressed_b() || self.just_pressed_a() {
-                    self.game_state = GameState::MenuMain;
-                    self.cursor_y = GameState::MenuSound as u8;
+                    self.game_state = self.sound_return_state;
+                    self.cursor_y = self.sound_return_cursor;
                 }
             }
             GameState::MenuCredits => self.state_menu_credits(),
@@ -958,28 +1173,39 @@ impl ArduventureGame {
                 self.draw_people();
                 self.draw_player();
                 if self.found_something {
-                    let b_pressed = self.just_pressed_b();
-                    text::draw_rectangle(&mut self.fb, 0, 48, 130, 64, false);
-                    let r = text::draw_text_box(
+                    // Pure render — text_roll_amount/text_reset are advanced
+                    // in state_game_playing() now, once per real tick. See
+                    // that call site's comment for why.
+                    //
+                    // Box anchored to the bottom of the (now taller)
+                    // screen, not a hardcoded 48..64 -- that was the
+                    // original 64px canvas's bottom, but on the extended
+                    // 96px canvas it landed in the middle, overlapping the
+                    // player (now camera-centered further down the taller
+                    // viewport).
+                    text::draw_rectangle(&mut self.fb, 0, SCREEN_H - 16, 130, SCREEN_H, false);
+                    text::draw_text_box_at(
                         &mut self.fb,
                         &self.text_box,
-                        &text::DrawTextBoxParams {
-                            x: 4,
-                            y: 50,
-                            color: true,
-                            roll_text: true,
-                            text_roll_amount: self.text_roll_amount,
-                            b_just_pressed: b_pressed,
-                        },
+                        4,
+                        SCREEN_H - 14,
+                        true,
+                        self.text_roll_amount,
                     );
-                    self.text_roll_amount = r.text_roll_amount;
-                    self.text_reset = r.text_reset;
                 }
             }
             GameState::WalkingThroughDoor => {
                 self.draw_tiles();
                 self.draw_player();
-                self.show_fade_out_in();
+                // Closes toward the teleport at fade_counter==4 (see
+                // state_walking_through_door), then reopens — a
+                // triangular wave around the midpoint, using the same
+                // dither technique as the title screen's fades instead of
+                // TRANSITION_SET's tile wipe.
+                let distance = self.fade_counter.abs_diff(4);
+                let level =
+                    (DITHER_LEVELS - 1).saturating_sub(distance * (DITHER_LEVELS - 1) / 4);
+                self.dither_erase(level);
             }
             GameState::GameInventory => self.draw_game_inventory(),
             GameState::GameEquip => self.draw_game_equip(),
@@ -994,7 +1220,12 @@ impl ArduventureGame {
             GameState::GameBattle => self.draw_game_battle(),
             GameState::BattleRewards => self.draw_battle_rewards(),
             GameState::GameMap => self.draw_game_map(),
-            GameState::GameSave | GameState::GameSound | GameState::GameEnd => {
+            GameState::GameSave => self.draw_save_slots_screen(),
+            GameState::MenuPlay => self.draw_menu_play_screen(),
+            GameState::ConfirmDeleteSave => self.draw_confirm_delete_save(),
+            GameState::ConfirmQuit => self.draw_confirm_quit(),
+            GameState::ConfirmExit => self.draw_confirm_exit(),
+            GameState::GameSound | GameState::GameEnd => {
                 self.draw_yes_no_question();
             }
             GameState::GameOver => {
@@ -1031,6 +1262,10 @@ impl ArduventureGame {
 
     fn state_game_playing(&mut self) {
         self.previous_game_state = GameState::GamePlaying;
+        // Was a dialogue already showing *before* this tick's investigate
+        // calls run? Used below to keep the very press that opens a fresh
+        // dialogue from also being read as a skip/close press against it.
+        let was_showing_dialogue = self.found_something;
         self.update_people();
         self.update_player();
         self.check_region();
@@ -1068,8 +1303,6 @@ impl ArduventureGame {
                 self.investigating = true;
                 self.talking_with_npc = true;
             }
-        } else if self.just_pressed_any() && self.text_reset {
-            self.found_something = false;
         }
 
         // Investigation
@@ -1086,6 +1319,25 @@ impl ArduventureGame {
             self.investigate_objects(tile);
         }
 
+        // Text-box roll: advances self.text_roll_amount/self.text_reset
+        // once per real tick — was inside draw()'s draw_text_box call
+        // (mutating state as a side effect of drawing), which broke once
+        // found_something became render-gated (see visual_dirty_key and
+        // draw()'s found_something branch, which is now a pure reader of
+        // this state via text::draw_text_box_at). `was_showing_dialogue`
+        // stops the same press that opened this dialogue from being read
+        // again here as a skip/close press against it.
+        if self.found_something {
+            let fresh_press = was_showing_dialogue && self.just_pressed_b();
+            let (roll, reset) =
+                text::advance_text_roll(&self.text_box, self.text_roll_amount, fresh_press);
+            self.text_roll_amount = roll;
+            self.text_reset = reset;
+            if was_showing_dialogue && self.just_pressed_any() && self.text_reset {
+                self.found_something = false;
+            }
+        }
+
         // Map fog discovery
         self.discover_map();
         // Door check
@@ -1100,11 +1352,30 @@ impl ArduventureGame {
             self.game_state = GameState::WalkingThroughDoor;
         }
         self.check_cam();
+        self.advance_player_frame();
+    }
+
+    /// Walk-cycle advance: was inside draw_player() (once per Arduboy frame,
+    /// always drawn), but draw() is now only called when the display
+    /// actually redraws — it can run 0, 1, or 2+ times for a given
+    /// frame_count (buffer catch-up), so mutating animation state there
+    /// double-advances the cycle. Must run exactly once per real tick, so
+    /// it's called from state_game_playing()/state_walking_through_door()
+    /// instead; draw_player() only reads player_frame now.
+    fn advance_player_frame(&mut self) {
+        if self.player_walking {
+            if self.frame_count.is_multiple_of(ANIMATION_SPEED as u32) {
+                self.player_frame = (self.player_frame + 1) % 4;
+            }
+        } else {
+            self.player_frame = 1;
+        }
     }
 
     // ── WalkingThroughDoor state ─────────────────────────────────────
 
     fn state_walking_through_door(&mut self) {
+        self.advance_player_frame();
         if self.frame_count.is_multiple_of(8) {
             self.fade_counter += 1;
         }
@@ -1172,18 +1443,39 @@ impl ArduventureGame {
                     return;
                 }
                 _ => {
-                    // House NPC: "lots of monsters!"
-                    text::fill_with_sentence(
-                        &mut self.text_box,
-                        60,
-                        data::TEXT_ROLL,
-                        &mut self.text_roll_amount,
-                        &mut self.prev_sentence,
-                    );
+                    // House NPC: used to say "SAVE IN EXTRAS" (dictionary
+                    // sentence 60) — a leftover "Extras" menu category
+                    // that doesn't exist anymore now that Save lives
+                    // directly in the in-game Inventory menu. Replaced
+                    // with an accurate tip instead of dropping it.
+                    self.fill_house_npc_tip();
                 }
             }
         }
         self.talking_with_npc = false;
+    }
+
+    /// Replacement for the house NPC's old "SAVE IN EXTRAS" line (see
+    /// `investigate_people`) — built from raw glyphs, not a dictionary
+    /// sentence, since there's no dictionary entry for the new text.
+    /// Mirrors `fill_with_sentence`'s roll-reset bookkeeping (a fake
+    /// sentence index, 254, distinct from any real one and from 255 — the
+    /// "nothing shown yet" sentinel `prev_sentence` starts at) so the
+    /// rolling reveal still resets correctly the first time this shows.
+    fn fill_house_npc_tip(&mut self) {
+        const FAKE_SENTENCE_INDEX: u8 = 254;
+        if data::TEXT_ROLL && self.prev_sentence != FAKE_SENTENCE_INDEX {
+            self.text_roll_amount = 0;
+        }
+        self.prev_sentence = FAKE_SENTENCE_INDEX;
+        // "YOU CAN SAVE" NEWLINE "FROM THE MENU"
+        const MSG: [u8; 26] = [
+            25, 15, 21, 0, 3, 1, 14, 0, 19, 1, 22, 5, // YOU CAN SAVE
+            data::NEWLINE,
+            6, 18, 15, 13, 0, 20, 8, 5, 0, 13, 5, 14, 21, // FROM THE MENU
+        ];
+        self.text_box[1..1 + MSG.len()].copy_from_slice(&MSG);
+        self.text_box[0] = MSG.len() as u8;
     }
 
     fn investigate_objects(&mut self, object: u8) {
@@ -1442,7 +1734,10 @@ impl ArduventureGame {
         if self.player.game_triggers[3] & (1 << 3) != 0 {
             self.game_state = GameState::GameMap;
             self.mini_cam_x = ((self.player_reduced_x as i16 * 8) - 62).clamp(0, 128) as u8;
-            self.mini_cam_y = ((self.player_reduced_y as i16 * 8) - 30).clamp(0, 176) as u8;
+            // Was `- 30` against the original SCREEN_H=64 (roughly half);
+            // centers the same way in the taller window.
+            self.mini_cam_y = ((self.player_reduced_y as i16 * 8) - (SCREEN_H / 2) as i16)
+                .clamp(0, MINI_CAM_Y_MAX as i16) as u8;
         } else {
             text::fill_with_sentence(
                 &mut self.text_box,
@@ -1457,30 +1752,200 @@ impl ArduventureGame {
 
     // ── Menu states ──────────────────────────────────────────────────
 
+    /// Splash text (0..SPLASH_FRAMES) → logo wipes/fades in
+    /// (..LOGO_SHOWN_AT) → logo + blinking "press start". `fade_counter`
+    /// is reused here for the "press start" → main menu fade-out — it's
+    /// otherwise untouched by MenuIntro, and only starts counting once the
+    /// player has pressed start, so there's no overlap with its other
+    /// uses elsewhere in the game.
     fn state_menu_intro(&mut self) {
+        if self.fade_counter > 0 {
+            if self.frame_count.is_multiple_of(DITHER_STEP_FRAMES as u32) {
+                self.fade_counter += 1;
+            }
+            if self.fade_counter > DITHER_LEVELS {
+                self.fade_counter = 0;
+                self.global_counter = 0;
+                self.game_state = GameState::MenuMain;
+                self.cursor_y = 0;
+            }
+            return;
+        }
         if self.just_pressed_a() || self.just_pressed_b() {
-            self.global_counter = 0;
-            self.game_state = GameState::MenuMain;
-            self.cursor_y = GameState::MenuContinue as u8 + self.first_game as u8;
+            if self.global_counter < SPLASH_FRAMES {
+                // Still on the splash text -- skip straight to the main
+                // menu, no need for the logo's fade-out ceremony.
+                self.global_counter = 0;
+                self.game_state = GameState::MenuMain;
+                self.cursor_y = 0;
+            } else if self.global_counter >= LOGO_SHOWN_AT {
+                // "Press start" — begin the fade-out (see the fade_counter
+                // branch above).
+                self.fade_counter = 1;
+            }
+            // Mid fade-in: input is ignored until the logo settles.
+            return;
+        }
+        if self.global_counter < LOGO_SHOWN_AT {
+            // Was inside draw_menu_intro() — advancing this as a side
+            // effect of drawing meant it (harmlessly, but incorrectly)
+            // sped up whenever draw() ran more than once for the same
+            // real tick. Moved here for consistency with the rest of this
+            // pass; draw_menu_intro() only reads it now.
+            self.global_counter = self.global_counter.saturating_add(1);
         }
     }
 
+    /// Main menu: PLAY / SOUND / CREDITS — always all three now. There's
+    /// no more a hidden "Continue"/"New Game" split; MenuPlay covers both.
     fn state_menu_main(&mut self) {
-        let min_cursor = 2 + self.first_game as u8;
-        if self.just_pressed_up() && self.cursor_y > min_cursor {
-            self.cursor_y -= 1;
-        } else if self.just_pressed_down() && self.cursor_y < 5 {
-            self.cursor_y += 1;
+        const ITEMS: u8 = 4;
+        if self.nav_up() {
+            self.cursor_y = if self.cursor_y > 0 { self.cursor_y - 1 } else { ITEMS - 1 };
+        } else if self.nav_down() {
+            self.cursor_y = if self.cursor_y < ITEMS - 1 { self.cursor_y + 1 } else { 0 };
         } else if self.just_pressed_b() {
-            self.game_state = GameState::from_u8(self.cursor_y);
+            match self.cursor_y {
+                0 => self.game_state = GameState::MenuPlay,
+                1 => {
+                    self.sound_return_state = GameState::MenuMain;
+                    self.sound_return_cursor = 1;
+                    self.game_state = GameState::MenuSound;
+                }
+                2 => self.game_state = GameState::MenuCredits,
+                // Exit: there's no pause menu (see `exit_requested`'s doc
+                // comment) — this is the only way to leave the game short
+                // of the firmware's own nav menu, mirroring what the old
+                // pause menu's Quit item did. Asks for confirmation first.
+                _ => {
+                    self.game_state = GameState::ConfirmExit;
+                    self.cursor_yes_no_y = false; // default to "No"
+                }
+            }
             self.clear_cursor();
+        }
+    }
+
+    /// "Play" from the main menu: pick one of the 3 save slots, or Back
+    /// (row `ARDUVENTURE_SAVE_SLOTS`). `cursor_y` doubles as the row
+    /// index — reset to 0 by `clear_cursor()` on entry. Left/right arms a
+    /// filled slot for deletion instead of loading it
+    /// (`slot_delete_selected`); confirming an armed slot asks "are you
+    /// sure" instead of loading it straight away.
+    fn state_menu_play(&mut self) {
+        let back_row = ARDUVENTURE_SAVE_SLOTS as u8;
+        if self.nav_up() {
+            self.cursor_y = if self.cursor_y > 0 {
+                self.cursor_y - 1
+            } else {
+                back_row
+            };
+            self.slot_delete_selected = false;
+        } else if self.nav_down() {
+            self.cursor_y = if self.cursor_y < back_row {
+                self.cursor_y + 1
+            } else {
+                0
+            };
+            self.slot_delete_selected = false;
+        } else if (self.just_pressed_left() || self.just_pressed_right())
+            && self.cursor_y < back_row
+            && self.save_slots.slots[self.cursor_y as usize].is_some()
+        {
+            self.slot_delete_selected = !self.slot_delete_selected;
+        } else if self.just_pressed_a() {
+            self.game_state = GameState::MenuMain;
+            self.cursor_y = 0;
+            self.slot_delete_selected = false;
+        } else if self.just_pressed_b() {
+            if self.cursor_y == back_row {
+                self.game_state = GameState::MenuMain;
+                self.clear_cursor();
+                self.slot_delete_selected = false;
+                return;
+            }
+            let slot = self.cursor_y as usize;
+            if self.slot_delete_selected {
+                if self.save_slots.slots[slot].is_some() {
+                    self.cursor_yes_no_y = false; // default to "No"
+                    self.game_state = GameState::ConfirmDeleteSave;
+                    // cursor_y (the slot index) is intentionally left
+                    // alone — state_confirm_delete_save() reads it.
+                }
+            } else if let Some(save) = self.save_slots.slots[slot] {
+                self.active_slot = self.cursor_y;
+                self.load_save(&save);
+            } else {
+                // Empty slot: start a fresh game tied to it.
+                self.active_slot = self.cursor_y;
+                self.player = Player::new();
+                self.current_letter = 0;
+                self.game_state = GameState::GameNew;
+                self.clear_cursor();
+            }
+        }
+    }
+
+    /// "Delete this save? Y/N" — reached from MenuPlay's delete toggle.
+    /// Confirming clears the slot and returns to MenuPlay showing it as
+    /// EMPTY; declining just returns without changing anything.
+    fn state_confirm_delete_save(&mut self) {
+        self.buttons_up_down_a();
+        if self.just_pressed_b() {
+            if self.cursor_yes_no_y {
+                let slot = self.cursor_y as usize;
+                self.save_slots.slots[slot] = None;
+                self.pending_save = Some((self.cursor_y, None));
+            }
+            self.game_state = GameState::MenuPlay;
+            self.slot_delete_selected = false;
+            self.cursor_yes_no_y = false;
+        }
+    }
+
+    /// "Exit game? Y/N" — reached from the main menu's Exit row. Yes sets
+    /// `exit_requested` (see its doc comment); No returns to the main
+    /// menu, still on the Exit row.
+    fn state_confirm_exit(&mut self) {
+        self.buttons_up_down_a();
+        if self.just_pressed_b() {
+            if self.cursor_yes_no_y {
+                self.exit_requested = true;
+            } else {
+                self.game_state = GameState::MenuMain;
+                self.cursor_y = 3;
+            }
+            self.cursor_yes_no_y = false;
+        }
+    }
+
+    /// "Quit? Y/N" — reached from the in-game Inventory menu's Quit row.
+    /// Yes leaves gameplay for the title/logo screen (not the firmware
+    /// exit — that's MenuMain's own Exit row); No returns to Inventory,
+    /// still on the Quit row.
+    fn state_confirm_quit(&mut self) {
+        self.buttons_up_down_a();
+        if self.just_pressed_b() {
+            if self.cursor_yes_no_y {
+                // Jump straight to the logo being fully shown (skipping
+                // the splash entirely) — same as backing out of name
+                // entry, see state_game_new's cancel-to-first-letter
+                // branch.
+                self.game_state = GameState::MenuIntro;
+                self.global_counter = LOGO_SHOWN_AT;
+            } else {
+                self.game_state = GameState::GameInventory;
+                self.clear_cursor();
+                self.cursor_y = 6;
+            }
+            self.cursor_yes_no_y = false;
         }
     }
 
     fn state_menu_credits(&mut self) {
         if self.just_pressed_b() {
             self.game_state = GameState::MenuMain;
-            self.cursor_y = GameState::MenuContinue as u8 + self.first_game as u8;
+            self.cursor_y = 0;
         }
     }
 
@@ -1489,13 +1954,13 @@ impl ArduventureGame {
     }
 
     fn state_game_new(&mut self) {
-        if self.just_pressed_up() {
+        if self.nav_up() {
             self.cursor_y = if self.cursor_y > 0 {
                 self.cursor_y - 1
             } else {
                 4
             };
-        } else if self.just_pressed_down() {
+        } else if self.nav_down() {
             self.cursor_y = if self.cursor_y < 4 {
                 self.cursor_y + 1
             } else {
@@ -1542,8 +2007,10 @@ impl ArduventureGame {
                 }
                 self.current_letter -= 1;
             } else {
+                // Jump straight to the logo being fully shown, skipping
+                // the splash entirely.
                 self.game_state = GameState::MenuIntro;
-                self.global_counter = 255;
+                self.global_counter = LOGO_SHOWN_AT;
             }
         }
     }
@@ -1559,29 +2026,54 @@ impl ArduventureGame {
         if self.fade_counter == 2 {
             text::fill_with_name(&mut self.text_box, 23, &self.player.name);
         }
+        // Text-box roll: advances self.text_roll_amount/self.text_reset once
+        // per real tick — was inside draw_game_intro()'s draw_text_box call
+        // (mutating state as a side effect of drawing), which is unsafe
+        // once draw() isn't guaranteed to run exactly once per tick (see
+        // ArduventureGame::visual_dirty_key and draw_game_intro(), which is
+        // now a pure reader of this state via text::draw_text_box_at).
+        if self.fade_counter < 4 {
+            let (roll, reset) =
+                text::advance_text_roll(&self.text_box, self.text_roll_amount, self.just_pressed_b());
+            self.text_roll_amount = roll;
+            self.text_reset = reset;
+        }
         if self.just_pressed_b() && self.fade_counter < 4 && self.text_reset {
             self.fade_counter += 1;
             self.player_direction = Facing::South;
         }
         if self.fade_counter >= 4 {
-            if self.frame_count.is_multiple_of(6) {
+            // `fade_counter` here does double duty: 0..4 selects which of
+            // the 4 dialogue messages to show (37+fade_counter, above),
+            // and 4.. drives the world fade-in — DITHER_LEVELS steps,
+            // DITHER_STEP_FRAMES apart, same cadence as the title
+            // screen's fades (see draw_menu_intro).
+            if self.frame_count.is_multiple_of(DITHER_STEP_FRAMES as u32) {
                 self.fade_counter += 1;
             }
-            if self.fade_counter > 7 {
+            if self.fade_counter >= 4 + DITHER_LEVELS {
                 self.fade_counter = 0;
                 self.game_state = GameState::GamePlaying;
             }
         }
         self.check_cam();
+        self.advance_player_frame();
     }
 
     // ── Inventory/Equip/Stats/Map states ─────────────────────────────
 
+    /// Rows: 0=Items, 1=Equip, 2=Stats, 3=Map, 4=Save, 5=Sound, 6=Quit
+    /// (asks to confirm, then leaves gameplay for the title/logo screen —
+    /// not the firmware-level exit; that's MenuMain's own Exit row, which
+    /// asks its own confirmation) — see `draw_game_inventory` for the
+    /// matching labels.
     fn state_game_inventory(&mut self) {
-        if self.just_pressed_up() && self.cursor_y > 0 {
-            self.cursor_y -= 1;
-        } else if self.just_pressed_down() && self.cursor_y < 4 {
-            self.cursor_y += 1;
+        self.advance_player_frame();
+        const ROWS: u8 = 7;
+        if self.nav_up() {
+            self.cursor_y = if self.cursor_y > 0 { self.cursor_y - 1 } else { ROWS - 1 };
+        } else if self.nav_down() {
+            self.cursor_y = if self.cursor_y < ROWS - 1 { self.cursor_y + 1 } else { 0 };
         } else if self.just_pressed_a() {
             self.game_state = GameState::GamePlaying;
             self.text_box[0] = 0;
@@ -1590,12 +2082,24 @@ impl ArduventureGame {
                 0 => self.game_state = GameState::GameItems,
                 3 => self.open_minimap(),
                 4 => self.game_state = GameState::GameSave,
+                5 => {
+                    self.sound_return_state = GameState::GameInventory;
+                    self.sound_return_cursor = 5;
+                    self.game_state = GameState::MenuSound;
+                }
+                6 => {
+                    self.game_state = GameState::ConfirmQuit;
+                    self.cursor_yes_no_y = false; // default to "No"
+                }
                 _ => {
                     self.game_state =
                         GameState::from_u8(GameState::GameItems as u8 - 5 + self.cursor_y);
                 }
             }
             self.clear_cursor();
+            if self.game_state == GameState::GameSave {
+                self.cursor_yes_no_y = false; // default to "No"
+            }
         }
     }
 
@@ -1608,16 +2112,17 @@ impl ArduventureGame {
             self.mini_cam_y -= 2;
         } else if self.buttons.right && self.mini_cam_x < 128 {
             self.mini_cam_x += 2;
-        } else if self.buttons.down && self.mini_cam_y < 176 {
+        } else if self.buttons.down && self.mini_cam_y < MINI_CAM_Y_MAX {
             self.mini_cam_y += 2;
         }
     }
 
     fn state_game_equip(&mut self) {
-        if self.just_pressed_up() && self.cursor_y > 0 {
-            self.cursor_y -= 1;
-        } else if self.just_pressed_down() && self.cursor_y < 2 {
-            self.cursor_y += 1;
+        const ITEMS: u8 = 3; // Weapon / Armor / Amulet
+        if self.nav_up() {
+            self.cursor_y = if self.cursor_y > 0 { self.cursor_y - 1 } else { ITEMS - 1 };
+        } else if self.nav_down() {
+            self.cursor_y = if self.cursor_y < ITEMS - 1 { self.cursor_y + 1 } else { 0 };
         } else if self.just_pressed_a() {
             self.game_state = GameState::GameInventory;
             self.cursor_y = 1;
@@ -1643,14 +2148,12 @@ impl ArduventureGame {
 
     fn state_game_items_equip(&mut self) {
         if !self.yes_no {
-            if self.just_pressed_up() && self.cursor_y > 0 {
-                self.cursor_y -= 1;
-            } else if self.just_pressed_down() {
-                let state_offset = self.game_state as u8 - GameState::GameItems as u8;
-                let count = Self::bit_count(self.player.has_stuff[2 * state_offset as usize]);
-                if count > 0 && self.cursor_y < count - 1 {
-                    self.cursor_y += 1;
-                }
+            let state_offset = self.game_state as u8 - GameState::GameItems as u8;
+            let count = Self::bit_count(self.player.has_stuff[2 * state_offset as usize]);
+            if self.nav_up() && count > 0 {
+                self.cursor_y = if self.cursor_y > 0 { self.cursor_y - 1 } else { count - 1 };
+            } else if self.nav_down() && count > 0 {
+                self.cursor_y = if self.cursor_y < count - 1 { self.cursor_y + 1 } else { 0 };
             } else if self.just_pressed_a() {
                 self.cursor_y = if self.game_state == GameState::GameItems {
                     0
@@ -1696,10 +2199,18 @@ impl ArduventureGame {
             if self.just_pressed_a() {
                 self.game_state = GameState::GamePlaying;
                 self.question = false;
-            } else if self.just_pressed_up() && self.cursor_y > 0 {
-                self.cursor_y -= 1;
-            } else if self.just_pressed_down() && self.cursor_y < TOTAL_SHOP_ITEMS - 1 {
-                self.cursor_y += 1;
+            } else if self.nav_up() {
+                self.cursor_y = if self.cursor_y > 0 {
+                    self.cursor_y - 1
+                } else {
+                    TOTAL_SHOP_ITEMS - 1
+                };
+            } else if self.nav_down() {
+                self.cursor_y = if self.cursor_y < TOTAL_SHOP_ITEMS - 1 {
+                    self.cursor_y + 1
+                } else {
+                    0
+                };
             } else if self.just_pressed_b() {
                 if !self.question {
                     self.question = true;
@@ -1725,7 +2236,21 @@ impl ArduventureGame {
         self.player.health = self.player.health_total;
         self.player.magic = self.player.magic_total;
         if self.talking_with_npc {
-            // Text drawn in draw_game_inn
+            // Text-box roll: was inside draw_game_inn() (mutating state as
+            // a side effect of drawing) — moved here; draw_game_inn() is
+            // now a pure reader via text::draw_text_box_at. No skip-to-end
+            // here — the original never supported one for this screen
+            // either (b_just_pressed was hardcoded false); exit is via
+            // just_pressed_b() below, independent of the roll.
+            text::fill_with_sentence(
+                &mut self.text_box,
+                82,
+                data::TEXT_ROLL,
+                &mut self.text_roll_amount,
+                &mut self.prev_sentence,
+            );
+            let (roll, _reset) = text::advance_text_roll(&self.text_box, self.text_roll_amount, false);
+            self.text_roll_amount = roll;
         } else {
             if self.frame_count.is_multiple_of(16) {
                 self.fade_counter += 1;
@@ -2165,10 +2690,10 @@ impl ArduventureGame {
             self.cursor_x -= 1;
         } else if self.just_pressed_right() && self.cursor_x < 1 {
             self.cursor_x += 1;
-        } else if self.just_pressed_up() && self.cursor_y > 0 {
-            self.cursor_y -= 1;
-        } else if self.just_pressed_down() && self.cursor_y < 1 {
-            self.cursor_y += 1;
+        } else if self.nav_up() {
+            self.cursor_y = if self.cursor_y > 0 { self.cursor_y - 1 } else { 1 };
+        } else if self.nav_down() {
+            self.cursor_y = if self.cursor_y < 1 { self.cursor_y + 1 } else { 0 };
         } else if self.just_pressed_b() || self.just_pressed_a() {
             let state = self.cursor_x + 2 * self.cursor_y;
             match state {
@@ -2271,14 +2796,35 @@ impl ArduventureGame {
         }
     }
 
+    /// Save menu (reached from the inventory): pick which of the 3 slots
+    /// to save into. `cursor_y` doubles as the slot index — it's reset to
+    /// 0 by `clear_cursor()` on entry, from the inventory's transition
+    /// here. Overwrites whatever was already in the chosen slot, matching
+    /// the original single-slot game's no-confirm behavior.
+    /// Only ever saves to `active_slot` — the slot this playthrough is
+    /// already tied to. There is no slot picker here: overwriting a
+    /// *different* save from mid-playthrough would let one file clobber
+    /// another, which is exactly what the player doesn't want.
     fn state_game_save(&mut self) {
         self.buttons_up_down_a();
-        if self.just_pressed_b() {
-            if self.cursor_yes_no_y {
-                self.pending_save = Some(ArduventureSaveData::from_player(&self.player));
-            }
-            self.game_state = GameState::GameSound;
+        if self.just_pressed_a() {
+            self.game_state = GameState::GameInventory;
             self.cursor_yes_no_y = false;
+            self.clear_cursor();
+        } else if self.just_pressed_b() {
+            if self.cursor_yes_no_y {
+                let slot = self.active_slot;
+                let data = ArduventureSaveData::from_player(&self.player);
+                self.save_slots.slots[slot as usize] = Some(data);
+                self.pending_save = Some((slot, Some(data)));
+            }
+            // Straight back to Inventory either way — Sound and Main Menu
+            // now have their own rows there (see state_game_inventory), so
+            // there's no need to funnel a save through them on the way out.
+            self.game_state = GameState::GameInventory;
+            self.cursor_yes_no_y = false;
+            self.clear_cursor();
+            self.cursor_y = 4; // land back on the Save row
         }
     }
 
@@ -2295,7 +2841,7 @@ impl ArduventureGame {
         if self.just_pressed_b() {
             if self.cursor_yes_no_y {
                 self.game_state = GameState::MenuMain;
-                self.cursor_y = 3;
+                self.cursor_y = 0;
             } else {
                 self.game_state = GameState::GameInventory;
             }
@@ -2306,7 +2852,7 @@ impl ArduventureGame {
     fn state_game_over(&mut self) {
         if self.just_pressed_b() {
             self.game_state = GameState::MenuMain;
-            self.cursor_y = GameState::MenuContinue as u8 + self.first_game as u8;
+            self.cursor_y = 0;
         }
     }
 
@@ -2332,6 +2878,28 @@ impl ArduventureGame {
 
     fn just_pressed_right(&self) -> bool {
         self.buttons.right && !self.prev_buttons.right
+    }
+
+    /// True on the initial press, then again every `NAV_REPEAT_INTERVAL`
+    /// frames once held past `NAV_REPEAT_DELAY` — for menu cursor
+    /// hold-to-repeat. `held_frames` is one of `up_held`/`down_held`/etc.,
+    /// incremented once per real tick in `update()`.
+    fn nav_repeat_fires(held_frames: u16) -> bool {
+        held_frames == 1
+            || (held_frames > NAV_REPEAT_DELAY
+                && (held_frames - NAV_REPEAT_DELAY).is_multiple_of(NAV_REPEAT_INTERVAL))
+    }
+
+    /// Menu cursor "up" — fires on the initial press and then repeats
+    /// while held. Use for stepping a `cursor_y` list; use
+    /// `just_pressed_up()` instead for anything that should only ever
+    /// fire once per press (e.g. toggling a flag).
+    fn nav_up(&self) -> bool {
+        Self::nav_repeat_fires(self.up_held)
+    }
+
+    fn nav_down(&self) -> bool {
+        Self::nav_repeat_fires(self.down_held)
     }
 
     // ── Movement & Collision ─────────────────────────────────────────
@@ -2376,7 +2944,11 @@ impl ArduventureGame {
 
     fn check_cam(&mut self) {
         self.cam_x = self.player.x - 56;
-        self.cam_y = self.player.y - 24;
+        // Was `- 24` against the original 64px-tall canvas (24px visible
+        // above the player, 40 below). SCREEN_H grew by 32; split the
+        // extra evenly (+16 top, +16 bottom) rather than only extending
+        // one direction, so both "up" and "down" visibility improve.
+        self.cam_y = self.player.y - 40;
     }
 
     // ── NPC ───────────────────────────────────────────────────────────
@@ -2418,10 +2990,12 @@ impl ArduventureGame {
 
     fn draw_tiles(&mut self) {
         // The original loops use byte wrapping: `for (byte x = 128; x <= 128; x -= 16)`
-        // iterates 128, 112, 96, ..., 16, 0. Same for y with 64.
+        // iterates 128, 112, 96, ..., 16, 0. Same for y, up to SCREEN_H
+        // (extended from the original 64 — see draw::FB_H — so this now
+        // covers 2 more 16px tile rows than the original hardware did).
         let mut x: u8 = 128;
         loop {
-            let mut y: u8 = 64;
+            let mut y: u8 = SCREEN_H;
             loop {
                 let world_x = (self.cam_x + x as i16) as u16;
                 let world_y = (self.cam_y + y as i16) as u16;
@@ -2449,14 +3023,8 @@ impl ArduventureGame {
     }
 
     fn draw_player(&mut self) {
-        if self.player_walking {
-            if self.frame_count.is_multiple_of(ANIMATION_SPEED as u32) {
-                self.player_frame = (self.player_frame + 1) % 4;
-            }
-        } else {
-            self.player_frame = 1;
-        }
-
+        // player_frame is advanced in state_game_playing() (once per real
+        // tick) — see the comment there for why it can't live here anymore.
         let sprite_frame =
             data::ANIM_SEQ[self.player_frame as usize] + 3 * self.player_direction as u8;
         let px = self.player.x - self.cam_x + 2;
@@ -2495,24 +3063,40 @@ impl ArduventureGame {
         );
     }
 
-    fn show_fade_out_in(&mut self) {
-        let mut tx: u8 = 120;
-        let mut ty: u8 = 56;
-        loop {
-            self.fb.draw_erase(
-                tx as i16,
-                ty as i16,
-                &data::TRANSITION_SET,
-                self.fade_counter % 7,
-            );
-            if tx == 0 {
-                tx = 120;
-                if ty == 0 {
-                    break;
+    /// Progressively erases (turns off) pixels using an ordered (Bayer)
+    /// 4×4 dither: `level=0` erases nothing, `level=DITHER_LEVELS-1`
+    /// erases everything. Used for every fade in the game (title screen,
+    /// walking through doors, the game/inn intro fading in, the inn
+    /// fading back in) — previously each drew from `TRANSITION_SET`'s 7
+    /// tile-art frames (`show_fade_out_in`, now removed), unfamiliar,
+    /// unverified Arduboy pixel data whose actual visual pattern was
+    /// never confirmed, and didn't read as a clean fade when reused for
+    /// the title screen (looked like flashing/overlapping fade-in-and-out
+    /// instead). A dither is fully deterministic and monotonic (each
+    /// level's erased set is a strict superset of the previous level's),
+    /// which reliably
+    /// reads as a smooth dissolve on a 1-bit display, with much finer
+    /// granularity (17 steps vs 7). 128 and 96 (FB_W/FB_H) are both
+    /// multiples of 4, so the pattern tiles with no partial-tile seams.
+    /// Converts an elapsed-frame count (u16, since `global_counter` and the
+    /// title-sequence timing constants are u16 — see `SPLASH_FRAMES`'s doc
+    /// comment) into a dither level (u8, `dither_erase`'s domain), clamped
+    /// to `DITHER_LEVELS - 1`.
+    fn dither_progress(elapsed_frames: u16) -> u8 {
+        (elapsed_frames / DITHER_STEP_FRAMES as u16).min((DITHER_LEVELS - 1) as u16) as u8
+    }
+
+    fn dither_erase(&mut self, level: u8) {
+        for page in 0..(draw::FB_H / 8) {
+            for x in 0..draw::FB_W {
+                let mut erase_mask: u8 = 0;
+                for row in 0..8usize {
+                    let y = page * 8 + row;
+                    if BAYER_4X4[y & 3][x & 3] < level {
+                        erase_mask |= 1 << row;
+                    }
                 }
-                ty -= 8;
-            } else {
-                tx -= 8;
+                self.fb.buf[x + page * draw::FB_W] &= !erase_mask;
             }
         }
     }
@@ -2545,79 +3129,124 @@ impl ArduventureGame {
 
     fn draw_menu_intro(&mut self) {
         self.fb.fill(0);
-        if self.global_counter < 254 {
-            text::fill_with_sentence(
-                &mut self.text_box,
-                2,
-                false,
-                &mut self.text_roll_amount,
-                &mut self.prev_sentence,
-            );
-            text::draw_text_box(
-                &mut self.fb,
-                &self.text_box,
-                &text::DrawTextBoxParams {
-                    x: 31,
-                    y: 17,
-                    color: true,
-                    roll_text: false,
-                    text_roll_amount: 0,
-                    b_just_pressed: false,
-                },
-            );
-            self.global_counter = self.global_counter.saturating_add(1);
+        if self.fade_counter > 0 {
+            // Fading out to the main menu after "press start" — logo and
+            // the "start" prompt (no longer blinking — it was just
+            // vanishing instantly the moment start was pressed, rather
+            // than fading out with everything else) drawn fully, then
+            // progressively dither-erased over both together.
+            self.draw_title_logo();
+            self.draw_start_prompt();
+            let level = (self.fade_counter - 1).min(DITHER_LEVELS - 1);
+            self.dither_erase(level);
+        } else if self.global_counter < SPLASH_FADE_IN_FRAMES {
+            // Splash text fading in: same dither, run in reverse (max
+            // level → 0) so the text progressively appears instead of
+            // just showing up "out of the blue" the instant the game
+            // opens.
+            self.draw_splash_text();
+            let level = (DITHER_LEVELS - 1) - Self::dither_progress(self.global_counter);
+            self.dither_erase(level);
+        } else if self.global_counter < SPLASH_FRAMES {
+            self.draw_splash_text();
+        } else if self.global_counter < SPLASH_FADE_OUT_ENDS_AT {
+            // Splash text fading out: draw it fully, then progressively
+            // dither-erase over it (level 0 → max). `global_counter`
+            // drives this directly (not `fade_counter`, reserved for the
+            // exit fade above) since draw() can't mutate state.
+            self.draw_splash_text();
+            let level = Self::dither_progress(self.global_counter - SPLASH_FRAMES);
+            self.dither_erase(level);
+        } else if self.global_counter < LOGO_SHOWN_AT {
+            // Fading in: same dither, run in reverse (max level → 0) so
+            // the logo progressively appears instead of progressively
+            // disappearing.
+            self.draw_title_logo();
+            let level = (DITHER_LEVELS - 1)
+                - Self::dither_progress(self.global_counter - SPLASH_FADE_OUT_ENDS_AT);
+            self.dither_erase(level);
         } else {
-            self.fb
-                .draw_self_masked(52, 16, &data::TITLE_SWORD_GUARD, 0);
-            self.fb
-                .draw_self_masked(60, 0, &data::TITLE_SWORD_GRIP, 0);
-            self.fb.draw_self_masked(16, 24, &data::TITLE_TEXT, 0);
-            self.fb.draw_self_masked(61, 48, &data::TITLE_SWORD, 0);
+            self.draw_title_logo();
             if self.frame_count % 100 < 50 {
-                self.fb.draw_erase(61, 52, &data::TITLE_START_MASK, 0);
-                text::fill_with_word(&mut self.text_box, 0, 148);
-                text::draw_text_box(
-                    &mut self.fb,
-                    &self.text_box,
-                    &text::DrawTextBoxParams {
-                        x: 49,
-                        y: 53,
-                        color: true,
-                        roll_text: false,
-                        text_roll_amount: 0,
-                        b_just_pressed: false,
-                    },
-                );
+                self.draw_start_prompt();
             }
         }
     }
 
-    fn draw_menu_main(&mut self) {
-        let location_menu: u8 = if self.first_game { 2 } else { 8 };
-        self.fb.fill(0);
-        text::fill_with_sentence(
-            &mut self.text_box,
-            0,
-            false,
-            &mut self.text_roll_amount,
-            &mut self.prev_sentence,
-        );
-        if !self.first_game {
-            text::fill_with_word(&mut self.text_box, 1, 1);
-        }
+    /// The static logo art shared by the title screen's fade-in, idle,
+    /// and fade-out phases.
+    fn draw_title_logo(&mut self) {
+        self.fb.draw_self_masked(52, 16, &data::TITLE_SWORD_GUARD, 0);
+        self.fb.draw_self_masked(60, 0, &data::TITLE_SWORD_GRIP, 0);
+        self.fb.draw_self_masked(16, 24, &data::TITLE_TEXT, 0);
+        self.fb.draw_self_masked(61, 48, &data::TITLE_SWORD, 0);
+    }
+
+    /// "START" prompt under the logo — blinks while idle (see
+    /// `draw_menu_intro`'s final branch), but drawn statically (no blink
+    /// check) as part of the exit fade, so it fades out together with the
+    /// logo instead of vanishing the instant "start" is pressed.
+    fn draw_start_prompt(&mut self) {
+        self.fb.draw_erase(61, 52, &data::TITLE_START_MASK, 0);
+        text::fill_with_word(&mut self.text_box, 0, 148);
         text::draw_text_box(
             &mut self.fb,
             &self.text_box,
             &text::DrawTextBoxParams {
-                x: 40,
-                y: location_menu,
+                x: 49,
+                y: 53,
                 color: true,
                 roll_text: false,
                 text_roll_amount: 0,
                 b_just_pressed: false,
             },
         );
-        let cy = location_menu as i16 + (self.cursor_y as i16 - 2) * 12;
+    }
+
+    /// The "presents"-style splash text, shared by its shown and
+    /// fading-out phases.
+    fn draw_splash_text(&mut self) {
+        text::fill_with_sentence(
+            &mut self.text_box,
+            2,
+            false,
+            &mut self.text_roll_amount,
+            &mut self.prev_sentence,
+        );
+        text::draw_text_box(
+            &mut self.fb,
+            &self.text_box,
+            &text::DrawTextBoxParams {
+                x: 31,
+                y: 17,
+                color: true,
+                roll_text: false,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
+    }
+
+    /// PLAY / SOUND / CREDITS — fixed labels via direct glyphs, not the
+    /// sentence/word dictionary (that trick relied on a specific 3-line
+    /// template with an optional "CONTINUE" substitution built for the
+    /// old Continue/New Game split, which doesn't apply to this menu).
+    fn draw_menu_main(&mut self) {
+        self.fb.fill(0);
+        const PLAY: [u8; 4] = [16, 12, 1, 25];
+        const SOUND: [u8; 5] = [19, 15, 21, 14, 4];
+        const CREDITS: [u8; 7] = [3, 18, 5, 4, 9, 20, 19];
+        // EXIT: E=5 X=24 I=9 T=20.
+        const EXIT: [u8; 4] = [5, 24, 9, 20];
+        let items: [&[u8]; 4] = [&PLAY, &SOUND, &CREDITS, &EXIT];
+        for (row, label) in items.iter().enumerate() {
+            let y = 16 + row as i16 * 12;
+            for (i, &g) in label.iter().enumerate() {
+                self.fb
+                    .draw_font_glyph(40 + i as i16 * 6, y, &data::FONT, g, true);
+            }
+        }
+        let cy = 16 + self.cursor_y as i16 * 12;
         self.fb.draw_font_glyph(32, cy, &data::FONT, 44, true);
         self.fb.draw_font_glyph(90, cy, &data::FONT, 45, true);
     }
@@ -2666,6 +3295,17 @@ impl ArduventureGame {
             &mut self.prev_sentence,
         );
         text::fill_with_name(&mut self.text_box, 13, &self.player.name);
+        // Sentence 3 already contains an "END" label of its own (after
+        // "YOUR NAME?" and the typed-name slots, a run of NEWLINEs pushes
+        // it down to native (96, 69) — verified by tracing the decoded
+        // text_box, not guessed) for the 5th cursor row (cursor_y=4,
+        // cursor_x forced to 7 — see state_game_new) that confirms the
+        // name and moves on to GameIntro. A second, hand-drawn "END" was
+        // added here at one point without noticing this one already
+        // existed, producing two visible "END"s a few pixels apart.
+        // Removed the duplicate; the cursor's y for row 4 (below) now
+        // targets this pre-existing label directly instead of the
+        // regular per-row 10px step, which doesn't land on it.
         text::draw_text_box(
             &mut self.fb,
             &self.text_box,
@@ -2679,31 +3319,46 @@ impl ArduventureGame {
             },
         );
         let cx = 6 + self.cursor_x as i16 * 12;
-        let cy = 17 + self.cursor_y as i16 * 10;
+        let cy = if self.cursor_y == 4 { 69 } else { 17 + self.cursor_y as i16 * 10 };
         self.fb.draw_font_glyph(cx, cy, &data::FONT, 44, false);
     }
 
     fn draw_game_intro(&mut self) {
         if self.fade_counter < 4 {
-            let b_pressed = self.just_pressed_b();
+            // Pure render — text_roll_amount/text_reset are advanced in
+            // state_game_intro() now, once per real tick.
             self.fb.fill(0);
-            text::draw_rectangle(&mut self.fb, 0, 48, 130, 64, false);
-            let r = text::draw_text_box(
+            // y=SCREEN_H-16..SCREEN_H, not the old 48..64: that was the
+            // original 64px canvas's bottom, but on the taller 96px
+            // canvas it landed roughly where the player (camera-centered
+            // via check_cam's -40 offset, so on-screen around native
+            // y=32..48) renders, covering the intro text with the player
+            // sprite drawn just below.
+            text::draw_rectangle(&mut self.fb, 0, SCREEN_H - 16, 130, SCREEN_H, false);
+            text::draw_text_box_at(
                 &mut self.fb,
                 &self.text_box,
-                &text::DrawTextBoxParams {
-                    x: 4,
-                    y: 50,
-                    color: true,
-                    roll_text: true,
-                    text_roll_amount: self.text_roll_amount,
-                    b_just_pressed: b_pressed,
-                },
+                4,
+                SCREEN_H - 14,
+                true,
+                self.text_roll_amount,
             );
-            self.text_roll_amount = r.text_roll_amount;
-            self.text_reset = r.text_reset;
         } else {
-            self.show_fade_out_in();
+            // Fading the world in as gameplay starts — used to just wipe
+            // whatever was left over from the dialogue phase (a fully
+            // black screen with white text on it, so erasing it only
+            // ever faded to more black); the world itself never
+            // rendered here at all, so it just appeared instantly the
+            // moment fade_counter finished, "out of the blue". Now draws
+            // the world and dither-reveals it (dither_erase run in
+            // reverse — see draw_menu_intro's logo fade-in for the same
+            // technique). The player (drawn unconditionally below, after
+            // this branch) is deliberately not part of the dither — they're
+            // not something newly appearing, so fading them in alongside
+            // the world would look wrong.
+            self.draw_tiles();
+            let level = (DITHER_LEVELS - 1).saturating_sub(self.fade_counter - 4);
+            self.dither_erase(level);
         }
         self.draw_player();
     }
@@ -2711,38 +3366,60 @@ impl ArduventureGame {
     // ── Inventory/Stats/Map drawing ──────────────────────────────────
 
     fn draw_game_inventory(&mut self) {
+        // Redraw the world from scratch rather than assuming it's already
+        // correct in `self.fb` — true coming straight from GamePlaying
+        // (which just drew tiles), but false after visiting Stats/Objects
+        // (GameState::GameStats/GameObjects), which fully overwrite `fb`
+        // with their own content via `fb.fill()`. Without this, returning
+        // to Inventory from Stats showed stats/objects leftovers bleeding
+        // through the left (world) side of the panel.
+        self.draw_tiles();
         self.draw_player();
-        text::draw_rectangle(&mut self.fb, 83, 0, 130, 64, false);
-        text::fill_with_sentence(
-            &mut self.text_box,
-            4,
-            false,
-            &mut self.text_roll_amount,
-            &mut self.prev_sentence,
-        );
-        text::draw_text_box(
-            &mut self.fb,
-            &self.text_box,
-            &text::DrawTextBoxParams {
-                x: 93,
-                y: 5,
-                color: true,
-                roll_text: false,
-                text_roll_amount: 0,
-                b_just_pressed: false,
-            },
-        );
-        self.fb.draw_font_glyph(
-            86,
-            5 + self.cursor_y as i16 * 12,
-            &data::FONT,
-            44,
-            true,
-        );
+        // end_y = SCREEN_H (not the old hardcoded 64) -- draw_tiles() now
+        // paints the full extended height, so the panel erase must cover
+        // it too or leftover tile art shows through the panel's bottom.
+        text::draw_rectangle(&mut self.fb, 83, 0, 130, SCREEN_H, false);
+        // Built from raw glyphs (not the old 5-line dictionary sentence 4)
+        // so Sound/Quit could be added as their own rows without needing
+        // dictionary surgery — see draw_player_stats's similar rebuild,
+        // and state_game_inventory for what each row does.
+        const ITEMS: [u8; 5] = [9, 20, 5, 13, 19];
+        const EQUIP: [u8; 5] = [5, 17, 21, 9, 16];
+        const STATS: [u8; 5] = [19, 20, 1, 20, 19];
+        const MAP: [u8; 3] = [13, 1, 16];
+        const SAVE: [u8; 4] = [19, 1, 22, 5];
+        const SOUND: [u8; 5] = [19, 15, 21, 14, 4];
+        const QUIT: [u8; 4] = [17, 21, 9, 20];
+        let rows: [&[u8]; 7] =
+            [&ITEMS, &EQUIP, &STATS, &MAP, &SAVE, &SOUND, &QUIT];
+        // Was x=93/cursor=86 — the display crops native x>=124 (see
+        // ui/pages/arduventure.rs), and this panel's longer entries
+        // ("WEAPON"/"AMULET"-length, 6 chars = 36px) ran past that from
+        // x=93. Tightened as far left as the cursor glyph allows.
+        const X: i16 = 89;
+        const Y0: i16 = 2;
+        // 11px, not the equip/equip-family screens' 12px — 8 rows need to
+        // fit inside SCREEN_H=96 (was 5 rows, comfortably fit even the old
+        // 64px canvas at 12px/row).
+        const ROW_H: i16 = 11;
+        for (row, label) in rows.iter().enumerate() {
+            let y = Y0 + row as i16 * ROW_H;
+            for (i, &g) in label.iter().enumerate() {
+                self.fb.draw_font_glyph(X + i as i16 * 6, y, &data::FONT, g, true);
+            }
+        }
+        let cy = Y0 + self.cursor_y as i16 * ROW_H;
+        self.fb.draw_font_glyph(84, cy, &data::FONT, 44, true);
     }
 
     fn draw_game_equip(&mut self) {
-        text::draw_rectangle(&mut self.fb, 83, 0, 130, 64, false);
+        // See draw_game_inventory's comment — same staleness risk.
+        self.draw_tiles();
+        self.draw_player();
+        // end_y = SCREEN_H (not the old hardcoded 64) -- draw_tiles() now
+        // paints the full extended height, so the panel erase must cover
+        // it too or leftover tile art shows through the panel's bottom.
+        text::draw_rectangle(&mut self.fb, 83, 0, 130, SCREEN_H, false);
         text::fill_with_sentence(
             &mut self.text_box,
             10,
@@ -2750,11 +3427,12 @@ impl ArduventureGame {
             &mut self.text_roll_amount,
             &mut self.prev_sentence,
         );
+        // See draw_game_inventory's comment — same panel layout.
         text::draw_text_box(
             &mut self.fb,
             &self.text_box,
             &text::DrawTextBoxParams {
-                x: 93,
+                x: 89,
                 y: 5,
                 color: true,
                 roll_text: false,
@@ -2763,7 +3441,7 @@ impl ArduventureGame {
             },
         );
         self.fb.draw_font_glyph(
-            86,
+            84,
             5 + self.cursor_y as i16 * 12,
             &data::FONT,
             44,
@@ -2836,31 +3514,46 @@ impl ArduventureGame {
 
     fn draw_game_inn(&mut self) {
         if self.talking_with_npc {
-            text::draw_rectangle(&mut self.fb, 0, 48, 130, 64, false);
-            text::fill_with_sentence(
-                &mut self.text_box,
-                82,
-                data::TEXT_ROLL,
-                &mut self.text_roll_amount,
-                &mut self.prev_sentence,
-            );
-            text::draw_text_box(
+            // Pure render — text_roll_amount is advanced in
+            // state_game_inn() now, once per real tick.
+            //
+            // Box anchored to the bottom of the (now taller) screen, not
+            // the old 48..64 — see draw_game_intro's comment for why.
+            text::draw_rectangle(&mut self.fb, 0, SCREEN_H - 16, 130, SCREEN_H, false);
+            text::draw_text_box_at(
                 &mut self.fb,
                 &self.text_box,
-                &text::DrawTextBoxParams {
-                    x: 4,
-                    y: 50,
-                    color: true,
-                    roll_text: true,
-                    text_roll_amount: self.text_roll_amount,
-                    b_just_pressed: false,
-                },
+                4,
+                SCREEN_H - 14,
+                true,
+                self.text_roll_amount,
             );
         } else {
-            self.show_fade_out_in();
+            // Fading back into the world after sleeping — same latent
+            // issue as GameIntro had (see its comment): this only ever
+            // wiped whatever was left over from the dialogue phase, never
+            // actually drawing the world here, so it just appeared
+            // instantly once the fade counter finished. Now draws the
+            // world and dither-reveals it, player included (unlike
+            // GameIntro's fade-in, there's no "just arrived" moment to
+            // set the player apart from here — they were already
+            // standing in this room before the fade).
+            self.draw_tiles();
+            self.draw_player();
+            // fade_counter only ever reaches 0..=6 here (state_game_inn
+            // completes once it exceeds 6) — scale that up to the full
+            // dither range instead of using it directly, or the fade
+            // would never look more than ~37% closed before cutting over.
+            let progress = (self.fade_counter as u16 * (DITHER_LEVELS as u16 - 1) / 6) as u8;
+            let level = (DITHER_LEVELS - 1).saturating_sub(progress);
+            self.dither_erase(level);
         }
     }
 
+    // This function's text boxes start at x=4, not x=0 — the display
+    // crops native x<4 to fit 128px into 240px at 2x scale (see
+    // ui/pages/arduventure.rs), so x=0 clipped the first character or two
+    // of every battle message.
     fn draw_game_battle(&mut self) {
         if self.fade_counter < 6 {
             self.flash_screen(false);
@@ -2995,7 +3688,7 @@ impl ArduventureGame {
                         &mut self.fb,
                         &self.text_box,
                         &text::DrawTextBoxParams {
-                            x: 0,
+                            x: 4,
                             y: 52,
                             color: true,
                             roll_text: false,
@@ -3047,7 +3740,7 @@ impl ArduventureGame {
                             &mut self.fb,
                             &self.text_box,
                             &text::DrawTextBoxParams {
-                                x: 0,
+                                x: 4,
                                 y: 52,
                                 color: true,
                                 roll_text: false,
@@ -3072,7 +3765,7 @@ impl ArduventureGame {
                             &mut self.fb,
                             &self.text_box,
                             &text::DrawTextBoxParams {
-                                x: 0,
+                                x: 4,
                                 y: 52,
                                 color: true,
                                 roll_text: false,
@@ -3096,7 +3789,7 @@ impl ArduventureGame {
                         &mut self.fb,
                         &self.text_box,
                         &text::DrawTextBoxParams {
-                            x: 0,
+                            x: 4,
                             y: 52,
                             color: true,
                             roll_text: false,
@@ -3242,7 +3935,7 @@ impl ArduventureGame {
                         &mut self.fb,
                         &self.text_box,
                         &text::DrawTextBoxParams {
-                            x: 0,
+                            x: 4,
                             y: 52,
                             color: true,
                             roll_text: false,
@@ -3279,7 +3972,7 @@ impl ArduventureGame {
                     &mut self.fb,
                     &self.text_box,
                     &text::DrawTextBoxParams {
-                        x: 0,
+                        x: 4,
                         y: 2,
                         color: true,
                         roll_text: false,
@@ -3409,17 +4102,22 @@ impl ArduventureGame {
                 // Items: show quantity
                 if self.game_state == GameState::GameItems {
                     self.fb
-                        .draw_font_glyph(92, 9 + position_text as i16 * 6, &data::FONT, 24, false);
+                        .draw_font_glyph(80, 9 + position_text as i16 * 6, &data::FONT, 24, false);
                     text::fill_with_number(
                         &mut self.text_box,
                         0,
                         self.player.items_amount[i as usize] as i16,
                     );
+                    // items_amount is u8 (0-255) and has no enforced cap, so
+                    // a 3-digit count is possible; x=104 keeps even "255"
+                    // inside the display's crop boundary (native x>=124 is
+                    // invisible -- see ui/pages/arduventure.rs), unlike the
+                    // original x=116 which only had room for 1-2 digits.
                     text::draw_text_box(
                         &mut self.fb,
                         &self.text_box,
                         &text::DrawTextBoxParams {
-                            x: 116,
+                            x: 104,
                             y: 9 + position_text * 6,
                             color: false,
                             roll_text: false,
@@ -3558,7 +4256,9 @@ impl ArduventureGame {
                 b_just_pressed: false,
             },
         );
-        text::draw_rectangle(&mut self.fb, 0, 10, 130, 64, true);
+        // end_y = SCREEN_H (not 86) -- the second stat block now reaches
+        // the bottom of the extended screen (see draw_player_stats).
+        text::draw_rectangle(&mut self.fb, 0, 10, 130, SCREEN_H, true);
     }
 
     fn fill_with_player_stats(&mut self, start: u8, value: u8, total: u8) {
@@ -3570,7 +4270,7 @@ impl ArduventureGame {
     fn draw_player_stats(&mut self) {
         self.show_stats_title();
 
-        // First column: Gold, HP, MP, XP
+        // First block: Gold, HP, MP, XP
         text::fill_with_sentence(
             &mut self.text_box,
             6,
@@ -3578,7 +4278,10 @@ impl ArduventureGame {
             &mut self.text_roll_amount,
             &mut self.prev_sentence,
         );
-        text::fill_with_number(&mut self.text_box, 7, self.player.gold as i16);
+        // `gold` is u16 and grows unbounded (no cap on pickup); clamp
+        // before the i16 cast so `fill_with_number`'s negation of
+        // i16::MIN can't overflow-panic once gold passes 32767.
+        text::fill_with_number(&mut self.text_box, 7, self.player.gold.min(i16::MAX as u16) as i16);
         self.fill_with_player_stats(20, self.player.health, self.player.health_total);
         self.fill_with_player_stats(34, self.player.magic, self.player.magic_total);
         self.fill_with_player_stats(57, self.player.experience, EXP_TOTAL);
@@ -3595,32 +4298,49 @@ impl ArduventureGame {
             },
         );
 
-        // Second column: Level, ATK, DEF, SPD
-        text::fill_with_sentence(
-            &mut self.text_box,
-            7,
-            false,
-            &mut self.text_roll_amount,
-            &mut self.prev_sentence,
-        );
-        text::fill_with_number(&mut self.text_box, 5, self.player.level as i16);
-        text::fill_with_number(
-            &mut self.text_box,
-            16,
-            (self.player.attack as i16) + (self.player.attack_addition as i16),
-        );
-        text::fill_with_number(
-            &mut self.text_box,
-            26,
-            (self.player.defense as i16) + (self.player.defense_addition as i16),
-        );
-        text::fill_with_number(&mut self.text_box, 36, self.player.speed as i16);
+        // Second block: ATK, DEF, SPD, then Level last, at x=4 like the
+        // first block -- health_total/magic_total are u8 fields that
+        // saturate up to 255, and gold up to 5 digits, so a side-by-side
+        // column at x=84 could reach native x=137, well past the
+        // display's crop boundary (x>=124 is invisible, see
+        // ui/pages/arduventure.rs).
+        //
+        // Drawn as 4 independent single-line calls at fixed 8px-apart
+        // rows (64/72/80/88), not bundled into one multi-line text_box:
+        // (1) NEWLINE only advances y by 6px in draw_chars, but glyphs
+        // are 8px tall, so lines packed with a single NEWLINE overlapped
+        // by 2px and blurred together; (2) sentence 6's own 4th line
+        // ("EXP TO LV UP:", not just "XP:") uses a 3-newline gap and
+        // actually ends at native y=64, well past where this block used
+        // to start (y=46) -- it was overlapping the first block's last
+        // line, not just sitting close to it. Starting at y=64 clears
+        // that; 88+8=96 is the bottom of the extended screen, so this is
+        // the tightest layout that still fits without overlap.
+        self.draw_single_stat_line(64, 87, (self.player.attack as i16) + (self.player.attack_addition as i16)); // ATK
+        self.draw_single_stat_line(72, 88, (self.player.defense as i16) + (self.player.defense_addition as i16)); // DEF
+        self.draw_single_stat_line(80, 89, self.player.speed as i16); // SPD
+        self.draw_single_stat_line(88, 86, self.player.level as i16); // LV
+    }
+
+    /// Draws "`<word_index>`:`<value>`" as a single line at `(x=4, y)`.
+    /// See `draw_player_stats`'s second block for why each stat line is
+    /// drawn independently instead of bundled into one multi-line
+    /// `text_box`.
+    fn draw_single_stat_line(&mut self, y: u8, word_index: u8, value: i16) {
+        let mut pos: u8 = 1;
+        pos += text::fill_with_word(&mut self.text_box, pos, word_index);
+        if (pos as usize) < TEXT_BOX_SIZE {
+            self.text_box[pos as usize] = 42; // ':'
+        }
+        pos += 1;
+        pos += text::fill_with_number(&mut self.text_box, pos, value);
+        self.text_box[0] = pos - 1;
         text::draw_text_box(
             &mut self.fb,
             &self.text_box,
             &text::DrawTextBoxParams {
-                x: 84,
-                y: 14,
+                x: 4,
+                y,
                 color: false,
                 roll_text: false,
                 text_roll_amount: 0,
@@ -3731,10 +4451,18 @@ impl ArduventureGame {
         }
         let mcx = self.mini_cam_x as i16;
         let mcy = self.mini_cam_y as i16;
-        // Wrapping byte loops matching the original draw pattern
+        // Wrapping byte loops matching the original draw pattern. sy now
+        // goes up to SCREEN_H so the minimap fills the taller canvas, same
+        // as draw_tiles(). This raises the max chunk_y that get_map_fog()
+        // sees; MINI_CAM_Y_MAX (below, and at the other 2 mini_cam_y
+        // clamp sites) is reduced correspondingly to keep mcy+sy within
+        // the same total (and so the same reachable chunk_y range) as
+        // before this file grew SCREEN_H. get_map_fog() itself is also
+        // defensive now (see its doc comment) — this isn't relying on
+        // that alone, but it's the backstop if this bound is ever wrong.
         let mut sx: u8 = 128;
         loop {
-            let mut sy: u8 = 64;
+            let mut sy: u8 = SCREEN_H;
             loop {
                 let chunk_x = ((mcx + sx as i16) >> 3) as u8;
                 let chunk_y = ((mcy + sy as i16) >> 3) as u8;
@@ -3841,6 +4569,245 @@ impl ArduventureGame {
             .draw_font_glyph(98, arrow_y, &data::FONT, 44, true);
     }
 
+    /// In-game save picker (GameSave, reached from the inventory): title +
+    /// one row per slot, cursor arrow on the selected row (`cursor_y`).
+    /// No delete here — that's only offered from the main menu's Play
+    /// screen (`draw_menu_play_screen`). Built from raw glyph codes
+    /// (0=space, 1-26=A-Z, 27-36=0-9) rather than the text_box/dictionary
+    /// system — there's no existing sentence template for this screen,
+    /// and the content is tiny enough that direct glyphs are simpler than
+    /// composing one.
+    /// In-game Save (reached from Inventory) always targets `active_slot`
+    /// — no slot picker, see `state_game_save`. Shows what's currently in
+    /// that slot (so overwriting an existing save is visible) plus a Y/N
+    /// confirmation, mirroring `draw_confirm_delete_save`'s layout.
+    fn draw_save_slots_screen(&mut self) {
+        self.fb.fill(0);
+        // "SAVE?" = S=19 A=1 V=22 E=5 ?=40.
+        const PROMPT: [u8; 5] = [19, 1, 22, 5, 40];
+        let x0 = 64 - (PROMPT.len() as i16 * 6) / 2;
+        for (i, &g) in PROMPT.iter().enumerate() {
+            self.fb
+                .draw_font_glyph(x0 + i as i16 * 6, 12, &data::FONT, g, true);
+        }
+        let slot = self.save_slots.slots[self.active_slot as usize];
+        self.draw_slot_row(32, slot, false, false);
+
+        text::fill_with_sentence(
+            &mut self.text_box,
+            9,
+            false,
+            &mut self.text_roll_amount,
+            &mut self.prev_sentence,
+        );
+        text::draw_text_box(
+            &mut self.fb,
+            &self.text_box,
+            &text::DrawTextBoxParams {
+                x: 106,
+                y: 52,
+                color: true,
+                roll_text: false,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
+        let arrow_y = 52 + if self.cursor_yes_no_y { 0 } else { 6 };
+        self.fb
+            .draw_font_glyph(98, arrow_y, &data::FONT, 44, true);
+    }
+
+    /// Main menu's "Play" screen: the 3 save slots plus a Back row. No
+    /// title — the extra row needs the vertical space. Left/right arms a
+    /// filled slot for deletion (see `state_menu_play`); the armed row
+    /// shows " DEL" after its content so it's unambiguous before the
+    /// confirmation prompt.
+    fn draw_menu_play_screen(&mut self) {
+        self.fb.fill(0);
+        for i in 0..ARDUVENTURE_SAVE_SLOTS {
+            let y = 8 + i as i16 * 14;
+            let slot = self.save_slots.slots[i];
+            let selected = self.cursor_y as usize == i;
+            self.draw_slot_row(y, slot, selected, selected && self.slot_delete_selected);
+        }
+        let back_y = 8 + ARDUVENTURE_SAVE_SLOTS as i16 * 14;
+        if self.cursor_y as usize == ARDUVENTURE_SAVE_SLOTS {
+            // x=5, not 2 — the display crops native x<4 to fit 128px into
+            // 240px at 2x scale (see ui/pages/arduventure.rs); a glyph at
+            // x=2 would have its left couple of columns cut off. Matches
+            // the x=5 convention already used elsewhere in this file for
+            // this same cursor glyph.
+            self.fb.draw_font_glyph(5, back_y, &data::FONT, 44, true);
+        }
+        // "BACK" = B=2 A=1 C=3 K=11.
+        const BACK: [u8; 4] = [2, 1, 3, 11];
+        for (i, &g) in BACK.iter().enumerate() {
+            self.fb
+                .draw_font_glyph(12 + i as i16 * 6, back_y, &data::FONT, g, true);
+        }
+    }
+
+    /// One row of the save/play slot pickers: cursor arrow (if selected),
+    /// then either the save's name + level (plus " DEL" if armed for
+    /// deletion) or "EMPTY".
+    fn draw_slot_row(
+        &mut self,
+        y: i16,
+        slot: Option<ArduventureSaveData>,
+        selected: bool,
+        delete_armed: bool,
+    ) {
+        if selected {
+            // x=5, not 2 — see draw_menu_play_screen's Back-row cursor for why.
+            self.fb.draw_font_glyph(5, y, &data::FONT, 44, true);
+        }
+        let x0 = 12;
+        match slot {
+            None => {
+                // "EMPTY" = E=5 M=13 P=16 T=20 Y=25.
+                const EMPTY: [u8; 5] = [5, 13, 16, 20, 25];
+                for (i, &g) in EMPTY.iter().enumerate() {
+                    self.fb
+                        .draw_font_glyph(x0 + i as i16 * 6, y, &data::FONT, g, true);
+                }
+            }
+            Some(save) => {
+                let name_len = (save.name[0] as usize).min(5);
+                let mut x = x0;
+                for &g in save.name[1..1 + name_len].iter() {
+                    self.fb.draw_font_glyph(x, y, &data::FONT, g, true);
+                    x += 6;
+                }
+                x += 6; // space before the level
+                if save.level >= 10 {
+                    self.fb
+                        .draw_font_glyph(x, y, &data::FONT, 27 + (save.level / 10) % 10, true);
+                    x += 6;
+                }
+                self.fb
+                    .draw_font_glyph(x, y, &data::FONT, 27 + (save.level % 10), true);
+                x += 6;
+                if delete_armed {
+                    x += 6; // gap before the warning
+                    // "DEL" = D=4 E=5 L=12.
+                    const DEL: [u8; 3] = [4, 5, 12];
+                    for &g in DEL.iter() {
+                        self.fb.draw_font_glyph(x, y, &data::FONT, g, true);
+                        x += 6;
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Delete this save? Y/N" — reached from `draw_menu_play_screen`'s
+    /// delete toggle. Built the same way as the other custom screens
+    /// added in this pass: no dictionary entry exists for this prompt, so
+    /// it's drawn from direct glyphs; only the shared "Y/N" hint (used
+    /// by the Sound/End prompts too) still goes through the dictionary.
+    fn draw_confirm_delete_save(&mut self) {
+        self.fb.fill(0);
+        // "DELETE SAVE?" = D E L E T E (space) S A V E ?
+        const PROMPT: [u8; 12] = [4, 5, 12, 5, 20, 5, 0, 19, 1, 22, 5, 40];
+        let x0 = 64 - (PROMPT.len() as i16 * 6) / 2;
+        for (i, &g) in PROMPT.iter().enumerate() {
+            self.fb
+                .draw_font_glyph(x0 + i as i16 * 6, 20, &data::FONT, g, true);
+        }
+        text::fill_with_sentence(
+            &mut self.text_box,
+            9,
+            false,
+            &mut self.text_roll_amount,
+            &mut self.prev_sentence,
+        );
+        text::draw_text_box(
+            &mut self.fb,
+            &self.text_box,
+            &text::DrawTextBoxParams {
+                x: 106,
+                y: 40,
+                color: true,
+                roll_text: false,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
+        let arrow_y = 40 + if self.cursor_yes_no_y { 0 } else { 6 };
+        self.fb
+            .draw_font_glyph(98, arrow_y, &data::FONT, 44, true);
+    }
+
+    /// "Exit game? Y/N" — see `state_confirm_exit`. Same layout as
+    /// `draw_confirm_delete_save`.
+    fn draw_confirm_exit(&mut self) {
+        self.fb.fill(0);
+        // "EXIT GAME?" = E X I T (space) G A M E ?
+        const PROMPT: [u8; 10] = [5, 24, 9, 20, 0, 7, 1, 13, 5, 40];
+        let x0 = 64 - (PROMPT.len() as i16 * 6) / 2;
+        for (i, &g) in PROMPT.iter().enumerate() {
+            self.fb
+                .draw_font_glyph(x0 + i as i16 * 6, 20, &data::FONT, g, true);
+        }
+        text::fill_with_sentence(
+            &mut self.text_box,
+            9,
+            false,
+            &mut self.text_roll_amount,
+            &mut self.prev_sentence,
+        );
+        text::draw_text_box(
+            &mut self.fb,
+            &self.text_box,
+            &text::DrawTextBoxParams {
+                x: 106,
+                y: 40,
+                color: true,
+                roll_text: false,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
+        let arrow_y = 40 + if self.cursor_yes_no_y { 0 } else { 6 };
+        self.fb
+            .draw_font_glyph(98, arrow_y, &data::FONT, 44, true);
+    }
+
+    /// "Quit? Y/N" — see `state_confirm_quit`. Same layout as
+    /// `draw_confirm_exit`.
+    fn draw_confirm_quit(&mut self) {
+        self.fb.fill(0);
+        // "QUIT?" = Q U I T ?
+        const PROMPT: [u8; 5] = [17, 21, 9, 20, 40];
+        let x0 = 64 - (PROMPT.len() as i16 * 6) / 2;
+        for (i, &g) in PROMPT.iter().enumerate() {
+            self.fb
+                .draw_font_glyph(x0 + i as i16 * 6, 20, &data::FONT, g, true);
+        }
+        text::fill_with_sentence(
+            &mut self.text_box,
+            9,
+            false,
+            &mut self.text_roll_amount,
+            &mut self.prev_sentence,
+        );
+        text::draw_text_box(
+            &mut self.fb,
+            &self.text_box,
+            &text::DrawTextBoxParams {
+                x: 106,
+                y: 40,
+                color: true,
+                roll_text: false,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
+        let arrow_y = 40 + if self.cursor_yes_no_y { 0 } else { 6 };
+        self.fb
+            .draw_font_glyph(98, arrow_y, &data::FONT, 44, true);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────
 
     pub fn clear_cursor(&mut self) {
@@ -3894,6 +4861,757 @@ mod tests {
     }
 
     #[test]
+    fn set_loaded_saves_updates_first_game() {
+        let mut g = ArduventureGame::new();
+        assert!(g.first_game);
+
+        let mut slots = ArduventureSaveSlots::const_default();
+        slots.slots[1] = Some(ArduventureSaveData::default());
+        g.set_loaded_saves(slots);
+        assert!(!g.first_game);
+
+        g.set_loaded_saves(ArduventureSaveSlots::const_default());
+        assert!(g.first_game, "no slots filled should restore first_game");
+    }
+
+    #[test]
+    fn save_confirm_saves_into_active_slot_only() {
+        let mut g = game_at_start();
+        g.active_slot = 1;
+        g.save_slots.slots[0] = Some(ArduventureSaveData::default());
+        g.game_state = GameState::GameSave;
+        g.player.level = 5;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert!(g.cursor_yes_no_y, "up should select Yes");
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(48);
+
+        assert_eq!(g.game_state, GameState::GameInventory);
+        assert_eq!(g.cursor_y, 4, "should land back on the Save row");
+        let (slot, data) = g.take_pending_save().expect("save should be pending");
+        assert_eq!(slot, 1, "must save into active_slot, not slot 0");
+        assert_eq!(data.expect("save, not a delete").level, 5);
+        assert!(g.save_slots.slots[1].is_some());
+        assert!(
+            g.save_slots.slots[0].is_some(),
+            "slot 0 must be untouched — there is no picker to redirect the save"
+        );
+    }
+
+    #[test]
+    fn save_confirm_no_returns_to_inventory_without_saving() {
+        let mut g = game_at_start();
+        g.game_state = GameState::GameSave;
+        g.cursor_yes_no_y = false; // defaults to "No"
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+
+        assert_eq!(g.game_state, GameState::GameInventory);
+        assert!(
+            g.take_pending_save().is_none(),
+            "answering No must not create a save"
+        );
+    }
+
+    #[test]
+    fn save_confirm_cancel_returns_to_inventory_without_saving() {
+        let mut g = game_at_start();
+        g.game_state = GameState::GameSave;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            a: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+
+        assert_eq!(g.game_state, GameState::GameInventory);
+        assert!(
+            g.take_pending_save().is_none(),
+            "cancel must not create a save"
+        );
+    }
+
+    #[test]
+    fn menu_play_loads_selected_slot() {
+        let mut g = ArduventureGame::new();
+        let mut save = ArduventureSaveData::default();
+        save.level = 7;
+        save.x = 500;
+        save.y = 600;
+        let mut slots = ArduventureSaveSlots::const_default();
+        slots.slots[2] = Some(save);
+        g.set_loaded_saves(slots);
+        assert!(!g.first_game);
+
+        g.game_state = GameState::MenuPlay;
+        g.cursor_y = 0;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.cursor_y, 2);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(80);
+
+        assert_eq!(g.game_state, GameState::GamePlaying);
+        assert_eq!(g.player.level, 7);
+        assert_eq!(g.player.x, 500);
+        assert_eq!(g.player.y, 600);
+        assert_eq!(g.active_slot, 2);
+    }
+
+    #[test]
+    fn menu_play_empty_slot_starts_a_fresh_game_tied_to_that_slot() {
+        let mut g = ArduventureGame::new();
+        let mut slots = ArduventureSaveSlots::const_default();
+        slots.slots[1] = Some(ArduventureSaveData::default());
+        g.set_loaded_saves(slots);
+
+        g.game_state = GameState::MenuPlay;
+        g.cursor_y = 0; // slot 0 is empty
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+
+        assert_eq!(
+            g.game_state,
+            GameState::GameNew,
+            "picking an empty slot should start name entry for a new game"
+        );
+        assert_eq!(g.active_slot, 0);
+        assert_eq!(g.current_letter, 0);
+    }
+
+    #[test]
+    fn menu_play_cursor_wraps_through_back_row() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuPlay;
+        g.cursor_y = 0;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(
+            g.cursor_y, ARDUVENTURE_SAVE_SLOTS as u8,
+            "up from slot 0 should wrap to the Back row"
+        );
+
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.cursor_y, 0, "down from the Back row should wrap to slot 0");
+    }
+
+    /// Checks up-wraps-to-last and down-wraps-to-first for a `cursor_y`
+    /// list menu. `set_state` prepares the game and returns the expected
+    /// last row index.
+    fn assert_cursor_wraps(mut g: ArduventureGame, last: u8) {
+        g.cursor_y = 0;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(g.cursor_y, last, "up from row 0 should wrap to the last row");
+
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.cursor_y, 0, "down from the last row should wrap to row 0");
+    }
+
+    /// Holding a direction (not just tapping it) should keep moving the
+    /// cursor: an initial step on press, then repeated steps every
+    /// `NAV_REPEAT_INTERVAL` frames once held past `NAV_REPEAT_DELAY`.
+    #[test]
+    fn menu_cursor_repeats_while_held() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuMain;
+        g.cursor_y = 0;
+        g.advance(0);
+        g.advance(16);
+
+        // Exact FRAME_MS (16ms) steps from here on so each `advance` call
+        // ticks exactly once, with no drift -- needed to land on precise
+        // held_frames values.
+        let mut ms: u64 = 16;
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        ms += 16;
+        g.advance(ms); // held_frames == 1: initial press fires
+        assert_eq!(g.cursor_y, 1, "initial press should step once");
+
+        // Held frames 2..=25: below NAV_REPEAT_DELAY (20), or not yet on a
+        // repeat interval boundary -- must not fire again.
+        for _ in 2..=25u16 {
+            ms += 16;
+            g.advance(ms);
+        }
+        assert_eq!(
+            g.cursor_y, 1,
+            "should not repeat again until past the repeat delay"
+        );
+
+        // Held frame 26 = NAV_REPEAT_DELAY(20) + NAV_REPEAT_INTERVAL(6):
+        // first repeat fire.
+        ms += 16;
+        g.advance(ms);
+        assert_eq!(g.cursor_y, 2, "should auto-repeat once past the delay");
+
+        // Releasing resets the hold counter -- a fresh tap is a single step.
+        g.set_buttons(ButtonState::default());
+        ms += 16;
+        g.advance(ms);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        ms += 16;
+        g.advance(ms);
+        assert_eq!(g.cursor_y, 3, "a fresh tap after releasing should step exactly once");
+    }
+
+    #[test]
+    fn menu_main_cursor_wraps() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuMain;
+        assert_cursor_wraps(g, 3);
+    }
+
+    #[test]
+    fn inventory_cursor_wraps() {
+        let mut g = game_at_start();
+        g.game_state = GameState::GameInventory;
+        assert_cursor_wraps(g, 6);
+    }
+
+    #[test]
+    fn equip_cursor_wraps() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameEquip;
+        assert_cursor_wraps(g, 2);
+    }
+
+    #[test]
+    fn shop_cursor_wraps() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameShop;
+        assert_cursor_wraps(g, TOTAL_SHOP_ITEMS - 1);
+    }
+
+    #[test]
+    fn items_list_cursor_wraps_by_owned_count() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameItems;
+        g.player.has_stuff[0] = 0b0000_0111; // 3 items owned
+        assert_cursor_wraps(g, 2);
+    }
+
+    #[test]
+    fn battle_menu_cursor_wraps() {
+        let mut g = battle_game();
+        g.setup_battle();
+        g.battle_progress = BattleState::Start;
+        g.fade_counter = 6; // past the fade-in -- see state_game_battle
+        g.cursor_y = 0;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(g.cursor_y, 1, "up from row 0 should wrap to row 1");
+
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.cursor_y, 0, "down from row 1 should wrap to row 0");
+    }
+
+    #[test]
+    fn menu_play_back_row_returns_to_main_menu() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuPlay;
+        g.cursor_y = ARDUVENTURE_SAVE_SLOTS as u8;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+
+        assert_eq!(g.game_state, GameState::MenuMain);
+    }
+
+    #[test]
+    fn menu_play_cancel_returns_to_main_menu() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuPlay;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            a: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+
+        assert_eq!(g.game_state, GameState::MenuMain);
+    }
+
+    #[test]
+    fn menu_play_left_right_arms_delete_only_on_filled_slots() {
+        let mut g = ArduventureGame::new();
+        let mut slots = ArduventureSaveSlots::const_default();
+        slots.slots[0] = Some(ArduventureSaveData::default());
+        g.set_loaded_saves(slots);
+
+        g.game_state = GameState::MenuPlay;
+        g.cursor_y = 0; // filled
+        g.advance(0);
+        g.advance(16);
+        g.set_buttons(ButtonState {
+            right: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert!(g.slot_delete_selected, "left/right should arm a filled slot");
+
+        // Moving to a different row must disarm it.
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert!(
+            !g.slot_delete_selected,
+            "changing rows must disarm delete on the old row"
+        );
+
+        // Slot 1 is empty: left/right should not arm it.
+        g.set_buttons(ButtonState::default());
+        g.advance(80);
+        g.set_buttons(ButtonState {
+            right: true,
+            ..ButtonState::default()
+        });
+        g.advance(96);
+        assert!(
+            !g.slot_delete_selected,
+            "left/right must not arm an empty slot"
+        );
+    }
+
+    #[test]
+    fn delete_flow_confirm_removes_the_save() {
+        let mut g = ArduventureGame::new();
+        let mut slots = ArduventureSaveSlots::const_default();
+        slots.slots[0] = Some(ArduventureSaveData::default());
+        g.set_loaded_saves(slots);
+
+        g.game_state = GameState::MenuPlay;
+        g.cursor_y = 0;
+        g.slot_delete_selected = true;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(g.game_state, GameState::ConfirmDeleteSave);
+        assert!(!g.cursor_yes_no_y, "should default to No");
+
+        // Move to "Yes" and confirm.
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(48);
+        assert!(g.cursor_yes_no_y);
+        g.set_buttons(ButtonState::default());
+        g.advance(64);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(80);
+
+        assert_eq!(g.game_state, GameState::MenuPlay);
+        assert!(g.save_slots.slots[0].is_none());
+        assert!(!g.slot_delete_selected);
+        let (slot, value) = g.take_pending_save().expect("delete should be pending");
+        assert_eq!(slot, 0);
+        assert!(value.is_none(), "a delete is a pending write of None");
+    }
+
+    #[test]
+    fn delete_flow_decline_keeps_the_save() {
+        let mut g = ArduventureGame::new();
+        let mut slots = ArduventureSaveSlots::const_default();
+        slots.slots[0] = Some(ArduventureSaveData::default());
+        g.set_loaded_saves(slots);
+
+        g.game_state = GameState::ConfirmDeleteSave;
+        g.cursor_y = 0;
+        g.cursor_yes_no_y = false; // "No"
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+
+        assert_eq!(g.game_state, GameState::MenuPlay);
+        assert!(g.save_slots.slots[0].is_some(), "declining must not delete");
+        assert!(g.take_pending_save().is_none());
+    }
+
+    #[test]
+    fn main_menu_always_shows_all_three_items_regardless_of_saves() {
+        let mut g = ArduventureGame::new();
+        assert!(g.first_game);
+        g.game_state = GameState::MenuMain;
+        g.cursor_y = 0;
+        g.advance(0);
+        g.advance(16);
+
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            down: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.cursor_y, 2, "should be able to reach CREDITS (item 2)");
+    }
+
+    #[test]
+    fn draw_save_slots_screen_does_not_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameSave;
+        g.draw();
+        g.save_slots.slots[0] = Some(ArduventureSaveData::default());
+        g.draw();
+    }
+
+    #[test]
+    fn draw_menu_play_screen_does_not_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuPlay;
+        g.draw();
+        g.save_slots.slots[0] = Some(ArduventureSaveData::default());
+        g.draw();
+        g.slot_delete_selected = true;
+        g.draw();
+        g.cursor_y = ARDUVENTURE_SAVE_SLOTS as u8; // Back row
+        g.draw();
+    }
+
+    #[test]
+    fn draw_confirm_delete_save_does_not_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::ConfirmDeleteSave;
+        g.draw();
+        g.cursor_yes_no_y = true;
+        g.draw();
+    }
+
+    #[test]
+    fn draw_confirm_exit_does_not_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::ConfirmExit;
+        g.cursor_yes_no_y = false;
+        g.draw();
+        g.cursor_yes_no_y = true;
+        g.draw();
+    }
+
+    #[test]
+    fn draw_confirm_quit_does_not_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::ConfirmQuit;
+        g.cursor_yes_no_y = false;
+        g.draw();
+        g.cursor_yes_no_y = true;
+        g.draw();
+    }
+
+    #[test]
+    fn draw_menu_main_does_not_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuMain;
+        for cursor in 0..4 {
+            g.cursor_y = cursor;
+            g.draw();
+        }
+    }
+
+    /// There's no pause menu, so "Exit" (main menu row 3) is the only way
+    /// to leave Arduventure short of the firmware's own nav menu — the UI
+    /// layer polls `take_exit_request()` once per tick and tears the
+    /// session down when it sees `true`.
+    #[test]
+    fn menu_main_exit_sets_and_take_exit_request_consumes_it_once() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuMain;
+        g.cursor_y = 3;
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(0);
+        g.advance(16);
+
+        // Selecting Exit asks for confirmation first, defaulting to "No".
+        assert_eq!(g.game_state, GameState::ConfirmExit);
+        assert!(!g.cursor_yes_no_y);
+
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert!(g.cursor_yes_no_y, "up should select Yes");
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(48);
+
+        assert!(g.take_exit_request(), "confirming Yes should request exit");
+        assert!(
+            !g.take_exit_request(),
+            "take_exit_request must consume the flag, not just peek it"
+        );
+    }
+
+    #[test]
+    fn menu_main_exit_confirm_no_cancels_and_stays_on_exit_row() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuMain;
+        g.cursor_y = 3;
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(0);
+        g.advance(16);
+        assert_eq!(g.game_state, GameState::ConfirmExit);
+
+        // Release B before pressing it again -- just_pressed_b() needs a
+        // fresh edge, not a still-held button.
+        g.set_buttons(ButtonState::default());
+        g.advance(32);
+        // cursor_yes_no_y already defaults to "No" -- just confirm it.
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(48);
+
+        assert_eq!(g.game_state, GameState::MenuMain);
+        assert_eq!(g.cursor_y, 3, "should land back on the Exit row");
+        assert!(!g.take_exit_request(), "answering No must not exit");
+    }
+
+    /// Sound is reachable from both the main menu (row 1) and the in-game
+    /// Inventory menu (row 5); closing it must return to wherever it was
+    /// opened from, not always the main menu. This also covers a latent
+    /// bug where the old code set `cursor_y = GameState::MenuSound as u8`
+    /// (4, the enum discriminant) instead of the menu row (1) — out of
+    /// range for the 4-item main menu.
+    #[test]
+    fn sound_returns_to_where_it_was_opened_from() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuMain;
+        g.cursor_y = 1;
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(0);
+        g.advance(16);
+        assert_eq!(g.game_state, GameState::MenuSound);
+
+        g.set_buttons(ButtonState::default());
+        g.advance(32);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(48);
+        assert_eq!(g.game_state, GameState::MenuMain);
+        assert_eq!(g.cursor_y, 1);
+
+        let mut g = game_at_start();
+        g.game_state = GameState::GameInventory;
+        g.cursor_y = 5;
+        g.advance(0);
+        g.advance(16);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(g.game_state, GameState::MenuSound);
+
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.game_state, GameState::GameInventory);
+        assert_eq!(g.cursor_y, 5);
+    }
+
+    /// Quit (Inventory row 6, replacing the old separate Menu/Exit rows)
+    /// asks for confirmation, then leaves gameplay for the title/logo
+    /// screen — not the firmware-level exit (that's MenuMain's own Exit
+    /// row, via `ConfirmExit`, asking its own separate confirmation).
+    #[test]
+    fn inventory_quit_row_confirms_then_goes_to_logo_screen() {
+        let mut g = game_at_start();
+        g.game_state = GameState::GameInventory;
+        g.cursor_y = 6; // Quit
+        g.advance(0);
+        g.advance(16);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(g.game_state, GameState::ConfirmQuit);
+        assert!(!g.cursor_yes_no_y, "should default to No");
+        assert!(!g.take_exit_request(), "must not request a firmware-level exit");
+
+        // No cancels back to Inventory, still on the Quit row.
+        g.set_buttons(ButtonState::default());
+        g.advance(48);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(64);
+        assert_eq!(g.game_state, GameState::GameInventory);
+        assert_eq!(g.cursor_y, 6);
+
+        // Yes leaves for the logo screen, not the firmware exit.
+        g.cursor_y = 6;
+        g.set_buttons(ButtonState::default());
+        g.advance(80);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(96);
+        assert_eq!(g.game_state, GameState::ConfirmQuit);
+        g.set_buttons(ButtonState {
+            up: true,
+            ..ButtonState::default()
+        });
+        g.advance(112);
+        assert!(g.cursor_yes_no_y);
+        g.set_buttons(ButtonState::default());
+        g.advance(128);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(144);
+        assert_eq!(g.game_state, GameState::MenuIntro, "should go to the logo screen");
+        assert_eq!(g.global_counter, LOGO_SHOWN_AT, "should skip straight to the logo");
+        assert!(!g.take_exit_request(), "must not request a firmware-level exit");
+    }
+
+    #[test]
+    fn draw_game_inventory_all_rows_no_panic() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameInventory;
+        for cursor in 0..7 {
+            g.cursor_y = cursor;
+            g.draw();
+        }
+    }
+
+    #[test]
     fn advance_increments_frame_count() {
         let mut g = ArduventureGame::new();
         assert_eq!(g.stamp(), 0);
@@ -3914,6 +5632,675 @@ mod tests {
         }
         // Should still be playing
         assert_eq!(g.game_state, GameState::GamePlaying);
+    }
+
+    /// Regression coverage for extending SCREEN_H (see draw::FB_H): the
+    /// taller viewport means draw_tiles()/check_cam() compute a wider
+    /// range of world Y coordinates than before, at every player position
+    /// — including near world edges/corners, where world_y can wrap via
+    /// the `as u16` cast on a negative cam_y + loop offset. A similar
+    /// extension of the minimap's loop (since reverted) overflowed the
+    /// fixed-size fog-of-war bitmap; this sweeps extreme positions to
+    /// catch any other hidden bounds assumption the same way.
+    #[test]
+    fn gameplay_survives_extreme_positions_with_extended_viewport() {
+        // Far-but-plausible world positions, not i16::MAX — cam_x/cam_y +
+        // the draw loop's own offset (up to ~127) already overflows i16
+        // near that boundary regardless of this change (world coordinates
+        // were never meant to approach it), so that's not a realistic
+        // case to cover here.
+        for (x, y) in [
+            (0i16, 0i16),
+            (0, 3000),
+            (3000, 0),
+            (3000, 3000),
+            (PLAYER_START_X, PLAYER_START_Y),
+        ] {
+            let mut g = game_at_start();
+            g.player.x = x;
+            g.player.y = y;
+            g.check_cam();
+            for i in 0..30 {
+                g.advance(i * 17);
+                g.draw();
+            }
+        }
+    }
+
+    #[test]
+    fn visual_dirty_key_stable_while_idle() {
+        let mut g = game_at_start();
+        g.advance(0);
+        g.advance(16);
+        let k1 = g.visual_dirty_key();
+        g.advance(32);
+        let k2 = g.visual_dirty_key();
+        g.advance(48);
+        let k3 = g.visual_dirty_key();
+        assert_eq!(k1, k2);
+        assert_eq!(k2, k3);
+    }
+
+    #[test]
+    fn visual_dirty_key_changes_when_player_moves() {
+        let mut g = game_at_start();
+        g.advance(0);
+        g.advance(16);
+        let idle_key = g.visual_dirty_key();
+        g.cam_x += 16;
+        g.player_walking = true;
+        let moved_key = g.visual_dirty_key();
+        assert_ne!(idle_key, moved_key);
+    }
+
+    #[test]
+    fn visual_dirty_key_always_changes_outside_gameplay() {
+        let mut g = ArduventureGame::new();
+        assert_eq!(g.game_state, GameState::MenuIntro);
+        g.advance(0);
+        g.advance(16);
+        let k1 = g.visual_dirty_key();
+        g.advance(32);
+        let k2 = g.visual_dirty_key();
+        assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn visual_dirty_key_stable_once_dialogue_fully_revealed() {
+        let mut g = game_at_start();
+        g.found_something = true;
+        g.text_box[0] = 0; // trivially "fully revealed" from the start
+        g.text_roll_amount = 0;
+        g.advance(0);
+        g.advance(16);
+        let k1 = g.visual_dirty_key();
+        g.advance(32);
+        let k2 = g.visual_dirty_key();
+        assert_eq!(
+            k1, k2,
+            "once fully revealed and idle, the dialogue key must stop changing"
+        );
+    }
+
+    #[test]
+    fn visual_dirty_key_changes_while_dialogue_rolls_in() {
+        let mut g = game_at_start();
+        g.found_something = true;
+        g.text_box[0] = 10; // several ticks of rolling ahead
+        g.text_roll_amount = 0;
+        g.advance(0);
+        g.advance(16);
+        let k1 = g.visual_dirty_key();
+        g.advance(32);
+        let k2 = g.visual_dirty_key();
+        assert_ne!(
+            k1, k2,
+            "roll_amount is still advancing each tick, so the key must too"
+        );
+    }
+
+    /// Regression test for a bug the dirty-key render gate introduced:
+    /// draw() must not mutate player_frame, since with gating in place it
+    /// can be called more than once for the same frame_count (once per
+    /// framebuffer catching up) — a mutation there previously caused the
+    /// walk animation to double-advance and look too fast.
+    #[test]
+    fn draw_is_idempotent_for_player_frame() {
+        let mut g = game_at_start();
+        g.player_walking = true;
+        let mut now = 0u64;
+        // Tick to a frame_count that's a multiple of ANIMATION_SPEED, so a
+        // single advance_player_frame() call (inside the tick) would move
+        // player_frame — proving draw() itself doesn't move it again.
+        loop {
+            now += 16;
+            g.advance(now);
+            if g.frame_count != 0 && g.frame_count.is_multiple_of(ANIMATION_SPEED as u32) {
+                break;
+            }
+        }
+        g.draw();
+        let after_first_draw = g.player_frame;
+        g.draw();
+        assert_eq!(g.player_frame, after_first_draw);
+    }
+
+    /// Regression test for the root cause of "can't even start a game" /
+    /// "can't get past the first text": draw_game_intro() (and
+    /// draw_game_inn()) used to advance the text-box roll as a side effect
+    /// of drawing, same as the found_something bug above — except render()
+    /// can be called more than once for the *same* real game tick even
+    /// without any render-gating optimization at all, whenever the display
+    /// task's outer loop runs faster than the game's fixed 16ms tick and
+    /// input keeps arriving (exactly what happens while mashing a button
+    /// to get through text). Each redundant draw() call silently
+    /// re-advanced the roll or mis-fired the skip/confirm check, which
+    /// could desync the reveal badly enough to hang there indefinitely.
+    #[test]
+    fn draw_game_intro_has_no_side_effects() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameIntro;
+        g.advance(0);
+        g.advance(16); // one real tick: fill_with_sentence + roll advance
+
+        let roll_before = g.text_roll_amount;
+        let reset_before = g.text_reset;
+        let fade_before = g.fade_counter;
+
+        g.draw();
+        g.draw();
+        g.draw();
+
+        assert_eq!(g.text_roll_amount, roll_before, "draw() must not advance the roll");
+        assert_eq!(g.text_reset, reset_before, "draw() must not touch text_reset");
+        assert_eq!(g.fade_counter, fade_before, "draw() must not touch fade_counter");
+    }
+
+    /// The intro dialogue box was anchored to y=48..64 — the *original*
+    /// 64px canvas's bottom. On the extended 96px canvas, `check_cam`
+    /// centers the player 40px below the camera, so the player renders
+    /// around native y=32..56 (head to feet) — squarely inside that old
+    /// box position, covering the text. Confirms the player sprite no
+    /// longer reaches the dialogue box's (now bottom-anchored) rows.
+    #[test]
+    fn game_intro_player_does_not_overlap_dialogue_box() {
+        let mut g = ArduventureGame::new();
+        g.player.x = PLAYER_START_X;
+        g.player.y = PLAYER_START_Y;
+        g.check_cam();
+        g.fb.fill(0);
+        g.draw_player();
+
+        let dialogue_top = SCREEN_H - 16;
+        let player_reaches_dialogue_box = (0..SCREEN_W as i16)
+            .any(|x| (dialogue_top as i16..SCREEN_H as i16).any(|y| g.fb.get_pixel(x, y) != 0));
+        assert!(
+            !player_reaches_dialogue_box,
+            "player sprite must not reach the dialogue box's rows (y>={dialogue_top})"
+        );
+    }
+
+    /// Entering the world at the end of GameIntro used to just appear
+    /// instantly ("out of the blue") — the old fade-out phase only ever
+    /// wiped the leftover dialogue screen, never actually drawing the
+    /// world. Now the world dither-fades in, but the player must not be
+    /// part of that dither (drawn after, at full opacity) — otherwise
+    /// they'd flicker/dissolve in right along with the world instead of
+    /// standing there solidly the whole time.
+    #[test]
+    fn game_intro_fade_in_does_not_dither_the_player() {
+        // Player-only render, to know which pixels are "the player".
+        let mut player_only = ArduventureGame::new();
+        player_only.player.x = PLAYER_START_X;
+        player_only.player.y = PLAYER_START_Y;
+        player_only.check_cam();
+        player_only.fb.fill(0);
+        player_only.draw_player();
+
+        // Full GameIntro draw at fade_counter=4 -- the very start of the
+        // world fade-in, where the dither level is at its maximum (the
+        // world should be almost entirely erased).
+        let mut g = ArduventureGame::new();
+        g.player.x = PLAYER_START_X;
+        g.player.y = PLAYER_START_Y;
+        g.check_cam();
+        g.game_state = GameState::GameIntro;
+        g.fade_counter = 4;
+        g.draw();
+
+        for y in 0..SCREEN_H as i16 {
+            for x in 0..SCREEN_W as i16 {
+                if player_only.fb.get_pixel(x, y) != 0 {
+                    assert_ne!(
+                        g.fb.get_pixel(x, y),
+                        0,
+                        "player pixel ({x},{y}) was erased by the world's dither fade-in"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The world must actually become progressively more visible as
+    /// GameIntro's fade-in advances — not just "player survives the
+    /// dither" (the previous test), but the world itself really is
+    /// drawn and really does fade in, fixing the original "appears
+    /// instantly" bug.
+    #[test]
+    fn game_intro_world_becomes_more_visible_as_fade_in_progresses() {
+        fn tile_pixel_count(fade_counter: u8) -> usize {
+            let mut g = ArduventureGame::new();
+            g.player.x = PLAYER_START_X;
+            g.player.y = PLAYER_START_Y;
+            g.check_cam();
+            g.game_state = GameState::GameIntro;
+            g.fade_counter = fade_counter;
+            g.draw();
+            (0..SCREEN_H as i16)
+                .map(|y| (0..SCREEN_W as i16).filter(|&x| g.fb.get_pixel(x, y) != 0).count())
+                .sum()
+        }
+
+        let early = tile_pixel_count(4); // fade just starting
+        let late = tile_pixel_count(4 + DITHER_LEVELS - 2); // fade nearly done
+        assert!(
+            late > early,
+            "world should be more visible late in the fade-in ({late}) than early ({early})"
+        );
+    }
+
+    /// The name-entry screen's 5th cursor row (cursor_y=4, the "confirm
+    /// name" row — see state_game_new) used to have no label at all, just
+    /// an isolated cursor arrow floating below the letter grid. Confirms
+    /// an "END" label now renders there.
+    #[test]
+    fn draw_game_new_shows_end_label() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameNew;
+        for cursor_y in 0..=4 {
+            g.cursor_y = cursor_y;
+            g.draw(); // must not panic for any cursor row
+        }
+
+        // Sentence 3's own "END" (see draw_game_new's comment) renders at
+        // native (96, 69) — traced from the decoded text_box, not guessed.
+        let label_has_content =
+            (96..114i16).any(|x| (69..77i16).any(|y| g.fb.get_pixel(x, y) == 0));
+        assert!(label_has_content, "\"END\" label should render near the confirm row");
+    }
+
+    /// A hand-drawn "END" label was added at one point without noticing
+    /// sentence 3 already provides one (see draw_game_new's comment) —
+    /// producing two visible "END"s a few pixels apart. Confirms only one
+    /// remains, at its old (now-unused) position.
+    #[test]
+    fn draw_game_new_does_not_duplicate_end_label() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameNew;
+        g.cursor_y = 0; // cursor away from row 4, so only sentence 3's
+        // "END" (not the cursor arrow) could show up near y=57
+        g.draw();
+
+        let old_position_has_content =
+            (96..114i16).any(|x| (57..65i16).any(|y| g.fb.get_pixel(x, y) == 0));
+        assert!(
+            !old_position_has_content,
+            "the old, now-removed hand-drawn \"END\" position should be blank"
+        );
+    }
+
+    #[test]
+    fn draw_game_inn_has_no_side_effects() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameInn;
+        g.talking_with_npc = true;
+        g.advance(0);
+        g.advance(16);
+
+        let roll_before = g.text_roll_amount;
+
+        g.draw();
+        g.draw();
+        g.draw();
+
+        assert_eq!(g.text_roll_amount, roll_before, "draw() must not advance the roll");
+    }
+
+    /// `dither_erase` replaced `show_fade_out_in` (now removed) and its
+    /// `TRANSITION_SET` tile wipe for every fade in the game — that art's
+    /// actual visual pattern was never verified and, reused for a purpose
+    /// it wasn't authored for, didn't read as a clean fade. A Bayer dither
+    /// is fully
+    /// specified and checkable: level=0 must erase nothing, the max level
+    /// must erase everything, and — critically for "doesn't look like a
+    /// fade, flashes instead" — each level's erased set must be a strict
+    /// superset of the previous level's (monotonic), or pixels would
+    /// flicker back on as the level increases instead of staying erased.
+    #[test]
+    fn dither_erase_is_monotonic_and_covers_full_range() {
+        let mut g = ArduventureGame::new();
+        g.fb.fill(1);
+        g.dither_erase(0);
+        assert!(
+            (0..SCREEN_W as i16).all(|x| (0..SCREEN_H as i16)
+                .all(|y| g.fb.get_pixel(x, y) != 0)),
+            "level 0 must erase nothing"
+        );
+
+        let mut prev_erased = [[false; SCREEN_H as usize]; SCREEN_W as usize];
+        for level in 1..DITHER_LEVELS {
+            let mut g = ArduventureGame::new();
+            g.fb.fill(1);
+            g.dither_erase(level);
+            for (x, prev_col) in prev_erased.iter_mut().enumerate() {
+                for (y, prev) in prev_col.iter_mut().enumerate() {
+                    let erased = g.fb.get_pixel(x as i16, y as i16) == 0;
+                    assert!(
+                        *prev <= erased,
+                        "level {level} un-erased pixel ({x},{y}) that level {} had erased",
+                        level - 1
+                    );
+                    *prev = erased;
+                }
+            }
+        }
+
+        let mut g = ArduventureGame::new();
+        g.fb.fill(1);
+        g.dither_erase(DITHER_LEVELS - 1);
+        assert!(
+            (0..SCREEN_W as i16).all(|x| (0..SCREEN_H as i16)
+                .all(|y| g.fb.get_pixel(x, y) == 0)),
+            "the max level must erase everything"
+        );
+    }
+
+    /// The pre-title splash used to force a fixed ~4.2s (254 frame) wait
+    /// before the title screen appeared, every single time the game opens,
+    /// regardless of the (short, 3-line) text actually needing that long
+    /// to read. Confirms it's been shortened and still remains skippable.
+    #[test]
+    fn splash_screen_is_short_and_skippable() {
+        let mut g = ArduventureGame::new();
+        for i in 0..(LOGO_SHOWN_AT as u64 + 5) {
+            g.advance(i * 17); // slightly > 16ms per call -> one real tick each
+        }
+        assert_eq!(
+            g.global_counter, LOGO_SHOWN_AT,
+            "should stop advancing once the logo is fully shown"
+        );
+
+        // Still skippable at any point, not just once expired.
+        let mut g2 = ArduventureGame::new();
+        g2.advance(0);
+        g2.advance(16);
+        g2.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g2.advance(32);
+        assert_eq!(g2.game_state, GameState::MenuMain);
+    }
+
+    /// Pressing "start" once the logo is fully shown should begin a
+    /// Full title sequence — splash shown, splash fades out, logo fades
+    /// in, logo shown with blinking "start", press start, logo fades out
+    /// — runs draw() at every tick without panicking.
+    #[test]
+    fn title_full_sequence_draws_without_panic() {
+        let mut g = ArduventureGame::new();
+        let mut ms: u64 = 0;
+        // Run through the whole intro sequence and the exit fade.
+        for i in 0..(LOGO_SHOWN_AT as u64 + 40) {
+            ms = i * 17;
+            g.advance(ms);
+            g.draw();
+        }
+        assert_eq!(g.game_state, GameState::MenuIntro, "should still be waiting for start");
+
+        ms += 17;
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(ms);
+        g.draw();
+        g.set_buttons(ButtonState::default());
+        for _ in 0..(DITHER_LEVELS as u64 * DITHER_STEP_FRAMES as u64 + 10) {
+            ms += 17;
+            g.advance(ms);
+            g.draw();
+        }
+        assert_eq!(g.game_state, GameState::MenuMain);
+    }
+
+    /// fade-out (not an instant cut) before actually landing on the main
+    /// menu — mirrors the same dither cadence used for the other fades
+    /// (door/intro/inn).
+    #[test]
+    fn title_press_start_fades_out_before_main_menu() {
+        let mut g = ArduventureGame::new();
+        let mut ms: u64 = 0;
+        for i in 0..(LOGO_SHOWN_AT as u64 + 1) {
+            ms = i * 17;
+            g.advance(ms);
+        }
+        assert_eq!(g.game_state, GameState::MenuIntro, "logo should be showing, not yet the menu");
+
+        ms += 17;
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(ms);
+        assert_eq!(
+            g.game_state,
+            GameState::MenuIntro,
+            "pressing start should begin the fade-out, not instantly cut to the menu"
+        );
+        assert!(g.fade_counter > 0, "fade-out should be in progress");
+
+        // Let the fade-out finish (frame_count advances every tick;
+        // fade_counter increments every DITHER_STEP_FRAMES frames, needs
+        // to exceed DITHER_LEVELS).
+        g.set_buttons(ButtonState::default());
+        for _ in 0..(DITHER_LEVELS as u64 * DITHER_STEP_FRAMES as u64 + 10) {
+            ms += 17;
+            g.advance(ms);
+        }
+        assert_eq!(g.game_state, GameState::MenuMain, "should land on the main menu once the fade-out finishes");
+    }
+
+    /// Pressing a button mid fade-in (logo still wiping in after the
+    /// The splash text used to just appear "out of the blue" the instant
+    /// Arduventure opened — no different from the world-appearing bug
+    /// fixed in GameIntro. Confirms it now dither-fades in the same way.
+    #[test]
+    fn splash_text_fades_in_progressively() {
+        fn splash_pixel_count(global_counter: u16) -> usize {
+            let mut g = ArduventureGame::new();
+            g.global_counter = global_counter;
+            g.draw();
+            (0..SCREEN_H as i16)
+                .map(|y| (0..SCREEN_W as i16).filter(|&x| g.fb.get_pixel(x, y) != 0).count())
+                .sum()
+        }
+
+        let start = splash_pixel_count(0);
+        let mid = splash_pixel_count(SPLASH_FADE_IN_FRAMES / 2);
+        let done = splash_pixel_count(SPLASH_FADE_IN_FRAMES);
+        assert!(
+            start < mid,
+            "splash should be more visible partway through the fade-in ({mid}) than at the very start ({start})"
+        );
+        assert!(
+            mid < done,
+            "splash should be more visible once the fade-in finishes ({done}) than partway through ({mid})"
+        );
+    }
+
+    /// splash text) should be ignored, not treated as "press start" —
+    /// avoids a jarring cut mid-transition.
+    #[test]
+    fn title_input_ignored_during_splash_fade_out_and_logo_fade_in() {
+        for target_ticks in [
+            // Mid splash-text fade-out.
+            SPLASH_FRAMES as u64 + (SPLASH_FADE_OUT_FRAMES as u64 / 2),
+            // Mid logo fade-in.
+            SPLASH_FADE_OUT_ENDS_AT as u64 + (LOGO_FADE_IN_FRAMES as u64 / 2),
+        ] {
+            let mut g = ArduventureGame::new();
+            let mut ms: u64 = 0;
+            for i in 0..target_ticks {
+                ms = i * 17;
+                g.advance(ms);
+            }
+            assert!(g.global_counter >= SPLASH_FRAMES && g.global_counter < LOGO_SHOWN_AT);
+
+            ms += 17;
+            g.set_buttons(ButtonState {
+                b: true,
+                ..ButtonState::default()
+            });
+            g.advance(ms);
+            assert_eq!(
+                g.game_state,
+                GameState::MenuIntro,
+                "should still be on the title screen (target_ticks={target_ticks})"
+            );
+            assert_eq!(
+                g.fade_counter, 0,
+                "should not have started the exit fade yet (target_ticks={target_ticks})"
+            );
+        }
+    }
+
+    #[test]
+    fn dirty_native_row_range_full_on_first_call() {
+        let mut g = game_at_start();
+        g.draw();
+        assert_eq!(g.dirty_native_row_range(0), Some((0, draw::FB_H as i16)));
+    }
+
+    #[test]
+    fn dirty_native_row_range_none_when_unchanged() {
+        let mut g = game_at_start();
+        g.draw();
+        g.dirty_native_row_range(0); // consume the first-call full range
+        g.draw(); // identical content: player hasn't moved, cam is static
+        assert_eq!(g.dirty_native_row_range(0), None);
+    }
+
+    #[test]
+    fn dirty_native_row_range_detects_player_change() {
+        let mut g = game_at_start();
+        g.draw();
+        g.dirty_native_row_range(0);
+        g.player_direction = Facing::East;
+        g.draw();
+        assert!(g.dirty_native_row_range(0).is_some());
+    }
+
+    /// Regression test for a real bug: the firmware renders to only one
+    /// of its two ping-ponged display buffers per real tick, alternating
+    /// between them. A single shared `prev_fb` snapshot (tracking "what
+    /// was last drawn to *either* buffer") instead of one snapshot per
+    /// buffer meant that if the game's visuals changed once and then held
+    /// steady — e.g. the title screen's blinking "start" prompt toggling
+    /// on and staying on for the next several ticks — only the buffer
+    /// that happened to be "back" on the tick of the actual change ever
+    /// received the update. The other buffer's diff, computed against the
+    /// now-matching shared snapshot, found nothing to send, even though
+    /// that specific buffer still showed the stale (pre-toggle) content.
+    /// Symptom: a blink that appears frozen or only intermittently
+    /// visible instead of reliably alternating. Fixed by keying `prev_fb`
+    /// on which buffer is being rendered to.
+    #[test]
+    fn dirty_native_row_range_is_tracked_independently_per_display_buffer() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::MenuIntro;
+        g.global_counter = LOGO_SHOWN_AT;
+
+        // Tick 1: "start" hidden, rendered to buffer 0.
+        g.frame_count = 60; // 60 % 100 = 60 >= 50 -> hidden
+        g.draw();
+        g.dirty_native_row_range(0);
+
+        // Tick 2: "start" becomes visible, rendered to buffer 1 (the
+        // buffer that actually changes).
+        g.frame_count = 0; // 0 % 100 = 0 < 50 -> visible
+        g.draw();
+        assert!(
+            g.dirty_native_row_range(1).is_some(),
+            "buffer 1 must see the visible->hidden->visible transition"
+        );
+
+        // Tick 3: state hasn't changed since tick 2 (still "visible"),
+        // but this render targets buffer 0, which last saw "hidden" (from
+        // tick 1) and has never seen "visible" at all.
+        g.draw();
+        assert!(
+            g.dirty_native_row_range(0).is_some(),
+            "buffer 0 must still see the hidden->visible change even though \
+             the game state hasn't changed since the last (buffer 1) render"
+        );
+    }
+
+    /// Regression test for a stuck/racy dialogue-exit bug: draw()'s text-box
+    /// "skip to end" check used to call just_pressed_b() directly, but by
+    /// the time draw() ran, update() had already synced prev_buttons to the
+    /// current tick's buttons — so it read false almost always, only true
+    /// when timing happened to line up. That made pressing B to close a
+    /// chest/NPC/sign dialogue work "sometimes right away, sometimes after
+    /// a long wait". Fixed by moving the check into state_game_playing()
+    /// (see advance_text_roll), which reads button state before any sync
+    /// happens.
+    #[test]
+    fn text_reset_becomes_true_after_b_press_once_fully_revealed() {
+        let mut g = game_at_start();
+        g.found_something = true;
+        g.text_box[0] = 0; // empty message: already "fully revealed"
+        g.text_roll_amount = 0;
+        g.advance(0);
+
+        // No button pressed: text_reset stays false (set unconditionally
+        // while rolling — this is expected, not the bug under test).
+        g.advance(16);
+        g.draw();
+        assert!(!g.text_reset);
+
+        // Press B, in the same order real code uses (set_buttons before
+        // advance()), then draw() in the same tick — mirrors the actual
+        // update()-then-draw() pipeline.
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        g.draw();
+        assert!(
+            g.text_reset,
+            "B press should reach draw()'s text-box check via the captured edge"
+        );
+    }
+
+    /// Regression test for a second bug introduced by the first fix above
+    /// (back when the roll/close logic lived in `draw()` and used a
+    /// latched "was B just pressed" field to work around the previous
+    /// test's bug): `advance()` can run `update()` several times in one
+    /// call when a frame runs long (catch-up), and an assign-not-latch bug
+    /// in that field let a later sub-tick — which sees prev_buttons
+    /// already synced from an earlier one in the same batch — stomp a
+    /// real edge back to false, breaking the exit entirely under load
+    /// (exactly when catch-up bursts are common). Moving the roll/close
+    /// logic into `state_game_playing()` (see `advance_text_roll`), which
+    /// reads button state before any sync happens on every sub-tick,
+    /// removes the need for that field, and this class of bug, entirely —
+    /// kept as a guard against regressing back to a draw()-time check.
+    #[test]
+    fn b_edge_survives_a_catchup_burst() {
+        let mut g = game_at_start();
+        g.found_something = true;
+        g.text_box[0] = 0;
+        g.text_roll_amount = 0;
+        g.advance(0);
+        g.advance(16);
+        g.draw();
+        assert!(!g.text_reset);
+
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        // Jump far enough that advance() must replay several 16ms ticks in
+        // this one call (catch-up), all sharing the single `buttons`
+        // snapshot set above.
+        g.advance(16 + 16 * 3);
+        g.draw();
+        assert!(
+            g.text_reset,
+            "a real B press must survive a multi-tick catch-up burst"
+        );
     }
 
     #[test]
@@ -3945,7 +6332,7 @@ mod tests {
         g.advance(17);
         // Camera should be centered on player
         assert_eq!(g.cam_x, g.player.x - 56);
-        assert_eq!(g.cam_y, g.player.y - 24);
+        assert_eq!(g.cam_y, g.player.y - 40);
     }
 
     #[test]
@@ -4599,6 +6986,14 @@ mod tests {
     }
 
     #[test]
+    fn get_map_fog_out_of_range_is_undiscovered_not_a_panic() {
+        let fog = [0xFF, 0xFF]; // fully discovered within the valid range
+        // (255, 255): idx = 255/8 + (255/8)*4 = 31 + 124 = 155 — way past
+        // the 16-entry range this bitmap covers.
+        assert!(!world::get_map_fog(255, 255, &fog));
+    }
+
+    #[test]
     fn draw_game_map_interior_does_not_panic() {
         let mut g = ArduventureGame::new();
         g.player.current_region = Region::CaveInterior as u8;
@@ -4616,6 +7011,375 @@ mod tests {
         g.player.game_triggers[3] = 1 << 3;
         g.player.map_fog = [0xFF, 0xFF]; // all discovered
         g.game_state = GameState::GameMap;
+        g.draw_game_map();
+    }
+
+    /// True if any set pixel falls in a native column the display crops
+    /// (x<4 or x>=124 — see ui/pages/arduventure.rs) — i.e. content that
+    /// would actually be invisible on the cropped 240px-wide display,
+    /// not just close to the edge.
+    ///
+    /// Ignores solid full-bleed background fills that intentionally span
+    /// the whole native width (e.g. `fb.fill(1)` + a couple of erased
+    /// bands, used by the shop/items/stats screens) -- those are
+    /// decorative and lose no information by being cropped. Only flags an
+    /// edge column whose 4-px strip has *both* set and unset pixels, which
+    /// is the signature of an actual glyph (font cells are never a solid
+    /// block within a partial view) straddling the boundary.
+    /// `check_left`: false for screens with a scrolling game-viewport
+    /// background on the left (Inventory/Equip) — those tiles are *meant*
+    /// to bleed off the left edge, same as during normal gameplay, so
+    /// pixel variation there isn't clipped information. The right edge
+    /// (124..128, where these screens' own text panel lives) is always
+    /// checked.
+    fn has_pixel_in_crop_zone(fb: &draw::Framebuffer, check_left: bool) -> bool {
+        for y in 0..draw::FB_H as i16 {
+            let mut zones = [[124i16, 125, 126, 127], [0, 0, 0, 0]];
+            let n = if check_left {
+                zones[1] = [0, 1, 2, 3];
+                2
+            } else {
+                1
+            };
+            for cols in &zones[..n] {
+                let mut any_set = false;
+                let mut any_unset = false;
+                for &x in cols {
+                    if fb.get_pixel(x, y) != 0 {
+                        any_set = true;
+                    } else {
+                        any_unset = true;
+                    }
+                }
+                if any_set && any_unset {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The stats page has 8 stat lines total: Gold/HP/MP/"EXP TO LV UP"
+    /// (block 1, from dictionary sentence 6 — note its 4th line is that
+    /// full phrase, not just "XP:") and ATK/DEF/SPD/LV (block 2, built by
+    /// hand). Two bugs made these collide in the past: (1) a single
+    /// NEWLINE only advances 6px in draw_chars, but glyphs are 8px tall,
+    /// so block 2's own lines overlapped each other; (2) block 2 was
+    /// hardcoded to start at y=46 without checking block 1's actual
+    /// height — block 1's last line uses a 3-newline gap (not the 2 used
+    /// between its other lines) and actually ends at y=64, so it collided
+    /// with block 2's first couple of lines. Confirms all 8 lines now
+    /// render as distinct, non-overlapping row bands, checked precisely
+    /// (not just "roughly non-overlapping") so a regression can't hide by
+    /// two bands merging into one that still happens to pass a looser
+    /// count check.
+    #[test]
+    fn stats_all_eight_lines_render_without_overlap() {
+        let mut g = ArduventureGame::new();
+        g.player.gold = 340;
+        g.player.health = 35;
+        g.player.health_total = 55;
+        g.player.magic = 20;
+        g.player.magic_total = 30;
+        g.player.experience = 80;
+        g.player.level = 12;
+        g.player.attack = 15;
+        g.player.attack_addition = 3;
+        g.player.defense = 30;
+        g.player.defense_addition = 5;
+        g.player.speed = 15;
+        g.game_state = GameState::GameStats;
+        g.draw();
+
+        // A "mixed" row (some set, some unset pixels) only happens where
+        // the white box is present and text erases through it. Starts at
+        // y=10 (the white box's top edge), skipping the player-name
+        // title above it, which isn't one of the 8 stat lines this test
+        // is about.
+        let mut bands: [(i16, i16); 16] = [(0, 0); 16];
+        let mut n = 0;
+        let mut in_band = false;
+        for y in 10..96i16 {
+            let mut any_set = false;
+            let mut any_unset = false;
+            for x in 0..128i16 {
+                if g.fb.get_pixel(x, y) != 0 {
+                    any_set = true;
+                } else {
+                    any_unset = true;
+                }
+            }
+            let mixed = any_set && any_unset;
+            if mixed && !in_band {
+                bands[n] = (y, y);
+                in_band = true;
+            } else if mixed {
+                bands[n].1 = y;
+            } else if in_band {
+                in_band = false;
+                n += 1;
+            }
+        }
+        if in_band {
+            n += 1;
+        }
+        for i in 1..n {
+            assert!(
+                bands[i].0 > bands[i - 1].1,
+                "text band {:?} overlaps the previous band {:?} -- full list: {:?}",
+                bands[i],
+                bands[i - 1],
+                &bands[..n]
+            );
+        }
+        assert_eq!(
+            n, 8,
+            "expected exactly 8 separate stat lines, got {n}: {:?} -- a lower count than \
+             expected likely means two lines are drawing on top of each other, not just \
+             close together",
+            &bands[..n]
+        );
+    }
+
+    /// The generic house NPC used to say "SAVE IN EXTRAS" (dictionary
+    /// sentence 60) — a leftover "Extras" menu category that no longer
+    /// exists now that Save lives directly in the in-game Inventory menu.
+    /// Confirms the replacement text renders, doesn't clip, and the
+    /// rolling reveal still resets correctly.
+    #[test]
+    fn house_npc_tip_no_longer_mentions_extras() {
+        let mut g = ArduventureGame::new();
+        g.fill_house_npc_tip();
+        let len = g.text_box[0] as usize;
+        // "SAVE" = [19, 1, 22, 5]; "EXTRAS" would need an "X" (24) which
+        // this message doesn't contain at all -- absence of glyph 24 is a
+        // simple, robust way to confirm "EXTRAS" isn't in the text.
+        assert!(
+            !g.text_box[1..=len].contains(&24),
+            "should no longer reference EXTRAS"
+        );
+
+        // Compute the text's own rendered extent directly (matching
+        // draw_chars' x_offset stepping) instead of scanning the whole
+        // GamePlaying screen for lit edge pixels -- the world-tile
+        // viewport legitimately bleeds off *both* native edges during
+        // normal scrolling (see the "inventory"/"equip" cases in
+        // scan_screens_for_crop_zone_clipping), which would make a
+        // whole-screen pixel scan flag this dialogue as "clipped" even
+        // though the text itself never leaves x=[4,123].
+        let mut x_offset: i16 = 0;
+        let mut max_x_offset: i16 = 0;
+        for &ch in g.text_box[1..=len].iter() {
+            if ch == data::NEWLINE {
+                x_offset = 0;
+            } else {
+                max_x_offset = max_x_offset.max(x_offset);
+                x_offset += 6;
+            }
+        }
+        let rightmost_x = 4 + max_x_offset + 5; // glyphs are 5px wide
+        assert!(
+            rightmost_x < 124,
+            "house NPC dialogue text reaches native x={rightmost_x}, past the crop boundary"
+        );
+
+        g.game_state = GameState::GamePlaying;
+        g.found_something = true;
+        g.text_roll_amount = len as u8;
+        g.draw(); // just needs to not panic
+    }
+
+    /// `fill_house_npc_tip` mirrors `fill_with_sentence`'s roll-reset
+    /// bookkeeping: the reveal resets the first time it's shown, but
+    /// *not* on every subsequent call for the same message (it'd never
+    /// finish rolling if re-triggering it each frame kept restarting the
+    /// reveal).
+    #[test]
+    fn house_npc_tip_only_resets_roll_on_first_call() {
+        let mut g = ArduventureGame::new();
+        g.prev_sentence = 255; // "nothing shown yet" sentinel
+        g.text_roll_amount = 10;
+        g.fill_house_npc_tip();
+        assert_eq!(g.text_roll_amount, 0, "first call should reset the roll");
+
+        g.text_roll_amount = 5; // simulate partial reveal progress
+        g.fill_house_npc_tip();
+        assert_eq!(
+            g.text_roll_amount, 5,
+            "repeated calls for the same message must not keep resetting it"
+        );
+    }
+
+    /// (screen name, setup fn, whether to also check the left/viewport edge)
+    type CropZoneCase = (&'static str, fn() -> ArduventureGame, bool);
+
+    #[test]
+    fn scan_screens_for_crop_zone_clipping() {
+        let cases: &[CropZoneCase] = &[
+            ("inventory", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::GameInventory;
+                g.player.has_stuff[0] = 0xFF;
+                g
+            }, false),
+            ("equip", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::GameEquip;
+                g
+            }, false),
+            ("items list", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::GameItems;
+                g.player.has_stuff[0] = 0xFF;
+                g.player.items_amount = [255; 8]; // u8 max -- worst-case digit width
+                g
+            }, true),
+            ("shop", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::GameShop;
+                g
+            }, true),
+            ("save picker", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::GameSave;
+                g.save_slots.slots[0] = Some(ArduventureSaveData::default());
+                g
+            }, true),
+            ("play picker", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::MenuPlay;
+                g.save_slots.slots[0] = Some(ArduventureSaveData::default());
+                g
+            }, true),
+            ("confirm delete", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::ConfirmDeleteSave;
+                g
+            }, true),
+            ("confirm exit", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::ConfirmExit;
+                g
+            }, true),
+            ("confirm quit", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::ConfirmQuit;
+                g
+            }, true),
+            ("main menu", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::MenuMain;
+                g
+            }, true),
+            ("battle: attack menu", || {
+                let mut g = battle_game();
+                g.setup_battle();
+                g.battle_progress = BattleState::Attack;
+                g
+            }, true),
+            ("battle: player hurt", || {
+                let mut g = battle_game();
+                g.setup_battle();
+                g.battle_progress = BattleState::PlayerHurt;
+                g.battle_blink = 40;
+                g.last_damage_dealt = 12;
+                g
+            }, true),
+            ("stats", || {
+                let mut g = ArduventureGame::new();
+                g.game_state = GameState::GameStats;
+                g.player.level = 255;
+                g.player.gold = 60000;
+                g.player.health = 255;
+                g.player.health_total = 255;
+                g.player.magic = 255;
+                g.player.magic_total = 255;
+                g.player.attack = 255;
+                g.player.defense = 255;
+                g.player.speed = 255;
+                g
+            }, true),
+        ];
+        let mut failures: [&str; 16] = [""; 16];
+        let mut n = 0;
+        for (name, setup, check_left) in cases {
+            let mut g = setup();
+            g.draw();
+            if has_pixel_in_crop_zone(&g.fb, *check_left) && n < failures.len() {
+                failures[n] = name;
+                n += 1;
+            }
+        }
+        assert_eq!(
+            n,
+            0,
+            "screens with content in the cropped columns: {:?}",
+            &failures[..n]
+        );
+    }
+
+    /// `draw_game_inventory`/`draw_game_equip` never redrew the world tiles
+    /// -- they only drew the player sprite and the right-hand panel, relying
+    /// on `self.fb` already holding correct world tiles from the last
+    /// GamePlaying frame. That's fine coming straight from GamePlaying, but
+    /// Stats/Objects (`draw_game_stats`/`draw_game_objects`) fully overwrite
+    /// `fb` with their own content (`fb.fill(0)`), so returning to Inventory
+    /// via Stats -> Objects -> Inventory left their leftovers bled into the
+    /// world-viewport side of the panel. Fixed by having Inventory/Equip
+    /// call `draw_tiles()` themselves instead of assuming the background is
+    /// already correct. Asserted here by checking the result is pixel-for-
+    /// pixel identical to reaching Inventory directly from GamePlaying.
+    #[test]
+    fn inventory_redraws_cleanly_after_visiting_stats_and_objects() {
+        let mut baseline = game_at_start();
+        baseline.draw(); // GamePlaying, populates fb with real tiles
+        baseline.game_state = GameState::GameInventory;
+        baseline.draw();
+
+        let mut via_stats = game_at_start();
+        via_stats.draw(); // GamePlaying
+        via_stats.game_state = GameState::GameStats;
+        via_stats.draw();
+        via_stats.game_state = GameState::GameObjects;
+        via_stats.draw();
+        via_stats.game_state = GameState::GameInventory;
+        via_stats.draw();
+
+        assert_eq!(
+            baseline.fb.buf, via_stats.fb.buf,
+            "Inventory must look the same regardless of what screen was shown right before it"
+        );
+    }
+
+    /// `player.gold` is a u16 with no cap on accumulation. `draw_player_stats`
+    /// casts it `as i16` for `fill_with_number`, which negates the value if
+    /// it's negative -- negating i16::MIN (what 32768+ wraps to) overflows.
+    /// Found while auditing stats-screen text width; fixed by clamping to
+    /// i16::MAX before the cast.
+    #[test]
+    fn draw_player_stats_survives_gold_past_i16_range() {
+        let mut g = ArduventureGame::new();
+        g.game_state = GameState::GameStats;
+        g.player.gold = u16::MAX;
+        g.draw();
+    }
+
+    /// Regression test for a pre-existing latent bug (not introduced by
+    /// extending SCREEN_H — reproduces on the original 64px minimap loop
+    /// too): mini_cam_x and mini_cam_y are clamped independently, so
+    /// panning to max on both axes at once combines two individually-safe
+    /// chunk offsets into a get_map_fog() index past its 16-entry range,
+    /// panicking on an out-of-bounds array read. Fixed by making
+    /// get_map_fog() itself bounds-safe.
+    #[test]
+    fn draw_game_map_survives_camera_panned_to_both_corners() {
+        let mut g = ArduventureGame::new();
+        g.player.current_region = Region::Fields as u8;
+        g.player.game_triggers[3] = 1 << 3;
+        g.player.map_fog = [0xFF, 0xFF];
+        g.game_state = GameState::GameMap;
+        g.mini_cam_x = 128;
+        g.mini_cam_y = MINI_CAM_Y_MAX;
         g.draw_game_map();
     }
 
@@ -4642,11 +7406,11 @@ mod tests {
         let mut g = ArduventureGame::new();
         g.player.game_triggers[3] = 1 << 3; // has map
         g.player_reduced_x = 16; // 16*8 - 62 = 66, clamped to [0, 128] → 66
-        g.player_reduced_y = 10; // 10*8 - 30 = 50, clamped to [0, 176] → 50
+        g.player_reduced_y = 10; // 10*8 - 48 = 32, clamped to [0, MINI_CAM_Y_MAX] → 32
         g.open_minimap();
         assert_eq!(g.game_state, GameState::GameMap);
         assert_eq!(g.mini_cam_x, 66);
-        assert_eq!(g.mini_cam_y, 50);
+        assert_eq!(g.mini_cam_y, 32);
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub mod snake;
 pub mod tetris;
 pub mod uncleworm;
 
-pub use arduventure::{ArduventureGame, ArduventureSaveData};
+pub use arduventure::{ArduventureGame, ArduventureSaveData, ArduventureSaveSlots};
 pub use blockdude::{BlockDude, BlockDudeProgress};
 pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
 pub use color::Color;

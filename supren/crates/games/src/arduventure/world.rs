@@ -28,11 +28,22 @@ pub const TILE_CLOSED_CHEST: u8 = 57;
 pub const TILE_OPENED_CHEST: u8 = 58;
 
 /// Whether a chunk position has been discovered (fog-of-war revealed).
-/// Maps each 8×8 block of chunks to one of 16 bits in the 2-byte `map_fog`.
+/// Maps each 8×8 block of chunks to one of 16 bits in the 2-byte `map_fog`
+/// (a 4×4 grid of bands, each covering an 8-chunk stride). `fog_x`/`fog_y`
+/// combinations outside that 4×4 range (idx >= 16) are treated as
+/// undiscovered rather than panicking — this is a real, reachable case:
+/// the minimap camera's x and y bounds are independent, so a corner
+/// position can combine two individually-safe offsets into an
+/// out-of-range `idx`. Found via `draw_game_map`'s camera panned to its
+/// max in both axes simultaneously (pre-existing, not introduced by the
+/// taller viewport that prompted this fix — see the caller).
 pub fn get_map_fog(fog_x: u8, fog_y: u8, map_fog: &[u8; 2]) -> bool {
     let x = fog_x / 8;
     let y = (fog_y / 8) * 4;
     let idx = (x + y) as usize;
+    if idx >= 16 {
+        return false;
+    }
     (map_fog[idx / 8] & (1 << (idx % 8))) != 0
 }
 
