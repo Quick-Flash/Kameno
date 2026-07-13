@@ -13,7 +13,8 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    ARDUVENTURE_SAVE_KEY, BLOCKDUDE_PROGRESS_KEY, CACHE_UPDATE_COUNT, CELESTE_SAVES_KEY,
+    ARDUVENTURE_SAVE_KEY, BLOCKDUDE_PROGRESS_KEY, CACHE_UPDATE_COUNT, CELESTE2_SAVES_KEY,
+    CELESTE_SAVES_KEY,
     GAME_SCORES_KEY, GAME2048_SCORES_KEY, MINESWEEPER_OPTIONS_KEY, MINESWEEPER_SCORES_KEY,
     SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY, SPRINT_SCORES_KEY, TETRIS_OPTIONS_KEY,
     UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY, game_scores_key, get_cached_app_cache, load_value,
@@ -332,6 +333,11 @@ pub async fn display_task(
                     .await
                     .unwrap_or_default(),
             );
+            renderer.set_celeste2_saves(
+                load_value::<supren_games::Celeste2SaveSlots>(CELESTE2_SAVES_KEY)
+                    .await
+                    .unwrap_or_default(),
+            );
             renderer.set_minesweeper_options(
                 load_value::<supren_games::MinesweeperOptions>(MINESWEEPER_OPTIONS_KEY)
                     .await
@@ -396,6 +402,12 @@ pub async fn display_task(
             && let Err(e) = try_queue_flash_write(CELESTE_SAVES_KEY, &saves)
         {
             defmt::warn!("celeste save failed: {:?}", defmt::Debug2Format(&e));
+        }
+
+        if let Some(saves) = renderer.take_pending_celeste2_saves()
+            && let Err(e) = try_queue_flash_write(CELESTE2_SAVES_KEY, &saves)
+        {
+            defmt::warn!("celeste2 save failed: {:?}", defmt::Debug2Format(&e));
         }
 
         if let Some(saves) = renderer.take_pending_arduventure_saves()

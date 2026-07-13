@@ -11,6 +11,7 @@
 pub mod arduventure;
 pub mod blockdude;
 pub mod celeste;
+pub mod celeste2;
 pub mod color;
 pub mod game2048;
 pub mod minesweeper;
@@ -25,6 +26,7 @@ pub mod uncleworm;
 pub use arduventure::{ArduventureGame, ArduventureSaveData, ArduventureSaveSlots};
 pub use blockdude::{BlockDude, BlockDudeProgress};
 pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
+pub use celeste2::{Celeste2Checkpoint, Celeste2Game, Celeste2SaveSlots};
 pub use color::Color;
 pub use game2048::Game2048;
 pub use minesweeper::Minesweeper;
@@ -50,10 +52,11 @@ pub enum GameId {
     Celeste,
     Minesweeper,
     Arduventure,
+    Celeste2,
 }
 
 impl GameId {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
 
     pub fn index(self) -> usize {
         match self {
@@ -65,6 +68,7 @@ impl GameId {
             Self::Celeste => 5,
             Self::Minesweeper => 6,
             Self::Arduventure => 7,
+            Self::Celeste2 => 8,
         }
     }
 }

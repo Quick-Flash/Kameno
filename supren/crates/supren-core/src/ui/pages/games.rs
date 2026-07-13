@@ -10,22 +10,21 @@ use supren_games::GameId;
 
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 
-// 8 rows (7 games + Back) need tighter 32px spacing than the original 36px
-// pattern to fit above HINT at y=302 — the old spacing would have pushed
-// BACK past the bottom of the screen.
+// 10 rows (9 games + Back) need tighter spacing to fit above HINT.
 matrix_gui::free_form_region!(
     RegionId,
-    (TITLE, 0, 4, 240, 28),
-    (BTN_TETRIS, 20, 44, 200, 28),
-    (BTN_SNAKE, 20, 76, 200, 28),
-    (BTN_2048, 20, 108, 200, 28),
-    (BTN_WORM, 20, 140, 200, 28),
-    (BTN_BLOCKDUDE, 20, 172, 200, 28),
-    (BTN_CELESTE, 20, 204, 200, 28),
-    (BTN_MINESWEEPER, 20, 236, 200, 28),
-    (BTN_ARDUVENTURE, 20, 268, 200, 28),
-    (BTN_BACK, 20, 300, 200, 14),
-    (HINT, 0, 316, 240, 4),
+    (TITLE, 0, 2, 240, 24),
+    (BTN_TETRIS, 20, 28, 200, 26),
+    (BTN_SNAKE, 20, 56, 200, 26),
+    (BTN_2048, 20, 84, 200, 26),
+    (BTN_WORM, 20, 112, 200, 26),
+    (BTN_BLOCKDUDE, 20, 140, 200, 26),
+    (BTN_CELESTE, 20, 168, 200, 26),
+    (BTN_CELESTE2, 20, 196, 200, 26),
+    (BTN_MINESWEEPER, 20, 224, 200, 26),
+    (BTN_ARDUVENTURE, 20, 252, 200, 26),
+    (BTN_BACK, 20, 282, 200, 14),
+    (HINT, 0, 300, 240, 20),
 );
 
 /// What the user picked on the games list.
@@ -36,7 +35,7 @@ pub enum Dest {
 
 /// Games list. Returns the destination when the user activates a button, or
 /// `None` if nothing was selected this frame.
-pub fn render<'a, D>(ui: &mut Ui<'a, D, Rgb565>, focus_state: &'a mut FocusState<9>) -> Option<Dest>
+pub fn render<'a, D>(ui: &mut Ui<'a, D, Rgb565>, focus_state: &'a mut FocusState<10>) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -71,6 +70,9 @@ where
     }
     if ui.add(Button::new(BTN_CELESTE, "Celeste")).is_clicked() {
         return Some(Dest::Game(GameId::Celeste));
+    }
+    if ui.add(Button::new(BTN_CELESTE2, "Celeste 2")).is_clicked() {
+        return Some(Dest::Game(GameId::Celeste2));
     }
     if ui
         .add(Button::new(BTN_MINESWEEPER, "Minesweeper"))

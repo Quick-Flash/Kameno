@@ -29,7 +29,7 @@ where
         // Block Dude only uses this (via the pause screen) — show its controls.
         GameId::BlockDude => blockdude_theme::draw_pause_controls(ui, top_left),
         // Celeste has no menu decoration.
-        GameId::Celeste => {}
+        GameId::Celeste | GameId::Celeste2 => {}
         GameId::Minesweeper => minesweeper_theme::draw_ms_decor(ui, top_left),
         GameId::Arduventure => {}
     }

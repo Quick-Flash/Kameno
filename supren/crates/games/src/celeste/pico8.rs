@@ -39,6 +39,31 @@ pub trait Pico8 {
     /// Draw a filled circle.
     fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32);
 
+    /// Draw a single pixel.
+    fn pset(&mut self, x: i32, y: i32, col: i32) {
+        self.rectfill(x, y, x, y, col);
+    }
+
+    /// Draw a rectangle outline.
+    fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
+        self.rectfill(x0, y0, x1, y0, col);
+        self.rectfill(x0, y1, x1, y1, col);
+        self.rectfill(x0, y0, x0, y1, col);
+        self.rectfill(x1, y0, x1, y1, col);
+    }
+
+    /// Set the clipping rectangle. All draws outside are discarded.
+    fn clip(&mut self, _x: i32, _y: i32, _w: i32, _h: i32) {}
+
+    /// Reset the clipping rectangle to the full screen.
+    fn clip_reset(&mut self) {}
+
+    /// Draw a sub-region of the sprite sheet to screen.
+    /// `sx,sy`: source pixel coords in sheet. `sw,sh`: source size.
+    /// `dx,dy`: destination pixel coords on screen.
+    #[allow(clippy::too_many_arguments)]
+    fn sspr(&mut self, _sx: i32, _sy: i32, _sw: i32, _sh: i32, _dx: i32, _dy: i32) {}
+
     /// Draw a line (Bresenham).
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32);
 

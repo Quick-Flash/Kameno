@@ -33,10 +33,11 @@ use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
 use supren_games::game2048::Move as Move2048;
 use supren_games::uncleworm::Apple as WormApple;
 use supren_games::{
-    ArduventureGame, ArduventureSaveSlots, BlockDude, BlockDudeProgress, CelesteCheckpoint,
-    CelesteGame, CelesteSaveSlots, Game2048, GameId, GameMode, HighScores, Minesweeper,
-    MinesweeperOptions, MinesweeperPreset, SAVE_SLOTS, ScoreEntry, Snake, SnakeOptions,
-    SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm, UncleWormOptions,
+    ArduventureGame, ArduventureSaveSlots, BlockDude, BlockDudeProgress, Celeste2Checkpoint,
+    Celeste2Game, Celeste2SaveSlots, CelesteCheckpoint, CelesteGame, CelesteSaveSlots, Game2048,
+    GameId, GameMode, HighScores, Minesweeper, MinesweeperOptions, MinesweeperPreset, SAVE_SLOTS,
+    ScoreEntry, Snake, SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession,
+    UncleWorm, UncleWormOptions,
 };
 
 /// How long the GAME OVER box stays before auto-advancing to the high-score
@@ -65,6 +66,7 @@ enum GameSession {
     Celeste,
     Minesweeper(Minesweeper),
     Arduventure,
+    Celeste2,
 }
 
 impl GameSession {
@@ -79,6 +81,7 @@ impl GameSession {
             Self::BlockDude(_) => false,
             // Celeste loops forever; there's no game-over state.
             Self::Celeste => false,
+            Self::Celeste2 => false,
             // Minesweeper handles all post-game controls itself (browse mode,
             // zoom, retry) — never enters the shared frozen-state path.
             Self::Minesweeper(_) => false,
@@ -128,6 +131,8 @@ impl GameSession {
             }
             // Arduventure stamp is checked externally via self.arduventure_game.
             Self::Arduventure => 1 << 56,
+            // Celeste 2 stamp is checked externally via self.celeste2_game.
+            Self::Celeste2 => 1 << 55,
         }
     }
 }
@@ -262,7 +267,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     calib_wizard: Option<CalibrationWizard>,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
-    games_focus: FocusState<9>,
+    games_focus: FocusState<10>,
     /// Custom-drawn tetris menus own their selection (no matrix_gui focus):
     /// selected item index and a pending center-press activation.
     pause_sel: usize,
@@ -371,6 +376,17 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     /// Cursor position on Celeste's own pause menu (see `ui/pages/
     /// celeste.rs::render_pause_overlay`).
     celeste_pause_sel: usize,
+    /// Celeste 2 game state — lives outside GameSession like Celeste 1.
+    celeste2_game: Option<Celeste2Game>,
+    celeste2_pico8: Pico8State,
+    celeste2_buttons: u8,
+    celeste2_saves: Celeste2SaveSlots,
+    pending_celeste2_saves: Option<Celeste2SaveSlots>,
+    pending_celeste2_load: Option<Celeste2Checkpoint>,
+    celeste2_save_ui: Option<page_celeste::SaveUiMode>,
+    celeste2_save_sel: usize,
+    celeste2_title_sel: usize,
+    celeste2_pause_sel: usize,
     /// Arduventure game state — lives outside GameSession like Celeste
     /// to avoid bloating the enum. The 128×64 monochrome framebuffer is
     /// blitted into the display buffer at 2× scale during render.
@@ -575,6 +591,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             celeste_save_sel: 0,
             celeste_title_sel: 0,
             celeste_pause_sel: 0,
+            celeste2_game: None,
+            celeste2_pico8: Pico8State::new(),
+            celeste2_buttons: 0,
+            celeste2_saves: Celeste2SaveSlots::const_default(),
+            pending_celeste2_saves: None,
+            pending_celeste2_load: None,
+            celeste2_save_ui: None,
+            celeste2_save_sel: 0,
+            celeste2_title_sel: 0,
+            celeste2_pause_sel: 0,
             arduventure_game: None,
             ardu_needs_full: true,
             pending_ardu_load: None,
@@ -735,7 +761,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => snake_options::ITEM_COUNT,
             GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
             GameId::Minesweeper => minesweeper_options::ITEM_COUNT,
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => 0, // no options page
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure
+            | GameId::Celeste2 => 0, // no options page
         }
     }
 
@@ -746,7 +773,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => snake_options::ITEM_BACK,
             GameId::UncleWorm => uncleworm_options::ITEM_BACK,
             GameId::Minesweeper => minesweeper_options::ITEM_BACK,
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => 0,
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure
+            | GameId::Celeste2 => 0,
         }
     }
 
@@ -830,7 +858,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
                 _ => {}
             },
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => {}
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure
+            | GameId::Celeste2 => {}
         }
     }
 
@@ -857,7 +886,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             GameId::Snake => self.pending_snake_opts = Some(self.snake_opts),
             GameId::UncleWorm => self.pending_worm_opts = Some(self.worm_opts),
             GameId::Minesweeper => self.pending_ms_opts = Some(self.ms_opts),
-            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => {}
+            GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure
+            | GameId::Celeste2 => {}
         }
     }
 
@@ -976,6 +1006,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         {
             return self.celeste_save_ui_input(controls);
         }
+        if self.celeste2_save_ui.is_some()
+            && matches!(prev_page, MenuState::GamePause | MenuState::GamePlay)
+        {
+            return self.celeste2_save_ui_input(controls);
+        }
 
         // Celeste's pause screen is fully custom (PICO-8 style, drawn over
         // the still-visible game — see `ui/pages/celeste.rs::
@@ -983,6 +1018,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         // controls` entirely too, the same way the save picker does above.
         if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste {
             return self.celeste_pause_input(controls);
+        }
+        if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste2 {
+            return self.celeste2_pause_input(controls);
         }
         // Gameplay consumes raw controls directly — game moves, not menu
         // navigation. A held center or a Start press still falls through,
@@ -1151,7 +1189,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     // GameMenu is never entered with Celeste active (see the
                     // Games-list dispatch above); defensively bounce back
                     // rather than panic if this is ever somehow reached.
-                    GameId::Celeste | GameId::Arduventure => {
+                    GameId::Celeste | GameId::Arduventure | GameId::Celeste2 => {
                         self.menu_system.goto_page(MenuState::Games)
                     }
                     GameId::Minesweeper => match self.tmenu_sel {
@@ -1748,6 +1786,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::Celeste) => self.celeste_input(c),
             Some(GameSession::Minesweeper(_)) => self.minesweeper_input(c),
             Some(GameSession::Arduventure) => self.arduventure_input(c),
+            Some(GameSession::Celeste2) => self.celeste2_input(c),
             None => false,
         }
     }
@@ -1778,6 +1817,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// A changed set of Celeste save slots for the display task to persist.
     pub fn take_pending_celeste_saves(&mut self) -> Option<CelesteSaveSlots> {
         self.pending_celeste_saves.take()
+    }
+
+    /// Fed by the display task at startup: the persisted Celeste 2 save slots.
+    pub fn set_celeste2_saves(&mut self, saves: Celeste2SaveSlots) {
+        self.celeste2_saves = saves;
+    }
+
+    /// A changed set of Celeste 2 save slots for the display task to persist.
+    pub fn take_pending_celeste2_saves(&mut self) -> Option<Celeste2SaveSlots> {
+        self.pending_celeste2_saves.take()
     }
 
     /// Fed by the display task at startup: the persisted Arduventure save
@@ -2120,6 +2169,190 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         false
     }
 
+    // ── Celeste 2 input / session helpers ──────────────────────────────
+
+    /// Maps raw controls to Celeste 2: same layout as Celeste 1.
+    fn celeste2_input(&mut self, c: UIControls) -> bool {
+        if !matches!(self.session, Some(GameSession::Celeste2)) {
+            return false;
+        }
+        if self
+            .celeste2_game
+            .as_ref()
+            .is_some_and(Celeste2Game::is_title)
+        {
+            return self.celeste2_title_input(c);
+        }
+        let mut btns: u8 = 0;
+        if c.raw.left {
+            btns |= 1;
+        }
+        if c.raw.right {
+            btns |= 1 << 1;
+        }
+        if c.raw.up {
+            btns |= 1 << 2;
+        }
+        if c.raw.down {
+            btns |= 1 << 3;
+        }
+        if c.raw.a {
+            btns |= 1 << 4;
+        }
+        if c.raw.b {
+            btns |= 1 << 5;
+        }
+        self.celeste2_buttons = btns;
+        true
+    }
+
+    /// Celeste 2 title-screen START/LOAD/QUIT menu.
+    fn celeste2_title_input(&mut self, c: UIControls) -> bool {
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.celeste2_title_sel = (self.celeste2_title_sel + page_celeste::TITLE_ITEM_COUNT - 1)
+                % page_celeste::TITLE_ITEM_COUNT;
+            return true;
+        }
+        if held(c.down) {
+            self.celeste2_title_sel =
+                (self.celeste2_title_sel + 1) % page_celeste::TITLE_ITEM_COUNT;
+            return true;
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.celeste2_title_sel {
+                page_celeste::TITLE_ITEM_START => {
+                    if let Some(game) = self.celeste2_game.as_mut() {
+                        let mut screen = Pico8Screen::state_only(&mut self.celeste2_pico8)
+                            .with_gfx(supren_games::celeste2::data::gfx_pixel);
+                        game.confirm_start(&mut screen);
+                    }
+                }
+                page_celeste::TITLE_ITEM_QUIT => {
+                    self.menu_system.goto_page(MenuState::Games);
+                }
+                _ => {
+                    self.celeste2_save_ui = Some(page_celeste::SaveUiMode::Load);
+                    self.celeste2_save_sel = 0;
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Celeste 2 pause menu.
+    fn celeste2_pause_input(&mut self, c: UIControls) -> bool {
+        if c.back == ButtonAction::Pressed {
+            self.menu_system.goto_page(MenuState::GamePlay);
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.celeste2_pause_sel =
+                (self.celeste2_pause_sel + page_celeste::PAUSE_ITEM_COUNT - 1)
+                    % page_celeste::PAUSE_ITEM_COUNT;
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        if held(c.down) {
+            self.celeste2_pause_sel =
+                (self.celeste2_pause_sel + 1) % page_celeste::PAUSE_ITEM_COUNT;
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.celeste2_pause_sel {
+                page_celeste::PAUSE_ITEM_RESUME => {
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+                page_celeste::PAUSE_ITEM_SAVE => {
+                    self.celeste2_save_ui = Some(page_celeste::SaveUiMode::Save);
+                    self.celeste2_save_sel = 0;
+                }
+                _ => {
+                    self.session = None;
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                }
+            }
+            self.pause_focus_force = [true, true];
+            return true;
+        }
+        false
+    }
+
+    /// Celeste 2 save/load slot picker.
+    fn celeste2_save_ui_input(&mut self, c: UIControls) -> bool {
+        let Some(mode) = self.celeste2_save_ui else {
+            return false;
+        };
+        let c2_save_slots = supren_games::celeste2::save::SAVE_SLOTS;
+        let mark_dirty = |this: &mut Self| {
+            this.pause_focus_force = [true, true];
+        };
+
+        if c.back == ButtonAction::Pressed {
+            self.celeste2_save_ui = None;
+            mark_dirty(self);
+            return true;
+        }
+        if c.up == ButtonAction::Pressed || c.up == ButtonAction::HeldRepeating {
+            self.celeste2_save_sel = (self.celeste2_save_sel + c2_save_slots - 1) % c2_save_slots;
+            mark_dirty(self);
+            return true;
+        }
+        if c.down == ButtonAction::Pressed || c.down == ButtonAction::HeldRepeating {
+            self.celeste2_save_sel = (self.celeste2_save_sel + 1) % c2_save_slots;
+            mark_dirty(self);
+            return true;
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match mode {
+                page_celeste::SaveUiMode::Save => {
+                    if let Some(game) = self.celeste2_game.as_ref() {
+                        self.celeste2_saves.slots[self.celeste2_save_sel] =
+                            Some(game.checkpoint());
+                        self.pending_celeste2_saves = Some(self.celeste2_saves);
+                    }
+                    self.celeste2_save_ui = None;
+                    mark_dirty(self);
+                    return true;
+                }
+                page_celeste::SaveUiMode::Load => {
+                    if let Some(cp) = self.celeste2_saves.slots[self.celeste2_save_sel] {
+                        self.pending_celeste2_load = Some(cp);
+                        self.session = None;
+                        self.celeste2_save_ui = None;
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Initialises the Celeste 2 game and resets platform state.
+    #[inline(never)]
+    fn init_celeste2_session(&mut self) {
+        let seed = Instant::now().as_millis() as u32;
+        let game = self.celeste2_game.get_or_insert_with(|| Celeste2Game::new(seed));
+        game.reset(seed);
+        self.celeste2_pico8 = Pico8State::new();
+        self.celeste2_buttons = 0;
+        self.celeste2_title_sel = 0;
+        let mut screen = Pico8Screen::state_only(&mut self.celeste2_pico8)
+            .with_gfx(supren_games::celeste2::data::gfx_pixel);
+        if let Some(g) = self.celeste2_game.as_mut() {
+            g.init(&mut screen);
+            if let Some(cp) = self.pending_celeste2_load.take() {
+                g.load_checkpoint(&cp, &mut screen);
+            }
+        }
+    }
+
     /// Maps raw controls to Minesweeper. D-pad moves the cursor (repeating
     /// while held). Center or A reveals; on a revealed cell it chord-reveals
     /// if flags match. B toggles a flag (a no-op on an already-revealed
@@ -2433,11 +2666,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 | (Some(GameSession::Celeste), GameId::Celeste)
                 | (Some(GameSession::Minesweeper(_)), GameId::Minesweeper)
                 | (Some(GameSession::Arduventure), GameId::Arduventure)
+                | (Some(GameSession::Celeste2), GameId::Celeste2)
         );
         if !matches_active {
             if self.active_game != GameId::Celeste {
                 self.celeste_game = None;
                 self.celeste_buttons = 0;
+            }
+            if self.active_game != GameId::Celeste2 {
+                self.celeste2_game = None;
+                self.celeste2_buttons = 0;
             }
             if self.active_game != GameId::Arduventure {
                 self.arduventure_game = None;
@@ -2481,6 +2719,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                     self.ardu_needs_full = true;
                     GameSession::Arduventure
+                }
+                GameId::Celeste2 => {
+                    self.init_celeste2_session();
+                    GameSession::Celeste2
                 }
             });
         }
@@ -2590,6 +2832,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Some(GameSession::Minesweeper(_)) => {}
             // Arduventure handles game-over internally; no score submission.
             Some(GameSession::Arduventure) => {}
+            // Celeste 2 has no game-over state; saves are manual.
+            Some(GameSession::Celeste2) => {}
             None => {}
         }
 
@@ -2666,6 +2910,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             }
                         }
                     }
+                    Some(GameSession::Celeste2) => {
+                        if let Some(game) = self.celeste2_game.as_mut() {
+                            self.celeste2_pico8.set_buttons_raw(self.celeste2_buttons);
+                            let mut screen = Pico8Screen::state_only(&mut self.celeste2_pico8)
+                                .with_gfx(supren_games::celeste2::data::gfx_pixel);
+                            game.advance(&mut screen, now_ms);
+                        }
+                    }
                     None => {}
                 }
                 self.handle_game_endings(now_ms);
@@ -2683,6 +2935,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.session = None;
                 self.celeste_game = None;
                 self.celeste_buttons = 0;
+                self.celeste2_game = None;
+                self.celeste2_buttons = 0;
                 self.arduventure_game = None;
             }
         }
@@ -2721,7 +2975,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             // GameMenu is never entered with Celeste active — selecting it
             // goes straight to its own title screen (GamePlay). `1` avoids
             // a divide-by-zero if this is ever reached anyway.
-            GameId::Celeste | GameId::Arduventure => 1,
+            GameId::Celeste | GameId::Arduventure | GameId::Celeste2 => 1,
             GameId::Minesweeper => minesweeper_menu::ITEM_COUNT,
         }
     }
@@ -2734,6 +2988,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.celeste_game
                     .as_ref()
                     .map(|g| g.stamp() as u64 | (1 << 58))
+                    .unwrap_or(u64::MAX - 1)
+            }
+            Some(GameSession::Celeste2) => {
+                self.celeste2_game
+                    .as_ref()
+                    .map(|g| g.stamp() as u64 | (1 << 55))
                     .unwrap_or(u64::MAX - 1)
             }
             Some(GameSession::Arduventure) => self
@@ -2913,7 +3173,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         // move — mark the frame for re-transmit.
                         dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
-                    GameId::Celeste => {
+                    GameId::Celeste | GameId::Celeste2 => {
                         // Real-time game; the 128×128 game area redraws every
                         // frame, but the borders around it are static and were
                         // already sent once in the `needs_full_repaint` branch
@@ -3138,7 +3398,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
                         if let games_menu::Dest::Game(game) = dest {
                             self.active_game = game;
-                            if matches!(game, GameId::Celeste | GameId::Arduventure) {
+                            if matches!(game, GameId::Celeste | GameId::Arduventure | GameId::Celeste2) {
                                 // No separate "start/back" pre-game screen —
                                 // its own title screen (with the START/LOAD
                                 // menu) is the entry point.
@@ -3228,10 +3488,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         Some(GameSession::BlockDude(g)) => {
                             page_bd::render(&mut ui, g, self.bd_best(g.level));
                         }
-                        Some(GameSession::Celeste) if needs_full_repaint => {
+                        Some(GameSession::Celeste | GameSession::Celeste2)
+                            if needs_full_repaint =>
+                        {
                             page_celeste::render_borders(&mut ui);
                         }
-                        Some(GameSession::Celeste) => {
+                        Some(GameSession::Celeste | GameSession::Celeste2) => {
                             // The actual game pixels are drawn after this
                             // `ui`-scoped block ends (below), straight into
                             // `fbuf`'s raw bytes — `ui` holds an exclusive
@@ -3304,7 +3566,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         None => {}
                     }
                 }
-                MenuState::GamePause if self.active_game == GameId::Celeste => {
+                MenuState::GamePause
+                    if matches!(self.active_game, GameId::Celeste | GameId::Celeste2) =>
+                {
                     // Celeste's pause (and the save-slot picker reached from
                     // it) are drawn entirely in PICO-8 style, not through
                     // `game_pause`'s generic widgets — only the static
@@ -3409,6 +3673,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                             sub_unit: "",
                             show_level: false,
                         },
+                        (GameId::Celeste2, _) => game_scores::Model::Points {
+                            header: b"CELESTE 2",
+                            table: &self.scores[GameId::Celeste2.index()],
+                            your_score: None,
+                            sub_unit: "",
+                            show_level: false,
+                        },
                     };
                     // The view toggle hint only applies where two views exist.
                     game_scores::render(
@@ -3425,7 +3696,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
                     GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
                     // Never entered — see the Games-list dispatch.
-                    GameId::Celeste | GameId::Arduventure => {}
+                    GameId::Celeste | GameId::Arduventure | GameId::Celeste2 => {}
                     GameId::Minesweeper => minesweeper_menu::render(&mut ui, self.tmenu_sel),
                 },
                 MenuState::GameOptions => match self.active_game {
@@ -3457,7 +3728,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     GameId::Game2048
                     | GameId::BlockDude
                     | GameId::Celeste
-                    | GameId::Arduventure => {}
+                    | GameId::Arduventure
+                    | GameId::Celeste2 => {}
                 },
                 MenuState::GameInitials => {
                     let mut value: heapless::String<16> = heapless::String::new();
@@ -3521,6 +3793,35 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 page_celeste::render_pause_overlay(&mut screen, self.celeste_pause_sel);
             } else if game.is_title() {
                 page_celeste::render_title_menu(&mut screen, self.celeste_title_sel);
+            }
+        }
+
+        // Celeste 2: same raw-draw approach as Celeste 1.
+        if let Some(mode) = self.celeste2_save_ui
+            && matches!(current_page, MenuState::GamePlay | MenuState::GamePause)
+            && matches!(self.session, Some(GameSession::Celeste2))
+        {
+            let target = page_celeste::game_screen_target(fbuf);
+            let mut menu_pico8 = Pico8State::new();
+            let mut screen = Pico8Screen::with_target(&mut menu_pico8, target);
+            page_celeste::render_save_slots_c2(
+                &mut screen,
+                mode,
+                &self.celeste2_saves,
+                self.celeste2_save_sel,
+            );
+        } else if matches!(current_page, MenuState::GamePlay | MenuState::GamePause)
+            && matches!(self.session, Some(GameSession::Celeste2))
+            && let Some(game) = self.celeste2_game.as_mut()
+        {
+            let target = page_celeste::game_screen_target(fbuf);
+            let mut screen = Pico8Screen::with_target(&mut self.celeste2_pico8, target)
+                .with_gfx(supren_games::celeste2::data::gfx_pixel);
+            game.draw(&mut screen);
+            if matches!(current_page, MenuState::GamePause) {
+                page_celeste::render_pause_overlay(&mut screen, self.celeste2_pause_sel);
+            } else if game.is_title() {
+                page_celeste::render_title_menu_c2(&mut screen, self.celeste2_title_sel);
             }
         }
 

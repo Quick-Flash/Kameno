@@ -97,12 +97,18 @@ pub struct ScreenTarget<'a> {
     pub crop_x: i32,
 }
 
+/// Sprite-sheet pixel reader: returns the 4-bit color at `(x, y)` in the
+/// game's sprite sheet. Celeste 1 and 2 each have their own sprite data;
+/// callers pick the right one via [`Pico8Screen::with_gfx`].
+pub type GfxPixelFn = fn(usize, usize) -> u8;
+
 /// PICO-8 platform implementation for one `update()` or `draw()` call.
 /// Binds a persistent [`Pico8State`] to an optional [`ScreenTarget`] — see
 /// the module docs for why the target is optional.
 pub struct Pico8Screen<'a> {
     state: &'a mut Pico8State,
     target: Option<ScreenTarget<'a>>,
+    gfx_fn: GfxPixelFn,
 }
 
 impl<'a> Pico8Screen<'a> {
@@ -113,6 +119,7 @@ impl<'a> Pico8Screen<'a> {
         Self {
             state,
             target: None,
+            gfx_fn: data::gfx_pixel,
         }
     }
 
@@ -121,7 +128,15 @@ impl<'a> Pico8Screen<'a> {
         Self {
             state,
             target: Some(target),
+            gfx_fn: data::gfx_pixel,
         }
+    }
+
+    /// Override the sprite-sheet pixel reader. Celeste 2 uses its own
+    /// sprite data (`celeste2::data::gfx_pixel`); Celeste 1's is the default.
+    pub fn with_gfx(mut self, gfx: GfxPixelFn) -> Self {
+        self.gfx_fn = gfx;
+        self
     }
 
     /// Convenience passthrough — see [`Pico8State::set_buttons_raw`].
@@ -223,7 +238,20 @@ impl Pico8 for Pico8Screen<'_> {
             for px in 0..8i32 {
                 let src_x = if flip_x { 7 - px } else { px } as usize;
                 let src_y = if flip_y { 7 - py } else { py } as usize;
-                let color = data::gfx_pixel(sx + src_x, sy + src_y);
+                let color = (self.gfx_fn)(sx + src_x, sy + src_y);
+                if color != 0 {
+                    self.set_pixel(dx + px, dy + py, color);
+                }
+            }
+        }
+    }
+
+    fn sspr(&mut self, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32) {
+        let dx = dx - self.state.cam_x;
+        let dy = dy - self.state.cam_y;
+        for py in 0..sh {
+            for px in 0..sw {
+                let color = (self.gfx_fn)((sx + px) as usize, (sy + py) as usize);
                 if color != 0 {
                     self.set_pixel(dx + px, dy + py, color);
                 }
@@ -603,6 +631,35 @@ mod tests {
         s.line(0, 0, 5, 5, 1);
         s.circfill(4, 4, 3, 1);
         s.print("hi", 0, 0, 1);
+    }
+
+    #[test]
+    fn sspr_matches_spr_for_same_region() {
+        // sspr(0, 0, 8, 8, dx, dy) should produce the same result as spr(0, dx, dy, ...)
+        let mut state1 = Pico8State::new();
+        let mut buf1 = [0u8; NATIVE_BYTES];
+        native_screen(&mut state1, &mut buf1).spr(0, 0, 0, 1, 1, false, false);
+
+        let mut state2 = Pico8State::new();
+        let mut buf2 = [0u8; NATIVE_BYTES];
+        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0);
+
+        assert_eq!(&buf1[..], &buf2[..]);
+    }
+
+    #[test]
+    fn sspr_respects_camera() {
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
+        s.camera(5, 5);
+        s.sspr(0, 0, 8, 8, 5, 5); // should draw at native (0,0)
+
+        let mut state2 = Pico8State::new();
+        let mut buf2 = [0u8; NATIVE_BYTES];
+        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0);
+
+        assert_eq!(&buf[..], &buf2[..]);
     }
 
     #[test]

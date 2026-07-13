@@ -30,6 +30,7 @@ use embedded_graphics::primitives::Rectangle;
 use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 use matrix_gui::prelude::*;
 use supren_games::celeste::renderer::{Pico8Screen, ScreenTarget};
+use supren_games::Celeste2SaveSlots;
 use supren_games::celeste::{CelesteSaveSlots, Pico8, SAVE_SLOTS};
 
 /// Native PICO-8 framebuffer size.
@@ -166,6 +167,23 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
     }
 }
 
+/// Same as [`render_title_menu`] but positioned below Celeste 2's credits
+/// (which end at y≈107). Celeste 1's credits are higher, so its menu sits
+/// higher too.
+pub fn render_title_menu_c2(screen: &mut Pico8Screen<'_>, selected: usize) {
+    screen.camera(0, 0);
+    screen.pal_reset();
+    const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD", "QUIT"];
+    for (i, label) in ITEMS.into_iter().enumerate() {
+        let y = 101 + i as i32 * 9;
+        let color = if i == selected { 7 } else { 6 };
+        let prefix = if i == selected { "> " } else { "  " };
+        let mut line: heapless::String<12> = heapless::String::new();
+        let _ = write!(line, "{prefix}{label}");
+        screen.print(&line, 64 - (line.len() as i32) * 2, y, color);
+    }
+}
+
 /// Row indices into `render_pause_overlay`'s three items.
 pub const PAUSE_ITEM_RESUME: usize = 0;
 pub const PAUSE_ITEM_SAVE: usize = 1;
@@ -185,6 +203,10 @@ pub fn render_pause_overlay(screen: &mut Pico8Screen<'_>, selected: usize) {
     const X1: i32 = 108;
     const Y1: i32 = 100;
 
+    // Reset camera so the overlay draws at absolute screen coordinates
+    // (Celeste 2's scrolling levels leave a non-zero camera offset).
+    screen.camera(0, 0);
+    screen.pal_reset();
     screen.rectfill(X0, Y0, X1, Y1, 7); // white border
     screen.rectfill(X0 + 1, Y0 + 1, X1 - 1, Y1 - 1, 0); // black interior
 
@@ -244,6 +266,57 @@ pub fn render_save_slots(
                     line,
                     "{} DEATHS - {}:{:02}",
                     cp.deaths, cp.minutes, cp.seconds
+                );
+                screen.print(&line, 6, y + 9, text_color);
+            }
+            None => {
+                let _ = write!(line, "SLOT {} - EMPTY", i + 1);
+                screen.print(&line, 6, y, text_color);
+            }
+        }
+    }
+
+    screen.print("BACK  ^V:NAV  O:OK", 4, 118, 5);
+}
+
+/// Save/load slot picker for Celeste 2 — same layout as Celeste 1's but
+/// shows level number and berry count instead of room/fruit.
+pub fn render_save_slots_c2(
+    screen: &mut Pico8Screen<'_>,
+    mode: SaveUiMode,
+    saves: &Celeste2SaveSlots,
+    selected: usize,
+) {
+    let c2_slots = supren_games::celeste2::save::SAVE_SLOTS;
+    screen.rectfill(0, 0, 127, 127, 0);
+
+    let title = match mode {
+        SaveUiMode::Save => "SAVE GAME",
+        SaveUiMode::Load => "LOAD GAME",
+    };
+    screen.print(title, 64 - (title.len() as i32) * 2, 6, 7);
+
+    for i in 0..c2_slots {
+        let y = 26 + i as i32 * 26;
+        if i == selected {
+            screen.rectfill(4, y - 2, 123, y + 17, 1);
+        }
+        let text_color = if i == selected { 7 } else { 6 };
+        let mut line: heapless::String<28> = heapless::String::new();
+        match saves.slots[i] {
+            Some(cp) => {
+                let _ = write!(
+                    line,
+                    "LV {} - {} BERRY",
+                    cp.level_number(),
+                    cp.berry_count()
+                );
+                screen.print(&line, 6, y, text_color);
+                line.clear();
+                let _ = write!(
+                    line,
+                    "{} DEATHS - {}:{:02}",
+                    cp.death_count, cp.minutes, cp.seconds
                 );
                 screen.print(&line, 6, y + 9, text_color);
             }

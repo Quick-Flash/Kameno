@@ -304,6 +304,8 @@ pub const MINESWEEPER_SCORES_KEY: u16 = 0x400A;
 pub const MINESWEEPER_OPTIONS_KEY: u16 = 0x400B;
 /// Storage key for Arduventure save data (`supren_games::ArduventureSaveData`).
 pub const ARDUVENTURE_SAVE_KEY: u16 = 0x400C;
+/// Storage key for Celeste 2's save slots (`supren_games::Celeste2SaveSlots`).
+pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
 
 /// Flash key for a game's points table.
 pub fn game_scores_key(game: supren_games::GameId) -> u16 {
@@ -316,8 +318,10 @@ pub fn game_scores_key(game: supren_games::GameId) -> u16 {
         // Block Dude uses its own progress store, not a points table; this is
         // never called for it, but the match must be exhaustive.
         supren_games::GameId::BlockDude => BLOCKDUDE_PROGRESS_KEY,
-        // Celeste/Arduventure have no score table; never called.
-        supren_games::GameId::Celeste | supren_games::GameId::Arduventure => BLOCKDUDE_PROGRESS_KEY,
+        // Celeste/Celeste2/Arduventure have no score table; never called.
+        supren_games::GameId::Celeste
+        | supren_games::GameId::Celeste2
+        | supren_games::GameId::Arduventure => BLOCKDUDE_PROGRESS_KEY,
     }
 }
 
