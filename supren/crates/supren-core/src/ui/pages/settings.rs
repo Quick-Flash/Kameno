@@ -69,7 +69,7 @@ where
 
     ui.lazy_draw(HINT.id(), |ui| {
         ui.add(
-            Label::new(HINT, "< back   ctr: select   hold>: profile")
+            Label::new(HINT, "back   ctr: select   hold>: profile")
                 .with_font(BODY_FONT)
                 .with_color(TOKYO_COMMENT)
                 .with_align(HorizontalAlign::Center),

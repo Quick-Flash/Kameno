@@ -746,7 +746,7 @@ fn render_categories<D>(
 
     ui.lazy_draw(HINT.id(), |ui| {
         ui.add(
-            Label::new(HINT, "< back   ctr: select")
+            Label::new(HINT, "back   ctr: select")
                 .with_font(BODY_FONT)
                 .with_color(TOKYO_COMMENT)
                 .with_align(HorizontalAlign::Center),
@@ -1026,16 +1026,16 @@ fn render_items<D>(
 
     let hint: &'static str = if editing_text_field {
         if cursor_selected {
-            "^v/whl:char ctr:deselect hold<:cancel"
+            "^v/whl:char ctr:deselect hold back:cancel"
         } else {
             "<>:cursor ctr:select hold ctr:save"
         }
     } else if editing {
-        "< cancel   ctr: save"
+        "back: cancel   ctr: save"
     } else if is_editable && total > 0 {
-        "< back   ctr: edit"
+        "back   ctr: edit"
     } else {
-        "< back"
+        "back"
     };
 
     ui.lazy_draw(HINT.id(), |ui| {

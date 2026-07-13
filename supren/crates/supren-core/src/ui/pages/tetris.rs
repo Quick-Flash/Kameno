@@ -407,7 +407,7 @@ pub fn render<D>(
     }
 
     if s.game.is_game_over() {
-        for (j, hint) in ["ctr: retry", "<: menu"].iter().enumerate() {
+        for (j, hint) in ["ctr: retry", "back: menu"].iter().enumerate() {
             ui.draw(&Text::with_alignment(
                 hint,
                 Point::new(cx, 272 + j as i32 * 12),
@@ -421,7 +421,7 @@ pub fn render<D>(
 
     ui.lazy_draw(HINT.id(), |ui| {
         ui.add(
-            Label::new(HINT, "<>: move  ^: rotate  v: drop")
+            Label::new(HINT, "<>: move  y/x: rotate  b: drop")
                 .with_font(BODY_FONT)
                 .with_color(TOKYO_COMMENT)
                 .with_align(HorizontalAlign::Center),

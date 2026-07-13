@@ -57,6 +57,12 @@ pub struct UIButtonsConfig {
     pub right: InputConfig,
     pub down: InputConfig,
     pub center: InputConfig,
+    pub a: InputConfig,
+    pub b: InputConfig,
+    pub x: InputConfig,
+    pub y: InputConfig,
+    pub start: InputConfig,
+    pub back: InputConfig,
 }
 
 #[derive(

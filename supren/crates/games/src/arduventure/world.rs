@@ -93,8 +93,8 @@ pub fn get_chunk(chunk_x: u8, chunk_y: u8) -> u8 {
         // Houses → chunk 34 + 128
         59 | 84 | 253 | 340 | 520 | 802 | 843 => return 162,
         // Big Trees → chunk 42 + 128
-        171 | 180 | 192 | 312 | 353 | 368 | 394 | 485 | 493 | 515 | 562 | 605 | 627 | 631
-        | 716 | 737 | 776 | 873 | 881 | 910 => return 170,
+        171 | 180 | 192 | 312 | 353 | 368 | 394 | 485 | 493 | 515 | 562 | 605 | 627 | 631 | 716
+        | 737 | 776 | 873 | 881 | 910 => return 170,
         // Shops → chunk 43 + 128
         6 | 42 | 379 | 709 | 754 => return 171,
         // Battle caves → chunk 44 + 128
@@ -255,11 +255,7 @@ fn read_chunk_tile(chunk_number: u8, tile_x: u8, tile_y: u8) -> u8 {
         } else {
             byte >> 4
         };
-        if nibble > 7 {
-            nibble + 24
-        } else {
-            nibble
-        }
+        if nibble > 7 { nibble + 24 } else { nibble }
     } else {
         // Specific chunks (32+): offset by -8
         let offset = (chunk_number as usize - 8) * 36 + pos;
@@ -415,11 +411,7 @@ pub fn get_solid(world_x: u16, world_y: u16, player: &Player, frame_boolean: boo
 
 /// Check if the player is standing on a door. Returns `Some(door_index)` if
 /// the player collides with a door while walking north or south.
-pub fn check_doors(
-    player_x: i16,
-    player_y: i16,
-    direction: Facing,
-) -> Option<u8> {
+pub fn check_doors(player_x: i16, player_y: i16, direction: Facing) -> Option<u8> {
     // Only check doors when walking north or south (bit 0 clear)
     if (direction as u8) & 1 != 0 {
         return None;

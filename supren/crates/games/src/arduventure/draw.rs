@@ -97,14 +97,7 @@ impl Framebuffer {
     }
 
     /// Draw with explicit width/height (for headerless data like tile sheets).
-    pub fn draw_overwrite_wh(
-        &mut self,
-        x: i16,
-        y: i16,
-        w: usize,
-        h: usize,
-        frame_data: &[u8],
-    ) {
+    pub fn draw_overwrite_wh(&mut self, x: i16, y: i16, w: usize, h: usize, frame_data: &[u8]) {
         self.blit_overwrite(x, y, w, h, frame_data);
     }
 
@@ -120,26 +113,12 @@ impl Framebuffer {
     }
 
     /// Draw self-masked with explicit width/height (for headerless data like font).
-    pub fn draw_self_masked_wh(
-        &mut self,
-        x: i16,
-        y: i16,
-        w: usize,
-        h: usize,
-        frame_data: &[u8],
-    ) {
+    pub fn draw_self_masked_wh(&mut self, x: i16, y: i16, w: usize, h: usize, frame_data: &[u8]) {
         self.blit_self_masked(x, y, w, h, frame_data);
     }
 
     /// Draw erase with explicit width/height (for headerless data like font).
-    pub fn draw_erase_wh(
-        &mut self,
-        x: i16,
-        y: i16,
-        w: usize,
-        h: usize,
-        frame_data: &[u8],
-    ) {
+    pub fn draw_erase_wh(&mut self, x: i16, y: i16, w: usize, h: usize, frame_data: &[u8]) {
         self.blit_erase(x, y, w, h, frame_data);
     }
 

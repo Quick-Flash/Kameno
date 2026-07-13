@@ -87,7 +87,7 @@ pub fn render<D>(
     }
 
     ui.draw(&Text::with_alignment(
-        "< back   ^v: nav   ctr: play",
+        "back   ^v: nav   ctr: play",
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,

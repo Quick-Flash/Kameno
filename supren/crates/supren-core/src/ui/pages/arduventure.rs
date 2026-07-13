@@ -90,4 +90,3 @@ pub fn blit_params() -> ArduBlitParams {
         crop_x: CROP_X,
     }
 }
-

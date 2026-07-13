@@ -57,7 +57,7 @@ where
 
     ui.lazy_draw(HINT.id(), |ui| {
         ui.add(
-            Label::new(HINT, "< back   ^v: nav   ctr: select")
+            Label::new(HINT, "back   ^v: nav   ctr: select")
                 .with_font(BODY_FONT)
                 .with_color(TOKYO_COMMENT)
                 .with_align(HorizontalAlign::Center),

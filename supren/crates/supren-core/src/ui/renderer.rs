@@ -20,13 +20,13 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, blockdude as page_bd, blockdude_levels as page_bd_levels, blockdude_menu,
-    arduventure as page_ardu, calibration as page_cal, celeste as page_celeste, game_initials,
-    game_pause, game_scores,
-    game2048 as page_2048, game2048_menu, games as games_menu, main_menu, minesweeper as page_ms,
-    minesweeper_menu, minesweeper_options, nav_menu, profile_select, settings, settings_group,
-    snake as page_snake, snake_menu, snake_options, startup, tetris as page_tetris, tetris_menu,
-    tetris_options, uncleworm as page_worm, uncleworm_menu, uncleworm_options,
+    about, arduventure as page_ardu, blockdude as page_bd, blockdude_levels as page_bd_levels,
+    blockdude_menu, calibration as page_cal, celeste as page_celeste, game_initials, game_pause,
+    game_scores, game2048 as page_2048, game2048_menu, games as games_menu, main_menu,
+    minesweeper as page_ms, minesweeper_menu, minesweeper_options, nav_menu, profile_select,
+    settings, settings_group, snake as page_snake, snake_menu, snake_options, startup,
+    tetris as page_tetris, tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu,
+    uncleworm_options,
 };
 use supren_games::blockdude::NUM_LEVELS as BD_LEVELS;
 use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
@@ -42,9 +42,6 @@ use supren_games::{
 /// How long the GAME OVER box stays before auto-advancing to the high-score
 /// table when the score didn't place (retry still works during the dwell).
 const GAME_OVER_DWELL_MS: u64 = 2500;
-
-/// Down-press pairs closer than this are a hard drop.
-const DOUBLE_DOWN_MS: u64 = 300;
 
 /// A qualifying result awaiting initials before submission.
 enum PendingResult {
@@ -313,8 +310,6 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     game_mode: GameMode,
     /// The just-finished sprint's time, shown under the sprint table.
     last_game_time: Option<u32>,
-    /// Previous down-press time, for double-press hard-drop detection.
-    last_down_ms: u64,
     /// Per-buffer visual key of the last-rendered tetris frame — unchanged
     /// key means the frame is identical and render+transmit can be skipped.
     tet_key: [u64; 2],
@@ -549,7 +544,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             hs_view: game_scores::VIEW_MARATHON,
             game_mode: GameMode::Marathon,
             last_game_time: None,
-            last_down_ms: 0,
             tet_key: [u64::MAX, u64::MAX],
             snake_prev_tail: (0, 0),
             snake_prev_len: 0,
@@ -991,12 +985,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return self.celeste_pause_input(controls);
         }
         // Gameplay consumes raw controls directly — game moves, not menu
-        // navigation. A held center still falls through, pausing the game
-        // (except Arduventure, which has no pause menu — its own in-game
-        // menu, reached via the A button, already covers Save/Exit, so a
-        // held center is just routed into the game like any other input).
+        // navigation. A held center or a Start press still falls through,
+        // pausing the game (except Arduventure, which has no pause menu —
+        // its own in-game menu, reached via the A button, already covers
+        // Save/Exit, so both are just routed into the game like any other
+        // input there).
         if matches!(prev_page, MenuState::GamePlay)
             && (controls.center != ButtonAction::Held || self.active_game == GameId::Arduventure)
+            && (controls.start != ButtonAction::Pressed || self.active_game == GameId::Arduventure)
         {
             return self.game_input(controls);
         }
@@ -1155,7 +1151,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     // GameMenu is never entered with Celeste active (see the
                     // Games-list dispatch above); defensively bounce back
                     // rather than panic if this is ever somehow reached.
-                    GameId::Celeste | GameId::Arduventure => self.menu_system.goto_page(MenuState::Games),
+                    GameId::Celeste | GameId::Arduventure => {
+                        self.menu_system.goto_page(MenuState::Games)
+                    }
                     GameId::Minesweeper => match self.tmenu_sel {
                         minesweeper_menu::ITEM_START => {
                             self.session = None;
@@ -1552,17 +1550,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
     /// Input handling while editing a `DataType::Bytes` (text) field:
     /// `left`/`right` move the cursor (wrapping at the ends); a tap of
-    /// center toggles the cursor between blinking (not selected) and solid
-    /// (selected). Once selected, up/down and the encoder cycle the
+    /// center or B toggles the cursor between blinking (not selected) and
+    /// solid (selected). Once selected, up/down and the encoder cycle the
     /// character under the cursor — they're no-ops until then. Holding
-    /// either center or left exits — center saves, left discards.
+    /// either center or back exits — center saves, back discards.
     fn handle_text_edit_input(&mut self, g: u8, controls: UIControls) {
-        // Hold "left" (back) to discard the edit entirely, regardless of
-        // cursor position — mirrors the Held=open-menu convention used
-        // elsewhere, and avoids having to walk the cursor back to column 0
-        // just to cancel.
+        // Hold Back to discard the edit entirely, regardless of cursor
+        // position — mirrors the Held=open-menu convention used elsewhere,
+        // and avoids having to walk the cursor back to column 0 just to
+        // cancel. Left is not checked here — it only moves the cursor in
+        // this mode (below), same as everywhere else Left is purely
+        // directional now.
         if matches!(
-            controls.left,
+            controls.back,
             ButtonAction::Held | ButtonAction::HeldRepeating
         ) {
             self.sgrp_editing = false;
@@ -1581,9 +1581,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return;
         }
 
-        // Tap center to toggle the cursor between blinking and selected
-        // (solid).
-        if controls.center == ButtonAction::Pressed {
+        // Tap center (or B) to toggle the cursor between blinking and
+        // selected (solid).
+        if controls.center == ButtonAction::Pressed || controls.b == ButtonAction::Pressed {
             self.sgrp_edit_char_selected = !self.sgrp_edit_char_selected;
             self.sgrp_edit_blink_anchor = Instant::now();
             self.sgrp_mark((0, DISPLAY_HEIGHT));
@@ -1726,14 +1726,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// Gameplay input, dispatched to the active game. Returns whether the
     /// game state changed (so the display task can skip no-op renders).
     fn game_input(&mut self, c: UIControls) -> bool {
-        // Shared frozen-state handling: center retries, left leaves.
+        // Shared frozen-state handling: center retries, back leaves.
         if self.session.as_ref().is_some_and(|s| s.is_over()) {
             if c.center == ButtonAction::Pressed {
                 // Retry: drop the session; `update` creates a fresh one.
                 self.session = None;
                 return true;
             }
-            if c.left == ButtonAction::Pressed {
+            if c.back == ButtonAction::Pressed {
                 self.menu_system.goto_page(MenuState::GameMenu);
                 return true;
             }
@@ -1820,11 +1820,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    /// Maps controls to Block Dude: left/right walk and auto-climb single steps
-    /// (repeating while held), down grabs/drops a block, and up (or the encoder
-    /// dial) undoes — one step per press, walking back through a deep history.
-    /// Center is left for pausing only, so it never costs a move. When a level
-    /// is solved, any press advances (or, on the last level, back to the menu).
+    /// Maps controls to Block Dude: left/right walk and auto-climb single
+    /// steps (repeating while held), up climbs, down or A grabs/drops a
+    /// block, and the encoder dial undoes (CCW)/redoes (CW) — one step per
+    /// turn, walking back through a deep history. Center is left for
+    /// pausing only, so it never costs a move. When a level is solved, any
+    /// press advances (or, on the last level, back to the menu).
     fn blockdude_input(&mut self, c: UIControls) -> bool {
         use supren_games::blockdude::Action;
         let pressed = |b: ButtonAction| matches!(b, ButtonAction::Pressed);
@@ -1846,6 +1847,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 || pressed(c.right)
                 || pressed(c.up)
                 || pressed(c.down)
+                || c.a == ButtonAction::Pressed
                 || c.center == ButtonAction::Pressed
                 || dialed;
             if any {
@@ -1865,7 +1867,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             Action::Right
         } else if pressed(c.up) {
             Action::Up
-        } else if pressed(c.down) {
+        } else if pressed(c.down) || c.a == ButtonAction::Pressed {
             Action::Grab
         } else if c.encoder == EncoderAction::CounterClockwiseDetent {
             Action::Undo
@@ -1883,9 +1885,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         changed
     }
 
-    /// Maps raw controls to Celeste: d-pad for movement, up for jump,
-    /// center/down for dash. Button state is latched into `celeste_buttons`
-    /// so the game reads it during `update`.
+    /// Maps raw controls to Celeste: d-pad for movement, A for jump, B for
+    /// dash. Button state is latched into `celeste_buttons` so the game
+    /// reads it during `update`.
     ///
     /// Uses `c.raw` (physically-down-right-now) rather than the `ButtonAction`
     /// edge/hold-repeat fields: this handler recomputes the *whole* button
@@ -1924,18 +1926,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if c.raw.down {
             btns |= 1 << 3;
         }
-        // PICO-8 button 4 = jump (Z/C key) → up
-        if c.raw.up {
+        // PICO-8 button 4 = jump (Z/C key) → A — a dedicated button now
+        // that one exists, instead of overloading up.
+        if c.raw.a {
             btns |= 1 << 4;
         }
-        // PICO-8 button 5 = dash (X/V key) → center/down (or encoder detent)
-        let dash = c.raw.center
-            || c.raw.down
-            || matches!(
-                c.encoder,
-                EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
-            );
-        if dash {
+        // PICO-8 button 5 = dash (X/V key) → B — likewise, instead of
+        // overloading center/down/the encoder.
+        if c.raw.b {
             btns |= 1 << 5;
         }
         self.celeste_buttons = btns;
@@ -1943,10 +1941,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         true
     }
 
-    /// Maps raw controls to Arduventure: D-pad for movement, center
-    /// for B (primary confirm — Arduboy convention), encoder detent
-    /// for A (secondary/cancel). Uses `c.raw` like Celeste so held
-    /// combos work correctly.
+    /// Maps raw controls to Arduventure: D-pad for movement, real A/B face
+    /// buttons for confirm/cancel (Arduboy convention — B is primary
+    /// confirm, A secondary/cancel, per the game's own existing semantics;
+    /// this only changed *where* those booleans come from, now that
+    /// dedicated hardware buttons exist instead of proxying through center/
+    /// encoder), Y to run, Start also opens the inventory menu (same as A —
+    /// Arduventure has no separate pause menu to reserve Start for, see
+    /// `handle_input`'s Arduventure carve-out), Back also closes it (same
+    /// as A). Uses `c.raw` like Celeste so held combos work correctly.
     fn arduventure_input(&mut self, c: UIControls) -> bool {
         if !matches!(self.session, Some(GameSession::Arduventure)) {
             return false;
@@ -1959,20 +1962,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             down: c.raw.down,
             left: c.raw.left,
             right: c.raw.right,
-            a: matches!(
-                c.encoder,
-                EncoderAction::ClockwiseDetent | EncoderAction::CounterClockwiseDetent
-            ),
-            b: c.raw.center,
+            a: c.raw.a,
+            b: c.raw.b,
+            y: c.raw.y,
+            start: c.raw.start,
+            back: c.raw.back,
         };
         game.set_buttons(buttons);
         true
     }
 
-
     /// Drives Celeste's own title-screen START/LOAD/QUIT menu (see
     /// `ui/pages/celeste.rs::render_title_menu`): up/down move the cursor,
-    /// center picks the highlighted item. START calls `confirm_start()`
+    /// center or B picks the highlighted item. START calls `confirm_start()`
     /// directly (bypassing the original jump/dash-button trigger
     /// entirely); LOAD opens the save-slot picker in Load mode; QUIT
     /// leaves Celeste for the games list — the title screen's own
@@ -1990,7 +1992,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             self.celeste_title_sel = (self.celeste_title_sel + 1) % page_celeste::TITLE_ITEM_COUNT;
             return true;
         }
-        if c.center == ButtonAction::Pressed {
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.celeste_title_sel {
                 page_celeste::TITLE_ITEM_START => {
                     if let Some(game) = self.celeste_game.as_mut() {
@@ -2012,12 +2014,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     /// Drives Celeste's own pause menu (see `ui/pages/celeste.rs::
-    /// render_pause_overlay`): up/down move the cursor, center picks the
-    /// highlighted item, left resumes (mirrors "left = back" everywhere
+    /// render_pause_overlay`): up/down move the cursor, center or B picks
+    /// the highlighted item, back resumes (mirrors "back = go back" everywhere
     /// else). Bypasses `game_pause` entirely — see the `handle_input` call
     /// site for why.
     fn celeste_pause_input(&mut self, c: UIControls) -> bool {
-        if c.left == ButtonAction::Pressed {
+        if c.back == ButtonAction::Pressed {
             self.menu_system.goto_page(MenuState::GamePlay);
             self.pause_focus_force = [true, true];
             return true;
@@ -2035,7 +2037,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             self.pause_focus_force = [true, true];
             return true;
         }
-        if c.center == ButtonAction::Pressed {
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.celeste_pause_sel {
                 page_celeste::PAUSE_ITEM_RESUME => {
                     self.menu_system.goto_page(MenuState::GamePlay);
@@ -2059,9 +2061,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     /// Drives the save/load slot-picker overlay: up/down move the cursor,
-    /// center picks the highlighted slot (saving into it, or loading from
+    /// center or B picks the highlighted slot (saving into it, or loading from
     /// it if it's filled — picking an empty slot while loading is a no-op,
-    /// the picker just stays open), left cancels back to the underlying
+    /// the picker just stays open), back cancels back to the underlying
     /// page. See `ui/pages/celeste.rs::render_save_slots`.
     fn celeste_save_ui_input(&mut self, c: UIControls) -> bool {
         let Some(mode) = self.celeste_save_ui else {
@@ -2075,7 +2077,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             this.pause_focus_force = [true, true];
         };
 
-        if c.left == ButtonAction::Pressed {
+        if c.back == ButtonAction::Pressed {
             self.celeste_save_ui = None;
             mark_dirty(self);
             return true;
@@ -2090,7 +2092,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             mark_dirty(self);
             return true;
         }
-        if c.center == ButtonAction::Pressed {
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match mode {
                 page_celeste::SaveUiMode::Save => {
                     if let Some(game) = self.celeste_game.as_ref() {
@@ -2119,9 +2121,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     /// Maps raw controls to Minesweeper. D-pad moves the cursor (repeating
-    /// while held). Center reveals; on a revealed cell it chord-reveals if
-    /// flags match. Encoder: on a hidden cell = flag toggle; on a revealed
-    /// cell = zoom in (CW) / zoom out (CCW).
+    /// while held). Center or A reveals; on a revealed cell it chord-reveals
+    /// if flags match. B toggles a flag (a no-op on an already-revealed
+    /// cell). Encoder is zoom only (CW in / CCW out) — it used to also
+    /// flag on a hidden cell before B existed.
     ///
     /// Post-game: all directions pan the board (dismissing the overlay on
     /// first move). Hold left = cursor left; tap left = menu. Center = new
@@ -2191,7 +2194,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
         let (cx, cy) = m.cursor;
 
-        if c.center == ButtonAction::Pressed {
+        // A mirrors center: reveal a hidden cell, chord-reveal a revealed
+        // one — same contextual behavior, just a second way to trigger it.
+        if c.center == ButtonAction::Pressed || c.a == ButtonAction::Pressed {
             let cell = m.cell(cx, cy);
             if cell.is_revealed() {
                 return m.chord_reveal(cx, cy, now_ms);
@@ -2199,13 +2204,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return m.reveal(cx, cy, now_ms);
         }
 
-        // Encoder: flag on hidden cell, zoom on revealed cell.
-        if cw || ccw {
-            let cell = m.cell(cx, cy);
-            if !cell.is_revealed() {
-                return m.toggle_flag(cx, cy);
-            }
-            return if cw { m.zoom_in() } else { m.zoom_out() };
+        // B always flags (a no-op on an already-revealed cell — see
+        // `toggle_flag`), so the encoder no longer needs to do double duty:
+        // it's zoom only now.
+        if c.b == ButtonAction::Pressed {
+            return m.toggle_flag(cx, cy);
+        }
+
+        if cw {
+            return m.zoom_in();
+        }
+        if ccw {
+            return m.zoom_out();
         }
 
         false
@@ -2279,6 +2289,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     /// Maps raw controls to Tetris moves.
+    /// Left/right move the piece; Y or the encoder CCW detent rotates CCW,
+    /// X or the encoder CW detent rotates CW (up deliberately does nothing
+    /// here — rotation lives on the face buttons/encoder only, not the
+    /// d-pad); B or center hard-drops instantly, replacing the old
+    /// double-tap-down gesture; down alone is a held soft-drop.
     fn tetris_input(&mut self, c: UIControls) -> bool {
         let Some(GameSession::Tetris(s)) = self.session.as_mut() else {
             return false;
@@ -2291,30 +2306,26 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         };
 
         let mut changed = false;
-        if pressed(c.left) || c.encoder == EncoderAction::CounterClockwiseDetent {
+        if pressed(c.left) {
             changed |= s.move_left();
         }
-        if pressed(c.right) || c.encoder == EncoderAction::ClockwiseDetent {
+        if pressed(c.right) {
             changed |= s.move_right();
         }
-        // Double-press down = hard drop; single press engages soft drop
-        // (a held state: the session accelerates gravity and scores rows).
-        if c.down == ButtonAction::Pressed {
-            let now = Instant::now().as_millis();
-            if now.saturating_sub(self.last_down_ms) <= DOUBLE_DOWN_MS {
-                self.last_down_ms = 0;
-                s.hard_drop();
-                return true;
-            }
-            self.last_down_ms = now;
+        if c.b == ButtonAction::Pressed || c.center == ButtonAction::Pressed {
+            s.hard_drop();
+            return true;
         }
         // Soft drop is a continuous held-state, not a discrete step, so it
         // reads `c.raw` rather than the pulsed `ButtonAction` — otherwise
         // gravity would only accelerate during hold/repeat pulses instead of
         // the whole time down is held.
         s.set_soft_drop(c.raw.down);
-        if c.up == ButtonAction::Pressed || c.center == ButtonAction::Pressed {
-            changed |= s.rotate();
+        if c.y == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
+            changed |= s.rotate(false);
+        }
+        if c.x == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
+            changed |= s.rotate(true);
         }
         changed
     }
@@ -2348,7 +2359,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             self.initials_cursor = (self.initials_cursor + 1).min(2);
         } else if c.left == ButtonAction::Pressed {
             self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if c.center == ButtonAction::Pressed {
+        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pending_initials_entry.take() {
                 Some(PendingResult::Points { game, mut entry }) => {
                     entry.initials = self.initials;
@@ -2725,12 +2736,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     .map(|g| g.stamp() as u64 | (1 << 58))
                     .unwrap_or(u64::MAX - 1)
             }
-            Some(GameSession::Arduventure) => {
-                self.arduventure_game
-                    .as_ref()
-                    .map(ArduventureGame::visual_dirty_key)
-                    .unwrap_or(u64::MAX - 1)
-            }
+            Some(GameSession::Arduventure) => self
+                .arduventure_game
+                .as_ref()
+                .map(ArduventureGame::visual_dirty_key)
+                .unwrap_or(u64::MAX - 1),
             Some(s) => s.visual_key(),
             None => u64::MAX - 1,
         }
@@ -3444,7 +3454,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.gopt_editing,
                     ),
                     // These have no options page; never navigated here.
-                    GameId::Game2048 | GameId::BlockDude | GameId::Celeste | GameId::Arduventure => {}
+                    GameId::Game2048
+                    | GameId::BlockDude
+                    | GameId::Celeste
+                    | GameId::Arduventure => {}
                 },
                 MenuState::GameInitials => {
                     let mut value: heapless::String<16> = heapless::String::new();
@@ -3542,12 +3555,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             // a couple of tiles) sends far less, which also shrinks the
             // window during which an in-flight SPI write can race the
             // panel's own scanout and tear.
-            if !needs_full_repaint
-                && let Some((r0, r1)) = native_dirty
-            {
+            if !needs_full_repaint && let Some((r0, r1)) = native_dirty {
                 union_band(
                     &mut dirty_rows,
-                    (p.origin_y + r0 as i32 * p.scale, p.origin_y + r1 as i32 * p.scale),
+                    (
+                        p.origin_y + r0 as i32 * p.scale,
+                        p.origin_y + r1 as i32 * p.scale,
+                    ),
                 );
             }
         }

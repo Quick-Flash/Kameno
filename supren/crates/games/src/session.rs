@@ -165,11 +165,11 @@ impl TetrisSession {
         moved
     }
 
-    pub fn rotate(&mut self) -> bool {
+    pub fn rotate(&mut self, cw: bool) -> bool {
         if self.frozen() {
             return false;
         }
-        let turned = self.game.rotate();
+        let turned = self.game.rotate(cw);
         if turned {
             self.reset_lock_delay();
             self.stamp += 1;

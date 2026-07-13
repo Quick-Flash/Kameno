@@ -207,11 +207,7 @@ where
 
     game_decor::draw(game, ui, Point::new(0, 296 - DECOR_H));
 
-    let hint = if has_views {
-        "^v: view   <: back"
-    } else {
-        "< back"
-    };
+    let hint = if has_views { "^v: view   back" } else { "back" };
     ui.lazy_draw(HINT.id(), |ui| {
         ui.add(
             Label::new(HINT, hint)

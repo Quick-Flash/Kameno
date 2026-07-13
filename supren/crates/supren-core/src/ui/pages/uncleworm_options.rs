@@ -64,9 +64,9 @@ pub fn render<D>(
     );
 
     let hint = if editing {
-        "^v: change   ctr: done   <: cancel"
+        "^v: change   ctr: done   back: cancel"
     } else {
-        "< back   ^v: nav   ctr: edit"
+        "back   ^v: nav   ctr: edit"
     };
     ui.draw(
         &HINT

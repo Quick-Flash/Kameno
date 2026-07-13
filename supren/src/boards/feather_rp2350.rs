@@ -22,7 +22,13 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use static_cell::StaticCell;
 pub const TWO_POS_SWITCH_MAX_COUNT: usize = 4;
-pub const THREE_POS_SWITCH_MAX_COUNT: usize = 4;
+/// 3, not 4 — freed up one three-position switch's worth of bits (2 bits) so
+/// the 6 new face/start/back buttons (`ui.a/b/x/y/start/back`, pins 7-12,
+/// placed right after up/down/left/right/center/encoder) still fit inside
+/// the single `u32` GPIO word (`RadioIO::update`'s `io` param) without
+/// widening it: 11 ui buttons + 2 encoder + 8 trims + 4 two-pos + 3*2
+/// three-pos = 31 bits used, pin 31 free.
+pub const THREE_POS_SWITCH_MAX_COUNT: usize = 3;
 
 #[allow(unused_imports)]
 use supren_core::io::{
@@ -72,6 +78,34 @@ extend_registry! {
                     pin: u8 = 4 in 0..=32,
                     active: Active = Active::Low,
                 },
+                // Pins 7-12 — right after up/down/left/right/center (0-4)
+                // and the encoder (5-6) — see `THREE_POS_SWITCH_MAX_COUNT`'s
+                // doc comment for why trims/switches shifted down to make
+                // room here instead of these being appended at the end.
+                a: InputConfig {
+                    pin: u8 = 7 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                b: InputConfig {
+                    pin: u8 = 8 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                x: InputConfig {
+                    pin: u8 = 9 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                y: InputConfig {
+                    pin: u8 = 10 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                start: InputConfig {
+                    pin: u8 = 11 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                back: InputConfig {
+                    pin: u8 = 12 in 0..=32,
+                    active: Active = Active::Low,
+                },
             },
             encoder: EncoderConfig {
                 a: InputConfig {
@@ -85,52 +119,52 @@ extend_registry! {
             },
             trims: TrimButtonsConfig {
                 roll_up: InputConfig {
-                    pin: u8 = 7 in 0..=32,
-                    active: Active = Active::Low,
-                },
-                roll_down: InputConfig {
-                    pin: u8 = 8 in 0..=32,
-                    active: Active = Active::Low,
-                },
-                pitch_up: InputConfig {
-                    pin: u8 = 9 in 0..=32,
-                    active: Active = Active::Low,
-                },
-                pitch_down: InputConfig {
-                    pin: u8 = 10 in 0..=32,
-                    active: Active = Active::Low,
-                },
-                yaw_up: InputConfig {
-                    pin: u8 = 11 in 0..=32,
-                    active: Active = Active::Low,
-                },
-                yaw_down: InputConfig {
-                    pin: u8 = 12 in 0..=32,
-                    active: Active = Active::Low,
-                },
-                throttle_up: InputConfig {
                     pin: u8 = 13 in 0..=32,
                     active: Active = Active::Low,
                 },
-                throttle_down: InputConfig {
+                roll_down: InputConfig {
                     pin: u8 = 14 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                pitch_up: InputConfig {
+                    pin: u8 = 15 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                pitch_down: InputConfig {
+                    pin: u8 = 16 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                yaw_up: InputConfig {
+                    pin: u8 = 17 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                yaw_down: InputConfig {
+                    pin: u8 = 18 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                throttle_up: InputConfig {
+                    pin: u8 = 19 in 0..=32,
+                    active: Active = Active::Low,
+                },
+                throttle_down: InputConfig {
+                    pin: u8 = 20 in 0..=32,
                     active: Active = Active::Low,
                 },
             },
             switches: SwitchesConfig {
                 two_pos: [TwoPosSwitchConfig; TWO_POS_SWITCH_MAX_COUNT = 4] {
                     pin: InputConfig {
-                        pin: u8 = 15 step 1 in 0..=32,
+                        pin: u8 = 21 step 1 in 0..=32,
                         active: Active = Active::Low,
                     },
                 },
-                three_pos: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT = 4] {
+                three_pos: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT = 3] {
                     high: InputConfig {
-                        pin: u8 = (15 + TWO_POS_SWITCH_MAX_COUNT) as u8 step 2 in 0..=32,
+                        pin: u8 = (21 + TWO_POS_SWITCH_MAX_COUNT) as u8 step 2 in 0..=32,
                         active: Active = Active::Low,
                     },
                     low: InputConfig {
-                        pin: u8 = (15 + TWO_POS_SWITCH_MAX_COUNT + 1) as u8 step 2 in 0..=32,
+                        pin: u8 = (21 + TWO_POS_SWITCH_MAX_COUNT + 1) as u8 step 2 in 0..=32,
                         active: Active = Active::Low,
                     },
                 },

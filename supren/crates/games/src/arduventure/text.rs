@@ -15,9 +15,9 @@
 //! `drawTextBox()` renders `textBox[]` to the framebuffer using the 5×8
 //! font, with optional rolling-text animation and B-button skip.
 
+use super::TEXT_BOX_SIZE;
 use super::data;
 use super::draw::Framebuffer;
-use super::TEXT_BOX_SIZE;
 
 /// Find the byte offset of word/sentence `index` in a length-prefixed array.
 ///
@@ -45,7 +45,11 @@ fn find_begin(index: u8, data_array: &[u8]) -> usize {
 pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_index: u8) -> u8 {
     let start_word = find_begin(word_index, &data::LIBRARY);
     let size_word = data::LIBRARY[start_word] as usize;
-    let dest_start = if start_point == 0 { 1 } else { start_point as usize };
+    let dest_start = if start_point == 0 {
+        1
+    } else {
+        start_point as usize
+    };
     for i in 0..size_word {
         let dst = dest_start + i;
         if dst < TEXT_BOX_SIZE {
@@ -64,7 +68,11 @@ pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_
 /// `digit_char - 21` where digit_char is ASCII ('0'=48), giving 48-21=27.
 /// Returns the number of characters written — see `fill_with_word`.
 pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, number: i16) -> u8 {
-    let dest_start = if start_point == 0 { 1 } else { start_point as usize };
+    let dest_start = if start_point == 0 {
+        1
+    } else {
+        start_point as usize
+    };
 
     // Convert to decimal string manually (no_std compatible)
     let mut buf = [0u8; 6];
@@ -113,13 +121,13 @@ pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, num
 ///
 /// `name` layout: `[length, char0, char1, char2, char3, char4]`.
 /// Copies `name[0]` characters starting from `name[1]`.
-pub fn fill_with_name(
-    text_box: &mut [u8; TEXT_BOX_SIZE],
-    start_point: u8,
-    name: &[u8; 6],
-) {
+pub fn fill_with_name(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, name: &[u8; 6]) {
     let name_len = name[0] as usize;
-    let dest_start = if start_point == 0 { 1 } else { start_point as usize };
+    let dest_start = if start_point == 0 {
+        1
+    } else {
+        start_point as usize
+    };
     for i in 0..name_len {
         let dst = dest_start + i;
         if dst < TEXT_BOX_SIZE && i + 1 < 6 {
@@ -166,11 +174,11 @@ pub fn fill_with_sentence(
             // Map Phase 1 remapped constants (250-254) back to original
             // word indices, or pass through unchanged (0-249).
             let word_of_library = match raw {
-                data::FIVESPACE => 134,       // 250 → word 134
-                data::FOURSPACE => 230,       // 251 → word 230
-                data::TRIPLESPACE => 160,     // 252 → word 160
-                data::DOUBLESPACE => 162,     // 253 → word 162
-                data::DOUBLENEWLINE => 161,   // 254 → word 161
+                data::FIVESPACE => 134,     // 250 → word 134
+                data::FOURSPACE => 230,     // 251 → word 230
+                data::TRIPLESPACE => 160,   // 252 → word 160
+                data::DOUBLESPACE => 162,   // 253 → word 162
+                data::DOUBLENEWLINE => 161, // 254 → word 161
                 other => other,
             };
             let start_word = find_begin(word_of_library, &data::LIBRARY);
@@ -291,7 +299,11 @@ pub fn draw_text_box(
 /// under gating it can run zero or more times for a given tick, which
 /// used to desync the reveal and silently break the "press B to close"
 /// check (see the caller in `ArduventureGame::state_game_playing`).
-pub fn advance_text_roll(text_box: &[u8; TEXT_BOX_SIZE], roll_amount: u8, b_just_pressed: bool) -> (u8, bool) {
+pub fn advance_text_roll(
+    text_box: &[u8; TEXT_BOX_SIZE],
+    roll_amount: u8,
+    b_just_pressed: bool,
+) -> (u8, bool) {
     let mut roll_amount = roll_amount;
     let mut text_reset = false;
     if b_just_pressed {
@@ -322,7 +334,14 @@ pub fn draw_text_box_at(
 
 /// Draw a filled rectangle using the 5×8 "full block" font glyph (index 56).
 /// Matches the original `drawRectangle()` which tiles glyph 56 across the area.
-pub fn draw_rectangle(fb: &mut Framebuffer, start_x: u8, start_y: u8, end_x: u8, end_y: u8, color: bool) {
+pub fn draw_rectangle(
+    fb: &mut Framebuffer,
+    start_x: u8,
+    start_y: u8,
+    end_x: u8,
+    end_y: u8,
+    color: bool,
+) {
     let mut rx = start_x;
     let mut ry = start_y;
     while ry < end_y {
@@ -438,10 +457,18 @@ mod tests {
         let mut roll_amount = 0u8;
         let mut prev = 255u8;
         fill_with_sentence(&mut tb, 0, false, &mut roll_amount, &mut prev);
-        let _ = draw_text_box(&mut fb, &tb, &DrawTextBoxParams {
-            x: 10, y: 10, color: true, roll_text: false,
-            text_roll_amount: 0, b_just_pressed: false,
-        });
+        let _ = draw_text_box(
+            &mut fb,
+            &tb,
+            &DrawTextBoxParams {
+                x: 10,
+                y: 10,
+                color: true,
+                roll_text: false,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
     }
 
     #[test]
@@ -454,26 +481,50 @@ mod tests {
         let total = tb[0];
 
         // Roll through one character at a time
-        let r = draw_text_box(&mut fb, &tb, &DrawTextBoxParams {
-            x: 0, y: 0, color: true, roll_text: true,
-            text_roll_amount: 0, b_just_pressed: false,
-        });
+        let r = draw_text_box(
+            &mut fb,
+            &tb,
+            &DrawTextBoxParams {
+                x: 0,
+                y: 0,
+                color: true,
+                roll_text: true,
+                text_roll_amount: 0,
+                b_just_pressed: false,
+            },
+        );
         assert_eq!(r.text_roll_amount, 1);
         assert!(!r.text_reset);
 
         // B-press with roll < total → jump to end
-        let r2 = draw_text_box(&mut fb, &tb, &DrawTextBoxParams {
-            x: 0, y: 0, color: true, roll_text: true,
-            text_roll_amount: 1, b_just_pressed: true,
-        });
+        let r2 = draw_text_box(
+            &mut fb,
+            &tb,
+            &DrawTextBoxParams {
+                x: 0,
+                y: 0,
+                color: true,
+                roll_text: true,
+                text_roll_amount: 1,
+                b_just_pressed: true,
+            },
+        );
         assert_eq!(r2.text_roll_amount, total);
         assert!(!r2.text_reset);
 
         // B-press with roll == total → text_reset
-        let r3 = draw_text_box(&mut fb, &tb, &DrawTextBoxParams {
-            x: 0, y: 0, color: true, roll_text: true,
-            text_roll_amount: total, b_just_pressed: true,
-        });
+        let r3 = draw_text_box(
+            &mut fb,
+            &tb,
+            &DrawTextBoxParams {
+                x: 0,
+                y: 0,
+                color: true,
+                roll_text: true,
+                text_roll_amount: total,
+                b_just_pressed: true,
+            },
+        );
         assert!(r3.text_reset);
     }
 

@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(game.clearing_rows().count_ones(), 2);
         assert_eq!(game.score, 1);
         assert!(!game.move_left());
-        assert!(!game.rotate());
+        assert!(!game.rotate(true));
 
         game.finish_clear();
         assert!(!game.is_clearing());
@@ -215,7 +215,7 @@ mod tests {
         // Four clockwise rotations must return to the exact starting cells —
         // the piece spins around its own box instead of drifting.
         for _ in 0..4 {
-            assert!(game.rotate());
+            assert!(game.rotate(true));
         }
         let mut cells_after: [(i8, i8); 4] = core::array::from_fn(|i| {
             let (dx, dy) = game.current_piece.shape[i];
@@ -252,26 +252,29 @@ mod tests {
             c
         };
         let spawn = cells(&game);
-        assert!(game.rotate());
+        assert!(game.rotate(true));
         let turned = cells(&game);
         assert_ne!(spawn, turned, "first rotation changes orientation");
-        assert!(game.rotate());
+        assert!(game.rotate(true));
         assert_eq!(cells(&game), spawn, "second rotation toggles back exactly");
-        assert!(game.rotate());
+        assert!(game.rotate(true));
         assert_eq!(cells(&game), turned, "and keeps alternating");
     }
 
     #[test]
     fn test_rotate_wall_kicks_at_edge() {
         let mut game = Tetris::new(FixedRng(0)); // I piece, horizontal
-        game.rotate(); // vertical, at column offset 2 within the 4-box
+        game.rotate(true); // vertical, at column offset 2 within the 4-box
         // Slam against the left wall.
         for _ in 0..BOARD_WIDTH {
             game.move_left();
         }
         // Rotating back to horizontal doesn't fit flush against the wall —
         // a wall kick must shift the piece right instead of rejecting.
-        assert!(game.rotate(), "rotation at the wall should kick, not fail");
+        assert!(
+            game.rotate(true),
+            "rotation at the wall should kick, not fail"
+        );
         for &(dx, _) in &game.current_piece.shape {
             let x = game.piece_pos.0 + dx as i8;
             assert!((0..BOARD_WIDTH as i8).contains(&x));

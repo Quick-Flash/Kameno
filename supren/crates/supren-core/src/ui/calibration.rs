@@ -18,13 +18,19 @@ pub enum CalibrationStep {
     ButtonRight,
     ButtonDown,
     ButtonCenter,
+    ButtonA,
+    ButtonB,
+    ButtonX,
+    ButtonY,
+    ButtonStart,
+    ButtonBack,
     EncoderA,
     EncoderB,
     Done,
 }
 
 impl CalibrationStep {
-    pub const TOTAL: u8 = 7;
+    pub const TOTAL: u8 = 13;
 
     pub fn index(self) -> u8 {
         match self {
@@ -33,9 +39,15 @@ impl CalibrationStep {
             Self::ButtonRight => 2,
             Self::ButtonDown => 3,
             Self::ButtonCenter => 4,
-            Self::EncoderA => 5,
-            Self::EncoderB => 6,
-            Self::Done => 7,
+            Self::ButtonA => 5,
+            Self::ButtonB => 6,
+            Self::ButtonX => 7,
+            Self::ButtonY => 8,
+            Self::ButtonStart => 9,
+            Self::ButtonBack => 10,
+            Self::EncoderA => 11,
+            Self::EncoderB => 12,
+            Self::Done => 13,
         }
     }
 
@@ -45,7 +57,13 @@ impl CalibrationStep {
             Self::ButtonUp => Self::ButtonRight,
             Self::ButtonRight => Self::ButtonDown,
             Self::ButtonDown => Self::ButtonCenter,
-            Self::ButtonCenter => Self::EncoderA,
+            Self::ButtonCenter => Self::ButtonA,
+            Self::ButtonA => Self::ButtonB,
+            Self::ButtonB => Self::ButtonX,
+            Self::ButtonX => Self::ButtonY,
+            Self::ButtonY => Self::ButtonStart,
+            Self::ButtonStart => Self::ButtonBack,
+            Self::ButtonBack => Self::EncoderA,
             Self::EncoderA => Self::EncoderB,
             Self::EncoderB => Self::Done,
             Self::Done => Self::Done,
@@ -60,6 +78,12 @@ impl CalibrationStep {
             Self::ButtonRight => ("PRESS", "RIGHT"),
             Self::ButtonDown => ("PRESS", "DOWN"),
             Self::ButtonCenter => ("PRESS", "CENTER"),
+            Self::ButtonA => ("PRESS", "A"),
+            Self::ButtonB => ("PRESS", "B"),
+            Self::ButtonX => ("PRESS", "X"),
+            Self::ButtonY => ("PRESS", "Y"),
+            Self::ButtonStart => ("PRESS", "START"),
+            Self::ButtonBack => ("PRESS", "BACK"),
             // Direction given so the user knows which way to turn for consistency.
             Self::EncoderA => ("TURN CW", "ENCODER"),
             Self::EncoderB => ("TURN CW", "ENCODER"),
@@ -136,14 +160,38 @@ impl CalibrationWizard {
                         pin: 4,
                         active: Active::Low,
                     },
-                },
-                encoder: EncoderConfig {
                     a: InputConfig {
                         pin: 5,
                         active: Active::Low,
                     },
                     b: InputConfig {
                         pin: 6,
+                        active: Active::Low,
+                    },
+                    x: InputConfig {
+                        pin: 7,
+                        active: Active::Low,
+                    },
+                    y: InputConfig {
+                        pin: 8,
+                        active: Active::Low,
+                    },
+                    start: InputConfig {
+                        pin: 9,
+                        active: Active::Low,
+                    },
+                    back: InputConfig {
+                        pin: 10,
+                        active: Active::Low,
+                    },
+                },
+                encoder: EncoderConfig {
+                    a: InputConfig {
+                        pin: 11,
+                        active: Active::Low,
+                    },
+                    b: InputConfig {
+                        pin: 12,
                         active: Active::Low,
                     },
                 },
@@ -222,6 +270,12 @@ impl CalibrationWizard {
             CalibrationStep::ButtonRight => self.result.ui.right = config,
             CalibrationStep::ButtonDown => self.result.ui.down = config,
             CalibrationStep::ButtonCenter => self.result.ui.center = config,
+            CalibrationStep::ButtonA => self.result.ui.a = config,
+            CalibrationStep::ButtonB => self.result.ui.b = config,
+            CalibrationStep::ButtonX => self.result.ui.x = config,
+            CalibrationStep::ButtonY => self.result.ui.y = config,
+            CalibrationStep::ButtonStart => self.result.ui.start = config,
+            CalibrationStep::ButtonBack => self.result.ui.back = config,
             CalibrationStep::EncoderA => self.result.encoder.a = config,
             CalibrationStep::EncoderB => self.result.encoder.b = config,
             CalibrationStep::Done => {}
@@ -375,20 +429,20 @@ mod tests {
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
-        for pin in 0..5 {
+        for pin in 0..11 {
             assert!(press_and_release(&mut wizard, baseline, pin));
         }
         assert_eq!(wizard.step, CalibrationStep::EncoderA);
 
-        // By the time of sampling, GPIO shows both pin 5 and 6 changed, but
-        // INTCAP latched the instant only pin 5 had moved — that's the pin
+        // By the time of sampling, GPIO shows both pin 11 and 12 changed, but
+        // INTCAP latched the instant only pin 11 had moved — that's the pin
         // that turned first and must be assigned to EncoderA ("A").
-        let gpio = baseline ^ (1 << 5) ^ (1 << 6);
-        let intcap = baseline ^ (1 << 5);
+        let gpio = baseline ^ (1 << 11) ^ (1 << 12);
+        let intcap = baseline ^ (1 << 11);
         let advanced = wizard.update((gpio as u32) | ((intcap as u32) << 16), SETTLE_MS);
 
         assert!(advanced);
-        assert_eq!(wizard.result.encoder.a.pin, 5);
+        assert_eq!(wizard.result.encoder.a.pin, 11);
         assert_eq!(wizard.step, CalibrationStep::EncoderB);
     }
 
@@ -398,7 +452,7 @@ mod tests {
         let baseline: u16 = 0xFFFF;
         settle(&mut wizard, baseline);
 
-        for pin in 0..5 {
+        for pin in 0..11 {
             assert!(press_and_release(&mut wizard, baseline, pin));
         }
         assert_eq!(wizard.step, CalibrationStep::EncoderA);
@@ -406,12 +460,12 @@ mod tests {
         // INTCAP captured nothing useful (it equals the baseline, e.g. the
         // interrupt fired before either pin moved) — fall back to whichever
         // pin the live GPIO shows as changed.
-        let gpio = baseline ^ (1 << 6);
+        let gpio = baseline ^ (1 << 12);
         let intcap = baseline;
         let advanced = wizard.update((gpio as u32) | ((intcap as u32) << 16), SETTLE_MS);
 
         assert!(advanced);
-        assert_eq!(wizard.result.encoder.a.pin, 6);
+        assert_eq!(wizard.result.encoder.a.pin, 12);
     }
 
     #[test]
@@ -440,8 +494,14 @@ mod tests {
         assert_eq!(result.ui.right.pin, 2);
         assert_eq!(result.ui.down.pin, 3);
         assert_eq!(result.ui.center.pin, 4);
-        assert_eq!(result.encoder.a.pin, 5);
-        assert_eq!(result.encoder.b.pin, 6);
+        assert_eq!(result.ui.a.pin, 5);
+        assert_eq!(result.ui.b.pin, 6);
+        assert_eq!(result.ui.x.pin, 7);
+        assert_eq!(result.ui.y.pin, 8);
+        assert_eq!(result.ui.start.pin, 9);
+        assert_eq!(result.ui.back.pin, 10);
+        assert_eq!(result.encoder.a.pin, 11);
+        assert_eq!(result.encoder.b.pin, 12);
     }
 
     #[test]
@@ -456,7 +516,7 @@ mod tests {
         assert_eq!(wizard.step, CalibrationStep::Done);
         let left_before = wizard.result.ui.left;
 
-        let advanced = press_and_release(&mut wizard, baseline, 7);
+        let advanced = press_and_release(&mut wizard, baseline, 13);
         assert!(!advanced, "wizard must not react to input once Done");
         assert_eq!(wizard.result.ui.left, left_before);
     }

@@ -149,7 +149,7 @@ fn encoder_direction(controls: UIControls) -> MenuAction {
         || controls.encoder == EncoderAction::CounterClockwiseDetent
     {
         MenuAction::FocusNext
-    } else if controls.center == ButtonAction::Pressed {
+    } else if controls.center == ButtonAction::Pressed || controls.b == ButtonAction::Pressed {
         MenuAction::FocusTrigger
     } else {
         MenuAction::None
@@ -166,6 +166,19 @@ fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuA
 }
 
 pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
+    // Back is "go back"/"cancel" everywhere in here — every arm below only
+    // ever checks `left` for that, and Left no longer does (freed up for
+    // pure directional use elsewhere, e.g. moving a cursor). Substituting
+    // Back for Left once here covers every arm instead of duplicating the
+    // check per arm.
+    let ui_controls = UIControls {
+        left: if ui_controls.back == ButtonAction::Pressed {
+            ButtonAction::Pressed
+        } else {
+            ButtonAction::None
+        },
+        ..ui_controls
+    };
     match menu.current_page {
         MenuState::Startup { .. } => {
             if ui_controls.center == ButtonAction::Held {
@@ -182,7 +195,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 MenuAction::None
             } else if ui_controls.right == ButtonAction::Held {
                 MenuAction::OpenProfileSelect
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -192,7 +207,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::SettingsGroup(_) => {
             if ui_controls.left == ButtonAction::Pressed {
                 MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -202,7 +219,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::ProfileSelect => {
             if ui_controls.left == ButtonAction::Pressed {
                 MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -212,7 +231,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::MainMenu => {
             if ui_controls.right == ButtonAction::Held {
                 MenuAction::OpenProfileSelect
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -223,7 +244,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::Menu);
                 MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -234,7 +257,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::Games);
                 MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -242,9 +267,12 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             }
         }
         // Gameplay input is consumed by the renderer before `handle_ui_controls`
-        // runs; only a held center reaches this arm and pauses the game.
+        // runs; only a held center or a Start press reaches this arm and
+        // pauses the game (see `Renderer::handle_input`'s matching carve-out).
         MenuState::GamePlay => {
-            if ui_controls.center == ButtonAction::Held {
+            if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.goto_page(MenuState::GamePause);
             }
             MenuAction::None
@@ -256,7 +284,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 // Renderer decides: cancel the value edit, or leave the page.
                 MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -265,10 +295,12 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         }
         MenuState::GamePause => {
             if ui_controls.left == ButtonAction::Pressed {
-                // Left resumes — mirrors "left = back" everywhere else.
+                // Back resumes — mirrors "back = go back" everywhere else.
                 menu.goto_page(MenuState::GamePlay);
                 MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -279,7 +311,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::GameMenu);
                 MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held {
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -288,7 +322,9 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             }
         }
         _ => {
-            if ui_controls.center == ButtonAction::Held {
+            if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
                 menu.open_menu();
                 MenuAction::None
             } else {

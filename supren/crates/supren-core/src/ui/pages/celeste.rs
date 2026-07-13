@@ -254,5 +254,5 @@ pub fn render_save_slots(
         }
     }
 
-    screen.print("<:BACK  ^V:NAV  O:OK", 4, 118, 5);
+    screen.print("BACK  ^V:NAV  O:OK", 4, 118, 5);
 }

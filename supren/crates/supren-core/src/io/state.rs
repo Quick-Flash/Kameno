@@ -12,6 +12,12 @@ pub struct UIControls {
     pub right: ButtonAction,
     pub down: ButtonAction,
     pub center: ButtonAction,
+    pub a: ButtonAction,
+    pub b: ButtonAction,
+    pub x: ButtonAction,
+    pub y: ButtonAction,
+    pub start: ButtonAction,
+    pub back: ButtonAction,
     pub encoder: EncoderAction,
     /// Raw "is this button physically down right now" snapshot, decoded
     /// straight from the GPIO word each poll — independent of the
@@ -26,17 +32,23 @@ pub struct UIControls {
     /// state (movement, soft drop, steering); use the `ButtonAction` fields
     /// for discrete/edge-triggered input (menu nav, one-shot moves,
     /// hold-to-repeat stepping).
-    pub raw: RawDpad,
+    pub raw: RawButtons,
 }
 
 /// Per-button "physically down this instant" snapshot — see [`UIControls::raw`].
 #[derive(Copy, Clone, Default)]
-pub struct RawDpad {
+pub struct RawButtons {
     pub left: bool,
     pub up: bool,
     pub right: bool,
     pub down: bool,
     pub center: bool,
+    pub a: bool,
+    pub b: bool,
+    pub x: bool,
+    pub y: bool,
+    pub start: bool,
+    pub back: bool,
 }
 
 impl UIControls {
@@ -48,6 +60,12 @@ impl UIControls {
             || !matches!(self.right, ButtonAction::None)
             || !matches!(self.down, ButtonAction::None)
             || !matches!(self.center, ButtonAction::None)
+            || !matches!(self.a, ButtonAction::None)
+            || !matches!(self.b, ButtonAction::None)
+            || !matches!(self.x, ButtonAction::None)
+            || !matches!(self.y, ButtonAction::None)
+            || !matches!(self.start, ButtonAction::None)
+            || !matches!(self.back, ButtonAction::None)
             || !matches!(self.encoder, EncoderAction::None)
     }
 }
@@ -86,8 +104,14 @@ impl<const N2: usize, const N3: usize> RadioIOState<N2, N3> {
                 right: ButtonAction::None,
                 down: ButtonAction::None,
                 center: ButtonAction::None,
+                a: ButtonAction::None,
+                b: ButtonAction::None,
+                x: ButtonAction::None,
+                y: ButtonAction::None,
+                start: ButtonAction::None,
+                back: ButtonAction::None,
                 encoder: EncoderAction::None,
-                raw: RawDpad::default(),
+                raw: RawButtons::default(),
             },
             trims: TrimButtons {
                 roll_up: TrimButtonAction::None,

@@ -10,13 +10,13 @@ use crate::{
     io::button::Button,
     io::config::{InputConfig, RadioIOConfig},
     io::encoder::Encoder,
-    io::state::{RadioIOState, RawDpad, Switches, TrimButtons, UIControls},
+    io::state::{RadioIOState, RawButtons, Switches, TrimButtons, UIControls},
     io::switch::{ThreePositionSwitch, TwoPositionSwitch},
     io::trim_button::TrimButton,
 };
 
 pub struct RadioIO {
-    ui_buttons: [Button; 5],
+    ui_buttons: [Button; 11],
     encoder: Encoder,
     trim_buttons: [TrimButton; 8],
 }
@@ -45,6 +45,12 @@ impl RadioIO {
             config.ui.right,
             config.ui.down,
             config.ui.center,
+            config.ui.a,
+            config.ui.b,
+            config.ui.x,
+            config.ui.y,
+            config.ui.start,
+            config.ui.back,
         ];
 
         let trim_configs = [
@@ -65,12 +71,18 @@ impl RadioIO {
         // `io` — deliberately bypasses the edge/hold-repeat state machine
         // above so real-time games can read continuous button state without
         // racing other buttons' pulse timing. See `UIControls::raw`.
-        let raw = RawDpad {
+        let raw = RawButtons {
             left: InputHelper::apply_active(io, &ui_configs[0]),
             up: InputHelper::apply_active(io, &ui_configs[1]),
             right: InputHelper::apply_active(io, &ui_configs[2]),
             down: InputHelper::apply_active(io, &ui_configs[3]),
             center: InputHelper::apply_active(io, &ui_configs[4]),
+            a: InputHelper::apply_active(io, &ui_configs[5]),
+            b: InputHelper::apply_active(io, &ui_configs[6]),
+            x: InputHelper::apply_active(io, &ui_configs[7]),
+            y: InputHelper::apply_active(io, &ui_configs[8]),
+            start: InputHelper::apply_active(io, &ui_configs[9]),
+            back: InputHelper::apply_active(io, &ui_configs[10]),
         };
 
         // Update encoder
@@ -91,6 +103,12 @@ impl RadioIO {
                 right: ui_actions[2],
                 down: ui_actions[3],
                 center: ui_actions[4],
+                a: ui_actions[5],
+                b: ui_actions[6],
+                x: ui_actions[7],
+                y: ui_actions[8],
+                start: ui_actions[9],
+                back: ui_actions[10],
                 encoder,
                 raw,
             },

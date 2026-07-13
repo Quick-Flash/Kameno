@@ -240,14 +240,20 @@ impl<R: RandomGenerator> Tetris<R> {
     /// Rotates the piece in place (around its own rotation box, so the piece
     /// never drifts), with wall kicks: if the rotated shape doesn't fit, try
     /// shifting it 1–2 columns sideways (±2 is needed for the I piece
-    /// against a wall). Two-state pieces (S/Z/I) reverse on every other
-    /// rotation, toggling between exactly two orientations like the NES.
-    pub fn rotate(&mut self) -> bool {
+    /// against a wall). Two-state pieces (S/Z/I) only have two distinct
+    /// visual orientations, so `cw` is ignored for them — they just toggle,
+    /// like the NES — but J/L/T honor `cw` for real independent CW/CCW
+    /// rotation.
+    pub fn rotate(&mut self, cw: bool) -> bool {
         if self.game_over || self.is_clearing() {
             return false;
         }
         let b = self.current_piece.rot_box;
-        let ccw = self.current_piece.two_state && self.rot_flipped;
+        let ccw = if self.current_piece.two_state {
+            self.rot_flipped
+        } else {
+            !cw
+        };
         let mut rotated = [(0, 0); 4];
         for (dst, &(x, y)) in rotated.iter_mut().zip(&self.current_piece.shape) {
             *dst = if ccw { (b - 1 - y, x) } else { (y, b - 1 - x) };
