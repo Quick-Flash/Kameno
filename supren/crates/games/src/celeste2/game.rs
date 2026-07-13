@@ -781,7 +781,11 @@ impl Celeste2Game {
 
         if self.titlescreen_flash != -100 {
             let c = if self.titlescreen_flash > 10 {
-                if self.titlescreen_flash % 10 < 5 { 7 } else { 10 }
+                if self.titlescreen_flash % 10 < 5 {
+                    7
+                } else {
+                    10
+                }
             } else if self.titlescreen_flash > 5 {
                 2
             } else if self.titlescreen_flash > 0 {
@@ -815,14 +819,14 @@ impl Celeste2Game {
         if let Some(lev) = self.level()
             && let Some(title) = lev.title
         {
-                if self.level_index != 8 {
-                    let label_buf = &mut [0u8; 16];
-                    let label_len = write_level_label(self.level_index - 2, label_buf);
-                    if let Ok(label) = core::str::from_utf8(&label_buf[..label_len]) {
-                        self.print_center(label, 64, 56, 7, p8);
-                    }
+            if self.level_index != 8 {
+                let label_buf = &mut [0u8; 16];
+                let label_len = write_level_label(self.level_index - 2, label_buf);
+                if let Ok(label) = core::str::from_utf8(&label_buf[..label_len]) {
+                    self.print_center(label, 64, 56, 7, p8);
                 }
-                self.print_center(title, 64, 64, 7, p8);
+            }
+            self.print_center(title, 64, 64, 7, p8);
         }
     }
 

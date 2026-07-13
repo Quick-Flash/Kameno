@@ -29,8 +29,8 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 use matrix_gui::prelude::*;
-use supren_games::celeste::renderer::{Pico8Screen, ScreenTarget};
 use supren_games::Celeste2SaveSlots;
+use supren_games::celeste::renderer::{Pico8Screen, ScreenTarget};
 use supren_games::celeste::{CelesteSaveSlots, Pico8, SAVE_SLOTS};
 
 /// Native PICO-8 framebuffer size.

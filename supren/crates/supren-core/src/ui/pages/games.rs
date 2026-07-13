@@ -35,7 +35,10 @@ pub enum Dest {
 
 /// Games list. Returns the destination when the user activates a button, or
 /// `None` if nothing was selected this frame.
-pub fn render<'a, D>(ui: &mut Ui<'a, D, Rgb565>, focus_state: &'a mut FocusState<10>) -> Option<Dest>
+pub fn render<'a, D>(
+    ui: &mut Ui<'a, D, Rgb565>,
+    focus_state: &'a mut FocusState<10>,
+) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
 {

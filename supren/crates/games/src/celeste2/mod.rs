@@ -32,10 +32,10 @@ pub mod save;
 
 pub use save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 
+use crate::celeste::math::Pico8Rng;
 use crate::celeste::math::{
     appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_rnd, p8_sin, sign,
 };
-use crate::celeste::math::Pico8Rng;
 use crate::celeste::pico8::Pico8;
 use input::InputState;
 
@@ -75,7 +75,12 @@ pub struct Hitbox {
 
 impl Hitbox {
     pub const fn default_8x8() -> Self {
-        Self { x: 0, y: 0, w: 8, h: 8 }
+        Self {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 8,
+        }
     }
 }
 
@@ -108,7 +113,11 @@ pub struct Cloud {
 
 impl Cloud {
     pub const fn const_default() -> Self {
-        Self { x: 0.0, y: 0.0, s: 0.0 }
+        Self {
+            x: 0.0,
+            y: 0.0,
+            s: 0.0,
+        }
     }
 }
 
@@ -631,7 +640,13 @@ impl Celeste2Game {
     /// Get tile at (x, y) in the current level.
     pub(crate) fn tile_at(&self, x: i32, y: i32) -> i32 {
         if let Some(lev) = self.level() {
-            data::tile_at(x, y, lev.width, lev.height, &self.level_map[..self.level_map_len])
+            data::tile_at(
+                x,
+                y,
+                lev.width,
+                lev.height,
+                &self.level_map[..self.level_map_len],
+            )
         } else {
             0
         }

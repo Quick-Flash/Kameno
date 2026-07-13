@@ -46,6 +46,7 @@ impl Celeste2Game {
         match o.obj_type {
             ObjType::Player => self.player_draw(idx, p8),
             ObjType::Snowball => self.snowball_draw(idx, p8),
+            ObjType::Springboard => self.springboard_draw(idx, p8),
             ObjType::Checkpoint => self.checkpoint_draw(idx, p8),
             ObjType::Berry => self.berry_draw(idx, p8),
             ObjType::Crumble => self.crumble_draw(idx, p8),
@@ -89,7 +90,12 @@ impl Celeste2Game {
 
     fn grappler_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
-        o.hitbox = Hitbox { x: -1, y: -1, w: 10, h: 10 };
+        o.hitbox = Hitbox {
+            x: -1,
+            y: -1,
+            w: 10,
+            h: 10,
+        };
     }
 
     // ── Crumble ─────────────────────────────────────────────────────
@@ -140,10 +146,34 @@ impl Celeste2Game {
 
     fn crumble_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
-        if o.spr >= 0 {
-            p8.spr(o.spr, o.x as i32, o.y as i32, 1, 1, o.flip_x, o.flip_y);
+        if o.spr < 0 {
+            return;
         }
-        // TODO: dither overlay when breaking (needs fillp support)
+        // Sprites 19/27/28 are patched from C1 fall_floor art (23/24/25).
+        let s = if !o.breaking {
+            19
+        } else {
+            // Animated break: 19 → 27 → 28 over the 10-frame break window
+            match o.timer.min(10) {
+                0..4 => 19,
+                4..8 => 27,
+                _ => 28,
+            }
+        };
+        p8.spr(s, o.x as i32, o.y as i32, 1, 1, false, false);
+    }
+
+    // ── Springboard draw ──────────────────────────────────────────
+
+    fn springboard_draw(&self, idx: usize, p8: &mut dyn Pico8) {
+        let o = &self.objects[idx];
+        // Sprites 11/12 are patched from C1 spring art (18/19).
+        // shadow
+        p8.pal(7, 1);
+        p8.spr(o.spr, o.x as i32, o.y as i32 + 1, 1, 1, o.flip_x, o.flip_y);
+        p8.pal_reset();
+        // main
+        p8.spr(o.spr, o.x as i32, o.y as i32, 1, 1, o.flip_x, o.flip_y);
     }
 
     // ── Checkpoint ──────────────────────────────────────────────────
@@ -179,9 +209,7 @@ impl Celeste2Game {
     fn spawner_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.objects[idx].timer += 1;
         let o = &self.objects[idx];
-        if o.timer >= 32
-            && p8_abs(o.x - 64.0 - self.camera_x) < 128.0
-        {
+        if o.timer >= 32 && p8_abs(o.x - 64.0 - self.camera_x) < 128.0 {
             self.objects[idx].timer = 0;
             let x = self.objects[idx].x;
             let y = self.objects[idx].y - 8.0;
@@ -308,6 +336,14 @@ impl Celeste2Game {
     fn grapple_pickup_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         let bob = p8_sin(self.time()) * 2.0;
-        p8.spr(o.spr, o.x as i32, (o.y + bob) as i32, 1, 1, o.flip_x, o.flip_y);
+        p8.spr(
+            o.spr,
+            o.x as i32,
+            (o.y + bob) as i32,
+            1,
+            1,
+            o.flip_x,
+            o.flip_y,
+        );
     }
 }

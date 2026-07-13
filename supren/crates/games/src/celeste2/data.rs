@@ -28,11 +28,7 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
         return 0;
     }
     let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
-    if x & 1 == 0 {
-        byte >> 4
-    } else {
-        byte & 0x0F
-    }
+    if x & 1 == 0 { byte >> 4 } else { byte & 0x0F }
 }
 
 // ── Tile flags ──────────────────────────────────────────────────────────
@@ -100,11 +96,7 @@ pub fn tile_at(x: i32, y: i32, width: i32, height: i32, map: &[u8]) -> i32 {
         return 0;
     }
     let idx = (x + y * width) as usize;
-    if idx < map.len() {
-        map[idx] as i32
-    } else {
-        0
-    }
+    if idx < map.len() { map[idx] as i32 } else { 0 }
 }
 
 // ── Palette ─────────────────────────────────────────────────────────────

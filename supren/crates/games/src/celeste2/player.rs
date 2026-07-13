@@ -28,7 +28,12 @@ impl Celeste2Game {
         o.x += 4.0;
         o.y += 8.0;
         // Lua: hit_x=-3, hit_y=-6, hit_w=6, hit_h=6
-        o.hitbox = Hitbox { x: -3, y: -6, w: 6, h: 6 };
+        o.hitbox = Hitbox {
+            x: -3,
+            y: -6,
+            w: 6,
+            h: 6,
+        };
         o.state = 0;
         o.facing = 1;
         o.t_jump_grace = 0;
@@ -75,8 +80,7 @@ impl Celeste2Game {
             self.objects[idx].t_jump_grace = 4;
             self.objects[idx].jump_grace_y = self.objects[idx].y;
         } else {
-            self.objects[idx].t_jump_grace =
-                (self.objects[idx].t_jump_grace - 1).max(0);
+            self.objects[idx].t_jump_grace = (self.objects[idx].t_jump_grace - 1).max(0);
         }
 
         // grapple jump grace (shared)
@@ -197,9 +201,7 @@ impl Celeste2Game {
 
         // ── Shared: music triggers ────────────────────────────────
         // level 1 bridge music
-        if self.current_music == 38
-            && self.objects[idx].x > 61.0 * 8.0
-        {
+        if self.current_music == 38 && self.objects[idx].x > 61.0 * 8.0 {
             self.current_music = 37;
             p8.music(37, 0, 7);
             self.psfx(17, p8);
@@ -251,18 +253,15 @@ impl Celeste2Game {
         } else {
             (0.0, 0.2)
         };
-        self.objects[idx].speed_x =
-            appr(self.objects[idx].speed_x, input_x as f32 * target, accel);
+        self.objects[idx].speed_x = appr(self.objects[idx].speed_x, input_x as f32 * target, accel);
 
         // gravity
         if !on_ground {
             let max_fall = if p8.btn(3) { 5.2 } else { 4.4 };
             if p8_abs(self.objects[idx].speed_y) < 0.2 && self.input.input_jump {
-                self.objects[idx].speed_y =
-                    p8_min(self.objects[idx].speed_y + 0.4, max_fall);
+                self.objects[idx].speed_y = p8_min(self.objects[idx].speed_y + 0.4, max_fall);
             } else {
-                self.objects[idx].speed_y =
-                    p8_min(self.objects[idx].speed_y + 0.8, max_fall);
+                self.objects[idx].speed_y = p8_min(self.objects[idx].speed_y + 0.8, max_fall);
             }
         }
 
@@ -293,9 +292,7 @@ impl Celeste2Game {
         let hold_idx = self.objects[idx].holding;
         if hold_idx >= 0 && !self.input.input_grapple {
             let hi = hold_idx as usize;
-            if hi < MAX_OBJECTS && self.objects[hi].active
-                && !self.check_solid(hi, 0.0, -2.0)
-            {
+            if hi < MAX_OBJECTS && self.objects[hi].active && !self.check_solid(hi, 0.0, -2.0) {
                 self.objects[hi].y -= 2.0;
                 let facing = self.objects[idx].facing;
                 if p8.btn(3) {
@@ -431,10 +428,7 @@ impl Celeste2Game {
             }
 
             // fail: hit ice tile or max range
-            if hit == 2
-                || (hit == 0
-                    && p8_abs(self.objects[idx].grapple_x - px) >= 64.0)
-            {
+            if hit == 2 || (hit == 0 && p8_abs(self.objects[idx].grapple_x - px) >= 64.0) {
                 self.psfx(if hit == 2 { 7 } else { 14 }, p8);
                 self.objects[idx].grapple_retract = true;
                 self.objects[idx].freeze = 2;
@@ -444,8 +438,7 @@ impl Celeste2Game {
         }
 
         // grapple wave animation
-        self.objects[idx].grapple_wave =
-            appr(self.objects[idx].grapple_wave, 1.0, 0.2);
+        self.objects[idx].grapple_wave = appr(self.objects[idx].grapple_wave, 1.0, 0.2);
         self.objects[idx].spr = 3;
 
         // release if player lets go or grapple is too far vertically
@@ -470,10 +463,8 @@ impl Celeste2Game {
         }
 
         // acceleration
-        self.objects[idx].speed_x =
-            appr(self.objects[idx].speed_x, gdir as f32 * 5.0, 0.25);
-        self.objects[idx].speed_y =
-            appr(self.objects[idx].speed_y, 0.0, 0.4);
+        self.objects[idx].speed_x = appr(self.objects[idx].speed_x, gdir as f32 * 5.0, 0.25);
+        self.objects[idx].speed_y = appr(self.objects[idx].speed_y, 0.0, 0.4);
 
         // y-correction: align to grapple height
         if self.objects[idx].speed_y == 0.0 {
@@ -502,14 +493,12 @@ impl Celeste2Game {
         }
 
         // grapple wave
-        self.objects[idx].grapple_wave =
-            appr(self.objects[idx].grapple_wave, 0.0, 0.6);
+        self.objects[idx].grapple_wave = appr(self.objects[idx].grapple_wave, 0.0, 0.6);
 
         // release: button released or grapple target destroyed
         let gh = self.objects[idx].grapple_hit;
-        let target_destroyed = gh >= 0
-            && (gh as usize) < MAX_OBJECTS
-            && self.objects[gh as usize].destroyed;
+        let target_destroyed =
+            gh >= 0 && (gh as usize) < MAX_OBJECTS && self.objects[gh as usize].destroyed;
         if !self.input.input_grapple || target_destroyed {
             self.objects[idx].state = 0;
             self.objects[idx].t_grapple_jump_grace = 4;
@@ -517,8 +506,7 @@ impl Celeste2Game {
             self.objects[idx].grapple_retract = true;
             self.objects[idx].facing *= -1;
             if p8_abs(self.objects[idx].speed_x) > 5.0 {
-                self.objects[idx].speed_x =
-                    sign(self.objects[idx].speed_x) * 5.0;
+                self.objects[idx].speed_x = sign(self.objects[idx].speed_x) * 5.0;
             } else if p8_abs(self.objects[idx].speed_x) <= 0.5 {
                 self.objects[idx].speed_x = 0.0;
             }
@@ -529,16 +517,13 @@ impl Celeste2Game {
         if sign(self.objects[idx].x - gx) as i32 == gdir {
             self.objects[idx].state = 0;
             let gh = self.objects[idx].grapple_hit;
-            if gh >= 0
-                && (gh as usize) < MAX_OBJECTS
-                && self.objects[gh as usize].grapple_mode == 2
+            if gh >= 0 && (gh as usize) < MAX_OBJECTS && self.objects[gh as usize].grapple_mode == 2
             {
                 self.objects[idx].t_grapple_jump_grace = 4;
                 self.objects[idx].grapple_jump_grace_y = self.objects[idx].y;
             }
             if p8_abs(self.objects[idx].speed_x) > 5.0 {
-                self.objects[idx].speed_x =
-                    sign(self.objects[idx].speed_x) * 5.0;
+                self.objects[idx].speed_x = sign(self.objects[idx].speed_x) * 5.0;
             }
         }
     }
@@ -580,8 +565,7 @@ impl Celeste2Game {
         }
 
         // grapple wave
-        self.objects[idx].grapple_wave =
-            appr(self.objects[idx].grapple_wave, 0.0, 0.6);
+        self.objects[idx].grapple_wave = appr(self.objects[idx].grapple_wave, 0.0, 0.6);
 
         // hold — object reached player
         if self.overlaps(idx, hi, 0.0, 0.0) {
@@ -730,7 +714,10 @@ impl Celeste2Game {
         self.objects[idx].t_var_jump = 4;
         self.objects[idx].auto_var_jump = false;
         self.objects[idx].facing = dir;
+        // Snap toward wall — positional adjustment, not speed-based movement.
+        // move_x zeroes speed_x on collision, so restore it afterward.
         self.move_x(idx, -dir as f32 * 3.0);
+        self.objects[idx].speed_x = 3.0 * dir as f32;
         self.psfx(7, p8);
     }
 
@@ -747,8 +734,7 @@ impl Celeste2Game {
         self.objects[idx].auto_var_jump = false;
         self.objects[idx].grapple_retract = true;
         if p8_abs(self.objects[idx].speed_x) > 4.0 {
-            self.objects[idx].speed_x =
-                sign(self.objects[idx].speed_x) * 4.0;
+            self.objects[idx].speed_x = sign(self.objects[idx].speed_x) * 4.0;
         }
         let dy = self.objects[idx].grapple_jump_grace_y - self.objects[idx].y;
         self.move_y(idx, dy);
@@ -764,8 +750,7 @@ impl Celeste2Game {
         self.objects[idx].t_var_jump = 4;
         self.objects[idx].t_jump_grace = 0;
         self.objects[idx].auto_var_jump = true;
-        self.objects[idx].speed_x +=
-            sign(self.objects[idx].x - obj_x) * 0.5;
+        self.objects[idx].speed_x += sign(self.objects[idx].x - obj_x) * 0.5;
         let dy = obj_y - self.objects[idx].y;
         self.move_y_player(idx, dy);
     }
@@ -883,12 +868,7 @@ impl Celeste2Game {
 
     // ── Object interactions ─────────────────────────────────────────
 
-    fn player_object_interactions(
-        &mut self,
-        idx: usize,
-        _on_ground: bool,
-        p8: &mut dyn Pico8,
-    ) {
+    fn player_object_interactions(&mut self, idx: usize, _on_ground: bool, p8: &mut dyn Pico8) {
         let state = self.objects[idx].state;
 
         for k in 0..MAX_OBJECTS {
@@ -903,7 +883,8 @@ impl Celeste2Game {
                 self.have_grapple = true;
                 self.psfx(7, p8);
                 self.objects[idx].state = 50;
-            } else if ot == ObjType::Bridge && !self.objects[k].falling
+            } else if ot == ObjType::Bridge
+                && !self.objects[k].falling
                 && self.overlaps(idx, k, 0.0, 0.0)
             {
                 // falling bridge tile
@@ -1079,8 +1060,7 @@ impl Celeste2Game {
 
             // approach last pos with offset
             sx += (last_x - sx - facing) / 1.5;
-            sy += ((last_y - sy)
-                + p8_sin((i + 1) as f32 * 0.25 + time) * (i + 1) as f32 * 0.25)
+            sy += ((last_y - sy) + p8_sin((i + 1) as f32 * 0.25 + time) * (i + 1) as f32 * 0.25)
                 / 2.0;
 
             // clamp distance
