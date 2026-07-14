@@ -302,31 +302,25 @@ pub struct Object {
     pub spd: Vec2,
     pub rem: Vec2,
 
-    // player
-    pub p_jump: bool,
-    pub p_dash: bool,
-    pub grace: i32,
-    pub jbuffer: i32,
-    pub djump: i32,
-    pub dash_time: i32,
-    pub dash_effect_time: i16,
-    pub dash_target: Vec2,
-    pub dash_accel: Vec2,
-    pub spr_off: f32,
-    pub was_on_ground: bool,
-    pub hair: [Hair; 5],
-
     // player_spawn
-    pub state: i32,
-    pub delay: i32,
+    /// Always 0-2.
+    pub state: i8,
+    /// Self-limiting: every user auto-destroys the object (room_title) or
+    /// clamps further decrements (balloon/flag/chest) once delay goes
+    /// negative, so it never drifts past roughly [-31, 60].
+    pub delay: i8,
     pub target: Vec2,
 
     // spring
-    pub hide_in: i32,
-    pub hide_for: i32,
+    /// Set to 15, counted down to 0.
+    pub hide_in: i8,
+    /// Set to 60, counted down to 0.
+    pub hide_for: i8,
 
     // balloon
-    pub timer: i32,
+    /// Largest observed cap is 60 (balloon/fake_wall); floored at 0
+    /// everywhere it's decremented.
+    pub timer: i8,
     pub offset: f32,
     pub start: f32,
 
@@ -334,10 +328,12 @@ pub struct Object {
     pub off: f32,
     pub fly: bool,
     pub step: f32,
-    pub sfx_delay: i32,
+    /// Set to 8, counted down to 0.
+    pub sfx_delay: i8,
 
     // lifeup
-    pub duration: i32,
+    /// Set to 30, counted down to 0.
+    pub duration: i8,
     pub flash: f32,
 
     // platform
@@ -350,10 +346,12 @@ pub struct Object {
     pub off2: Vec2i,
 
     // big_chest
-    pub particle_count: i32,
+    /// Explicitly capped at 50 in big_chest_update.
+    pub particle_count: i8,
 
     // flag
-    pub score: i32,
+    /// `FRUIT_COUNT` (30) is the max possible value.
+    pub score: i8,
     pub show: bool,
 }
 
@@ -373,18 +371,6 @@ impl Object {
             hitbox: Hitbox::const_default(),
             spd: Vec2 { x: 0.0, y: 0.0 },
             rem: Vec2 { x: 0.0, y: 0.0 },
-            p_jump: false,
-            p_dash: false,
-            grace: 0,
-            jbuffer: 0,
-            djump: 0,
-            dash_time: 0,
-            dash_effect_time: 0,
-            dash_target: Vec2 { x: 0.0, y: 0.0 },
-            dash_accel: Vec2 { x: 0.0, y: 0.0 },
-            spr_off: 0.0,
-            was_on_ground: false,
-            hair: [Hair::const_default(); 5],
             state: 0,
             delay: 0,
             target: Vec2 { x: 0.0, y: 0.0 },
@@ -412,6 +398,55 @@ impl Object {
 }
 
 impl Default for Object {
+    fn default() -> Self {
+        Self::const_default()
+    }
+}
+
+// ── Player-only state ────────────────────────────────────────────────────
+//
+// Previously part of `Object` — but there is only ever one Player, so
+// these fields (including a 5-entry `Hair` array) don't need to exist on
+// all `MAX_OBJECTS` slots. See `supren-games`'s `celeste2::PlayerExtra`
+// for the same fix applied there, where it mattered a lot more (256
+// objects vs. this crate's 30) — done here too for consistency once the
+// same bloat was found.
+#[derive(Clone, Copy)]
+pub struct PlayerExtra {
+    pub p_jump: bool,
+    pub p_dash: bool,
+    pub grace: i32,
+    pub jbuffer: i32,
+    pub djump: i32,
+    pub dash_time: i32,
+    pub dash_effect_time: i16,
+    pub dash_target: Vec2,
+    pub dash_accel: Vec2,
+    pub spr_off: f32,
+    pub was_on_ground: bool,
+    pub hair: [Hair; 5],
+}
+
+impl PlayerExtra {
+    pub const fn const_default() -> Self {
+        Self {
+            p_jump: false,
+            p_dash: false,
+            grace: 0,
+            jbuffer: 0,
+            djump: 0,
+            dash_time: 0,
+            dash_effect_time: 0,
+            dash_target: Vec2 { x: 0.0, y: 0.0 },
+            dash_accel: Vec2 { x: 0.0, y: 0.0 },
+            spr_off: 0.0,
+            was_on_ground: false,
+            hair: [Hair::const_default(); 5],
+        }
+    }
+}
+
+impl Default for PlayerExtra {
     fn default() -> Self {
         Self::const_default()
     }
@@ -457,6 +492,9 @@ pub struct CelesteGame {
 
     // objects
     pub objects: [Object; MAX_OBJECTS],
+    /// Player-only state — see `PlayerExtra`'s doc comment for why this
+    /// isn't part of `Object` (there's only ever one Player).
+    pub player: PlayerExtra,
 
     // BigChest particles — shared slot (only one BigChest exists at a time).
     pub chest_particles: [Particle; 50],
@@ -504,6 +542,7 @@ impl CelesteGame {
             particles: const { [Particle::const_default(); 25] },
             dead_particles: const { [Particle::const_default(); 8] },
             objects: const { [Object::const_default(); MAX_OBJECTS] },
+            player: PlayerExtra::const_default(),
             chest_particles: const { [Particle::const_default(); 50] },
             next_obj_id: 0,
             room_just_loaded: false,
@@ -703,7 +742,11 @@ impl CelesteGame {
             *p = Particle {
                 x: p8_rnd(&mut self.rng, 128.0),
                 y: p8_rnd(&mut self.rng, 128.0),
-                s: p8_flr(p8_rnd(&mut self.rng, 5.0) / 4.0),
+                // PICO-8: `1+flr(rnd(2))` — always 1 or 2. This was
+                // `flr(rnd(5)/4)`, which lands on 0 (an invisible,
+                // zero-size rectfill) 80% of the time — the background
+                // "snow" was mostly not being drawn at all.
+                s: 1.0 + p8_flr(p8_rnd(&mut self.rng, 2.0)),
                 spd: 0.25 + p8_rnd(&mut self.rng, 5.0),
                 off: p8_rnd(&mut self.rng, 1.0),
                 c: 6.0 + p8_flr(0.5 + p8_rnd(&mut self.rng, 1.0)),
@@ -741,6 +784,21 @@ mod advance_tests {
     use super::*;
     extern crate alloc;
     use crate::celeste::renderer::{Pico8Screen, Pico8State};
+
+    /// Player-only fields live on `CelesteGame::player` (one instance),
+    /// not per-slot on `Object` (30 slots) — see celeste2's identical
+    /// pattern. 280 -> 160 from that, then 128 after narrowing the
+    /// remaining per-slot counters (`state`, `delay`, `hide_in`,
+    /// `hide_for`, `timer`, `sfx_delay`, `duration`, `particle_count`,
+    /// `score`) to `i8` once verified bounded — `fall_floor`'s `delay`
+    /// needed a decrement floor added first since it could drift
+    /// unbounded while a player camped on a broken tile. This pins the
+    /// win so a future field lands on the right struct instead of
+    /// silently growing every slot's footprint again.
+    #[test]
+    fn object_size_stays_small() {
+        assert_eq!(core::mem::size_of::<Object>(), 128);
+    }
 
     /// Helper: create a game + screen, init, and return both. `advance()`
     /// only ticks physics (never draws — see its docs), so the screen needs

@@ -1127,15 +1127,14 @@ impl ArduventureGame {
             GameState::ConfirmQuit => self.state_confirm_quit(),
             GameState::ConfirmExit => self.state_confirm_exit(),
             GameState::MenuNew => self.state_menu_new(),
-            GameState::MenuSound => {
-                // Sound is not implemented — just return to wherever it was
-                // selected from (main menu row 1, or in-game Inventory row
-                // 5 — see `sound_return_state`/`sound_return_cursor`).
-                if self.just_pressed_b() || self.just_pressed_a() {
-                    self.game_state = self.sound_return_state;
-                    self.cursor_y = self.sound_return_cursor;
-                }
+            // Sound is not implemented — just return to wherever it was
+            // selected from (main menu row 1, or in-game Inventory row 5 —
+            // see `sound_return_state`/`sound_return_cursor`).
+            GameState::MenuSound if self.just_pressed_b() || self.just_pressed_a() => {
+                self.game_state = self.sound_return_state;
+                self.cursor_y = self.sound_return_cursor;
             }
+            GameState::MenuSound => {}
             GameState::MenuCredits => self.state_menu_credits(),
             GameState::GamePlaying => self.state_game_playing(),
             GameState::WalkingThroughDoor => self.state_walking_through_door(),
@@ -2895,8 +2894,20 @@ impl ArduventureGame {
         }
     }
 
+    // These two used to gate on `self.text_reset`, expecting a button
+    // press to have advanced it (like the rolling-text dialogues do).
+    // But `draw_game_battle` draws both of these messages with
+    // `roll_text: false` (shown fully instantly, not rolled) and never
+    // routes its `draw_text_box` result back into `self.text_reset` —
+    // nothing in the whole battle state machine ever sets it. So
+    // `text_reset` here was just whatever stale value regular gameplay's
+    // dialogue system had last left it at, and once it happened to be
+    // `false`, this state could never advance again — a permanent freeze
+    // (this is what "you cannot escape" during a boss fight locked up
+    // on). Checking the button press directly is also simply the
+    // correct match for an instantly-shown, non-rolling message.
     fn state_game_battle_escape_input(&mut self) {
-        if self.text_reset {
+        if self.just_pressed_b() {
             self.player.gold = self
                 .player
                 .gold
@@ -2906,7 +2917,7 @@ impl ArduventureGame {
     }
 
     fn state_game_battle_no_escape_input(&mut self) {
-        if self.text_reset {
+        if self.just_pressed_b() {
             self.battle_progress = BattleState::EnemyTurn;
         }
     }
@@ -3854,38 +3865,26 @@ impl ArduventureGame {
                         },
                     );
                 }
-                BattleState::PlayerHurt => {
-                    if self.battle_blink < 60 {
-                        if self.battle_blink > 30 {
-                            if self.last_damage_dealt > 0 {
-                                text::fill_with_sentence(
-                                    &mut self.text_box,
-                                    67,
-                                    data::TEXT_ROLL,
-                                    &mut self.text_roll_amount,
-                                    &mut self.prev_sentence,
-                                );
-                                text::fill_with_word(&mut self.text_box, 2, 62);
-                                text::fill_with_number(
-                                    &mut self.text_box,
-                                    11,
-                                    self.last_damage_dealt as i16,
-                                );
-                            } else {
-                                text::fill_with_sentence(
-                                    &mut self.text_box,
-                                    72,
-                                    data::TEXT_ROLL,
-                                    &mut self.text_roll_amount,
-                                    &mut self.prev_sentence,
-                                );
-                                let en = self.get_enemy_name();
-                                text::fill_with_word(&mut self.text_box, 1, en);
-                            }
+                BattleState::PlayerHurt if self.battle_blink < 60 => {
+                    if self.battle_blink > 30 {
+                        if self.last_damage_dealt > 0 {
+                            text::fill_with_sentence(
+                                &mut self.text_box,
+                                67,
+                                data::TEXT_ROLL,
+                                &mut self.text_roll_amount,
+                                &mut self.prev_sentence,
+                            );
+                            text::fill_with_word(&mut self.text_box, 2, 62);
+                            text::fill_with_number(
+                                &mut self.text_box,
+                                11,
+                                self.last_damage_dealt as i16,
+                            );
                         } else {
                             text::fill_with_sentence(
                                 &mut self.text_box,
-                                70,
+                                72,
                                 data::TEXT_ROLL,
                                 &mut self.text_roll_amount,
                                 &mut self.prev_sentence,
@@ -3893,45 +3892,55 @@ impl ArduventureGame {
                             let en = self.get_enemy_name();
                             text::fill_with_word(&mut self.text_box, 1, en);
                         }
-                        text::draw_text_box(
-                            &mut self.fb,
-                            &self.text_box,
-                            &text::DrawTextBoxParams {
-                                x: 4,
-                                y: 52,
-                                color: true,
-                                roll_text: false,
-                                text_roll_amount: 0,
-                                b_just_pressed: false,
-                            },
-                        );
-                    }
-                }
-                BattleState::EnemyDead => {
-                    if self.battle_blink < 50 {
+                    } else {
                         text::fill_with_sentence(
                             &mut self.text_box,
-                            68,
+                            70,
                             data::TEXT_ROLL,
                             &mut self.text_roll_amount,
                             &mut self.prev_sentence,
                         );
                         let en = self.get_enemy_name();
-                        text::fill_with_word(&mut self.text_box, 14, en);
-                        text::draw_text_box(
-                            &mut self.fb,
-                            &self.text_box,
-                            &text::DrawTextBoxParams {
-                                x: 4,
-                                y: 52,
-                                color: true,
-                                roll_text: false,
-                                text_roll_amount: 0,
-                                b_just_pressed: false,
-                            },
-                        );
+                        text::fill_with_word(&mut self.text_box, 1, en);
                     }
+                    text::draw_text_box(
+                        &mut self.fb,
+                        &self.text_box,
+                        &text::DrawTextBoxParams {
+                            x: 4,
+                            y: 52,
+                            color: true,
+                            roll_text: false,
+                            text_roll_amount: 0,
+                            b_just_pressed: false,
+                        },
+                    );
                 }
+                BattleState::PlayerHurt => {}
+                BattleState::EnemyDead if self.battle_blink < 50 => {
+                    text::fill_with_sentence(
+                        &mut self.text_box,
+                        68,
+                        data::TEXT_ROLL,
+                        &mut self.text_roll_amount,
+                        &mut self.prev_sentence,
+                    );
+                    let en = self.get_enemy_name();
+                    text::fill_with_word(&mut self.text_box, 14, en);
+                    text::draw_text_box(
+                        &mut self.fb,
+                        &self.text_box,
+                        &text::DrawTextBoxParams {
+                            x: 4,
+                            y: 52,
+                            color: true,
+                            roll_text: false,
+                            text_roll_amount: 0,
+                            b_just_pressed: false,
+                        },
+                    );
+                }
+                BattleState::EnemyDead => {}
                 BattleState::EnemyIntro => {
                     text::fill_with_sentence(
                         &mut self.text_box,
@@ -4418,17 +4427,36 @@ impl ArduventureGame {
         text::draw_rectangle(&mut self.fb, 0, 10, 130, SCREEN_H, true);
     }
 
-    /// Trophy screen's title — "COLLECTION OF <name>", not Stats' "STATS
-    /// OF <name>" (see `show_stats_title`): built from raw glyphs, like
+    /// Trophy screen's title — "TROPHY OF <name>", not Stats' "STATS OF
+    /// <name>" (see `show_stats_title`): built from raw glyphs, like
     /// `fill_house_npc_tip`, rather than a new dictionary sentence — the
     /// Trophy screen (blade pieces/boss cards, `draw_player_objects`) is
     /// its own inventory row now, not chained after Stats, so it needed
     /// its own heading instead of reusing Stats' sentence.
     fn show_collection_title(&mut self) {
-        const MSG: [u8; 13] = [3, 15, 12, 12, 5, 3, 20, 9, 15, 14, 0, 15, 6]; // COLLECTION OF
+        // Trailing 0 is a real space glyph before the name — without it
+        // "OF" and the name sit flush against each other with nothing
+        // between them.
+        const MSG: [u8; 11] = [20, 18, 15, 16, 8, 25, 19, 0, 15, 6, 0]; // "TROPHYS OF "
         self.text_box[1..1 + MSG.len()].copy_from_slice(&MSG);
-        self.text_box[0] = MSG.len() as u8;
-        text::fill_with_name(&mut self.text_box, MSG.len() as u8 + 2, &self.player.name);
+        // text_box[1..1+MSG.len()] holds MSG, so the next free slot is
+        // text_box[1+MSG.len()] — name_start must land exactly there.
+        // This used to be `MSG.len() + 2`, one past that slot: it left
+        // text_box[1+MSG.len()] as leftover data from a previous
+        // text_box use (rendering as a stray glyph right after "OF ").
+        let name_start = 1 + MSG.len() as u8;
+        text::fill_with_name(&mut self.text_box, name_start, &self.player.name);
+        // fill_with_name only sets text_box[0] for start_point == 0 (see its
+        // doc comment) — for a nonzero start_point like this it leaves
+        // text_box[0] alone, so draw_text_box's char limit (`text_box[0] +
+        // 1`, see draw_chars) stopped right after "TROPHYS OF " without
+        // ever reaching the name. `text_box[0]` is the count of chars
+        // drawn *starting from index 1* (draw_chars renders indices
+        // `1..=text_box[0]`), and the name's last glyph lands at index
+        // `name_start + name_len - 1` — not `name_start + name_len`, which
+        // is one past the name and used to render one more leftover byte
+        // after it.
+        self.text_box[0] = name_start + self.player.name[0] - 1;
         text::draw_text_box(
             &mut self.fb,
             &self.text_box,
@@ -6936,6 +6964,35 @@ mod tests {
         assert_eq!(g.battle_progress, BattleState::NoEscape);
     }
 
+    /// Regression test for a freeze: `state_game_battle_no_escape_input`
+    /// used to wait on `self.text_reset`, which nothing in the battle
+    /// state machine ever sets — so once it happened to be `false`
+    /// (its value carried over from whatever regular gameplay dialogue
+    /// last left it at), pressing B here did nothing and the "you cannot
+    /// escape" screen could never be left. Fixed to check the button
+    /// press directly instead.
+    #[test]
+    fn no_escape_screen_advances_on_b_press_regardless_of_stale_text_reset() {
+        let mut g = battle_game();
+        g.is_boss = false;
+        g.setup_battle();
+        g.fade_counter = 6;
+        g.battle_progress = BattleState::NoEscape;
+        g.text_reset = false; // the exact stale state that used to freeze this
+        g.advance(0);
+        g.advance(16);
+        g.set_buttons(ButtonState {
+            b: true,
+            ..ButtonState::default()
+        });
+        g.advance(32);
+        assert_eq!(
+            g.battle_progress,
+            BattleState::EnemyTurn,
+            "pressing B should leave the no-escape screen even if text_reset is stale"
+        );
+    }
+
     #[test]
     fn battle_no_mana_check() {
         let mut g = battle_game();
@@ -7739,6 +7796,52 @@ mod tests {
         g.fb.fill(0);
         g.draw_player_objects();
         // Should not panic; bit_count(0x30) = 2
+    }
+
+    /// `fill_with_name` only updates `text_box[0]` (the char-count limit
+    /// `draw_chars` renders up to) when called with `start_point == 0` —
+    /// see its doc comment. `show_collection_title` appends the name at a
+    /// nonzero offset (after "TROPHYS OF "), so it must extend `text_box[0]`
+    /// itself afterward, or the name is written into the array but never
+    /// actually drawn (silently renders as empty).
+    ///
+    /// Also pins two off-by-ones this title used to have. First,
+    /// `name_start` was `MSG.len() + 2` instead of `MSG.len() + 1`, leaving
+    /// a 1-byte gap of leftover `text_box` data between "OF" and the name
+    /// (and no real space glyph at all — MSG ended right at "OF", nothing
+    /// after it). Second, once that gap was closed, `text_box[0]` was set
+    /// to `name_start + name_len` — one past the name's actual last index
+    /// (`name_start + name_len - 1`, since `draw_chars` renders indices
+    /// `1..=text_box[0]`) — so it still rendered one leftover byte past
+    /// the name. Together: "TROPHYS OF<garbage><name><garbage>".
+    #[test]
+    fn trophy_title_shows_the_player_name() {
+        let mut g = ArduventureGame::new();
+        g.text_box = [99; TEXT_BOX_SIZE]; // leftover data from a prior use
+        g.player.name = [3, 1, 2, 3, 0, 0]; // "ABC"
+        g.show_collection_title();
+        let msg_len = 11; // "TROPHYS OF " (with trailing space) is 11 glyphs
+        let name_start = 1 + msg_len;
+        assert_eq!(
+            &g.text_box[1..1 + msg_len],
+            &[20, 18, 15, 16, 8, 25, 19, 0, 15, 6, 0],
+            "title text should read \"TROPHYS OF \", including the trailing space"
+        );
+        assert_eq!(
+            &g.text_box[name_start..name_start + 3],
+            &[1, 2, 3],
+            "name glyphs should be written right after the title, with no gap"
+        );
+        assert_eq!(
+            g.text_box[0] as usize,
+            msg_len + 3,
+            "text_box[0] must extend exactly to the end of the name, not past it"
+        );
+        // draw_chars renders indices 1..=text_box[0], so the byte right
+        // after the name (still sentinel 99, untouched) must fall outside
+        // that range — i.e. no trailing garbage glyph gets drawn.
+        assert!(name_start + 3 > g.text_box[0] as usize);
+        assert_eq!(g.text_box[name_start + 3], 99);
     }
 
     #[test]

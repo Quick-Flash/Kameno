@@ -34,37 +34,38 @@ impl Celeste2Game {
             w: 6,
             h: 6,
         };
-        o.state = 0;
         o.facing = 1;
-        o.t_jump_grace = 0;
-        o.t_var_jump = 0;
-        o.var_jump_speed = 0.0;
-        o.auto_var_jump = false;
-        o.grapple_x = 0.0;
-        o.grapple_y = 0.0;
-        o.grapple_dir = 0;
-        o.grapple_hit = -1;
-        o.grapple_wave = 0.0;
-        o.grapple_boost = false;
-        o.t_grapple_cooldown = 0;
-        o.grapple_retract = false;
-        o.holding = -1;
-        o.wipe_timer = 0;
-        o.finished = false;
-        o.t_grapple_jump_grace = 0;
-        o.t_grapple_pickup = 0;
-        o.last_berry = -1;
-        o.spr_anim = 0.0;
-        o.springboard = -1;
+        let (ox, oy) = (o.x, o.y);
+        self.player.state = 0;
+        self.player.t_jump_grace = 0;
+        self.player.t_var_jump = 0;
+        self.player.var_jump_speed = 0.0;
+        self.player.auto_var_jump = false;
+        self.player.grapple_x = 0.0;
+        self.player.grapple_y = 0.0;
+        self.player.grapple_dir = 0;
+        self.player.grapple_hit = -1;
+        self.player.grapple_wave = 0.0;
+        self.player.grapple_boost = false;
+        self.player.t_grapple_cooldown = 0;
+        self.player.grapple_retract = false;
+        self.player.holding = -1;
+        self.player.wipe_timer = 0;
+        self.player.finished = false;
+        self.player.t_grapple_jump_grace = 0;
+        self.player.t_grapple_pickup = 0;
+        self.player.last_berry = -1;
+        self.player.spr_anim = 0.0;
+        self.player.springboard = -1;
 
         // init scarf
         for i in 0..SCARF_LEN {
-            o.scarf[i] = Vec2 { x: o.x, y: o.y };
+            self.player.scarf[i] = Vec2 { x: ox, y: oy };
         }
 
         // snap camera
-        let px = o.x;
-        let py = o.y;
+        let px = ox;
+        let py = oy;
         self.update_camera(px, py);
         self.camera_x = self.camera_target_x;
         self.camera_y = self.camera_target_y;
@@ -77,33 +78,33 @@ impl Celeste2Game {
 
         // jump grace (shared across states)
         if on_ground {
-            self.objects[idx].t_jump_grace = 4;
-            self.objects[idx].jump_grace_y = self.objects[idx].y;
+            self.player.t_jump_grace = 4;
+            self.player.jump_grace_y = self.objects[idx].y;
         } else {
-            self.objects[idx].t_jump_grace = (self.objects[idx].t_jump_grace - 1).max(0);
+            self.player.t_jump_grace = (self.player.t_jump_grace - 1).max(0);
         }
 
         // grapple jump grace (shared)
-        self.objects[idx].t_grapple_jump_grace -= 1;
+        self.player.t_grapple_jump_grace -= 1;
 
         // grapple cooldown (only decrement in normal-ish states)
-        if self.objects[idx].t_grapple_cooldown > 0 && self.objects[idx].state < 1 {
-            self.objects[idx].t_grapple_cooldown -= 1;
+        if self.player.t_grapple_cooldown > 0 && self.player.state < 1 {
+            self.player.t_grapple_cooldown -= 1;
         }
 
         // grapple retract animation (shared)
-        if self.objects[idx].grapple_retract {
+        if self.player.grapple_retract {
             let px = self.objects[idx].x;
             let py = self.objects[idx].y - 3.0;
-            self.objects[idx].grapple_x = appr(self.objects[idx].grapple_x, px, 12.0);
-            self.objects[idx].grapple_y = appr(self.objects[idx].grapple_y, py, 6.0);
-            if self.objects[idx].grapple_x == px && self.objects[idx].grapple_y == py {
-                self.objects[idx].grapple_retract = false;
+            self.player.grapple_x = appr(self.player.grapple_x, px, 12.0);
+            self.player.grapple_y = appr(self.player.grapple_y, py, 6.0);
+            if self.player.grapple_x == px && self.player.grapple_y == py {
+                self.player.grapple_retract = false;
             }
         }
 
         // ── State dispatch ──────────────────────────────────────────
-        let state = self.objects[idx].state;
+        let state = self.player.state;
         match state {
             0 => self.player_state_normal(idx, on_ground, p8),
             1 => self.player_state_lift(idx),
@@ -127,7 +128,7 @@ impl Celeste2Game {
         self.move_y_player(idx, sy);
 
         // ── Shared: holding position ────────────────────────────────
-        let hold_idx = self.objects[idx].holding;
+        let hold_idx = self.player.holding;
         if hold_idx >= 0 {
             let hi = hold_idx as usize;
             if hi < MAX_OBJECTS && self.objects[hi].active {
@@ -139,15 +140,15 @@ impl Celeste2Game {
         // ── Shared: sprite animation ────────────────────────────────
         let on_ground = self.check_solid(idx, 0.0, 1.0);
         let input_x = self.input.input_x;
-        let st = self.objects[idx].state;
-        if st == 50 && self.objects[idx].t_grapple_pickup > 0 {
+        let st = self.player.state;
+        if st == 50 && self.player.t_grapple_pickup > 0 {
             self.objects[idx].spr = 5;
         } else if st != 11 {
             if !on_ground {
                 self.objects[idx].spr = 3;
             } else if input_x != 0 {
-                self.objects[idx].spr_anim += 0.25;
-                self.objects[idx].spr = 2 + (self.objects[idx].spr_anim as i32 % 2);
+                self.player.spr_anim += 0.25;
+                self.objects[idx].spr = 2 + (self.player.spr_anim as i32 % 2) as i8;
             } else {
                 self.objects[idx].spr = 2;
             }
@@ -157,7 +158,7 @@ impl Celeste2Game {
         self.player_object_interactions(idx, on_ground, p8);
 
         // ── Shared: death check ─────────────────────────────────────
-        if self.objects[idx].state < 99 {
+        if self.player.state < 99 {
             let fell = if let Some(lev) = self.level() {
                 self.objects[idx].y > lev.height as f32 * 8.0 + 16.0
             } else {
@@ -170,11 +171,11 @@ impl Celeste2Game {
                     && let Some(lev) = self.level()
                     && self.objects[idx].x > lev.width as f32 * 8.0 - 64.0
                 {
-                    self.objects[idx].state = 100;
-                    self.objects[idx].wipe_timer = -15;
+                    self.player.state = 100;
+                    self.player.wipe_timer = -15;
                     return;
                 }
-                self.kill_player(idx, p8);
+                self.kill_player(p8);
                 return;
             }
         }
@@ -194,7 +195,7 @@ impl Celeste2Game {
                     self.objects[idx].x = rbound;
                     self.objects[idx].speed_x = 0.0;
                 } else {
-                    self.objects[idx].state = 100;
+                    self.player.state = 100;
                 }
             }
         }
@@ -238,7 +239,7 @@ impl Celeste2Game {
 
         // facing
         if input_x != 0 {
-            self.objects[idx].facing = input_x;
+            self.objects[idx].facing = input_x as i8;
         }
 
         // running
@@ -266,47 +267,47 @@ impl Celeste2Game {
         }
 
         // variable jumping
-        if self.objects[idx].t_var_jump > 0 {
-            if self.input.input_jump || self.objects[idx].auto_var_jump {
-                self.objects[idx].speed_y = self.objects[idx].var_jump_speed;
-                self.objects[idx].t_var_jump -= 1;
+        if self.player.t_var_jump > 0 {
+            if self.input.input_jump || self.player.auto_var_jump {
+                self.objects[idx].speed_y = self.player.var_jump_speed;
+                self.player.t_var_jump -= 1;
             } else {
-                self.objects[idx].t_var_jump = 0;
+                self.player.t_var_jump = 0;
             }
         }
 
         // jumping
         if self.input.input_jump_pressed > 0 {
-            if self.objects[idx].t_jump_grace > 0 {
+            if self.player.t_jump_grace > 0 {
                 self.player_jump(idx, p8);
             } else if self.check_solid(idx, 2.0, 0.0) {
                 self.player_wall_jump(idx, -1, p8);
             } else if self.check_solid(idx, -2.0, 0.0) {
                 self.player_wall_jump(idx, 1, p8);
-            } else if self.objects[idx].t_grapple_jump_grace > 0 {
+            } else if self.player.t_grapple_jump_grace > 0 {
                 self.player_grapple_jump(idx, p8);
             }
         }
 
         // throw holding
-        let hold_idx = self.objects[idx].holding;
+        let hold_idx = self.player.holding;
         if hold_idx >= 0 && !self.input.input_grapple {
             let hi = hold_idx as usize;
             if hi < MAX_OBJECTS && self.objects[hi].active && !self.check_solid(hi, 0.0, -2.0) {
                 self.objects[hi].y -= 2.0;
                 let facing = self.objects[idx].facing;
                 if p8.btn(3) {
-                    self.player_release_holding(idx, 2.0 * facing as f32, 0.0, false, p8);
+                    self.player_release_holding(2.0 * facing as f32, 0.0, false, p8);
                 } else {
-                    self.player_release_holding(idx, 4.0 * facing as f32, -1.0, true, p8);
+                    self.player_release_holding(4.0 * facing as f32, -1.0, true, p8);
                 }
             }
         }
 
         // throw grapple
         if self.have_grapple
-            && self.objects[idx].holding < 0
-            && self.objects[idx].t_grapple_cooldown <= 0
+            && self.player.holding < 0
+            && self.player.t_grapple_cooldown <= 0
             && self.input.consume_grapple_press()
         {
             self.start_grapple(idx, p8);
@@ -316,14 +317,14 @@ impl Celeste2Game {
     // ── State 1: Lift ───────────────────────────────────────────────
 
     fn player_state_lift(&mut self, idx: usize) {
-        let grapple_hit = self.objects[idx].grapple_hit;
+        let grapple_hit = self.player.grapple_hit;
         if grapple_hit < 0 {
-            self.objects[idx].state = 0;
+            self.player.state = 0;
             return;
         }
         let hi = grapple_hit as usize;
         if hi >= MAX_OBJECTS || !self.objects[hi].active {
-            self.objects[idx].state = 0;
+            self.player.state = 0;
             return;
         }
 
@@ -333,22 +334,22 @@ impl Celeste2Game {
         self.objects[hi].y = appr(self.objects[hi].y, target_y, 4.0);
 
         if self.objects[hi].x == target_x && self.objects[hi].y == target_y {
-            self.objects[idx].state = 0;
-            self.objects[idx].holding = grapple_hit;
+            self.player.state = 0;
+            self.player.holding = grapple_hit;
         }
     }
 
     // ── State 2: Springboard bounce ─────────────────────────────────
 
     fn player_state_springboard(&mut self, idx: usize) {
-        let sb_idx = self.objects[idx].springboard;
+        let sb_idx = self.player.springboard;
         if sb_idx < 0 {
-            self.objects[idx].state = 0;
+            self.player.state = 0;
             return;
         }
         let si = sb_idx as usize;
         if si >= MAX_OBJECTS || !self.objects[si].active {
-            self.objects[idx].state = 0;
+            self.player.state = 0;
             return;
         }
 
@@ -374,16 +375,16 @@ impl Celeste2Game {
     // ── State 10: Grapple throw ─────────────────────────────────────
 
     fn player_state_grapple_throw(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        let gdir = self.objects[idx].grapple_dir;
+        let gdir = self.player.grapple_dir;
         let px = self.objects[idx].x;
 
         // grapple movement: up to 6 pixels per frame, max 64 range
-        let amount = p8_min(64.0 - p8_abs(self.objects[idx].grapple_x - px), 6.0) as i32;
+        let amount = p8_min(64.0 - p8_abs(self.player.grapple_x - px), 6.0) as i32;
         let mut grabbed = false;
 
         for _ in 0..amount.max(0) {
-            let gx = self.objects[idx].grapple_x + gdir as f32;
-            let gy = self.objects[idx].grapple_y;
+            let gx = self.player.grapple_x + gdir as f32;
+            let gy = self.player.grapple_y;
 
             // check 3 rows: center, -1, +1
             let mut hit = self.grapple_check(idx, gx, gy);
@@ -395,7 +396,7 @@ impl Celeste2Game {
             }
 
             let mode = {
-                let gh = self.objects[idx].grapple_hit;
+                let gh = self.player.grapple_hit;
                 if gh >= 0 && (gh as usize) < MAX_OBJECTS {
                     self.objects[gh as usize].grapple_mode
                 } else {
@@ -404,61 +405,61 @@ impl Celeste2Game {
             };
 
             if hit == 0 {
-                self.objects[idx].grapple_x += gdir as f32 * 2.0;
+                self.player.grapple_x += gdir as f32 * 2.0;
             } else if hit == 1 {
                 // hit something grappable
                 if mode == 2 {
                     // centered grapple target
-                    let gh = self.objects[idx].grapple_hit as usize;
-                    self.objects[idx].grapple_x = self.objects[gh].x + 4.0;
-                    self.objects[idx].grapple_y = self.objects[gh].y + 4.0;
+                    let gh = self.player.grapple_hit as usize;
+                    self.player.grapple_x = self.objects[gh].x + 4.0;
+                    self.player.grapple_y = self.objects[gh].y + 4.0;
                 } else if mode == 3 {
                     // holdable
-                    let gh = self.objects[idx].grapple_hit as usize;
+                    let gh = self.player.grapple_hit as usize;
                     self.objects[gh].held = true;
                     grabbed = true;
                 }
 
-                self.objects[idx].state = if mode == 3 { 12 } else { 11 };
-                self.objects[idx].grapple_wave = 2.0;
-                self.objects[idx].grapple_boost = false;
+                self.player.state = if mode == 3 { 12 } else { 11 };
+                self.player.grapple_wave = 2.0;
+                self.player.grapple_boost = false;
                 self.objects[idx].freeze = 2;
                 self.psfx(14, p8);
                 break;
             }
 
             // fail: hit ice tile or max range
-            if hit == 2 || (hit == 0 && p8_abs(self.objects[idx].grapple_x - px) >= 64.0) {
+            if hit == 2 || (hit == 0 && p8_abs(self.player.grapple_x - px) >= 64.0) {
                 self.psfx(if hit == 2 { 7 } else { 14 }, p8);
-                self.objects[idx].grapple_retract = true;
+                self.player.grapple_retract = true;
                 self.objects[idx].freeze = 2;
-                self.objects[idx].state = 0;
+                self.player.state = 0;
                 break;
             }
         }
 
         // grapple wave animation
-        self.objects[idx].grapple_wave = appr(self.objects[idx].grapple_wave, 1.0, 0.2);
+        self.player.grapple_wave = appr(self.player.grapple_wave, 1.0, 0.2);
         self.objects[idx].spr = 3;
 
         // release if player lets go or grapple is too far vertically
         if !grabbed
             && (!self.input.input_grapple
-                || p8_abs(self.objects[idx].y - self.objects[idx].grapple_y) > 8.0)
+                || p8_abs(self.objects[idx].y - self.player.grapple_y) > 8.0)
         {
-            self.objects[idx].state = 0;
-            self.objects[idx].grapple_retract = true;
+            self.player.state = 0;
+            self.player.grapple_retract = true;
         }
     }
 
     // ── State 11: Grapple attached ──────────────────────────────────
 
     fn player_state_grapple_attached(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        let gdir = self.objects[idx].grapple_dir;
+        let gdir = self.player.grapple_dir;
 
         // start boost (first frame only)
-        if !self.objects[idx].grapple_boost {
-            self.objects[idx].grapple_boost = true;
+        if !self.player.grapple_boost {
+            self.player.grapple_boost = true;
             self.objects[idx].speed_x = gdir as f32 * 8.0;
         }
 
@@ -468,7 +469,7 @@ impl Celeste2Game {
 
         // y-correction: align to grapple height
         if self.objects[idx].speed_y == 0.0 {
-            let gy = self.objects[idx].grapple_y;
+            let gy = self.player.grapple_y;
             if self.objects[idx].y - 3.0 > gy {
                 self.move_y(idx, -0.5);
             } else if self.objects[idx].y - 3.0 < gy {
@@ -487,23 +488,23 @@ impl Celeste2Game {
             if self.check_solid(idx, gdir as f32 * 2.0, 0.0) {
                 self.player_wall_jump(idx, -gdir, p8);
             } else {
-                self.objects[idx].grapple_jump_grace_y = self.objects[idx].y;
+                self.player.grapple_jump_grace_y = self.objects[idx].y;
                 self.player_grapple_jump(idx, p8);
             }
         }
 
         // grapple wave
-        self.objects[idx].grapple_wave = appr(self.objects[idx].grapple_wave, 0.0, 0.6);
+        self.player.grapple_wave = appr(self.player.grapple_wave, 0.0, 0.6);
 
         // release: button released or grapple target destroyed
-        let gh = self.objects[idx].grapple_hit;
+        let gh = self.player.grapple_hit;
         let target_destroyed =
             gh >= 0 && (gh as usize) < MAX_OBJECTS && self.objects[gh as usize].destroyed;
         if !self.input.input_grapple || target_destroyed {
-            self.objects[idx].state = 0;
-            self.objects[idx].t_grapple_jump_grace = 4;
-            self.objects[idx].grapple_jump_grace_y = self.objects[idx].y;
-            self.objects[idx].grapple_retract = true;
+            self.player.state = 0;
+            self.player.t_grapple_jump_grace = 4;
+            self.player.grapple_jump_grace_y = self.objects[idx].y;
+            self.player.grapple_retract = true;
             self.objects[idx].facing *= -1;
             if p8_abs(self.objects[idx].speed_x) > 5.0 {
                 self.objects[idx].speed_x = sign(self.objects[idx].speed_x) * 5.0;
@@ -513,14 +514,14 @@ impl Celeste2Game {
         }
 
         // release if player passed grapple point
-        let gx = self.objects[idx].grapple_x;
+        let gx = self.player.grapple_x;
         if sign(self.objects[idx].x - gx) as i32 == gdir {
-            self.objects[idx].state = 0;
-            let gh = self.objects[idx].grapple_hit;
+            self.player.state = 0;
+            let gh = self.player.grapple_hit;
             if gh >= 0 && (gh as usize) < MAX_OBJECTS && self.objects[gh as usize].grapple_mode == 2
             {
-                self.objects[idx].t_grapple_jump_grace = 4;
-                self.objects[idx].grapple_jump_grace_y = self.objects[idx].y;
+                self.player.t_grapple_jump_grace = 4;
+                self.player.grapple_jump_grace_y = self.objects[idx].y;
             }
             if p8_abs(self.objects[idx].speed_x) > 5.0 {
                 self.objects[idx].speed_x = sign(self.objects[idx].speed_x) * 5.0;
@@ -531,11 +532,11 @@ impl Celeste2Game {
     // ── State 12: Grapple pull ──────────────────────────────────────
 
     fn player_state_grapple_pull(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        let gdir = self.objects[idx].grapple_dir;
-        let gh = self.objects[idx].grapple_hit;
+        let gdir = self.player.grapple_dir;
+        let gh = self.player.grapple_hit;
         if gh < 0 || (gh as usize) >= MAX_OBJECTS || !self.objects[gh as usize].active {
-            self.objects[idx].state = 0;
-            self.objects[idx].grapple_retract = true;
+            self.player.state = 0;
+            self.player.grapple_retract = true;
             return;
         }
         let hi = gh as usize;
@@ -547,14 +548,13 @@ impl Celeste2Game {
 
         if pull_collided {
             // hit a wall — release
-            self.objects[idx].state = 0;
-            self.objects[idx].grapple_retract = true;
+            self.player.state = 0;
+            self.player.grapple_retract = true;
             self.objects[hi].held = false;
             self.objects[hi].speed_x = -gdir as f32;
             return;
         } else {
-            self.objects[idx].grapple_x =
-                appr(self.objects[idx].grapple_x, self.objects[idx].x, 6.0);
+            self.player.grapple_x = appr(self.player.grapple_x, self.objects[idx].x, 6.0);
         }
 
         // y-correct
@@ -565,11 +565,11 @@ impl Celeste2Game {
         }
 
         // grapple wave
-        self.objects[idx].grapple_wave = appr(self.objects[idx].grapple_wave, 0.0, 0.6);
+        self.player.grapple_wave = appr(self.player.grapple_wave, 0.0, 0.6);
 
         // hold — object reached player
         if self.overlaps(idx, hi, 0.0, 0.0) {
-            self.objects[idx].state = 1;
+            self.player.state = 1;
             self.psfx(7, p8);
         }
 
@@ -581,9 +581,9 @@ impl Celeste2Game {
             || p8_abs(obj_y - py + 7.0) > 8.0
             || sign(obj_x + 4.0 - self.objects[idx].x) as i32 == -gdir
         {
-            self.objects[idx].state = 0;
-            self.objects[idx].grapple_retract = true;
-            self.player_release_holding_obj(idx, hi, -gdir as f32 * 5.0, 0.0, true, p8);
+            self.player.state = 0;
+            self.player.grapple_retract = true;
+            self.player_release_holding_obj(hi, -gdir as f32 * 5.0, 0.0, true, p8);
         }
     }
 
@@ -594,7 +594,7 @@ impl Celeste2Game {
         self.objects[idx].speed_x = appr(self.objects[idx].speed_x, 0.0, 0.2);
 
         if on_ground {
-            let t = self.objects[idx].t_grapple_pickup;
+            let t = self.player.t_grapple_pickup;
             if t == 0 {
                 p8.music(39, 0, 7);
             }
@@ -605,26 +605,26 @@ impl Celeste2Game {
                 p8.music(22, 0, 7);
             }
             if t > 80 {
-                self.objects[idx].state = 0;
+                self.player.state = 0;
             }
-            self.objects[idx].t_grapple_pickup += 1;
+            self.player.t_grapple_pickup += 1;
         }
     }
 
     // ── States 99/100: Dead / Finished ──────────────────────────────
 
     fn player_state_dead_or_finished(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        let state = self.objects[idx].state;
+        let state = self.player.state;
 
         if state == 100 {
             self.objects[idx].x += 1.0;
-            if self.objects[idx].wipe_timer == 5 && self.level_index > 1 {
+            if self.player.wipe_timer == 5 && self.level_index > 1 {
                 self.psfx(17, p8);
             }
         }
 
-        self.objects[idx].wipe_timer += 1;
-        if self.objects[idx].wipe_timer > 20 {
+        self.player.wipe_timer += 1;
+        if self.player.wipe_timer > 20 {
             if state == 99 {
                 self.restart_level(p8);
             } else {
@@ -637,24 +637,24 @@ impl Celeste2Game {
 
     fn start_grapple(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let input_x = self.input.input_x;
-        self.objects[idx].state = 10;
+        self.player.state = 10;
         self.objects[idx].speed_x = 0.0;
         self.objects[idx].speed_y = 0.0;
         self.objects[idx].remainder_x = 0.0;
         self.objects[idx].remainder_y = 0.0;
-        self.objects[idx].grapple_x = self.objects[idx].x;
-        self.objects[idx].grapple_y = self.objects[idx].y - 3.0;
-        self.objects[idx].grapple_wave = 0.0;
-        self.objects[idx].grapple_retract = false;
-        self.objects[idx].t_grapple_cooldown = 6;
-        self.objects[idx].t_var_jump = 0;
+        self.player.grapple_x = self.objects[idx].x;
+        self.player.grapple_y = self.objects[idx].y - 3.0;
+        self.player.grapple_wave = 0.0;
+        self.player.grapple_retract = false;
+        self.player.t_grapple_cooldown = 6;
+        self.player.t_var_jump = 0;
 
         if input_x != 0 {
-            self.objects[idx].grapple_dir = input_x;
+            self.player.grapple_dir = input_x;
         } else {
-            self.objects[idx].grapple_dir = self.objects[idx].facing;
+            self.player.grapple_dir = self.objects[idx].facing as i32;
         }
-        self.objects[idx].facing = self.objects[idx].grapple_dir;
+        self.objects[idx].facing = self.player.grapple_dir as i8;
         self.psfx(8, p8);
     }
 
@@ -668,7 +668,7 @@ impl Celeste2Game {
 
         if data::fget(tile, 1) {
             // solid tile
-            self.objects[idx].grapple_hit = -1;
+            self.player.grapple_hit = -1;
             return if data::fget(tile, 2) { 2 } else { 1 };
         }
 
@@ -678,7 +678,7 @@ impl Celeste2Game {
                 continue;
             }
             if self.contains(k, gx, gy) {
-                self.objects[idx].grapple_hit = k as i16;
+                self.player.grapple_hit = k as i16;
                 return 1;
             }
         }
@@ -690,15 +690,15 @@ impl Celeste2Game {
 
     fn player_jump(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.input.consume_jump_press();
-        self.objects[idx].state = 0;
+        self.player.state = 0;
         self.objects[idx].speed_y = -4.0;
-        self.objects[idx].var_jump_speed = -4.0;
+        self.player.var_jump_speed = -4.0;
         let input_x = self.input.input_x;
         self.objects[idx].speed_x += input_x as f32 * 0.2;
-        self.objects[idx].t_var_jump = 4;
-        self.objects[idx].t_jump_grace = 0;
-        self.objects[idx].auto_var_jump = false;
-        let dy = self.objects[idx].jump_grace_y - self.objects[idx].y;
+        self.player.t_var_jump = 4;
+        self.player.t_jump_grace = 0;
+        self.player.auto_var_jump = false;
+        let dy = self.player.jump_grace_y - self.objects[idx].y;
         self.move_y_player(idx, dy);
         self.psfx(7, p8);
     }
@@ -707,13 +707,13 @@ impl Celeste2Game {
 
     fn player_wall_jump(&mut self, idx: usize, dir: i32, p8: &mut dyn Pico8) {
         self.input.consume_jump_press();
-        self.objects[idx].state = 0;
+        self.player.state = 0;
         self.objects[idx].speed_y = -3.0;
-        self.objects[idx].var_jump_speed = -3.0;
+        self.player.var_jump_speed = -3.0;
         self.objects[idx].speed_x = 3.0 * dir as f32;
-        self.objects[idx].t_var_jump = 4;
-        self.objects[idx].auto_var_jump = false;
-        self.objects[idx].facing = dir;
+        self.player.t_var_jump = 4;
+        self.player.auto_var_jump = false;
+        self.objects[idx].facing = dir as i8;
         // Snap toward wall — positional adjustment, not speed-based movement.
         // move_x zeroes speed_x on collision, so restore it afterward.
         self.move_x(idx, -dir as f32 * 3.0);
@@ -726,17 +726,17 @@ impl Celeste2Game {
     fn player_grapple_jump(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.input.consume_jump_press();
         self.psfx(17, p8);
-        self.objects[idx].state = 0;
-        self.objects[idx].t_grapple_jump_grace = 0;
+        self.player.state = 0;
+        self.player.t_grapple_jump_grace = 0;
         self.objects[idx].speed_y = -3.0;
-        self.objects[idx].var_jump_speed = -3.0;
-        self.objects[idx].t_var_jump = 4;
-        self.objects[idx].auto_var_jump = false;
-        self.objects[idx].grapple_retract = true;
+        self.player.var_jump_speed = -3.0;
+        self.player.t_var_jump = 4;
+        self.player.auto_var_jump = false;
+        self.player.grapple_retract = true;
         if p8_abs(self.objects[idx].speed_x) > 4.0 {
             self.objects[idx].speed_x = sign(self.objects[idx].speed_x) * 4.0;
         }
-        let dy = self.objects[idx].grapple_jump_grace_y - self.objects[idx].y;
+        let dy = self.player.grapple_jump_grace_y - self.objects[idx].y;
         self.move_y(idx, dy);
     }
 
@@ -744,12 +744,12 @@ impl Celeste2Game {
 
     #[allow(dead_code)]
     fn player_bounce(&mut self, idx: usize, obj_x: f32, obj_y: f32) {
-        self.objects[idx].state = 0;
+        self.player.state = 0;
         self.objects[idx].speed_y = -4.0;
-        self.objects[idx].var_jump_speed = -4.0;
-        self.objects[idx].t_var_jump = 4;
-        self.objects[idx].t_jump_grace = 0;
-        self.objects[idx].auto_var_jump = true;
+        self.player.var_jump_speed = -4.0;
+        self.player.t_var_jump = 4;
+        self.player.t_jump_grace = 0;
+        self.player.auto_var_jump = true;
         self.objects[idx].speed_x += sign(self.objects[idx].x - obj_x) * 0.5;
         let dy = obj_y - self.objects[idx].y;
         self.move_y_player(idx, dy);
@@ -759,13 +759,13 @@ impl Celeste2Game {
 
     fn player_spring(&mut self, idx: usize, sb_idx: usize, _y: f32) {
         self.input.consume_jump_press();
-        self.objects[idx].state = 0;
+        self.player.state = 0;
         self.objects[idx].speed_y = -5.0;
-        self.objects[idx].var_jump_speed = -5.0;
-        self.objects[idx].t_var_jump = 6;
-        self.objects[idx].t_jump_grace = 0;
+        self.player.var_jump_speed = -5.0;
+        self.player.t_var_jump = 6;
+        self.player.t_jump_grace = 0;
         self.objects[idx].remainder_y = 0.0;
-        self.objects[idx].auto_var_jump = false;
+        self.player.auto_var_jump = false;
         self.objects[sb_idx].sb_player = -1;
 
         // break crumble blocks under springboard
@@ -792,12 +792,12 @@ impl Celeste2Game {
 
     // ── Kill ────────────────────────────────────────────────────────
 
-    pub(crate) fn kill_player(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        if self.objects[idx].state == 99 {
+    pub(crate) fn kill_player(&mut self, p8: &mut dyn Pico8) {
+        if self.player.state == 99 {
             return;
         }
-        self.objects[idx].state = 99;
-        self.objects[idx].wipe_timer = 0;
+        self.player.state = 99;
+        self.player.wipe_timer = 0;
         self.freeze_time = 2;
         self.shake = 5;
         self.death_count += 1;
@@ -808,23 +808,21 @@ impl Celeste2Game {
 
     fn player_release_holding(
         &mut self,
-        idx: usize,
         speed_x: f32,
         speed_y: f32,
         thrown: bool,
         p8: &mut dyn Pico8,
     ) {
-        let hold_idx = self.objects[idx].holding;
+        let hold_idx = self.player.holding;
         if hold_idx < 0 {
             return;
         }
         let hi = hold_idx as usize;
-        self.player_release_holding_obj(idx, hi, speed_x, speed_y, thrown, p8);
+        self.player_release_holding_obj(hi, speed_x, speed_y, thrown, p8);
     }
 
     fn player_release_holding_obj(
         &mut self,
-        idx: usize,
         hi: usize,
         speed_x: f32,
         speed_y: f32,
@@ -837,7 +835,7 @@ impl Celeste2Game {
             self.objects[hi].speed_y = speed_y;
         }
         self.psfx(7, p8);
-        self.objects[idx].holding = -1;
+        self.player.holding = -1;
     }
 
     // ── Move X with pull collision ──────────────────────────────────
@@ -869,7 +867,7 @@ impl Celeste2Game {
     // ── Object interactions ─────────────────────────────────────────
 
     fn player_object_interactions(&mut self, idx: usize, _on_ground: bool, p8: &mut dyn Pico8) {
-        let state = self.objects[idx].state;
+        let state = self.player.state;
 
         for k in 0..MAX_OBJECTS {
             if k == idx || !self.objects[k].active || self.objects[k].destroyed {
@@ -882,7 +880,7 @@ impl Celeste2Game {
                 self.objects[k].destroyed = true;
                 self.have_grapple = true;
                 self.psfx(7, p8);
-                self.objects[idx].state = 50;
+                self.player.state = 50;
             } else if ot == ObjType::Bridge
                 && !self.objects[k].falling
                 && self.overlaps(idx, k, 0.0, 0.0)
@@ -894,22 +892,19 @@ impl Celeste2Game {
                 self.psfx(8, p8);
             } else if ot == ObjType::Snowball && !self.objects[k].held {
                 // snowball
-                if self.bounce_check(idx, k) && self.overlaps(idx, k, 0.0, 0.0) {
+                if self.bounce_check(idx, k) && self.snowball_bounce_overlaps(idx, k) {
                     let ox = self.objects[k].x + 4.0;
                     let oy = self.objects[k].y;
                     self.player_bounce(idx, ox, oy);
                     self.psfx(17, p8);
                     self.objects[k].freeze = 1;
                     self.objects[k].speed_y = -1.0;
-                    self.objects[k].hp -= 1;
-                    if self.objects[k].hp <= 0 {
-                        self.objects[k].destroyed = true;
-                    }
+                    self.snowball_hurt(k, p8);
                 } else if self.objects[k].speed_x != 0.0
                     && self.objects[k].thrown_timer <= 0
                     && self.overlaps(idx, k, 0.0, 0.0)
                 {
-                    self.kill_player(idx, p8);
+                    self.kill_player(p8);
                     return;
                 }
             } else if ot == ObjType::Springboard
@@ -919,24 +914,29 @@ impl Celeste2Game {
                 && self.bounce_check(idx, k)
             {
                 // springboard
-                self.objects[idx].state = 2;
+                self.player.state = 2;
                 self.objects[idx].speed_x = 0.0;
                 self.objects[idx].speed_y = 0.0;
-                self.objects[idx].t_jump_grace = 0;
-                self.objects[idx].springboard = k as i16;
+                self.player.t_jump_grace = 0;
+                self.player.springboard = k as i16;
                 self.objects[idx].remainder_y = 0.0;
                 self.objects[k].sb_player = idx as i16;
                 let dy = self.objects[k].y + 4.0 - self.objects[idx].y;
                 self.move_y(idx, dy);
             } else if ot == ObjType::Berry && self.overlaps(idx, k, 0.0, 0.0) {
-                // berry collection
-                if !self.objects[k].collected {
-                    self.objects[k].collected = true;
-                    self.objects[k].timer = 0;
-                    self.berry_count += 1;
-                    let berry_id = self.objects[k].id;
-                    self.mark_collected(berry_id);
-                    self.psfx(14, p8);
+                // `berry.collect`: this only attaches the berry to the
+                // player (it starts following, eased toward the player's
+                // position) — it wasn't actually earned yet. This used
+                // to count it immediately on first touch, an instant
+                // grab; `berry_update` is what actually finalizes it,
+                // once the player lands (or reaches the level edge, or
+                // grabs a different berry first).
+                if self.objects[k].berry_player < 0 {
+                    self.objects[k].berry_player = idx as i16;
+                    self.player.last_berry = k as i16;
+                    self.objects[k].flash = 5;
+                    self.objects[k].ground = 0;
+                    self.psfx(7, p8);
                 }
             } else if ot == ObjType::Crumble && !self.objects[k].breaking {
                 // crumble
@@ -944,7 +944,7 @@ impl Celeste2Game {
                     self.objects[k].breaking = true;
                     self.psfx(8, p8);
                 } else if state == 11 {
-                    let gdir = self.objects[idx].grapple_dir;
+                    let gdir = self.player.grapple_dir;
                     if self.overlaps(idx, k, gdir as f32, 0.0)
                         || self.overlaps(idx, k, gdir as f32, 3.0)
                         || self.overlaps(idx, k, gdir as f32, -2.0)
@@ -954,10 +954,10 @@ impl Celeste2Game {
                     }
                 }
             } else if ot == ObjType::Checkpoint
-                && self.level_checkpoint != self.objects[k].id
+                && self.level_checkpoint != self.objects[k].id as i32
                 && self.overlaps(idx, k, 0.0, 0.0)
             {
-                self.level_checkpoint = self.objects[k].id;
+                self.level_checkpoint = self.objects[k].id as i32;
                 self.psfx(8, p8);
             }
         }
@@ -967,10 +967,11 @@ impl Celeste2Game {
 
     pub(crate) fn player_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
+        let pl = &self.player;
 
         // death FX
-        if o.state == 99 {
-            let e = o.wipe_timer as f32 / 10.0;
+        if pl.state == 99 {
+            let e = pl.wipe_timer as f32 / 10.0;
             let dx = clamp(o.x, self.camera_x, self.camera_x + 128.0);
             let dy = clamp(o.y - 4.0, self.camera_y, self.camera_y + 128.0);
             if e <= 1.0 {
@@ -989,13 +990,13 @@ impl Celeste2Game {
         self.draw_scarf(idx, p8);
 
         // grapple line (states 10-12)
-        if o.state >= 10 && o.state <= 12 {
+        if pl.state >= 10 && pl.state <= 12 {
             self.draw_sine_h(
                 o.x,
-                o.grapple_x,
+                pl.grapple_x,
                 o.y - 3.0,
                 7,
-                2.0 * o.grapple_wave,
+                2.0 * pl.grapple_wave,
                 6.0,
                 0.08,
                 6.0,
@@ -1004,29 +1005,37 @@ impl Celeste2Game {
         }
 
         // retracting grapple
-        if o.grapple_retract {
+        if pl.grapple_retract {
             p8.line(
                 o.x as i32,
                 (o.y - 2.0) as i32,
-                o.grapple_x as i32,
-                (o.grapple_y + 1.0) as i32,
+                pl.grapple_x as i32,
+                (pl.grapple_y + 1.0) as i32,
                 1,
             );
             p8.line(
                 o.x as i32,
                 (o.y - 3.0) as i32,
-                o.grapple_x as i32,
-                o.grapple_y as i32,
+                pl.grapple_x as i32,
+                pl.grapple_y as i32,
                 7,
             );
         }
 
         // player sprite — Lua: spr(self.spr, self.x - 4, self.y - 8, 1, 1, self.facing ~= 1)
         let flip = o.facing != 1;
-        p8.spr(o.spr, o.x as i32 - 4, o.y as i32 - 8, 1, 1, flip, false);
+        p8.spr(
+            o.spr as i32,
+            o.x as i32 - 4,
+            o.y as i32 - 8,
+            1,
+            1,
+            flip,
+            false,
+        );
 
         // grapple pickup animation (state 50)
-        if o.state == 50 && o.t_grapple_pickup > 0 {
+        if pl.state == 50 && pl.t_grapple_pickup > 0 {
             p8.spr(20, o.x as i32 - 4, o.y as i32 - 18, 1, 1, false, false);
             let time = self.time();
             for i in 0..16 {
@@ -1055,8 +1064,8 @@ impl Celeste2Game {
         let time = self.time();
 
         for i in 0..SCARF_LEN {
-            let mut sx = self.objects[idx].scarf[i].x;
-            let mut sy = self.objects[idx].scarf[i].y;
+            let mut sx = self.player.scarf[i].x;
+            let mut sy = self.player.scarf[i].y;
 
             // approach last pos with offset
             sx += (last_x - sx - facing) / 1.5;
@@ -1074,8 +1083,8 @@ impl Celeste2Game {
                 sy = last_y + ny * 1.5;
             }
 
-            self.objects[idx].scarf[i].x = sx;
-            self.objects[idx].scarf[i].y = sy;
+            self.player.scarf[i].x = sx;
+            self.player.scarf[i].y = sy;
             last_x = sx;
             last_y = sy;
         }
@@ -1088,8 +1097,8 @@ impl Celeste2Game {
         let mut last_y = o.y - 3.0;
 
         for i in 0..SCARF_LEN {
-            let sx = o.scarf[i].x;
-            let sy = o.scarf[i].y;
+            let sx = self.player.scarf[i].x;
+            let sy = self.player.scarf[i].y;
             // fill dot + midpoint dot
             p8.pset(sx as i32, sy as i32, 10);
             let mx = ((sx + last_x) / 2.0) as i32;

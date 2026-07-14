@@ -170,9 +170,18 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
 /// Same as [`render_title_menu`] but positioned below Celeste 2's credits
 /// (which end at y≈107). Celeste 1's credits are higher, so its menu sits
 /// higher too.
+///
+/// Deliberately does *not* reset the palette before drawing: Celeste 2's
+/// own title draw (`Celeste2Game::draw_title`) applies a `pal()` remap
+/// while `titlescreen_flash` is counting down (the flash-then-fade-to-
+/// black on pressing start) and leaves it in place when it returns. Not
+/// resetting here lets this menu's text ride that same remap, so START/
+/// LOAD/QUIT fade out with the logo instead of sitting there at full
+/// brightness while everything else dims. Outside a flash, `draw()`
+/// already reset the palette to identity at the top of the frame, so
+/// this is a no-op then and colors draw as specified below either way.
 pub fn render_title_menu_c2(screen: &mut Pico8Screen<'_>, selected: usize) {
     screen.camera(0, 0);
-    screen.pal_reset();
     const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD", "QUIT"];
     for (i, label) in ITEMS.into_iter().enumerate() {
         let y = 101 + i as i32 * 9;

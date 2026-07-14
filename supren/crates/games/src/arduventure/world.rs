@@ -280,24 +280,12 @@ pub fn get_tile_id(world_x: u16, world_y: u16, player: &Player, frame_boolean: b
         1625 | 18422 | 23901 | 30155 => return TILE_SIGN,
 
         // Amulet rocks (removable barriers)
-        23709 => {
-            // Fields-Swamp rock: removed when amulet of water used
-            if player.game_triggers[3] & (1 << 0) == 0 {
-                return TILE_ROCK;
-            }
-        }
-        18423 => {
-            // Swamp-Forest rock: removed when amulet of leafs used
-            if player.game_triggers[3] & (1 << 1) == 0 {
-                return TILE_ROCK;
-            }
-        }
-        1817 => {
-            // Forest-Canyons rock: removed when amulet of fire used
-            if player.game_triggers[3] & (1 << 2) == 0 {
-                return TILE_ROCK;
-            }
-        }
+        // Fields-Swamp rock: removed when amulet of water used
+        23709 if player.game_triggers[3] & (1 << 0) == 0 => return TILE_ROCK,
+        // Swamp-Forest rock: removed when amulet of leafs used
+        18423 if player.game_triggers[3] & (1 << 1) == 0 => return TILE_ROCK,
+        // Forest-Canyons rock: removed when amulet of fire used
+        1817 if player.game_triggers[3] & (1 << 2) == 0 => return TILE_ROCK,
 
         // Overworld chests
         5145 => {

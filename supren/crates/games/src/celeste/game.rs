@@ -564,18 +564,21 @@ impl CelesteGame {
         // particles
         for i in 0..=24 {
             let p = &mut self.particles[i];
-            p.x += p.spd;
+            // PICO-8: `p.x-=p.spd` — drifts left, wrapping to the right
+            // edge. This was `+=`/wrapping off the right edge instead,
+            // drifting the wrong way.
+            p.x -= p.spd;
             p.y += p8_sin(p.off);
             p.off += p8_min(0.05, p.spd / 32.0);
             p8.rectfill(
                 p.x as i32,
                 p.y as i32,
-                (p.x + p.s) as i32,
-                (p.y + p.s) as i32,
+                (p.x + p.s - 1.0) as i32,
+                (p.y + p.s - 1.0) as i32,
                 p.c as i32,
             );
-            if p.x > 132.0 {
-                p.x = -4.0;
+            if p.x < -1.0 {
+                p.x = 129.0;
                 p.y = p8_rnd(&mut self.rng, 128.0);
             }
         }

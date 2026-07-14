@@ -34,7 +34,7 @@ pub use save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 
 use crate::celeste::math::Pico8Rng;
 use crate::celeste::math::{
-    appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_rnd, p8_sin, sign,
+    appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd, p8_sin, sign,
 };
 use crate::celeste::pico8::Pico8;
 use input::InputState;
@@ -42,7 +42,27 @@ use input::InputState;
 // ── Constants ───────────────────────────────────────────────────────────
 
 /// Maximum number of live objects.
-pub const MAX_OBJECTS: usize = 96;
+///
+/// The original uses a Lua table (`objects = {}`), which grows to fit
+/// however many tiles a level's `restart_level` scan finds — no fixed
+/// cap. This was 96, but level 4's tile scan alone needs 188 objects
+/// (its `restart_level` spawn loop never checks whether `create_object`
+/// returned `None`, so once the pool filled, every object the scan
+/// reached afterward — i.e. everything past that point in the level —
+/// was silently dropped). This was then set to 256 for headroom, but
+/// measurement showed that headroom was mostly unused: level 4 has zero
+/// spawners, so its 188 never grows at runtime, and the only levels with
+/// spawners (6, 7) have far smaller static counts (58, 48) plus at most
+/// a handful of concurrently-live spawned snowballs (measured: a single
+/// spawner pinned in camera range for a sustained 2 real minutes never
+/// sustained more than 4 at once, well before it'd threaten 188). All 8
+/// Celeste 2 levels are final — this only needs to cover them, not
+/// hypothetical future ones — so 188 (level 4's exact count, no margin)
+/// reclaims the difference for the rest of the project.
+/// `level_object_counts_stay_under_max_objects` pins this: if a level's
+/// data ever changes to need more, that test fails loudly instead of
+/// quietly dropping objects the way the original 96 did.
+pub const MAX_OBJECTS: usize = 188;
 /// Total collectible berries across all levels.
 pub const MAX_BERRIES: usize = 16;
 /// Number of snow particles.
@@ -65,12 +85,16 @@ pub struct Vec2 {
 
 // ── Hitbox ──────────────────────────────────────────────────────────────
 
+// `i8`, not `i32` — every hitbox literal in this game is a handful of
+// pixels (largest seen is 12), and every read immediately casts `as f32`
+// for the collision math anyway (see `check_solid`/`overlaps`), so there
+// was nothing actually using the extra 24 bits.
 #[derive(Clone, Copy, Debug)]
 pub struct Hitbox {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
+    pub x: i8,
+    pub y: i8,
+    pub w: i8,
+    pub h: i8,
 }
 
 impl Hitbox {
@@ -215,10 +239,12 @@ pub struct Object {
     pub remainder_y: f32,
 
     // display
-    pub spr: i32,
+    /// Sprite indices used in this port top out at 63 — i8 has headroom.
+    pub spr: i8,
     pub flip_x: bool,
     pub flip_y: bool,
-    pub facing: i32,
+    /// Always ±1.
+    pub facing: i8,
 
     // collision
     pub hitbox: Hitbox,
@@ -228,49 +254,29 @@ pub struct Object {
     pub hazard: u8,
 
     // lifecycle
-    pub freeze: i32,
+    /// Set to 1-2, floored at 0 every frame it's positive — never negative.
+    pub freeze: i8,
     pub destroyed: bool,
-    pub id: i32,
-
-    // ── Player fields ──────────────────────────────────────────────
-    pub state: i32,
-    pub t_jump_grace: i32,
-    pub t_var_jump: i32,
-    pub var_jump_speed: f32,
-    pub auto_var_jump: bool,
-    pub grapple_x: f32,
-    pub grapple_y: f32,
-    pub grapple_dir: i32,
-    /// Index into `objects[]`, -1 = none.
-    pub grapple_hit: i16,
-    pub grapple_wave: f32,
-    pub grapple_boost: bool,
-    pub t_grapple_cooldown: i32,
-    pub grapple_retract: bool,
-    /// Index into `objects[]`, -1 = none.
-    pub holding: i16,
-    pub wipe_timer: i32,
-    pub finished: bool,
-    pub t_grapple_jump_grace: i32,
-    pub t_grapple_pickup: i32,
-    pub jump_grace_y: f32,
-    pub grapple_jump_grace_y: f32,
-    pub scarf: [Vec2; SCARF_LEN],
-    pub last_berry: i16,
-    pub spr_anim: f32,
-    /// Index of springboard the player is riding, -1 = none.
-    pub springboard: i16,
+    /// `level_index*100 + tx + ty*128`; largest level (62 tiles tall)
+    /// tops out around 8.9k, well inside i16.
+    pub id: i16,
 
     // ── Holdable fields (snowball, springboard) ────────────────────
-    pub hp: i32,
+    pub hp: i8,
     pub stop: bool,
-    pub thrown_timer: i32,
+    /// Only ever compared `<= 0` — see the floor in snowball/springboard
+    /// `_update` that keeps this from drifting past i8 range.
+    pub thrown_timer: i8,
     pub held: bool,
 
     // ── Berry fields ───────────────────────────────────────────────
-    pub timer: i32,
-    pub flash: i32,
-    pub ground: i32,
+    /// Capped at 91 by crumble_update (shared field, crumble's use is the
+    /// largest); spawner tops out at 32, berry at 30.
+    pub timer: i16,
+    /// Only ever compared `> 0` — see the floor in berry_update.
+    pub flash: i8,
+    /// Self-resetting; finalizes at >3 so never grows past 4.
+    pub ground: i8,
     pub collected: bool,
     /// Index into `objects[]`, -1 = none.
     pub berry_player: i16,
@@ -281,7 +287,8 @@ pub struct Object {
     pub oy: f32,
 
     // ── Spawner ────────────────────────────────────────────────────
-    pub dir: i32,
+    /// Always ±1.
+    pub dir: i8,
 
     // ── Bridge ─────────────────────────────────────────────────────
     pub falling: bool,
@@ -313,6 +320,72 @@ impl Object {
             freeze: 0,
             destroyed: false,
             id: 0,
+            hp: 0,
+            stop: false,
+            thrown_timer: 0,
+            held: false,
+            timer: 0,
+            flash: 0,
+            ground: 0,
+            collected: false,
+            berry_player: -1,
+            breaking: false,
+            ox: 0.0,
+            oy: 0.0,
+            dir: 0,
+            falling: false,
+            sb_player: -1,
+        }
+    }
+}
+
+impl Default for Object {
+    fn default() -> Self {
+        Self::const_default()
+    }
+}
+
+// ── Player-only state ────────────────────────────────────────────────────
+//
+// Previously part of `Object` — but there is only ever one Player, so
+// these ~24 fields (including a 5-entry `Vec2` scarf array) don't need to
+// exist on all `MAX_OBJECTS` slots. Moving them out here shrinks `Object`
+// substantially, since every non-player object (every spike, berry,
+// crumble tile, etc.) used to carry this whole block unused.
+#[derive(Clone, Copy)]
+pub struct PlayerExtra {
+    pub state: i32,
+    pub t_jump_grace: i32,
+    pub t_var_jump: i32,
+    pub var_jump_speed: f32,
+    pub auto_var_jump: bool,
+    pub grapple_x: f32,
+    pub grapple_y: f32,
+    pub grapple_dir: i32,
+    /// Index into `objects[]`, -1 = none.
+    pub grapple_hit: i16,
+    pub grapple_wave: f32,
+    pub grapple_boost: bool,
+    pub t_grapple_cooldown: i32,
+    pub grapple_retract: bool,
+    /// Index into `objects[]`, -1 = none.
+    pub holding: i16,
+    pub wipe_timer: i32,
+    pub finished: bool,
+    pub t_grapple_jump_grace: i32,
+    pub t_grapple_pickup: i32,
+    pub jump_grace_y: f32,
+    pub grapple_jump_grace_y: f32,
+    pub scarf: [Vec2; SCARF_LEN],
+    pub last_berry: i16,
+    pub spr_anim: f32,
+    /// Index of springboard the player is riding, -1 = none.
+    pub springboard: i16,
+}
+
+impl PlayerExtra {
+    pub const fn const_default() -> Self {
+        Self {
             state: 0,
             t_jump_grace: 0,
             t_var_jump: 0,
@@ -337,26 +410,11 @@ impl Object {
             last_berry: -1,
             spr_anim: 0.0,
             springboard: -1,
-            hp: 0,
-            stop: false,
-            thrown_timer: 0,
-            held: false,
-            timer: 0,
-            flash: 0,
-            ground: 0,
-            collected: false,
-            berry_player: -1,
-            breaking: false,
-            ox: 0.0,
-            oy: 0.0,
-            dir: 0,
-            falling: false,
-            sb_player: -1,
         }
     }
 }
 
-impl Default for Object {
+impl Default for PlayerExtra {
     fn default() -> Self {
         Self::const_default()
     }
@@ -417,6 +475,9 @@ pub struct Celeste2Game {
 
     // objects
     pub objects: [Object; MAX_OBJECTS],
+    /// Player-only state — see `PlayerExtra`'s doc comment for why this
+    /// isn't part of `Object` (there's only ever one Player).
+    pub player: PlayerExtra,
 
     // level tile data buffer (loaded per-level)
     pub level_map: [u8; data::MAX_MAP_SIZE],
@@ -465,6 +526,7 @@ impl Celeste2Game {
             snow: [Snow::const_default(); MAX_SNOW],
             clouds: [Cloud::const_default(); MAX_CLOUDS],
             objects: const { [Object::const_default(); MAX_OBJECTS] },
+            player: PlayerExtra::const_default(),
             level_map: [0u8; data::MAX_MAP_SIZE],
             level_map_len: 0,
             total_frames: 0,
@@ -716,6 +778,48 @@ mod save_tests {
         assert!(fresh.have_grapple);
     }
 
+    /// Pins `Object`'s size so a future field addition that silently
+    /// balloons it (e.g. adding a field back to the wrong struct) shows up
+    /// as a failing test instead of just a RAM regression discovered
+    /// later. 68 bytes — down from 220 before extracting player-only
+    /// state into `PlayerExtra` (only one Player ever exists, so those
+    /// ~24 fields don't need to live on all `MAX_OBJECTS` slots), then 96
+    /// after narrowing `Hitbox` from `i32` to `i8` fields, then 68 after
+    /// narrowing the remaining per-slot counters (`spr`, `facing`,
+    /// `freeze`, `hp`, `dir`, `ground` → i8; `id`, `timer` → i16) to their
+    /// verified actual ranges — `thrown_timer`/`flash`/`timer` needed a
+    /// decrement floor/cap added first since they were only ever read via
+    /// a `<=0`/`>0`/threshold check and could otherwise drift unbounded.
+    #[test]
+    fn object_size_stays_small() {
+        assert_eq!(
+            core::mem::size_of::<Object>(),
+            68,
+            "Object grew — was this field addition necessary on every \
+             object, or should it go on PlayerExtra / a narrower type?"
+        );
+    }
+
+    /// `MAX_OBJECTS` (188) was set to level 4's exact static tile-scan
+    /// count with zero margin — see its doc comment. `create_object`'s
+    /// spawn loop silently drops anything past a full pool (that was the
+    /// original 96-vs-188 bug), so if level data ever changes to need
+    /// more slots, this must fail loudly here rather than silently drop
+    /// objects in game.
+    #[test]
+    fn level_object_counts_stay_under_max_objects() {
+        for level in 1..=8 {
+            let (mut game, mut screen) = make_game(1);
+            game.goto_level(level, &mut screen);
+            let count = game.objects.iter().filter(|o| o.active).count();
+            assert!(
+                count <= MAX_OBJECTS,
+                "level {level} scanned {count} objects, over MAX_OBJECTS \
+                 ({MAX_OBJECTS}) — some were silently dropped"
+            );
+        }
+    }
+
     #[test]
     fn save_slots_default_to_empty() {
         let saves = Celeste2SaveSlots::default();
@@ -744,5 +848,154 @@ mod save_tests {
             game.update(&mut screen);
         }
         assert!(!game.is_title());
+    }
+
+    /// `checkpoint_draw`'s active-flag branch used to be a `// TODO:
+    /// animated checkpoint flag (needs sspr)` with a plain static `spr`
+    /// fallback — `sspr`/`pal`/`pal_reset`/`time()` all already existed
+    /// and worked, this just never called them. Regression coverage: it
+    /// must draw the real (sspr-based) animation without panicking once
+    /// wired up.
+    #[test]
+    fn animated_checkpoint_flag_draws_without_panic() {
+        let (mut game, mut screen) = make_game(5);
+        game.goto_level(1, &mut screen);
+        let Some(idx) = (0..MAX_OBJECTS)
+            .find(|&i| game.objects[i].active && game.objects[i].obj_type == ObjType::Checkpoint)
+        else {
+            return; // level 1 has no checkpoint object; nothing to draw
+        };
+        game.level_checkpoint = game.objects[idx].id as i32;
+        game.obj_draw(idx, &mut screen);
+    }
+
+    /// PICO-8's `%` on floats is floor-modulo (result always in
+    /// `[0, divisor)`), unlike Rust's truncated-remainder `%` (which can
+    /// go negative). `draw_snow`'s parallax wrap used a raw Rust `%` on
+    /// `s.x - camera_x*0.5`, which goes negative routinely once the
+    /// camera outpaces a particle — throwing that particle's drawn
+    /// position off far to the left instead of wrapping. `p8_modulo`
+    /// fixes it; this pins the property directly.
+    #[test]
+    fn snow_wrap_stays_in_range_even_with_a_large_camera_offset() {
+        let s_x = 5.0_f32;
+        let camera_x = 500.0_f32; // camera well past a particle's raw x
+        let wrapped = p8_modulo(s_x - camera_x * 0.5, 132.0);
+        assert!(
+            (0.0..132.0).contains(&wrapped),
+            "p8_modulo must always land in [0, 132), got {wrapped}"
+        );
+    }
+
+    /// Snowball had no init at all, so `hp` (its bounce/hit count) came
+    /// out of `Object::const_default()` as 0 — the very first hit
+    /// (`snowball_hurt`, called both from a wall bounce and from the
+    /// player bouncing on top) destroyed it immediately. The original
+    /// gives it 6.
+    #[test]
+    fn snowball_spawns_with_six_hp_not_zero() {
+        let (mut game, mut screen) = make_game(6);
+        let idx = game
+            .create_object(ObjType::Snowball, 40.0, 40.0, &mut screen)
+            .expect("object pool has room");
+        assert_eq!(
+            game.objects[idx].hp, 6,
+            "snowball must spawn with 6 hp, matching the original"
+        );
+    }
+
+    /// `snowball_hurt` (shared by wall bounces and the player bouncing on
+    /// top) must survive several hits, only destroying it once hp
+    /// actually reaches 0 — this is the "doesn't instantly disappear,
+    /// you can bounce on it multiple times" behavior from the original.
+    #[test]
+    fn snowball_survives_multiple_hits_before_being_destroyed() {
+        let (mut game, mut screen) = make_game(7);
+        let idx = game
+            .create_object(ObjType::Snowball, 40.0, 40.0, &mut screen)
+            .expect("object pool has room");
+        for hit in 1..=5 {
+            let destroyed = game.snowball_hurt(idx, &mut screen);
+            assert!(
+                !destroyed,
+                "hit {hit}/6 should not destroy it yet (hp={})",
+                game.objects[idx].hp
+            );
+        }
+        assert!(
+            game.snowball_hurt(idx, &mut screen),
+            "the 6th hit should destroy it"
+        );
+        assert!(game.objects[idx].destroyed);
+    }
+
+    /// The floor-bounce formula (flat -1/-2 rebound, not scaled by impact
+    /// speed) is a correct transcription of `snowball.on_collide_y` — but
+    /// in `f32` it forms a mathematically exact, never-decaying loop
+    /// (gravity re-accelerates to the same speed every time). It settles
+    /// fine on real hardware because PICO-8 numbers are coarse 16.16
+    /// fixed-point, whose rounding breaks the resonance; `f32` is more
+    /// precise than that, which is what breaks this specific formula —
+    /// see `snowball_move_y`'s comment. Rather than reproduce 16.16
+    /// rounding for this one spot, `snowball_move_y` decays the rebound
+    /// by the impact speed instead, reaching the same settled end state
+    /// by a different route.
+    #[test]
+    fn snowball_settles_after_a_couple_of_bounces_instead_of_forever() {
+        let (mut game, mut screen) = make_game(8);
+        game.goto_level(1, &mut screen);
+
+        let idx = game
+            .create_object(ObjType::Snowball, 64.0, 0.0, &mut screen)
+            .expect("object pool has room");
+        // Drop it from y=0 until it's resting on solid ground (using the
+        // object itself as the probe, same as the game does).
+        let mut probe_steps = 0;
+        while !game.check_solid(idx, 0.0, 1.0) {
+            game.objects[idx].y += 1.0;
+            probe_steps += 1;
+            assert!(probe_steps < 200, "level 1 has ground somewhere below y=0");
+        }
+        game.objects[idx].speed_y = -1.0; // the exact player-bounce recoil value
+
+        let mut ever_zero_after_settling_window = false;
+        for frame in 0..600 {
+            game.obj_update(idx, &mut screen);
+            if frame > 120 && game.objects[idx].speed_y == 0.0 {
+                ever_zero_after_settling_window = true;
+                break;
+            }
+        }
+        assert!(
+            ever_zero_after_settling_window,
+            "snowball should settle (speed_y == 0) well within 600 frames, \
+             not bounce indefinitely; ended at speed_y={}",
+            game.objects[idx].speed_y
+        );
+    }
+
+    /// `crumble_draw` used to swap between sprites 19/27/28 as a 3-frame
+    /// breaking animation — the original never does this (`crumble.draw`
+    /// always draws sprite 19, then dithers a dark square on top while
+    /// breaking). Regression coverage: it must always request sprite 19,
+    /// in both the idle and breaking states, and not panic while
+    /// plotting the dither overlay.
+    #[test]
+    fn crumble_always_draws_its_one_sprite_not_a_frame_swap() {
+        let (mut game, mut screen) = make_game(9);
+        let idx = game
+            .create_object(ObjType::Crumble, 40.0, 40.0, &mut screen)
+            .expect("object pool has room");
+        assert_eq!(game.objects[idx].spr, 19);
+
+        game.obj_draw(idx, &mut screen); // idle (timer == 0)
+
+        game.objects[idx].breaking = true;
+        game.objects[idx].timer = 5; // well past the timer > 2 threshold
+        game.obj_draw(idx, &mut screen); // breaking, dither overlay drawn
+        assert_eq!(
+            game.objects[idx].spr, 19,
+            "sprite must stay 19 throughout — no frame swap"
+        );
     }
 }

@@ -27,10 +27,10 @@ impl Celeste2Game {
         o.obj_type = obj_type;
         o.x = x;
         o.y = y;
-        o.spr = obj_type.default_spr();
+        o.spr = obj_type.default_spr() as i8;
         o.grapple_mode = obj_type.default_grapple_mode();
         o.solid = obj_type.is_solid();
-        o.id = id;
+        o.id = id as i16;
         self.obj_init(slot, p8);
         Some(slot)
     }
@@ -243,13 +243,13 @@ impl Celeste2Game {
         let mut remaining = mx;
         while remaining != 0 {
             if self.check_solid(idx, mxs as f32, 0.0) {
-                let state = self.objects[idx].state;
+                let state = self.player.state;
                 let corrected = if state == 0 {
                     let input_x = self.input.input_x;
                     sign(mxs as f32) as i32 == input_x
                         && self.corner_correct_with_hazard(idx, input_x, 0, 2, -1)
                 } else if state == 11 {
-                    let gd = self.objects[idx].grapple_dir;
+                    let gd = self.player.grapple_dir;
                     self.corner_correct_with_hazard(idx, gd, 0, 4, 0)
                 } else {
                     false
@@ -284,7 +284,7 @@ impl Celeste2Game {
                     false
                 };
                 if !corrected {
-                    self.objects[idx].t_var_jump = 0;
+                    self.player.t_var_jump = 0;
                     self.objects[idx].remainder_y = 0.0;
                     self.objects[idx].speed_y = 0.0;
                 }
@@ -616,10 +616,8 @@ impl Celeste2Game {
         }
 
         // screen wipes
-        if let Some(pidx) = player_idx
-            && self.objects[pidx].wipe_timer > 5
-        {
-            let e = (self.objects[pidx].wipe_timer - 5) as f32 / 12.0;
+        if player_idx.is_some() && self.player.wipe_timer > 5 {
+            let e = (self.player.wipe_timer - 5) as f32 / 12.0;
             for i in 0..128 {
                 let s = (127.0 + 64.0) * e - 32.0
                     + p8_sin(i as f32 * 0.2) * 16.0
@@ -856,8 +854,14 @@ impl Celeste2Game {
         let t = self.time();
         for i in 0..MAX_SNOW {
             let s = &mut self.snow[i];
-            let sx = cx + ((s.x - cx * 0.5) % 132.0) - 2.0;
-            let sy = cy + ((s.y - cy * 0.5) % 132.0);
+            // PICO-8's `%` on floats is floor-modulo (same sign as the
+            // divisor, wrapping [0,132) as intended). Rust's `%` is a
+            // truncated remainder — once `s.x - cx*0.5` (or the y
+            // equivalent) goes negative, which the camera moving ahead
+            // of a particle makes routine, it stayed negative instead of
+            // wrapping, throwing that particle's on-screen position off.
+            let sx = cx + p8_modulo(s.x - cx * 0.5, 132.0) - 2.0;
+            let sy = cy + p8_modulo(s.y - cy * 0.5, 132.0);
             let r = (i % 2) as i32;
             p8.circfill(sx as i32, sy as i32, r, 7);
             s.x += (4 - (i as i32 % 4)) as f32;
