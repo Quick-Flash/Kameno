@@ -1,0 +1,80 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Snake player-chosen options, persisted by the firmware under their own
+//! flash key.
+
+use serde::{Deserialize, Serialize};
+
+/// Snake board-size presets. Each maps to a `width × height` that fits the
+/// board region legibly; bigger = more room but smaller cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SnakeSize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+}
+
+impl SnakeSize {
+    pub const COUNT: u8 = 3;
+
+    /// `(width, height)` in cells — squarer than tetris so the playfield fills
+    /// the screen with sizeable cells.
+    pub fn dims(self) -> (i8, i8) {
+        match self {
+            Self::Small => (12, 16),
+            Self::Medium => (16, 22),
+            Self::Large => (20, 28),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "SMALL",
+            Self::Medium => "MEDIUM",
+            Self::Large => "LARGE",
+        }
+    }
+
+    fn from_index(i: u8) -> Self {
+        match i % Self::COUNT {
+            0 => Self::Small,
+            1 => Self::Medium,
+            _ => Self::Large,
+        }
+    }
+
+    fn index(self) -> u8 {
+        match self {
+            Self::Small => 0,
+            Self::Medium => 1,
+            Self::Large => 2,
+        }
+    }
+
+    /// Next preset, wrapping — for the options page's cycle-on-edit.
+    pub fn next(self) -> Self {
+        Self::from_index(self.index() + 1)
+    }
+
+    /// Previous preset, wrapping.
+    pub fn prev(self) -> Self {
+        Self::from_index(self.index() + Self::COUNT - 1)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SnakeOptions {
+    pub size: SnakeSize,
+    /// Edge behavior: `false` = deadly walls, `true` = wrap around.
+    pub wrap: bool,
+}
+
+impl SnakeOptions {
+    /// Label for the edge mode, for the options page.
+    pub fn edge_label(self) -> &'static str {
+        if self.wrap { "WRAP" } else { "WALLS" }
+    }
+}

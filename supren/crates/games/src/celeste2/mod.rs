@@ -28,6 +28,7 @@ mod input;
 mod levels;
 mod objects;
 mod player;
+pub mod plugin;
 pub mod save;
 
 pub use save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};

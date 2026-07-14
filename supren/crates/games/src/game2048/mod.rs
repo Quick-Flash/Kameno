@@ -6,6 +6,15 @@
 //! score. A new 2 (or occasionally 4) appears after every move that changed
 //! the board. The game ends when the board is full with no possible merges.
 
+pub mod plugin;
+
+#[cfg(feature = "render")]
+pub mod menu;
+#[cfg(feature = "render")]
+pub mod render;
+#[cfg(feature = "render")]
+pub mod theme;
+
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;

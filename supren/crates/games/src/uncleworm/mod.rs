@@ -18,7 +18,19 @@ use core::f32::consts::PI;
 
 use libm::{cosf, roundf, sinf};
 
-use crate::options::WormSpeed;
+pub mod options;
+pub mod plugin;
+
+#[cfg(feature = "render")]
+pub mod menu;
+#[cfg(feature = "render")]
+pub mod options_page;
+#[cfg(feature = "render")]
+pub mod render;
+#[cfg(feature = "render")]
+pub mod theme;
+
+use self::options::WormSpeed;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;

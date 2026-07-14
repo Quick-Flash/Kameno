@@ -4,15 +4,27 @@
 
 //! Snake — self-contained core + wall-clock timing (simple enough that it
 //! doesn't warrant the game/session split tetris has). The grid size is
-//! chosen per game (see [`crate::options::SnakeSize`]); the body ring buffer
+//! chosen per game (see [`options::SnakeSize`]); the body ring buffer
 //! is sized to the largest preset and the live `width`/`height` bound play.
+
+pub mod options;
+pub mod plugin;
+
+#[cfg(feature = "render")]
+pub mod menu;
+#[cfg(feature = "render")]
+pub mod options_page;
+#[cfg(feature = "render")]
+pub mod render;
+#[cfg(feature = "render")]
+pub mod theme;
 
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;
 
 /// Largest supported grid, bounding the ring buffer. Must cover every
-/// [`crate::options::SnakeSize`] preset.
+/// [`options::SnakeSize`] preset.
 pub const MAX_W: i8 = 20;
 pub const MAX_H: i8 = 28;
 const MAX_LEN: usize = (MAX_W as usize) * (MAX_H as usize);

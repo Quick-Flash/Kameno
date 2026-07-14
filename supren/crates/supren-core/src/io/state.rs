@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::io::TrimButtonAction;
+use crate::io::actions::RawButtons;
 use crate::{ButtonAction, EncoderAction, ThreePosSwitchPosition, TwoPosSwitchPosition};
 
 #[derive(Copy, Clone)]
@@ -33,22 +34,6 @@ pub struct UIControls {
     /// for discrete/edge-triggered input (menu nav, one-shot moves,
     /// hold-to-repeat stepping).
     pub raw: RawButtons,
-}
-
-/// Per-button "physically down this instant" snapshot — see [`UIControls::raw`].
-#[derive(Copy, Clone, Default)]
-pub struct RawButtons {
-    pub left: bool,
-    pub up: bool,
-    pub right: bool,
-    pub down: bool,
-    pub center: bool,
-    pub a: bool,
-    pub b: bool,
-    pub x: bool,
-    pub y: bool,
-    pub start: bool,
-    pub back: bool,
 }
 
 impl UIControls {

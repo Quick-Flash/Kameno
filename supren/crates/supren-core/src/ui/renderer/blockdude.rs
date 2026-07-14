@@ -39,27 +39,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    /// Maps controls to Block Dude: left/right walk and auto-climb single
-    /// steps (repeating while held), up climbs, down or A grabs/drops a
-    /// block, and the encoder dial undoes (CCW)/redoes (CW) — one step per
-    /// turn, walking back through a deep history. Center is left for
-    /// pausing only, so it never costs a move. When a level is solved, any
-    /// press advances (or, on the last level, back to the menu).
+    /// Maps controls to Block Dude via the GamePlugin trait for in-play input.
+    /// Won-state handling and progress recording stay here (framework concerns).
     pub(super) fn blockdude_input(&mut self, c: UIControls) -> bool {
-        use supren_games::blockdude::Action;
-
         let Some(GameSession::BlockDude(g)) = self.session.as_mut() else {
             return false;
         };
 
-        let held =
-            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
-        let pressed = |b: ButtonAction| matches!(b, ButtonAction::Pressed);
-        let dialed = c.encoder == EncoderAction::ClockwiseDetent
-            || c.encoder == EncoderAction::CounterClockwiseDetent;
-
         if g.won {
-            // Wait for a fresh press, then move on.
+            let pressed =
+                |b: ButtonAction| matches!(b, ButtonAction::Pressed);
+            let dialed = c.encoder == EncoderAction::ClockwiseDetent
+                || c.encoder == EncoderAction::CounterClockwiseDetent;
             let any = pressed(c.left)
                 || pressed(c.right)
                 || pressed(c.up)
@@ -78,22 +69,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return false;
         }
 
-        let action = if held(c.left) {
-            Action::Left
-        } else if held(c.right) {
-            Action::Right
-        } else if pressed(c.up) {
-            Action::Up
-        } else if pressed(c.down) || c.a == ButtonAction::Pressed {
-            Action::Grab
-        } else if c.encoder == EncoderAction::CounterClockwiseDetent {
-            Action::Undo
-        } else if c.encoder == EncoderAction::ClockwiseDetent {
-            Action::Redo
-        } else {
-            return false;
-        };
-        let changed = g.input(action);
+        let gc = to_game_controls(&c);
+        let (changed, _request) = GamePlugin::handle_input(g, &gc);
         if g.won {
             let (level, moves) = (g.level, g.moves);
             self.bd.level = level;
@@ -110,8 +87,4 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    /// A changed Block Dude progress for the display task to persist.
-    pub fn take_pending_blockdude_progress(&mut self) -> Option<BlockDudeProgress> {
-        self.bd.pending_progress.take()
-    }
 }

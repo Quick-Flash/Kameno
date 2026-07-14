@@ -1,0 +1,67 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use embedded_graphics::draw_target::DrawTarget;
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
+use matrix_gui::prelude::*;
+
+use crate::Color;
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
+use crate::ui::game_theme::draw_menu_button;
+use super::theme::{TILE, draw_blockdude_title, draw_scene};
+
+matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
+
+/// Menu rows, in order.
+pub const ITEM_COUNT: usize = 3;
+pub const ITEM_START: usize = 0;
+pub const ITEM_LEVELS: usize = 1;
+pub const ITEM_BACK: usize = 2;
+
+fn item_rect(i: usize) -> Rectangle {
+    Rectangle::new(Point::new(20, 120 + i as i32 * 40), Size::new(200, 30))
+}
+
+/// Block Dude start menu. Pure display; selection/activation owned by the
+/// renderer.
+pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, selected: usize)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    draw_blockdude_title(ui, DISPLAY_WIDTH / 2, 44);
+    draw_scene(ui, Point::new(24, 296 - 2 * TILE));
+
+    draw_menu_button(
+        ui,
+        item_rect(ITEM_START),
+        "START GAME",
+        Color::Green,
+        selected == ITEM_START,
+    );
+    draw_menu_button(
+        ui,
+        item_rect(ITEM_LEVELS),
+        "LEVEL SELECT",
+        Color::Orange,
+        selected == ITEM_LEVELS,
+    );
+    draw_menu_button(
+        ui,
+        item_rect(ITEM_BACK),
+        "BACK",
+        Color::Blue,
+        selected == ITEM_BACK,
+    );
+
+    ui.lazy_draw(HINT.id(), |ui| {
+        ui.add(
+            Label::new(HINT, "back   ^v: nav   ctr: select")
+                .with_font(BODY_FONT)
+                .with_color(TOKYO_COMMENT)
+                .with_align(HorizontalAlign::Center),
+        )
+    });
+}

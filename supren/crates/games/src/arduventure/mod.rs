@@ -13,6 +13,7 @@
 
 pub mod data;
 pub mod draw;
+pub mod plugin;
 pub mod text;
 pub mod world;
 

@@ -11,6 +11,19 @@
 //! of [`EMPTY`]/[`WALL`]/[`BLOCK`]/[`DOOR`] tiles. Levels, movement, gravity,
 //! pickup/drop and undo mirror the original `game.c`.
 
+pub mod plugin;
+
+#[cfg(feature = "render")]
+pub mod art;
+#[cfg(feature = "render")]
+pub mod theme;
+#[cfg(feature = "render")]
+pub mod render;
+#[cfg(feature = "render")]
+pub mod menu;
+#[cfg(feature = "render")]
+pub mod levels_page;
+
 /// Tile values (as stored in the level maps and the live grid).
 pub const EMPTY: u8 = 0;
 pub const WALL: u8 = 1;
@@ -46,7 +59,7 @@ impl Default for BlockDudeProgress {
     }
 }
 
-include!("blockdude_levels.rs");
+include!("levels.rs");
 
 /// A single input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

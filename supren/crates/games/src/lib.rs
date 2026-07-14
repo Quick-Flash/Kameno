@@ -14,11 +14,13 @@ pub mod celeste;
 pub mod celeste2;
 pub mod color;
 pub mod game2048;
+pub mod input;
 pub mod minesweeper;
-pub mod options;
+pub mod plugin;
 pub mod rng;
+#[cfg(feature = "render")]
+pub mod ui;
 pub mod scores;
-pub mod session;
 pub mod snake;
 pub mod tetris;
 pub mod uncleworm;
@@ -29,13 +31,15 @@ pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
 pub use celeste2::{Celeste2Checkpoint, Celeste2Game, Celeste2SaveSlots};
 pub use color::Color;
 pub use game2048::Game2048;
+pub use input::{ButtonAction, EncoderAction, RawButtons};
 pub use minesweeper::Minesweeper;
-pub use options::{
-    MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, MinesweeperOptions, MinesweeperPreset, SnakeOptions,
-    SnakeSize, TetrisOptions, UncleWormOptions, WormSpeed,
-};
+pub use plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
+pub use snake::options::{SnakeOptions, SnakeSize};
+pub use tetris::options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, TetrisOptions};
+pub use uncleworm::options::{UncleWormOptions, WormSpeed};
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
-pub use session::{GameMode, SPRINT_LINES, TetrisSession};
+pub use tetris::session::{GameMode, SPRINT_LINES, TetrisSession};
 pub use snake::Snake;
 pub use uncleworm::UncleWorm;
 
@@ -524,7 +528,7 @@ mod tests {
 
     #[test]
     fn test_snake_size_presets_and_bounds() {
-        use options::SnakeSize;
+        use snake::options::SnakeSize;
         use snake::Snake;
         assert_eq!(SnakeSize::Small.dims(), (12, 16));
         assert_eq!(SnakeSize::default(), SnakeSize::Small);

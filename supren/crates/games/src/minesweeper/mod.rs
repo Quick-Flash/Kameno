@@ -8,7 +8,19 @@
 //! with a one-cell scroll margin. All mines are revealed when the game ends
 //! so the player can see the full board before leaving.
 
-use crate::options::MinesweeperOptions;
+pub mod options;
+pub mod plugin;
+
+#[cfg(feature = "render")]
+pub mod menu;
+#[cfg(feature = "render")]
+pub mod options_page;
+#[cfg(feature = "render")]
+pub mod render;
+#[cfg(feature = "render")]
+pub mod theme;
+
+use self::options::MinesweeperOptions;
 use crate::rng::XorShift64;
 use crate::tetris::RandomGenerator;
 

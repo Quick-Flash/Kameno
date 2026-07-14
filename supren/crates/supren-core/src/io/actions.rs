@@ -2,16 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-#[derive(Copy, Clone, PartialEq, Debug)]
-pub enum ButtonAction {
-    None,
-    Pressed,
-    Released,
-    Tapped,
-    DoubleTapped,
-    Held,
-    HeldRepeating,
-}
+// Canonical definitions live in `supren_games::input`; re-exported here so
+// existing supren-core call-sites compile unchanged.
+pub use supren_games::input::{ButtonAction, EncoderAction, RawButtons};
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum TrimButtonAction {
@@ -20,15 +13,6 @@ pub enum TrimButtonAction {
     Released,
     Held,
     HeldRepeating,
-}
-
-#[derive(Copy, Clone, PartialEq, Debug)]
-pub enum EncoderAction {
-    ClockwiseBetween,
-    CounterClockwiseBetween,
-    ClockwiseDetent,
-    CounterClockwiseDetent,
-    None,
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]

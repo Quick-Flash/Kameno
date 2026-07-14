@@ -35,6 +35,7 @@ mod game;
 pub mod math;
 mod objects;
 pub mod pico8;
+pub mod plugin;
 pub mod renderer;
 pub mod save;
 

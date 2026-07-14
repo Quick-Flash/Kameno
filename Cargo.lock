@@ -6850,7 +6850,12 @@ dependencies = [
 name = "supren-games"
 version = "0.1.0"
 dependencies = [
+ "embedded-graphics",
+ "enum-iterator",
+ "heapless 0.9.3",
  "libm",
+ "matrix-gui",
+ "multi-mono-font",
  "serde",
 ]
 

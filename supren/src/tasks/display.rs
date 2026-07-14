@@ -19,6 +19,7 @@ use crate::tasks::storage::{
     TETRIS_OPTIONS_KEY, UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY, game_scores_key,
     get_cached_app_cache, load_value, try_queue_flash_write,
 };
+use supren_core::ui::renderer::PendingGameData;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
 use embassy_rp::gpio::Output;
@@ -361,58 +362,10 @@ pub async fn display_task(
             renderer.set_sprint_scores(sprint_scores);
         }
 
-        if let Some(opts) = renderer.take_pending_tetris_options()
-            && let Err(e) = try_queue_flash_write(TETRIS_OPTIONS_KEY, &opts)
-        {
-            defmt::warn!("tetris options save failed: {:?}", defmt::Debug2Format(&e));
-        }
-
-        if let Some(opts) = renderer.take_pending_snake_options()
-            && let Err(e) = try_queue_flash_write(SNAKE_OPTIONS_KEY, &opts)
-        {
-            defmt::warn!("snake options save failed: {:?}", defmt::Debug2Format(&e));
-        }
-
-        if let Some(opts) = renderer.take_pending_uncleworm_options()
-            && let Err(e) = try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, &opts)
-        {
-            defmt::warn!("worm options save failed: {:?}", defmt::Debug2Format(&e));
-        }
-
-        if let Some(opts) = renderer.take_pending_minesweeper_options()
-            && let Err(e) = try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, &opts)
-        {
-            defmt::warn!(
-                "minesweeper options save failed: {:?}",
-                defmt::Debug2Format(&e)
-            );
-        }
-
-        if let Some(progress) = renderer.take_pending_blockdude_progress()
-            && let Err(e) = try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, &progress)
-        {
-            defmt::warn!(
-                "blockdude progress save failed: {:?}",
-                defmt::Debug2Format(&e)
-            );
-        }
-
-        if let Some(saves) = renderer.take_pending_celeste_saves()
-            && let Err(e) = try_queue_flash_write(CELESTE_SAVES_KEY, &saves)
-        {
-            defmt::warn!("celeste save failed: {:?}", defmt::Debug2Format(&e));
-        }
-
-        if let Some(saves) = renderer.take_pending_celeste2_saves()
-            && let Err(e) = try_queue_flash_write(CELESTE2_SAVES_KEY, &saves)
-        {
-            defmt::warn!("celeste2 save failed: {:?}", defmt::Debug2Format(&e));
-        }
-
-        if let Some(saves) = renderer.take_pending_arduventure_saves()
-            && let Err(e) = try_queue_flash_write(ARDUVENTURE_SAVE_KEY, &saves)
-        {
-            defmt::warn!("arduventure save failed: {:?}", defmt::Debug2Format(&e));
+        while let Some(data) = renderer.take_next_pending_game_data() {
+            if let Err(e) = write_pending_game_data(&data) {
+                defmt::warn!("game data save failed: {:?}", defmt::Debug2Format(&e));
+            }
         }
 
         if let Some((game, entry)) = renderer.take_pending_score()
@@ -672,4 +625,24 @@ pub async fn display_task(
         next_deadline = advance_deadline(next_deadline, frame_interval);
         input_received = false;
     });
+}
+
+/// Maps a [`PendingGameData`] variant to its flash key and serializes it.
+fn write_pending_game_data(
+    data: &PendingGameData,
+) -> crate::tasks::storage::StorageResult<()> {
+    match data {
+        PendingGameData::TetrisOptions(v) => try_queue_flash_write(TETRIS_OPTIONS_KEY, v),
+        PendingGameData::SnakeOptions(v) => try_queue_flash_write(SNAKE_OPTIONS_KEY, v),
+        PendingGameData::UncleWormOptions(v) => try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, v),
+        PendingGameData::MinesweeperOptions(v) => {
+            try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v)
+        }
+        PendingGameData::BlockDudeProgress(v) => {
+            try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v)
+        }
+        PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
+        PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
+        PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
+    }
 }
