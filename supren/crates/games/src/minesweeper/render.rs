@@ -11,6 +11,7 @@
 
 use core::fmt::Write;
 
+use crate::Minesweeper;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::{Alignment, Text};
@@ -18,13 +19,12 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use crate::Minesweeper;
 
+use super::theme::{CELL_MINE, draw_cell, number_color};
 use crate::ui::display::{
     BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
 };
 use crate::ui::game_theme::fill;
-use super::theme::{CELL_MINE, draw_cell, number_color};
 
 matrix_gui::free_form_region!(RegionId, (HUD, 0, 0, 240, 22), (BOARD, 0, 22, 240, 298),);
 

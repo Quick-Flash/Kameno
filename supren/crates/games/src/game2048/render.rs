@@ -7,6 +7,8 @@
 
 use core::fmt::Write;
 
+use crate::Game2048;
+use crate::game2048::SIZE;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::{Alignment, Text};
@@ -14,13 +16,11 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use crate::Game2048;
-use crate::game2048::SIZE;
 
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
-use crate::ui::board::BoardGeometry;
-use crate::ui::game_theme::fill;
 use super::theme::{BOARD_BG, draw_2048_title, draw_tile};
+use crate::ui::board::BoardGeometry;
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
+use crate::ui::game_theme::fill;
 
 matrix_gui::free_form_region!(RegionId, (HUD, 0, 2, 240, 20), (BOARD, 2, 26, 236, 236),);
 

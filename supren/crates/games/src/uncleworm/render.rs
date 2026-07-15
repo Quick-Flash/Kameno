@@ -16,6 +16,8 @@
 
 use core::fmt::Write;
 
+use crate::UncleWorm;
+use crate::uncleworm::{Apple, BOARD_H, BOARD_W, WORM_R};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::{Alignment, Text};
@@ -23,15 +25,11 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use crate::UncleWorm;
-use crate::uncleworm::{Apple, BOARD_H, BOARD_W, WORM_R};
 
+use super::theme::{EYE, EYE_WHITE, FIELD, WALL, WALL_EDGE, WORM, WORM_HEAD, draw_apple};
 use crate::ui::display::TITLE_FONT;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::game_theme::fill;
-use super::theme::{
-    EYE, EYE_WHITE, FIELD, WALL, WALL_EDGE, WORM, WORM_HEAD, draw_apple,
-};
 
 // Compact HUD strip, then the board filling the rest (BOARD_W × BOARD_H px).
 matrix_gui::free_form_region!(RegionId, (HUD, 0, 2, 240, 18), (BOARD, 0, 20, 240, 300),);

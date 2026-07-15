@@ -4,28 +4,23 @@
 
 use core::fmt::Write;
 
+use crate::Color;
+use crate::tetris::options::TetrisOptions;
+pub use crate::tetris::options::{ITEM_BACK, ITEM_COUNT, ITEM_HEIGHT, ITEM_LEVEL};
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use heapless::String;
 use matrix_gui::prelude::*;
-use crate::tetris::options::TetrisOptions;
-use crate::Color;
 
+use super::theme::draw_stack;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
 use crate::ui::game_theme::{
     DECOR_H, draw_block_word, draw_menu_button, draw_option_row, word_width,
 };
-use super::theme::draw_stack;
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
-
-/// Rows, in order — two adjustable options, then back.
-pub const ITEM_COUNT: usize = 3;
-pub const ITEM_LEVEL: usize = 0;
-pub const ITEM_HEIGHT: usize = 1;
-pub const ITEM_BACK: usize = 2;
 
 const LOGO_WORD: &[u8] = b"OPTIONS";
 const LOGO_BLOCK: i32 = 7;

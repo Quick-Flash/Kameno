@@ -12,6 +12,12 @@ pub const MAX_START_LEVEL: u8 = 20;
 /// Highest selectable garbage height (rows), keeping spawn room clear.
 pub const MAX_GARBAGE_HEIGHT: u8 = 10;
 
+/// Options-page row indices — level, garbage height, then back.
+pub const ITEM_COUNT: usize = 3;
+pub const ITEM_LEVEL: usize = 0;
+pub const ITEM_HEIGHT: usize = 1;
+pub const ITEM_BACK: usize = 2;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TetrisOptions {
     /// Level the game starts at — speed, scoring multiplier and palette all
@@ -28,5 +34,20 @@ impl TetrisOptions {
             start_level: self.start_level.min(MAX_START_LEVEL),
             garbage_height: self.garbage_height.min(MAX_GARBAGE_HEIGHT),
         }
+    }
+
+    /// Adjusts the option at `item` one step, wrapping at its bounds.
+    pub fn adjust(&mut self, item: usize, up: bool) {
+        let (v, max) = match item {
+            ITEM_LEVEL => (&mut self.start_level, MAX_START_LEVEL),
+            _ => (&mut self.garbage_height, MAX_GARBAGE_HEIGHT),
+        };
+        *v = if up {
+            if *v >= max { 0 } else { *v + 1 }
+        } else if *v == 0 {
+            max
+        } else {
+            *v - 1
+        };
     }
 }

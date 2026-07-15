@@ -4,10 +4,10 @@
 
 //! GamePlugin implementation for 2048.
 
+use crate::GameId;
 use crate::input::ButtonAction;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::{Game2048, Move};
 
@@ -35,8 +35,8 @@ impl GamePlugin for Game2048 {
         (self.make_move(mv), GameRequest::None)
     }
 
-    fn tick(&mut self, _now_ms: u64) -> bool {
-        false
+    fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
+        (false, GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

@@ -31,6 +31,7 @@ pub mod render;
 pub mod theme;
 
 use self::options::WormSpeed;
+use crate::plugin::IncrementalRedraw;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;
@@ -122,6 +123,12 @@ pub struct UncleWorm {
     score_reported: bool,
     stamp: u32,
     rng: XorShift64,
+    /// Render-gating bookkeeping — framework concern, not game logic, but
+    /// scoped to this session's lifetime like everything else here.
+    pub redraw: IncrementalRedraw<(i16, i16)>,
+    pub prev_level: u16,
+    pub prev_apple: Option<Apple>,
+    pub prev_complete: bool,
 }
 
 impl UncleWorm {
@@ -156,6 +163,10 @@ impl UncleWorm {
             score_reported: false,
             stamp: 0,
             rng: XorShift64::new(now_ms),
+            redraw: IncrementalRedraw::default(),
+            prev_level: 0,
+            prev_apple: None,
+            prev_complete: false,
         };
         g.reset_worm();
         g.regen_apples();

@@ -6,7 +6,9 @@ use embassy_time::Instant;
 
 use crate::io::{EncoderConfig, ThreePosSwitchConfig, TwoPosSwitchConfig};
 use crate::{
-    io::actions::{ButtonAction, RawButtons, ThreePosSwitchPosition, TrimButtonAction, TwoPosSwitchPosition},
+    io::actions::{
+        ButtonAction, RawButtons, ThreePosSwitchPosition, TrimButtonAction, TwoPosSwitchPosition,
+    },
     io::button::Button,
     io::config::{InputConfig, RadioIOConfig},
     io::encoder::Encoder,

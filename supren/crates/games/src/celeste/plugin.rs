@@ -5,15 +5,18 @@
 //! GamePlugin implementation for Celeste Classic.
 //!
 //! Celeste is a self-managed PICO-8 game: it has its own title screen, pause
-//! overlay, and save/load slots. The trait covers `is_frozen`, `visual_key`,
-//! and `take_game_over_score` (all trivial — Celeste never ends). Session
-//! init, tick, and the multi-mode input handlers (title, pause, save UI) stay
-//! in the renderer because they need the Pico8State subsystem and framework
-//! navigation that live outside CelesteGame.
+//! overlay, and save/load slots. `handle_input` here covers active-gameplay
+//! button latching only; title/pause menu cursor nav lives on `CelesteGame`
+//! itself (`title_input`/`pause_input`, not part of this trait — a
+//! different calling context). `is_frozen`/`visual_key`/
+//! `take_game_over_score` are all trivial (Celeste never ends). Session
+//! init, tick, and the save-slot picker stay in the renderer because they
+//! need the `Pico8State` subsystem and flash-backed storage that live
+//! outside `CelesteGame`.
 
+use crate::GameId;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::CelesteGame;
 
@@ -28,8 +31,10 @@ impl GamePlugin for CelesteGame {
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
-        // Gameplay button latching (d-pad + A jump + B dash).
-        // Title/pause/save UI input stays in the renderer (framework navigation).
+        // Gameplay button latching (d-pad + A jump + B dash), applied to
+        // `Pico8` next tick (see `renderer.rs`'s `update()`). Title/pause/
+        // save UI input stays in the renderer (framework navigation) — see
+        // `title_input`/`pause_input`.
         let mut btns: u8 = 0;
         if c.raw.left {
             btns |= 1;
@@ -49,18 +54,15 @@ impl GamePlugin for CelesteGame {
         if c.raw.b {
             btns |= 1 << 5;
         }
-        // Returns the button byte; the caller writes it to the session's
-        // `buttons` field which pico8 reads on the next advance().
-        // We can't set it here because `buttons` lives in GameSession, not
-        // in CelesteGame. The renderer still does the actual latch.
-        let _ = btns;
+        self.buttons = btns;
+        // Input is always consumed; the game reads buttons on the next tick.
         (true, GameRequest::None)
     }
 
-    fn tick(&mut self, _now_ms: u64) -> bool {
+    fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
         // Celeste tick needs pico8 state (set_buttons_raw + advance with
         // Pico8Screen) — stays in the renderer's update() match arm.
-        false
+        (false, GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

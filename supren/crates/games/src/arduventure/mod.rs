@@ -766,6 +766,11 @@ pub struct ArduventureGame {
     /// cursor moves to a different row, so arming one slot can't carry
     /// over and delete a different one by mistake.
     slot_delete_selected: bool,
+
+    /// Render-gating: forces one full repaint (e.g. right after a fresh
+    /// session starts). Framework concern, not game logic, but scoped to
+    /// this session's lifetime like everything else here.
+    pub needs_full: bool,
 }
 
 impl ArduventureGame {
@@ -856,6 +861,7 @@ impl ArduventureGame {
             save_slots: ArduventureSaveSlots::const_default(),
             active_slot: 0,
             slot_delete_selected: false,
+            needs_full: true,
         }
     }
 

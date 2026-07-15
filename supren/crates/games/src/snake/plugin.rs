@@ -4,10 +4,10 @@
 
 //! GamePlugin implementation for Snake.
 
+use crate::GameId;
 use crate::input::ButtonAction;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::options::SnakeOptions;
 use super::{Direction, Snake};
@@ -41,8 +41,8 @@ impl GamePlugin for Snake {
         (changed, GameRequest::None)
     }
 
-    fn tick(&mut self, now_ms: u64) -> bool {
-        self.tick(now_ms)
+    fn tick(&mut self, now_ms: u64) -> (bool, GameRequest) {
+        (self.tick(now_ms), GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

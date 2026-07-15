@@ -2,16 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::Color;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use matrix_gui::prelude::*;
-use crate::Color;
 
+use super::theme::{DECOR_H, draw_uncle_title, draw_worm_decor};
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
 use crate::ui::game_theme::draw_menu_button;
-use super::theme::{DECOR_H, draw_uncle_title, draw_worm_decor};
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
 

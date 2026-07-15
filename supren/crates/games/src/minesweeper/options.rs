@@ -56,6 +56,14 @@ impl MinesweeperPreset {
     }
 }
 
+/// Options-page row indices.
+pub const ITEM_COUNT: usize = 5;
+pub const ITEM_PRESET: usize = 0;
+pub const ITEM_COLS: usize = 1;
+pub const ITEM_ROWS: usize = 2;
+pub const ITEM_MINES: usize = 3;
+pub const ITEM_BACK: usize = 4;
+
 /// Minesweeper board configuration and cell zoom.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MinesweeperOptions {
@@ -131,6 +139,49 @@ impl MinesweeperOptions {
             MinesweeperPreset::Intermediate => 16,
             MinesweeperPreset::Expert => 21,
             MinesweeperPreset::Custom => self.custom_mine_pct,
+        }
+    }
+
+    /// Adjusts the option at `item` one step. Editing COLS/ROWS/MINES
+    /// switches the preset to Custom first, matching the options page's
+    /// "editing a dimension always means Custom" behavior.
+    pub fn adjust(&mut self, item: usize, up: bool) {
+        match item {
+            ITEM_PRESET => {
+                self.preset = if up {
+                    self.preset.next()
+                } else {
+                    self.preset.prev()
+                };
+            }
+            ITEM_COLS => {
+                self.preset = MinesweeperPreset::Custom;
+                if up && self.custom_cols < Self::MAX_DIM {
+                    self.custom_cols += 1;
+                } else if !up && self.custom_cols > Self::MIN_DIM {
+                    self.custom_cols -= 1;
+                }
+            }
+            ITEM_ROWS => {
+                self.preset = MinesweeperPreset::Custom;
+                if up && self.custom_rows < Self::MAX_DIM {
+                    self.custom_rows += 1;
+                } else if !up && self.custom_rows > Self::MIN_DIM {
+                    self.custom_rows -= 1;
+                }
+            }
+            ITEM_MINES => {
+                self.preset = MinesweeperPreset::Custom;
+                if up {
+                    self.custom_mine_pct = (self.custom_mine_pct + 1).min(Self::MAX_MINE_PCT);
+                } else {
+                    self.custom_mine_pct = self
+                        .custom_mine_pct
+                        .saturating_sub(1)
+                        .max(Self::MIN_MINE_PCT);
+                }
+            }
+            _ => {}
         }
     }
 }

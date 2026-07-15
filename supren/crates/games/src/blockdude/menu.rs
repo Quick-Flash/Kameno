@@ -8,10 +8,10 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use matrix_gui::prelude::*;
 
+use super::theme::{TILE, draw_blockdude_title, draw_scene};
 use crate::Color;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
 use crate::ui::game_theme::draw_menu_button;
-use super::theme::{TILE, draw_blockdude_title, draw_scene};
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
 

@@ -5,13 +5,14 @@
 //! GamePlugin implementation for Arduventure.
 //!
 //! Arduventure is a self-managed game: it has its own title screen, in-game
-//! menus, save system, and no external pause. The trait covers gameplay input
-//! (button latching) and tick (advance). Session init and exit-request handling
-//! stay in the renderer because they interact with framework-level save state.
+//! menus, save system, and no external pause. The trait covers gameplay
+//! input (button latching) and tick (advance, plus emitting `GameRequest::
+//! Quit` when the in-game menu's "quit" is picked). Session init stays in
+//! the renderer because it interacts with framework-level save state.
 
+use crate::GameId;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::{ArduventureGame, ButtonState};
 
@@ -41,8 +42,14 @@ impl GamePlugin for ArduventureGame {
         (true, GameRequest::None)
     }
 
-    fn tick(&mut self, now_ms: u64) -> bool {
-        self.advance(now_ms)
+    fn tick(&mut self, now_ms: u64) -> (bool, GameRequest) {
+        let changed = self.advance(now_ms);
+        let req = if self.take_exit_request() {
+            GameRequest::Quit
+        } else {
+            GameRequest::None
+        };
+        (changed, req)
     }
 
     fn is_frozen(&self) -> bool {

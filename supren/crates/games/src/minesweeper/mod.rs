@@ -97,6 +97,14 @@ pub struct Minesweeper {
     /// Cell render size in pixels (live zoom, in-game encoder adjustable).
     pub cell_px: u8,
     rng: XorShift64,
+    /// Render-gating bookkeeping — framework concern, not game logic, but
+    /// scoped to this session's lifetime like everything else here.
+    pub needs_full: bool,
+    pub post_game_moved: bool,
+    pub prev_cursor: (u8, u8),
+    pub prev_board_stamp: u32,
+    pub prev_timer_s: u64,
+    pub prev_flag_stamp: u32,
 }
 
 impl Minesweeper {
@@ -128,6 +136,12 @@ impl Minesweeper {
                 .cell_px
                 .clamp(MinesweeperOptions::MIN_CELL, MinesweeperOptions::MAX_CELL),
             rng: XorShift64::new(now_ms),
+            needs_full: true,
+            post_game_moved: false,
+            prev_cursor: (0, 0),
+            prev_board_stamp: u32::MAX,
+            prev_timer_s: u64::MAX,
+            prev_flag_stamp: u32::MAX,
         };
         game.center_on_cursor();
         game

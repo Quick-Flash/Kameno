@@ -7,10 +7,10 @@
 //! Built on the shared kit in [`crate::ui::game_theme`]; nothing here is used by
 //! other games.
 
+use crate::Color;
 use embedded_graphics::prelude::*;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use matrix_gui::prelude::*;
-use crate::Color;
 
 use crate::ui::game_theme::{COLOR_CYCLE, DECOR_BLOCK, draw_block};
 

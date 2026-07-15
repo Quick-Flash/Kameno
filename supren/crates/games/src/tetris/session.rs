@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use super::Tetris;
 use super::options::TetrisOptions;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
-use super::Tetris;
 
 /// Gravity interval per level, ms per row — keeps accelerating all the way
 /// to level 29 (the NES "kill screen" speed), then stays there.

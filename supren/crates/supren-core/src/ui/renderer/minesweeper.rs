@@ -6,42 +6,41 @@ use embassy_time::Instant;
 
 use super::*;
 
+/// Minesweeper's persistent extras: player-chosen options.
+pub(super) struct MinesweeperPersist {
+    pub(super) options: Persisted<MinesweeperOptions>,
+}
+
+impl MinesweeperPersist {
+    pub(super) fn new() -> Self {
+        Self {
+            options: Persisted::new(),
+        }
+    }
+}
+
 impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     UiRenderer<TASKS, CORES, N2, N3>
 {
-    /// Maps raw controls to Minesweeper. D-pad moves the cursor (repeating
-    /// while held). Center or A reveals; on a revealed cell it chord-reveals
-    /// if flags match. B toggles a flag (a no-op on an already-revealed
-    /// cell). Encoder is zoom only (CW in / CCW out) — it used to also
-    /// flag on a hidden cell before B existed.
-    ///
-    /// Post-game: all directions pan the board (dismissing the overlay on
-    /// first move). Hold left = cursor left; tap left = menu. Center = new
-    /// game. Encoder always zooms in post-game.
+    /// Post-game input: all directions pan the board (dismissing the
+    /// overlay on first move), encoder always zooms, center starts a new
+    /// game. Active gameplay (cursor moves, reveal/chord-reveal, flag,
+    /// zoom) is mapped via the `GamePlugin` trait (`Minesweeper::
+    /// handle_input`) — same as the other standard games.
     pub(super) fn minesweeper_input(&mut self, c: UIControls) -> bool {
-        let now_ms = Instant::now().as_millis();
         let pressed =
             |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
 
-        let Some(GameSession::Minesweeper {
-            game: m,
-            needs_full,
-            post_game_moved,
-            ..
-        }) = self.session.as_mut()
-        else {
+        let Some(GameSession::Minesweeper(m)) = self.session.as_mut() else {
             return false;
         };
 
-        let cw = c.encoder == EncoderAction::ClockwiseDetent;
-        let ccw = c.encoder == EncoderAction::CounterClockwiseDetent;
-
         if m.game_over || m.won {
             // Encoder always zooms in post-game.
-            if cw {
+            if c.encoder == EncoderAction::ClockwiseDetent {
                 return m.zoom_in();
             }
-            if ccw {
+            if c.encoder == EncoderAction::CounterClockwiseDetent {
                 return m.zoom_out();
             }
             // All four d-pad directions pan the board; first move dismisses the overlay.
@@ -58,10 +57,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 false
             };
             if moved {
-                if !*post_game_moved {
-                    *needs_full = true; // dismiss overlay → full repaint
+                if !m.post_game_moved {
+                    m.needs_full = true; // dismiss overlay → full repaint
                 }
-                *post_game_moved = true;
+                m.post_game_moved = true;
                 return true;
             }
             // Center = start a new game.
@@ -72,46 +71,73 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return false;
         }
 
-        // Active gameplay.
-        if pressed(c.up) {
-            return m.move_cursor(0, -1);
-        }
-        if pressed(c.down) {
-            return m.move_cursor(0, 1);
-        }
-        if pressed(c.left) {
-            return m.move_cursor(-1, 0);
-        }
-        if pressed(c.right) {
-            return m.move_cursor(1, 0);
-        }
-
-        let (cx, cy) = m.cursor;
-
-        // A mirrors center: reveal a hidden cell, chord-reveal a revealed
-        // one — same contextual behavior, just a second way to trigger it.
-        if c.center == ButtonAction::Pressed || c.a == ButtonAction::Pressed {
-            let cell = m.cell(cx, cy);
-            if cell.is_revealed() {
-                return m.chord_reveal(cx, cy, now_ms);
-            }
-            return m.reveal(cx, cy, now_ms);
-        }
-
-        // B always flags (a no-op on an already-revealed cell — see
-        // `toggle_flag`), so the encoder no longer needs to do double duty:
-        // it's zoom only now.
-        if c.b == ButtonAction::Pressed {
-            return m.toggle_flag(cx, cy);
-        }
-
-        if cw {
-            return m.zoom_in();
-        }
-        if ccw {
-            return m.zoom_out();
-        }
-
-        false
+        let gc = to_game_controls(&c, Instant::now().as_millis());
+        let (changed, _request) = GamePlugin::handle_input(m, &gc);
+        changed
     }
+
+    /// Builds a fresh Minesweeper session for `ensure_session`.
+    pub(super) fn build_minesweeper_session(&mut self, now_ms: u64) -> GameSession {
+        let ctx = SessionContext { now_ms };
+        GameSession::Minesweeper(Minesweeper::new_session(ctx, &self.ms.options.val))
+    }
+}
+
+/// Renders Minesweeper's `GamePlay` frame — a full redraw when the board
+/// changed (or forced), otherwise just the HUD/flag/cursor cells that
+/// actually moved, unioning each into `dirty_rows`. A free function — see
+/// `snake::render_snake_gameplay` for why.
+pub(super) fn render_minesweeper_gameplay<D: DrawTarget<Color = Rgb565>>(
+    session: &mut Option<GameSession>,
+    ui: &mut Ui<'_, D, Rgb565>,
+    needs_full_repaint: bool,
+    dirty_rows: &mut Option<(i32, i32)>,
+) {
+    let Some(GameSession::Minesweeper(m)) = session.as_mut() else {
+        return;
+    };
+    let now_ms = Instant::now().as_millis();
+    let timer_s = if !m.game_over && !m.won {
+        now_ms / 1000
+    } else {
+        0
+    };
+    let board_stamp = m.stamp;
+    let flag_stamp = m.flag_stamp;
+    let do_full = needs_full_repaint || m.needs_full || board_stamp != m.prev_board_stamp;
+    if do_full {
+        page_ms::render(ui, m, now_ms, !m.post_game_moved);
+        m.needs_full = false;
+        m.prev_timer_s = timer_s;
+        m.prev_flag_stamp = flag_stamp;
+        *dirty_rows = Some((0, DISPLAY_HEIGHT));
+    } else {
+        let timer_changed = timer_s != m.prev_timer_s;
+        let flag_changed = flag_stamp != m.prev_flag_stamp;
+        let cursor_moved = m.cursor != m.prev_cursor;
+
+        if timer_changed || flag_changed {
+            page_ms::render_hud(ui, m, now_ms, !m.post_game_moved);
+            union_band(dirty_rows, (0, 22));
+            m.prev_timer_s = timer_s;
+        }
+        if flag_changed {
+            if let Some(fc) = m.last_flagged {
+                let band = page_ms::render_cells(ui, m, &[fc]);
+                if band.0 < band.1 {
+                    union_band(dirty_rows, band);
+                }
+            }
+            m.prev_flag_stamp = flag_stamp;
+        }
+        if cursor_moved {
+            let prev = m.prev_cursor;
+            let band = page_ms::render_cells(ui, m, &[prev, m.cursor]);
+            if band.0 < band.1 {
+                union_band(dirty_rows, band);
+            }
+        }
+    }
+    m.prev_cursor = m.cursor;
+    m.prev_board_stamp = board_stamp;
 }

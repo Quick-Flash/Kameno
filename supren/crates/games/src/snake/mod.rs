@@ -19,6 +19,7 @@ pub mod render;
 #[cfg(feature = "render")]
 pub mod theme;
 
+use crate::plugin::IncrementalRedraw;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;
@@ -92,6 +93,10 @@ pub struct Snake {
     score_reported: bool,
     stamp: u32,
     rng: XorShift64,
+    /// Render-gating bookkeeping for the incremental head/tail redraw —
+    /// framework concern, not game logic, but scoped to this session's
+    /// lifetime like everything else here.
+    pub redraw: IncrementalRedraw<(i8, i8)>,
 }
 
 impl Snake {
@@ -127,6 +132,7 @@ impl Snake {
             score_reported: false,
             stamp: 0,
             rng: XorShift64::new(now_ms),
+            redraw: IncrementalRedraw::default(),
         };
         snake.spawn_food();
         snake

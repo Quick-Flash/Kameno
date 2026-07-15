@@ -8,10 +8,10 @@
 //! `visual_key` includes all time-dependent components (blink, danger
 //! pulse, sprint clock) via the `now_ms` parameter.
 
+use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::options::TetrisOptions;
 use super::session::{GameMode, TetrisSession};
@@ -69,9 +69,9 @@ impl GamePlugin for TetrisSession {
         (changed, GameRequest::None)
     }
 
-    fn tick(&mut self, now_ms: u64) -> bool {
+    fn tick(&mut self, now_ms: u64) -> (bool, GameRequest) {
         self.tick(now_ms);
-        true
+        (true, GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

@@ -64,7 +64,25 @@ impl WormSpeed {
     }
 }
 
+/// Options-page row indices — speed, then back.
+pub const ITEM_COUNT: usize = 2;
+pub const ITEM_SPEED: usize = 0;
+pub const ITEM_BACK: usize = 1;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UncleWormOptions {
     pub speed: WormSpeed,
+}
+
+impl UncleWormOptions {
+    /// Adjusts the option at `item` one step.
+    pub fn adjust(&mut self, item: usize, up: bool) {
+        if item == ITEM_SPEED {
+            self.speed = if up {
+                self.speed.next()
+            } else {
+                self.speed.prev()
+            };
+        }
+    }
 }

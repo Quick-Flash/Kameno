@@ -5,14 +5,16 @@
 //! GamePlugin implementation for Celeste Classic 2.
 //!
 //! Same pattern as Celeste 1: self-managed PICO-8 game with its own title
-//! screen, pause overlay, and save/load slots. The trait covers `is_frozen`,
-//! `visual_key`, and `take_game_over_score` (all trivial). Session init,
-//! tick, and the multi-mode input handlers stay in the renderer because they
-//! need Pico8State and framework navigation.
+//! screen, pause overlay, and save/load slots. `handle_input` covers
+//! active-gameplay button latching only; title/pause menu cursor nav lives
+//! on `Celeste2Game` itself (`title_input`/`pause_input`, not part of this
+//! trait). `is_frozen`/`visual_key`/`take_game_over_score` are all trivial.
+//! Session init, tick, and the save-slot picker stay in the renderer
+//! because they need `Pico8State` and flash-backed storage.
 
+use crate::GameId;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::Celeste2Game;
 
@@ -27,8 +29,10 @@ impl GamePlugin for Celeste2Game {
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
-        // Gameplay button latching — same PICO-8 layout as Celeste 1.
-        // Title/pause/save UI input stays in the renderer.
+        // Gameplay button latching — same PICO-8 layout as Celeste 1,
+        // applied to `Pico8` next tick (see `renderer.rs`'s `update()`).
+        // Title/pause/save UI input stays in the renderer — see
+        // `title_input`/`pause_input`.
         let mut btns: u8 = 0;
         if c.raw.left {
             btns |= 1;
@@ -48,15 +52,13 @@ impl GamePlugin for Celeste2Game {
         if c.raw.b {
             btns |= 1 << 5;
         }
-        // Same limitation as Celeste 1: `buttons` lives in GameSession, not
-        // in Celeste2Game. The renderer still does the actual latch.
-        let _ = btns;
+        self.buttons = btns;
         (true, GameRequest::None)
     }
 
-    fn tick(&mut self, _now_ms: u64) -> bool {
+    fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
         // Celeste 2 tick needs pico8 state — stays in the renderer.
-        false
+        (false, GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

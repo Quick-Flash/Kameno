@@ -11,18 +11,13 @@ use matrix_gui::prelude::*;
 
 use crate::Color;
 use crate::snake::options::SnakeOptions;
+pub use crate::snake::options::{ITEM_BACK, ITEM_COUNT, ITEM_EDGES, ITEM_SIZE};
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
 use crate::ui::game_theme::{DECOR_H, draw_menu_button, draw_option_row};
 
 use super::theme::{draw_snake, draw_snake_word, snake_word_width};
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
-
-/// Rows, in order — size, edge mode, then back.
-pub const ITEM_COUNT: usize = 3;
-pub const ITEM_SIZE: usize = 0;
-pub const ITEM_EDGES: usize = 1;
-pub const ITEM_BACK: usize = 2;
 
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 92 + i as i32 * 40), Size::new(200, 30))

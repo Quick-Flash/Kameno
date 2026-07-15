@@ -4,27 +4,22 @@
 
 use core::fmt::Write as _;
 
+pub use crate::minesweeper::options::{
+    ITEM_BACK, ITEM_COLS, ITEM_COUNT, ITEM_MINES, ITEM_PRESET, ITEM_ROWS,
+};
+use crate::{Color, MinesweeperOptions, MinesweeperPreset};
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use heapless::String;
 use matrix_gui::prelude::*;
-use crate::{Color, MinesweeperOptions, MinesweeperPreset};
 
 use crate::ui::display::ACCENT_TITLE;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
 use crate::ui::game_theme::{draw_menu_button, draw_option_row, draw_title_text};
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
-
-/// Rows, in order.
-pub const ITEM_COUNT: usize = 5;
-pub const ITEM_PRESET: usize = 0;
-pub const ITEM_COLS: usize = 1;
-pub const ITEM_ROWS: usize = 2;
-pub const ITEM_MINES: usize = 3;
-pub const ITEM_BACK: usize = 4;
 
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 48 + i as i32 * 44), Size::new(200, 30))

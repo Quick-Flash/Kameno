@@ -4,14 +4,16 @@
 
 //! GamePlugin implementation for Minesweeper.
 //!
-//! Note: Minesweeper handles its own post-game controls (browse, retry, etc.)
-//! so `is_frozen` returns false and the renderer retains its per-game input
-//! handler for now.
+//! `handle_input` covers active gameplay only. Minesweeper handles its own
+//! post-game controls (board panning, zoom, retry) because they interact
+//! with renderer-side overlay-dismissal bookkeeping, so `is_frozen` returns
+//! false and the renderer's `minesweeper_input` handles that case itself
+//! before falling through to this trait method for active play.
 
+use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::Minesweeper;
 use super::options::MinesweeperOptions;
@@ -48,11 +50,9 @@ impl GamePlugin for Minesweeper {
         if c.center == ButtonAction::Pressed || c.a == ButtonAction::Pressed {
             let cell = self.cell(cx, cy);
             if cell.is_revealed() {
-                // chord_reveal needs now_ms but we don't have it in GameControls.
-                // For now, pass 0 — the renderer still calls its own handler.
-                return (self.chord_reveal(cx, cy, 0), GameRequest::None);
+                return (self.chord_reveal(cx, cy, c.now_ms), GameRequest::None);
             }
-            return (self.reveal(cx, cy, 0), GameRequest::None);
+            return (self.reveal(cx, cy, c.now_ms), GameRequest::None);
         }
 
         if c.b == ButtonAction::Pressed {
@@ -71,8 +71,8 @@ impl GamePlugin for Minesweeper {
         (false, GameRequest::None)
     }
 
-    fn tick(&mut self, _now_ms: u64) -> bool {
-        false
+    fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
+        (false, GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

@@ -4,12 +4,12 @@
 
 //! GamePlugin implementation for Uncle Worm.
 
+use crate::GameId;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
-use super::options::UncleWormOptions;
 use super::UncleWorm;
+use super::options::UncleWormOptions;
 
 impl GamePlugin for UncleWorm {
     const ID: GameId = GameId::UncleWorm;
@@ -32,8 +32,8 @@ impl GamePlugin for UncleWorm {
         (false, GameRequest::None)
     }
 
-    fn tick(&mut self, now_ms: u64) -> bool {
-        self.tick(now_ms)
+    fn tick(&mut self, now_ms: u64) -> (bool, GameRequest) {
+        (self.tick(now_ms), GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

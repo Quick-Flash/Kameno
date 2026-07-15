@@ -123,12 +123,8 @@ pub fn palette_color(i: u32) -> Color {
 /// A plain (non-block-letter) centered title, `TITLE_FONT` in `color`, with
 /// its baseline at `baseline_y`. The block-letter word rendering is Tetris's
 /// signature; other games use this for their headers.
-pub fn draw_title_text<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
-    text: &str,
-    baseline_y: i32,
-    color: Rgb565,
-) where
+pub fn draw_title_text<D>(ui: &mut Ui<'_, D, Rgb565>, text: &str, baseline_y: i32, color: Rgb565)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     use embedded_graphics::text::{Alignment, Text};

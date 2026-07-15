@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+pub use crate::uncleworm::options::{ITEM_BACK, ITEM_COUNT, ITEM_SPEED};
+use crate::{Color, UncleWormOptions};
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -10,18 +12,12 @@ use embedded_graphics::text::{Alignment, Text};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use crate::{Color, UncleWormOptions};
 
+use super::theme::{DECOR_H, draw_uncle_title, draw_worm_decor};
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
 use crate::ui::game_theme::{draw_menu_button, draw_option_row};
-use super::theme::{DECOR_H, draw_uncle_title, draw_worm_decor};
 
 matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
-
-/// Rows, in order — speed, then back.
-pub const ITEM_COUNT: usize = 2;
-pub const ITEM_SPEED: usize = 0;
-pub const ITEM_BACK: usize = 1;
 
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 120 + i as i32 * 40), Size::new(200, 30))

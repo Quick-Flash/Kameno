@@ -4,21 +4,20 @@
 
 use super::*;
 
-/// Block Dude persistent state: level select + per-level best moves.
-pub(super) struct BlockDudeState {
+/// Block Dude's persistent extras: level select + current highlighted level
+/// (both UI navigation, not persisted) and per-level best moves (persisted).
+pub(super) struct BlockDudePersist {
     pub(super) level: usize,
     pub(super) sel: usize,
-    pub(super) best_moves: [u16; BD_LEVELS],
-    pub(super) pending_progress: Option<BlockDudeProgress>,
+    pub(super) progress: Persisted<BlockDudeProgress>,
 }
 
-impl BlockDudeState {
+impl BlockDudePersist {
     pub(super) fn new() -> Self {
         Self {
             level: 0,
             sel: 0,
-            best_moves: [0; BD_LEVELS],
-            pending_progress: None,
+            progress: Persisted::new(),
         }
     }
 }
@@ -26,52 +25,33 @@ impl BlockDudeState {
 impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     UiRenderer<TASKS, CORES, N2, N3>
 {
-    /// Records a solved level's move-count as the new best if it beats the
-    /// stored one (or there was none), and queues it for persistence.
+    /// Records a solved level's move-count and queues it for persistence if
+    /// it's a new best (`BlockDudeProgress::record_best` owns the rule).
     pub(super) fn bd_record_best(&mut self, level: usize, moves: u16) {
-        if let Some(best) = self.bd.best_moves.get_mut(level)
-            && (*best == 0 || moves < *best)
-        {
-            *best = moves;
-            self.bd.pending_progress = Some(BlockDudeProgress {
-                best_moves: self.bd.best_moves,
-            });
+        if self.bd.progress.val.record_best(level, moves) {
+            self.bd.progress.persist();
         }
     }
 
-    /// Maps controls to Block Dude via the GamePlugin trait for in-play input.
-    /// Won-state handling and progress recording stay here (framework concerns).
+    /// Maps controls to Block Dude via the `GamePlugin` trait, including
+    /// won-state (level advance / "no more levels" — see `BlockDude::
+    /// handle_input`). Only progress recording (is this a new best?) and
+    /// the `OpenMenu` request's page navigation stay here — framework
+    /// concerns the game can't reach.
     pub(super) fn blockdude_input(&mut self, c: UIControls) -> bool {
         let Some(GameSession::BlockDude(g)) = self.session.as_mut() else {
             return false;
         };
-
-        if g.won {
-            let pressed =
-                |b: ButtonAction| matches!(b, ButtonAction::Pressed);
-            let dialed = c.encoder == EncoderAction::ClockwiseDetent
-                || c.encoder == EncoderAction::CounterClockwiseDetent;
-            let any = pressed(c.left)
-                || pressed(c.right)
-                || pressed(c.up)
-                || pressed(c.down)
-                || c.a == ButtonAction::Pressed
-                || c.center == ButtonAction::Pressed
-                || dialed;
-            if any {
-                if g.advance_level() {
-                    self.bd.level = g.level;
-                } else {
-                    self.menu_system.goto_page(MenuState::GameMenu);
-                }
-                return true;
+        let was_won = g.won;
+        let gc = to_game_controls(&c, Instant::now().as_millis());
+        let (changed, req) = GamePlugin::handle_input(g, &gc);
+        if was_won {
+            if matches!(req, GameRequest::OpenMenu) {
+                self.menu_system.goto_page(MenuState::GameMenu);
+            } else {
+                self.bd.level = g.level;
             }
-            return false;
-        }
-
-        let gc = to_game_controls(&c);
-        let (changed, _request) = GamePlugin::handle_input(g, &gc);
-        if g.won {
+        } else if g.won {
             let (level, moves) = (g.level, g.moves);
             self.bd.level = level;
             self.bd_record_best(level, moves);
@@ -81,10 +61,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
     /// Fed by the display task at startup: the persisted Block Dude progress.
     pub fn set_blockdude_progress(&mut self, p: BlockDudeProgress) {
-        self.bd.best_moves = p.best_moves;
+        self.bd.progress.val = p;
         if matches!(self.menu_system.current_page, MenuState::GameScores) {
             self.buffer_page_kind = [None, None];
         }
     }
 
+    /// Builds a fresh Block Dude session for `ensure_session`.
+    pub(super) fn build_blockdude_session(&mut self, now_ms: u64) -> GameSession {
+        use supren_games::blockdude::plugin::BlockDudeOptions;
+        let ctx = SessionContext { now_ms };
+        let opts = BlockDudeOptions {
+            level: self.bd.level,
+        };
+        GameSession::BlockDude(BlockDude::new_session(ctx, &opts))
+    }
 }

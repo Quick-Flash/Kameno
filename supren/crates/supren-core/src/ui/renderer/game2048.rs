@@ -12,8 +12,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         let Some(GameSession::Game2048(g)) = self.session.as_mut() else {
             return false;
         };
-        let gc = to_game_controls(&c);
+        let gc = to_game_controls(&c, Instant::now().as_millis());
         let (changed, _request) = GamePlugin::handle_input(g, &gc);
         changed
+    }
+
+    /// Builds a fresh 2048 session for `ensure_session`.
+    pub(super) fn build_game2048_session(&mut self, now_ms: u64) -> GameSession {
+        let ctx = SessionContext { now_ms };
+        GameSession::Game2048(Game2048::new_session(ctx, &()))
     }
 }

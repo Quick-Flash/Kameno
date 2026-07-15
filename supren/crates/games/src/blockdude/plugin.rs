@@ -4,10 +4,10 @@
 
 //! GamePlugin implementation for Block Dude.
 
+use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
-use crate::GameId;
 
 use super::{Action, BlockDude};
 
@@ -26,8 +26,30 @@ impl GamePlugin for BlockDude {
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
-        // Won-state and framework responses (level advance, progress recording)
-        // are handled by the renderer — the trait covers only in-play input.
+        // Won-state: any button advances to the next level, or (none left)
+        // asks the framework to return to this game's start menu. Progress
+        // recording (is this a new best?) stays in the renderer — it needs
+        // flash-backed storage this crate doesn't have.
+        if self.won {
+            let pressed = |b: ButtonAction| matches!(b, ButtonAction::Pressed);
+            let dialed = c.encoder == EncoderAction::ClockwiseDetent
+                || c.encoder == EncoderAction::CounterClockwiseDetent;
+            let any = pressed(c.left)
+                || pressed(c.right)
+                || pressed(c.up)
+                || pressed(c.down)
+                || c.a == ButtonAction::Pressed
+                || c.center == ButtonAction::Pressed
+                || dialed;
+            if !any {
+                return (false, GameRequest::None);
+            }
+            if self.advance_level() {
+                return (true, GameRequest::None);
+            }
+            return (true, GameRequest::OpenMenu);
+        }
+
         let held =
             |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
         let pressed = |b: ButtonAction| matches!(b, ButtonAction::Pressed);
@@ -50,8 +72,8 @@ impl GamePlugin for BlockDude {
         (self.input(action), GameRequest::None)
     }
 
-    fn tick(&mut self, _now_ms: u64) -> bool {
-        false
+    fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
+        (false, GameRequest::None)
     }
 
     fn is_frozen(&self) -> bool {

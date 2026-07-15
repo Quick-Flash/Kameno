@@ -19,7 +19,6 @@ use crate::tasks::storage::{
     TETRIS_OPTIONS_KEY, UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY, game_scores_key,
     get_cached_app_cache, load_value, try_queue_flash_write,
 };
-use supren_core::ui::renderer::PendingGameData;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
 use embassy_rp::gpio::Output;
@@ -36,6 +35,7 @@ use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTI
 use supren_core::ui::display::{
     DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, supren_canvas_color, supren_style,
 };
+use supren_core::ui::renderer::PendingGameData;
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
 use task_runtime::cpu_monitor::CpuStats;
@@ -628,19 +628,13 @@ pub async fn display_task(
 }
 
 /// Maps a [`PendingGameData`] variant to its flash key and serializes it.
-fn write_pending_game_data(
-    data: &PendingGameData,
-) -> crate::tasks::storage::StorageResult<()> {
+fn write_pending_game_data(data: &PendingGameData) -> crate::tasks::storage::StorageResult<()> {
     match data {
         PendingGameData::TetrisOptions(v) => try_queue_flash_write(TETRIS_OPTIONS_KEY, v),
         PendingGameData::SnakeOptions(v) => try_queue_flash_write(SNAKE_OPTIONS_KEY, v),
         PendingGameData::UncleWormOptions(v) => try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, v),
-        PendingGameData::MinesweeperOptions(v) => {
-            try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v)
-        }
-        PendingGameData::BlockDudeProgress(v) => {
-            try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v)
-        }
+        PendingGameData::MinesweeperOptions(v) => try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v),
+        PendingGameData::BlockDudeProgress(v) => try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v),
         PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
         PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
         PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),

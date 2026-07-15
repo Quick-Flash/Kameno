@@ -65,6 +65,12 @@ impl SnakeSize {
     }
 }
 
+/// Options-page row indices — size, edge mode, then back.
+pub const ITEM_COUNT: usize = 3;
+pub const ITEM_SIZE: usize = 0;
+pub const ITEM_EDGES: usize = 1;
+pub const ITEM_BACK: usize = 2;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SnakeOptions {
     pub size: SnakeSize,
@@ -76,5 +82,21 @@ impl SnakeOptions {
     /// Label for the edge mode, for the options page.
     pub fn edge_label(self) -> &'static str {
         if self.wrap { "WRAP" } else { "WALLS" }
+    }
+
+    /// Adjusts the option at `item` one step. Edge mode ignores `up` — it's
+    /// a plain toggle.
+    pub fn adjust(&mut self, item: usize, up: bool) {
+        match item {
+            ITEM_SIZE => {
+                self.size = if up {
+                    self.size.next()
+                } else {
+                    self.size.prev()
+                };
+            }
+            ITEM_EDGES => self.wrap = !self.wrap,
+            _ => {}
+        }
     }
 }

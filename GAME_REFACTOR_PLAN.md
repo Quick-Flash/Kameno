@@ -422,6 +422,680 @@ methods wherever possible, and consolidated the score-submission boilerplate.
 - Per-game `renderer/*.rs` submodules — still contain input handlers and
   session init for framework-coupled games (Celeste, Celeste2, Arduventure)
 
+**Scope note (added retroactively):** "COMPLETE" above means the
+`GameSession`-level dispatch (`is_over`, `visual_key`, `handle_game_endings`)
+was fully unified — it does not mean `renderer.rs` was free of per-game
+match statements. A 2026-07 audit found several more, unrelated to
+`GameSession`, still hardcoding per-game logic: options-field adjust, the
+start-menu `FocusTrigger` routing, `GameScores` header/unit metadata, and
+some `GamePlay` dirty-row bookkeeping. See Phase 8.
+
+### Phase 8: Renderer cleanup, round 2 (in progress)
+Same spirit as Phase 7 — move per-game *data* and *field logic* out of
+`renderer.rs`'s match statements, without disturbing the framework-coupled
+parts (session init, PICO-8/Arduboy raw-framebuffer draws, incremental
+redraw state machines) that still legitimately need to live there or need a
+bigger design change first (see Open Question 2).
+
+**Done:**
+- `GameId::scores_meta()` (`games/src/lib.rs`) returns each game's
+  `GameScores` header/sub_unit/show_level. Collapsed a 72-line 9-way
+  `Model::Points { .. }` match in `render()` to one lookup + the
+  Tetris-sprint special case.
+- `<Game>Options::adjust(&mut self, item: usize, up: bool)` now lives next
+  to each Options struct (`tetris/options.rs`, `snake/options.rs`,
+  `uncleworm/options.rs`, `minesweeper/options.rs`), with the `ITEM_*` row
+  constants moved there too (`options_page.rs` re-exports them so nothing
+  else breaks). `game_option_adjust` in `renderer.rs` collapsed from ~90
+  lines of hand-matched field mutation to a 4-line dispatch. Also testable
+  from `games`' host test suite now, independent of rendering.
+- `GameId::menu_items() -> &'static [MenuItemKind]` (`games/src/lib.rs`)
+  declares each game's start-menu rows (`Start`/`Sprint`/`Options`/
+  `Scores`/`Levels`); the framework appends BACK itself. The ~110-line
+  9-way `(MenuState::GameMenu, MenuAction::FocusTrigger)` match — previously
+  a nested per-game match repeating the same 4-5 routing patterns —
+  collapsed to one generic match over `MenuItemKind` (~30 lines), with
+  Block Dude's one real exception (resetting `bd.level` on Start) folded in
+  as a single conditional rather than a duplicated arm. `game_menu_items()`
+  is now `self.active_game.menu_items().len() + 1`.
+- Collapsed 4 byte-for-byte-identical `GamePlay` dirty-row arms (Snake,
+  Game2048, UncleWorm, BlockDude — each just set
+  `dirty_rows = Some((0, DISPLAY_HEIGHT))`) into one `A | B | C | D` arm.
+- Extracted `IncrementalRedraw<T>` (private to `renderer.rs`) — the
+  `needs_full`/`prev_tail: T`/`prev_len`/`prev_stamp` bookkeeping that was
+  byte-identical between the `Snake` and `UncleWorm` `GameSession` variants
+  (`T` = `(i8,i8)` vs `(i16,i16)`), including matching init and
+  full-vs-incremental-repaint logic in `ensure_session` and the `GamePlay`
+  draw dispatch. UncleWorm keeps its 3 extra fields (`prev_level`,
+  `prev_apple`, `prev_complete`) alongside `redraw` — those aren't shared
+  with Snake, so they weren't folded in. This one didn't shrink line count
+  much (the struct + its doc comments cost about what the 3 call sites
+  saved) — the win is a single definition of the redraw-tracking shape
+  instead of 3 places that had to stay in sync by hand. Deliberately did
+  *not* attempt to unify this with Minesweeper's redraw bookkeeping, which
+  has a different field shape (`post_game_moved`, `prev_cursor`,
+  `prev_board_stamp`, `prev_timer_s`, `prev_flag_stamp`) — forcing that
+  into the same struct would be premature abstraction for a shape that
+  doesn't actually repeat.
+
+Net so far: `renderer.rs` 3073 → 2859 lines (line count is a weak proxy
+here — several of these changes traded duplicated logic for a slightly
+larger but singular definition). All five changes verified against both
+the host test suite (`cargo test -p supren-core -p supren-games`, 359
+tests) and the `thumbv8m.main-none-eabihf` firmware target.
+
+**Explicitly not attempted (needs a design decision, not a mechanical
+move):**
+- The rest of the `GamePlay` draw-dispatch match: Snake/UncleWorm's shared
+  bookkeeping is now `IncrementalRedraw<T>` (above), but the match itself is
+  still a 9-way dispatch to different page-render functions with different
+  signatures — and Celeste/Celeste2/Arduventure defer to a raw-framebuffer
+  pass while Minesweeper has its own multi-band diff. Forcing all of these
+  together would fight the framework-coupling boundary rather than clean it
+  up. Revisit alongside Open Question 2 (`RenderTarget` abstraction).
+- Minesweeper's own `needs_full`/`post_game_moved`/`prev_cursor`/
+  `prev_board_stamp`/`prev_timer_s`/`prev_flag_stamp` bookkeeping is a
+  different shape from `IncrementalRedraw<T>` and wasn't forced to fit it.
+- `game_input`'s dispatch to `self.tetris_input(c)` etc. is already a
+  1-line-per-arm match; not worth touching on its own.
+
+**Correction to the "RenderTarget or bust" framing above:** most per-game
+*rendering* code was already moved to `games` back in Phase 2 —
+`supren-core/ui/pages/*.rs` are 7-8 line re-export shims (`pub use
+supren_games::tetris::render::*;`). What's left in `renderer.rs` is either
+(a) dispatch + hardware-specific dirty-region/double-buffer bookkeeping,
+which legitimately belongs in `supren-core` and shouldn't move to the
+`no_std`/host-testable `games` crate, or (b) genuine leftover game logic —
+which doesn't need a `RenderTarget` abstraction to fix, just finishing the
+`GamePlugin` wiring already used by 5 of 9 games. Found and fixed one
+instance of (b):
+
+- **Minesweeper's active-gameplay input was implemented twice.** The live
+  copy was hand-written in `supren-core/ui/renderer/minesweeper.rs`
+  (`move_cursor`/`reveal`/`chord_reveal`/`toggle_flag`/`zoom`, called
+  directly against `Minesweeper`). A second, *dead* copy already existed in
+  `games/src/minesweeper/plugin.rs`'s `GamePlugin::handle_input` — never
+  called anywhere (`GameSession::Minesweeper` dispatched straight to the
+  renderer's own handler) — with a latent bug: `now_ms` was hardcoded to
+  `0` because `GameControls` had no timestamp field, which would have
+  recorded the wrong `end_ms` (used for the post-game elapsed-time display)
+  had it ever been wired up.
+  - Added `now_ms: u64` to `GameControls` (`games/src/plugin.rs`), threaded
+    through from `Instant::now().as_millis()` at all 6 `to_game_controls`
+    call sites (harmless no-op for the 5 games that don't need it).
+  - Fixed the dead copy's `now_ms` bug and made it the live one:
+    `minesweeper_input` now handles only the post-game branch (board
+    panning, zoom, retry — genuinely renderer-side, since it interacts with
+    `needs_full`/`post_game_moved` overlay-dismissal bookkeeping) and falls
+    through to `GamePlugin::handle_input` for active gameplay, matching the
+    other 5 standard games.
+  - `renderer/minesweeper.rs`: 117 → 71 lines, zero duplicate logic
+    remaining.
+
+### Phase 9: Consolidate per-game persistent state ✅ COMPLETE
+
+Prompted by a step back to ask whether all this per-game state could be
+organized better. Answer: the *live session* was already correctly
+organized (the `GameSession` enum — one game resident at a time, which is
+right for a `no_std` device with a fixed RAM budget; see Open Question 1
+for why that part isn't changing). What was actually scattered was each
+game's *persistent extras* — options, save slots, Block Dude's best-moves —
+spread across six unevenly-shaped `UiRenderer` fields (four separate
+`OptState<T>` fields, a `GameSaves` struct awkwardly holding two games'
+save slots together plus a third game's pending-load floating outside it,
+and a fully separate `BlockDudeState`).
+
+**Done:**
+- Generalized `OptState<T>` → `Persisted<T>` (same val/backup/pending
+  shape) and reused it for save slots and Block Dude's progress, not just
+  options — `backup` simply goes unused for those (harmless; avoided adding
+  a second near-identical wrapper type for a difference that doesn't
+  matter).
+- One struct per game with persistent extras, defined in that game's
+  existing `ui/renderer/<game>.rs` file (which already held its input
+  handler): `TetrisPersist`, `SnakePersist`, `UncleWormPersist`,
+  `MinesweeperPersist` (each just `{ options: Persisted<T> }`),
+  `BlockDudePersist` (`{ level, sel, progress: Persisted<BlockDudeProgress>
+  }` — `level`/`sel` are UI nav state, not persisted, so they stay plain
+  fields), `CelestePersist`/`Celeste2Persist` (`{ saves: Persisted<T>,
+  pending_load: Option<Checkpoint> }`), `ArduventurePersist` (`{
+  pending_load: Option<ArduventureSaveSlots> }` — this game's full slots
+  array round-trips through the live session instead of staying resident,
+  unlike Celeste/Celeste 2).
+- `UiRenderer`'s field list: 6 unevenly-shaped fields → 8 uniform ones
+  (`tetris`, `snake`, `worm`, `ms`, `bd`, `celeste`, `celeste2`, `ardu`),
+  one per game. `GameSaves` and the old `BlockDudeState` are deleted.
+- `display.rs`/`storage.rs` untouched — flash keys, `PendingGameData`, and
+  the 8 `set_*` load calls all keep their signatures; this was scoped to
+  how `UiRenderer` stores data internally, not the persistence wire format.
+- Migrated one game at a time (Tetris → Snake → UncleWorm → Minesweeper →
+  Block Dude → Celeste/Celeste2/Arduventure together), verifying build +
+  test after each step. Zero behavior change — pure rename-and-relocate.
+
+Net: `renderer.rs` 2859 → 2864 lines (roughly flat — this was about
+*where* things live and how uniformly they're shaped, not raw line count).
+Verified against the host test suite (359 passing) and the
+`thumbv8m.main-none-eabihf` firmware target after every step.
+
+**Explicitly out of scope, revisit separately:** the `GameSession`
+live-session enum itself, and macro-generating it (Open Question 1).
+
+### Phase 10: GameRequest + Celeste/Celeste2 menu-logic migration ✅ COMPLETE
+
+Prompted directly by the user: real *game logic*, not just persistence
+bookkeeping, was still stuck outside the games crate — specifically
+Celeste and Celeste 2's title/pause/save-slot menu cursor navigation
+(~500 combined lines), written directly against `self.menu_system`/
+`self.session` in `supren-core` because `GameRequest` (the trait's
+mechanism for a game to signal framework intent) was scaffolded with only
+`None`/`GameOver(ScoreEntry)` — every one of the 9 `handle_input` impls
+returned `None` unconditionally, and every call site discarded it.
+
+The user also asked for a thin per-game wrapper covering screen, sound,
+and buttons. Investigation found buttons already thin (`GameControls`) and
+screen already thin for Celeste/Celeste2 specifically — `games/src/
+celeste/pico8.rs`'s `Pico8` trait already covers rendering + input +
+audio-stub methods, just not yet applied to the menu code. The 6 "standard"
+games render via embedded-graphics/matrix_gui widgets and will be
+re-themed away from that "at some point" (separate, later work) — this
+phase does not touch that, since inventing a screen abstraction for an
+unspecified future redesign would be guessing at requirements.
+
+**Done:**
+- Extended `GameRequest` (`games/src/plugin.rs`) with `Resume`, `Restart`,
+  `Quit`, `OpenSaveUi(SaveUiMode)`, `PlaySound(u16)`. `SaveUiMode` moved
+  into the games crate alongside it. `PlaySound` is intentionally a no-op
+  on the framework side — DFPlayer is being replaced, so this is purely
+  the interface, letting game code be written against it now without
+  building throwaway plumbing to a driver on its way out.
+- Moved `render_title_menu`, `render_title_menu_c2`,
+  `render_pause_overlay` (shared verbatim by both games),
+  `render_save_slots`, `render_save_slots_c2` from `supren-core/ui/pages/
+  celeste.rs` into new `games/src/celeste/menu.rs` /
+  `games/src/celeste2/menu.rs` (`#[cfg(feature = "render")]`-gated,
+  matching every other game's `menu.rs`) — verbatim moves, since they
+  already drew *only* through the `Pico8` trait with zero `supren-core`
+  dependency.
+- Added `title_sel`/`pause_sel` fields and `title_input`/`pause_input`
+  inherent methods (not part of `GamePlugin` — a different calling
+  context than active gameplay) to `CelesteGame` and `Celeste2Game`,
+  porting the cursor-nav logic verbatim. The item-index constants
+  (`TITLE_ITEM_*`/`PAUSE_ITEM_*`) live in each game's `mod.rs`
+  unconditionally (not render-gated), since input logic needs them
+  independent of whether rendering is compiled. Added 6 new host tests
+  (3 per game) exercising cursor wrap-around and each menu item's
+  `GameRequest`.
+- `renderer/celeste.rs`/`celeste2.rs`'s title/pause input handlers
+  shrank to: build `GameControls`, call the game's new method, interpret
+  the returned `GameRequest` (`Quit`→leave to games list, `Restart`→drop
+  session + back to title, `Resume`→unpause, `OpenSaveUi`→open the
+  picker). `back`-always-resumes stays a renderer-side shortcut checked
+  before the game is even consulted, since it's a generic convention, not
+  game-specific. The save-slot *picker's own navigation* stays in
+  `supren-core` deliberately — it operates on `Persisted<CelesteSaveSlots>`
+  (see Phase 9), which is framework-owned, same category as
+  `GameScores`/`ProfileSelect`.
+- `GameSession::Celeste`/`Celeste2` lost their `title_sel`/`pause_sel`
+  fields (now owned by the game structs themselves).
+- `supren-core/ui/pages/celeste.rs` now holds only what's genuinely
+  hardware-specific: `render_borders`, `game_screen_target`,
+  `RawPixelBytes`.
+
+Net: `renderer/celeste.rs` + `renderer/celeste2.rs` + `ui/pages/celeste.rs`
+837 → 562 combined lines in `supren-core`; the removed logic didn't
+vanish, it relocated to the games crate (`celeste/menu.rs`,
+`celeste2/menu.rs`, the two games' `title_input`/`pause_input`) where it's
+now host-testable independent of rendering — 6 new tests there (289 → 295
+in the games crate alone; 366 total across `cargo test -p supren-core -p
+supren-games`'s test binaries), both compile targets clean throughout.
+
+**Elevated risk, unlike everything else this session:** this is the first
+change altering real player-facing control flow (title-menu and
+pause-menu navigation, save/load triggering) rather than pure internal
+data relocation. Recommend a manual playthrough of Celeste's title screen,
+pause menu, and save/load flow (and the Celeste 2 equivalents) on actual
+hardware before this ships — no display to verify against here.
+
+**Explicitly out of scope, revisit separately:** the "standard" games'
+screen/sound wrapper (deferred to their eventual re-theme away from
+matrix_gui widgets), and any real DFPlayer wiring for `PlaySound` (the
+driver itself is being replaced).
+
+**Follow-up (same session):** while doing the above, found the same
+dead-code pattern as the Minesweeper fix (Phase 8) in both Celeste games'
+`GamePlugin::handle_input` — it computed the PICO-8 button bitmask but
+discarded it (`let _ = btns;`) because `buttons: u8` lived on
+`GameSession::Celeste`/`Celeste2` in the renderer, not on `CelesteGame`/
+`Celeste2Game`, so `celeste_input`/`celeste2_input` still hand-rolled the
+identical latching logic instead of calling the trait. Fixed the same way:
+moved `buttons` onto the game structs (reset in both `new()` and
+`reset()` — the latter was also missing a `title_sel`/`pause_sel` reset
+from the Phase 10 work above, fixed as a drive-by), `handle_input` now
+sets `self.buttons` for real, and `celeste_input`/`celeste2_input` +
+`update()`'s tick arm were rewired to use it. `celeste_input`/
+`celeste2_input` are now as thin as Tetris/Snake/2048/UncleWorm/
+Arduventure's. All 9 games' `GamePlugin::handle_input` impls are live now
+— no more dead trait plumbing anywhere in the games crate.
+
+### Phase 11: Relocate ensure_session/tick/render dispatch per game ✅ COMPLETE
+
+Prompted directly: "lots of code in renderer.rs that calls to games, lots
+of code that is just duplicated for each game we add." Asked for a "full
+registry" — session construction, tick, and render dispatch collapsed.
+
+Explored macro-generating `ensure_session`/tick/render (mirroring
+`define_settings!`, this codebase's existing proc-macro precedent).
+Rejected: `define_settings!` works because settings are homogeneous
+key-value fields; games aren't — `ensure_session`'s 9 bodies construct
+genuinely different `Options` types and bookkeeping shapes, and render's 9
+bodies span three incompatible paradigms (embedded-graphics widgets,
+PICO-8 raw pixels, Arduboy mono framebuffer). A macro splicing
+caller-supplied blocks into a generated function hits real `macro_rules!`
+hygiene footguns (spliced fragments referencing locals like `ui`/
+`dirty_rows` established by the generated signature) for a risk/reward
+that isn't there at 9 call sites — and macro-expanded code is harder to
+step through on a path (rendering) with no hardware in this loop to catch
+a subtle bug.
+
+**What actually delivers "one place to touch per game" without that
+risk:** moved each game's substantial `ensure_session`/tick/render body
+out of the central match arm into a method (or, where a live borrow of
+`self` was already in scope — see below — a free function) in that game's
+own `ui/renderer/<game>.rs`, exactly the pattern already used this session
+for `XPersist`/`X_input`/`init_X_session`. Trivial arms (Tetris's and
+Game2048's single render call, three no-op tick arms, BlockDude's 2-line
+render, the already-condensed dirty-rows match from Phase 8) stayed
+inline — extracting a one-liner would add indirection without removing
+complexity.
+
+**Done:**
+- `ensure_session`: all 9 games now have a `build_<game>_session`
+  method (Celeste/Celeste2 keep their existing `init_*_session`, which set
+  `self.session` directly since they need `Instant::now()` + `Pico8Screen`
+  init inline). The central function is now a 12-line dispatch table, one
+  line per game.
+- Tick dispatch: Celeste, Celeste 2, Arduventure got `tick_celeste`/
+  `tick_celeste2`/`tick_arduventure` methods (the other 6 arms were
+  already a bare `s.tick(now_ms)` or `{}`, left inline).
+- `GamePlay` draw dispatch: Snake, Uncle Worm, and Minesweeper's
+  incremental-redraw logic (~16-35 lines each) moved out. **Hit a real
+  borrow-checker wall here** — `ui` (the widget-rendering handle) holds an
+  immutable borrow of `self` via `back_page_ws`, so a `&mut self` method
+  can't be called while `ui` is alive (the compiler can't see that the
+  method only touches `self.session`/`self.scores`, disjoint from
+  whichever `self.*_rs` field `back_page_ws` borrowed). Original inline
+  code worked because same-function disjoint-field access is fine under
+  NLL; a method call erases that. Fixed by making these three **free
+  functions** (`snake::render_snake_gameplay`, etc.) taking
+  `&mut Option<GameSession>` and a precomputed `best: u32` instead of
+  `&mut self` — sidesteps the conflict entirely, verified by the compiler
+  immediately (not a hypothetical — this broke the build on the first
+  attempt at the naive `&mut self` version).
+- The three raw-framebuffer passes (Celeste, Celeste 2, Arduventure —
+  ~30 lines each) moved into `render_celeste_raw`/`render_celeste2_raw`/
+  `render_arduventure_raw` methods. These run *after* `ui`'s borrow of
+  `fbuf` ends, so ordinary `&mut self` methods work fine there — no
+  free-function workaround needed.
+
+Net: `renderer.rs` 2841 → 2611 lines; `ui/renderer/*.rs` 815 → 1073 lines
+(the difference relocated, not deleted — same accounting as every prior
+phase). Zero behavior change (pure code motion, each body moved verbatim);
+366 tests passing, both compile targets clean at every step.
+
+**Follow-up (same session):** the user immediately flagged `GameSession::
+is_over`/`visual_key` as still visibly redundant — two 9-arm matches with
+the exact same shape (`Self::X(...) => thing.trait_method(...)`), unlike
+`ensure_session`/tick/render's arms which genuinely differ per game. This
+one *was* fixable: `GamePlugin` couldn't back a `dyn GamePlugin` (its
+`Options` associated type differs per game, and `new_session` returns
+`Self`), which is why every generic query on it had to go through a
+per-variant match instead of a trait object. Added `GameFrame` — a small
+object-safe sub-trait with just `is_frozen`/`visual_key` (no associated
+types, no `Self`-returning methods), blanket-implemented for every
+`GamePlugin` for free. `GameSession` gained one `fn game(&self) -> &dyn
+GameFrame` method holding the single 9-arm match; `is_over`/`visual_key`
+are now one-line calls through it. `&dyn GameFrame` is a bare reference,
+not `Box<dyn>` — no allocator needed, fine for `no_std`. Compiled clean on
+the first attempt; 366 tests still pass, both targets clean.
+
+This is the one instance this session where the "duplication" was purely
+an artifact of the trait not being object-safe, not a genuine per-game
+difference — worth remembering as the pattern to reach for if more
+generic-but-currently-matched queries show up later: can a small
+object-safe sub-trait absorb the match, or does the logic genuinely differ
+per game (in which case a match, or per-game methods à la Phase 11, is
+correct and matching it further would be the wrong move).
+
+### Phase 12: Three more things that could actually move ✅ COMPLETE
+
+The user pushed a third time on `ui/renderer/` — asked for an itemized
+audit rather than another general defense. Went through all 1073 lines of
+`ui/renderer/*.rs` and split them into genuinely irreducible (constructing
+`GameSession` itself, `menu_system.goto_page` navigation, `fbuf`/
+`DrawTarget` hardware bridging, `Persisted<T>`'s edit/cancel + flash-queue
+machinery — all real crate-boundary reasons, not laziness) versus three
+things that just hadn't had the Phase-10-style treatment applied yet:
+
+1. **Arduventure's tick bypassed `GameRequest` entirely** — `tick_arduventure`
+   called `game.take_exit_request()` then did `self.session = None;
+   self.menu_system.goto_page(...)` directly, instead of the game emitting
+   an intent. `GamePlugin::tick` only returned `bool`, unlike
+   `handle_input`'s `(bool, GameRequest)`. Widened `tick`'s signature to
+   match (updated all 9 impls — 8 are a mechanical `(x, GameRequest::None)`
+   wrap), and `ArduventureGame::tick` now returns `GameRequest::Quit`
+   when its own in-game menu's exit is requested. `tick_arduventure`
+   collapsed to a 4-line request interpretation, calling `GamePlugin::tick`
+   for real instead of the game's inherent `advance`/`take_exit_request`
+   directly.
+2. **Block Dude's won-state input was still hand-rolled in supren-core** —
+   the "any button advances the level, or (none left) go to the menu"
+   check. Added `GameRequest::OpenMenu` (generic: "return to this game's
+   own `GameMenu` page", the standard-game counterpart to `Quit`'s "leave
+   to the games list" for self-managed games) and moved the won-state
+   branch into `BlockDude::handle_input`. `blockdude_input` shrank to
+   interpreting `OpenMenu` and recording progress — both genuinely
+   framework-side (page nav, flash queue).
+3. **`Pico8State` lived as a sibling field on `GameSession::Celeste`/
+   `Celeste2`, not inside `CelesteGame`/`Celeste2Game`**, despite being a
+   plain-data games-crate type already. Moved it in. Real complication:
+   `draw`/`init`/`advance` all take `p8: &mut dyn Pico8` as an *external*
+   parameter (the caller needs continued access to the same screen
+   afterward, e.g. to draw a pause overlay on top of `draw()`'s output
+   without a fresh call) — so naively borrowing `&mut self.pico8` to build
+   a screen and then calling another `&mut self` method on the same game
+   hits the identical borrow conflict Phase 11 hit with `ui`. Fixed with a
+   copy-out/copy-back: `Pico8State` is `Copy` and ~25 bytes, so `let mut
+   pico8 = game.pico8; /* build screen from &mut pico8, use it */
+   game.pico8 = pico8;` sidesteps the conflict for free. Added
+   `CelesteGame::tick`/`Celeste2Game::tick` (self-contained — nothing else
+   needs the screen after a tick, unlike draw) using this pattern
+   internally; `render_celeste_raw`/`render_celeste2_raw`/
+   `celeste_title_input`/`celeste2_title_input`/`init_celeste_session`/
+   `init_celeste2_session` apply the same pattern at their own call sites.
+   `GameSession::Celeste`/`Celeste2` lost the `pico8` field.
+
+Net: not a line-count win (the copy-out/copy-back lines roughly offset
+what moved) — the actual win is `GameSession`'s two PICO-8 variants
+shrinking to 3 fields each (`game`, `save_ui`, `save_sel`, down from 4),
+`tick_celeste`/`tick_celeste2` going from manual pico8-threading to a
+single `game.tick(now_ms)` call, and Arduventure/BlockDude's tick/input
+now going through the same `GameRequest`-mediated path as everything else
+instead of being one-off exceptions. 366 tests passing, both targets clean
+throughout.
+
+### Phase 13: Push all remaining session bookkeeping into the game structs ✅ COMPLETE
+
+Prompted by a direct challenge: "make all the logic live in the games
+crate, even if we have to rewrite some things." Auditing every field
+still left on `GameSession` after Phase 12 showed the same shape as that
+phase's `Pico8State` finding: every field that wasn't the game struct
+itself was plain data with zero hardware dependency —
+`IncrementalRedraw<T>` (Snake/Uncle Worm's incremental-redraw
+bookkeeping), Minesweeper's 6 tracking fields, Arduventure's
+`needs_full`, Celeste/Celeste 2's `save_ui`/`save_sel`. Moved all of it
+into the respective game struct in `games`, one game at a time
+(mechanical, no self-borrow conflict this time — these are plain fields
+read/written through a single `&mut` reference, not a screen borrowed
+from a sibling field while calling another `&mut self` method):
+
+- `IncrementalRedraw<T>` itself relocated from a private struct in
+  `supren-core/renderer.rs` to `games/src/plugin.rs`, alongside
+  `GameControls`/`GameRequest`/`SaveUiMode` — generic, no hardware
+  dependency, shared by two games.
+- Snake gained `pub redraw: IncrementalRedraw<(i8, i8)>`.
+- Uncle Worm gained `redraw`, `prev_level`, `prev_apple`, `prev_complete`.
+- Minesweeper gained `needs_full`, `post_game_moved`, `prev_cursor`,
+  `prev_board_stamp`, `prev_timer_s`, `prev_flag_stamp`.
+- Arduventure gained `needs_full`.
+- Celeste and Celeste 2 each gained `save_ui: Option<SaveUiMode>`,
+  `save_sel: usize` — `GameRequest::OpenSaveUi`'s handler in
+  `celeste_title_input`/`celeste_pause_input` (and the Celeste 2
+  equivalents) now writes `game.save_ui`/`game.save_sel` directly instead
+  of re-matching `self.session.as_mut()` a second time.
+
+Every `GameSession` variant collapsed to a plain `GameId(ConcreteType)`
+tuple — Tetris/2048/BlockDude's shape from before, now uniform across all
+9 games:
+
+```rust
+enum GameSession {
+    Tetris(TetrisSession),
+    Snake(Snake),
+    Game2048(Game2048),
+    UncleWorm(UncleWorm),
+    BlockDude(BlockDude),
+    Celeste(CelesteGame),
+    Minesweeper(Minesweeper),
+    Arduventure(ArduventureGame),
+    Celeste2(Celeste2Game),
+}
+```
+
+What stayed, deliberately — this is treated as a permanent, principled
+boundary now, not the next target:
+
+1. **Hardware framebuffer bridging** (`DrawTarget`, `RawFrameBuf`) —
+   `games` must stay host-testable without a real display.
+2. **App-wide page navigation** (`MenuState`, `menu_system`) — spans
+   Settings/Calibration/ProfileSelect, not just games.
+3. **Flash-backed persistent *values*** (the actual `CelesteSaveSlots`/
+   `TetrisOptions` data) — must outlive any live session, since you can be
+   on the options page with no game running at all.
+
+Explicitly deferred, not part of this pass: the `Persisted<T>` wrapper
+*type* (val/backup/pending) could itself move to `games` as a portable
+utility even though the *fields* (`tetris_opts: Persisted<TetrisOptions>`)
+stay on `UiRenderer` — smaller and more debatable than the rest of this
+phase, worth a separate conversation.
+
+Net: `GameSession`'s enum definition dropped from ~65 lines with six
+struct-shaped variants down to 9 lines, all tuple variants;
+`GameSession::game()`'s dispatcher is now 9 near-identical one-line arms
+(a small `macro_rules!` to generate it would be low-risk now that every
+arm has the same shape, unlike the heterogeneous per-game match arms
+Phase 11 rejected macro-generating — flagged as optional polish, not
+done here). 366 tests passing, `cargo xtask clippy` clean on every crate
+(host and both embedded feature sets), both targets clean throughout.
+
+### Phase 14 & 15: Drop matrix_gui from game rendering; pilot a self-contained `GamesHost` 📋 PLANNED — NOT STARTED
+
+Approved plan, not yet implemented (picking this up on another device).
+Full plan also lives at `/home/quickflash/.claude/plans/sharded-spinning-meadow.md`
+on the machine that planned it, but that path is local/ephemeral — this
+section is the durable copy.
+
+#### Context
+
+Phases 1–13 pushed every piece of *game state* out of `supren-core` into
+`games` — `GameSession` is now nine uniform `GameId(ConcreteType)`
+tuples. The next round of discussion pushed further, on the two things
+still splitting game logic across the crate boundary:
+
+1. Standard games (Tetris/Snake/2048/UncleWorm/BlockDude/Minesweeper)
+   still render through `matrix_gui::Ui`, unlike Celeste/Celeste2/
+   Arduventure, which already own their drawing outright.
+2. Every game's input/tick/render/persist glue is still hand-duplicated
+   across nine `supren-core/src/ui/renderer/*.rs` files, each translating
+   `UIControls`→`GameControls`, matching `GameSession`, and reaching into
+   `self.menu_system`/`self.<game>.saves` directly.
+
+The chosen mechanism for (2) is a wrapper struct living entirely in
+`games` — one enum of concrete game states, called via a couple of plain
+data-in/data-out methods — rather than a hardware trait injected into
+games (which would force `dyn`-safety compromises: byte-level storage, no
+generic methods, function-pointer dispatch tables). Two research passes
+grounded exactly how big each half is:
+
+- **matrix_gui is barely load-bearing today.** `Ui::draw()` does nothing
+  but forward to the wrapped `DrawTarget`
+  (`matrix-gui-0.3.0/src/ui.rs:890-897`, `436-439`); `free_form_region!`
+  is a zero-cost `const fn` macro (`region.rs:213-257`), not runtime
+  state. Every per-game render file (`games/src/{blockdude,game2048,
+  minesweeper,snake,tetris,uncleworm}/{render,menu,options_page,theme}.rs`
+  — 22 files) and the three shared per-game chrome pages in supren-core
+  (`game_scores.rs`, `game_pause.rs`, `game_initials.rs`) use `Ui` purely
+  as this passthrough, with their own hand-rolled `usize` selection
+  fields already (`pause_sel`, `tmenu_sel`, `gopt_sel` on `UiRenderer`) —
+  not matrix_gui's `FocusState`. Real `FocusState` usage is exactly three
+  files: `nav_menu.rs`, `settings.rs`, `games.rs` (main menu, settings top
+  level, the games picker) — genuinely app-wide chrome, out of scope
+  here. So removing matrix_gui from game rendering is a **mechanical
+  type/call-site swap**, not new drawing-primitive design —
+  `embedded_graphics` + `multi_mono_font` (already used for all actual
+  text/rect drawing) work against any `DrawTarget`.
+  - Confirmed API shape for the swap: `Ui::draw(&mut self, item: &impl
+    Drawable<Color = COL>) -> GuiResult<()>` just calls
+    `self.painter.draw(item)` (`ui.rs:890-897`); `Ui::new(drawable: &mut
+    DRAW, bounds, widget_states, style)` (`ui.rs:629-644`) wraps a plain
+    `DRAW: DrawTarget`. So every `ui.draw(&item)` call site inverts to
+    embedded-graphics' native `item.draw(target)?` against the
+    already-existing `DRAW` the caller passes in today — no new type
+    needed.
+- **Persistence already flows as typed values**, not bytes:
+  `PendingGameData` (an enum of concrete per-game option/save types) and
+  `Persisted<T>` already exist in `supren-core/ui/renderer.rs`, drained by
+  the display task into `try_queue_flash_write`/`store_item`
+  (`storage.rs`). Since `GamesHost` is a concrete struct, not a `dyn`
+  trait, there's no reason to flatten this to bytes — it can hand back the
+  same typed values.
+- **Celeste/Arduventure already prove "own logic, borrow a destination
+  buffer only when drawing."** Neither owns a full private RGB565
+  framebuffer (240×320×2 = 150 KB — infeasible to duplicate per game
+  alongside the display's own double buffer); `Pico8Screen`/`ScreenTarget`
+  and `Framebuffer::blit_to_rgb565` both take a caller-supplied
+  destination at draw time. So `GamesHost` can be pure data in/out for
+  **input and logic**, but `draw()` keeps taking a destination reference —
+  this is not new, it's generalizing what already ships.
+
+Two independent changes fall out of this, sequenced by risk: a broad,
+mechanical, low-risk sweep (matrix_gui removal, all six standard games at
+once, since it's the same swap everywhere) before a narrow, novel,
+higher-risk pilot (the `GamesHost` wrapper pattern, proven on Snake only
+before touching the other eight).
+
+#### Phase 14 — Drop matrix_gui from per-game rendering
+
+Mechanical, no behavior change, no new abstractions.
+
+**Scope:** the 22 files under `games/src/{blockdude,game2048,minesweeper,
+snake,tetris,uncleworm}/{render,menu,options_page,theme}.rs`, plus
+supren-core's three shared per-game chrome pages (`game_scores.rs`,
+`game_pause.rs`, `game_initials.rs`). Celeste/Celeste2/Arduventure's
+render code already has zero matrix_gui dependency — untouched. App-wide
+chrome (`nav_menu.rs`, `settings.rs`, `games.rs`, `main_menu.rs`,
+`profile_select.rs`, `settings_group.rs`, `about.rs`, `calibration.rs`) is
+**out of scope** — not games, `matrix-gui` stays a `supren-core`
+dependency for these regardless of anything else in this plan.
+
+**Change, per file:** swap the `ui: &mut Ui<'_, D, Rgb565>` parameter for
+the caller's underlying `D: DrawTarget<Color = Rgb565>` directly (no new
+type needed — confirmed above that `Ui` added nothing but the
+passthrough), and invert each `ui.draw(&item)` call to
+`item.draw(target)?` (embedded-graphics' native `Drawable::draw`
+convention — behaviorally identical, since that's what `Ui::draw` was
+already doing underneath). Replace `matrix_gui::free_form_region!` block
+declarations with plain `const fn`/`Rectangle::new(...)` constants. At
+each supren-core call site, stop constructing `Ui::new(d)` and pass the
+real framebuffer target straight through.
+
+**Payoff:** `matrix-gui` drops out of `games/Cargo.toml`'s `render`
+feature entirely (it was the only thing pulling it in there).
+
+**Verify:** `cargo check`/`cargo test -p supren-core -p supren-games`
+(366 passing, unchanged — pure signature/call-site mechanics), `cargo
+check -p supren --target thumbv8m.main-none-eabihf`, `cargo xtask
+clippy`. Since this touches every standard game's render path, also do a
+manual on-device pass (`cargo xtask build-release-deploy`) clicking
+through each of the six games' board, HUD, menu, options, pause, and
+scores screens to confirm pixel-identical output.
+
+#### Phase 15 — `GamesHost` pilot (Snake only)
+
+New pattern, deliberately scoped to one small game before deciding
+anything about the other eight.
+
+**New file:** `games/src/host.rs` (or similar). Shape:
+
+```rust
+enum ActiveGame {
+    Snake(Snake),
+    // other 8 variants intentionally NOT added yet — see "Deferred" below
+}
+
+pub struct GamesHost {
+    active: Option<ActiveGame>,
+}
+
+pub struct UpdateOutput {
+    pub redraw: bool,
+    pub request: GameRequest,           // unchanged shape for now
+    pub pending_save: Option<PendingGameData>, // relocated from supren-core, see below
+    pub game_over: Option<ScoreEntry>,
+}
+
+impl GamesHost {
+    pub fn select(&mut self, ctx: SessionContext, opts: &SnakeOptions);
+    pub fn handle_input(&mut self, c: GameControls) -> UpdateOutput;
+    pub fn tick(&mut self, now_ms: u64) -> UpdateOutput;
+    #[cfg(feature = "render")]
+    pub fn draw(&mut self, target: &mut impl DrawTarget<Color = Rgb565>, best: u32);
+}
+```
+
+`PendingGameData` (currently private to `supren-core/ui/renderer.rs`) and
+`Persisted<T>`'s *shape* (not its flash-writing behavior — that stays put)
+move to `games`, since they're plain per-game-typed data with zero
+hardware dependency — same category of move as Phases 1–13. `SaveKey`/
+score-submission types already exist (`ScoreEntry`, `GameId`) — reused as
+is.
+
+**supren-core side:** `UiRenderer` gains one `snake_host: GamesHost`
+field. `ensure_session`/`snake_input`/the inline Snake tick arm/
+`render_snake_gameplay` in `renderer.rs` and `renderer/snake.rs` are
+replaced by three calls on `snake_host` for the `GameId::Snake` case
+specifically — `GameSession::Snake(_)` and its dispatch arms are deleted.
+The other eight games' `GameSession` variants and per-game
+`renderer/*.rs` files are **untouched** — they keep working exactly as
+today, on the pre-Phase-15 path, alongside the new Snake path. Score
+submission (`handle_game_endings`→`pending_initials_entry`/
+`pending_score`→display task's `take_pending_score`) and options
+persistence (`take_next_pending_game_data`→`PendingGameData::SnakeOptions`
+→ `try_queue_flash_write`) keep their existing flash-write mechanism
+(`storage.rs`) — only the *source* of these values moves, from
+`self.session`/`self.snake.options` to `snake_host`'s `UpdateOutput`.
+
+**Explicitly deferred, not part of this pilot:**
+- The other eight games moving into `ActiveGame`/being retired from
+  `GameSession` — decide after the pilot proves out, not before.
+- Snake owning its own pause/options/scores UI internally (shrinking
+  `GameRequest`/`MenuState`'s game-related pages) — Snake keeps using the
+  existing shared `GameMenu`/`GameOptions`/`GamePause`/`GameScores`/
+  `GameInitials` pages via `MenuState`, unchanged. This pilot proves the
+  wrapper + persistence + draw contract only, not the "games own their
+  menus" idea — that's real scope on its own, revisited once this
+  contract is validated.
+- Any change to `matrix_gui` for app-wide chrome.
+
+**Verify:** `cargo check`/`test -p supren-core -p supren-games`, `cargo
+check -p supren --target thumbv8m.main-none-eabihf`, `cargo xtask
+clippy`. Because this changes the actual flash-persistence code path for
+real (not just render mechanics), do a manual on-device round trip
+specifically: play Snake to a qualifying score, submit initials, power
+cycle, confirm the score persisted; change a Snake option, back out,
+power cycle, confirm it persisted.
+
+#### After the pilot (not planned in detail yet)
+
+Once Phase 15 is proven on real hardware, re-plan the rollout to the
+remaining eight games — likely one at a time, reusing whatever the pilot
+settles on for `UpdateOutput`/`ActiveGame`/`PendingGameData`'s exact
+shape. Only once all nine are migrated does it make sense to revisit
+`GameSession`'s removal, `GameRequest`'s surface shrinking toward just
+`Quit` (games owning their own pause/options/scores UI), and `MenuState`
+collapsing its game-related pages down to `Games` + `GamePlay`. Flagging
+the shape of that follow-on here so it's not lost, but deliberately not
+committing to its mechanics until Phase 15's lessons are in.
+
 ## Open Questions
 
 1. **GameSession as enum vs trait object**: The `GameSession` enum forces renderer.rs

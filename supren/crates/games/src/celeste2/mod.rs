@@ -26,6 +26,8 @@ pub mod data;
 mod game;
 mod input;
 mod levels;
+#[cfg(feature = "render")]
+pub mod menu;
 mod objects;
 mod player;
 pub mod plugin;
@@ -38,6 +40,12 @@ use crate::celeste::math::{
     appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd, p8_sin, sign,
 };
 use crate::celeste::pico8::Pico8;
+use crate::celeste::{
+    PAUSE_ITEM_COUNT, PAUSE_ITEM_RESUME, PAUSE_ITEM_SAVE, TITLE_ITEM_COUNT, TITLE_ITEM_QUIT,
+    TITLE_ITEM_START,
+};
+use crate::input::ButtonAction;
+use crate::plugin::{GameControls, GameRequest, SaveUiMode};
 use input::InputState;
 
 // ── Constants ───────────────────────────────────────────────────────────
@@ -464,11 +472,27 @@ pub struct Celeste2Game {
     pub titlescreen_flash: i32,
     pub current_music: i32,
 
+    // Supren-added menu state (not part of the original game): the
+    // highlighted row in the title screen's START/LOAD/QUIT menu and the
+    // pause menu's RESUME/SAVE/QUIT menu. See `title_input`/`pause_input`.
+    pub title_sel: usize,
+    pub pause_sel: usize,
+
+    /// Save-slot picker overlay state — see `celeste::CelesteGame::save_ui`.
+    pub save_ui: Option<SaveUiMode>,
+    pub save_sel: usize,
+
     // level intro
     pub level_intro: i32,
 
     // input
     pub input: InputState,
+    /// Latest raw PICO-8 button bitmask, set by `GamePlugin::handle_input`
+    /// and applied to the `Pico8` platform each tick — see
+    /// `celeste::CelesteGame::buttons`.
+    pub buttons: u8,
+    /// The PICO-8 platform's own state — see `celeste::CelesteGame::pico8`.
+    pub pico8: crate::celeste::renderer::Pico8State,
 
     // effects
     pub snow: [Snow; MAX_SNOW],
@@ -522,8 +546,14 @@ impl Celeste2Game {
             have_grapple: false,
             titlescreen_flash: -100,
             current_music: -1,
+            title_sel: 0,
+            pause_sel: 0,
+            save_ui: None,
+            save_sel: 0,
             level_intro: 0,
             input: InputState::new(),
+            buttons: 0,
+            pico8: crate::celeste::renderer::Pico8State::new(),
             snow: [Snow::const_default(); MAX_SNOW],
             clouds: [Cloud::const_default(); MAX_CLOUDS],
             objects: const { [Object::const_default(); MAX_OBJECTS] },
@@ -562,8 +592,12 @@ impl Celeste2Game {
         self.have_grapple = false;
         self.titlescreen_flash = -100;
         self.current_music = -1;
+        self.title_sel = 0;
+        self.pause_sel = 0;
         self.level_intro = 0;
         self.input = InputState::new();
+        self.buttons = 0;
+        self.pico8 = crate::celeste::renderer::Pico8State::new();
         for s in &mut self.snow {
             *s = Snow::const_default();
         }
@@ -612,6 +646,19 @@ impl Celeste2Game {
         self.total_frames
     }
 
+    /// Advances one tick, applying the latest latched `buttons` to the
+    /// owned `pico8` platform state first. See `celeste::CelesteGame::tick`
+    /// for why `pico8` is copied out and back in around `advance()` rather
+    /// than borrowed directly.
+    pub fn tick(&mut self, now_ms: u64) {
+        self.pico8.set_buttons_raw(self.buttons);
+        let mut pico8 = self.pico8;
+        let mut screen =
+            crate::celeste::renderer::Pico8Screen::state_only(&mut pico8).with_gfx(data::gfx_pixel);
+        self.advance(&mut screen, now_ms);
+        self.pico8 = pico8;
+    }
+
     /// PICO-8 `time()` — seconds since game start at 30 fps.
     pub fn time(&self) -> f32 {
         self.total_frames as f32 / 30.0
@@ -620,6 +667,59 @@ impl Celeste2Game {
     /// Whether we're on the title screen.
     pub fn is_title(&self) -> bool {
         self.level_index == 0
+    }
+
+    /// Cursor nav + selection for the title screen's START/LOAD/QUIT menu
+    /// (see `menu::render_title_menu_c2`). Same semantics as Celeste 1's
+    /// `CelesteGame::title_input`.
+    pub fn title_input(&mut self, c: &GameControls, p8: &mut dyn Pico8) -> (bool, GameRequest) {
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.title_sel = (self.title_sel + TITLE_ITEM_COUNT - 1) % TITLE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if held(c.down) {
+            self.title_sel = (self.title_sel + 1) % TITLE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            let req = match self.title_sel {
+                TITLE_ITEM_START => {
+                    self.confirm_start(p8);
+                    GameRequest::None
+                }
+                TITLE_ITEM_QUIT => GameRequest::Quit,
+                _ => GameRequest::OpenSaveUi(SaveUiMode::Load),
+            };
+            return (true, req);
+        }
+        (false, GameRequest::None)
+    }
+
+    /// Cursor nav + selection for the pause menu's RESUME/SAVE/QUIT (see
+    /// `celeste::menu::render_pause_overlay`, shared verbatim with
+    /// Celeste 1). Same semantics as Celeste 1's `CelesteGame::pause_input`.
+    pub fn pause_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.pause_sel = (self.pause_sel + PAUSE_ITEM_COUNT - 1) % PAUSE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if held(c.down) {
+            self.pause_sel = (self.pause_sel + 1) % PAUSE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            let req = match self.pause_sel {
+                PAUSE_ITEM_RESUME => GameRequest::Resume,
+                PAUSE_ITEM_SAVE => GameRequest::OpenSaveUi(SaveUiMode::Save),
+                _ => GameRequest::Restart,
+            };
+            return (true, req);
+        }
+        (false, GameRequest::None)
     }
 
     /// Captures a checkpoint of current progress — see `save` module docs.
@@ -730,6 +830,7 @@ mod save_tests {
     use super::*;
     extern crate alloc;
     use crate::celeste::renderer::{Pico8Screen, Pico8State};
+    use crate::celeste::{PAUSE_ITEM_QUIT, TITLE_ITEM_LOAD};
 
     fn make_game(seed: u32) -> (Celeste2Game, Pico8Screen<'static>) {
         let state: &'static mut Pico8State =
@@ -849,6 +950,82 @@ mod save_tests {
             game.update(&mut screen);
         }
         assert!(!game.is_title());
+    }
+
+    fn no_input() -> GameControls {
+        GameControls {
+            up: ButtonAction::None,
+            down: ButtonAction::None,
+            left: ButtonAction::None,
+            right: ButtonAction::None,
+            a: ButtonAction::None,
+            b: ButtonAction::None,
+            x: ButtonAction::None,
+            y: ButtonAction::None,
+            center: ButtonAction::None,
+            start: ButtonAction::None,
+            back: ButtonAction::None,
+            encoder: crate::input::EncoderAction::None,
+            raw: crate::input::RawButtons::default(),
+            now_ms: 0,
+        }
+    }
+
+    #[test]
+    fn title_input_navigates_and_wraps() {
+        let (mut game, mut screen) = make_game(6);
+        assert_eq!(game.title_sel, TITLE_ITEM_START);
+        let mut c = no_input();
+        c.down = ButtonAction::Pressed;
+        let (changed, req) = game.title_input(&c, &mut screen);
+        assert!(changed);
+        assert!(matches!(req, GameRequest::None));
+        assert_eq!(game.title_sel, TITLE_ITEM_LOAD);
+
+        c.down = ButtonAction::None;
+        c.up = ButtonAction::Pressed;
+        game.title_input(&c, &mut screen);
+        assert_eq!(game.title_sel, TITLE_ITEM_START, "wraps back to the top");
+    }
+
+    #[test]
+    fn title_input_start_confirms_and_quit_requests_leaving() {
+        let (mut game, mut screen) = make_game(7);
+        let mut c = no_input();
+        c.center = ButtonAction::Pressed;
+        let (_, req) = game.title_input(&c, &mut screen);
+        assert!(matches!(req, GameRequest::None));
+        assert_eq!(game.titlescreen_flash, 50, "START confirms directly");
+
+        let (mut game2, mut screen2) = make_game(8);
+        game2.title_sel = TITLE_ITEM_QUIT;
+        let (_, req) = game2.title_input(&c, &mut screen2);
+        assert!(matches!(req, GameRequest::Quit));
+
+        let (mut game3, mut screen3) = make_game(9);
+        game3.title_sel = TITLE_ITEM_LOAD;
+        let (_, req) = game3.title_input(&c, &mut screen3);
+        assert!(matches!(req, GameRequest::OpenSaveUi(SaveUiMode::Load)));
+    }
+
+    #[test]
+    fn pause_input_navigates_and_requests() {
+        let (mut game, _screen) = make_game(10);
+        assert_eq!(game.pause_sel, PAUSE_ITEM_RESUME);
+        let mut c = no_input();
+        c.down = ButtonAction::Pressed;
+        game.pause_input(&c);
+        assert_eq!(game.pause_sel, PAUSE_ITEM_SAVE);
+
+        c.down = ButtonAction::None;
+        c.center = ButtonAction::Pressed;
+        let (changed, req) = game.pause_input(&c);
+        assert!(changed);
+        assert!(matches!(req, GameRequest::OpenSaveUi(SaveUiMode::Save)));
+
+        game.pause_sel = PAUSE_ITEM_QUIT;
+        let (_, req) = game.pause_input(&c);
+        assert!(matches!(req, GameRequest::Restart));
     }
 
     /// `checkpoint_draw`'s active-flag branch used to be a `// TODO:

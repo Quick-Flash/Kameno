@@ -16,13 +16,13 @@ pub mod plugin;
 #[cfg(feature = "render")]
 pub mod art;
 #[cfg(feature = "render")]
-pub mod theme;
-#[cfg(feature = "render")]
-pub mod render;
+pub mod levels_page;
 #[cfg(feature = "render")]
 pub mod menu;
 #[cfg(feature = "render")]
-pub mod levels_page;
+pub mod render;
+#[cfg(feature = "render")]
+pub mod theme;
 
 /// Tile values (as stored in the level maps and the live grid).
 pub const EMPTY: u8 = 0;
@@ -55,6 +55,21 @@ impl Default for BlockDudeProgress {
     fn default() -> Self {
         Self {
             best_moves: [0; NUM_LEVELS],
+        }
+    }
+}
+
+impl BlockDudeProgress {
+    /// Records `moves` as the new best for `level` if it beats the stored
+    /// one (or there was none). Returns whether it improved.
+    pub fn record_best(&mut self, level: usize, moves: u16) -> bool {
+        if let Some(best) = self.best_moves.get_mut(level)
+            && (*best == 0 || moves < *best)
+        {
+            *best = moves;
+            true
+        } else {
+            false
         }
     }
 }
@@ -450,6 +465,18 @@ mod tests {
             let g = BlockDude::new(i);
             assert!(!g.solid(g.x, g.y), "level {i} starts inside a wall/block");
         }
+    }
+
+    #[test]
+    fn record_best_only_improves() {
+        let mut p = BlockDudeProgress::default();
+        assert!(p.record_best(0, 10), "first solve always records");
+        assert_eq!(p.best_moves[0], 10);
+        assert!(!p.record_best(0, 15), "worse move-count doesn't overwrite");
+        assert_eq!(p.best_moves[0], 10);
+        assert!(p.record_best(0, 7), "fewer moves improves the record");
+        assert_eq!(p.best_moves[0], 7);
+        assert!(!p.record_best(0, 7), "tying isn't an improvement");
     }
 
     #[test]

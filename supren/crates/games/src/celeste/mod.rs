@@ -33,6 +33,8 @@
 pub mod data;
 mod game;
 pub mod math;
+#[cfg(feature = "render")]
+pub mod menu;
 mod objects;
 pub mod pico8;
 pub mod plugin;
@@ -43,12 +45,30 @@ pub use math::Pico8Rng;
 pub use pico8::Pico8;
 pub use save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
 
+use crate::input::ButtonAction;
+use crate::plugin::{GameControls, GameRequest, SaveUiMode};
 use math::{
     appr, clamp, maybe, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd,
     p8_sin, sign,
 };
 
 // ── Constants ───────────────────────────────────────────────────────────
+
+/// Row indices into the title screen's START/LOAD/QUIT menu (see
+/// `menu::render_title_menu` and `CelesteGame::title_input`). Not
+/// render-gated: input handling needs these independent of whether
+/// rendering is compiled.
+pub const TITLE_ITEM_START: usize = 0;
+pub const TITLE_ITEM_LOAD: usize = 1;
+pub const TITLE_ITEM_QUIT: usize = 2;
+pub const TITLE_ITEM_COUNT: usize = 3;
+
+/// Row indices into the pause menu's RESUME/SAVE/QUIT (see
+/// `menu::render_pause_overlay` and `CelesteGame::pause_input`).
+pub const PAUSE_ITEM_RESUME: usize = 0;
+pub const PAUSE_ITEM_SAVE: usize = 1;
+pub const PAUSE_ITEM_QUIT: usize = 2;
+pub const PAUSE_ITEM_COUNT: usize = 3;
 
 /// Maximum number of live objects (matches original).
 pub const MAX_OBJECTS: usize = 30;
@@ -486,6 +506,34 @@ pub struct CelesteGame {
     pub start_game: bool,
     pub start_game_flash: i32,
 
+    // Supren-added menu state (not part of the original PICO-8 game): the
+    // highlighted row in the title screen's START/LOAD/QUIT menu and the
+    // pause menu's RESUME/SAVE/QUIT menu. See `title_input`/`pause_input`.
+    pub title_sel: usize,
+    pub pause_sel: usize,
+
+    /// Save-slot picker overlay state: `Some(mode)` while it's open (also
+    /// framework-owned — see `SaveUiMode`'s doc comment — but scoped to
+    /// this session's lifetime like `title_sel`/`pause_sel` above).
+    pub save_ui: Option<SaveUiMode>,
+    pub save_sel: usize,
+
+    /// Latest raw PICO-8 button bitmask, set by `GamePlugin::handle_input`
+    /// and applied to the `Pico8` platform each tick (see `renderer.rs`'s
+    /// `update()`) — split from `advance()` because button state and the
+    /// platform's own tick timing are latched at different points.
+    pub buttons: u8,
+
+    /// The PICO-8 platform's own state (palette/camera/buttons) — owned
+    /// here rather than kept as a sibling field on the renderer's session
+    /// enum, so callers that only need to advance the game (not draw it)
+    /// don't have to thread it through separately. `draw`/`init`/`advance`
+    /// still take an *external* `&mut dyn Pico8` (usually built from this
+    /// field via `renderer.rs`'s copy-out/copy-back helpers) because the
+    /// caller needs continued access to the same screen afterward — e.g.
+    /// to draw a pause overlay on top without a fresh `draw()` call.
+    pub pico8: renderer::Pico8State,
+
     // effects
     pub clouds: [Cloud; 17],
     pub particles: [Particle; 25],
@@ -539,6 +587,12 @@ impl CelesteGame {
             max_djump: 1,
             start_game: false,
             start_game_flash: 0,
+            title_sel: 0,
+            pause_sel: 0,
+            save_ui: None,
+            save_sel: 0,
+            buttons: 0,
+            pico8: renderer::Pico8State::new(),
             clouds: const { [Cloud::const_default(); 17] },
             particles: const { [Particle::const_default(); 25] },
             dead_particles: const { [Particle::const_default(); 8] },
@@ -580,6 +634,10 @@ impl CelesteGame {
         self.max_djump = 1;
         self.start_game = false;
         self.start_game_flash = 0;
+        self.title_sel = 0;
+        self.pause_sel = 0;
+        self.buttons = 0;
+        self.pico8 = renderer::Pico8State::new();
         for c in &mut self.clouds {
             *c = Cloud::const_default();
         }
@@ -704,11 +762,11 @@ impl CelesteGame {
     /// Begins the title-screen "start game" flash sequence — the same
     /// effect PICO-8 Celeste gets from pressing jump/dash on the title
     /// screen (`p8.btn(4)`/`btn(5)` in `update()`), but triggered directly
-    /// by the UI layer's own title-screen menu (see `ui/pages/
-    /// celeste.rs::render_title_menu`) instead of reading raw buttons.
-    /// `update()`'s existing flash-countdown-then-`begin_game()` logic is
-    /// unchanged; this only sets the same two fields it already watches. A
-    /// no-op off the title screen or once the transition has started.
+    /// by the title screen's own menu (see `menu::render_title_menu`)
+    /// instead of reading raw buttons. `update()`'s existing
+    /// flash-countdown-then-`begin_game()` logic is unchanged; this only
+    /// sets the same two fields it already watches. A no-op off the title
+    /// screen or once the transition has started.
     pub fn confirm_start(&mut self, p8: &mut dyn Pico8) {
         if !self.is_title() || self.start_game {
             return;
@@ -719,10 +777,87 @@ impl CelesteGame {
         p8.sfx(38);
     }
 
+    /// Cursor nav + selection for the title screen's START/LOAD/QUIT menu
+    /// (see `menu::render_title_menu`). Up/down move the cursor; center or
+    /// B picks the highlighted item. START calls `confirm_start` directly
+    /// (bypassing the original jump/dash-button trigger entirely); LOAD
+    /// asks the framework to open the save-slot picker in Load mode; QUIT
+    /// asks the framework to leave for the games list — the framework owns
+    /// both the save-slot storage and the actual page navigation.
+    pub fn title_input(&mut self, c: &GameControls, p8: &mut dyn Pico8) -> (bool, GameRequest) {
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.title_sel = (self.title_sel + TITLE_ITEM_COUNT - 1) % TITLE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if held(c.down) {
+            self.title_sel = (self.title_sel + 1) % TITLE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            let req = match self.title_sel {
+                TITLE_ITEM_START => {
+                    self.confirm_start(p8);
+                    GameRequest::None
+                }
+                TITLE_ITEM_QUIT => GameRequest::Quit,
+                _ => GameRequest::OpenSaveUi(SaveUiMode::Load),
+            };
+            return (true, req);
+        }
+        (false, GameRequest::None)
+    }
+
+    /// Cursor nav + selection for the pause menu's RESUME/SAVE/QUIT (see
+    /// `menu::render_pause_overlay`). The framework handles the
+    /// back-always-resumes shortcut itself before calling this — only
+    /// up/down/center/B reach here.
+    pub fn pause_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
+        let held =
+            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
+        if held(c.up) {
+            self.pause_sel = (self.pause_sel + PAUSE_ITEM_COUNT - 1) % PAUSE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if held(c.down) {
+            self.pause_sel = (self.pause_sel + 1) % PAUSE_ITEM_COUNT;
+            return (true, GameRequest::None);
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            let req = match self.pause_sel {
+                PAUSE_ITEM_RESUME => GameRequest::Resume,
+                PAUSE_ITEM_SAVE => GameRequest::OpenSaveUi(SaveUiMode::Save),
+                _ => GameRequest::Restart,
+            };
+            return (true, req);
+        }
+        (false, GameRequest::None)
+    }
+
     /// Monotonic frame counter — increments every `update()` call.
     /// Used by the UI layer's render gating to detect visual changes.
     pub fn stamp(&self) -> u32 {
         self.total_frames
+    }
+
+    /// Advances one tick, applying the latest latched `buttons` to the
+    /// owned `pico8` platform state first. Self-contained — the caller
+    /// doesn't need to hold or thread a `Pico8` screen for this, unlike
+    /// `draw`, which needs continued access to the same screen afterward
+    /// (e.g. for a pause overlay) so still takes one externally.
+    ///
+    /// Copies `pico8` out and back in around the `advance()` call rather
+    /// than borrowing `self.pico8` directly: `Pico8Screen::state_only`
+    /// would hold a live borrow of that field while `advance` needs `&mut
+    /// self` for everything else, which the borrow checker rejects.
+    /// `Pico8State` is `Copy` and ~25 bytes, so this costs nothing.
+    pub fn tick(&mut self, now_ms: u64) {
+        self.pico8.set_buttons_raw(self.buttons);
+        let mut pico8 = self.pico8;
+        let mut screen = renderer::Pico8Screen::state_only(&mut pico8);
+        self.advance(&mut screen, now_ms);
+        self.pico8 = pico8;
     }
 
     // ── Initialization helpers ──────────────────────────────────────────
@@ -973,5 +1108,93 @@ mod save_tests {
             game.update(&mut screen);
         }
         assert!(!game.is_title());
+    }
+
+    fn no_input() -> GameControls {
+        GameControls {
+            up: ButtonAction::None,
+            down: ButtonAction::None,
+            left: ButtonAction::None,
+            right: ButtonAction::None,
+            a: ButtonAction::None,
+            b: ButtonAction::None,
+            x: ButtonAction::None,
+            y: ButtonAction::None,
+            center: ButtonAction::None,
+            start: ButtonAction::None,
+            back: ButtonAction::None,
+            encoder: crate::input::EncoderAction::None,
+            raw: crate::input::RawButtons::default(),
+            now_ms: 0,
+        }
+    }
+
+    #[test]
+    fn title_input_navigates_and_wraps() {
+        let (mut game, mut screen) = make_game(6);
+        assert_eq!(game.title_sel, TITLE_ITEM_START);
+        let mut c = no_input();
+        c.down = ButtonAction::Pressed;
+        let (changed, req) = game.title_input(&c, &mut screen);
+        assert!(changed);
+        assert!(matches!(req, GameRequest::None));
+        assert_eq!(game.title_sel, TITLE_ITEM_LOAD);
+
+        c.down = ButtonAction::None;
+        c.up = ButtonAction::Pressed;
+        game.title_input(&c, &mut screen);
+        assert_eq!(game.title_sel, TITLE_ITEM_START, "wraps back to the top");
+
+        c.up = ButtonAction::None;
+        c.down = ButtonAction::Pressed;
+        game.title_input(&c, &mut screen); // -> LOAD
+        game.title_input(&c, &mut screen); // -> QUIT
+        assert_eq!(game.title_sel, TITLE_ITEM_QUIT);
+    }
+
+    #[test]
+    fn title_input_start_confirms_and_quit_requests_leaving() {
+        let (mut game, mut screen) = make_game(7);
+        let mut c = no_input();
+        c.center = ButtonAction::Pressed;
+        let (changed, req) = game.title_input(&c, &mut screen);
+        assert!(changed);
+        assert!(matches!(req, GameRequest::None));
+        assert!(game.start_game, "START confirms directly");
+
+        let (mut game2, mut screen2) = make_game(8);
+        game2.title_sel = TITLE_ITEM_QUIT;
+        let (_, req) = game2.title_input(&c, &mut screen2);
+        assert!(matches!(req, GameRequest::Quit));
+
+        let (mut game3, mut screen3) = make_game(9);
+        game3.title_sel = TITLE_ITEM_LOAD;
+        let (_, req) = game3.title_input(&c, &mut screen3);
+        assert!(matches!(req, GameRequest::OpenSaveUi(SaveUiMode::Load)));
+    }
+
+    #[test]
+    fn pause_input_navigates_and_requests() {
+        let (mut game, _screen) = make_game(10);
+        assert_eq!(game.pause_sel, PAUSE_ITEM_RESUME);
+        let mut c = no_input();
+        c.down = ButtonAction::Pressed;
+        game.pause_input(&c);
+        assert_eq!(game.pause_sel, PAUSE_ITEM_SAVE);
+
+        c.down = ButtonAction::None;
+        c.center = ButtonAction::Pressed;
+        let (changed, req) = game.pause_input(&c);
+        assert!(changed);
+        assert!(matches!(req, GameRequest::OpenSaveUi(SaveUiMode::Save)));
+
+        game.pause_sel = PAUSE_ITEM_RESUME;
+        c.center = ButtonAction::Pressed;
+        let (_, req) = game.pause_input(&c);
+        assert!(matches!(req, GameRequest::Resume));
+
+        game.pause_sel = PAUSE_ITEM_QUIT;
+        let (_, req) = game.pause_input(&c);
+        assert!(matches!(req, GameRequest::Restart));
     }
 }

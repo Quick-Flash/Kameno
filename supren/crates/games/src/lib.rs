@@ -18,11 +18,11 @@ pub mod input;
 pub mod minesweeper;
 pub mod plugin;
 pub mod rng;
-#[cfg(feature = "render")]
-pub mod ui;
 pub mod scores;
 pub mod snake;
 pub mod tetris;
+#[cfg(feature = "render")]
+pub mod ui;
 pub mod uncleworm;
 
 pub use arduventure::{ArduventureGame, ArduventureSaveData, ArduventureSaveSlots};
@@ -33,15 +33,15 @@ pub use color::Color;
 pub use game2048::Game2048;
 pub use input::{ButtonAction, EncoderAction, RawButtons};
 pub use minesweeper::Minesweeper;
-pub use plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
+pub use plugin::{GameControls, GameFrame, GamePlugin, GameRequest, SaveUiMode, SessionContext};
+pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
+pub use snake::Snake;
 pub use snake::options::{SnakeOptions, SnakeSize};
 pub use tetris::options::{MAX_GARBAGE_HEIGHT, MAX_START_LEVEL, TetrisOptions};
-pub use uncleworm::options::{UncleWormOptions, WormSpeed};
-pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use tetris::session::{GameMode, SPRINT_LINES, TetrisSession};
-pub use snake::Snake;
 pub use uncleworm::UncleWorm;
+pub use uncleworm::options::{UncleWormOptions, WormSpeed};
 
 /// Which game — the UI routes its shared flow pages (start menu, gameplay,
 /// pause, scores, initials) on this. Adding a game: add a variant, a core
@@ -75,6 +75,97 @@ impl GameId {
             Self::Celeste2 => 8,
         }
     }
+
+    /// Static display metadata for this game's `GameScores` page.
+    pub fn scores_meta(self) -> ScoresMeta {
+        match self {
+            Self::Tetris => ScoresMeta {
+                header: b"HIGH SCORES",
+                sub_unit: "lines",
+                show_level: true,
+            },
+            Self::Snake => ScoresMeta {
+                header: b"SNAKE",
+                sub_unit: "food",
+                show_level: false,
+            },
+            Self::Game2048 => ScoresMeta {
+                header: b"2048",
+                sub_unit: "best",
+                show_level: false,
+            },
+            Self::UncleWorm => ScoresMeta {
+                header: b"UNCLE WORM",
+                sub_unit: "lv",
+                show_level: false,
+            },
+            Self::BlockDude => ScoresMeta {
+                header: b"BLOCK DUDE",
+                sub_unit: "",
+                show_level: false,
+            },
+            Self::Celeste => ScoresMeta {
+                header: b"CELESTE",
+                sub_unit: "",
+                show_level: false,
+            },
+            Self::Minesweeper => ScoresMeta {
+                header: b"MINESWEEPER",
+                sub_unit: "sec",
+                show_level: false,
+            },
+            Self::Arduventure => ScoresMeta {
+                header: b"ARDUVENTURE",
+                sub_unit: "",
+                show_level: false,
+            },
+            Self::Celeste2 => ScoresMeta {
+                header: b"CELESTE 2",
+                sub_unit: "",
+                show_level: false,
+            },
+        }
+    }
+
+    /// This game's start-menu rows, in order. The framework appends a BACK
+    /// row itself, and already knows how to route each kind (reset + play,
+    /// open options, open scores, ...) — see `renderer.rs`'s `GameMenu`
+    /// `FocusTrigger` handling.
+    pub fn menu_items(self) -> &'static [MenuItemKind] {
+        use MenuItemKind::*;
+        match self {
+            Self::Tetris => &[Start, Sprint, Options, Scores],
+            Self::Snake => &[Start, Options, Scores],
+            Self::Game2048 => &[Start, Scores],
+            Self::UncleWorm => &[Start, Options, Scores],
+            Self::BlockDude => &[Start, Levels],
+            Self::Minesweeper => &[Start, Options],
+            // No start menu — these go straight to their own title screen
+            // inside GamePlay (see the Games-list dispatch in renderer.rs).
+            Self::Celeste | Self::Arduventure | Self::Celeste2 => &[],
+        }
+    }
+}
+
+/// `GameId::scores_meta` result: header text, the sub-line's "N of what"
+/// unit label, and whether the sub-line is prefixed with the level.
+pub struct ScoresMeta {
+    pub header: &'static [u8],
+    pub sub_unit: &'static str,
+    pub show_level: bool,
+}
+
+/// A start-menu row's semantic action — see `GameId::menu_items`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MenuItemKind {
+    /// Fresh marathon-mode session, straight to `GamePlay`.
+    Start,
+    /// Fresh sprint-mode session (Tetris only).
+    Sprint,
+    Options,
+    Scores,
+    /// Block Dude's level picker, which reuses the `GameScores` page slot.
+    Levels,
 }
 
 #[cfg(test)]
@@ -528,8 +619,8 @@ mod tests {
 
     #[test]
     fn test_snake_size_presets_and_bounds() {
-        use snake::options::SnakeSize;
         use snake::Snake;
+        use snake::options::SnakeSize;
         assert_eq!(SnakeSize::Small.dims(), (12, 16));
         assert_eq!(SnakeSize::default(), SnakeSize::Small);
         assert_eq!(SnakeSize::Small.next(), SnakeSize::Medium);

@@ -4,23 +4,23 @@
 
 use core::fmt::Write;
 
+use crate::tetris::session::TetrisSession;
+use crate::tetris::{BOARD_HEIGHT, BOARD_WIDTH, Tetromino};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use matrix_gui::prelude::*;
-use crate::tetris::session::TetrisSession;
-use crate::tetris::{BOARD_HEIGHT, BOARD_WIDTH, Tetromino};
 
 use embedded_graphics::text::{Alignment, Text};
 use multi_mono_font::MultiMonoTextStyle;
 
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
+use super::theme::level_variant;
 use crate::ui::board::{BoardGeometry, draw_grid};
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::game_theme::{
     cell_shades, draw_block, draw_block_word, fill, fmt_time, palette_color, word_width,
 };
-use super::theme::level_variant;
 use crate::{GameMode, SPRINT_LINES};
 
 /// Faint playfield grid — just above `TOKYO_BG`, visible but unobtrusive.
