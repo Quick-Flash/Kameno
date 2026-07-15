@@ -10,18 +10,17 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Text};
 use heapless::String;
-use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_games::{GameId, HighScores, SprintScores};
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::pages::game_decor;
 use crate::ui::pages::game_theme::{
-    DECOR_H, draw_block, draw_block_word, draw_menu_button, draw_title_text, fmt_time,
+    DECOR_H, draw_block, draw_block_word, draw_menu_button, draw_title_text, fill, fmt_time,
     palette_color, word_width,
 };
 
-matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
+const HINT: Rectangle = Rectangle::new(Point::new(0, 302), Size::new(240, 14));
 
 const HEADER_BLOCK: i32 = 5;
 const HEADER_Y: i32 = 14;
@@ -61,7 +60,7 @@ const RANK_BLOCK: u32 = 24;
 /// beveled rank blocks, and the locked-piece stack. The "your result" bar
 /// appears beneath the table when arriving from a finished game, whether or
 /// not it placed. Static — repainted on entry and state changes.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, game: GameId, model: Model<'_>, has_views: bool)
+pub fn render<D>(target: &mut D, game: GameId, model: Model<'_>, has_views: bool)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -72,10 +71,10 @@ where
     // Block letters are Tetris's signature; other games get plain text.
     if game == GameId::Tetris {
         let header_x = (DISPLAY_WIDTH - word_width(header, HEADER_BLOCK)) / 2;
-        draw_block_word(ui, header, Point::new(header_x, HEADER_Y), HEADER_BLOCK);
+        draw_block_word(target, header, Point::new(header_x, HEADER_Y), HEADER_BLOCK);
     } else {
         let text = core::str::from_utf8(header).unwrap_or("SCORES");
-        draw_title_text(ui, text, HEADER_Y + 20, crate::ui::display::ACCENT_TITLE);
+        draw_title_text(target, text, HEADER_Y + 20, crate::ui::display::ACCENT_TITLE);
     }
 
     let title_style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
@@ -89,19 +88,20 @@ where
 
         // Beveled rank block with the rank digit on it, colored per rank.
         draw_block(
-            ui,
+            target,
             Point::new(ROW_X, row_top),
             RANK_BLOCK,
             palette_color(i as u32),
         );
         let mut rank: String<2> = String::new();
         let _ = write!(rank, "{}", i + 1);
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             &rank,
             Point::new(ROW_X + RANK_BLOCK as i32 / 2, text_baseline),
             rank_style,
             Alignment::Center,
-        ))
+        )
+        .draw(target)
         .ok();
 
         // Per-model row content: initials + big value + small sub-line.
@@ -134,37 +134,41 @@ where
         };
 
         if empty {
-            ui.draw(&Text::with_alignment(
+            Text::with_alignment(
                 "---",
                 Point::new(ROW_X + RANK_BLOCK as i32 + 14, text_baseline),
                 dim_style,
                 Alignment::Left,
-            ))
+            )
+            .draw(target)
             .ok();
             continue;
         }
 
         let initials = core::str::from_utf8(&initials).unwrap_or("???");
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             initials,
             Point::new(ROW_X + RANK_BLOCK as i32 + 14, text_baseline),
             title_style,
             Alignment::Left,
-        ))
+        )
+        .draw(target)
         .ok();
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             &value,
             Point::new(218, text_baseline),
             title_style,
             Alignment::Right,
-        ))
+        )
+        .draw(target)
         .ok();
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             &sub,
             Point::new(218, row_top + RANK_BLOCK as i32 + 9),
             small_style,
             Alignment::Right,
-        ))
+        )
+        .draw(target)
         .ok();
     }
 
@@ -179,7 +183,7 @@ where
             let mut line: String<24> = String::new();
             let _ = write!(line, "YOUR SCORE  {score}");
             draw_menu_button(
-                ui,
+                target,
                 Rectangle::new(Point::new(28, 238), Size::new(184, 24)),
                 &line,
                 supren_games::Color::Yellow,
@@ -195,7 +199,7 @@ where
             let mut line: String<24> = String::new();
             let _ = write!(line, "YOUR TIME  {t}");
             draw_menu_button(
-                ui,
+                target,
                 Rectangle::new(Point::new(28, 238), Size::new(184, 24)),
                 &line,
                 supren_games::Color::Green,
@@ -205,15 +209,16 @@ where
         _ => {}
     }
 
-    game_decor::draw(game, ui, Point::new(0, 296 - DECOR_H));
+    game_decor::draw(game, target, Point::new(0, 296 - DECOR_H));
 
     let hint = if has_views { "^v: view   back" } else { "back" };
-    ui.lazy_draw(HINT.id(), |ui| {
-        ui.add(
-            Label::new(HINT, hint)
-                .with_font(BODY_FONT)
-                .with_color(TOKYO_COMMENT)
-                .with_align(HorizontalAlign::Center),
-        )
-    });
+    HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    Text::with_alignment(
+        hint,
+        Point::new(DISPLAY_WIDTH / 2, 312),
+        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
 }

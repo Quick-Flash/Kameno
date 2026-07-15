@@ -18,6 +18,8 @@ pub mod options_page;
 #[cfg(feature = "render")]
 pub mod render;
 #[cfg(feature = "render")]
+pub mod session;
+#[cfg(feature = "render")]
 pub mod theme;
 
 use self::options::MinesweeperOptions;

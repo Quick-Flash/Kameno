@@ -23,7 +23,6 @@ use embedded_graphics::primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilde
 use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
-use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
 
 use super::theme::{EYE, EYE_WHITE, FIELD, WALL, WALL_EDGE, WORM, WORM_HEAD, draw_apple};
@@ -32,7 +31,8 @@ use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT, TOKY
 use crate::ui::game_theme::fill;
 
 // Compact HUD strip, then the board filling the rest (BOARD_W × BOARD_H px).
-matrix_gui::free_form_region!(RegionId, (HUD, 0, 2, 240, 18), (BOARD, 0, 20, 240, 300),);
+const HUD: Rectangle = Rectangle::new(Point::new(0, 2), Size::new(240, 18));
+const BOARD: Rectangle = Rectangle::new(Point::new(0, 20), Size::new(240, 300));
 
 /// The worm tube's diameter (px). The head is drawn the *same* size as the
 /// body so that, when the head moves on and its cell is repainted as body,
@@ -47,29 +47,31 @@ fn at(org: Point, p: (i16, i16)) -> Point {
 /// A single flat filled disc. Successive trail discs are ~3px apart but ~9px
 /// wide, so they overlap into one continuous, smooth tube — and being one flat
 /// color the overlaps are invisible (no "stacked circles" seams).
-fn draw_disc<D>(ui: &mut Ui<'_, D, Rgb565>, c: Point, dia: u32, color: Rgb565)
+fn draw_disc<D>(target: &mut D, c: Point, dia: u32, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    ui.draw(&Circle::with_center(c, dia).into_styled(PrimitiveStyle::with_fill(color)))
+    Circle::with_center(c, dia)
+        .into_styled(PrimitiveStyle::with_fill(color))
+        .draw(target)
         .ok();
 }
 
 /// A body segment at trail point `p`.
-fn draw_body<D>(ui: &mut Ui<'_, D, Rgb565>, org: Point, p: (i16, i16))
+fn draw_body<D>(target: &mut D, org: Point, p: (i16, i16))
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    draw_disc(ui, at(org, p), DOT, WORM);
+    draw_disc(target, at(org, p), DOT, WORM);
 }
 
 /// The head at `p`, with two eyes oriented along `heading` (dx,dy ×256).
-fn draw_head<D>(ui: &mut Ui<'_, D, Rgb565>, org: Point, p: (i16, i16), heading: (i32, i32))
+fn draw_head<D>(target: &mut D, org: Point, p: (i16, i16), heading: (i32, i32))
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let c = at(org, p);
-    draw_disc(ui, c, DOT, WORM_HEAD);
+    draw_disc(target, c, DOT, WORM_HEAD);
     let (hx, hy) = heading;
     let rnd = |v: i32| {
         if v >= 0 {
@@ -82,12 +84,14 @@ where
     let (perp_x, perp_y) = (-hy, hx);
     for s in [1, -1] {
         let base = c + Point::new(rnd(perp_x * 2 * s), rnd(perp_y * 2 * s));
-        ui.draw(&Circle::with_center(base, 3).into_styled(PrimitiveStyle::with_fill(EYE_WHITE)))
+        Circle::with_center(base, 3)
+            .into_styled(PrimitiveStyle::with_fill(EYE_WHITE))
+            .draw(target)
             .ok();
-        ui.draw(
-            &Circle::with_center(base + along(1), 2).into_styled(PrimitiveStyle::with_fill(EYE)),
-        )
-        .ok();
+        Circle::with_center(base + along(1), 2)
+            .into_styled(PrimitiveStyle::with_fill(EYE))
+            .draw(target)
+            .ok();
     }
 }
 
@@ -101,26 +105,25 @@ fn near_apple(p: (i16, i16), a: Apple) -> bool {
 }
 
 /// Clears the box a vacated disc occupied back to the field color.
-fn clear_dot<D>(ui: &mut Ui<'_, D, Rgb565>, org: Point, p: (i16, i16))
+fn clear_dot<D>(target: &mut D, org: Point, p: (i16, i16))
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let pad = DOT as i32 + 2;
     let c = at(org, p);
-    ui.draw(
-        &Rectangle::new(
-            c - Point::new(pad / 2, pad / 2),
-            Size::new(pad as u32, pad as u32),
-        )
-        .into_styled(fill(FIELD)),
+    Rectangle::new(
+        c - Point::new(pad / 2, pad / 2),
+        Size::new(pad as u32, pad as u32),
     )
+    .into_styled(fill(FIELD))
+    .draw(target)
     .ok();
 }
 
 /// Erases the box the apple (body + stem + leaf) occupies back to the field,
 /// clamped to the interior so it can never nick a wall (which wouldn't be
 /// repainted in the incremental path).
-fn clear_apple<D>(ui: &mut Ui<'_, D, Rgb565>, org: Point, a: Apple, w: i32)
+fn clear_apple<D>(target: &mut D, org: Point, a: Apple, w: i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -130,59 +133,45 @@ where
     let x1 = (a.cx as i32 + r + 4).min(BOARD_W as i32 - w);
     let y1 = (a.cy as i32 + r + 6).min(BOARD_H as i32 - w);
     if x1 > x0 && y1 > y0 {
-        ui.draw(
-            &Rectangle::new(
-                org + Point::new(x0, y0),
-                Size::new((x1 - x0) as u32, (y1 - y0) as u32),
-            )
-            .into_styled(fill(FIELD)),
+        Rectangle::new(
+            org + Point::new(x0, y0),
+            Size::new((x1 - x0) as u32, (y1 - y0) as u32),
         )
+        .into_styled(fill(FIELD))
+        .draw(target)
         .ok();
     }
 }
 
 /// The HUD line: SCORE left, LEVEL center, BEST right.
-fn draw_hud<D>(ui: &mut Ui<'_, D, Rgb565>, g: &UncleWorm, best: u32)
+fn draw_hud<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let hud = HUD.rectangle();
-    ui.draw(&hud.into_styled(fill(TOKYO_BG))).ok();
-    let y = hud.top_left.y + 13;
+    HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    let y = HUD.top_left.y + 13;
     let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
     let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let mut txt: String<20> = String::new();
     let _ = write!(txt, "SCORE {}", g.score);
-    ui.draw(&Text::with_alignment(
-        &txt,
-        Point::new(6, y),
-        bright,
-        Alignment::Left,
-    ))
-    .ok();
+    Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
+        .draw(target)
+        .ok();
     let mut txt: String<16> = String::new();
     let _ = write!(txt, "LEVEL {}", g.level);
-    ui.draw(&Text::with_alignment(
-        &txt,
-        Point::new(DISPLAY_WIDTH / 2, y),
-        dim,
-        Alignment::Center,
-    ))
-    .ok();
+    Text::with_alignment(&txt, Point::new(DISPLAY_WIDTH / 2, y), dim, Alignment::Center)
+        .draw(target)
+        .ok();
     let mut txt: String<16> = String::new();
     let _ = write!(txt, "BEST {}", best.max(g.score));
-    ui.draw(&Text::with_alignment(
-        &txt,
-        Point::new(DISPLAY_WIDTH - 6, y),
-        dim,
-        Alignment::Right,
-    ))
-    .ok();
+    Text::with_alignment(&txt, Point::new(DISPLAY_WIDTH - 6, y), dim, Alignment::Right)
+        .draw(target)
+        .ok();
 }
 
 /// Draws the top gate opening (field-colored gap through the top wall) when
 /// the level is cleared.
-fn draw_gate<D>(ui: &mut Ui<'_, D, Rgb565>, g: &UncleWorm, org: Point)
+fn draw_gate<D>(target: &mut D, g: &UncleWorm, org: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -191,112 +180,112 @@ where
     }
     let w = g.wall_px() as i32;
     let (glo, ghi) = g.gate();
-    ui.draw(
-        &Rectangle::new(
-            org + Point::new(glo as i32, 0),
-            Size::new((ghi - glo) as u32, w as u32),
-        )
-        .into_styled(fill(FIELD)),
+    Rectangle::new(
+        org + Point::new(glo as i32, 0),
+        Size::new((ghi - glo) as u32, w as u32),
     )
+    .into_styled(fill(FIELD))
+    .draw(target)
     .ok();
 }
 
-fn draw_apple_at<D>(ui: &mut Ui<'_, D, Rgb565>, org: Point, a: Apple)
+fn draw_apple_at<D>(target: &mut D, org: Point, a: Apple)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    draw_apple(ui, at(org, (a.cx, a.cy)), a.radius());
+    draw_apple(target, at(org, (a.cx, a.cy)), a.radius());
 }
 
-fn draw_worm<D>(ui: &mut Ui<'_, D, Rgb565>, g: &UncleWorm, org: Point)
+fn draw_worm<D>(target: &mut D, g: &UncleWorm, org: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     // Body from tail to neck, then the head (with eyes) on top.
     for i in (1..g.len).rev() {
-        draw_body(ui, org, g.segment(i));
+        draw_body(target, org, g.segment(i));
     }
     if g.len >= 1 {
-        draw_head(ui, org, g.segment(0), g.heading());
+        draw_head(target, org, g.segment(0), g.heading());
     }
 }
 
-fn draw_game_over<D>(ui: &mut Ui<'_, D, Rgb565>, g: &UncleWorm)
+fn draw_game_over<D>(target: &mut D, g: &UncleWorm)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let board = BOARD.rectangle();
     let (pw, ph): (u32, u32) = (150, 78);
-    let px = board.top_left.x + (board.size.width as i32 - pw as i32) / 2;
-    let py = board.top_left.y + (board.size.height as i32 - ph as i32) / 2;
+    let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
+    let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
     let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
-    ui.draw(&panel.into_styled(fill(TOKYO_BG))).ok();
-    ui.draw(
-        &panel.into_styled(
+    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    panel
+        .into_styled(
             PrimitiveStyleBuilder::new()
                 .stroke_color(WORM)
                 .stroke_width(2)
                 .build(),
-        ),
-    )
-    .ok();
-    ui.draw(&Text::with_alignment(
+        )
+        .draw(target)
+        .ok();
+    Text::with_alignment(
         "GAME OVER",
         Point::new(px + pw as i32 / 2, py + 34),
         MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
     let mut sc: String<24> = String::new();
     let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         &sc,
         Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
 }
 
 /// Full page draw — HUD, walls, field, gate, apple, and the whole worm. Used
 /// on page entry, a new game, and level changes.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, g: &UncleWorm, best: u32)
+pub fn render<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    draw_hud(ui, g, best);
+    draw_hud(target, g, best);
 
-    let board = BOARD.rectangle();
-    let org = board.top_left;
+    let org = BOARD.top_left;
     // Wall = border; a lit inner rim; then the field.
-    ui.draw(&board.into_styled(fill(WALL))).ok();
+    BOARD.into_styled(fill(WALL)).draw(target).ok();
     let w = g.wall_px() as i32;
     let iw = (BOARD_W as i32 - 2 * w) as u32;
     let ih = (BOARD_H as i32 - 2 * w) as u32;
     let itl = org + Point::new(w, w);
-    ui.draw(
-        &Rectangle::new(itl - Point::new(2, 2), Size::new(iw + 4, ih + 4))
-            .into_styled(fill(WALL_EDGE)),
-    )
-    .ok();
-    ui.draw(&Rectangle::new(itl, Size::new(iw, ih)).into_styled(fill(FIELD)))
+    Rectangle::new(itl - Point::new(2, 2), Size::new(iw + 4, ih + 4))
+        .into_styled(fill(WALL_EDGE))
+        .draw(target)
         .ok();
-    draw_gate(ui, g, org);
+    Rectangle::new(itl, Size::new(iw, ih))
+        .into_styled(fill(FIELD))
+        .draw(target)
+        .ok();
+    draw_gate(target, g, org);
 
     if let Some(a) = g.apple() {
-        draw_apple_at(ui, org, a);
+        draw_apple_at(target, org, a);
     }
-    draw_worm(ui, g, org);
+    draw_worm(target, g, org);
 
     if g.game_over {
-        draw_game_over(ui, g);
+        draw_game_over(target, g);
     }
 }
 
 /// Applies a single step's delta to the persistent framebuffer.
 #[allow(clippy::too_many_arguments)]
 pub fn render_step<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     g: &UncleWorm,
     cleared: Option<(i16, i16)>,
     prev_apple: Option<Apple>,
@@ -306,18 +295,17 @@ pub fn render_step<D>(
     D: DrawTarget<Color = Rgb565>,
 {
     if g.game_over {
-        draw_game_over(ui, g);
+        draw_game_over(target, g);
         return;
     }
-    let board = BOARD.rectangle();
-    let org = board.top_left;
+    let org = BOARD.top_left;
     let apple = g.apple();
 
     let mut full = apple != prev_apple;
     if let Some(tail) = cleared
         && !g.occupied(tail)
     {
-        clear_dot(ui, org, tail);
+        clear_dot(target, org, tail);
         if apple.is_some_and(|a| near_apple(tail, a)) {
             full = true;
         }
@@ -327,34 +315,34 @@ pub fn render_step<D>(
         if apple != prev_apple
             && let Some(old) = prev_apple
         {
-            clear_apple(ui, org, old, g.wall_px() as i32);
+            clear_apple(target, org, old, g.wall_px() as i32);
         }
         if let Some(a) = apple {
-            draw_apple_at(ui, org, a);
+            draw_apple_at(target, org, a);
         }
-        draw_worm(ui, g, org);
+        draw_worm(target, g, org);
     } else {
         if let Some(tail) = cleared
             && !g.occupied(tail)
         {
             for k in 1..=3 {
                 if g.len >= k {
-                    draw_body(ui, org, g.segment(g.len - k));
+                    draw_body(target, org, g.segment(g.len - k));
                 }
             }
         }
         if g.len >= 2 {
-            draw_body(ui, org, g.segment(1));
+            draw_body(target, org, g.segment(1));
         }
         if g.len >= 1 {
-            draw_head(ui, org, g.segment(0), g.heading());
+            draw_head(target, org, g.segment(0), g.heading());
         }
     }
 
     // Gate just opened.
     if g.lvl_complete && !prev_complete {
-        draw_gate(ui, g, org);
+        draw_gate(target, g, org);
     }
 
-    draw_hud(ui, g, best);
+    draw_hud(target, g, best);
 }

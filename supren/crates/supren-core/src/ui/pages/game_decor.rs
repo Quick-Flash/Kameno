@@ -9,7 +9,6 @@
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::Point;
-use matrix_gui::prelude::*;
 use supren_games::GameId;
 
 use super::{
@@ -17,20 +16,20 @@ use super::{
 };
 
 /// Draws the active game's bottom-of-menu decoration at `top_left`.
-pub(crate) fn draw<D>(game: GameId, ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
+pub(crate) fn draw<D>(game: GameId, target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     match game {
-        GameId::Tetris => tetris_theme::draw_stack(ui, top_left),
-        GameId::Snake => snake_theme::draw_snake(ui, top_left),
-        GameId::Game2048 => game2048_theme::draw_2048_decor(ui, top_left),
-        GameId::UncleWorm => uncleworm_theme::draw_worm_decor(ui, top_left),
+        GameId::Tetris => tetris_theme::draw_stack(target, top_left),
+        GameId::Snake => snake_theme::draw_snake(target, top_left),
+        GameId::Game2048 => game2048_theme::draw_2048_decor(target, top_left),
+        GameId::UncleWorm => uncleworm_theme::draw_worm_decor(target, top_left),
         // Block Dude only uses this (via the pause screen) — show its controls.
-        GameId::BlockDude => blockdude_theme::draw_pause_controls(ui, top_left),
+        GameId::BlockDude => blockdude_theme::draw_pause_controls(target, top_left),
         // Celeste has no menu decoration.
         GameId::Celeste | GameId::Celeste2 => {}
-        GameId::Minesweeper => minesweeper_theme::draw_ms_decor(ui, top_left),
+        GameId::Minesweeper => minesweeper_theme::draw_ms_decor(target, top_left),
         GameId::Arduventure => {}
     }
 }

@@ -14,6 +14,8 @@ pub mod plugin;
 pub mod session;
 
 #[cfg(feature = "render")]
+pub mod lifecycle;
+#[cfg(feature = "render")]
 pub mod menu;
 #[cfg(feature = "render")]
 pub mod options_page;

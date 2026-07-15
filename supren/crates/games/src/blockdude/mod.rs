@@ -22,6 +22,8 @@ pub mod menu;
 #[cfg(feature = "render")]
 pub mod render;
 #[cfg(feature = "render")]
+pub mod session;
+#[cfg(feature = "render")]
 pub mod theme;
 
 /// Tile values (as stored in the level maps and the live grid).

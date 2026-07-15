@@ -633,7 +633,9 @@ fn write_pending_game_data(data: &PendingGameData) -> crate::tasks::storage::Sto
         PendingGameData::TetrisOptions(v) => try_queue_flash_write(TETRIS_OPTIONS_KEY, v),
         PendingGameData::SnakeOptions(v) => try_queue_flash_write(SNAKE_OPTIONS_KEY, v),
         PendingGameData::UncleWormOptions(v) => try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, v),
-        PendingGameData::MinesweeperOptions(v) => try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v),
+        PendingGameData::MinesweeperOptions(v) => {
+            try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v)
+        }
         PendingGameData::BlockDudeProgress(v) => try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v),
         PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
         PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),

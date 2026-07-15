@@ -8,34 +8,34 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Rectangle, StrokeAlignment};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
-use matrix_gui::prelude::*;
 
+use crate::ui::display::rgb565;
 use crate::ui::game_theme::fill;
 
 /// Unrevealed cell background — dark slate blue.
-pub const CELL_HIDDEN: Rgb565 = rgb565!(0x283850);
+pub const CELL_HIDDEN: Rgb565 = rgb565(0x283850);
 /// Revealed empty cell background (same as canvas).
-pub const CELL_EMPTY: Rgb565 = rgb565!(0x101828);
+pub const CELL_EMPTY: Rgb565 = rgb565(0x101828);
 /// Mine cell (game over).
-pub const CELL_MINE: Rgb565 = rgb565!(0xE82E2E);
+pub const CELL_MINE: Rgb565 = rgb565(0xE82E2E);
 /// Mine cell that was clicked (the fatal one).
-pub const CELL_MINE_HIT: Rgb565 = rgb565!(0xFF4444);
+pub const CELL_MINE_HIT: Rgb565 = rgb565(0xFF4444);
 /// Flag color.
-pub const FLAG_COLOR: Rgb565 = rgb565!(0xF28C1B);
+pub const FLAG_COLOR: Rgb565 = rgb565(0xF28C1B);
 /// Cursor highlight border.
-pub const CURSOR_COLOR: Rgb565 = rgb565!(0xFFFFFF);
+pub const CURSOR_COLOR: Rgb565 = rgb565(0xFFFFFF);
 
 /// Classic Minesweeper number colors (1–8).
 pub fn number_color(n: u8) -> Rgb565 {
     match n {
-        1 => rgb565!(0x2E5BE8), // blue
-        2 => rgb565!(0x3EDB2E), // green
-        3 => rgb565!(0xE82E2E), // red
-        4 => rgb565!(0xB042E8), // purple
-        5 => rgb565!(0xF28C1B), // orange
-        6 => rgb565!(0x00C2E0), // cyan
-        7 => rgb565!(0xF2D116), // yellow
-        _ => rgb565!(0x9898B0), // gray for 8
+        1 => rgb565(0x2E5BE8), // blue
+        2 => rgb565(0x3EDB2E), // green
+        3 => rgb565(0xE82E2E), // red
+        4 => rgb565(0xB042E8), // purple
+        5 => rgb565(0xF28C1B), // orange
+        6 => rgb565(0x00C2E0), // cyan
+        7 => rgb565(0xF2D116), // yellow
+        _ => rgb565(0x9898B0), // gray for 8
     }
 }
 
@@ -43,7 +43,7 @@ pub fn number_color(n: u8) -> Rgb565 {
 /// `cursor` — whether to draw the cursor border on this cell.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_cell<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     top_left: Point,
     sz: u32,
     is_hidden: bool,
@@ -63,55 +63,49 @@ pub fn draw_cell<D>(
     if is_hidden && !is_mine_revealed {
         // Unrevealed
         let bg = if is_flagged { FLAG_COLOR } else { CELL_HIDDEN };
-        ui.draw(&rect.into_styled(fill(bg))).ok();
+        rect.into_styled(fill(bg)).draw(target).ok();
         // Inner bevel: lighter top-left, darker bottom-right
         if sz >= 4 && !is_flagged {
-            let light = rgb565!(0x3A5878);
-            let dark = rgb565!(0x101820);
-            ui.draw(&Rectangle::new(top_left, Size::new(sz, 1)).into_styled(fill(light)))
+            let light = rgb565(0x3A5878);
+            let dark = rgb565(0x101820);
+            Rectangle::new(top_left, Size::new(sz, 1)).into_styled(fill(light)).draw(target).ok();
+            Rectangle::new(top_left, Size::new(1, sz)).into_styled(fill(light)).draw(target).ok();
+            Rectangle::new(top_left + Point::new(0, sz as i32 - 1), Size::new(sz, 1))
+                .into_styled(fill(dark))
+                .draw(target)
                 .ok();
-            ui.draw(&Rectangle::new(top_left, Size::new(1, sz)).into_styled(fill(light)))
+            Rectangle::new(top_left + Point::new(sz as i32 - 1, 0), Size::new(1, sz))
+                .into_styled(fill(dark))
+                .draw(target)
                 .ok();
-            ui.draw(
-                &Rectangle::new(top_left + Point::new(0, sz as i32 - 1), Size::new(sz, 1))
-                    .into_styled(fill(dark)),
-            )
-            .ok();
-            ui.draw(
-                &Rectangle::new(top_left + Point::new(sz as i32 - 1, 0), Size::new(1, sz))
-                    .into_styled(fill(dark)),
-            )
-            .ok();
         }
         // Flag symbol: small filled square in center
         if is_flagged && sz >= 6 {
             let fsz = (sz / 3).max(2);
             let fx = top_left.x + (sz as i32 - fsz as i32) / 2;
             let fy = top_left.y + (sz as i32 - fsz as i32) / 2;
-            ui.draw(
-                &Rectangle::new(Point::new(fx, fy), Size::new(fsz, fsz))
-                    .into_styled(fill(rgb565!(0x101820))),
-            )
-            .ok();
+            Rectangle::new(Point::new(fx, fy), Size::new(fsz, fsz))
+                .into_styled(fill(rgb565(0x101820)))
+                .draw(target)
+                .ok();
         }
     } else if is_mine_revealed {
         // Mine revealed (game over)
         let bg = if is_hit { CELL_MINE_HIT } else { CELL_MINE };
-        ui.draw(&rect.into_styled(fill(bg))).ok();
+        rect.into_styled(fill(bg)).draw(target).ok();
         // Small dark circle approximation: inner square
         if sz >= 6 {
             let isz = (sz * 2 / 5).max(2);
             let ix = top_left.x + (sz as i32 - isz as i32) / 2;
             let iy = top_left.y + (sz as i32 - isz as i32) / 2;
-            ui.draw(
-                &Rectangle::new(Point::new(ix, iy), Size::new(isz, isz))
-                    .into_styled(fill(rgb565!(0x600000))),
-            )
-            .ok();
+            Rectangle::new(Point::new(ix, iy), Size::new(isz, isz))
+                .into_styled(fill(rgb565(0x600000)))
+                .draw(target)
+                .ok();
         }
     } else {
         // Revealed non-mine cell
-        ui.draw(&rect.into_styled(fill(CELL_EMPTY))).ok();
+        rect.into_styled(fill(CELL_EMPTY)).draw(target).ok();
         // Draw neighbor count as a colored number using the system font
         if neighbors > 0 && sz >= 8 {
             use crate::ui::display::BODY_FONT;
@@ -123,12 +117,13 @@ pub fn draw_cell<D>(
             let cy = top_left.y + sz as i32 * 3 / 4;
             let mut s = heapless::String::<2>::new();
             let _ = core::fmt::Write::write_fmt(&mut s, format_args!("{}", neighbors));
-            ui.draw(&Text::with_alignment(
+            Text::with_alignment(
                 &s,
                 Point::new(cx, cy),
                 MultiMonoTextStyle::new(BODY_FONT, color),
                 Alignment::Center,
-            ))
+            )
+            .draw(target)
             .ok();
         }
     }
@@ -137,22 +132,21 @@ pub fn draw_cell<D>(
     // into the 1-px gap between cells (default StrokeAlignment::Center would).
     if cursor {
         let bw = if sz >= 10 { 2u32 } else { 1u32 };
-        ui.draw(
-            &rect.into_styled(
-                embedded_graphics::primitives::PrimitiveStyleBuilder::new()
-                    .stroke_color(CURSOR_COLOR)
-                    .stroke_width(bw)
-                    .stroke_alignment(StrokeAlignment::Inside)
-                    .build(),
-            ),
+        rect.into_styled(
+            embedded_graphics::primitives::PrimitiveStyleBuilder::new()
+                .stroke_color(CURSOR_COLOR)
+                .stroke_width(bw)
+                .stroke_alignment(StrokeAlignment::Inside)
+                .build(),
         )
+        .draw(target)
         .ok();
     }
 }
 
 /// Draws a large decorative minesweeper board for the game's start menu,
 /// showing a partially-solved game in progress.
-pub fn draw_ms_menu_board<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
+pub fn draw_ms_menu_board<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -185,14 +179,14 @@ where
             let hidden = v == 0 || v == 10;
             let flagged = v == 10;
             let neighbors = if (1..=8).contains(&v) { v } else { 0 };
-            draw_cell(ui, p, sz, hidden, flagged, false, false, neighbors, false);
+            draw_cell(target, p, sz, hidden, flagged, false, false, neighbors, false);
         }
     }
 }
 
 /// Draws a small decorative minesweeper grid (a few cells in different states)
 /// for use at the bottom of the game's options screen.
-pub fn draw_ms_decor<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
+pub fn draw_ms_decor<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -231,7 +225,7 @@ where
         let row = (i / cols) as i32;
         let p = top_left + Point::new(col * cell, row * cell);
         draw_cell(
-            ui,
+            target,
             p,
             (cell - 1) as u32,
             hidden,

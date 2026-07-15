@@ -11,16 +11,16 @@ use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
-use matrix_gui::prelude::*;
 
 use crate::Color;
 use crate::snake::Direction;
+use crate::ui::display::rgb565;
 use crate::ui::game_theme::{DECOR_BLOCK, cell_shades, fill, glyph, word_width};
 
 /// Word gradient endpoints — a living green→lime shift along the reading
 /// direction (like light running down a snake), not tetris's per-letter rainbow.
-const WORD_START: Rgb565 = rgb565!(0x1FB25A); // deep green
-const WORD_END: Rgb565 = rgb565!(0xCDEE3C); // lime-yellow
+const WORD_START: Rgb565 = rgb565(0x1FB25A); // deep green
+const WORD_END: Rgb565 = rgb565(0xCDEE3C); // lime-yellow
 
 /// Linear RGB565 interpolation, `num/den` of the way from `a` to `b`.
 fn lerp565(a: Rgb565, b: Rgb565, num: i32, den: i32) -> Rgb565 {
@@ -36,25 +36,24 @@ fn lerp565(a: Rgb565, b: Rgb565, num: i32, den: i32) -> Rgb565 {
 
 /// Fills a rounded cell with a raw color (the palette-enum `draw_round_cell`
 /// can't express the gradient shades).
-fn draw_round_fill<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point, size: u32, color: Rgb565)
+fn draw_round_fill<D>(target: &mut D, top_left: Point, size: u32, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let radius = (size / 3).max(1);
-    ui.draw(
-        &RoundedRectangle::with_equal_corners(
-            Rectangle::new(top_left, Size::new(size, size)),
-            Size::new(radius, radius),
-        )
-        .into_styled(PrimitiveStyle::with_fill(color)),
+    RoundedRectangle::with_equal_corners(
+        Rectangle::new(top_left, Size::new(size, size)),
+        Size::new(radius, radius),
     )
+    .into_styled(PrimitiveStyle::with_fill(color))
+    .draw(target)
     .ok();
 }
 
 /// Spells `word` in Snake's own title style: full-size rounded cells (so
 /// adjacent cells merge into smooth, connected strokes rather than a tetris
 /// grid of gapped blocks) shaded by a green→lime gradient along the word.
-pub fn draw_snake_word<D>(ui: &mut Ui<'_, D, Rgb565>, word: &[u8], origin: Point, block: i32)
+pub fn draw_snake_word<D>(target: &mut D, word: &[u8], origin: Point, block: i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -68,7 +67,7 @@ where
                     let px = letter_x + cx * block;
                     let color = lerp565(WORD_START, WORD_END, px - origin.x, total_w);
                     draw_round_fill(
-                        ui,
+                        target,
                         Point::new(px, origin.y + ry as i32 * block),
                         block as u32,
                         color,
@@ -89,7 +88,7 @@ pub fn snake_word_width(word: &[u8], block: i32) -> i32 {
 /// letter and reaches toward a little apple. Horizontally centered on
 /// `center_x`; the whole composition (letters + head + apple) is fit and
 /// centered together.
-pub fn draw_snake_logo<D>(ui: &mut Ui<'_, D, Rgb565>, center_x: i32, top_y: i32, block: i32)
+pub fn draw_snake_logo<D>(target: &mut D, center_x: i32, top_y: i32, block: i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -106,7 +105,7 @@ where
     let origin = Point::new(ox, top_y);
 
     // Body: the gradient letters.
-    draw_snake_word(ui, WORD, origin, block);
+    draw_snake_word(target, WORD, origin, block);
 
     let green = cell_shades(Color::Green);
     let red = cell_shades(Color::Red);
@@ -115,74 +114,74 @@ where
     // Head — a green blob emerging from the last letter, vertically centered.
     let hx = ox + ww - overlap;
     let hy = top_y + (letter_h - head_d as i32) / 2;
-    ui.draw(
-        &Circle::new(Point::new(hx, hy), head_d).into_styled(PrimitiveStyle::with_fill(green.1)),
-    )
-    .ok();
+    Circle::new(Point::new(hx, hy), head_d)
+        .into_styled(PrimitiveStyle::with_fill(green.1))
+        .draw(target)
+        .ok();
     // Two eyes on the front (right) half, stacked.
     let eye = (head_d / 6).max(2);
     let ex = hx + head_d as i32 - head_d as i32 / 3 - eye as i32;
     let eye_sz = Size::new(eye, eye);
-    ui.draw(
-        &Rectangle::new(Point::new(ex, hy + head_d as i32 / 4), eye_sz).into_styled(fill(SNAKE_BG)),
+    Rectangle::new(Point::new(ex, hy + head_d as i32 / 4), eye_sz)
+        .into_styled(fill(SNAKE_BG))
+        .draw(target)
+        .ok();
+    Rectangle::new(
+        Point::new(ex, hy + head_d as i32 * 3 / 4 - eye as i32),
+        eye_sz,
     )
-    .ok();
-    ui.draw(
-        &Rectangle::new(
-            Point::new(ex, hy + head_d as i32 * 3 / 4 - eye as i32),
-            eye_sz,
-        )
-        .into_styled(fill(SNAKE_BG)),
-    )
+    .into_styled(fill(SNAKE_BG))
+    .draw(target)
     .ok();
     // Forked red tongue flicking out the front toward the apple.
     let tx = hx + head_d as i32;
     let ty = hy + head_d as i32 / 2;
-    ui.draw(
-        &Rectangle::new(Point::new(tx, ty - 1), Size::new(tongue_len as u32, 2))
-            .into_styled(fill(red.1)),
-    )
-    .ok();
-    let fork = tx + tongue_len;
-    ui.draw(&Rectangle::new(Point::new(fork, ty - 3), Size::new(3, 2)).into_styled(fill(red.1)))
+    Rectangle::new(Point::new(tx, ty - 1), Size::new(tongue_len as u32, 2))
+        .into_styled(fill(red.1))
+        .draw(target)
         .ok();
-    ui.draw(&Rectangle::new(Point::new(fork, ty + 1), Size::new(3, 2)).into_styled(fill(red.1)))
+    let fork = tx + tongue_len;
+    Rectangle::new(Point::new(fork, ty - 3), Size::new(3, 2))
+        .into_styled(fill(red.1))
+        .draw(target)
+        .ok();
+    Rectangle::new(Point::new(fork, ty + 1), Size::new(3, 2))
+        .into_styled(fill(red.1))
+        .draw(target)
         .ok();
 
     // The apple.
     let ax = fork + apple_gap;
     let ay = hy + (head_d as i32 - apple_d as i32) / 2;
-    ui.draw(
-        &Circle::new(Point::new(ax, ay), apple_d).into_styled(PrimitiveStyle::with_fill(red.1)),
+    Circle::new(Point::new(ax, ay), apple_d)
+        .into_styled(PrimitiveStyle::with_fill(red.1))
+        .draw(target)
+        .ok();
+    Rectangle::new(
+        Point::new(ax + apple_d as i32 / 4, ay + apple_d as i32 / 4),
+        Size::new(2, 2),
     )
+    .into_styled(fill(red.0))
+    .draw(target)
     .ok();
-    ui.draw(
-        &Rectangle::new(
-            Point::new(ax + apple_d as i32 / 4, ay + apple_d as i32 / 4),
-            Size::new(2, 2),
-        )
-        .into_styled(fill(red.0)),
+    Rectangle::new(
+        Point::new(ax + apple_d as i32 / 2 - 1, ay - 3),
+        Size::new(2, 3),
     )
-    .ok();
-    ui.draw(
-        &Rectangle::new(
-            Point::new(ax + apple_d as i32 / 2 - 1, ay - 3),
-            Size::new(2, 3),
-        )
-        .into_styled(fill(green.2)),
-    )
+    .into_styled(fill(green.2))
+    .draw(target)
     .ok();
 }
 
 /// Board background — slightly lifted from the screen canvas so the playfield
 /// reads as its own region even before the border.
-pub const SNAKE_BG: Rgb565 = rgb565!(0x0C140C);
+pub const SNAKE_BG: Rgb565 = rgb565(0x0C140C);
 
 /// A flat rounded cell — the snake's signature look (a proper rounded
 /// rectangle on all four corners, no tetromino bevel). `bg` is unused now
 /// that rounding is a real primitive, kept for call-site symmetry.
 pub fn draw_round_cell<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     top_left: Point,
     size: u32,
     color: Color,
@@ -192,20 +191,19 @@ pub fn draw_round_cell<D>(
 {
     let (_, base, _) = cell_shades(color);
     let radius = (size / 3).max(1);
-    ui.draw(
-        &RoundedRectangle::with_equal_corners(
-            Rectangle::new(top_left, Size::new(size, size)),
-            Size::new(radius, radius),
-        )
-        .into_styled(PrimitiveStyle::with_fill(base)),
+    RoundedRectangle::with_equal_corners(
+        Rectangle::new(top_left, Size::new(size, size)),
+        Size::new(radius, radius),
     )
+    .into_styled(PrimitiveStyle::with_fill(base))
+    .draw(target)
     .ok();
 }
 
 /// The snake head: a rounded cell plus two eye pixels near the leading edge,
 /// oriented by `dir`.
 pub fn draw_head<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     top_left: Point,
     size: u32,
     dir: Direction,
@@ -213,7 +211,7 @@ pub fn draw_head<D>(
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
-    draw_round_cell(ui, top_left, size, Color::Green, bg);
+    draw_round_cell(target, top_left, size, Color::Green, bg);
     let s = size as i32;
     if s < 6 {
         return; // too small for eyes
@@ -227,27 +225,30 @@ pub fn draw_head<D>(
         Direction::Right => ((x + s - 3, y + 1), (x + s - 3, y + s - 3)),
     };
     for (ex, ey) in [a, b] {
-        ui.draw(&Rectangle::new(Point::new(ex, ey), Size::new(2, 2)).into_styled(fill(SNAKE_BG)))
+        Rectangle::new(Point::new(ex, ey), Size::new(2, 2))
+            .into_styled(fill(SNAKE_BG))
+            .draw(target)
             .ok();
     }
 }
 
 /// Food as an apple: a filled red circle with a light highlight dot.
-pub fn draw_food<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point, size: u32, _bg: Rgb565)
+pub fn draw_food<D>(target: &mut D, top_left: Point, size: u32, _bg: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let (light, base, _) = cell_shades(Color::Red);
-    ui.draw(&Circle::new(top_left, size).into_styled(PrimitiveStyle::with_fill(base)))
+    Circle::new(top_left, size)
+        .into_styled(PrimitiveStyle::with_fill(base))
+        .draw(target)
         .ok();
     if size >= 6 {
-        ui.draw(
-            &Rectangle::new(
-                top_left + Point::new((size / 4) as i32, (size / 4) as i32),
-                Size::new(2, 2),
-            )
-            .into_styled(fill(light)),
+        Rectangle::new(
+            top_left + Point::new((size / 4) as i32, (size / 4) as i32),
+            Size::new(2, 2),
         )
+        .into_styled(fill(light))
+        .draw(target)
         .ok();
     }
 }
@@ -290,7 +291,7 @@ const FOOD: (i8, i8) = (21, 2);
 
 /// Draws the decorative block-snake with its top-left at `top_left`, in
 /// Snake's rounded-cell style.
-pub fn draw_snake<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
+pub fn draw_snake<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -302,10 +303,10 @@ where
         let head = i == BODY.len() - 1;
         let p = cell(col, row);
         if head {
-            draw_head(ui, p, block, Direction::Right, SNAKE_BG);
+            draw_head(target, p, block, Direction::Right, SNAKE_BG);
         } else {
-            draw_round_cell(ui, p, block, Color::Green, SNAKE_BG);
+            draw_round_cell(target, p, block, Color::Green, SNAKE_BG);
         }
     }
-    draw_food(ui, cell(FOOD.0, FOOD.1), block, SNAKE_BG);
+    draw_food(target, cell(FOOD.0, FOOD.1), block, SNAKE_BG);
 }

@@ -3,17 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 mod arduventure;
-mod blockdude;
 mod celeste;
 mod celeste2;
-mod game2048;
-mod minesweeper;
-mod snake;
-mod tetris;
-mod uncleworm;
 
 use arduventure::ArduventurePersist;
-use blockdude::BlockDudePersist;
 use celeste::CelestePersist;
 use celeste2::Celeste2Persist;
 use embassy_time::Instant;
@@ -22,12 +15,8 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::primitives::Rectangle;
 use matrix_gui::prelude::*;
-use minesweeper::MinesweeperPersist;
-use snake::SnakePersist;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use task_runtime::cpu_monitor::CpuStats;
-use tetris::TetrisPersist;
-use uncleworm::UncleWormPersist;
 
 use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
@@ -38,27 +27,19 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, arduventure as page_ardu, blockdude as page_bd, blockdude_levels as page_bd_levels,
-    blockdude_menu, calibration as page_cal, celeste as page_celeste, game_initials, game_pause,
-    game_scores, game2048 as page_2048, game2048_menu, games as games_menu, main_menu,
-    minesweeper as page_ms, minesweeper_menu, minesweeper_options, nav_menu, profile_select,
-    settings, settings_group, snake as page_snake, snake_menu, snake_options, startup,
-    tetris as page_tetris, tetris_menu, tetris_options, uncleworm as page_worm, uncleworm_menu,
-    uncleworm_options,
+    about, arduventure as page_ardu, calibration as page_cal, celeste as page_celeste,
+    games as games_menu, main_menu, nav_menu, profile_select, settings, settings_group, startup,
 };
-use supren_games::blockdude::NUM_LEVELS as BD_LEVELS;
 use supren_games::celeste::menu as celeste_menu;
 use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
 use supren_games::celeste2::menu as celeste2_menu;
-use supren_games::plugin::{
-    GameControls, GameFrame, GamePlugin, GameRequest, SaveUiMode, SessionContext,
-};
+use supren_games::plugin::{GameControls, GameFrame, GameRequest, SaveUiMode};
+use supren_games::GamePlugin;
 use supren_games::{
-    ArduventureGame, ArduventureSaveSlots, BlockDude, BlockDudeProgress, Celeste2Checkpoint,
-    Celeste2Game, Celeste2SaveSlots, CelesteCheckpoint, CelesteGame, CelesteSaveSlots, Game2048,
-    GameId, GameMode, HighScores, Minesweeper, MinesweeperOptions, SAVE_SLOTS, ScoreEntry, Snake,
-    SnakeOptions, SprintEntry, SprintScores, TetrisOptions, TetrisSession, UncleWorm,
-    UncleWormOptions,
+    ArduventureGame, ArduventureSaveSlots, Celeste2Checkpoint, Celeste2Game, Celeste2SaveSlots,
+    CelesteCheckpoint, CelesteGame, CelesteSaveSlots, GameId, GamesHost, HighScores,
+    MinesweeperOptions, SAVE_SLOTS, ScoreEntry, SnakeOptions, SprintEntry, SprintScores,
+    TetrisOptions, UncleWormOptions,
 };
 
 /// Convert framework UIControls into the games crate's GameControls.
@@ -81,49 +62,21 @@ fn to_game_controls(c: &UIControls, now_ms: u64) -> GameControls {
     }
 }
 
-/// How long the GAME OVER box stays before auto-advancing to the high-score
-/// table when the score didn't place (retry still works during the dwell).
-const GAME_OVER_DWELL_MS: u64 = 2500;
-
-/// A qualifying result awaiting initials before submission.
-enum PendingResult {
-    Points { game: GameId, entry: ScoreEntry },
-    Sprint { time_ms: u32, level: u8 },
-}
-
-/// The running game — one variant per game. All shared flow (pause, scores,
-/// initials, dwell) dispatches on this; adding a game adds a variant here
-/// plus its input/update arms.
-// Variants differ in size (each game's full board lives inline); boxing the
-// larger would need an allocator, which this `no_std` firmware doesn't have.
-// The renderer holds exactly one of these, so the slack is a fixed one-off.
+/// The running game — one variant per Group B game (those not yet
+/// migrated to GamesHost's self-contained session pattern).
+// Variants differ in size; boxing would need an allocator.
 #[allow(clippy::large_enum_variant)]
 enum GameSession {
-    Tetris(TetrisSession),
-    Snake(Snake),
-    Game2048(Game2048),
-    UncleWorm(UncleWorm),
-    BlockDude(BlockDude),
     Celeste(CelesteGame),
-    Minesweeper(Minesweeper),
     Arduventure(ArduventureGame),
     Celeste2(Celeste2Game),
 }
 
 impl GameSession {
-    /// The live game, type-erased to the subset of `GamePlugin` usable
-    /// generically (`GameFrame`) — the one place that knows each variant's
-    /// field name, so `is_over`/`visual_key` don't have to.
     fn game(&self) -> &dyn GameFrame {
         match self {
-            Self::Tetris(s) => s,
-            Self::Snake(game) => game,
-            Self::Game2048(s) => s,
-            Self::UncleWorm(game) => game,
-            Self::BlockDude(g) => g,
             Self::Celeste(game) => game,
             Self::Celeste2(game) => game,
-            Self::Minesweeper(game) => game,
             Self::Arduventure(game) => game,
         }
     }
@@ -132,8 +85,6 @@ impl GameSession {
         self.game().is_frozen()
     }
 
-    /// Compact fingerprint of everything that affects gameplay pixels this
-    /// frame. Each game computes its own key via `GamePlugin::visual_key`.
     fn visual_key(&self) -> u64 {
         self.game().visual_key(Instant::now().as_millis())
     }
@@ -266,14 +217,11 @@ impl<const N: usize> PageRenderState<N> {
 
 // ── Per-game persistent state ────────────────────────────────────────────
 
-/// A flash-persisted value: current value, pre-edit backup (for the
-/// options page's edit/cancel flow — unused by non-options users of this
-/// type, such as save slots and Block Dude's progress), and a pending
-/// write queued for the display task.
+/// Renderer-local `Persisted<T>` for Group B games (Celeste save slots).
+/// Standard games use the games crate's `Persisted` inside GamesHost.
 #[derive(Clone, Copy)]
 struct Persisted<T: Copy> {
     val: T,
-    backup: T,
     pending: Option<T>,
 }
 
@@ -281,19 +229,12 @@ impl<T: Copy + Default> Persisted<T> {
     fn new() -> Self {
         Self {
             val: T::default(),
-            backup: T::default(),
             pending: None,
         }
     }
 }
 
 impl<T: Copy> Persisted<T> {
-    fn snapshot(&mut self) {
-        self.backup = self.val;
-    }
-    fn restore(&mut self) {
-        self.val = self.backup;
-    }
     fn persist(&mut self) {
         self.pending = Some(self.val);
     }
@@ -302,18 +243,13 @@ impl<T: Copy> Persisted<T> {
     }
 }
 
-/// A pending game-data write waiting for the display task to persist to flash.
-/// Unifies the 8 simple take-and-write types (options, saves, progress) into
-/// one enum so the display task can drain them in a single loop.
-///
-/// High scores and sprint times are *not* included — they need merge logic
-/// that doesn't fit a simple take-and-write pattern.
+/// A pending game-data write for the display task to persist to flash.
 pub enum PendingGameData {
     TetrisOptions(TetrisOptions),
     SnakeOptions(SnakeOptions),
     UncleWormOptions(UncleWormOptions),
     MinesweeperOptions(MinesweeperOptions),
-    BlockDudeProgress(BlockDudeProgress),
+    BlockDudeProgress(supren_games::BlockDudeProgress),
     CelesteSaves(CelesteSaveSlots),
     Celeste2Saves(Celeste2SaveSlots),
     ArduventureSaves(ArduventureSaveSlots),
@@ -325,76 +261,28 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
     games_focus: FocusState<10>,
-    /// Custom-drawn tetris menus own their selection (no matrix_gui focus):
-    /// selected item index and a pending center-press activation.
-    pause_sel: usize,
-    pause_go: bool,
-    tmenu_sel: usize,
-    /// Options page: selected row, whether its value is being edited, and
-    /// the pre-edit value for left-button cancel.
-    gopt_sel: usize,
-    gopt_editing: bool,
-    gopt_force: [bool; 2],
     last_status: Option<(u16, ButtonAction)>,
     buffer_page_kind: [Option<u16>; 2],
     focus_force: [bool; 2],
     settings_focus_force: [bool; 2],
     games_focus_force: [bool; 2],
-    pause_focus_force: [bool; 2],
-    tmenu_focus_force: [bool; 2],
-    /// Initials being entered after a qualifying game, with cursor position.
-    initials: [u8; 3],
-    initials_cursor: usize,
-    initials_force: [bool; 2],
-    /// The qualifying result awaiting initials before submission.
-    pending_initials_entry: Option<PendingResult>,
     pending_calib_result: Option<CalibrationResult>,
-    /// Which game the shared flow pages (menu/play/pause/scores/initials)
-    /// currently refer to; set when a game is picked on the Games list.
+    /// Which game the shared flow pages currently refer to; set when a game
+    /// is picked on the Games list.
     active_game: GameId,
-    /// The live game while on the GamePlay page (or paused behind the pause
-    /// or nav menu); dropped when navigating anywhere else.
+    /// The live game while on the GamePlay page (Group B only).
     session: Option<GameSession>,
-    /// Per-game score tables (indexed by `GameId::index`), loaded from flash
-    /// by the display task at startup and refreshed after submissions.
-    scores: [HighScores; GameId::COUNT],
-    /// A finished game's result awaiting merge + persist by the display task.
-    pending_score: Option<(GameId, ScoreEntry)>,
-    /// A finished sprint awaiting merge + persist by the display task.
-    pending_sprint: Option<SprintEntry>,
-    /// Sprint best times, loaded/persisted alongside the marathon table.
-    sprint_scores: SprintScores,
-    /// Which table the high-scores page shows (marathon or sprint).
-    hs_view: u8,
-    /// Mode the next game starts in (chosen on the start menu).
-    game_mode: GameMode,
-    /// The just-finished sprint's time, shown under the sprint table.
-    last_game_time: Option<u32>,
-    /// Per-buffer visual key of the last-rendered tetris frame — unchanged
+    /// Per-buffer visual key of the last-rendered game frame — unchanged
     /// key means the frame is identical and render+transmit can be skipped.
-    tet_key: [u64; 2],
-    /// Tetris's persistent extras (options).
-    tetris: TetrisPersist,
-    /// Snake's persistent extras (options).
-    snake: SnakePersist,
-    /// Uncle Worm's persistent extras (options).
-    worm: UncleWormPersist,
-    /// Minesweeper's persistent extras (options).
-    ms: MinesweeperPersist,
-    /// Block Dude's persistent extras (level select + best moves).
-    bd: BlockDudePersist,
+    game_key: [u64; 2],
+    /// Games-crate wrapper managing standard game sessions and rendering.
+    games_host: GamesHost,
     /// Celeste's persistent extras (save slots).
     celeste: CelestePersist,
     /// Celeste 2's persistent extras (save slots).
     celeste2: Celeste2Persist,
     /// Arduventure's persistent extras (pending save load).
     ardu: ArduventurePersist,
-    /// The just-finished game's score, shown under the high-score table.
-    /// Cleared when High Scores is opened from the menu instead.
-    last_game_score: Option<u32>,
-    /// When a non-qualifying game ended — the game-over box dwells briefly,
-    /// then the page auto-advances to the high-score table.
-    game_over_at_ms: Option<u64>,
     startup_instant: Instant,
     // Per-buffer quetzal Y from each buffer's last startup render (None = never
     // rendered into this buffer yet). Ping-pong requires two independent values.
@@ -480,12 +368,9 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     abt_rs: PageRenderState<{ about::REGIONID_COUNT }>,
     mn_rs: PageRenderState<{ nav_menu::REGIONID_COUNT }>,
     gms_rs: PageRenderState<{ games_menu::REGIONID_COUNT }>,
-    tet_rs: PageRenderState<{ page_tetris::REGIONID_COUNT }>,
-    gp_rs: PageRenderState<{ game_pause::REGIONID_COUNT }>,
-    hs_rs: PageRenderState<{ game_scores::REGIONID_COUNT }>,
-    tmn_rs: PageRenderState<{ tetris_menu::REGIONID_COUNT }>,
-    gopt_rs: PageRenderState<{ tetris_options::REGIONID_COUNT }>,
-    ti_rs: PageRenderState<{ game_initials::REGIONID_COUNT }>,
+    // Game pages use direct draw (no matrix-gui widgets); empty
+    // PageRenderState kept for the back_page_ws match exhaustiveness.
+    game_rs: PageRenderState<0>,
 }
 
 impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
@@ -498,44 +383,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             menu_focus: FocusState::new(),
             settings_focus: FocusState::new(),
             games_focus: FocusState::new(),
-            pause_sel: 0,
-            pause_go: false,
-            tmenu_sel: 0,
-            gopt_sel: 0,
-            gopt_editing: false,
-            gopt_force: [false, false],
             last_status: None,
             buffer_page_kind: [None, None],
             focus_force: [false, false],
             settings_focus_force: [false, false],
             games_focus_force: [false, false],
-            pause_focus_force: [false, false],
-            tmenu_focus_force: [false, false],
-            initials: *b"AAA",
-            initials_cursor: 0,
-            initials_force: [false, false],
-            pending_initials_entry: None,
             pending_calib_result: None,
             active_game: GameId::Tetris,
             session: None,
-            scores: [HighScores::default(); GameId::COUNT],
-            pending_score: None,
-            pending_sprint: None,
-            sprint_scores: SprintScores::default(),
-            hs_view: game_scores::VIEW_MARATHON,
-            game_mode: GameMode::Marathon,
-            last_game_time: None,
-            tet_key: [u64::MAX, u64::MAX],
-            tetris: TetrisPersist::new(),
-            snake: SnakePersist::new(),
-            worm: UncleWormPersist::new(),
-            ms: MinesweeperPersist::new(),
-            bd: BlockDudePersist::new(),
+            game_key: [u64::MAX, u64::MAX],
+            games_host: GamesHost::new(),
             celeste: CelestePersist::new(),
             celeste2: Celeste2Persist::new(),
             ardu: ArduventurePersist::new(),
-            last_game_score: None,
-            game_over_at_ms: None,
             startup_instant: Instant::now(),
             startup_buf_quetzal_y: [None, None],
 
@@ -581,97 +441,76 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             abt_rs: PageRenderState::new(),
             mn_rs: PageRenderState::new(),
             gms_rs: PageRenderState::new(),
-            tet_rs: PageRenderState::new(),
-            gp_rs: PageRenderState::new(),
-            hs_rs: PageRenderState::new(),
-            tmn_rs: PageRenderState::new(),
-            gopt_rs: PageRenderState::new(),
-            ti_rs: PageRenderState::new(),
+            game_rs: PageRenderState::new(),
         }
     }
 
-    /// Fed by the display task: the persisted table at startup, and the
-    /// merged table after each submitted score. Forces a repaint if the
-    /// high-scores page is currently shown.
+    /// Fed by the display task at startup: persisted high scores.
+    /// Delegates to GamesHost for managed games.
     pub fn set_high_scores(&mut self, game: GameId, scores: HighScores) {
-        self.scores[game.index()] = scores;
-        if matches!(self.menu_system.current_page, MenuState::GameScores) {
-            self.buffer_page_kind = [None, None];
-        }
+        self.games_host.set_high_scores(game, scores);
     }
 
-    /// A finished game's result for the display task to merge and persist
-    /// under the given game's flash key.
+    /// A finished game's result for the display task to merge and persist.
     pub fn take_pending_score(&mut self) -> Option<(GameId, ScoreEntry)> {
-        self.pending_score.take()
+        self.games_host.take_pending_score()
     }
 
     /// Fed by the display task: sprint bests at startup and after merges.
     pub fn set_sprint_scores(&mut self, scores: SprintScores) {
-        self.sprint_scores = scores;
-        if matches!(self.menu_system.current_page, MenuState::GameScores) {
-            self.buffer_page_kind = [None, None];
-        }
+        self.games_host.set_sprint_scores(scores);
     }
 
     /// A finished sprint for the display task to merge and persist.
     pub fn take_pending_sprint(&mut self) -> Option<SprintEntry> {
-        self.pending_sprint.take()
+        self.games_host.take_pending_sprint()
     }
 
     /// Fed by the display task at startup: the persisted game options.
     pub fn set_tetris_options(&mut self, opts: TetrisOptions) {
-        self.tetris.options.val = opts.sanitized();
-        if matches!(self.menu_system.current_page, MenuState::GameMenu) {
-            self.buffer_page_kind = [None, None];
-        }
+        self.games_host.set_tetris_options(opts);
     }
 
-    /// Fed by the display task at startup: the persisted snake options.
+    /// Fed by the display task at startup: the persisted Snake options.
     pub fn set_snake_options(&mut self, opts: SnakeOptions) {
-        self.snake.options.val = opts;
-        if matches!(self.menu_system.current_page, MenuState::GameOptions) {
-            self.buffer_page_kind = [None, None];
-        }
+        self.games_host.set_snake_options(opts);
     }
 
     /// Fed by the display task at startup: the persisted Minesweeper options.
     pub fn set_minesweeper_options(&mut self, opts: MinesweeperOptions) {
-        self.ms.options.val = opts;
-        if matches!(self.menu_system.current_page, MenuState::GameOptions) {
-            self.buffer_page_kind = [None, None];
-        }
+        self.games_host.set_minesweeper_options(opts);
     }
 
     /// Fed by the display task at startup: the persisted Uncle Worm options.
     pub fn set_uncleworm_options(&mut self, opts: UncleWormOptions) {
-        self.worm.options.val = opts;
-        if matches!(self.menu_system.current_page, MenuState::GameOptions) {
-            self.buffer_page_kind = [None, None];
-        }
+        self.games_host.set_uncleworm_options(opts);
+    }
+
+    /// Fed by the display task at startup: the persisted Block Dude progress.
+    pub fn set_blockdude_progress(&mut self, p: supren_games::BlockDudeProgress) {
+        self.games_host.set_blockdude_progress(p);
     }
 
     /// Drains the next pending game-data write, if any. Call in a loop
     /// until `None` to flush all pending options/saves/progress to flash.
-    ///
-    /// High scores and sprint times have their own take methods because
-    /// they require merge logic that doesn't fit simple take-and-write.
     pub fn take_next_pending_game_data(&mut self) -> Option<PendingGameData> {
-        if let Some(v) = self.tetris.options.take_pending() {
+        // Standard games (managed by GamesHost).
+        if let Some(v) = self.games_host.take_pending_tetris_options() {
             return Some(PendingGameData::TetrisOptions(v));
         }
-        if let Some(v) = self.snake.options.take_pending() {
+        if let Some(v) = self.games_host.take_pending_snake_options() {
             return Some(PendingGameData::SnakeOptions(v));
         }
-        if let Some(v) = self.worm.options.take_pending() {
+        if let Some(v) = self.games_host.take_pending_uncleworm_options() {
             return Some(PendingGameData::UncleWormOptions(v));
         }
-        if let Some(v) = self.ms.options.take_pending() {
+        if let Some(v) = self.games_host.take_pending_minesweeper_options() {
             return Some(PendingGameData::MinesweeperOptions(v));
         }
-        if let Some(v) = self.bd.progress.take_pending() {
+        if let Some(v) = self.games_host.take_pending_blockdude_progress() {
             return Some(PendingGameData::BlockDudeProgress(v));
         }
+        // Group B games.
         if let Some(v) = self.celeste.saves.take_pending() {
             return Some(PendingGameData::CelesteSaves(v));
         }
@@ -682,83 +521,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return Some(PendingGameData::ArduventureSaves(v));
         }
         None
-    }
-
-    /// Row count of the active game's options page.
-    fn game_options_items(&self) -> usize {
-        match self.active_game {
-            GameId::Tetris => tetris_options::ITEM_COUNT,
-            GameId::Snake => snake_options::ITEM_COUNT,
-            GameId::UncleWorm => uncleworm_options::ITEM_COUNT,
-            GameId::Minesweeper => minesweeper_options::ITEM_COUNT,
-            GameId::Game2048
-            | GameId::BlockDude
-            | GameId::Celeste
-            | GameId::Arduventure
-            | GameId::Celeste2 => 0, // no options page
-        }
-    }
-
-    /// Index of the active game's options "back" row.
-    fn game_options_back_row(&self) -> usize {
-        match self.active_game {
-            GameId::Tetris => tetris_options::ITEM_BACK,
-            GameId::Snake => snake_options::ITEM_BACK,
-            GameId::UncleWorm => uncleworm_options::ITEM_BACK,
-            GameId::Minesweeper => minesweeper_options::ITEM_BACK,
-            GameId::Game2048
-            | GameId::BlockDude
-            | GameId::Celeste
-            | GameId::Arduventure
-            | GameId::Celeste2 => 0,
-        }
-    }
-
-    /// Adjusts the selected options row's value (while editing). `up` = next.
-    /// Each game's `Options::adjust` owns the per-field wrap/step logic.
-    fn game_option_adjust(&mut self, up: bool) {
-        match self.active_game {
-            GameId::Tetris => self.tetris.options.val.adjust(self.gopt_sel, up),
-            GameId::Snake => self.snake.options.val.adjust(self.gopt_sel, up),
-            GameId::UncleWorm => self.worm.options.val.adjust(self.gopt_sel, up),
-            GameId::Minesweeper => self.ms.options.val.adjust(self.gopt_sel, up),
-            GameId::Game2048
-            | GameId::BlockDude
-            | GameId::Celeste
-            | GameId::Arduventure
-            | GameId::Celeste2 => {}
-        }
-    }
-
-    /// Snapshots the active game's options for edit-cancel.
-    fn game_option_snapshot(&mut self) {
-        self.tetris.options.snapshot();
-        self.snake.options.snapshot();
-        self.worm.options.snapshot();
-        self.ms.options.snapshot();
-    }
-
-    /// Restores the pre-edit options (edit cancelled).
-    fn game_option_restore(&mut self) {
-        self.tetris.options.restore();
-        self.snake.options.restore();
-        self.worm.options.restore();
-        self.ms.options.restore();
-    }
-
-    /// Persists the active game's options via the pending slot.
-    fn game_option_persist(&mut self) {
-        match self.active_game {
-            GameId::Tetris => self.tetris.options.persist(),
-            GameId::Snake => self.snake.options.persist(),
-            GameId::UncleWorm => self.worm.options.persist(),
-            GameId::Minesweeper => self.ms.options.persist(),
-            GameId::Game2048
-            | GameId::BlockDude
-            | GameId::Celeste
-            | GameId::Arduventure
-            | GameId::Celeste2 => {}
-        }
     }
 
     pub fn set_descriptor_table(&mut self, table: &'static [SettingDescriptor]) {
@@ -890,23 +652,26 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste2 {
             return self.celeste2_pause_input(controls);
         }
-        // Gameplay consumes raw controls directly — game moves, not menu
-        // navigation. A held center or a Start press still falls through,
-        // pausing the game (except Arduventure, which has no pause menu —
-        // its own in-game menu, reached via the A button, already covers
-        // Save/Exit, so both are just routed into the game like any other
-        // input there).
+        // Self-contained games (managed by GamesHost) handle ALL their
+        // own input — menu, options, play, pause, scores, initials.
+        // The renderer only needs to know when they request Quit.
+        if self.games_host.active_game_id().is_some() {
+            let gc = to_game_controls(&controls, Instant::now().as_millis());
+            let out = self.games_host.handle_input(&gc);
+            if matches!(out.request, supren_games::host::HostRequest::Quit) {
+                self.menu_system.goto_page(MenuState::Games);
+            }
+            return out.redraw;
+        }
+
+        // Group B gameplay consumes raw controls directly — game moves, not
+        // menu navigation. Arduventure routes everything (including center-
+        // hold and Start) into its own in-game menu.
         if matches!(prev_page, MenuState::GamePlay)
             && (controls.center != ButtonAction::Held || self.active_game == GameId::Arduventure)
             && (controls.start != ButtonAction::Pressed || self.active_game == GameId::Arduventure)
         {
             return self.game_input(controls);
-        }
-
-        // Initials entry consumes everything: nothing may navigate away until
-        // the player confirms.
-        if matches!(prev_page, MenuState::GameInitials) {
-            return self.initials_input(controls);
         }
 
         let action = handle_ui_controls(&mut self.menu_system, controls);
@@ -942,146 +707,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             (MenuState::Games, MenuAction::FocusTrigger) => {
                 self.games_focus.trigger_focus();
                 self.games_focus_force = [true, true];
-            }
-            (MenuState::GamePause, MenuAction::FocusNext) => {
-                self.pause_sel = (self.pause_sel + 1) % game_pause::ITEM_COUNT;
-                self.pause_focus_force = [true, true];
-            }
-            (MenuState::GamePause, MenuAction::FocusPrev) => {
-                self.pause_sel =
-                    (self.pause_sel + game_pause::ITEM_COUNT - 1) % game_pause::ITEM_COUNT;
-                self.pause_focus_force = [true, true];
-            }
-            (MenuState::GamePause, MenuAction::FocusTrigger) => {
-                self.pause_go = true;
-                self.pause_focus_force = [true, true];
-            }
-            (MenuState::GameMenu, MenuAction::FocusNext) => {
-                let n = self.game_menu_items();
-                self.tmenu_sel = (self.tmenu_sel + 1) % n;
-                self.tmenu_focus_force = [true, true];
-            }
-            (MenuState::GameMenu, MenuAction::FocusPrev) => {
-                let n = self.game_menu_items();
-                self.tmenu_sel = (self.tmenu_sel + n - 1) % n;
-                self.tmenu_focus_force = [true, true];
-            }
-            (MenuState::GameMenu, MenuAction::FocusTrigger) => {
-                use supren_games::MenuItemKind;
-                // The row's semantic kind (declared per-game by
-                // `GameId::menu_items`) drives one shared routing table;
-                // an index past the declared rows is the framework-appended
-                // BACK row. GameMenu is never entered with Celeste,
-                // Arduventure, or Celeste2 active (see the Games-list
-                // dispatch below) — `menu_items` returns `&[]` for them, so
-                // any trigger there defensively bounces back to Games
-                // rather than panicking.
-                match self.active_game.menu_items().get(self.tmenu_sel) {
-                    Some(MenuItemKind::Start) => {
-                        if self.active_game == GameId::BlockDude {
-                            // Start from level 1 (Phase 3.2: resume at the
-                            // furthest unlocked level instead).
-                            self.bd.level = 0;
-                        }
-                        // Fresh game on Start; `update` creates the session.
-                        self.game_mode = GameMode::Marathon;
-                        self.session = None;
-                        self.menu_system.goto_page(MenuState::GamePlay);
-                    }
-                    Some(MenuItemKind::Sprint) => {
-                        self.game_mode = GameMode::Sprint;
-                        self.session = None;
-                        self.menu_system.goto_page(MenuState::GamePlay);
-                    }
-                    Some(MenuItemKind::Options) => {
-                        self.gopt_sel = 0;
-                        self.gopt_editing = false;
-                        self.menu_system.goto_page(MenuState::GameOptions);
-                    }
-                    Some(MenuItemKind::Scores) => {
-                        // Browsing from the menu — no "your score" line.
-                        self.last_game_score = None;
-                        self.hs_view = game_scores::VIEW_MARATHON;
-                        self.menu_system.goto_page(MenuState::GameScores);
-                    }
-                    Some(MenuItemKind::Levels) => {
-                        // Reuse the GameScores page slot as the level list.
-                        self.bd.sel = self.bd.level.min(BD_LEVELS.saturating_sub(1));
-                        self.menu_system.goto_page(MenuState::GameScores);
-                    }
-                    None => self.menu_system.goto_page(MenuState::Games),
-                }
-                self.tmenu_focus_force = [true, true];
-            }
-            // Options page: click-to-edit. Up/down navigates rows, or adjusts
-            // the value while editing; center toggles edit (confirm persists);
-            // left cancels the edit (restoring the pre-edit value) or leaves.
-            (MenuState::GameOptions, MenuAction::FocusPrev) => {
-                if self.gopt_editing {
-                    self.game_option_adjust(true);
-                } else {
-                    let n = self.game_options_items();
-                    self.gopt_sel = (self.gopt_sel + n - 1) % n;
-                }
-                self.gopt_force = [true, true];
-            }
-            (MenuState::GameOptions, MenuAction::FocusNext) => {
-                if self.gopt_editing {
-                    self.game_option_adjust(false);
-                } else {
-                    self.gopt_sel = (self.gopt_sel + 1) % self.game_options_items();
-                }
-                self.gopt_force = [true, true];
-            }
-            (MenuState::GameOptions, MenuAction::FocusTrigger) => {
-                if self.gopt_editing {
-                    // Confirm: keep the value, persist.
-                    self.gopt_editing = false;
-                    self.game_option_persist();
-                } else if self.gopt_sel == self.game_options_back_row() {
-                    self.menu_system.goto_page(MenuState::GameMenu);
-                } else {
-                    self.game_option_snapshot();
-                    self.gopt_editing = true;
-                }
-                self.gopt_force = [true, true];
-            }
-            (MenuState::GameScores, MenuAction::FocusNext) => {
-                if self.active_game == GameId::BlockDude {
-                    let last = BD_LEVELS.saturating_sub(1);
-                    self.bd.sel = (self.bd.sel + 1).min(last);
-                    self.buffer_page_kind = [None, None];
-                } else if self.active_game == GameId::Tetris {
-                    self.hs_view ^= 1;
-                    self.buffer_page_kind = [None, None];
-                }
-            }
-            (MenuState::GameScores, MenuAction::FocusPrev) => {
-                if self.active_game == GameId::BlockDude {
-                    self.bd.sel = self.bd.sel.saturating_sub(1);
-                    self.buffer_page_kind = [None, None];
-                } else if self.active_game == GameId::Tetris {
-                    self.hs_view ^= 1;
-                    self.buffer_page_kind = [None, None];
-                }
-            }
-            (MenuState::GameScores, MenuAction::FocusTrigger)
-                if self.active_game == GameId::BlockDude =>
-            {
-                // Play the selected level.
-                self.bd.level = self.bd.sel;
-                self.session = None;
-                self.menu_system.goto_page(MenuState::GamePlay);
-            }
-            (MenuState::GameOptions, MenuAction::MenuBack) => {
-                if self.gopt_editing {
-                    // Cancel: restore the pre-edit options.
-                    self.game_option_restore();
-                    self.gopt_editing = false;
-                    self.gopt_force = [true, true];
-                } else {
-                    self.menu_system.goto_page(MenuState::GameMenu);
-                }
             }
 
             (MenuState::SettingsGroup(g), MenuAction::FocusNext) => {
@@ -1228,18 +853,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         {
             self.games_focus.clear_focus();
         }
-        if matches!(self.menu_system.current_page, MenuState::GamePause)
-            && !matches!(prev_page, MenuState::GamePause)
-        {
-            self.pause_sel = 0;
-            self.pause_go = false;
-        }
-        if matches!(self.menu_system.current_page, MenuState::GameMenu)
-            && !matches!(prev_page, MenuState::GameMenu)
-        {
-            self.tmenu_sel = 0;
-        }
-
         // A non-`None` action always did something; a `None` action still
         // matters if it changed pages (open/close menu, back).
         acted || self.menu_system.current_page != prev_page
@@ -1567,30 +1180,23 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    /// Gameplay input, dispatched to the active game. Returns whether the
-    /// game state changed (so the display task can skip no-op renders).
+    /// Group B gameplay input, dispatched to the active game.
     fn game_input(&mut self, c: UIControls) -> bool {
         // Shared frozen-state handling: center retries, back leaves.
-        if self.session.as_ref().is_some_and(|s| s.is_over()) {
+        let frozen = self.session.as_ref().is_some_and(|s| s.is_over());
+        if frozen {
             if c.center == ButtonAction::Pressed {
-                // Retry: drop the session; `update` creates a fresh one.
                 self.session = None;
                 return true;
             }
             if c.back == ButtonAction::Pressed {
-                self.menu_system.goto_page(MenuState::GameMenu);
+                self.menu_system.goto_page(MenuState::Games);
                 return true;
             }
             return false;
         }
         match self.session {
-            Some(GameSession::Tetris(_)) => self.tetris_input(c),
-            Some(GameSession::Snake(_)) => self.snake_input(c),
-            Some(GameSession::Game2048(_)) => self.game2048_input(c),
-            Some(GameSession::UncleWorm(_)) => self.worm_input(c),
-            Some(GameSession::BlockDude(_)) => self.blockdude_input(c),
             Some(GameSession::Celeste(_)) => self.celeste_input(c),
-            Some(GameSession::Minesweeper(_)) => self.minesweeper_input(c),
             Some(GameSession::Arduventure(_)) => self.arduventure_input(c),
             Some(GameSession::Celeste2(_)) => self.celeste2_input(c),
             None => false,
@@ -1636,196 +1242,35 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         Some(slots)
     }
 
-    /// Arcade initials entry: up/down (or encoder) cycles the letter at the
-    /// cursor, left/right moves the cursor, center confirms and submits the
-    /// pending entry. Returns whether the display changed.
-    fn initials_input(&mut self, c: UIControls) -> bool {
-        let step_letter = |ch: u8, up: bool| -> u8 {
-            match (ch, up) {
-                (b'Z', true) => b'A',
-                (b'A', false) => b'Z',
-                (_, true) => ch + 1,
-                (_, false) => ch - 1,
-            }
-        };
-
-        if c.up == ButtonAction::Pressed
-            || c.up == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
-            self.initials[self.initials_cursor] =
-                step_letter(self.initials[self.initials_cursor], true);
-        } else if c.down == ButtonAction::Pressed
-            || c.down == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::CounterClockwiseDetent
-        {
-            self.initials[self.initials_cursor] =
-                step_letter(self.initials[self.initials_cursor], false);
-        } else if c.right == ButtonAction::Pressed {
-            self.initials_cursor = (self.initials_cursor + 1).min(2);
-        } else if c.left == ButtonAction::Pressed {
-            self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.pending_initials_entry.take() {
-                Some(PendingResult::Points { game, mut entry }) => {
-                    entry.initials = self.initials;
-                    self.pending_score = Some((game, entry));
-                    self.hs_view = game_scores::VIEW_MARATHON;
-                }
-                Some(PendingResult::Sprint { time_ms, level }) => {
-                    self.pending_sprint = Some(SprintEntry {
-                        time_ms,
-                        level,
-                        initials: self.initials,
-                    });
-                    self.hs_view = game_scores::VIEW_SPRINT;
-                }
-                None => {}
-            }
-            self.menu_system.goto_page(MenuState::GameScores);
-            return true;
-        } else {
-            return false;
-        }
-        self.initials_force = [true, true];
-        true
-    }
-
     pub fn feed_raw_io(&mut self, sample: u32, now_ms: u64) {
         if let Some(ref mut w) = self.calib_wizard {
             w.update(sample, now_ms);
         }
     }
 
-    /// Creates (or replaces with the right variant) the session for the
-    /// active game.
-    fn ensure_session(&mut self, now_ms: u64) {
+    /// Creates (or replaces with the right variant) the Group B session for
+    /// the active game. Standard games are managed by GamesHost.
+    fn ensure_session(&mut self, _now_ms: u64) {
+        if self.games_host.manages(self.active_game) {
+            return;
+        }
         let matches_active = matches!(
             (&self.session, self.active_game),
-            (Some(GameSession::Tetris(_)), GameId::Tetris)
-                | (Some(GameSession::Snake(_)), GameId::Snake)
-                | (Some(GameSession::Game2048(_)), GameId::Game2048)
-                | (Some(GameSession::UncleWorm(_)), GameId::UncleWorm)
-                | (Some(GameSession::BlockDude(_)), GameId::BlockDude)
-                | (Some(GameSession::Celeste(_)), GameId::Celeste)
-                | (Some(GameSession::Minesweeper(_)), GameId::Minesweeper)
+            (Some(GameSession::Celeste(_)), GameId::Celeste)
                 | (Some(GameSession::Arduventure(_)), GameId::Arduventure)
                 | (Some(GameSession::Celeste2(_)), GameId::Celeste2)
         );
         if !matches_active {
-            // Drop old session — all game state lives inside the enum.
             self.session = None;
+            self.games_host.leave_game();
             match self.active_game {
-                GameId::Tetris => self.session = Some(self.build_tetris_session(now_ms)),
-                GameId::Snake => self.session = Some(self.build_snake_session(now_ms)),
-                GameId::Game2048 => self.session = Some(self.build_game2048_session(now_ms)),
-                GameId::UncleWorm => self.session = Some(self.build_uncleworm_session(now_ms)),
-                GameId::BlockDude => self.session = Some(self.build_blockdude_session(now_ms)),
-                // These two set `self.session` directly — they need
-                // `Instant::now()` + `Pico8Screen` init inline, unlike the
-                // others' uniform `new_session(ctx, opts)` construction.
                 GameId::Celeste => self.init_celeste_session(),
                 GameId::Celeste2 => self.init_celeste2_session(),
-                GameId::Minesweeper => self.session = Some(self.build_minesweeper_session(now_ms)),
-                GameId::Arduventure => self.session = Some(self.build_arduventure_session()),
-            }
-        }
-    }
-
-    /// Shared end-of-game flow for every game: one-shot results feed the
-    /// initials page (when they place) or jump/dwell to the score tables.
-    fn handle_game_endings(&mut self, now_ms: u64) {
-        // Phase 1: extract any pending result from the session — releases
-        // the borrow so phase 2 can mutate renderer state freely.
-        enum EndResult {
-            Points(GameId, ScoreEntry),
-            Sprint { time_ms: u32, level: u8 },
-            SprintTopOut,
-        }
-        let mut results: [Option<EndResult>; 2] = [None, None];
-
-        match self.session.as_mut() {
-            Some(GameSession::Tetris(s)) => {
-                if let Some(t) = s.take_sprint_result() {
-                    let level = s.game.level() as u8;
-                    results[0] = Some(EndResult::Sprint { time_ms: t, level });
+                GameId::Arduventure => {
+                    self.session = Some(self.build_arduventure_session());
                 }
-                if let Some(entry) = s.take_game_over_score() {
-                    results[1] = if s.mode == GameMode::Marathon {
-                        Some(EndResult::Points(GameId::Tetris, entry))
-                    } else {
-                        Some(EndResult::SprintTopOut)
-                    };
-                }
+                _ => {}
             }
-            Some(GameSession::Snake(game)) => {
-                results[0] = game
-                    .take_game_over_score()
-                    .map(|e| EndResult::Points(GameId::Snake, e));
-            }
-            Some(GameSession::Game2048(s)) => {
-                results[0] = s
-                    .take_game_over_score()
-                    .map(|e| EndResult::Points(GameId::Game2048, e));
-            }
-            Some(GameSession::UncleWorm(game)) => {
-                results[0] = game
-                    .take_game_over_score()
-                    .map(|e| EndResult::Points(GameId::UncleWorm, e));
-            }
-            // All other games handle endings internally or have none.
-            _ => {}
-        }
-
-        // Phase 2: act on the extracted results.
-        for result in results.into_iter().flatten() {
-            match result {
-                EndResult::Points(game, entry) => {
-                    self.last_game_score = Some(entry.score);
-                    if self.scores[game.index()].would_place(entry.score) {
-                        self.initials = *b"AAA";
-                        self.initials_cursor = 0;
-                        self.pending_initials_entry = Some(PendingResult::Points { game, entry });
-                        self.menu_system.goto_page(MenuState::GameInitials);
-                    } else {
-                        self.hs_view = game_scores::VIEW_MARATHON;
-                        self.menu_system.goto_page(MenuState::GameScores);
-                    }
-                }
-                EndResult::Sprint { time_ms, level } => {
-                    self.last_game_time = Some(time_ms);
-                    if self.sprint_scores.would_place(time_ms) {
-                        self.initials = *b"AAA";
-                        self.initials_cursor = 0;
-                        self.pending_initials_entry =
-                            Some(PendingResult::Sprint { time_ms, level });
-                        self.menu_system.goto_page(MenuState::GameInitials);
-                    } else {
-                        self.game_over_at_ms = Some(now_ms);
-                    }
-                }
-                EndResult::SprintTopOut => {
-                    self.last_game_time = None;
-                    self.game_over_at_ms = Some(now_ms);
-                }
-            }
-        }
-
-        let frozen = self.session.as_ref().is_some_and(|s| s.is_over());
-        if !frozen {
-            // Fresh/retried game: cancel any pending auto-advance.
-            self.game_over_at_ms = None;
-        } else if let Some(t) = self.game_over_at_ms
-            && now_ms >= t + GAME_OVER_DWELL_MS
-        {
-            self.game_over_at_ms = None;
-            self.hs_view =
-                if self.active_game == GameId::Tetris && self.game_mode == GameMode::Sprint {
-                    game_scores::VIEW_SPRINT
-                } else {
-                    game_scores::VIEW_MARATHON
-                };
-            self.menu_system.goto_page(MenuState::GameScores);
         }
     }
 
@@ -1846,38 +1291,21 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         match self.menu_system.current_page {
             MenuState::GamePlay => {
                 self.ensure_session(now_ms);
+                // Standard games managed by GamesHost.
+                self.games_host.tick(now_ms);
+                // Group B games.
                 match self.session.as_mut() {
-                    Some(GameSession::Tetris(s)) => {
-                        s.tick(now_ms);
-                    }
-                    Some(GameSession::Snake(s)) => {
-                        s.tick(now_ms);
-                    }
-                    // Turn-based games change only on input.
-                    Some(GameSession::Game2048(_)) => {}
-                    Some(GameSession::BlockDude(_)) => {}
-                    Some(GameSession::Minesweeper(_)) => {}
-                    Some(GameSession::UncleWorm(s)) => {
-                        s.tick(now_ms);
-                    }
                     Some(GameSession::Celeste(_)) => self.tick_celeste(now_ms),
                     Some(GameSession::Arduventure(_)) => self.tick_arduventure(now_ms),
                     Some(GameSession::Celeste2(_)) => self.tick_celeste2(now_ms),
                     None => {}
                 }
-                self.handle_game_endings(now_ms);
             }
-            // Keep the session while the pause or nav menu overlays the game;
-            // the games' tick timers resync on resume. Drop a held tetris
-            // soft-drop so resuming doesn't fast-fall unexpectedly (the
-            // release edge fires while we're not routing game input).
-            MenuState::GamePause | MenuState::Menu => {
-                if let Some(GameSession::Tetris(s)) = self.session.as_mut() {
-                    s.set_soft_drop(false);
-                }
-            }
+            // Keep the Group B session while paused or in the nav menu.
+            MenuState::GamePause | MenuState::Menu => {}
             _ => {
                 self.session = None;
+                self.games_host.leave_game();
             }
         }
 
@@ -1904,21 +1332,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// calibration), or while the back buffer still shows a stale page after
     /// a navigation (it takes two frames, one per ping-ponged buffer, for a
     /// page change to fully repaint both buffers).
-    /// Row count of the active game's start menu.
-    fn game_menu_items(&self) -> usize {
-        // Declared rows (see `GameId::menu_items`) plus the framework-
-        // appended BACK row. Games with no start menu (Celeste,
-        // Arduventure, Celeste 2) get `1`, avoiding a divide-by-zero if
-        // GameMenu is somehow reached with one of them active.
-        self.active_game.menu_items().len() + 1
-    }
-
-    /// Visual fingerprint of the running game (see `GameSession::visual_key`).
+    /// Visual fingerprint of the running game.
     fn game_visual_key(&self) -> u64 {
-        match self.session.as_ref() {
-            Some(s) => s.visual_key(),
-            None => u64::MAX - 1,
+        if let Some(s) = self.session.as_ref() {
+            return s.visual_key();
         }
+        if self.games_host.active_game_id().is_some() {
+            return self.games_host.visual_key(Instant::now().as_millis());
+        }
+        u64::MAX - 1
     }
 
     pub fn should_render(&self, back_is_a: bool) -> bool {
@@ -1929,11 +1351,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         let back_idx = usize::from(!back_is_a);
         let stale_buffer =
             self.buffer_page_kind[back_idx] != Some(self.menu_system.current_page.page_id());
-        // Tetris renders only when its visual state actually changed for
-        // this buffer — idle frames (waiting on gravity) skip entirely.
-        let tetris_dirty = matches!(self.menu_system.current_page, MenuState::GamePlay)
-            && self.tet_key[back_idx] != self.game_visual_key();
-        continuous || stale_buffer || tetris_dirty
+        let game_dirty = matches!(self.menu_system.current_page, MenuState::GamePlay)
+            && self.game_key[back_idx] != self.game_visual_key();
+        continuous || stale_buffer || game_dirty
     }
 
     /// True for pages rendered into a single buffer rather than the two
@@ -1943,19 +1363,14 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// double-buffered render/transmit overlap. When true, `render` is always
     /// called with `back_is_a = true` (buffer index 0).
     pub fn wants_single_buffer(&self) -> bool {
-        // Settings list (hardware scroll), Snake, and Uncle Worm (incremental
-        // updates) all want a single persistent surface, not the ping-pong.
         matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
-            || (matches!(self.menu_system.current_page, MenuState::GamePlay)
-                && matches!(
-                    self.active_game,
-                    GameId::Snake | GameId::UncleWorm | GameId::Minesweeper
-                ))
+            || self.games_host.wants_single_buffer()
     }
 
     /// Whether the current page uses the panel's hardware vertical scroll
     /// (only the settings list does). Single-buffer alone does *not* imply
-    /// this — Snake is single-buffered but must not enable scrolling.
+    /// this — games with incremental rendering are single-buffered
+    /// but must not enable scrolling.
     pub fn wants_hw_scroll(&self) -> bool {
         matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
     }
@@ -2014,12 +1429,10 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             MenuState::About => self.abt_rs.back(back_is_a),
             MenuState::Menu => self.mn_rs.back(back_is_a),
             MenuState::Games => self.gms_rs.back(back_is_a),
-            MenuState::GamePlay => self.tet_rs.back(back_is_a),
-            MenuState::GamePause => self.gp_rs.back(back_is_a),
-            MenuState::GameScores => self.hs_rs.back(back_is_a),
-            MenuState::GameMenu => self.tmn_rs.back(back_is_a),
-            MenuState::GameOptions => self.gopt_rs.back(back_is_a),
-            MenuState::GameInitials => self.ti_rs.back(back_is_a),
+            MenuState::GamePlay | MenuState::GamePause | MenuState::GameScores
+            | MenuState::GameMenu | MenuState::GameOptions | MenuState::GameInitials => {
+                self.game_rs.back(back_is_a)
+            }
             MenuState::Startup { .. } => unreachable!(),
         };
 
@@ -2059,55 +1472,21 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     extend_dirty_rows(&mut dirty_rows, page_cal::BODY.rectangle());
                 }
                 MenuState::GamePlay => match self.active_game {
-                    GameId::Tetris => {
-                        // Repaint the playfield + score panel each step.
-                        back_page_ws.force_redraw(page_tetris::RegionId::Board);
-                        back_page_ws.force_redraw(page_tetris::RegionId::Panel);
-                        extend_dirty_rows(&mut dirty_rows, page_tetris::BOARD.rectangle());
-                        extend_dirty_rows(&mut dirty_rows, page_tetris::PANEL.rectangle());
-                    }
-                    GameId::Snake | GameId::Game2048 | GameId::UncleWorm | GameId::BlockDude => {
-                        // Each of these draws its HUD + board directly (not
-                        // region-gated, and GamePlay's WidgetStates is
-                        // tetris-shaped) — mark the whole frame so it
-                        // actually re-transmits each step/move.
-                        dirty_rows = Some((0, DISPLAY_HEIGHT));
-                    }
                     GameId::Celeste | GameId::Celeste2 => {
-                        // Real-time game; the 128×128 game area redraws every
-                        // frame, but the borders around it are static and were
-                        // already sent once in the `needs_full_repaint` branch
-                        // above — only the game area needs to go out again.
                         dirty_rows =
                             Some((page_celeste::OY, page_celeste::OY + page_celeste::SCALED_H));
                     }
-                    GameId::Minesweeper => {
-                        // dirty_rows set in the render arm (full vs incremental).
-                    }
                     GameId::Arduventure => {
-                        // dirty_rows set below, in the raw draw pass — see
-                        // ArduventureGame::dirty_native_row_range().
+                        // dirty_rows set below, in the raw draw pass.
+                    }
+                    _ => {
+                        // GamesHost-managed games: full frame.
+                        dirty_rows = Some((0, DISPLAY_HEIGHT));
                     }
                 },
                 MenuState::Games if self.games_focus_force[back_idx] => {
                     self.games_focus_force[back_idx] = false;
                     dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::GamePause if self.pause_focus_force[back_idx] => {
-                    self.pause_focus_force[back_idx] = false;
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::GameMenu if self.tmenu_focus_force[back_idx] => {
-                    self.tmenu_focus_force[back_idx] = false;
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::GameOptions if self.gopt_force[back_idx] => {
-                    self.gopt_force[back_idx] = false;
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::GameInitials if self.initials_force[back_idx] => {
-                    self.initials_force[back_idx] = false;
-                    extend_dirty_rows(&mut dirty_rows, game_initials::LETTERS.rectangle());
                 }
                 MenuState::Menu if self.focus_force[back_idx] => {
                     self.focus_force[back_idx] = false;
@@ -2194,7 +1573,27 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             }
         }
 
-        {
+        // -- Game-specific pages: render directly to fbuf (no Ui wrapper). --
+        // These functions accept DrawTarget directly (Phase 14 matrix-gui removal).
+        let game_rendered = match current_page {
+            MenuState::GamePlay => {
+                // Record what this buffer now shows, for render gating.
+                self.game_key[back_idx] = self.game_visual_key();
+                match self.session.as_mut() {
+                    // GamesHost-managed games render all pages internally.
+                    None if self.games_host.active_game_id().is_some() => {
+                        self.games_host.draw(fbuf, needs_full_repaint);
+                        true
+                    }
+                    // Celeste, Celeste2, Arduventure borders → Ui block below.
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+
+        // -- Non-game pages + Celeste/Arduventure borders: Ui wrapper. --
+        if !game_rendered {
             let mut ui = Ui::new_fullscreen(fbuf, &back_page_ws, style);
             match current_page {
                 MenuState::MainMenu => {
@@ -2298,18 +1697,18 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
                         if let games_menu::Dest::Game(game) = dest {
                             self.active_game = game;
-                            if matches!(
-                                game,
-                                GameId::Celeste | GameId::Arduventure | GameId::Celeste2
-                            ) {
-                                // No separate "start/back" pre-game screen —
-                                // its own title screen (with the START/LOAD
-                                // menu) is the entry point.
-                                self.session = None;
-                                self.menu_system.goto_page(MenuState::GamePlay);
+                            if self.games_host.manages(game) {
+                                // Standard game — GamesHost owns the full
+                                // lifecycle (menu/options/play/pause/scores/
+                                // initials).
+                                self.games_host.enter_game(game);
                             } else {
-                                self.menu_system.goto_page(MenuState::GameMenu);
+                                // Group B (Celeste/Celeste2/Arduventure) —
+                                // own title screen is the entry point.
+                                self.session = None;
+                                self.games_host.leave_game();
                             }
+                            self.menu_system.goto_page(MenuState::GamePlay);
                         } else {
                             self.menu_system.goto_page(MenuState::Menu);
                         }
@@ -2317,218 +1716,30 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     }
                 }
                 MenuState::GamePlay => {
-                    // Record what this buffer now shows, for render gating.
-                    self.tet_key[back_idx] = self.game_visual_key();
+                    // Only Celeste/Arduventure/None reach this branch;
+                    // standard games were rendered in the game_rendered block.
                     match self.session.as_mut() {
-                        Some(GameSession::Tetris(s)) => page_tetris::render(
-                            &mut ui,
-                            Some(s),
-                            Instant::now().as_millis(),
-                            self.scores[GameId::Tetris.index()].entries[0].score,
-                            self.sprint_scores.entries[0].time_ms,
-                        ),
-                        Some(GameSession::Game2048(s)) => {
-                            let best = self.scores[GameId::Game2048.index()].entries[0].score;
-                            page_2048::render(&mut ui, s, best);
-                        }
-                        Some(GameSession::UncleWorm(_)) => {
-                            let best = self.scores[GameId::UncleWorm.index()].entries[0].score;
-                            uncleworm::render_uncleworm_gameplay(
-                                &mut self.session,
-                                &mut ui,
-                                needs_full_repaint,
-                                best,
-                            );
-                        }
-                        Some(GameSession::Snake(_)) => {
-                            let best = self.scores[GameId::Snake.index()].entries[0].score;
-                            snake::render_snake_gameplay(
-                                &mut self.session,
-                                &mut ui,
-                                needs_full_repaint,
-                                best,
-                            );
-                        }
-                        Some(GameSession::BlockDude(g)) => {
-                            let best = self
-                                .bd
-                                .progress
-                                .val
-                                .best_moves
-                                .get(g.level)
-                                .copied()
-                                .unwrap_or(0);
-                            page_bd::render(&mut ui, g, best);
-                        }
                         Some(GameSession::Celeste(_) | GameSession::Celeste2(_))
                             if needs_full_repaint =>
                         {
                             page_celeste::render_borders(&mut ui);
                         }
-                        Some(GameSession::Celeste(_) | GameSession::Celeste2(_)) => {
-                            // The actual game pixels are drawn after this
-                            // `ui`-scoped block ends (below), straight into
-                            // `fbuf`'s raw bytes — `ui` holds an exclusive
-                            // borrow of `fbuf` for this whole block, so it
-                            // can't happen here too.
-                        }
                         Some(GameSession::Arduventure(_)) if needs_full_repaint => {
                             page_ardu::render_borders(&mut ui);
                         }
-                        Some(GameSession::Arduventure(_)) => {
-                            // Actual game pixels are drawn in the raw pass
-                            // below (blit_to_rgb565), after `ui`'s borrow of
-                            // `fbuf` ends.
-                        }
-                        Some(GameSession::Minesweeper(_)) => {
-                            minesweeper::render_minesweeper_gameplay(
-                                &mut self.session,
-                                &mut ui,
-                                needs_full_repaint,
-                                &mut dirty_rows,
-                            );
-                        }
-                        None => {}
+                        _ => {}
                     }
                 }
-                MenuState::GamePause
-                    if matches!(self.active_game, GameId::Celeste | GameId::Celeste2) =>
-                {
-                    // Celeste's pause (and the save-slot picker reached from
-                    // it) are drawn entirely in PICO-8 style, not through
-                    // `game_pause`'s generic widgets — only the static
-                    // borders go through `ui` here; the PICO-8 content
-                    // (frozen game frame + pause box, or the slot picker)
-                    // draws in the raw pass below, after `ui`'s borrow of
-                    // `fbuf` ends. See `ui/pages/celeste.rs`.
+                MenuState::GamePause => {
+                    // Only Celeste pause reaches this branch; standard
+                    // game pause was rendered in the game_rendered block.
                     if needs_full_repaint {
                         page_celeste::render_borders(&mut ui);
                     }
                 }
-                MenuState::GamePause => {
-                    let go = core::mem::take(&mut self.pause_go);
-                    if let Some(action) =
-                        game_pause::render(&mut ui, self.active_game, self.pause_sel, go)
-                    {
-                        match action {
-                            game_pause::PauseAction::Resume => {
-                                self.menu_system.goto_page(MenuState::GamePlay);
-                            }
-                            game_pause::PauseAction::Restart => {
-                                self.session = None;
-                                self.menu_system.goto_page(MenuState::GamePlay);
-                            }
-                            game_pause::PauseAction::Quit => {
-                                self.menu_system.goto_page(MenuState::GameMenu);
-                            }
-                        }
-                    }
-                }
-                MenuState::GameScores if self.active_game == GameId::BlockDude => {
-                    // Block Dude reuses this page slot for its level select.
-                    page_bd_levels::render(
-                        &mut ui,
-                        self.bd.sel,
-                        &self.bd.progress.val.best_moves,
-                        BD_LEVELS,
-                    );
-                }
-                MenuState::GameScores => {
-                    // Tetris's sprint view is the only second table; every
-                    // other game (and Tetris's marathon view) shows its
-                    // points table using the header/unit/level metadata
-                    // `GameId::scores_meta` provides. `your_score` is `None`
-                    // for games whose menu never opens this page (Block
-                    // Dude, Celeste, Arduventure, Celeste 2) since
-                    // `last_game_score` is never set for them.
-                    let model = if self.active_game == GameId::Tetris
-                        && self.hs_view == game_scores::VIEW_SPRINT
-                    {
-                        game_scores::Model::Times {
-                            table: &self.sprint_scores,
-                            your_time: self.last_game_time,
-                        }
-                    } else {
-                        let meta = self.active_game.scores_meta();
-                        game_scores::Model::Points {
-                            header: meta.header,
-                            table: &self.scores[self.active_game.index()],
-                            your_score: self.last_game_score,
-                            sub_unit: meta.sub_unit,
-                            show_level: meta.show_level,
-                        }
-                    };
-                    // The view toggle hint only applies where two views exist.
-                    game_scores::render(
-                        &mut ui,
-                        self.active_game,
-                        model,
-                        self.active_game == GameId::Tetris,
-                    );
-                }
-                MenuState::GameMenu => match self.active_game {
-                    GameId::Tetris => tetris_menu::render(&mut ui, self.tmenu_sel),
-                    GameId::Snake => snake_menu::render(&mut ui, self.tmenu_sel),
-                    GameId::Game2048 => game2048_menu::render(&mut ui, self.tmenu_sel),
-                    GameId::UncleWorm => uncleworm_menu::render(&mut ui, self.tmenu_sel),
-                    GameId::BlockDude => blockdude_menu::render(&mut ui, self.tmenu_sel),
-                    // Never entered — see the Games-list dispatch.
-                    GameId::Celeste | GameId::Arduventure | GameId::Celeste2 => {}
-                    GameId::Minesweeper => minesweeper_menu::render(&mut ui, self.tmenu_sel),
-                },
-                MenuState::GameOptions => match self.active_game {
-                    GameId::Tetris => tetris_options::render(
-                        &mut ui,
-                        &self.tetris.options.val,
-                        self.gopt_sel,
-                        self.gopt_editing,
-                    ),
-                    GameId::Snake => snake_options::render(
-                        &mut ui,
-                        &self.snake.options.val,
-                        self.gopt_sel,
-                        self.gopt_editing,
-                    ),
-                    GameId::UncleWorm => uncleworm_options::render(
-                        &mut ui,
-                        &self.worm.options.val,
-                        self.gopt_sel,
-                        self.gopt_editing,
-                    ),
-                    GameId::Minesweeper => minesweeper_options::render(
-                        &mut ui,
-                        &self.ms.options.val,
-                        self.gopt_sel,
-                        self.gopt_editing,
-                    ),
-                    // These have no options page; never navigated here.
-                    GameId::Game2048
-                    | GameId::BlockDude
-                    | GameId::Celeste
-                    | GameId::Arduventure
-                    | GameId::Celeste2 => {}
-                },
-                MenuState::GameInitials => {
-                    let mut value: heapless::String<16> = heapless::String::new();
-                    match self.pending_initials_entry.as_ref() {
-                        Some(PendingResult::Sprint { time_ms, .. }) => {
-                            crate::ui::pages::game_theme::fmt_time(*time_ms, &mut value);
-                        }
-                        Some(PendingResult::Points { entry, .. }) => {
-                            use core::fmt::Write;
-                            let _ = write!(value, "{}", entry.score);
-                        }
-                        None => {}
-                    }
-                    game_initials::render(
-                        &mut ui,
-                        self.active_game,
-                        &value,
-                        &self.initials,
-                        self.initials_cursor,
-                    );
-                }
                 MenuState::Startup { .. } => unreachable!(),
+                // Game-specific pages already handled above.
+                _ => {}
             }
         }
 

@@ -73,7 +73,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     pub(super) fn celeste2_pause_input(&mut self, c: UIControls) -> bool {
         if c.back == ButtonAction::Pressed {
             self.menu_system.goto_page(MenuState::GamePlay);
-            self.pause_focus_force = [true, true];
+            self.buffer_page_kind = [None, None];
             return true;
         }
         let now_ms = Instant::now().as_millis();
@@ -85,7 +85,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if !changed {
             return false;
         }
-        self.pause_focus_force = [true, true];
+        self.buffer_page_kind = [None, None];
         match req {
             GameRequest::Resume => self.menu_system.goto_page(MenuState::GamePlay),
             GameRequest::Restart => {
@@ -111,7 +111,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         };
         let c2_save_slots = supren_games::celeste2::save::SAVE_SLOTS;
         let mark_dirty = |this: &mut Self| {
-            this.pause_focus_force = [true, true];
+            this.buffer_page_kind = [None, None];
         };
 
         if c.back == ButtonAction::Pressed {

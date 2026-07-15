@@ -10,7 +10,6 @@
 use crate::Color;
 use embedded_graphics::prelude::*;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
-use matrix_gui::prelude::*;
 
 use crate::ui::game_theme::{COLOR_CYCLE, DECOR_BLOCK, draw_block};
 
@@ -68,12 +67,12 @@ const STACK: &[(i8, i8, Color)] = &[
 ];
 
 /// Draws the decorative tetromino stack with its top-left at `top_left`.
-pub fn draw_stack<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point)
+pub fn draw_stack<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     for &(col, row, color) in STACK {
         let p = top_left + Point::new(col as i32 * DECOR_BLOCK, row as i32 * DECOR_BLOCK);
-        draw_block(ui, p, (DECOR_BLOCK - 1) as u32, color);
+        draw_block(target, p, (DECOR_BLOCK - 1) as u32, color);
     }
 }

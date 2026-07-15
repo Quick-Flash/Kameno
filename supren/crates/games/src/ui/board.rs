@@ -11,7 +11,6 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
-use matrix_gui::prelude::*;
 
 use super::game_theme::fill;
 
@@ -104,30 +103,28 @@ impl BoardGeometry {
 
 /// Faint cell grid inside a board, drawn under the blocks — makes cell
 /// positions easier to judge. Shared by every grid game.
-pub fn draw_grid<D>(ui: &mut Ui<'_, D, Rgb565>, geo: &BoardGeometry, color: Rgb565)
+pub fn draw_grid<D>(target: &mut D, geo: &BoardGeometry, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let h = (geo.rows * geo.cell - 1) as u32;
     let w = (geo.cols * geo.cell - 1) as u32;
     for i in 1..geo.cols {
-        ui.draw(
-            &Rectangle::new(
-                geo.origin + Point::new(i * geo.cell - 1, 0),
-                Size::new(1, h),
-            )
-            .into_styled(fill(color)),
+        Rectangle::new(
+            geo.origin + Point::new(i * geo.cell - 1, 0),
+            Size::new(1, h),
         )
+        .into_styled(fill(color))
+        .draw(target)
         .ok();
     }
     for j in 1..geo.rows {
-        ui.draw(
-            &Rectangle::new(
-                geo.origin + Point::new(0, j * geo.cell - 1),
-                Size::new(w, 1),
-            )
-            .into_styled(fill(color)),
+        Rectangle::new(
+            geo.origin + Point::new(0, j * geo.cell - 1),
+            Size::new(w, 1),
         )
+        .into_styled(fill(color))
+        .draw(target)
         .ok();
     }
 }

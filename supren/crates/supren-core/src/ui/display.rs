@@ -10,6 +10,16 @@ use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
 
 use crate::io::RadioIOState;
 
+/// Converts a 24-bit RGB value to an `Rgb565` color (replacing the matrix-gui
+/// `rgb565!` macro for game rendering code that no longer imports matrix-gui).
+pub(crate) const fn rgb565(rgb: u32) -> Rgb565 {
+    Rgb565::new(
+        ((rgb >> (3 + 16)) & 0xFF) as u8,
+        ((rgb >> (2 + 8)) & 0xFF) as u8,
+        ((rgb >> 3) & 0xFF) as u8,
+    )
+}
+
 pub const DISPLAY_WIDTH: i32 = 240;
 pub const DISPLAY_HEIGHT: i32 = 320;
 

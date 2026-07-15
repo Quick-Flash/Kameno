@@ -11,16 +11,17 @@ use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
+use embedded_graphics::text::{Alignment, Text};
 use heapless::String;
-use matrix_gui::prelude::*;
+use multi_mono_font::MultiMonoTextStyle;
 
 use super::theme::draw_stack;
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_COMMENT};
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
 use crate::ui::game_theme::{
-    DECOR_H, draw_block_word, draw_menu_button, draw_option_row, word_width,
+    DECOR_H, draw_block_word, draw_menu_button, draw_option_row, fill, word_width,
 };
 
-matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
+const HINT: Rectangle = Rectangle::new(Point::new(0, 302), Size::new(240, 14));
 
 const LOGO_WORD: &[u8] = b"OPTIONS";
 const LOGO_BLOCK: i32 = 7;
@@ -33,13 +34,13 @@ fn item_rect(i: usize) -> Rectangle {
 /// Tetris options page — click-to-edit: center enters edit on the selected
 /// row (value shows `< n >`), up/down or the encoder adjusts, center
 /// confirms, left cancels. Pure display; state is owned by the renderer.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, opts: &TetrisOptions, selected: usize, editing: bool)
+pub fn render<D>(target: &mut D, opts: &TetrisOptions, selected: usize, editing: bool)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
-    draw_block_word(ui, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
-    draw_stack(ui, Point::new(0, 296 - DECOR_H));
+    draw_block_word(target, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
+    draw_stack(target, Point::new(0, 296 - DECOR_H));
 
     let rows: [(&str, u8, Color); 2] = [
         ("LEVEL", opts.start_level, Color::Cyan),
@@ -52,10 +53,10 @@ where
         } else {
             let _ = write!(v, "{value}");
         }
-        draw_option_row(ui, item_rect(i), label, &v, *color, i == selected);
+        draw_option_row(target, item_rect(i), label, &v, *color, i == selected);
     }
     draw_menu_button(
-        ui,
+        target,
         item_rect(ITEM_BACK),
         "BACK",
         Color::Blue,
@@ -69,19 +70,13 @@ where
     } else {
         "back   ^v: nav   ctr: edit"
     };
-    ui.draw(
-        &HINT.rectangle().into_styled(
-            embedded_graphics::primitives::PrimitiveStyleBuilder::new()
-                .fill_color(crate::ui::display::TOKYO_BG)
-                .build(),
-        ),
-    )
-    .ok();
-    ui.draw(&embedded_graphics::text::Text::with_alignment(
+    HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    Text::with_alignment(
         hint,
         Point::new(DISPLAY_WIDTH / 2, 312),
-        multi_mono_font::MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        embedded_graphics::text::Alignment::Center,
-    ))
+        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+        Alignment::Center,
+    )
+    .draw(target)
     .ok();
 }

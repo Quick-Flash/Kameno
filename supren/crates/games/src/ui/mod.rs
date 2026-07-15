@@ -9,3 +9,6 @@
 pub mod board;
 pub mod display;
 pub mod game_theme;
+pub mod initials;
+pub mod pause;
+pub mod scores;

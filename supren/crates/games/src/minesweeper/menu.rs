@@ -7,14 +7,15 @@ use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use matrix_gui::prelude::*;
+use embedded_graphics::text::{Alignment, Text};
+use multi_mono_font::MultiMonoTextStyle;
 
 use super::theme::draw_ms_menu_board;
 use crate::ui::display::ACCENT_TITLE;
-use crate::ui::display::{BODY_FONT, TOKYO_COMMENT};
-use crate::ui::game_theme::{draw_menu_button, draw_title_text};
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
+use crate::ui::game_theme::{draw_menu_button, draw_title_text, fill};
 
-matrix_gui::free_form_region!(RegionId, (HINT, 0, 302, 240, 14),);
+const HINT: Rectangle = Rectangle::new(Point::new(0, 302), Size::new(240, 14));
 
 /// Menu rows, in order.
 pub const ITEM_COUNT: usize = 3;
@@ -27,41 +28,42 @@ fn item_rect(i: usize) -> Rectangle {
 }
 
 /// Minesweeper start menu. Pure display; selection owned by the renderer.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, selected: usize)
+pub fn render<D>(target: &mut D, selected: usize)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    draw_title_text(ui, "MINESWEEPER", 28, ACCENT_TITLE);
-    draw_ms_menu_board(ui, Point::new(0, 32));
+    draw_title_text(target, "MINESWEEPER", 28, ACCENT_TITLE);
+    draw_ms_menu_board(target, Point::new(0, 32));
 
     draw_menu_button(
-        ui,
+        target,
         item_rect(ITEM_START),
         "START GAME",
         Color::Green,
         selected == ITEM_START,
     );
     draw_menu_button(
-        ui,
+        target,
         item_rect(ITEM_OPTIONS),
         "OPTIONS",
         Color::Cyan,
         selected == ITEM_OPTIONS,
     );
     draw_menu_button(
-        ui,
+        target,
         item_rect(ITEM_BACK),
         "BACK",
         Color::Blue,
         selected == ITEM_BACK,
     );
 
-    ui.lazy_draw(HINT.id(), |ui| {
-        ui.add(
-            Label::new(HINT, "back   ^v: nav   ctr: select")
-                .with_font(BODY_FONT)
-                .with_color(TOKYO_COMMENT)
-                .with_align(HorizontalAlign::Center),
-        )
-    });
+    HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    Text::with_alignment(
+        "back   ^v: nav   ctr: select",
+        Point::new(DISPLAY_WIDTH / 2, 312),
+        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
 }

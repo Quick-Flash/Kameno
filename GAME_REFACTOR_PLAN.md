@@ -1084,33 +1084,154 @@ specifically: play Snake to a qualifying score, submit initials, power
 cycle, confirm the score persisted; change a Snake option, back out,
 power cycle, confirm it persisted.
 
-#### After the pilot (not planned in detail yet)
+---
 
-Once Phase 15 is proven on real hardware, re-plan the rollout to the
-remaining eight games — likely one at a time, reusing whatever the pilot
-settles on for `UpdateOutput`/`ActiveGame`/`PendingGameData`'s exact
-shape. Only once all nine are migrated does it make sense to revisit
-`GameSession`'s removal, `GameRequest`'s surface shrinking toward just
-`Quit` (games owning their own pause/options/scores UI), and `MenuState`
-collapsing its game-related pages down to `Games` + `GamePlay`. Flagging
-the shape of that follow-on here so it's not lost, but deliberately not
-committing to its mechanics until Phase 15's lessons are in.
+### Phase 16+: Self-Contained Games Architecture
 
-## Open Questions
+Phase 15 proved GamesHost can own a game's session, input, tick, and
+render lifecycle.  The next step is a deeper shift: **each game owns its
+entire user-facing flow** — menu, options, pause, scores, initials —
+internally.  The renderer's role shrinks to "a game is active → delegate
+everything to GamesHost" plus "game quit → back to games list."
 
-1. **GameSession as enum vs trait object**: The `GameSession` enum forces renderer.rs
-   to know every variant. A `Box<dyn GamePlugin>` would be ideal but we're `no_std`
-   (no allocator). Options: (a) keep the enum but auto-generate it via a macro from
-   the game registry, (b) use a fixed-size `MaybeUninit` buffer + type-erased vtable
-   (essentially manual trait objects), (c) keep the enum but make each arm a one-liner
-   that delegates to the plugin trait.
+#### Design Principles
 
-2. **Rendering API abstraction**: Standard games need `Ui<D, Rgb565>` + widget types.
-   PICO-8 games need raw framebuffer access. Arduventure needs its own mono framebuffer.
-   The trait's render method signature needs to accommodate all three. Likely: a
-   `RenderTarget` enum or separate optional trait methods.
+1. **Games are self-contained state machines.**  Each game manages its own
+   `GameState` enum (Menu / Options / Play / Pause / Scores / Initials)
+   internally.  The renderer never navigates `MenuState::GameMenu`,
+   `GameOptions`, `GamePause`, `GameScores`, or `GameInitials` for games
+   managed by GamesHost.
 
-3. **Options page rendering**: Currently each game has a bespoke options page with
-   custom layout. With the trait, options could be described declaratively
-   (`&[OptionDescriptor]` with name, type, range) and rendered by a generic template.
-   Games needing custom layout can override.
+2. **Lightweight shared UI library.**  Common widgets live in
+   `games/src/ui/` — menu buttons, option rows, score tables, initials
+   entry, pause overlay.  Games pull what they need; fully custom games
+   (Celeste, Arduventure) ignore them.  This is *not* a framework that
+   forces a layout — just a kit of reusable drawing primitives.
+
+3. **Persistence through GamesHost.**  Games queue writes (options, scores,
+   saves) via `GamesHost`, which batches them for the display task.  Games
+   never touch flash directly.
+
+4. **Incremental migration.**  Snake first, then one game at a time.
+   Non-migrated games keep the legacy `GameSession`/`MenuState` path until
+   they're moved.
+
+#### GamesHost ↔ Renderer Contract
+
+```rust
+pub struct UpdateOutput {
+    pub redraw: bool,
+    pub request: HostRequest,
+}
+
+pub enum HostRequest {
+    /// No action needed.
+    None,
+    /// Game wants to return to the games list.
+    Quit,
+}
+```
+
+Renderer flow:
+- User picks a game from the games list → `games_host.start_game(id, now_ms)`
+- While a game is active: `games_host.handle_input()`, `.tick()`, `.draw()`
+- On `HostRequest::Quit` → navigate back to `MenuState::Games`
+- `games_host.wants_single_buffer(id)` for display mode
+- Display task drains `games_host.take_pending_game_data()` for flash writes
+
+#### Per-Game Internal State Machine
+
+Each game wraps its gameplay struct plus all chrome state:
+
+```
+Menu  ──→  Options (edit / cancel / save)  ──→  Menu
+  │
+  ├──→  Scores (view high-score table)  ──→  Menu
+  │
+  └──→  Play  ──→  Pause (resume / restart / quit)  ──→  Play or Menu
+           │
+           └──→  GameOver  ──→  Scores (with "your score")
+                                  └──→  Initials (if placed)  ──→  Menu
+```
+
+Each game owns: `Persisted<Options>`, `HighScores`, gameplay state,
+menu/pause/scores/initials selection state, and all rendering for each
+sub-page.
+
+#### Shared UI Widgets (`games/src/ui/`)
+
+Move/extract from `supren-core/ui/pages/` into the games crate:
+
+| Widget             | Source                    | Notes                           |
+|--------------------|---------------------------|---------------------------------|
+| `menu_button`      | `game_theme.rs`           | Already in `games/src/ui/`      |
+| `option_row`       | `game_theme.rs`           | Already in `games/src/ui/`      |
+| `pause_overlay`    | `game_pause.rs`           | Extract as reusable widget      |
+| `score_table`      | `game_scores.rs`          | Extract as reusable widget      |
+| `initials_entry`   | `game_initials.rs`        | Extract as reusable widget      |
+| `fill`, `draw_*`   | `game_theme.rs`           | Already in `games/src/ui/`      |
+
+#### Persistence
+
+`GamesHost` holds per-game `Persisted<Options>` and `HighScores`.
+Games queue writes through the host:
+
+```rust
+impl GamesHost {
+    pub fn take_pending_game_data(&mut self) -> Option<PendingGameData>;
+    pub fn set_snake_options(&mut self, opts: SnakeOptions);  // flash load
+    pub fn set_snake_scores(&mut self, scores: HighScores);   // flash load
+    // ... same pattern per game as they migrate
+}
+```
+
+`PendingGameData` stays in `renderer.rs` as the unified enum the display
+task consumes — `GamesHost` returns raw typed data that the renderer wraps
+into the appropriate variant.
+
+#### Migration Steps (Snake pilot)
+
+**Step 1 — Shared UI widgets.**  Move `pause_overlay`, `score_table`, and
+`initials_entry` rendering into `games/src/ui/` as standalone widget
+functions that any game can call.  The supren-core pages become thin
+re-export shims (same pattern as Phase 2's snake rendering move).
+
+**Step 2 — Snake internal state machine.**  Create `games/src/snake/session.rs`
+(or expand the existing plugin) with a `SnakeSession` struct that owns:
+- `GameState` enum (Menu / Options / Play / Pause / Scores / Initials)
+- `Snake` (gameplay)
+- `HighScores`
+- `Persisted<SnakeOptions>`
+- Selection / cursor state for each sub-page
+- Internal `handle_input()`, `tick()`, `draw()` dispatching on `GameState`
+
+**Step 3 — Wire through GamesHost.**  `GamesHost::start_game(Snake)` creates
+`SnakeSession`.  Input/tick/draw delegate to it.  `HostRequest::Quit`
+replaces the old `GameRequest::Quit` / `MenuState::GameMenu` navigation.
+
+**Step 4 — Remove renderer Snake paths.**  Delete:
+- `MenuState::GameMenu / GameOptions / GamePause / GameScores / GameInitials`
+  handling for Snake (the `if games_host.manages()` checks become the only
+  path)
+- `set_snake_options` on UiRenderer (flash load goes directly to GamesHost)
+- `PendingGameData::SnakeOptions` still exists but is populated from
+  `GamesHost::take_pending_snake_options()`
+
+**Step 5 — On-device test.**  Verify full Snake flow: menu → options →
+play → pause → game over → scores → initials → persistence across
+power cycles.
+
+#### After Snake
+
+Migrate remaining games one at a time, reusing the shared widgets:
+1. Standard games (Tetris, 2048, UncleWorm, Minesweeper, BlockDude) —
+   they use the shared menu/options/pause/scores widgets
+2. Self-managed games (Celeste, Celeste2, Arduventure) — these already
+   own most of their flow; just move their state into `ActiveGame` variants
+
+Once all 9 are migrated:
+- Delete `GameSession` enum entirely
+- Delete `MenuState::GameMenu`, `GameOptions`, `GamePause`, `GameScores`,
+  `GameInitials`
+- Delete the per-game `renderer/*.rs` submodules
+- `MenuState` collapses to: `Games` + `GamePlay` (+ non-game pages)

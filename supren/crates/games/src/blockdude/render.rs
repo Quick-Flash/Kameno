@@ -14,7 +14,6 @@ use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
-use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
 
 use super::BlockDude;
@@ -47,58 +46,46 @@ fn camera(g: &BlockDude) -> (i32, i32) {
     (cx, cy)
 }
 
-fn draw_hud<D>(ui: &mut Ui<'_, D, Rgb565>, g: &BlockDude, best: u16)
+fn draw_hud<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    ui.draw(
-        &Rectangle::new(Point::zero(), Size::new(SCREEN_W as u32, HUD_H as u32))
-            .into_styled(fill(TOKYO_BG)),
-    )
-    .ok();
+    Rectangle::new(Point::zero(), Size::new(SCREEN_W as u32, HUD_H as u32))
+        .into_styled(fill(TOKYO_BG))
+        .draw(target)
+        .ok();
     let y = 11;
     let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
     let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let mut t: String<16> = String::new();
     let _ = write!(t, "LEVEL {}", g.level + 1);
-    ui.draw(&Text::with_alignment(
-        &t,
-        Point::new(6, y),
-        bright,
-        Alignment::Left,
-    ))
-    .ok();
+    Text::with_alignment(&t, Point::new(6, y), bright, Alignment::Left)
+        .draw(target)
+        .ok();
     let mut t: String<16> = String::new();
     let _ = write!(t, "MOVES {}", g.moves);
-    ui.draw(&Text::with_alignment(
-        &t,
-        Point::new(DISPLAY_WIDTH / 2, y),
-        dim,
-        Alignment::Center,
-    ))
-    .ok();
+    Text::with_alignment(&t, Point::new(DISPLAY_WIDTH / 2, y), dim, Alignment::Center)
+        .draw(target)
+        .ok();
     if best > 0 {
         let mut t: String<16> = String::new();
         let _ = write!(t, "BEST {best}");
-        ui.draw(&Text::with_alignment(
-            &t,
-            Point::new(DISPLAY_WIDTH - 6, y),
-            dim,
-            Alignment::Right,
-        ))
-        .ok();
+        Text::with_alignment(&t, Point::new(DISPLAY_WIDTH - 6, y), dim, Alignment::Right)
+            .draw(target)
+            .ok();
     }
     // Second line: a persistent, simplified control hint (kept short to fit).
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         "L/R move  DN grab  WHEEL undo/redo",
         Point::new(DISPLAY_WIDTH / 2, 24),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
 }
 
-fn draw_solved<D>(ui: &mut Ui<'_, D, Rgb565>, g: &BlockDude)
+fn draw_solved<D>(target: &mut D, g: &BlockDude)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -106,37 +93,39 @@ where
     let px = (SCREEN_W - pw as i32) / 2;
     let py = BOARD_Y + (BOARD_H - ph as i32) / 2;
     let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
-    ui.draw(&panel.into_styled(fill(TOKYO_BG))).ok();
-    ui.draw(
-        &panel.into_styled(
+    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    panel
+        .into_styled(
             PrimitiveStyleBuilder::new()
                 .stroke_color(ACCENT)
                 .stroke_width(2)
                 .build(),
-        ),
-    )
-    .ok();
-    ui.draw(&Text::with_alignment(
+        )
+        .draw(target)
+        .ok();
+    Text::with_alignment(
         "SOLVED!",
         Point::new(px + pw as i32 / 2, py + 26),
         MultiMonoTextStyle::new(TITLE_FONT, ACCENT),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
     let mut t: String<24> = String::new();
     let _ = write!(t, "{} moves  -  press any", g.moves);
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         &t,
         Point::new(px + pw as i32 / 2, py + ph as i32 - 14),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
 }
 
 /// The controls legend, shown until the player makes their first move on a
 /// level (so we always learn the buttons, without eating board space in play).
-fn draw_controls<D>(ui: &mut Ui<'_, D, Rgb565>)
+fn draw_controls<D>(target: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -151,57 +140,49 @@ where
     let px = (SCREEN_W - pw as i32) / 2;
     let py = BOARD_Y + (BOARD_H - ph as i32) / 2;
     let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
-    ui.draw(&panel.into_styled(fill(TOKYO_BG))).ok();
-    ui.draw(
-        &panel.into_styled(
+    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    panel
+        .into_styled(
             PrimitiveStyleBuilder::new()
                 .stroke_color(ACCENT)
                 .stroke_width(2)
                 .build(),
-        ),
-    )
-    .ok();
-    ui.draw(&Text::with_alignment(
+        )
+        .draw(target)
+        .ok();
+    Text::with_alignment(
         "CONTROLS",
         Point::new(px + pw as i32 / 2, py + 16),
         MultiMonoTextStyle::new(BODY_FONT, ACCENT),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
     let key = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
     let act = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     for (i, (k, a)) in ROWS.iter().enumerate() {
         let y = py + 34 + i as i32 * 15;
-        ui.draw(&Text::with_alignment(
-            k,
-            Point::new(px + 12, y),
-            key,
-            Alignment::Left,
-        ))
-        .ok();
-        ui.draw(&Text::with_alignment(
-            a,
-            Point::new(px + pw as i32 - 12, y),
-            act,
-            Alignment::Right,
-        ))
-        .ok();
+        Text::with_alignment(k, Point::new(px + 12, y), key, Alignment::Left)
+            .draw(target)
+            .ok();
+        Text::with_alignment(a, Point::new(px + pw as i32 - 12, y), act, Alignment::Right)
+            .draw(target)
+            .ok();
     }
 }
 
 /// Full page draw — HUD, the visible slice of the tile map, and the dude.
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, g: &BlockDude, best: u16)
+pub fn render<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     // Board background.
-    ui.draw(
-        &Rectangle::new(
-            Point::new(0, BOARD_Y),
-            Size::new(SCREEN_W as u32, BOARD_H as u32),
-        )
-        .into_styled(fill(SKY)),
+    Rectangle::new(
+        Point::new(0, BOARD_Y),
+        Size::new(SCREEN_W as u32, BOARD_H as u32),
     )
+    .into_styled(fill(SKY))
+    .draw(target)
     .ok();
 
     let (cam_x, cam_y) = camera(g);
@@ -215,7 +196,7 @@ where
         for r in first_row..last_row {
             let t = g.tile(c as i16, r as i16);
             if t != EMPTY {
-                draw_tile(ui, screen(c, r), t);
+                draw_tile(target, screen(c, r), t);
             }
         }
     }
@@ -223,16 +204,16 @@ where
     // The dude, and the block above his head when carrying.
     let dude = screen(g.x as i32, g.y as i32);
     if g.holding {
-        draw_carried(ui, dude - Point::new(0, TILE));
+        draw_carried(target, dude - Point::new(0, TILE));
     }
-    draw_dude(ui, dude, g.facing_right);
+    draw_dude(target, dude, g.facing_right);
 
     // HUD drawn last so tiles that scrolled up under it are covered.
-    draw_hud(ui, g, best);
+    draw_hud(target, g, best);
 
     if g.won {
-        draw_solved(ui, g);
+        draw_solved(target, g);
     } else if !g.started() {
-        draw_controls(ui);
+        draw_controls(target);
     }
 }

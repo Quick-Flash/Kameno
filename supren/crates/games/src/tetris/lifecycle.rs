@@ -1,0 +1,553 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Self-contained Tetris lifecycle — menu, options, gameplay (marathon
+//! & sprint), pause, scores (points + sprint times), and initials entry.
+
+use crate::host::{HostRequest, Persisted, UpdateOutput};
+use crate::input::{ButtonAction, EncoderAction};
+use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
+use crate::tetris::options::TetrisOptions;
+use crate::tetris::plugin::TetrisSessionOptions;
+use crate::tetris::session::{GameMode, TetrisSession};
+
+use super::menu as tetris_menu;
+use super::options::{ITEM_BACK as OPT_BACK, ITEM_COUNT as OPT_COUNT};
+
+// ── Internal page ────────────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Menu,
+    Options,
+    Play,
+    Pause,
+    /// `view`: 0 = marathon, 1 = sprint.
+    Scores,
+    Initials,
+}
+
+/// Pending initials submission (marathon score or sprint time).
+enum PendingResult {
+    Marathon(ScoreEntry),
+    Sprint { time_ms: u32, level: u8 },
+}
+
+// ── TetrisLifecycle ──────────────────────────────────────────────────
+
+pub struct TetrisLifecycle {
+    // ── persistent state ──
+    pub(crate) options: Persisted<TetrisOptions>,
+    pub(crate) marathon_scores: HighScores,
+    pub(crate) sprint_scores: SprintScores,
+    pub(crate) pending_marathon_score: Option<(ScoreEntry, bool)>,
+    pub(crate) pending_sprint_score: Option<(SprintEntry, bool)>,
+
+    // ── current page ──
+    page: Page,
+    mode: GameMode,
+
+    // ── gameplay ──
+    pub(crate) game: Option<TetrisSession>,
+
+    // ── chrome state ──
+    menu_sel: usize,
+    opt_sel: usize,
+    opt_editing: bool,
+    pause_sel: usize,
+    /// 0 = marathon view, 1 = sprint view.
+    hs_view: u8,
+    hs_your_score: Option<u32>,
+    hs_your_time: Option<u32>,
+    initials: [u8; 3],
+    initials_cursor: usize,
+    pending_initials: Option<PendingResult>,
+    /// Auto-advance timer after game over (if score didn't place).
+    game_over_at_ms: Option<u64>,
+    last_now_ms: u64,
+}
+
+/// Milliseconds to dwell on the frozen board before auto-advancing to scores.
+const GAME_OVER_DWELL_MS: u64 = 3000;
+
+impl Default for TetrisLifecycle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TetrisLifecycle {
+    pub fn new() -> Self {
+        Self {
+            options: Persisted::new(),
+            marathon_scores: HighScores::default(),
+            sprint_scores: SprintScores::default(),
+            pending_marathon_score: None,
+            pending_sprint_score: None,
+            page: Page::Menu,
+            mode: GameMode::Marathon,
+            game: None,
+            menu_sel: 0,
+            opt_sel: 0,
+            opt_editing: false,
+            pause_sel: 0,
+            hs_view: 0,
+            hs_your_score: None,
+            hs_your_time: None,
+            initials: *b"AAA",
+            initials_cursor: 0,
+            pending_initials: None,
+            game_over_at_ms: None,
+            last_now_ms: 0,
+        }
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.game.as_ref().is_some_and(GamePlugin::is_frozen)
+    }
+
+    pub fn visual_key(&self, now_ms: u64) -> u64 {
+        match self.page {
+            Page::Play => self
+                .game
+                .as_ref()
+                .map_or(0, |g| GamePlugin::visual_key(g, now_ms)),
+            _ => 0,
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.page == Page::Play
+    }
+
+    // ── Persistence ─────────────────────────────────────────────────
+
+    pub fn set_options(&mut self, opts: TetrisOptions) {
+        self.options.val = opts;
+    }
+
+    pub fn set_marathon_scores(&mut self, scores: HighScores) {
+        self.marathon_scores = scores;
+    }
+
+    pub fn set_sprint_scores(&mut self, scores: SprintScores) {
+        self.sprint_scores = scores;
+    }
+
+    pub fn take_pending_options(&mut self) -> Option<TetrisOptions> {
+        self.options.take_pending()
+    }
+
+    pub fn take_pending_marathon_score(&mut self) -> Option<(ScoreEntry, bool)> {
+        self.pending_marathon_score.take()
+    }
+
+    pub fn take_pending_sprint_score(&mut self) -> Option<(SprintEntry, bool)> {
+        self.pending_sprint_score.take()
+    }
+
+    // ── Input ────────────────────────────────────────────────────────
+
+    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+        self.last_now_ms = c.now_ms;
+        let request = match self.page {
+            Page::Menu => self.input_menu(c),
+            Page::Options => self.input_options(c),
+            Page::Play => self.input_play(c),
+            Page::Pause => self.input_pause(c),
+            Page::Scores => self.input_scores(c),
+            Page::Initials => self.input_initials(c),
+        };
+        UpdateOutput {
+            redraw: true,
+            request,
+        }
+    }
+
+    fn input_menu(&mut self, c: &GameControls) -> HostRequest {
+        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
+            self.menu_sel = if self.menu_sel == 0 {
+                tetris_menu::ITEM_COUNT - 1
+            } else {
+                self.menu_sel - 1
+            };
+        } else if c.down == ButtonAction::Pressed
+            || c.encoder == EncoderAction::ClockwiseDetent
+        {
+            self.menu_sel = (self.menu_sel + 1) % tetris_menu::ITEM_COUNT;
+        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.menu_sel {
+                tetris_menu::ITEM_START => {
+                    self.mode = GameMode::Marathon;
+                    self.start_game(c.now_ms);
+                }
+                tetris_menu::ITEM_SPRINT => {
+                    self.mode = GameMode::Sprint;
+                    self.start_game(c.now_ms);
+                }
+                tetris_menu::ITEM_OPTIONS => {
+                    self.opt_sel = 0;
+                    self.opt_editing = false;
+                    self.page = Page::Options;
+                }
+                tetris_menu::ITEM_SCORES => {
+                    self.hs_your_score = None;
+                    self.hs_your_time = None;
+                    self.hs_view = 0;
+                    self.page = Page::Scores;
+                }
+                _ => {
+                    return HostRequest::Quit;
+                }
+            }
+        } else if c.back == ButtonAction::Pressed {
+            return HostRequest::Quit;
+        }
+        HostRequest::None
+    }
+
+    fn input_options(&mut self, c: &GameControls) -> HostRequest {
+        if c.up == ButtonAction::Pressed
+            || c.up == ButtonAction::HeldRepeating
+            || c.encoder == EncoderAction::CounterClockwiseDetent
+        {
+            if self.opt_editing {
+                self.options.val.adjust(self.opt_sel, true);
+            } else {
+                self.opt_sel = if self.opt_sel == 0 {
+                    OPT_COUNT - 1
+                } else {
+                    self.opt_sel - 1
+                };
+            }
+        } else if c.down == ButtonAction::Pressed
+            || c.down == ButtonAction::HeldRepeating
+            || c.encoder == EncoderAction::ClockwiseDetent
+        {
+            if self.opt_editing {
+                self.options.val.adjust(self.opt_sel, false);
+            } else {
+                self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
+            }
+        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            if self.opt_editing {
+                self.opt_editing = false;
+                self.options.persist();
+            } else if self.opt_sel == OPT_BACK {
+                self.page = Page::Menu;
+            } else {
+                self.options.snapshot();
+                self.opt_editing = true;
+            }
+        } else if c.back == ButtonAction::Pressed {
+            if self.opt_editing {
+                self.options.restore();
+                self.opt_editing = false;
+            } else {
+                self.page = Page::Menu;
+            }
+        }
+        HostRequest::None
+    }
+
+    fn input_play(&mut self, c: &GameControls) -> HostRequest {
+        if self.is_frozen() {
+            if c.center == ButtonAction::Pressed
+                || c.b == ButtonAction::Pressed
+                || c.back == ButtonAction::Pressed
+            {
+                self.advance_after_game_over();
+            }
+            return HostRequest::None;
+        }
+        if c.back == ButtonAction::Pressed {
+            self.pause_sel = 0;
+            self.page = Page::Pause;
+            return HostRequest::None;
+        }
+        if let Some(g) = self.game.as_mut() {
+            GamePlugin::handle_input(g, c);
+        }
+        HostRequest::None
+    }
+
+    fn input_pause(&mut self, c: &GameControls) -> HostRequest {
+        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
+            self.pause_sel = if self.pause_sel == 0 { 2 } else { self.pause_sel - 1 };
+        } else if c.down == ButtonAction::Pressed
+            || c.encoder == EncoderAction::ClockwiseDetent
+        {
+            self.pause_sel = (self.pause_sel + 1) % 3;
+        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.pause_sel {
+                0 => self.page = Page::Play,
+                1 => self.start_game(c.now_ms),
+                _ => {
+                    self.page = Page::Menu;
+                    self.game = None;
+                }
+            }
+        } else if c.back == ButtonAction::Pressed {
+            self.page = Page::Play;
+        }
+        HostRequest::None
+    }
+
+    fn input_scores(&mut self, c: &GameControls) -> HostRequest {
+        if c.up == ButtonAction::Pressed || c.down == ButtonAction::Pressed
+            || c.encoder == EncoderAction::ClockwiseDetent
+            || c.encoder == EncoderAction::CounterClockwiseDetent
+        {
+            self.hs_view ^= 1;
+        } else if c.back == ButtonAction::Pressed
+            || c.center == ButtonAction::Pressed
+            || c.b == ButtonAction::Pressed
+        {
+            self.page = Page::Menu;
+        }
+        HostRequest::None
+    }
+
+    fn input_initials(&mut self, c: &GameControls) -> HostRequest {
+        let step_letter = |ch: u8, up: bool| -> u8 {
+            match (ch, up) {
+                (b'Z', true) => b'A',
+                (b'A', false) => b'Z',
+                (_, true) => ch + 1,
+                (_, false) => ch - 1,
+            }
+        };
+
+        if c.up == ButtonAction::Pressed
+            || c.up == ButtonAction::HeldRepeating
+            || c.encoder == EncoderAction::ClockwiseDetent
+        {
+            self.initials[self.initials_cursor] =
+                step_letter(self.initials[self.initials_cursor], true);
+        } else if c.down == ButtonAction::Pressed
+            || c.down == ButtonAction::HeldRepeating
+            || c.encoder == EncoderAction::CounterClockwiseDetent
+        {
+            self.initials[self.initials_cursor] =
+                step_letter(self.initials[self.initials_cursor], false);
+        } else if c.right == ButtonAction::Pressed {
+            self.initials_cursor = (self.initials_cursor + 1).min(2);
+        } else if c.left == ButtonAction::Pressed {
+            self.initials_cursor = self.initials_cursor.saturating_sub(1);
+        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            if let Some(pending) = self.pending_initials.take() {
+                match pending {
+                    PendingResult::Marathon(mut entry) => {
+                        entry.initials = self.initials;
+                        let changed = self.marathon_scores.submit(entry);
+                        self.pending_marathon_score = Some((entry, changed));
+                        self.hs_view = 0;
+                    }
+                    PendingResult::Sprint { time_ms, level } => {
+                        let entry = SprintEntry {
+                            time_ms,
+                            level,
+                            initials: self.initials,
+                        };
+                        let changed = self.sprint_scores.submit(entry);
+                        self.pending_sprint_score = Some((entry, changed));
+                        self.hs_view = 1;
+                    }
+                }
+            }
+            self.page = Page::Scores;
+        }
+        HostRequest::None
+    }
+
+    // ── Tick ─────────────────────────────────────────────────────────
+
+    pub fn tick(&mut self, now_ms: u64) {
+        self.last_now_ms = now_ms;
+        if self.page != Page::Play {
+            return;
+        }
+        if let Some(g) = self.game.as_mut() {
+            GamePlugin::tick(g, now_ms);
+
+            // Sprint completion — extract the sprint time.
+            if let Some(time_ms) = g.take_sprint_result() {
+                let level = g.game.level() as u8;
+                self.hs_your_time = Some(time_ms);
+                if self.sprint_scores.would_place(time_ms) {
+                    self.initials = *b"AAA";
+                    self.initials_cursor = 0;
+                    self.pending_initials = Some(PendingResult::Sprint { time_ms, level });
+                }
+                // The board is frozen — the dwell timer starts.
+                self.game_over_at_ms = Some(now_ms);
+            }
+
+            // Marathon game over — extract the score.
+            if let Some(entry) = g.take_game_over_score() {
+                if g.mode == GameMode::Marathon {
+                    let score = entry.score;
+                    self.hs_your_score = Some(score);
+                    if self.marathon_scores.would_place(score) {
+                        self.initials = *b"AAA";
+                        self.initials_cursor = 0;
+                        self.pending_initials = Some(PendingResult::Marathon(entry));
+                    }
+                }
+                // For sprint top-out: no score/time to record, just dwell.
+                if self.game_over_at_ms.is_none() {
+                    self.game_over_at_ms = Some(now_ms);
+                }
+            }
+
+            // Auto-advance after dwell.
+            if self.is_frozen()
+                && let Some(t) = self.game_over_at_ms
+                && now_ms >= t + GAME_OVER_DWELL_MS
+            {
+                self.advance_after_game_over();
+            }
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────
+
+    fn start_game(&mut self, now_ms: u64) {
+        let ctx = SessionContext { now_ms };
+        let opts = TetrisSessionOptions {
+            opts: self.options.val,
+            mode: self.mode,
+        };
+        self.game = Some(TetrisSession::new_session(ctx, &opts));
+        self.page = Page::Play;
+        self.hs_your_score = None;
+        self.hs_your_time = None;
+        self.game_over_at_ms = None;
+        self.pending_initials = None;
+    }
+
+    /// Navigate away from the frozen gameplay screen — either to initials
+    /// entry (if the result placed) or straight to scores.
+    fn advance_after_game_over(&mut self) {
+        self.game_over_at_ms = None;
+        if self.pending_initials.is_some() {
+            self.page = Page::Initials;
+        } else {
+            self.hs_view = if self.mode == GameMode::Sprint { 1 } else { 0 };
+            self.page = Page::Scores;
+        }
+    }
+}
+
+// ── Rendering (feature-gated) ────────────────────────────────────────
+
+#[cfg(feature = "render")]
+mod render_impl {
+    use super::*;
+    use crate::tetris::menu as tetris_menu;
+    use crate::tetris::options_page as tetris_options;
+    use crate::tetris::render as page_tetris;
+    use crate::tetris::theme::draw_stack;
+    use crate::ui::display::ACCENT_TITLE;
+    use crate::ui::game_theme::{DECOR_H, draw_block_word, word_width};
+    use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
+    use crate::ui::display::DISPLAY_WIDTH;
+    use embedded_graphics::draw_target::DrawTarget;
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::prelude::Point;
+
+    const LOGO_WORD: &[u8] = b"PAUSED";
+    const LOGO_BLOCK: i32 = 8;
+    const LOGO_Y: i32 = 16;
+
+    impl TetrisLifecycle {
+        pub fn draw<D: DrawTarget<Color = Rgb565>>(
+            &mut self,
+            target: &mut D,
+            _needs_full: bool,
+        ) {
+            match self.page {
+                Page::Menu => tetris_menu::render(target, self.menu_sel),
+                Page::Options => {
+                    tetris_options::render(
+                        target,
+                        &self.options.val,
+                        self.opt_sel,
+                        self.opt_editing,
+                    );
+                }
+                Page::Play => {
+                    let now_ms = self.last_now_ms;
+                    let best_score = self.marathon_scores.entries[0].score;
+                    let best_sprint = self.sprint_scores.entries[0].time_ms;
+                    page_tetris::render(
+                        target,
+                        self.game.as_ref(),
+                        now_ms,
+                        best_score,
+                        best_sprint,
+                    );
+                }
+                Page::Pause => {
+                    // Tetris uses block-letter "PAUSED" instead of plain text.
+                    let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
+                    draw_block_word(target, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
+                    // Re-use pause widget items (skipping its title draw).
+                    // We draw items + hint manually via the widget, passing
+                    // a dummy accent that the widget won't use for the title
+                    // since we already drew block letters above.
+                    // Actually, the simpler approach: just call render with
+                    // the accent but the block word already overwrote the
+                    // title region, so it's fine visually.
+                    pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
+                    // Overwrite the plain-text title with block letters again
+                    // (pause_widget draws its own title first).
+                    draw_block_word(target, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
+                    draw_stack(target, Point::new(0, 296 - DECOR_H));
+                }
+                Page::Scores => {
+                    let model = if self.hs_view == 1 {
+                        scores_widget::Model::Times {
+                            table: &self.sprint_scores,
+                            your_time: self.hs_your_time,
+                        }
+                    } else {
+                        scores_widget::Model::Points {
+                            header: "HIGH SCORES",
+                            table: &self.marathon_scores,
+                            your_score: self.hs_your_score,
+                            sub_unit: "lines",
+                            show_level: true,
+                        }
+                    };
+                    scores_widget::render(target, ACCENT_TITLE, model, true);
+                    draw_stack(target, Point::new(0, 296 - DECOR_H));
+                }
+                Page::Initials => {
+                    let mut value: heapless::String<16> = heapless::String::new();
+                    match &self.pending_initials {
+                        Some(PendingResult::Marathon(entry)) => {
+                            use core::fmt::Write;
+                            let _ = write!(value, "{}", entry.score);
+                        }
+                        Some(PendingResult::Sprint { time_ms, .. }) => {
+                            use crate::ui::game_theme::fmt_time;
+                            fmt_time(*time_ms, &mut value);
+                        }
+                        None => {}
+                    }
+                    initials_widget::render(
+                        target,
+                        ACCENT_TITLE,
+                        &value,
+                        &self.initials,
+                        self.initials_cursor,
+                    );
+                    draw_stack(target, Point::new(0, 296 - DECOR_H));
+                }
+            }
+        }
+    }
+}

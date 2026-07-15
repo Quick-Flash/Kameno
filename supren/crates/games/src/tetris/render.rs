@@ -10,29 +10,26 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
-use matrix_gui::prelude::*;
 
 use embedded_graphics::text::{Alignment, Text};
 use multi_mono_font::MultiMonoTextStyle;
 
 use super::theme::level_variant;
 use crate::ui::board::{BoardGeometry, draw_grid};
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
+use crate::ui::display::{
+    rgb565, BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+};
 use crate::ui::game_theme::{
     cell_shades, draw_block, draw_block_word, fill, fmt_time, palette_color, word_width,
 };
 use crate::{GameMode, SPRINT_LINES};
 
 /// Faint playfield grid — just above `TOKYO_BG`, visible but unobtrusive.
-const GRID_COLOR: Rgb565 = rgb565!(0x252838);
+const GRID_COLOR: Rgb565 = rgb565(0x252838);
 
-matrix_gui::free_form_region!(
-    RegionId,
-    (TITLE, 0, 4, 240, 28),
-    (BOARD, 8, 44, 134, 264),
-    (PANEL, 150, 44, 86, 264),
-    (HINT, 0, 308, 240, 12),
-);
+const BOARD: Rectangle = Rectangle::new(Point::new(8, 44), Size::new(134, 264));
+const PANEL: Rectangle = Rectangle::new(Point::new(150, 44), Size::new(86, 264));
+const HINT: Rectangle = Rectangle::new(Point::new(0, 308), Size::new(240, 12));
 
 /// Next-piece preview: smaller cells, drawn inside the panel below the
 /// "NEXT" label (fixed offsets within the PANEL region).
@@ -52,7 +49,7 @@ fn board_frame_style(accent: Rgb565) -> PrimitiveStyle<Rgb565> {
 
 /// Draws the next-piece preview in the panel (piece shapes fit a 4×2 box),
 /// in the current level's palette.
-fn draw_preview<D>(ui: &mut Ui<'_, D, Rgb565>, piece: &Tetromino, level: u32)
+fn draw_preview<D>(target: &mut D, piece: &Tetromino, level: u32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -60,7 +57,7 @@ where
         let top_left =
             PREVIEW_ORIGIN + Point::new(dx as i32 * PREVIEW_CELL, dy as i32 * PREVIEW_CELL);
         draw_block(
-            ui,
+            target,
             top_left,
             PREVIEW_BLOCK,
             level_variant(piece.color, level),
@@ -72,38 +69,36 @@ where
 /// toward the next level, in the current level's cycle color. Empty slots
 /// are dark outlines.
 fn draw_level_progress<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     game: &crate::tetris::Tetris<crate::rng::XorShift64>,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
     const P_BLOCK: i32 = 8;
-    let panel = PANEL.rectangle();
-    let x0 = panel.top_left.x + (panel.size.width as i32 - 10 * P_BLOCK) / 2;
-    let y = panel.top_left.y + panel.size.height as i32 - P_BLOCK - 5;
+    let x0 = PANEL.top_left.x + (PANEL.size.width as i32 - 10 * P_BLOCK) / 2;
+    let y = PANEL.top_left.y + PANEL.size.height as i32 - P_BLOCK - 5;
     let filled = (game.lines % 10) as i32;
     let color = palette_color(game.level());
     for i in 0..10 {
         let p = Point::new(x0 + i * P_BLOCK, y);
         if i < filled {
-            draw_block(ui, p, (P_BLOCK - 1) as u32, color);
+            draw_block(target, p, (P_BLOCK - 1) as u32, color);
         } else {
-            ui.draw(
-                &Rectangle::new(p, Size::new((P_BLOCK - 1) as u32, (P_BLOCK - 1) as u32))
-                    .into_styled(
-                        PrimitiveStyleBuilder::new()
-                            .stroke_color(TOKYO_COMMENT)
-                            .stroke_width(1)
-                            .build(),
-                    ),
-            )
-            .ok();
+            Rectangle::new(p, Size::new((P_BLOCK - 1) as u32, (P_BLOCK - 1) as u32))
+                .into_styled(
+                    PrimitiveStyleBuilder::new()
+                        .stroke_color(TOKYO_COMMENT)
+                        .stroke_width(1)
+                        .build(),
+                )
+                .draw(target)
+                .ok();
         }
     }
 }
 
 pub fn render<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     session: Option<&TetrisSession>,
     now_ms: u64,
     best_score: u32,
@@ -116,7 +111,7 @@ pub fn render<D>(
     const TITLE_WORD: &[u8] = b"TETRIS";
     const TITLE_BLOCK: i32 = 5;
     let title_x = (DISPLAY_WIDTH - word_width(TITLE_WORD, TITLE_BLOCK)) / 2;
-    draw_block_word(ui, TITLE_WORD, Point::new(title_x, 8), TITLE_BLOCK);
+    draw_block_word(target, TITLE_WORD, Point::new(title_x, 8), TITLE_BLOCK);
 
     let Some(s) = session else {
         return;
@@ -146,20 +141,15 @@ pub fn render<D>(
     // Mini blocks flanking the title, in the level color — a little arcade
     // marquee that recolors on level-up.
     for (bx, by) in [(20, 10), (28, 18), (204, 10), (212, 18)] {
-        draw_block(ui, Point::new(bx, by), 7, palette_color(level));
+        draw_block(target, Point::new(bx, by), 7, palette_color(level));
     }
 
     // Playfield: frame + background, then every occupied cell (locked blocks
     // plus the falling piece). Repainted whole each frame — the page renders
     // continuously while active.
-    ui.draw(
-        &BOARD
-            .rectangle()
-            .into_styled(board_frame_style(level_accent)),
-    )
-    .ok();
-    let geo = BoardGeometry::inside(BOARD.rectangle(), BOARD_WIDTH as i32, BOARD_HEIGHT as i32);
-    draw_grid(ui, &geo, GRID_COLOR);
+    BOARD.into_styled(board_frame_style(level_accent)).draw(target).ok();
+    let geo = BoardGeometry::inside(BOARD, BOARD_WIDTH as i32, BOARD_HEIGHT as i32);
+    draw_grid(target, &geo, GRID_COLOR);
 
     // Ghost piece: outline at the landing position, under everything. Uses
     // the base shade — the dark shade is invisible against the board bg for
@@ -171,16 +161,15 @@ pub fn render<D>(
         for &(dx, dy) in &s.game.current_piece.shape {
             let gx = (s.game.piece_pos.0 + dx as i8) as i32;
             let gy = (s.game.piece_pos.1 + ghost_d + dy as i8) as i32;
-            ui.draw(
-                &Rectangle::new(geo.cell_point(gx, gy), Size::new(geo.block(), geo.block()))
-                    .into_styled(
-                        PrimitiveStyleBuilder::new()
-                            .stroke_color(ghost)
-                            .stroke_width(1)
-                            .build(),
-                    ),
-            )
-            .ok();
+            Rectangle::new(geo.cell_point(gx, gy), Size::new(geo.block(), geo.block()))
+                .into_styled(
+                    PrimitiveStyleBuilder::new()
+                        .stroke_color(ghost)
+                        .stroke_width(1)
+                        .build(),
+                )
+                .draw(target)
+                .ok();
         }
     }
     for y in 0..BOARD_HEIGHT {
@@ -192,11 +181,10 @@ pub fn render<D>(
                 // empty phase is what makes it read as a blink — flashing
                 // between two solid colors felt static.
                 if blink_on {
-                    ui.draw(
-                        &Rectangle::new(top_left, Size::new(geo.block(), geo.block()))
-                            .into_styled(fill(TOKYO_FG)),
-                    )
-                    .ok();
+                    Rectangle::new(top_left, Size::new(geo.block(), geo.block()))
+                        .into_styled(fill(TOKYO_FG))
+                        .draw(target)
+                        .ok();
                 }
                 continue;
             }
@@ -216,20 +204,20 @@ pub fn render<D>(
                 // Everything recolors with the level — the whole board shifts
                 // palette on level-up, NES style.
                 let lc = level_variant(c, level);
-                draw_block(ui, top_left, geo.block(), lc);
+                draw_block(target, top_left, geo.block(), lc);
                 if active {
                     // Falling piece: full light outline so it pops against
                     // the locked stack.
                     let (light, _, _) = cell_shades(lc);
-                    ui.draw(
-                        &Rectangle::new(top_left, Size::new(geo.block(), geo.block())).into_styled(
+                    Rectangle::new(top_left, Size::new(geo.block(), geo.block()))
+                        .into_styled(
                             PrimitiveStyleBuilder::new()
                                 .stroke_color(light)
                                 .stroke_width(1)
                                 .build(),
-                        ),
-                    )
-                    .ok();
+                        )
+                        .draw(target)
+                        .ok();
                 }
             }
         }
@@ -237,41 +225,40 @@ pub fn render<D>(
 
     // Sprint finished: FINISH box with the final time, arcade style.
     if s.is_sprint_done() {
-        let board = BOARD.rectangle();
         let box_w: u32 = 110;
-        let box_x = board.top_left.x + (board.size.width as i32 - box_w as i32) / 2;
+        let box_x = BOARD.top_left.x + (BOARD.size.width as i32 - box_w as i32) / 2;
         let go_box = Rectangle::new(Point::new(box_x, 98), Size::new(box_w, 92));
         let (_, green, green_dark) = cell_shades(crate::Color::Green);
-        ui.draw(&go_box.into_styled(fill(TOKYO_BG))).ok();
-        ui.draw(
-            &go_box.into_styled(
+        go_box.into_styled(fill(TOKYO_BG)).draw(target).ok();
+        go_box
+            .into_styled(
                 PrimitiveStyleBuilder::new()
                     .stroke_color(green)
                     .stroke_width(2)
                     .build(),
-            ),
-        )
-        .ok();
-        ui.draw(
-            &Rectangle::new(
-                go_box.top_left + Point::new(2, go_box.size.height as i32 - 4),
-                Size::new(box_w - 4, 2),
             )
-            .into_styled(fill(green_dark)),
+            .draw(target)
+            .ok();
+        Rectangle::new(
+            go_box.top_left + Point::new(2, go_box.size.height as i32 - 4),
+            Size::new(box_w - 4, 2),
         )
+        .into_styled(fill(green_dark))
+        .draw(target)
         .ok();
         const FIN_BLOCK: i32 = 6;
         let fx =
-            board.top_left.x + (board.size.width as i32 - word_width(b"FINISH", FIN_BLOCK)) / 2;
-        draw_block_word(ui, b"FINISH", Point::new(fx, 116), FIN_BLOCK);
+            BOARD.top_left.x + (BOARD.size.width as i32 - word_width(b"FINISH", FIN_BLOCK)) / 2;
+        draw_block_word(target, b"FINISH", Point::new(fx, 116), FIN_BLOCK);
         let mut t: String<16> = String::new();
         fmt_time(s.elapsed_ms().min(u32::MAX as u64) as u32, &mut t);
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             &t,
             Point::new(box_x + box_w as i32 / 2, 168),
             MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
             Alignment::Center,
-        ))
+        )
+        .draw(target)
         .ok();
     }
 
@@ -279,71 +266,58 @@ pub fn render<D>(
     // solid framed box so it reads cleanly over the locked stack.
     if s.game.is_game_over() {
         const GO_BLOCK: i32 = 6;
-        let board = BOARD.rectangle();
         let box_w: u32 = 110;
-        let box_x = board.top_left.x + (board.size.width as i32 - box_w as i32) / 2;
+        let box_x = BOARD.top_left.x + (BOARD.size.width as i32 - box_w as i32) / 2;
         let go_box = Rectangle::new(Point::new(box_x, 98), Size::new(box_w, 92));
         let (_, red, red_dark) = cell_shades(crate::Color::Red);
-        ui.draw(&go_box.into_styled(fill(TOKYO_BG))).ok();
-        ui.draw(
-            &go_box.into_styled(
+        go_box.into_styled(fill(TOKYO_BG)).draw(target).ok();
+        go_box
+            .into_styled(
                 PrimitiveStyleBuilder::new()
                     .stroke_color(red)
                     .stroke_width(2)
                     .build(),
-            ),
-        )
-        .ok();
-        // Inner shadow line for the beveled-box look.
-        ui.draw(
-            &Rectangle::new(
-                go_box.top_left + Point::new(2, go_box.size.height as i32 - 4),
-                Size::new(box_w - 4, 2),
             )
-            .into_styled(fill(red_dark)),
+            .draw(target)
+            .ok();
+        // Inner shadow line for the beveled-box look.
+        Rectangle::new(
+            go_box.top_left + Point::new(2, go_box.size.height as i32 - 4),
+            Size::new(box_w - 4, 2),
         )
+        .into_styled(fill(red_dark))
+        .draw(target)
         .ok();
         let center_word = |word: &[u8]| -> i32 {
-            board.top_left.x + (board.size.width as i32 - word_width(word, GO_BLOCK)) / 2
+            BOARD.top_left.x + (BOARD.size.width as i32 - word_width(word, GO_BLOCK)) / 2
         };
-        draw_block_word(ui, b"GAME", Point::new(center_word(b"GAME"), 110), GO_BLOCK);
-        draw_block_word(ui, b"OVER", Point::new(center_word(b"OVER"), 150), GO_BLOCK);
+        draw_block_word(target, b"GAME", Point::new(center_word(b"GAME"), 110), GO_BLOCK);
+        draw_block_word(target, b"OVER", Point::new(center_word(b"OVER"), 150), GO_BLOCK);
     }
 
     // Side panel: next-piece preview, then labeled stats — small dim labels
     // over big arcade values, the LEVEL value in the level's own color.
     // Framed like the playfield (and the same height) so the two read as
     // one surface.
-    ui.draw(
-        &PANEL
-            .rectangle()
-            .into_styled(board_frame_style(level_accent)),
-    )
-    .ok();
-    let panel = PANEL.rectangle();
-    let cx = panel.top_left.x + panel.size.width as i32 / 2;
+    PANEL.into_styled(board_frame_style(level_accent)).draw(target).ok();
+    let cx = PANEL.top_left.x + PANEL.size.width as i32 / 2;
     let label_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let value_style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
     let level_style = MultiMonoTextStyle::new(TITLE_FONT, cell_shades(palette_color(level)).1);
 
-    ui.draw(&Text::with_alignment(
-        "NEXT",
-        Point::new(cx, 58),
-        label_style,
-        Alignment::Center,
-    ))
-    .ok();
+    Text::with_alignment("NEXT", Point::new(cx, 58), label_style, Alignment::Center)
+        .draw(target)
+        .ok();
     if !s.game.is_game_over() {
-        draw_preview(ui, &s.game.next_piece, level);
+        draw_preview(target, &s.game.next_piece, level);
     }
     // Separator under the preview section.
-    ui.draw(
-        &Rectangle::new(
-            Point::new(panel.top_left.x + 8, 90),
-            Size::new(panel.size.width - 16, 1),
-        )
-        .into_styled(fill(TOKYO_COMMENT)),
+    Rectangle::new(
+        Point::new(PANEL.top_left.x + 8, 90),
+        Size::new(PANEL.size.width - 16, 1),
     )
+    .into_styled(fill(TOKYO_COMMENT))
+    .draw(target)
     .ok();
 
     // Marathon: score-chasing sections. Sprint: the race clock, lines
@@ -385,46 +359,40 @@ pub fn render<D>(
     }
     for (i, (name, value)) in sections.iter().enumerate() {
         let label_y = 106 + i as i32 * 40;
-        ui.draw(&Text::with_alignment(
-            name,
-            Point::new(cx, label_y),
-            label_style,
-            Alignment::Center,
-        ))
-        .ok();
+        Text::with_alignment(name, Point::new(cx, label_y), label_style, Alignment::Center)
+            .draw(target)
+            .ok();
         let style = if *name == "LEVEL" {
             level_style
         } else {
             value_style
         };
-        ui.draw(&Text::with_alignment(
-            value,
-            Point::new(cx, label_y + 20),
-            style,
-            Alignment::Center,
-        ))
-        .ok();
+        Text::with_alignment(value, Point::new(cx, label_y + 20), style, Alignment::Center)
+            .draw(target)
+            .ok();
     }
 
     if s.game.is_game_over() {
         for (j, hint) in ["ctr: retry", "back: menu"].iter().enumerate() {
-            ui.draw(&Text::with_alignment(
+            Text::with_alignment(
                 hint,
                 Point::new(cx, 272 + j as i32 * 12),
                 label_style,
                 Alignment::Center,
-            ))
+            )
+            .draw(target)
             .ok();
         }
     }
-    draw_level_progress(ui, &s.game);
+    draw_level_progress(target, &s.game);
 
-    ui.lazy_draw(HINT.id(), |ui| {
-        ui.add(
-            Label::new(HINT, "<>: move  y/x: rotate  b: drop")
-                .with_font(BODY_FONT)
-                .with_color(TOKYO_COMMENT)
-                .with_align(HorizontalAlign::Center),
-        )
-    });
+    HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    Text::with_alignment(
+        "<>: move  y/x: rotate  b: drop",
+        Point::new(DISPLAY_WIDTH / 2, 316),
+        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
 }

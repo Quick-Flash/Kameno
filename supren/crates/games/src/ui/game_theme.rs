@@ -11,24 +11,23 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
-use matrix_gui::prelude::*;
 
 use crate::Color;
 
-use super::display::{DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG};
+use super::display::{rgb565, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG};
 
 /// (light, base, dark) shades per palette color — saturated, well-separated
 /// hues with strong highlight/shadow contrast so block bevels (and therefore
 /// cell edges) stay readable on the dark theme.
 pub fn cell_shades(c: Color) -> (Rgb565, Rgb565, Rgb565) {
     match c {
-        Color::Cyan => (rgb565!(0x8FF4FF), rgb565!(0x00C2E0), rgb565!(0x006074)),
-        Color::Yellow => (rgb565!(0xFFF39B), rgb565!(0xF2D116), rgb565!(0x7A6900)),
-        Color::Purple => (rgb565!(0xE0A8FF), rgb565!(0xB042E8), rgb565!(0x521C70)),
-        Color::Orange => (rgb565!(0xFFCC8F), rgb565!(0xF28C1B), rgb565!(0x7A4400)),
-        Color::Blue => (rgb565!(0x9FB8FF), rgb565!(0x2E5BE8), rgb565!(0x102670)),
-        Color::Green => (rgb565!(0xB0F5A0), rgb565!(0x3EDB2E), rgb565!(0x156B0E)),
-        Color::Red => (rgb565!(0xFF9F9F), rgb565!(0xE82E2E), rgb565!(0x700F0F)),
+        Color::Cyan => (rgb565(0x8FF4FF), rgb565(0x00C2E0), rgb565(0x006074)),
+        Color::Yellow => (rgb565(0xFFF39B), rgb565(0xF2D116), rgb565(0x7A6900)),
+        Color::Purple => (rgb565(0xE0A8FF), rgb565(0xB042E8), rgb565(0x521C70)),
+        Color::Orange => (rgb565(0xFFCC8F), rgb565(0xF28C1B), rgb565(0x7A4400)),
+        Color::Blue => (rgb565(0x9FB8FF), rgb565(0x2E5BE8), rgb565(0x102670)),
+        Color::Green => (rgb565(0xB0F5A0), rgb565(0x3EDB2E), rgb565(0x156B0E)),
+        Color::Red => (rgb565(0xFF9F9F), rgb565(0xE82E2E), rgb565(0x700F0F)),
     }
 }
 
@@ -50,30 +49,25 @@ pub fn fill(color: Rgb565) -> PrimitiveStyle<Rgb565> {
 
 /// Draws one beveled block: base fill, light top/left edge, dark
 /// bottom/right edge — the classic 3D tetromino look.
-pub fn draw_block<D>(ui: &mut Ui<'_, D, Rgb565>, top_left: Point, size: u32, color: Color)
+pub fn draw_block<D>(target: &mut D, top_left: Point, size: u32, color: Color)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let (light, base, dark) = cell_shades(color);
     let s = size;
-    ui.draw(&Rectangle::new(top_left, Size::new(s, s)).into_styled(fill(base)))
-        .ok();
+    Rectangle::new(top_left, Size::new(s, s)).into_styled(fill(base)).draw(target).ok();
     // Highlight: top row + left column.
-    ui.draw(&Rectangle::new(top_left, Size::new(s, 1)).into_styled(fill(light)))
-        .ok();
-    ui.draw(&Rectangle::new(top_left, Size::new(1, s)).into_styled(fill(light)))
-        .ok();
+    Rectangle::new(top_left, Size::new(s, 1)).into_styled(fill(light)).draw(target).ok();
+    Rectangle::new(top_left, Size::new(1, s)).into_styled(fill(light)).draw(target).ok();
     // Shadow: bottom row + right column.
-    ui.draw(
-        &Rectangle::new(top_left + Point::new(0, s as i32 - 1), Size::new(s, 1))
-            .into_styled(fill(dark)),
-    )
-    .ok();
-    ui.draw(
-        &Rectangle::new(top_left + Point::new(s as i32 - 1, 0), Size::new(1, s))
-            .into_styled(fill(dark)),
-    )
-    .ok();
+    Rectangle::new(top_left + Point::new(0, s as i32 - 1), Size::new(s, 1))
+        .into_styled(fill(dark))
+        .draw(target)
+        .ok();
+    Rectangle::new(top_left + Point::new(s as i32 - 1, 0), Size::new(1, s))
+        .into_styled(fill(dark))
+        .draw(target)
+        .ok();
 }
 
 /// 3×5 block-letter glyphs (row bitmasks, MSB = left column) for the words
@@ -123,19 +117,20 @@ pub fn palette_color(i: u32) -> Color {
 /// A plain (non-block-letter) centered title, `TITLE_FONT` in `color`, with
 /// its baseline at `baseline_y`. The block-letter word rendering is Tetris's
 /// signature; other games use this for their headers.
-pub fn draw_title_text<D>(ui: &mut Ui<'_, D, Rgb565>, text: &str, baseline_y: i32, color: Rgb565)
+pub fn draw_title_text<D>(target: &mut D, text: &str, baseline_y: i32, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
 {
     use embedded_graphics::text::{Alignment, Text};
     use multi_mono_font::MultiMonoTextStyle;
 
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         text,
         Point::new(DISPLAY_WIDTH / 2, baseline_y),
         MultiMonoTextStyle::new(TITLE_FONT, color),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
 }
 
@@ -145,7 +140,7 @@ pub fn word_width(word: &[u8], block: i32) -> i32 {
 }
 
 /// Spells `word` in beveled block letters, one piece color per letter.
-pub fn draw_block_word<D>(ui: &mut Ui<'_, D, Rgb565>, word: &[u8], origin: Point, block: i32)
+pub fn draw_block_word<D>(target: &mut D, word: &[u8], origin: Point, block: i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -157,7 +152,7 @@ where
             for cx in 0..3 {
                 if row & (0b100 >> cx) != 0 {
                     let p = Point::new(letter_x + cx * block, origin.y + ry as i32 * block);
-                    draw_block(ui, p, (block - 1) as u32, color);
+                    draw_block(target, p, (block - 1) as u32, color);
                 }
             }
         }
@@ -168,7 +163,7 @@ where
 /// button fills solid in its piece color with dark text; unfocused buttons
 /// are dark panels with the color's shadow shade as a border.
 pub fn draw_menu_button<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     rect: Rectangle,
     label: &str,
     color: Color,
@@ -184,49 +179,45 @@ pub fn draw_menu_button<D>(
     let h = rect.size.height;
     if focused {
         // Solid beveled bar, like one giant locked block.
-        ui.draw(&rect.into_styled(fill(base))).ok();
-        ui.draw(&Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)))
+        rect.into_styled(fill(base)).draw(target).ok();
+        Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)).draw(target).ok();
+        Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)).draw(target).ok();
+        Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
+            .into_styled(fill(dark))
+            .draw(target)
             .ok();
-        ui.draw(&Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)))
+        Rectangle::new(rect.top_left + Point::new(w as i32 - 2, 0), Size::new(2, h))
+            .into_styled(fill(dark))
+            .draw(target)
             .ok();
-        ui.draw(
-            &Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
-                .into_styled(fill(dark)),
-        )
-        .ok();
-        ui.draw(
-            &Rectangle::new(rect.top_left + Point::new(w as i32 - 2, 0), Size::new(2, h))
-                .into_styled(fill(dark)),
-        )
-        .ok();
     } else {
-        ui.draw(&rect.into_styled(fill(TOKYO_BG))).ok();
-        ui.draw(
-            &rect.into_styled(
-                PrimitiveStyleBuilder::new()
-                    .stroke_color(dark)
-                    .stroke_width(1)
-                    .build(),
-            ),
+        rect.into_styled(fill(TOKYO_BG)).draw(target).ok();
+        rect.into_styled(
+            PrimitiveStyleBuilder::new()
+                .stroke_color(dark)
+                .stroke_width(1)
+                .build(),
         )
+        .draw(target)
         .ok();
     }
     let text_color = if focused { TOKYO_BG } else { TOKYO_FG };
     let center_x = rect.top_left.x + rect.size.width as i32 / 2;
     let baseline_y = rect.top_left.y + (rect.size.height as i32 + 14) / 2;
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         label,
         Point::new(center_x, baseline_y),
         MultiMonoTextStyle::new(TITLE_FONT, text_color),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
 }
 
 /// A themed adjustable-option row: same bar visuals as `draw_menu_button`,
 /// but with the label left-aligned and the current value right-aligned.
 pub fn draw_option_row<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     rect: Rectangle,
     label: &str,
     value: &str,
@@ -242,49 +233,46 @@ pub fn draw_option_row<D>(
     let w = rect.size.width;
     let h = rect.size.height;
     if focused {
-        ui.draw(&rect.into_styled(fill(base))).ok();
-        ui.draw(&Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)))
+        rect.into_styled(fill(base)).draw(target).ok();
+        Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)).draw(target).ok();
+        Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)).draw(target).ok();
+        Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
+            .into_styled(fill(dark))
+            .draw(target)
             .ok();
-        ui.draw(&Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)))
+        Rectangle::new(rect.top_left + Point::new(w as i32 - 2, 0), Size::new(2, h))
+            .into_styled(fill(dark))
+            .draw(target)
             .ok();
-        ui.draw(
-            &Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
-                .into_styled(fill(dark)),
-        )
-        .ok();
-        ui.draw(
-            &Rectangle::new(rect.top_left + Point::new(w as i32 - 2, 0), Size::new(2, h))
-                .into_styled(fill(dark)),
-        )
-        .ok();
     } else {
-        ui.draw(&rect.into_styled(fill(TOKYO_BG))).ok();
-        ui.draw(
-            &rect.into_styled(
-                PrimitiveStyleBuilder::new()
-                    .stroke_color(dark)
-                    .stroke_width(1)
-                    .build(),
-            ),
+        rect.into_styled(fill(TOKYO_BG)).draw(target).ok();
+        rect.into_styled(
+            PrimitiveStyleBuilder::new()
+                .stroke_color(dark)
+                .stroke_width(1)
+                .build(),
         )
+        .draw(target)
         .ok();
     }
     let text_color = if focused { TOKYO_BG } else { TOKYO_FG };
     let baseline_y = rect.top_left.y + (rect.size.height as i32 + 14) / 2;
     let style = MultiMonoTextStyle::new(TITLE_FONT, text_color);
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         label,
         Point::new(rect.top_left.x + 10, baseline_y),
         style,
         Alignment::Left,
-    ))
+    )
+    .draw(target)
     .ok();
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         value,
         Point::new(rect.top_left.x + rect.size.width as i32 - 10, baseline_y),
         style,
         Alignment::Right,
-    ))
+    )
+    .draw(target)
     .ok();
 }
 

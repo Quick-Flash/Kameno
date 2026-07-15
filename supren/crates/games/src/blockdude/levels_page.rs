@@ -12,7 +12,6 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
-use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
 
 use super::NUM_LEVELS;
@@ -34,20 +33,21 @@ fn row_rect(i: usize) -> Rectangle {
 /// Renders the level list. `selected` is highlighted; levels at index
 /// `>= unlocked` are locked. `best[i] == 0` means no best recorded yet.
 pub fn render<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+    target: &mut D,
     selected: usize,
     best: &[u16; NUM_LEVELS],
     unlocked: usize,
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
-    draw_title_text(ui, "SELECT LEVEL", 24, ACCENT);
+    draw_title_text(target, "SELECT LEVEL", 24, ACCENT);
 
     for (i, &best_i) in best.iter().enumerate() {
         let locked = i >= unlocked;
         let r = row_rect(i);
         let sel = i == selected;
-        ui.draw(&r.into_styled(fill(if sel { TOKYO_COMMENT } else { TOKYO_BG })))
+        r.into_styled(fill(if sel { TOKYO_COMMENT } else { TOKYO_BG }))
+            .draw(target)
             .ok();
 
         let name_color = if sel {
@@ -60,12 +60,13 @@ pub fn render<D>(
         let y = r.top_left.y + 15;
         let mut name: String<12> = String::new();
         let _ = write!(name, "LEVEL {}", i + 1);
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             &name,
             Point::new(r.top_left.x + 8, y),
             MultiMonoTextStyle::new(BODY_FONT, name_color),
             Alignment::Left,
-        ))
+        )
+        .draw(target)
         .ok();
 
         let mut info: String<12> = String::new();
@@ -77,20 +78,22 @@ pub fn render<D>(
             let _ = write!(info, "-");
         }
         let info_color = if sel { TOKYO_BG } else { TOKYO_COMMENT };
-        ui.draw(&Text::with_alignment(
+        Text::with_alignment(
             &info,
             Point::new(r.top_left.x + r.size.width as i32 - 8, y),
             MultiMonoTextStyle::new(BODY_FONT, info_color),
             Alignment::Right,
-        ))
+        )
+        .draw(target)
         .ok();
     }
 
-    ui.draw(&Text::with_alignment(
+    Text::with_alignment(
         "back   ^v: nav   ctr: play",
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    ))
+    )
+    .draw(target)
     .ok();
 }
