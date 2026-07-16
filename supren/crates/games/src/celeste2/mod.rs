@@ -32,6 +32,8 @@ mod objects;
 mod player;
 pub mod plugin;
 pub mod save;
+#[cfg(feature = "render")]
+pub mod session;
 
 pub use save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 

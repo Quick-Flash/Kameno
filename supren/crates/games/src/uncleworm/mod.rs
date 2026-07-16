@@ -315,6 +315,11 @@ impl UncleWorm {
         let in_gate = self.lvl_complete && p.0 >= glo && p.0 < ghi && p.1 < m;
         if !inside && !in_gate {
             self.game_over = true;
+            // Bump the stamp even on death so the game-over frame's `delta`
+            // is nonzero — the renderer's dirty-tracking (`delta == 1` vs
+            // `delta == 0`) otherwise never sees this frame as changed and
+            // skips drawing the "GAME OVER" overlay entirely.
+            self.stamp += 1;
             return;
         }
         if in_gate && p.1 < 0 {
@@ -329,6 +334,8 @@ impl UncleWorm {
         let solid = self.len.saturating_sub(popping as usize);
         if (SELF_SKIP..solid).any(|i| dist2(p, self.segment(i)) < COLL_R2) {
             self.game_over = true;
+            // See the wall-collision branch above for why this is needed.
+            self.stamp += 1;
             return;
         }
 

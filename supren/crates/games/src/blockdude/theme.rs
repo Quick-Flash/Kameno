@@ -14,7 +14,7 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
 
 use super::art::{DUDE_L, DUDE_R, TILE_BLOCK, TILE_DOOR, TILE_W, TILE_WALL};
-use crate::ui::display::{rgb565, TITLE_FONT};
+use crate::ui::display::{TITLE_FONT, rgb565};
 
 use super::{BLOCK, DOOR, WALL};
 

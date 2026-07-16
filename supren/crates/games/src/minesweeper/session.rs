@@ -3,8 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Self-contained Minesweeper lifecycle — menu, options, gameplay, and
-//! pause.  No scores or initials — Minesweeper doesn't have a high-score
+//! pause. No scores or initials — Minesweeper doesn't have a high-score
 //! table.
+//!
+//! Split into [`MinesweeperPersisted`] (options) and [`MinesweeperLive`]
+//! (gameplay + chrome) — see `snake/session.rs`'s module doc for why.
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
@@ -25,14 +28,42 @@ enum Page {
     Pause,
 }
 
-// ── MinesweeperSession ───────────────────────────────────────────────
+// ── MinesweeperPersisted ─────────────────────────────────────────────
 
-pub struct MinesweeperSession {
+pub struct MinesweeperPersisted {
     pub(crate) options: Persisted<MinesweeperOptions>,
+}
 
+impl Default for MinesweeperPersisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MinesweeperPersisted {
+    pub fn new() -> Self {
+        Self {
+            options: Persisted::new(),
+        }
+    }
+
+    pub fn set_options(&mut self, opts: MinesweeperOptions) {
+        self.options.val = opts;
+    }
+
+    pub fn take_pending_options(&mut self) -> Option<MinesweeperOptions> {
+        self.options.take_pending()
+    }
+}
+
+// ── MinesweeperLive ──────────────────────────────────────────────────
+
+pub struct MinesweeperLive {
     page: Page,
+    /// Page last drawn into each ping-pong buffer — see `SnakeLive`'s
+    /// field of the same name for why this is needed per buffer.
+    last_page: [Option<Page>; 2],
     pub(crate) game: Option<Minesweeper>,
-
     menu_sel: usize,
     opt_sel: usize,
     opt_editing: bool,
@@ -40,17 +71,17 @@ pub struct MinesweeperSession {
     last_now_ms: u64,
 }
 
-impl Default for MinesweeperSession {
+impl Default for MinesweeperLive {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl MinesweeperSession {
+impl MinesweeperLive {
     pub fn new() -> Self {
         Self {
-            options: Persisted::new(),
             page: Page::Menu,
+            last_page: [None, None],
             game: None,
             menu_sel: 0,
             opt_sel: 0,
@@ -78,25 +109,15 @@ impl MinesweeperSession {
         self.page == Page::Play
     }
 
-    // ── Persistence ─────────────────────────────────────────────────
-
-    pub fn set_options(&mut self, opts: MinesweeperOptions) {
-        self.options.val = opts;
-    }
-
-    pub fn take_pending_options(&mut self) -> Option<MinesweeperOptions> {
-        self.options.take_pending()
-    }
-
     // ── Input ────────────────────────────────────────────────────────
 
-    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> UpdateOutput {
         self.last_now_ms = c.now_ms;
         let request = match self.page {
-            Page::Menu => self.input_menu(c),
-            Page::Options => self.input_options(c),
-            Page::Play => self.input_play(c),
-            Page::Pause => self.input_pause(c),
+            Page::Menu => self.input_menu(c, p),
+            Page::Options => self.input_options(c, p),
+            Page::Play => self.input_play(c, p),
+            Page::Pause => self.input_pause(c, p),
         };
         UpdateOutput {
             redraw: true,
@@ -104,21 +125,19 @@ impl MinesweeperSession {
         }
     }
 
-    fn input_menu(&mut self, c: &GameControls) -> HostRequest {
+    fn input_menu(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
             self.menu_sel = if self.menu_sel == 0 {
                 ms_menu::ITEM_COUNT - 1
             } else {
                 self.menu_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.menu_sel = (self.menu_sel + 1) % ms_menu::ITEM_COUNT;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.menu_sel {
                 ms_menu::ITEM_START => {
-                    self.start_game(c.now_ms);
+                    self.start_game(c.now_ms, p);
                 }
                 ms_menu::ITEM_OPTIONS => {
                     self.opt_sel = 0;
@@ -135,13 +154,13 @@ impl MinesweeperSession {
         HostRequest::None
     }
 
-    fn input_options(&mut self, c: &GameControls) -> HostRequest {
+    fn input_options(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed
             || c.up == ButtonAction::HeldRepeating
             || c.encoder == EncoderAction::CounterClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, true);
+                p.options.val.adjust(self.opt_sel, true);
             } else {
                 self.opt_sel = if self.opt_sel == 0 {
                     OPT_COUNT - 1
@@ -154,23 +173,23 @@ impl MinesweeperSession {
             || c.encoder == EncoderAction::ClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, false);
+                p.options.val.adjust(self.opt_sel, false);
             } else {
                 self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
             }
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if self.opt_editing {
                 self.opt_editing = false;
-                self.options.persist();
+                p.options.persist();
             } else if self.opt_sel == OPT_BACK {
                 self.page = Page::Menu;
             } else {
-                self.options.snapshot();
+                p.options.snapshot();
                 self.opt_editing = true;
             }
         } else if c.back == ButtonAction::Pressed {
             if self.opt_editing {
-                self.options.restore();
+                p.options.restore();
                 self.opt_editing = false;
             } else {
                 self.page = Page::Menu;
@@ -179,12 +198,11 @@ impl MinesweeperSession {
         HostRequest::None
     }
 
-    fn input_play(&mut self, c: &GameControls) -> HostRequest {
+    fn input_play(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         let frozen = self.is_frozen();
         if frozen {
-            let pressed = |b: ButtonAction| {
-                matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating)
-            };
+            let pressed =
+                |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
             // Encoder always zooms in post-game.
             if let Some(m) = self.game.as_mut() {
                 if c.encoder == EncoderAction::ClockwiseDetent {
@@ -217,7 +235,7 @@ impl MinesweeperSession {
             }
             // Center = new game.
             if c.center == ButtonAction::Pressed {
-                self.start_game(c.now_ms);
+                self.start_game(c.now_ms, p);
                 return HostRequest::None;
             }
             if c.back == ButtonAction::Pressed {
@@ -226,7 +244,7 @@ impl MinesweeperSession {
             }
             return HostRequest::None;
         }
-        if c.back == ButtonAction::Pressed {
+        if c.start == ButtonAction::Pressed {
             self.pause_sel = 0;
             self.page = Page::Pause;
             return HostRequest::None;
@@ -237,17 +255,19 @@ impl MinesweeperSession {
         HostRequest::None
     }
 
-    fn input_pause(&mut self, c: &GameControls) -> HostRequest {
+    fn input_pause(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 { 2 } else { self.pause_sel - 1 };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+            self.pause_sel = if self.pause_sel == 0 {
+                2
+            } else {
+                self.pause_sel - 1
+            };
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.pause_sel = (self.pause_sel + 1) % 3;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pause_sel {
                 0 => self.page = Page::Play,
-                1 => self.start_game(c.now_ms),
+                1 => self.start_game(c.now_ms, p),
                 _ => {
                     self.page = Page::Menu;
                     self.game = None;
@@ -267,9 +287,9 @@ impl MinesweeperSession {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    fn start_game(&mut self, now_ms: u64) {
+    fn start_game(&mut self, now_ms: u64, p: &MinesweeperPersisted) {
         let ctx = SessionContext { now_ms };
-        self.game = Some(Minesweeper::new_session(ctx, &self.options.val));
+        self.game = Some(Minesweeper::new_session(ctx, &p.options.val));
         self.page = Page::Play;
     }
 }
@@ -283,28 +303,34 @@ mod render_impl {
     use crate::minesweeper::options_page as ms_options;
     use crate::minesweeper::render as page_ms;
     use crate::minesweeper::theme::draw_ms_decor;
-    use crate::ui::display::ACCENT_TITLE;
+    use crate::ui::display::{ACCENT_TITLE, TOKYO_BG};
     use crate::ui::game_theme::DECOR_H;
     use crate::ui::pause as pause_widget;
     use embedded_graphics::draw_target::DrawTarget;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
 
-    impl MinesweeperSession {
+    impl MinesweeperLive {
         pub fn draw<D: DrawTarget<Color = Rgb565>>(
             &mut self,
             target: &mut D,
             needs_full: bool,
+            back_idx: usize,
+            p: &MinesweeperPersisted,
         ) {
+            // A page change clears the canvas below, so the freshly-blanked
+            // page also needs a *full* draw of its own content — an
+            // incremental one would leave everything else it doesn't touch
+            // blank.
+            let needs_full = needs_full || self.last_page[back_idx] != Some(self.page);
+            if needs_full {
+                target.clear(TOKYO_BG).ok();
+            }
+            self.last_page[back_idx] = Some(self.page);
             match self.page {
                 Page::Menu => ms_menu::render(target, self.menu_sel),
                 Page::Options => {
-                    ms_options::render(
-                        target,
-                        &self.options.val,
-                        self.opt_sel,
-                        self.opt_editing,
-                    );
+                    ms_options::render(target, &p.options.val, self.opt_sel, self.opt_editing);
                 }
                 Page::Play => self.draw_gameplay(target, needs_full),
                 Page::Pause => {

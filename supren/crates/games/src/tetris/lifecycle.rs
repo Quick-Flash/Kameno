@@ -4,6 +4,10 @@
 
 //! Self-contained Tetris lifecycle — menu, options, gameplay (marathon
 //! & sprint), pause, scores (points + sprint times), and initials entry.
+//!
+//! Split into [`TetrisPersisted`] (options + both score tables) and
+//! [`TetrisLive`] (gameplay + chrome) — see `snake/session.rs`'s module
+//! doc for why.
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
@@ -35,18 +39,75 @@ enum PendingResult {
     Sprint { time_ms: u32, level: u8 },
 }
 
-// ── TetrisLifecycle ──────────────────────────────────────────────────
+/// Milliseconds to dwell on the frozen board before auto-advancing to scores.
+const GAME_OVER_DWELL_MS: u64 = 3000;
 
-pub struct TetrisLifecycle {
-    // ── persistent state ──
+// ── TetrisPersisted ──────────────────────────────────────────────────
+
+pub struct TetrisPersisted {
     pub(crate) options: Persisted<TetrisOptions>,
     pub(crate) marathon_scores: HighScores,
     pub(crate) sprint_scores: SprintScores,
     pub(crate) pending_marathon_score: Option<(ScoreEntry, bool)>,
     pub(crate) pending_sprint_score: Option<(SprintEntry, bool)>,
+}
 
+impl Default for TetrisPersisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TetrisPersisted {
+    pub fn new() -> Self {
+        Self {
+            options: Persisted::new(),
+            marathon_scores: HighScores::default(),
+            sprint_scores: SprintScores::default(),
+            pending_marathon_score: None,
+            pending_sprint_score: None,
+        }
+    }
+
+    pub fn set_options(&mut self, opts: TetrisOptions) {
+        self.options.val = opts;
+    }
+
+    pub fn set_marathon_scores(&mut self, scores: HighScores) {
+        self.marathon_scores = scores;
+    }
+
+    pub fn set_sprint_scores(&mut self, scores: SprintScores) {
+        self.sprint_scores = scores;
+    }
+
+    pub fn take_pending_options(&mut self) -> Option<TetrisOptions> {
+        self.options.take_pending()
+    }
+
+    pub fn take_pending_marathon_score(&mut self) -> Option<(ScoreEntry, bool)> {
+        self.pending_marathon_score.take()
+    }
+
+    pub fn take_pending_sprint_score(&mut self) -> Option<(SprintEntry, bool)> {
+        self.pending_sprint_score.take()
+    }
+}
+
+// ── TetrisLive ───────────────────────────────────────────────────────
+
+pub struct TetrisLive {
     // ── current page ──
     page: Page,
+    /// Page last drawn into each ping-pong buffer — see `SnakeLive`'s
+    /// field of the same name for why this is needed per buffer.
+    last_page: [Option<Page>; 2],
+    /// `hs_view` last drawn into each ping-pong buffer — the marathon/
+    /// sprint high-score toggle changes the on-screen layout (different
+    /// row count/labels) without `page` itself changing away from
+    /// `Page::Scores`, so it needs its own change-tracking to trigger a
+    /// clear.
+    last_hs_view: [Option<u8>; 2],
     mode: GameMode,
 
     // ── gameplay ──
@@ -69,24 +130,18 @@ pub struct TetrisLifecycle {
     last_now_ms: u64,
 }
 
-/// Milliseconds to dwell on the frozen board before auto-advancing to scores.
-const GAME_OVER_DWELL_MS: u64 = 3000;
-
-impl Default for TetrisLifecycle {
+impl Default for TetrisLive {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl TetrisLifecycle {
+impl TetrisLive {
     pub fn new() -> Self {
         Self {
-            options: Persisted::new(),
-            marathon_scores: HighScores::default(),
-            sprint_scores: SprintScores::default(),
-            pending_marathon_score: None,
-            pending_sprint_score: None,
             page: Page::Menu,
+            last_page: [None, None],
+            last_hs_view: [None, None],
             mode: GameMode::Marathon,
             game: None,
             menu_sel: 0,
@@ -122,43 +177,17 @@ impl TetrisLifecycle {
         self.page == Page::Play
     }
 
-    // ── Persistence ─────────────────────────────────────────────────
-
-    pub fn set_options(&mut self, opts: TetrisOptions) {
-        self.options.val = opts;
-    }
-
-    pub fn set_marathon_scores(&mut self, scores: HighScores) {
-        self.marathon_scores = scores;
-    }
-
-    pub fn set_sprint_scores(&mut self, scores: SprintScores) {
-        self.sprint_scores = scores;
-    }
-
-    pub fn take_pending_options(&mut self) -> Option<TetrisOptions> {
-        self.options.take_pending()
-    }
-
-    pub fn take_pending_marathon_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.pending_marathon_score.take()
-    }
-
-    pub fn take_pending_sprint_score(&mut self) -> Option<(SprintEntry, bool)> {
-        self.pending_sprint_score.take()
-    }
-
     // ── Input ────────────────────────────────────────────────────────
 
-    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> UpdateOutput {
         self.last_now_ms = c.now_ms;
         let request = match self.page {
-            Page::Menu => self.input_menu(c),
-            Page::Options => self.input_options(c),
+            Page::Menu => self.input_menu(c, p),
+            Page::Options => self.input_options(c, p),
             Page::Play => self.input_play(c),
-            Page::Pause => self.input_pause(c),
+            Page::Pause => self.input_pause(c, p),
             Page::Scores => self.input_scores(c),
-            Page::Initials => self.input_initials(c),
+            Page::Initials => self.input_initials(c, p),
         };
         UpdateOutput {
             redraw: true,
@@ -166,26 +195,24 @@ impl TetrisLifecycle {
         }
     }
 
-    fn input_menu(&mut self, c: &GameControls) -> HostRequest {
+    fn input_menu(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
             self.menu_sel = if self.menu_sel == 0 {
                 tetris_menu::ITEM_COUNT - 1
             } else {
                 self.menu_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.menu_sel = (self.menu_sel + 1) % tetris_menu::ITEM_COUNT;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.menu_sel {
                 tetris_menu::ITEM_START => {
                     self.mode = GameMode::Marathon;
-                    self.start_game(c.now_ms);
+                    self.start_game(c.now_ms, p);
                 }
                 tetris_menu::ITEM_SPRINT => {
                     self.mode = GameMode::Sprint;
-                    self.start_game(c.now_ms);
+                    self.start_game(c.now_ms, p);
                 }
                 tetris_menu::ITEM_OPTIONS => {
                     self.opt_sel = 0;
@@ -208,13 +235,13 @@ impl TetrisLifecycle {
         HostRequest::None
     }
 
-    fn input_options(&mut self, c: &GameControls) -> HostRequest {
+    fn input_options(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed
             || c.up == ButtonAction::HeldRepeating
             || c.encoder == EncoderAction::CounterClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, true);
+                p.options.val.adjust(self.opt_sel, true);
             } else {
                 self.opt_sel = if self.opt_sel == 0 {
                     OPT_COUNT - 1
@@ -227,23 +254,23 @@ impl TetrisLifecycle {
             || c.encoder == EncoderAction::ClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, false);
+                p.options.val.adjust(self.opt_sel, false);
             } else {
                 self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
             }
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if self.opt_editing {
                 self.opt_editing = false;
-                self.options.persist();
+                p.options.persist();
             } else if self.opt_sel == OPT_BACK {
                 self.page = Page::Menu;
             } else {
-                self.options.snapshot();
+                p.options.snapshot();
                 self.opt_editing = true;
             }
         } else if c.back == ButtonAction::Pressed {
             if self.opt_editing {
-                self.options.restore();
+                p.options.restore();
                 self.opt_editing = false;
             } else {
                 self.page = Page::Menu;
@@ -262,7 +289,7 @@ impl TetrisLifecycle {
             }
             return HostRequest::None;
         }
-        if c.back == ButtonAction::Pressed {
+        if c.start == ButtonAction::Pressed {
             self.pause_sel = 0;
             self.page = Page::Pause;
             return HostRequest::None;
@@ -273,17 +300,19 @@ impl TetrisLifecycle {
         HostRequest::None
     }
 
-    fn input_pause(&mut self, c: &GameControls) -> HostRequest {
+    fn input_pause(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 { 2 } else { self.pause_sel - 1 };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+            self.pause_sel = if self.pause_sel == 0 {
+                2
+            } else {
+                self.pause_sel - 1
+            };
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.pause_sel = (self.pause_sel + 1) % 3;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pause_sel {
                 0 => self.page = Page::Play,
-                1 => self.start_game(c.now_ms),
+                1 => self.start_game(c.now_ms, p),
                 _ => {
                     self.page = Page::Menu;
                     self.game = None;
@@ -296,7 +325,8 @@ impl TetrisLifecycle {
     }
 
     fn input_scores(&mut self, c: &GameControls) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.down == ButtonAction::Pressed
+        if c.up == ButtonAction::Pressed
+            || c.down == ButtonAction::Pressed
             || c.encoder == EncoderAction::ClockwiseDetent
             || c.encoder == EncoderAction::CounterClockwiseDetent
         {
@@ -310,7 +340,7 @@ impl TetrisLifecycle {
         HostRequest::None
     }
 
-    fn input_initials(&mut self, c: &GameControls) -> HostRequest {
+    fn input_initials(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> HostRequest {
         let step_letter = |ch: u8, up: bool| -> u8 {
             match (ch, up) {
                 (b'Z', true) => b'A',
@@ -341,8 +371,8 @@ impl TetrisLifecycle {
                 match pending {
                     PendingResult::Marathon(mut entry) => {
                         entry.initials = self.initials;
-                        let changed = self.marathon_scores.submit(entry);
-                        self.pending_marathon_score = Some((entry, changed));
+                        let changed = p.marathon_scores.submit(entry);
+                        p.pending_marathon_score = Some((entry, changed));
                         self.hs_view = 0;
                     }
                     PendingResult::Sprint { time_ms, level } => {
@@ -351,8 +381,8 @@ impl TetrisLifecycle {
                             level,
                             initials: self.initials,
                         };
-                        let changed = self.sprint_scores.submit(entry);
-                        self.pending_sprint_score = Some((entry, changed));
+                        let changed = p.sprint_scores.submit(entry);
+                        p.pending_sprint_score = Some((entry, changed));
                         self.hs_view = 1;
                     }
                 }
@@ -364,7 +394,7 @@ impl TetrisLifecycle {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
-    pub fn tick(&mut self, now_ms: u64) {
+    pub fn tick(&mut self, now_ms: u64, p: &mut TetrisPersisted) {
         self.last_now_ms = now_ms;
         if self.page != Page::Play {
             return;
@@ -376,7 +406,7 @@ impl TetrisLifecycle {
             if let Some(time_ms) = g.take_sprint_result() {
                 let level = g.game.level() as u8;
                 self.hs_your_time = Some(time_ms);
-                if self.sprint_scores.would_place(time_ms) {
+                if p.sprint_scores.would_place(time_ms) {
                     self.initials = *b"AAA";
                     self.initials_cursor = 0;
                     self.pending_initials = Some(PendingResult::Sprint { time_ms, level });
@@ -390,7 +420,7 @@ impl TetrisLifecycle {
                 if g.mode == GameMode::Marathon {
                     let score = entry.score;
                     self.hs_your_score = Some(score);
-                    if self.marathon_scores.would_place(score) {
+                    if p.marathon_scores.would_place(score) {
                         self.initials = *b"AAA";
                         self.initials_cursor = 0;
                         self.pending_initials = Some(PendingResult::Marathon(entry));
@@ -414,10 +444,10 @@ impl TetrisLifecycle {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    fn start_game(&mut self, now_ms: u64) {
+    fn start_game(&mut self, now_ms: u64, p: &TetrisPersisted) {
         let ctx = SessionContext { now_ms };
         let opts = TetrisSessionOptions {
-            opts: self.options.val,
+            opts: p.options.val,
             mode: self.mode,
         };
         self.game = Some(TetrisSession::new_session(ctx, &opts));
@@ -451,9 +481,10 @@ mod render_impl {
     use crate::tetris::render as page_tetris;
     use crate::tetris::theme::draw_stack;
     use crate::ui::display::ACCENT_TITLE;
+    use crate::ui::display::DISPLAY_WIDTH;
+    use crate::ui::display::TOKYO_BG;
     use crate::ui::game_theme::{DECOR_H, draw_block_word, word_width};
     use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
-    use crate::ui::display::DISPLAY_WIDTH;
     use embedded_graphics::draw_target::DrawTarget;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
@@ -462,26 +493,32 @@ mod render_impl {
     const LOGO_BLOCK: i32 = 8;
     const LOGO_Y: i32 = 16;
 
-    impl TetrisLifecycle {
+    impl TetrisLive {
         pub fn draw<D: DrawTarget<Color = Rgb565>>(
             &mut self,
             target: &mut D,
-            _needs_full: bool,
+            needs_full: bool,
+            back_idx: usize,
+            p: &TetrisPersisted,
         ) {
+            let view_changed =
+                self.page == Page::Scores && self.last_hs_view[back_idx] != Some(self.hs_view);
+            let needs_full =
+                needs_full || self.last_page[back_idx] != Some(self.page) || view_changed;
+            if needs_full {
+                target.clear(TOKYO_BG).ok();
+            }
+            self.last_page[back_idx] = Some(self.page);
+            self.last_hs_view[back_idx] = Some(self.hs_view);
             match self.page {
                 Page::Menu => tetris_menu::render(target, self.menu_sel),
                 Page::Options => {
-                    tetris_options::render(
-                        target,
-                        &self.options.val,
-                        self.opt_sel,
-                        self.opt_editing,
-                    );
+                    tetris_options::render(target, &p.options.val, self.opt_sel, self.opt_editing);
                 }
                 Page::Play => {
                     let now_ms = self.last_now_ms;
-                    let best_score = self.marathon_scores.entries[0].score;
-                    let best_sprint = self.sprint_scores.entries[0].time_ms;
+                    let best_score = p.marathon_scores.entries[0].score;
+                    let best_sprint = p.sprint_scores.entries[0].time_ms;
                     page_tetris::render(
                         target,
                         self.game.as_ref(),
@@ -494,13 +531,6 @@ mod render_impl {
                     // Tetris uses block-letter "PAUSED" instead of plain text.
                     let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
                     draw_block_word(target, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
-                    // Re-use pause widget items (skipping its title draw).
-                    // We draw items + hint manually via the widget, passing
-                    // a dummy accent that the widget won't use for the title
-                    // since we already drew block letters above.
-                    // Actually, the simpler approach: just call render with
-                    // the accent but the block word already overwrote the
-                    // title region, so it's fine visually.
                     pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
                     // Overwrite the plain-text title with block letters again
                     // (pause_widget draws its own title first).
@@ -510,13 +540,13 @@ mod render_impl {
                 Page::Scores => {
                     let model = if self.hs_view == 1 {
                         scores_widget::Model::Times {
-                            table: &self.sprint_scores,
+                            table: &p.sprint_scores,
                             your_time: self.hs_your_time,
                         }
                     } else {
                         scores_widget::Model::Points {
                             header: "HIGH SCORES",
-                            table: &self.marathon_scores,
+                            table: &p.marathon_scores,
                             your_score: self.hs_your_score,
                             sub_unit: "lines",
                             show_level: true,

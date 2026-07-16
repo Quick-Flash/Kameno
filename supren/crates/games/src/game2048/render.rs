@@ -19,7 +19,7 @@ use multi_mono_font::MultiMonoTextStyle;
 use super::theme::{BOARD_BG, draw_2048_title, draw_tile};
 use crate::ui::board::BoardGeometry;
 use crate::ui::display::{
-    rgb565, BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+    BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb565,
 };
 use crate::ui::game_theme::fill;
 

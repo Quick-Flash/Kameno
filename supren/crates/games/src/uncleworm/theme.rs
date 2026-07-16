@@ -13,7 +13,7 @@ use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
 
-use crate::ui::display::{rgb565, TITLE_FONT};
+use crate::ui::display::{TITLE_FONT, rgb565};
 
 use crate::ui::game_theme::{DECOR_BLOCK, fill};
 

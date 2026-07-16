@@ -40,6 +40,8 @@ pub mod pico8;
 pub mod plugin;
 pub mod renderer;
 pub mod save;
+#[cfg(feature = "render")]
+pub mod session;
 
 pub use math::Pico8Rng;
 pub use pico8::Pico8;

@@ -3,14 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Self-contained 2048 lifecycle — menu, gameplay, pause, scores, and
-//! initials entry.  `GamesHost` delegates everything here once 2048 is
+//! initials entry. `GamesHost` delegates everything here once 2048 is
 //! the active game.
+//!
+//! Split into [`Game2048Persisted`] (scores — survives regardless of
+//! whether 2048 is active) and [`Game2048Live`] (gameplay + chrome —
+//! only resident while 2048 actually is the active game).
 
+use crate::game2048::Game2048;
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
-use crate::game2048::Game2048;
 
 use super::menu as g2048_menu;
 
@@ -25,21 +29,46 @@ enum Page {
     Initials,
 }
 
-// ── Game2048Session ──────────────────────────────────────────────────
+// ── Game2048Persisted ────────────────────────────────────────────────
 
-/// Owns everything 2048 needs across its full user-facing lifecycle.
-pub struct Game2048Session {
-    // ── persistent state (survives per-run resets) ──
+/// Survives regardless of whether 2048 is the active game.
+pub struct Game2048Persisted {
     pub(crate) scores: HighScores,
     pub(crate) pending_score: Option<(ScoreEntry, bool)>,
+}
 
-    // ── current page ──
+impl Default for Game2048Persisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Game2048Persisted {
+    pub fn new() -> Self {
+        Self {
+            scores: HighScores::default(),
+            pending_score: None,
+        }
+    }
+
+    pub fn set_scores(&mut self, scores: HighScores) {
+        self.scores = scores;
+    }
+
+    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
+        self.pending_score.take()
+    }
+}
+
+// ── Game2048Live ─────────────────────────────────────────────────────
+
+/// Only resident while 2048 is the active game.
+pub struct Game2048Live {
     page: Page,
-
-    // ── gameplay ──
+    /// Page last drawn into each ping-pong buffer — see `SnakeLive`'s
+    /// field of the same name for why this is needed per buffer.
+    last_page: [Option<Page>; 2],
     pub(crate) game: Option<Game2048>,
-
-    // ── menu / chrome selection state ──
     menu_sel: usize,
     pause_sel: usize,
     hs_your_score: Option<u32>,
@@ -48,18 +77,17 @@ pub struct Game2048Session {
     initials_entry: Option<ScoreEntry>,
 }
 
-impl Default for Game2048Session {
+impl Default for Game2048Live {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Game2048Session {
+impl Game2048Live {
     pub fn new() -> Self {
         Self {
-            scores: HighScores::default(),
-            pending_score: None,
             page: Page::Menu,
+            last_page: [None, None],
             game: None,
             menu_sel: 0,
             pause_sel: 0,
@@ -90,25 +118,15 @@ impl Game2048Session {
         self.page == Page::Play
     }
 
-    // ── Persistence ─────────────────────────────────────────────────
-
-    pub fn set_scores(&mut self, scores: HighScores) {
-        self.scores = scores;
-    }
-
-    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.pending_score.take()
-    }
-
     // ── Input ────────────────────────────────────────────────────────
 
-    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut Game2048Persisted) -> UpdateOutput {
         let request = match self.page {
             Page::Menu => self.input_menu(c),
             Page::Play => self.input_play(c),
             Page::Pause => self.input_pause(c),
             Page::Scores => self.input_scores(c),
-            Page::Initials => self.input_initials(c),
+            Page::Initials => self.input_initials(c, p),
         };
         UpdateOutput {
             redraw: true,
@@ -123,9 +141,7 @@ impl Game2048Session {
             } else {
                 self.menu_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.menu_sel = (self.menu_sel + 1) % g2048_menu::ITEM_COUNT;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.menu_sel {
@@ -163,7 +179,7 @@ impl Game2048Session {
             }
             return HostRequest::None;
         }
-        if c.back == ButtonAction::Pressed {
+        if c.start == ButtonAction::Pressed {
             self.pause_sel = 0;
             self.page = Page::Pause;
             return HostRequest::None;
@@ -176,10 +192,12 @@ impl Game2048Session {
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 { 2 } else { self.pause_sel - 1 };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+            self.pause_sel = if self.pause_sel == 0 {
+                2
+            } else {
+                self.pause_sel - 1
+            };
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.pause_sel = (self.pause_sel + 1) % 3;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pause_sel {
@@ -206,7 +224,7 @@ impl Game2048Session {
         HostRequest::None
     }
 
-    fn input_initials(&mut self, c: &GameControls) -> HostRequest {
+    fn input_initials(&mut self, c: &GameControls, p: &mut Game2048Persisted) -> HostRequest {
         let step_letter = |ch: u8, up: bool| -> u8 {
             match (ch, up) {
                 (b'Z', true) => b'A',
@@ -235,8 +253,8 @@ impl Game2048Session {
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if let Some(mut entry) = self.initials_entry.take() {
                 entry.initials = self.initials;
-                let changed = self.scores.submit(entry);
-                self.pending_score = Some((entry, changed));
+                let changed = p.scores.submit(entry);
+                p.pending_score = Some((entry, changed));
             }
             self.page = Page::Scores;
         }
@@ -245,7 +263,7 @@ impl Game2048Session {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
-    pub fn tick(&mut self, now_ms: u64) {
+    pub fn tick(&mut self, now_ms: u64, p: &Game2048Persisted) {
         if self.page != Page::Play {
             return;
         }
@@ -255,7 +273,7 @@ impl Game2048Session {
                 && let Some(entry) = GamePlugin::take_game_over_score(g)
             {
                 let score = entry.score;
-                if self.scores.would_place(score) {
+                if p.scores.would_place(score) {
                     self.initials = *b"AAA";
                     self.initials_cursor = 0;
                     self.initials_entry = Some(entry);
@@ -284,19 +302,29 @@ mod render_impl {
     use crate::game2048::menu as g2048_menu;
     use crate::game2048::render as page_2048;
     use crate::game2048::theme::{DECOR_H, draw_2048_decor};
-    use crate::ui::display::ACCENT_TITLE;
+    use crate::ui::display::{ACCENT_TITLE, TOKYO_BG};
     use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
     use embedded_graphics::draw_target::DrawTarget;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
 
-    impl Game2048Session {
-        pub fn draw<D: DrawTarget<Color = Rgb565>>(&mut self, target: &mut D, _needs_full: bool) {
+    impl Game2048Live {
+        pub fn draw<D: DrawTarget<Color = Rgb565>>(
+            &mut self,
+            target: &mut D,
+            needs_full: bool,
+            back_idx: usize,
+            p: &Game2048Persisted,
+        ) {
+            if needs_full || self.last_page[back_idx] != Some(self.page) {
+                target.clear(TOKYO_BG).ok();
+            }
+            self.last_page[back_idx] = Some(self.page);
             match self.page {
                 Page::Menu => g2048_menu::render(target, self.menu_sel),
                 Page::Play => {
                     if let Some(g) = self.game.as_ref() {
-                        let best = self.scores.entries[0].score;
+                        let best = p.scores.entries[0].score;
                         page_2048::render(target, g, best);
                     }
                 }
@@ -307,7 +335,7 @@ mod render_impl {
                 Page::Scores => {
                     let model = scores_widget::Model::Points {
                         header: "2048",
-                        table: &self.scores,
+                        table: &p.scores,
                         your_score: self.hs_your_score,
                         sub_unit: "best",
                         show_level: false,

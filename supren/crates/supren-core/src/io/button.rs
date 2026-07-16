@@ -10,10 +10,12 @@ use embassy_time::{Duration, Instant};
 
 const HELD_TIME: Duration = Duration::from_millis(250);
 const REPEAT_DELAY: Duration = Duration::from_millis(100);
+const DEBOUNCE_TIME: Duration = Duration::from_millis(5);
 
 pub struct Button {
     press_start_time: Instant,
     last_repeat_time: Instant,
+    last_edge_time: Option<Instant>,
     is_pressed: bool,
     held_triggered: bool,
     tap_detector: DoubleTapDetector,
@@ -24,6 +26,7 @@ impl Button {
         Button {
             press_start_time: now,
             last_repeat_time: now,
+            last_edge_time: None,
             is_pressed: false,
             held_triggered: false,
             tap_detector: DoubleTapDetector::new(now),
@@ -40,6 +43,12 @@ impl Button {
         let mut action = ButtonAction::None;
 
         if self.is_pressed != is_pressed {
+            if let Some(last_edge) = self.last_edge_time
+                && now.duration_since(last_edge) < DEBOUNCE_TIME
+            {
+                return ButtonAction::None;
+            }
+            self.last_edge_time = Some(now);
             self.is_pressed = is_pressed;
 
             action = self.if_input_changed(is_pressed, now);
@@ -213,19 +222,45 @@ mod tests {
         let now = Instant::from_micros(0);
         let mut button = Button::new(now);
 
-        // Very rapid press/release cycles
         for i in 0..5 {
-            let t = now + Duration::from_millis(i * 10);
+            let t = now + Duration::from_millis(i * 60);
             let action = button.update(true, t);
             assert_eq!(action, ButtonAction::Pressed);
 
-            let action = button.update(false, t + Duration::from_millis(5));
+            let action = button.update(false, t + Duration::from_millis(30));
             // First release is Released, second is DoubleTapped
             assert!(matches!(
                 action,
                 ButtonAction::Released | ButtonAction::DoubleTapped
             ));
         }
+    }
+
+    #[test]
+    fn test_button_debounces_rapid_bounce() {
+        let now = Instant::from_micros(0);
+        let mut button = Button::new(now);
+
+        // A single physical press with mechanical bounce: the raw pin
+        // toggles a few times within a couple of milliseconds before
+        // settling. Only the first transition should register.
+        let action = button.update(true, now);
+        assert_eq!(action, ButtonAction::Pressed);
+
+        let action = button.update(false, now + Duration::from_millis(2));
+        assert_eq!(action, ButtonAction::None);
+
+        let action = button.update(true, now + Duration::from_millis(4));
+        assert_eq!(action, ButtonAction::None);
+
+        let action = button.update(false, now + Duration::from_millis(6));
+        assert_eq!(action, ButtonAction::None);
+
+        // Button is still logically pressed (the bounce transitions were
+        // ignored) — the genuine release only registers once it arrives
+        // past the debounce window.
+        let action = button.update(false, now + Duration::from_millis(100));
+        assert_eq!(action, ButtonAction::Released);
     }
 
     #[test]

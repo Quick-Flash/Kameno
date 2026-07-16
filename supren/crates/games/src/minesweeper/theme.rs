@@ -68,8 +68,14 @@ pub fn draw_cell<D>(
         if sz >= 4 && !is_flagged {
             let light = rgb565(0x3A5878);
             let dark = rgb565(0x101820);
-            Rectangle::new(top_left, Size::new(sz, 1)).into_styled(fill(light)).draw(target).ok();
-            Rectangle::new(top_left, Size::new(1, sz)).into_styled(fill(light)).draw(target).ok();
+            Rectangle::new(top_left, Size::new(sz, 1))
+                .into_styled(fill(light))
+                .draw(target)
+                .ok();
+            Rectangle::new(top_left, Size::new(1, sz))
+                .into_styled(fill(light))
+                .draw(target)
+                .ok();
             Rectangle::new(top_left + Point::new(0, sz as i32 - 1), Size::new(sz, 1))
                 .into_styled(fill(dark))
                 .draw(target)
@@ -179,7 +185,9 @@ where
             let hidden = v == 0 || v == 10;
             let flagged = v == 10;
             let neighbors = if (1..=8).contains(&v) { v } else { 0 };
-            draw_cell(target, p, sz, hidden, flagged, false, false, neighbors, false);
+            draw_cell(
+                target, p, sz, hidden, flagged, false, false, neighbors, false,
+            );
         }
     }
 }

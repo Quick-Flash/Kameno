@@ -16,7 +16,7 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 
-use crate::ui::display::{rgb565, BODY_FONT, TITLE_FONT, TOKYO_BG, TOKYO_FG};
+use crate::ui::display::{BODY_FONT, TITLE_FONT, TOKYO_BG, TOKYO_FG, rgb565};
 
 /// Empty-cell color — a slot in the board.
 pub const CELL_EMPTY: Rgb565 = rgb565(0x1B2233);

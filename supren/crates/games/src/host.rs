@@ -2,16 +2,31 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! `GamesHost` — owns per-game sessions and provides the full
-//! input → tick → draw lifecycle as plain data-in/data-out calls.
+//! `GamesHost` — owns per-game state and provides the full input → tick
+//! → draw lifecycle as plain data-in/data-out calls.
 //!
-//! Each migrated game is a self-contained state machine that manages its
-//! own menu, options, pause, scores, and initials pages internally.
-//! The renderer delegates to `GamesHost` and only needs to know whether
-//! a game is active and when it requests `Quit`.
+//! Each game is a self-contained state machine that manages its own
+//! menu, options, pause, scores, and initials pages internally. The
+//! renderer delegates to `GamesHost` and only needs to know whether a
+//! game is active and when it requests `Quit`.
 //!
+//! Split into two halves, since only one game is ever played at a time:
+//! - [`PersistedGames`] — nine small, always-resident structs (options,
+//!   scores, save slots). Loaded once from flash at boot, read/written
+//!   whenever that game is (re)entered, polled by the display task's
+//!   flash-write drain every frame — so these have to survive regardless
+//!   of which game (if any) is currently active.
+//! - [`ActiveGame`] — an enum holding *only* the currently active game's
+//!   gameplay + chrome/menu state, sized to its largest variant rather
+//!   than the sum of all nine. Switching to a different game discards
+//!   whatever run was in progress (options/scores/saves are unaffected —
+//!   they live in `PersistedGames`, never touched by this); re-entering
+//!   the game you're already in is a no-op.
 use crate::GameId;
+use crate::arduventure::ArduventureSaveSlots;
 use crate::blockdude::BlockDudeProgress;
+use crate::celeste::CelesteSaveSlots;
+use crate::celeste2::Celeste2SaveSlots;
 use crate::minesweeper::options::MinesweeperOptions;
 use crate::plugin::GameControls;
 use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
@@ -79,71 +94,97 @@ pub enum HostRequest {
     Quit,
 }
 
-// ── GamesHost ─────────────────────────────────────────────────────────
-
-/// Wrapper that owns per-game persistent state and the active game's
-/// full lifecycle (menu → options → play → pause → scores → initials).
-pub struct GamesHost {
-    /// Which game (if any) the user has entered from the games list.
-    active_game: Option<GameId>,
-
-    // ── Per-game sessions (always present — hold persistent state) ──
-    #[cfg(feature = "render")]
-    snake: crate::snake::session::SnakeSession,
-    #[cfg(not(feature = "render"))]
-    snake_options: Persisted<SnakeOptions>,
-
-    #[cfg(feature = "render")]
-    game2048: crate::game2048::session::Game2048Session,
-
-    #[cfg(feature = "render")]
-    uncleworm: crate::uncleworm::session::UncleWormSession,
-    #[cfg(not(feature = "render"))]
-    uncleworm_options: Persisted<UncleWormOptions>,
-
-    #[cfg(feature = "render")]
-    minesweeper: crate::minesweeper::session::MinesweeperSession,
-    #[cfg(not(feature = "render"))]
-    minesweeper_options: Persisted<MinesweeperOptions>,
-
-    #[cfg(feature = "render")]
-    blockdude: crate::blockdude::session::BlockDudeSession,
-    #[cfg(not(feature = "render"))]
-    blockdude_progress: Persisted<BlockDudeProgress>,
-
-    #[cfg(feature = "render")]
-    tetris: crate::tetris::lifecycle::TetrisLifecycle,
-    #[cfg(not(feature = "render"))]
-    tetris_options: Persisted<TetrisOptions>,
+/// A pending game-data write for the display task to persist to flash.
+/// Entirely plain per-game data (no hardware dependency), so it lives
+/// here alongside `GamesHost` rather than in `supren-core`.
+pub enum PendingGameData {
+    TetrisOptions(TetrisOptions),
+    SnakeOptions(SnakeOptions),
+    UncleWormOptions(UncleWormOptions),
+    MinesweeperOptions(MinesweeperOptions),
+    BlockDudeProgress(BlockDudeProgress),
+    CelesteSaves(CelesteSaveSlots),
+    Celeste2Saves(Celeste2SaveSlots),
+    ArduventureSaves(ArduventureSaveSlots),
 }
 
-#[allow(clippy::derivable_impls)] // cfg-conditional fields prevent derive
+// ── PersistedGames ───────────────────────────────────────────────────
+
+/// Small, always-resident, per-game persisted values — survive
+/// regardless of which game (if any) is currently active.
+#[cfg(feature = "render")]
+#[derive(Default)]
+struct PersistedGames {
+    snake: crate::snake::session::SnakePersisted,
+    game2048: crate::game2048::session::Game2048Persisted,
+    uncleworm: crate::uncleworm::session::UncleWormPersisted,
+    minesweeper: crate::minesweeper::session::MinesweeperPersisted,
+    blockdude: crate::blockdude::session::BlockDudePersisted,
+    tetris: crate::tetris::lifecycle::TetrisPersisted,
+    celeste: crate::celeste::session::CelestePersisted,
+    celeste2: crate::celeste2::session::Celeste2Persisted,
+    arduventure: ArduventureSaveSlots,
+}
+
+/// Host-testable fallback (no gameplay/render types, just the persisted
+/// options/scores/saves) when the `render` feature is off.
+#[cfg(not(feature = "render"))]
+#[derive(Default)]
+struct PersistedGames {
+    snake_options: Persisted<SnakeOptions>,
+    uncleworm_options: Persisted<UncleWormOptions>,
+    minesweeper_options: Persisted<MinesweeperOptions>,
+    blockdude_progress: Persisted<BlockDudeProgress>,
+    tetris_options: Persisted<TetrisOptions>,
+    celeste_saves: Persisted<CelesteSaveSlots>,
+    celeste2_saves: Persisted<Celeste2SaveSlots>,
+    arduventure_saves: Persisted<ArduventureSaveSlots>,
+}
+
+// ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
+
+/// Only the currently active game's gameplay + chrome state is ever
+/// resident — sized to the largest variant, not the sum of all nine.
+// Variants differ in size (Arduventure/Celeste2 carry the largest
+// gameplay structs); boxing the small ones to close the gap would need
+// an allocator, which this `no_std` firmware doesn't have. This is
+// exactly the tradeoff this whole enum exists to make: one variant's
+// worth of stack space beats nine games' worth resident simultaneously
+// (`GamesHost`'s old always-alive-per-game design) regardless of the
+// size spread between variants.
+#[allow(clippy::large_enum_variant)]
+#[cfg(feature = "render")]
+enum ActiveGame {
+    None,
+    Snake(crate::snake::session::SnakeLive),
+    Game2048(crate::game2048::session::Game2048Live),
+    UncleWorm(crate::uncleworm::session::UncleWormLive),
+    Minesweeper(crate::minesweeper::session::MinesweeperLive),
+    BlockDude(crate::blockdude::session::BlockDudeLive),
+    Tetris(crate::tetris::lifecycle::TetrisLive),
+    Celeste(crate::celeste::session::CelesteLive),
+    Celeste2(crate::celeste2::session::Celeste2Live),
+    Arduventure(crate::arduventure::session::ArduventureLive),
+}
+
+// ── GamesHost ─────────────────────────────────────────────────────────
+
+/// Wrapper owning every game's persisted state plus (at most) one
+/// active game's live gameplay/chrome state.
+pub struct GamesHost {
+    active_game: Option<GameId>,
+    persisted: PersistedGames,
+    #[cfg(feature = "render")]
+    active: ActiveGame,
+}
+
 impl Default for GamesHost {
     fn default() -> Self {
         Self {
             active_game: None,
+            persisted: PersistedGames::default(),
             #[cfg(feature = "render")]
-            snake: crate::snake::session::SnakeSession::new(),
-            #[cfg(not(feature = "render"))]
-            snake_options: Persisted::new(),
-            #[cfg(feature = "render")]
-            game2048: crate::game2048::session::Game2048Session::new(),
-            #[cfg(feature = "render")]
-            uncleworm: crate::uncleworm::session::UncleWormSession::new(),
-            #[cfg(not(feature = "render"))]
-            uncleworm_options: Persisted::new(),
-            #[cfg(feature = "render")]
-            minesweeper: crate::minesweeper::session::MinesweeperSession::new(),
-            #[cfg(not(feature = "render"))]
-            minesweeper_options: Persisted::new(),
-            #[cfg(feature = "render")]
-            blockdude: crate::blockdude::session::BlockDudeSession::new(),
-            #[cfg(not(feature = "render"))]
-            blockdude_progress: Persisted::new(),
-            #[cfg(feature = "render")]
-            tetris: crate::tetris::lifecycle::TetrisLifecycle::new(),
-            #[cfg(not(feature = "render"))]
-            tetris_options: Persisted::new(),
+            active: ActiveGame::None,
         }
     }
 }
@@ -160,17 +201,9 @@ impl GamesHost {
         self.active_game
     }
 
-    /// Whether this host manages the given game.
-    pub fn manages(&self, game: GameId) -> bool {
-        matches!(
-            game,
-            GameId::Snake
-                | GameId::Game2048
-                | GameId::UncleWorm
-                | GameId::Minesweeper
-                | GameId::BlockDude
-                | GameId::Tetris
-        )
+    /// Whether this host manages the given game — now all nine.
+    pub fn manages(&self, _game: GameId) -> bool {
+        true
     }
 
     // ── Persistence API (display task) ────────────────────────────
@@ -178,113 +211,270 @@ impl GamesHost {
     // -- Snake --
     pub fn set_snake_options(&mut self, opts: SnakeOptions) {
         #[cfg(feature = "render")]
-        { self.snake.set_options(opts); }
+        {
+            self.persisted.snake.set_options(opts);
+        }
         #[cfg(not(feature = "render"))]
-        { self.snake_options.val = opts; }
+        {
+            self.persisted.snake_options.val = opts;
+        }
     }
     #[cfg(feature = "render")]
     pub fn set_snake_scores(&mut self, scores: HighScores) {
-        self.snake.set_scores(scores);
+        self.persisted.snake.set_scores(scores);
     }
     pub fn take_pending_snake_options(&mut self) -> Option<SnakeOptions> {
         #[cfg(feature = "render")]
-        { self.snake.take_pending_options() }
+        {
+            self.persisted.snake.take_pending_options()
+        }
         #[cfg(not(feature = "render"))]
-        { self.snake_options.take_pending() }
+        {
+            self.persisted.snake_options.take_pending()
+        }
     }
     #[cfg(feature = "render")]
     pub fn take_pending_snake_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.snake.take_pending_score()
+        self.persisted.snake.take_pending_score()
     }
 
     // -- Game2048 --
     #[cfg(feature = "render")]
     pub fn set_game2048_scores(&mut self, scores: HighScores) {
-        self.game2048.set_scores(scores);
+        self.persisted.game2048.set_scores(scores);
     }
     #[cfg(feature = "render")]
     pub fn take_pending_game2048_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.game2048.take_pending_score()
+        self.persisted.game2048.take_pending_score()
     }
 
     // -- UncleWorm --
     pub fn set_uncleworm_options(&mut self, opts: UncleWormOptions) {
         #[cfg(feature = "render")]
-        { self.uncleworm.set_options(opts); }
+        {
+            self.persisted.uncleworm.set_options(opts);
+        }
         #[cfg(not(feature = "render"))]
-        { self.uncleworm_options.val = opts; }
+        {
+            self.persisted.uncleworm_options.val = opts;
+        }
     }
     #[cfg(feature = "render")]
     pub fn set_uncleworm_scores(&mut self, scores: HighScores) {
-        self.uncleworm.set_scores(scores);
+        self.persisted.uncleworm.set_scores(scores);
     }
     pub fn take_pending_uncleworm_options(&mut self) -> Option<UncleWormOptions> {
         #[cfg(feature = "render")]
-        { self.uncleworm.take_pending_options() }
+        {
+            self.persisted.uncleworm.take_pending_options()
+        }
         #[cfg(not(feature = "render"))]
-        { self.uncleworm_options.take_pending() }
+        {
+            self.persisted.uncleworm_options.take_pending()
+        }
     }
     #[cfg(feature = "render")]
     pub fn take_pending_uncleworm_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.uncleworm.take_pending_score()
+        self.persisted.uncleworm.take_pending_score()
     }
 
     // -- Minesweeper --
     pub fn set_minesweeper_options(&mut self, opts: MinesweeperOptions) {
         #[cfg(feature = "render")]
-        { self.minesweeper.set_options(opts); }
+        {
+            self.persisted.minesweeper.set_options(opts);
+        }
         #[cfg(not(feature = "render"))]
-        { self.minesweeper_options.val = opts; }
+        {
+            self.persisted.minesweeper_options.val = opts;
+        }
     }
     pub fn take_pending_minesweeper_options(&mut self) -> Option<MinesweeperOptions> {
         #[cfg(feature = "render")]
-        { self.minesweeper.take_pending_options() }
+        {
+            self.persisted.minesweeper.take_pending_options()
+        }
         #[cfg(not(feature = "render"))]
-        { self.minesweeper_options.take_pending() }
+        {
+            self.persisted.minesweeper_options.take_pending()
+        }
     }
 
     // -- BlockDude --
     pub fn set_blockdude_progress(&mut self, p: BlockDudeProgress) {
         #[cfg(feature = "render")]
-        { self.blockdude.set_progress(p); }
+        {
+            self.persisted.blockdude.set_progress(p);
+        }
         #[cfg(not(feature = "render"))]
-        { self.blockdude_progress.val = p; }
+        {
+            self.persisted.blockdude_progress.val = p;
+        }
     }
     pub fn take_pending_blockdude_progress(&mut self) -> Option<BlockDudeProgress> {
         #[cfg(feature = "render")]
-        { self.blockdude.take_pending_progress() }
+        {
+            self.persisted.blockdude.take_pending_progress()
+        }
         #[cfg(not(feature = "render"))]
-        { self.blockdude_progress.take_pending() }
+        {
+            self.persisted.blockdude_progress.take_pending()
+        }
     }
 
     // -- Tetris --
     pub fn set_tetris_options(&mut self, opts: TetrisOptions) {
         #[cfg(feature = "render")]
-        { self.tetris.set_options(opts); }
+        {
+            self.persisted.tetris.set_options(opts);
+        }
         #[cfg(not(feature = "render"))]
-        { self.tetris_options.val = opts; }
+        {
+            self.persisted.tetris_options.val = opts;
+        }
     }
     #[cfg(feature = "render")]
     pub fn set_tetris_marathon_scores(&mut self, scores: HighScores) {
-        self.tetris.set_marathon_scores(scores);
+        self.persisted.tetris.set_marathon_scores(scores);
     }
     #[cfg(feature = "render")]
     pub fn set_tetris_sprint_scores(&mut self, scores: SprintScores) {
-        self.tetris.set_sprint_scores(scores);
+        self.persisted.tetris.set_sprint_scores(scores);
     }
     pub fn take_pending_tetris_options(&mut self) -> Option<TetrisOptions> {
         #[cfg(feature = "render")]
-        { self.tetris.take_pending_options() }
+        {
+            self.persisted.tetris.take_pending_options()
+        }
         #[cfg(not(feature = "render"))]
-        { self.tetris_options.take_pending() }
+        {
+            self.persisted.tetris_options.take_pending()
+        }
     }
     #[cfg(feature = "render")]
     pub fn take_pending_tetris_marathon_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.tetris.take_pending_marathon_score()
+        self.persisted.tetris.take_pending_marathon_score()
     }
     #[cfg(feature = "render")]
     pub fn take_pending_tetris_sprint_score(&mut self) -> Option<(SprintEntry, bool)> {
-        self.tetris.take_pending_sprint_score()
+        self.persisted.tetris.take_pending_sprint_score()
+    }
+
+    // -- Celeste --
+    pub fn set_celeste_saves(&mut self, saves: CelesteSaveSlots) {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.celeste.set_saves(saves);
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.celeste_saves.val = saves;
+        }
+    }
+    pub fn take_pending_celeste_saves(&mut self) -> Option<CelesteSaveSlots> {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.celeste.take_pending_saves()
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.celeste_saves.take_pending()
+        }
+    }
+
+    // -- Celeste 2 --
+    pub fn set_celeste2_saves(&mut self, saves: Celeste2SaveSlots) {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.celeste2.set_saves(saves);
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.celeste2_saves.val = saves;
+        }
+    }
+    pub fn take_pending_celeste2_saves(&mut self) -> Option<Celeste2SaveSlots> {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.celeste2.take_pending_saves()
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.celeste2_saves.take_pending()
+        }
+    }
+
+    // -- Arduventure --
+    pub fn set_arduventure_saves(&mut self, saves: ArduventureSaveSlots) {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.arduventure = saves;
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.arduventure_saves.val = saves;
+        }
+    }
+    pub fn take_pending_arduventure_saves(&mut self) -> Option<ArduventureSaveSlots> {
+        #[cfg(feature = "render")]
+        {
+            if let ActiveGame::Arduventure(live) = &mut self.active {
+                live.take_pending_saves(&mut self.persisted.arduventure)
+            } else {
+                None
+            }
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.arduventure_saves.take_pending()
+        }
+    }
+
+    /// Feed one game's persisted data (loaded from flash at startup, or
+    /// after a profile switch) into the matching slot. The one entry
+    /// point the display task needs, regardless of which game the data
+    /// belongs to.
+    pub fn load_game_data(&mut self, data: PendingGameData) {
+        match data {
+            PendingGameData::TetrisOptions(v) => self.set_tetris_options(v),
+            PendingGameData::SnakeOptions(v) => self.set_snake_options(v),
+            PendingGameData::UncleWormOptions(v) => self.set_uncleworm_options(v),
+            PendingGameData::MinesweeperOptions(v) => self.set_minesweeper_options(v),
+            PendingGameData::BlockDudeProgress(v) => self.set_blockdude_progress(v),
+            PendingGameData::CelesteSaves(v) => self.set_celeste_saves(v),
+            PendingGameData::Celeste2Saves(v) => self.set_celeste2_saves(v),
+            PendingGameData::ArduventureSaves(v) => self.set_arduventure_saves(v),
+        }
+    }
+
+    /// Drains the next pending game-data write, if any. Call in a loop
+    /// until `None` to flush all pending options/saves/progress to flash.
+    pub fn take_next_pending_game_data(&mut self) -> Option<PendingGameData> {
+        if let Some(v) = self.take_pending_tetris_options() {
+            return Some(PendingGameData::TetrisOptions(v));
+        }
+        if let Some(v) = self.take_pending_snake_options() {
+            return Some(PendingGameData::SnakeOptions(v));
+        }
+        if let Some(v) = self.take_pending_uncleworm_options() {
+            return Some(PendingGameData::UncleWormOptions(v));
+        }
+        if let Some(v) = self.take_pending_minesweeper_options() {
+            return Some(PendingGameData::MinesweeperOptions(v));
+        }
+        if let Some(v) = self.take_pending_blockdude_progress() {
+            return Some(PendingGameData::BlockDudeProgress(v));
+        }
+        if let Some(v) = self.take_pending_celeste_saves() {
+            return Some(PendingGameData::CelesteSaves(v));
+        }
+        if let Some(v) = self.take_pending_celeste2_saves() {
+            return Some(PendingGameData::Celeste2Saves(v));
+        }
+        if let Some(v) = self.take_pending_arduventure_saves() {
+            return Some(PendingGameData::ArduventureSaves(v));
+        }
+        None
     }
 
     // ── Unified persistence API (called by renderer's display-task setters) ──
@@ -293,10 +483,10 @@ impl GamesHost {
     #[cfg(feature = "render")]
     pub fn set_high_scores(&mut self, game: GameId, scores: HighScores) {
         match game {
-            GameId::Snake => self.snake.set_scores(scores),
-            GameId::Game2048 => self.game2048.set_scores(scores),
-            GameId::UncleWorm => self.uncleworm.set_scores(scores),
-            GameId::Tetris => self.tetris.set_marathon_scores(scores),
+            GameId::Snake => self.persisted.snake.set_scores(scores),
+            GameId::Game2048 => self.persisted.game2048.set_scores(scores),
+            GameId::UncleWorm => self.persisted.uncleworm.set_scores(scores),
+            GameId::Tetris => self.persisted.tetris.set_marathon_scores(scores),
             _ => {} // Minesweeper/BlockDude have no high scores
         }
     }
@@ -304,16 +494,16 @@ impl GamesHost {
     /// Drain the next pending score submission from any managed game.
     #[cfg(feature = "render")]
     pub fn take_pending_score(&mut self) -> Option<(GameId, ScoreEntry)> {
-        if let Some((entry, _placed)) = self.snake.take_pending_score() {
+        if let Some((entry, _placed)) = self.persisted.snake.take_pending_score() {
             return Some((GameId::Snake, entry));
         }
-        if let Some((entry, _placed)) = self.game2048.take_pending_score() {
+        if let Some((entry, _placed)) = self.persisted.game2048.take_pending_score() {
             return Some((GameId::Game2048, entry));
         }
-        if let Some((entry, _placed)) = self.uncleworm.take_pending_score() {
+        if let Some((entry, _placed)) = self.persisted.uncleworm.take_pending_score() {
             return Some((GameId::UncleWorm, entry));
         }
-        if let Some((entry, _placed)) = self.tetris.take_pending_marathon_score() {
+        if let Some((entry, _placed)) = self.persisted.tetris.take_pending_marathon_score() {
             return Some((GameId::Tetris, entry));
         }
         None
@@ -322,28 +512,63 @@ impl GamesHost {
     /// Feed sprint scores.
     #[cfg(feature = "render")]
     pub fn set_sprint_scores(&mut self, scores: SprintScores) {
-        self.tetris.set_sprint_scores(scores);
+        self.persisted.tetris.set_sprint_scores(scores);
     }
 
     /// Drain the next pending sprint result from any managed game.
     #[cfg(feature = "render")]
     pub fn take_pending_sprint(&mut self) -> Option<SprintEntry> {
-        self.tetris.take_pending_sprint_score().map(|(e, _)| e)
+        self.persisted
+            .tetris
+            .take_pending_sprint_score()
+            .map(|(e, _)| e)
     }
 
     // ── Game lifecycle ────────────────────────────────────────────
 
-    /// Enter a game from the games list.  The session is always alive;
-    /// entering just marks it as the active game.
+    /// Enter a game from the games list. Re-entering the game you're
+    /// already in is a no-op (whatever run was in progress stays as-is);
+    /// switching to a different game constructs that game's live state
+    /// fresh, discarding the old game's in-progress run.
+    #[cfg(feature = "render")]
     pub fn enter_game(&mut self, game: GameId) {
-        if self.manages(game) {
-            self.active_game = Some(game);
+        if self.active_game == Some(game) {
+            return;
         }
+        self.active_game = Some(game);
+        self.active = match game {
+            GameId::Snake => ActiveGame::Snake(crate::snake::session::SnakeLive::new()),
+            GameId::Game2048 => ActiveGame::Game2048(crate::game2048::session::Game2048Live::new()),
+            GameId::UncleWorm => {
+                ActiveGame::UncleWorm(crate::uncleworm::session::UncleWormLive::new())
+            }
+            GameId::Minesweeper => {
+                ActiveGame::Minesweeper(crate::minesweeper::session::MinesweeperLive::new())
+            }
+            GameId::BlockDude => {
+                ActiveGame::BlockDude(crate::blockdude::session::BlockDudeLive::new())
+            }
+            GameId::Tetris => ActiveGame::Tetris(crate::tetris::lifecycle::TetrisLive::new()),
+            GameId::Celeste => ActiveGame::Celeste(crate::celeste::session::CelesteLive::new()),
+            GameId::Celeste2 => ActiveGame::Celeste2(crate::celeste2::session::Celeste2Live::new()),
+            GameId::Arduventure => ActiveGame::Arduventure(
+                crate::arduventure::session::ArduventureLive::new(&self.persisted.arduventure),
+            ),
+        };
+    }
+
+    #[cfg(not(feature = "render"))]
+    pub fn enter_game(&mut self, game: GameId) {
+        self.active_game = Some(game);
     }
 
     /// Leave the current game (called when renderer navigates away).
     pub fn leave_game(&mut self) {
         self.active_game = None;
+        #[cfg(feature = "render")]
+        {
+            self.active = ActiveGame::None;
+        }
     }
 }
 
@@ -353,88 +578,325 @@ impl GamesHost {
 impl GamesHost {
     /// Whether the active gameplay is in a frozen state (game over).
     pub fn is_frozen(&self) -> bool {
-        match self.active_game {
-            Some(GameId::Snake) => self.snake.is_frozen(),
-            Some(GameId::Game2048) => self.game2048.is_frozen(),
-            Some(GameId::UncleWorm) => self.uncleworm.is_frozen(),
-            Some(GameId::Minesweeper) => self.minesweeper.is_frozen(),
-            Some(GameId::BlockDude) => self.blockdude.is_frozen(),
-            Some(GameId::Tetris) => self.tetris.is_frozen(),
-            _ => false,
+        match &self.active {
+            ActiveGame::Snake(live) => live.is_frozen(),
+            ActiveGame::Game2048(live) => live.is_frozen(),
+            ActiveGame::UncleWorm(live) => live.is_frozen(),
+            ActiveGame::Minesweeper(live) => live.is_frozen(),
+            ActiveGame::BlockDude(live) => live.is_frozen(),
+            ActiveGame::Tetris(live) => live.is_frozen(),
+            ActiveGame::Celeste(live) => live.is_frozen(),
+            ActiveGame::Celeste2(live) => live.is_frozen(),
+            ActiveGame::Arduventure(live) => live.is_frozen(),
+            ActiveGame::None => false,
         }
     }
 
     /// Compact fingerprint of visual state for render-gating.
     pub fn visual_key(&self, now_ms: u64) -> u64 {
-        match self.active_game {
-            Some(GameId::Snake) => self.snake.visual_key(now_ms),
-            Some(GameId::Game2048) => self.game2048.visual_key(now_ms),
-            Some(GameId::UncleWorm) => self.uncleworm.visual_key(now_ms),
-            Some(GameId::Minesweeper) => self.minesweeper.visual_key(now_ms),
-            Some(GameId::BlockDude) => self.blockdude.visual_key(now_ms),
-            Some(GameId::Tetris) => self.tetris.visual_key(now_ms),
-            _ => 0,
+        match &self.active {
+            ActiveGame::Snake(live) => live.visual_key(now_ms),
+            ActiveGame::Game2048(live) => live.visual_key(now_ms),
+            ActiveGame::UncleWorm(live) => live.visual_key(now_ms),
+            ActiveGame::Minesweeper(live) => live.visual_key(now_ms),
+            ActiveGame::BlockDude(live) => live.visual_key(now_ms),
+            ActiveGame::Tetris(live) => live.visual_key(now_ms),
+            ActiveGame::Celeste(live) => live.visual_key(now_ms),
+            ActiveGame::Celeste2(live) => live.visual_key(now_ms),
+            ActiveGame::Arduventure(live) => live.visual_key(now_ms),
+            ActiveGame::None => 0,
         }
     }
 
     /// Whether a managed game needs a single persistent framebuffer
     /// (incremental rendering) rather than the double-buffered ping-pong.
     pub fn wants_single_buffer(&self) -> bool {
-        match self.active_game {
-            Some(GameId::Snake) => self.snake.is_playing(),
-            Some(GameId::UncleWorm) => self.uncleworm.is_playing(),
-            Some(GameId::Minesweeper) => self.minesweeper.is_playing(),
+        match &self.active {
+            ActiveGame::Snake(live) => live.is_playing(),
+            ActiveGame::UncleWorm(live) => live.is_playing(),
+            ActiveGame::Minesweeper(live) => live.is_playing(),
             _ => false,
         }
     }
 
     /// Map controls to the active game's input handler.
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        let out = match self.active_game {
-            Some(GameId::Snake) => self.snake.handle_input(c),
-            Some(GameId::Game2048) => self.game2048.handle_input(c),
-            Some(GameId::UncleWorm) => self.uncleworm.handle_input(c),
-            Some(GameId::Minesweeper) => self.minesweeper.handle_input(c),
-            Some(GameId::BlockDude) => self.blockdude.handle_input(c),
-            Some(GameId::Tetris) => self.tetris.handle_input(c),
-            _ => UpdateOutput {
+        let out = match &mut self.active {
+            ActiveGame::Snake(live) => live.handle_input(c, &mut self.persisted.snake),
+            ActiveGame::Game2048(live) => live.handle_input(c, &mut self.persisted.game2048),
+            ActiveGame::UncleWorm(live) => live.handle_input(c, &mut self.persisted.uncleworm),
+            ActiveGame::Minesweeper(live) => live.handle_input(c, &mut self.persisted.minesweeper),
+            ActiveGame::BlockDude(live) => live.handle_input(c, &mut self.persisted.blockdude),
+            ActiveGame::Tetris(live) => live.handle_input(c, &mut self.persisted.tetris),
+            ActiveGame::Celeste(live) => live.handle_input(c, &mut self.persisted.celeste),
+            ActiveGame::Celeste2(live) => live.handle_input(c, &mut self.persisted.celeste2),
+            ActiveGame::Arduventure(live) => live.handle_input(c),
+            ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
             },
         };
         if matches!(out.request, HostRequest::Quit) {
-            self.active_game = None;
+            self.leave_game();
         }
         out
     }
 
-    /// Advance time-based state for the active game.
-    pub fn tick(&mut self, now_ms: u64) {
-        match self.active_game {
-            Some(GameId::Snake) => self.snake.tick(now_ms),
-            Some(GameId::Game2048) => self.game2048.tick(now_ms),
-            Some(GameId::UncleWorm) => self.uncleworm.tick(now_ms),
-            Some(GameId::Minesweeper) => self.minesweeper.tick(now_ms),
-            Some(GameId::BlockDude) => self.blockdude.tick(now_ms),
-            Some(GameId::Tetris) => self.tetris.tick(now_ms),
-            _ => {}
+    /// Advance time-based state for the active game. Most games only ever
+    /// request `Quit` from `handle_input` (a menu selection); Arduventure
+    /// is the exception — its own in-game "confirm exit" is detected at
+    /// tick time (see `ArduventureLive::tick`).
+    pub fn tick(&mut self, now_ms: u64) -> HostRequest {
+        let request = match &mut self.active {
+            ActiveGame::Snake(live) => {
+                live.tick(now_ms, &self.persisted.snake);
+                HostRequest::None
+            }
+            ActiveGame::Game2048(live) => {
+                live.tick(now_ms, &self.persisted.game2048);
+                HostRequest::None
+            }
+            ActiveGame::UncleWorm(live) => {
+                live.tick(now_ms, &self.persisted.uncleworm);
+                HostRequest::None
+            }
+            ActiveGame::Minesweeper(live) => {
+                live.tick(now_ms);
+                HostRequest::None
+            }
+            ActiveGame::BlockDude(live) => {
+                live.tick(now_ms);
+                HostRequest::None
+            }
+            ActiveGame::Tetris(live) => {
+                live.tick(now_ms, &mut self.persisted.tetris);
+                HostRequest::None
+            }
+            ActiveGame::Celeste(live) => {
+                live.tick(now_ms);
+                HostRequest::None
+            }
+            ActiveGame::Celeste2(live) => {
+                live.tick(now_ms);
+                HostRequest::None
+            }
+            ActiveGame::Arduventure(live) => live.tick(now_ms),
+            ActiveGame::None => HostRequest::None,
+        };
+        if matches!(request, HostRequest::Quit) {
+            self.leave_game();
         }
+        request
     }
 
-    /// Draw the active game's current page.
-    pub fn draw<D: embedded_graphics::draw_target::DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>>(
+    /// Draw the active game's current page, if it's one of the six
+    /// "standard" games rendered through `embedded_graphics`'s
+    /// `DrawTarget`. Returns whether it handled the draw — `false` means
+    /// either no game is active or the active game is a raw-framebuffer
+    /// game (see `draw_raw`), which the caller should try next.
+    pub fn draw<
+        D: embedded_graphics::draw_target::DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>,
+    >(
         &mut self,
         target: &mut D,
         needs_full: bool,
-    ) {
-        match self.active_game {
-            Some(GameId::Snake) => self.snake.draw(target, needs_full),
-            Some(GameId::Game2048) => self.game2048.draw(target, needs_full),
-            Some(GameId::UncleWorm) => self.uncleworm.draw(target, needs_full),
-            Some(GameId::Minesweeper) => self.minesweeper.draw(target, needs_full),
-            Some(GameId::BlockDude) => self.blockdude.draw(target, needs_full),
-            Some(GameId::Tetris) => self.tetris.draw(target, needs_full),
-            _ => {}
+        back_idx: usize,
+    ) -> bool {
+        match &mut self.active {
+            ActiveGame::Snake(live) => {
+                live.draw(target, needs_full, back_idx, &self.persisted.snake);
+                true
+            }
+            ActiveGame::Game2048(live) => {
+                live.draw(target, needs_full, back_idx, &self.persisted.game2048);
+                true
+            }
+            ActiveGame::UncleWorm(live) => {
+                live.draw(target, needs_full, back_idx, &self.persisted.uncleworm);
+                true
+            }
+            ActiveGame::Minesweeper(live) => {
+                live.draw(target, needs_full, back_idx, &self.persisted.minesweeper);
+                true
+            }
+            ActiveGame::BlockDude(live) => {
+                live.draw(target, needs_full, back_idx, &self.persisted.blockdude);
+                true
+            }
+            ActiveGame::Tetris(live) => {
+                live.draw(target, needs_full, back_idx, &self.persisted.tetris);
+                true
+            }
+            _ => false,
         }
     }
+
+    // ── Raw-framebuffer games (PICO-8 / mono blit — no `DrawTarget`) ────
+    //
+    // Celeste/Celeste2/Arduventure draw straight into raw RGB565 bytes
+    // rather than through `embedded_graphics` primitives (see each
+    // session's own doc comment for why). This is the only place that
+    // needs to know which of the three (if any) is active and how each
+    // one's geometry/blit is shaped — the caller just hands in the real
+    // framebuffer's raw bytes, stride, and resolution (plain numbers, no
+    // hardware type), the same way `draw` above never needs to know the
+    // screen's own size either.
+    ///
+    /// Returns the display row band that changed (for the caller to union
+    /// into its own dirty-row tracking), or `None` if nothing here needs
+    /// retransmitting (no raw-draw game active, or this frame produced no
+    /// visible change).
+    pub fn draw_raw(
+        &mut self,
+        dst: &mut [u8],
+        stride_px: usize,
+        display_w: i32,
+        display_h: i32,
+        needs_full_repaint: bool,
+        back_idx: usize,
+    ) -> Option<(i32, i32)> {
+        match &mut self.active {
+            ActiveGame::Celeste(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                };
+                live.draw(target, &self.persisted.celeste);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
+            ActiveGame::Celeste2(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                };
+                live.draw(target, &self.persisted.celeste2);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
+            ActiveGame::Arduventure(live) => {
+                let geo = crate::arduventure::session::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let fg = ARDU_FG;
+                let bg = ARDU_BG;
+                let native_dirty = live.draw(
+                    dst,
+                    stride_px,
+                    geo.blit_origin_x,
+                    geo.origin_y,
+                    geo.scale,
+                    fg,
+                    bg,
+                    back_idx,
+                );
+                if needs_full_repaint {
+                    return None;
+                }
+                native_dirty.map(|(r0, r1)| {
+                    (
+                        geo.origin_y + r0 as i32 * geo.scale,
+                        geo.origin_y + r1 as i32 * geo.scale,
+                    )
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// RGB565 White/Black, big-endian, as `blit_to_rgb565` expects — this
+/// crate's own encoding, not derived from any display type.
+#[cfg(feature = "render")]
+const ARDU_FG: [u8; 2] = 0xFFFFu16.to_be_bytes();
+#[cfg(feature = "render")]
+const ARDU_BG: [u8; 2] = 0x0000u16.to_be_bytes();
+
+/// Fills the black letterbox borders around a scaled+cropped game
+/// viewport in `dst`'s raw RGB565 bytes. Shared by Celeste/Celeste2/
+/// Arduventure's `draw_raw` arms above — same 4-rect (top/bottom/left/
+/// right) shape, just different resolved geometry.
+#[cfg(feature = "render")]
+#[allow(clippy::too_many_arguments)]
+fn draw_letterbox_borders(
+    dst: &mut [u8],
+    stride_px: usize,
+    display_w: i32,
+    display_h: i32,
+    origin_x: i32,
+    origin_y: i32,
+    scaled_w: i32,
+    scaled_h: i32,
+) {
+    let stride_bytes = stride_px * 2;
+    let mut fill_rect = |x0: i32, y0: i32, w: i32, h: i32| {
+        let x0 = x0.max(0);
+        let w = w.min(display_w - x0).max(0);
+        if w == 0 {
+            return;
+        }
+        for y in y0.max(0)..(y0 + h).min(display_h) {
+            let row_start = y as usize * stride_bytes + x0 as usize * 2;
+            let row_end = row_start + w as usize * 2;
+            if let Some(row) = dst.get_mut(row_start..row_end) {
+                row.fill(0); // RGB565 black
+            }
+        }
+    };
+    fill_rect(0, 0, display_w, origin_y); // top
+    fill_rect(
+        0,
+        origin_y + scaled_h,
+        display_w,
+        display_h - origin_y - scaled_h,
+    ); // bottom
+    fill_rect(0, origin_y, origin_x, scaled_h); // left
+    fill_rect(
+        origin_x + scaled_w,
+        origin_y,
+        display_w - origin_x - scaled_w,
+        scaled_h,
+    ); // right
 }

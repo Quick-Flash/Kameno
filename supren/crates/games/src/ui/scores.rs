@@ -15,11 +15,11 @@ use embedded_graphics::text::{Alignment, Text};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 
-use crate::{Color, HighScores, NUM_SCORES, SprintScores};
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::game_theme::{
     draw_block, draw_menu_button, draw_title_text, fill, fmt_time, palette_color,
 };
+use crate::{Color, HighScores, NUM_SCORES, SprintScores};
 
 const HINT: Rectangle = Rectangle::new(Point::new(0, 302), Size::new(240, 14));
 

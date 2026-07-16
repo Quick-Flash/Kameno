@@ -2,13 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-mod arduventure;
-mod celeste;
-mod celeste2;
-
-use arduventure::ArduventurePersist;
-use celeste::CelestePersist;
-use celeste2::Celeste2Persist;
 use embassy_time::Instant;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -23,24 +16,15 @@ use crate::io::{ButtonAction, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{
-    DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+    DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, RawPixelBytes, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, arduventure as page_ardu, calibration as page_cal, celeste as page_celeste,
-    games as games_menu, main_menu, nav_menu, profile_select, settings, settings_group, startup,
+    about, calibration as page_cal, games as games_menu, main_menu, nav_menu, profile_select,
+    settings, settings_group, startup,
 };
-use supren_games::celeste::menu as celeste_menu;
-use supren_games::celeste::renderer::{Pico8Screen, Pico8State};
-use supren_games::celeste2::menu as celeste2_menu;
-use supren_games::plugin::{GameControls, GameFrame, GameRequest, SaveUiMode};
-use supren_games::GamePlugin;
-use supren_games::{
-    ArduventureGame, ArduventureSaveSlots, Celeste2Checkpoint, Celeste2Game, Celeste2SaveSlots,
-    CelesteCheckpoint, CelesteGame, CelesteSaveSlots, GameId, GamesHost, HighScores,
-    MinesweeperOptions, SAVE_SLOTS, ScoreEntry, SnakeOptions, SprintEntry, SprintScores,
-    TetrisOptions, UncleWormOptions,
-};
+use supren_games::plugin::GameControls;
+use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
 
 /// Convert framework UIControls into the games crate's GameControls.
 fn to_game_controls(c: &UIControls, now_ms: u64) -> GameControls {
@@ -59,34 +43,6 @@ fn to_game_controls(c: &UIControls, now_ms: u64) -> GameControls {
         encoder: c.encoder,
         raw: c.raw,
         now_ms,
-    }
-}
-
-/// The running game — one variant per Group B game (those not yet
-/// migrated to GamesHost's self-contained session pattern).
-// Variants differ in size; boxing would need an allocator.
-#[allow(clippy::large_enum_variant)]
-enum GameSession {
-    Celeste(CelesteGame),
-    Arduventure(ArduventureGame),
-    Celeste2(Celeste2Game),
-}
-
-impl GameSession {
-    fn game(&self) -> &dyn GameFrame {
-        match self {
-            Self::Celeste(game) => game,
-            Self::Celeste2(game) => game,
-            Self::Arduventure(game) => game,
-        }
-    }
-
-    fn is_over(&self) -> bool {
-        self.game().is_frozen()
-    }
-
-    fn visual_key(&self) -> u64 {
-        self.game().visual_key(Instant::now().as_millis())
     }
 }
 
@@ -215,45 +171,9 @@ impl<const N: usize> PageRenderState<N> {
     }
 }
 
-// ── Per-game persistent state ────────────────────────────────────────────
-
-/// Renderer-local `Persisted<T>` for Group B games (Celeste save slots).
-/// Standard games use the games crate's `Persisted` inside GamesHost.
-#[derive(Clone, Copy)]
-struct Persisted<T: Copy> {
-    val: T,
-    pending: Option<T>,
-}
-
-impl<T: Copy + Default> Persisted<T> {
-    fn new() -> Self {
-        Self {
-            val: T::default(),
-            pending: None,
-        }
-    }
-}
-
-impl<T: Copy> Persisted<T> {
-    fn persist(&mut self) {
-        self.pending = Some(self.val);
-    }
-    fn take_pending(&mut self) -> Option<T> {
-        self.pending.take()
-    }
-}
-
-/// A pending game-data write for the display task to persist to flash.
-pub enum PendingGameData {
-    TetrisOptions(TetrisOptions),
-    SnakeOptions(SnakeOptions),
-    UncleWormOptions(UncleWormOptions),
-    MinesweeperOptions(MinesweeperOptions),
-    BlockDudeProgress(supren_games::BlockDudeProgress),
-    CelesteSaves(CelesteSaveSlots),
-    Celeste2Saves(Celeste2SaveSlots),
-    ArduventureSaves(ArduventureSaveSlots),
-}
+/// A pending game-data write for the display task to persist to flash —
+/// plain per-game data, defined in `games` alongside `GamesHost`.
+pub use supren_games::host::PendingGameData;
 
 pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize> {
     menu_system: MenuSystem,
@@ -267,22 +187,11 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     settings_focus_force: [bool; 2],
     games_focus_force: [bool; 2],
     pending_calib_result: Option<CalibrationResult>,
-    /// Which game the shared flow pages currently refer to; set when a game
-    /// is picked on the Games list.
-    active_game: GameId,
-    /// The live game while on the GamePlay page (Group B only).
-    session: Option<GameSession>,
     /// Per-buffer visual key of the last-rendered game frame — unchanged
     /// key means the frame is identical and render+transmit can be skipped.
     game_key: [u64; 2],
-    /// Games-crate wrapper managing standard game sessions and rendering.
+    /// Games-crate wrapper managing every game's session and rendering.
     games_host: GamesHost,
-    /// Celeste's persistent extras (save slots).
-    celeste: CelestePersist,
-    /// Celeste 2's persistent extras (save slots).
-    celeste2: Celeste2Persist,
-    /// Arduventure's persistent extras (pending save load).
-    ardu: ArduventurePersist,
     startup_instant: Instant,
     // Per-buffer quetzal Y from each buffer's last startup render (None = never
     // rendered into this buffer yet). Ping-pong requires two independent values.
@@ -389,13 +298,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             settings_focus_force: [false, false],
             games_focus_force: [false, false],
             pending_calib_result: None,
-            active_game: GameId::Tetris,
-            session: None,
             game_key: [u64::MAX, u64::MAX],
             games_host: GamesHost::new(),
-            celeste: CelestePersist::new(),
-            celeste2: Celeste2Persist::new(),
-            ardu: ArduventurePersist::new(),
             startup_instant: Instant::now(),
             startup_buf_quetzal_y: [None, None],
 
@@ -466,61 +370,17 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         self.games_host.take_pending_sprint()
     }
 
-    /// Fed by the display task at startup: the persisted game options.
-    pub fn set_tetris_options(&mut self, opts: TetrisOptions) {
-        self.games_host.set_tetris_options(opts);
-    }
-
-    /// Fed by the display task at startup: the persisted Snake options.
-    pub fn set_snake_options(&mut self, opts: SnakeOptions) {
-        self.games_host.set_snake_options(opts);
-    }
-
-    /// Fed by the display task at startup: the persisted Minesweeper options.
-    pub fn set_minesweeper_options(&mut self, opts: MinesweeperOptions) {
-        self.games_host.set_minesweeper_options(opts);
-    }
-
-    /// Fed by the display task at startup: the persisted Uncle Worm options.
-    pub fn set_uncleworm_options(&mut self, opts: UncleWormOptions) {
-        self.games_host.set_uncleworm_options(opts);
-    }
-
-    /// Fed by the display task at startup: the persisted Block Dude progress.
-    pub fn set_blockdude_progress(&mut self, p: supren_games::BlockDudeProgress) {
-        self.games_host.set_blockdude_progress(p);
+    /// Fed by the display task at startup: one game's persisted options/
+    /// saves/progress, loaded from flash. Which game it belongs to is
+    /// encoded in `data` itself — `supren-core` never needs to name it.
+    pub fn load_game_data(&mut self, data: PendingGameData) {
+        self.games_host.load_game_data(data);
     }
 
     /// Drains the next pending game-data write, if any. Call in a loop
     /// until `None` to flush all pending options/saves/progress to flash.
     pub fn take_next_pending_game_data(&mut self) -> Option<PendingGameData> {
-        // Standard games (managed by GamesHost).
-        if let Some(v) = self.games_host.take_pending_tetris_options() {
-            return Some(PendingGameData::TetrisOptions(v));
-        }
-        if let Some(v) = self.games_host.take_pending_snake_options() {
-            return Some(PendingGameData::SnakeOptions(v));
-        }
-        if let Some(v) = self.games_host.take_pending_uncleworm_options() {
-            return Some(PendingGameData::UncleWormOptions(v));
-        }
-        if let Some(v) = self.games_host.take_pending_minesweeper_options() {
-            return Some(PendingGameData::MinesweeperOptions(v));
-        }
-        if let Some(v) = self.games_host.take_pending_blockdude_progress() {
-            return Some(PendingGameData::BlockDudeProgress(v));
-        }
-        // Group B games.
-        if let Some(v) = self.celeste.saves.take_pending() {
-            return Some(PendingGameData::CelesteSaves(v));
-        }
-        if let Some(v) = self.celeste2.saves.take_pending() {
-            return Some(PendingGameData::Celeste2Saves(v));
-        }
-        if let Some(v) = self.take_pending_arduventure_saves() {
-            return Some(PendingGameData::ArduventureSaves(v));
-        }
-        None
+        self.games_host.take_next_pending_game_data()
     }
 
     pub fn set_descriptor_table(&mut self, table: &'static [SettingDescriptor]) {
@@ -610,50 +470,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 );
         }
 
-        // The save/load slot picker consumes everything, on whichever page
-        // hosts it — Celeste's own title screen for Load, the pause menu
-        // for Save (see `ui/pages/celeste.rs`) — checked before the
-        // GamePlay/GameInitials short-circuits below since it must win
-        // over gameplay's own raw-control handling on the title screen.
-        // `handle_ui_controls` would otherwise send a bare "left" straight
-        // past it (GamePause navigates away entirely on left, with no
-        // `MenuBack` action for this handler to intercept) instead of just
-        // closing the overlay.
-        if matches!(prev_page, MenuState::GamePause | MenuState::GamePlay)
-            && matches!(
-                self.session,
-                Some(GameSession::Celeste(CelesteGame {
-                    save_ui: Some(_),
-                    ..
-                }))
-            )
-        {
-            return self.celeste_save_ui_input(controls);
-        }
-        if matches!(prev_page, MenuState::GamePause | MenuState::GamePlay)
-            && matches!(
-                self.session,
-                Some(GameSession::Celeste2(Celeste2Game {
-                    save_ui: Some(_),
-                    ..
-                }))
-            )
-        {
-            return self.celeste2_save_ui_input(controls);
-        }
-
-        // Celeste's pause screen is fully custom (PICO-8 style, drawn over
-        // the still-visible game — see `ui/pages/celeste.rs::
-        // render_pause_overlay`), so it bypasses `game_pause`/`handle_ui_
-        // controls` entirely too, the same way the save picker does above.
-        if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste {
-            return self.celeste_pause_input(controls);
-        }
-        if matches!(prev_page, MenuState::GamePause) && self.active_game == GameId::Celeste2 {
-            return self.celeste2_pause_input(controls);
-        }
-        // Self-contained games (managed by GamesHost) handle ALL their
-        // own input — menu, options, play, pause, scores, initials.
+        // Self-contained games (managed by GamesHost) handle ALL their own
+        // input — menu, options, play, pause, save/load, scores, initials.
         // The renderer only needs to know when they request Quit.
         if self.games_host.active_game_id().is_some() {
             let gc = to_game_controls(&controls, Instant::now().as_millis());
@@ -662,16 +480,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.menu_system.goto_page(MenuState::Games);
             }
             return out.redraw;
-        }
-
-        // Group B gameplay consumes raw controls directly — game moves, not
-        // menu navigation. Arduventure routes everything (including center-
-        // hold and Start) into its own in-game menu.
-        if matches!(prev_page, MenuState::GamePlay)
-            && (controls.center != ButtonAction::Held || self.active_game == GameId::Arduventure)
-            && (controls.start != ButtonAction::Pressed || self.active_game == GameId::Arduventure)
-        {
-            return self.game_input(controls);
         }
 
         let action = handle_ui_controls(&mut self.menu_system, controls);
@@ -1180,97 +988,9 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         }
     }
 
-    /// Group B gameplay input, dispatched to the active game.
-    fn game_input(&mut self, c: UIControls) -> bool {
-        // Shared frozen-state handling: center retries, back leaves.
-        let frozen = self.session.as_ref().is_some_and(|s| s.is_over());
-        if frozen {
-            if c.center == ButtonAction::Pressed {
-                self.session = None;
-                return true;
-            }
-            if c.back == ButtonAction::Pressed {
-                self.menu_system.goto_page(MenuState::Games);
-                return true;
-            }
-            return false;
-        }
-        match self.session {
-            Some(GameSession::Celeste(_)) => self.celeste_input(c),
-            Some(GameSession::Arduventure(_)) => self.arduventure_input(c),
-            Some(GameSession::Celeste2(_)) => self.celeste2_input(c),
-            None => false,
-        }
-    }
-
-    /// Fed by the display task at startup: the persisted Celeste save slots.
-    pub fn set_celeste_saves(&mut self, saves: CelesteSaveSlots) {
-        self.celeste.saves.val = saves;
-    }
-
-    /// Fed by the display task at startup: the persisted Celeste 2 save slots.
-    pub fn set_celeste2_saves(&mut self, saves: Celeste2SaveSlots) {
-        self.celeste2.saves.val = saves;
-    }
-
-    /// Fed by the display task at startup: the persisted Arduventure save
-    /// slots.
-    pub fn set_arduventure_saves(&mut self, data: ArduventureSaveSlots) {
-        if let Some(GameSession::Arduventure(game)) = self.session.as_mut() {
-            game.set_loaded_saves(data);
-        } else {
-            // Game not yet created — store for later.
-            self.ardu.pending_load = Some(data);
-        }
-    }
-
-    /// The full save-slots array, updated with a pending save (if one was
-    /// triggered by the player) for the display task to persist as one
-    /// entity. Called by `take_next_pending_game_data`.
-    fn take_pending_arduventure_saves(&mut self) -> Option<ArduventureSaveSlots> {
-        let GameSession::Arduventure(game) = self.session.as_mut()? else {
-            return None;
-        };
-        let (slot, value) = game.take_pending_save()?;
-        // Keep pending_load in sync so a fresh session (e.g. leaving to the
-        // games list and coming back without a flash round-trip) sees the
-        // new save (or deletion) too. `value` is already the new slot
-        // contents — `None` means the player deleted it.
-        let mut slots = self.ardu.pending_load.unwrap_or_default();
-        slots.slots[slot as usize] = value;
-        self.ardu.pending_load = Some(slots);
-        Some(slots)
-    }
-
     pub fn feed_raw_io(&mut self, sample: u32, now_ms: u64) {
         if let Some(ref mut w) = self.calib_wizard {
             w.update(sample, now_ms);
-        }
-    }
-
-    /// Creates (or replaces with the right variant) the Group B session for
-    /// the active game. Standard games are managed by GamesHost.
-    fn ensure_session(&mut self, _now_ms: u64) {
-        if self.games_host.manages(self.active_game) {
-            return;
-        }
-        let matches_active = matches!(
-            (&self.session, self.active_game),
-            (Some(GameSession::Celeste(_)), GameId::Celeste)
-                | (Some(GameSession::Arduventure(_)), GameId::Arduventure)
-                | (Some(GameSession::Celeste2(_)), GameId::Celeste2)
-        );
-        if !matches_active {
-            self.session = None;
-            self.games_host.leave_game();
-            match self.active_game {
-                GameId::Celeste => self.init_celeste_session(),
-                GameId::Celeste2 => self.init_celeste2_session(),
-                GameId::Arduventure => {
-                    self.session = Some(self.build_arduventure_session());
-                }
-                _ => {}
-            }
         }
     }
 
@@ -1290,21 +1010,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
 
         match self.menu_system.current_page {
             MenuState::GamePlay => {
-                self.ensure_session(now_ms);
-                // Standard games managed by GamesHost.
-                self.games_host.tick(now_ms);
-                // Group B games.
-                match self.session.as_mut() {
-                    Some(GameSession::Celeste(_)) => self.tick_celeste(now_ms),
-                    Some(GameSession::Arduventure(_)) => self.tick_arduventure(now_ms),
-                    Some(GameSession::Celeste2(_)) => self.tick_celeste2(now_ms),
-                    None => {}
+                if matches!(
+                    self.games_host.tick(now_ms),
+                    supren_games::host::HostRequest::Quit
+                ) {
+                    self.menu_system.goto_page(MenuState::Games);
                 }
             }
-            // Keep the Group B session while paused or in the nav menu.
-            MenuState::GamePause | MenuState::Menu => {}
+            // Keep the session alive while in the nav menu.
+            MenuState::Menu => {}
             _ => {
-                self.session = None;
                 self.games_host.leave_game();
             }
         }
@@ -1334,9 +1049,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// page change to fully repaint both buffers).
     /// Visual fingerprint of the running game.
     fn game_visual_key(&self) -> u64 {
-        if let Some(s) = self.session.as_ref() {
-            return s.visual_key();
-        }
         if self.games_host.active_game_id().is_some() {
             return self.games_host.visual_key(Instant::now().as_millis());
         }
@@ -1376,7 +1088,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render<D: DrawTarget<Color = Rgb565> + page_celeste::RawPixelBytes>(
+    pub fn render<D: DrawTarget<Color = Rgb565> + RawPixelBytes>(
         &mut self,
         fbuf: &mut D,
         back_is_a: bool,
@@ -1429,10 +1141,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             MenuState::About => self.abt_rs.back(back_is_a),
             MenuState::Menu => self.mn_rs.back(back_is_a),
             MenuState::Games => self.gms_rs.back(back_is_a),
-            MenuState::GamePlay | MenuState::GamePause | MenuState::GameScores
-            | MenuState::GameMenu | MenuState::GameOptions | MenuState::GameInitials => {
-                self.game_rs.back(back_is_a)
-            }
+            MenuState::GamePlay => self.game_rs.back(back_is_a),
             MenuState::Startup { .. } => unreachable!(),
         };
 
@@ -1471,19 +1180,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     back_page_ws.force_redraw(page_cal::RegionId::Body);
                     extend_dirty_rows(&mut dirty_rows, page_cal::BODY.rectangle());
                 }
-                MenuState::GamePlay => match self.active_game {
-                    GameId::Celeste | GameId::Celeste2 => {
-                        dirty_rows =
-                            Some((page_celeste::OY, page_celeste::OY + page_celeste::SCALED_H));
-                    }
-                    GameId::Arduventure => {
-                        // dirty_rows set below, in the raw draw pass.
-                    }
-                    _ => {
-                        // GamesHost-managed games: full frame.
-                        dirty_rows = Some((0, DISPLAY_HEIGHT));
-                    }
-                },
+                // Dirty-row band is resolved where the actual draw happens,
+                // below: a fixed full frame for `GamesHost::draw`-handled
+                // games (see `game_rendered`), or the exact changed band
+                // `GamesHost::draw_raw` reports for the rest.
+                MenuState::GamePlay => {}
                 MenuState::Games if self.games_focus_force[back_idx] => {
                     self.games_focus_force[back_idx] = false;
                     dirty_rows = Some((0, DISPLAY_HEIGHT));
@@ -1579,15 +1280,17 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             MenuState::GamePlay => {
                 // Record what this buffer now shows, for render gating.
                 self.game_key[back_idx] = self.game_visual_key();
-                match self.session.as_mut() {
-                    // GamesHost-managed games render all pages internally.
-                    None if self.games_host.active_game_id().is_some() => {
-                        self.games_host.draw(fbuf, needs_full_repaint);
-                        true
-                    }
-                    // Celeste, Celeste2, Arduventure borders → Ui block below.
-                    _ => false,
+                // `draw` handles the games it knows how to draw through
+                // `DrawTarget` and reports back whether it did; `false`
+                // means the active game (if any) draws raw bytes instead —
+                // see the raw-draw pass below, which `GamesHost` resolves
+                // entirely on its own (this function never asks which game
+                // is active).
+                let handled = self.games_host.draw(fbuf, needs_full_repaint, back_idx);
+                if handled && !needs_full_repaint {
+                    dirty_rows = Some((0, DISPLAY_HEIGHT));
                 }
+                handled
             }
             _ => false,
         };
@@ -1696,45 +1399,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 MenuState::Games => {
                     if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
                         if let games_menu::Dest::Game(game) = dest {
-                            self.active_game = game;
-                            if self.games_host.manages(game) {
-                                // Standard game — GamesHost owns the full
-                                // lifecycle (menu/options/play/pause/scores/
-                                // initials).
-                                self.games_host.enter_game(game);
-                            } else {
-                                // Group B (Celeste/Celeste2/Arduventure) —
-                                // own title screen is the entry point.
-                                self.session = None;
-                                self.games_host.leave_game();
-                            }
+                            self.games_host.enter_game(game);
                             self.menu_system.goto_page(MenuState::GamePlay);
                         } else {
                             self.menu_system.goto_page(MenuState::Menu);
                         }
                         self.games_focus.clear_focus();
-                    }
-                }
-                MenuState::GamePlay => {
-                    // Only Celeste/Arduventure/None reach this branch;
-                    // standard games were rendered in the game_rendered block.
-                    match self.session.as_mut() {
-                        Some(GameSession::Celeste(_) | GameSession::Celeste2(_))
-                            if needs_full_repaint =>
-                        {
-                            page_celeste::render_borders(&mut ui);
-                        }
-                        Some(GameSession::Arduventure(_)) if needs_full_repaint => {
-                            page_ardu::render_borders(&mut ui);
-                        }
-                        _ => {}
-                    }
-                }
-                MenuState::GamePause => {
-                    // Only Celeste pause reaches this branch; standard
-                    // game pause was rendered in the game_rendered block.
-                    if needs_full_repaint {
-                        page_celeste::render_borders(&mut ui);
                     }
                 }
                 MenuState::Startup { .. } => unreachable!(),
@@ -1743,19 +1413,27 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             }
         }
 
-        // Celeste, Celeste 2, and Arduventure draw straight into `fbuf`'s
-        // raw bytes rather than through `ui` — `ui`'s exclusive borrow of
-        // `fbuf` has just ended (the block above), so these are free to
-        // reborrow it. See `ui/pages/celeste.rs` for why.
-        self.render_celeste_raw(fbuf, current_page);
-        self.render_celeste2_raw(fbuf, current_page);
-        self.render_arduventure_raw(
-            fbuf,
-            current_page,
-            back_idx,
-            needs_full_repaint,
-            &mut dirty_rows,
-        );
+        // Games `draw` doesn't handle (raw-framebuffer games) draw straight
+        // into `fbuf`'s raw bytes rather than through `ui` — `ui`'s
+        // exclusive borrow of `fbuf` has just ended (the block above), so
+        // this is free to reborrow it. Which game (if any) that is, its
+        // viewport geometry, and its static borders are entirely
+        // `GamesHost::draw_raw`'s problem — this function only resolves
+        // this display's own resolution and hands over raw bytes + stride.
+        if !game_rendered && matches!(current_page, MenuState::GamePlay) {
+            let stride_px = fbuf.width_px();
+            let band = self.games_host.draw_raw(
+                fbuf.as_mut_rgb565_bytes(),
+                stride_px,
+                DISPLAY_WIDTH,
+                DISPLAY_HEIGHT,
+                needs_full_repaint,
+                back_idx,
+            );
+            if let Some(band) = band {
+                union_band(&mut dirty_rows, band);
+            }
+        }
 
         self.buffer_page_kind[back_idx] = Some(page_id);
 

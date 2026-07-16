@@ -1,0 +1,261 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Self-contained Celeste lifecycle — the game already draws its own
+//! title screen and (via [`SaveUiMode`]) its own save/load picker; the
+//! only chrome this wrapper adds on top is pause (Celeste's pause is a
+//! PICO-8-style overlay drawn over the still-visible game, not a separate
+//! app page) and the save-slot flash round trip.
+//!
+//! Split into [`CelestePersisted`] (save slots) and [`CelesteLive`]
+//! (the live game + `paused` flag) — see `snake/session.rs`'s module doc
+//! for why. Unlike the standard games, `CelesteLive::new` needs no
+//! persisted data (Celeste always starts at its own title screen).
+
+use crate::host::{HostRequest, Persisted, UpdateOutput};
+use crate::input::ButtonAction;
+use crate::plugin::{GameControls, GamePlugin, GameRequest, SaveUiMode};
+
+use super::save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
+use super::{CelesteGame, renderer::Pico8State};
+
+// ── CelestePersisted ─────────────────────────────────────────────────
+
+pub struct CelestePersisted {
+    pub(crate) saves: Persisted<CelesteSaveSlots>,
+}
+
+impl Default for CelestePersisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CelestePersisted {
+    pub fn new() -> Self {
+        Self {
+            saves: Persisted::new(),
+        }
+    }
+
+    pub fn set_saves(&mut self, saves: CelesteSaveSlots) {
+        self.saves.val = saves;
+    }
+
+    pub fn take_pending_saves(&mut self) -> Option<CelesteSaveSlots> {
+        self.saves.take_pending()
+    }
+}
+
+// ── CelesteLive ──────────────────────────────────────────────────────
+
+/// Only resident while Celeste is the active game.
+pub struct CelesteLive {
+    game: CelesteGame,
+    paused: bool,
+}
+
+impl Default for CelesteLive {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CelesteLive {
+    pub fn new() -> Self {
+        let mut game = CelesteGame::new(0);
+        init_game(&mut game);
+        Self {
+            game,
+            paused: false,
+        }
+    }
+
+    // ── Public queries ───────────────────────────────────────────────
+
+    pub fn is_frozen(&self) -> bool {
+        false
+    }
+
+    pub fn visual_key(&self, now_ms: u64) -> u64 {
+        GamePlugin::visual_key(&self.game, now_ms)
+    }
+
+    // ── Input ────────────────────────────────────────────────────────
+
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut CelestePersisted) -> UpdateOutput {
+        let request = if self.game.save_ui.is_some() {
+            self.input_save_ui(c, p)
+        } else if self.paused {
+            self.input_pause(c)
+        } else if self.game.is_title() {
+            self.input_title(c)
+        } else {
+            self.input_play(c)
+        };
+        UpdateOutput {
+            redraw: true,
+            request,
+        }
+    }
+
+    fn input_play(&mut self, c: &GameControls) -> HostRequest {
+        if c.start == ButtonAction::Pressed {
+            self.paused = true;
+            return HostRequest::None;
+        }
+        GamePlugin::handle_input(&mut self.game, c);
+        HostRequest::None
+    }
+
+    fn input_title(&mut self, c: &GameControls) -> HostRequest {
+        let mut pico8 = self.game.pico8;
+        let (_changed, req) = {
+            let mut screen = super::renderer::Pico8Screen::state_only(&mut pico8);
+            self.game.title_input(c, &mut screen)
+        };
+        self.game.pico8 = pico8;
+        match req {
+            GameRequest::Quit => HostRequest::Quit,
+            GameRequest::OpenSaveUi(mode) => {
+                self.game.save_ui = Some(mode);
+                self.game.save_sel = 0;
+                HostRequest::None
+            }
+            _ => HostRequest::None,
+        }
+    }
+
+    fn input_pause(&mut self, c: &GameControls) -> HostRequest {
+        if c.back == ButtonAction::Pressed {
+            self.paused = false;
+            return HostRequest::None;
+        }
+        let (changed, req) = self.game.pause_input(c);
+        if !changed {
+            return HostRequest::None;
+        }
+        match req {
+            GameRequest::Resume => self.paused = false,
+            GameRequest::Restart => {
+                let mut game = CelesteGame::new(c.now_ms as u32);
+                init_game(&mut game);
+                self.game = game;
+                self.paused = false;
+            }
+            GameRequest::OpenSaveUi(mode) => {
+                self.game.save_ui = Some(mode);
+                self.game.save_sel = 0;
+            }
+            _ => {}
+        }
+        HostRequest::None
+    }
+
+    fn input_save_ui(&mut self, c: &GameControls, p: &mut CelestePersisted) -> HostRequest {
+        let Some(mode) = self.game.save_ui else {
+            return HostRequest::None;
+        };
+        if c.back == ButtonAction::Pressed {
+            self.game.save_ui = None;
+            return HostRequest::None;
+        }
+        if c.up == ButtonAction::Pressed || c.up == ButtonAction::HeldRepeating {
+            self.game.save_sel = (self.game.save_sel + SAVE_SLOTS - 1) % SAVE_SLOTS;
+            return HostRequest::None;
+        }
+        if c.down == ButtonAction::Pressed || c.down == ButtonAction::HeldRepeating {
+            self.game.save_sel = (self.game.save_sel + 1) % SAVE_SLOTS;
+            return HostRequest::None;
+        }
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match mode {
+                SaveUiMode::Save => {
+                    p.saves.val.slots[self.game.save_sel] = Some(self.game.checkpoint());
+                    p.saves.persist();
+                    self.game.save_ui = None;
+                }
+                SaveUiMode::Load => {
+                    if let Some(cp) = p.saves.val.slots[self.game.save_sel] {
+                        self.load_checkpoint(c.now_ms as u32, cp);
+                        self.game.save_ui = None;
+                    }
+                    // Empty slot: nothing to load, stay in the picker.
+                }
+            }
+        }
+        HostRequest::None
+    }
+
+    fn load_checkpoint(&mut self, seed: u32, cp: CelesteCheckpoint) {
+        let mut game = CelesteGame::new(seed);
+        {
+            let mut pico8 = game.pico8;
+            {
+                let mut screen = super::renderer::Pico8Screen::state_only(&mut pico8);
+                game.init(&mut screen);
+                game.load_checkpoint(&cp, &mut screen);
+            }
+            game.pico8 = pico8;
+        }
+        self.game = game;
+        self.paused = false;
+    }
+
+    // ── Tick ─────────────────────────────────────────────────────────
+
+    pub fn tick(&mut self, now_ms: u64) {
+        if self.paused || self.game.save_ui.is_some() {
+            return;
+        }
+        self.game.tick(now_ms);
+    }
+}
+
+/// Runs `init()` on a freshly-constructed game — needs `pico8` copied out
+/// and back in around the call (see `CelesteGame::tick`'s doc comment for
+/// why: `init` takes `&mut dyn Pico8` built from `game.pico8`, so it can't
+/// also borrow `game` itself for the duration of the call).
+fn init_game(game: &mut CelesteGame) {
+    let mut pico8 = game.pico8;
+    {
+        let mut screen = super::renderer::Pico8Screen::state_only(&mut pico8);
+        game.init(&mut screen);
+    }
+    game.pico8 = pico8;
+}
+
+// ── Rendering (feature-gated) ────────────────────────────────────────
+
+#[cfg(feature = "render")]
+mod render_impl {
+    use super::*;
+    use crate::celeste::menu as celeste_menu;
+    use crate::celeste::renderer::{Pico8Screen, ScreenTarget};
+
+    impl CelesteLive {
+        pub fn draw(&mut self, target: ScreenTarget<'_>, p: &CelestePersisted) {
+            if let Some(mode) = self.game.save_ui {
+                let mut menu_pico8 = Pico8State::new();
+                let mut screen = Pico8Screen::with_target(&mut menu_pico8, target);
+                celeste_menu::render_save_slots(
+                    &mut screen,
+                    mode,
+                    &p.saves.val,
+                    self.game.save_sel,
+                );
+                return;
+            }
+            let mut pico8 = self.game.pico8;
+            let mut screen = Pico8Screen::with_target(&mut pico8, target);
+            self.game.draw(&mut screen);
+            if self.paused {
+                celeste_menu::render_pause_overlay(&mut screen, self.game.pause_sel);
+            } else if self.game.is_title() {
+                celeste_menu::render_title_menu(&mut screen, self.game.title_sel);
+            }
+            self.game.pico8 = pico8;
+        }
+    }
+}

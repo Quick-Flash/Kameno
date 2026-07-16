@@ -20,18 +20,10 @@ pub enum MenuState {
     Menu,
     /// Games list — pick a game to play.
     Games,
-    /// The active game's start menu (renderer routes on its `active_game`).
-    GameMenu,
-    /// The active game, playing.
+    /// The active game, playing — each game manages its own menu, options,
+    /// pause, scores, and initials entry internally (see `GamesHost`), so
+    /// this is the only games-related page the app-wide nav system needs.
     GamePlay,
-    /// In-game pause menu (center held during gameplay).
-    GamePause,
-    /// The active game's score tables.
-    GameScores,
-    /// Arcade-style initials entry after making a score table.
-    GameInitials,
-    /// A game's options page (game-specific rows; renderer routes on active_game).
-    GameOptions,
 }
 
 impl MenuState {
@@ -47,11 +39,6 @@ impl MenuState {
             MenuState::Menu => 5,
             MenuState::Games => 7,
             MenuState::GamePlay => 8,
-            MenuState::GamePause => 9,
-            MenuState::GameScores => 10,
-            MenuState::GameMenu => 11,
-            MenuState::GameInitials => 12,
-            MenuState::GameOptions => 13,
         }
     }
 }
@@ -253,74 +240,11 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        MenuState::GameMenu => {
-            if ui_controls.left == ButtonAction::Pressed {
-                menu.goto_page(MenuState::Games);
-                MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
-                menu.open_menu();
-                MenuAction::None
-            } else {
-                encoder_direction(ui_controls)
-            }
-        }
-        // Gameplay input is consumed by the renderer before `handle_ui_controls`
-        // runs; only a held center or a Start press reaches this arm and
-        // pauses the game (see `Renderer::handle_input`'s matching carve-out).
-        MenuState::GamePlay => {
-            if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
-                menu.goto_page(MenuState::GamePause);
-            }
-            MenuAction::None
-        }
-        // Initials entry consumes all input in the renderer; nothing (not even
-        // the nav-menu shortcut) may navigate away mid-entry.
-        MenuState::GameInitials => MenuAction::None,
-        MenuState::GameOptions => {
-            if ui_controls.left == ButtonAction::Pressed {
-                // Renderer decides: cancel the value edit, or leave the page.
-                MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
-                menu.open_menu();
-                MenuAction::None
-            } else {
-                encoder_direction(ui_controls)
-            }
-        }
-        MenuState::GamePause => {
-            if ui_controls.left == ButtonAction::Pressed {
-                // Back resumes — mirrors "back = go back" everywhere else.
-                menu.goto_page(MenuState::GamePlay);
-                MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
-                menu.open_menu();
-                MenuAction::None
-            } else {
-                encoder_direction(ui_controls)
-            }
-        }
-        MenuState::GameScores => {
-            if ui_controls.left == ButtonAction::Pressed {
-                menu.goto_page(MenuState::GameMenu);
-                MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
-                menu.open_menu();
-                MenuAction::None
-            } else {
-                // Up/down (or encoder) toggles marathon <-> sprint tables.
-                encoder_direction(ui_controls)
-            }
-        }
+        // `MenuState::GamePlay` also falls through to this generic arm —
+        // self-contained games (`GamesHost`) consume all input themselves
+        // while active, so `handle_ui_controls` is never even called with
+        // `GamePlay` as the current page (see `Renderer::handle_input`'s
+        // early return). Nothing left to special-case here for it.
         _ => {
             if ui_controls.center == ButtonAction::Held
                 || ui_controls.start == ButtonAction::Pressed

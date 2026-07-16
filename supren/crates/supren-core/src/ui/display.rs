@@ -5,23 +5,40 @@
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder};
+use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
 
 use crate::io::RadioIOState;
 
-/// Converts a 24-bit RGB value to an `Rgb565` color (replacing the matrix-gui
-/// `rgb565!` macro for game rendering code that no longer imports matrix-gui).
-pub(crate) const fn rgb565(rgb: u32) -> Rgb565 {
-    Rgb565::new(
-        ((rgb >> (3 + 16)) & 0xFF) as u8,
-        ((rgb >> (2 + 8)) & 0xFF) as u8,
-        ((rgb >> 3) & 0xFF) as u8,
-    )
-}
-
 pub const DISPLAY_WIDTH: i32 = 240;
 pub const DISPLAY_HEIGHT: i32 = 320;
+
+/// Bridges from the generic `embedded_graphics::DrawTarget` that `render()`
+/// draws everything else through, to the raw RGB565 bytes the raw-draw
+/// games (Celeste/Celeste2/Arduventure) write into directly via
+/// `GamesHost::draw_raw`. `render()`'s `D` is always a `RawFrameBuf` in
+/// practice (the two real call sites in `display.rs` build nothing else) —
+/// this trait just makes that capability nameable without requiring
+/// `render()` to give up its generic `DrawTarget` bound. Stays local to
+/// `supren-core`: `RawFrameBuf` is foreign (from `lcd_async`), so only a
+/// locally-defined trait can be implemented for it here (orphan rule) —
+/// `render()` extracts the raw bytes itself and hands plain `&mut [u8]`
+/// into `games`, which never needs this trait.
+pub trait RawPixelBytes {
+    fn as_mut_rgb565_bytes(&mut self) -> &mut [u8];
+    fn width_px(&self) -> usize;
+}
+
+impl<BUF: RawBufferBackendMut> RawPixelBytes for RawFrameBuf<Rgb565, BUF> {
+    fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        self.as_mut_bytes()
+    }
+
+    fn width_px(&self) -> usize {
+        self.width()
+    }
+}
 
 pub(crate) const TITLE_FONT: UiFont<'static> = &[&FONT_10X20];
 pub(crate) const BODY_FONT: UiFont<'static> = &[&FONT_6X10];

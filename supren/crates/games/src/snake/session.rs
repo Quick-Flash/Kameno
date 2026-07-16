@@ -3,8 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Self-contained Snake lifecycle — menu, options, gameplay, pause,
-//! scores, and initials entry.  `GamesHost` delegates everything here
+//! scores, and initials entry. `GamesHost` delegates everything here
 //! once Snake is the active game.
+//!
+//! Split into two structs: [`SnakePersisted`] (options/scores — must
+//! survive regardless of whether Snake is the active game, since it's
+//! loaded once at boot and read/written whenever Snake is next entered)
+//! and [`SnakeLive`] (gameplay + chrome/menu state — only resident while
+//! Snake actually is the active game, inside `GamesHost`'s `ActiveGame`
+//! enum, so it doesn't cost RAM for the other 8 games).
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
@@ -29,18 +36,64 @@ enum Page {
     Initials,
 }
 
-// ── SnakeSession ─────────────────────────────────────────────────────
+// ── SnakePersisted ───────────────────────────────────────────────────
 
-/// Owns everything Snake needs across its full user-facing lifecycle.
-pub struct SnakeSession {
-    // ── persistent state (survives per-run resets) ──
+/// Survives regardless of whether Snake is the active game — loaded once
+/// at boot (`set_options`/`set_scores`), read/written on every entry,
+/// polled by the display task's flash-write drain (`take_pending_*`).
+pub struct SnakePersisted {
     pub(crate) options: Persisted<SnakeOptions>,
     pub(crate) scores: HighScores,
     /// Pending score entry to persist (drained by GamesHost).
     pub(crate) pending_score: Option<(ScoreEntry, bool)>,
+}
 
+impl Default for SnakePersisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SnakePersisted {
+    pub fn new() -> Self {
+        Self {
+            options: Persisted::new(),
+            scores: HighScores::default(),
+            pending_score: None,
+        }
+    }
+
+    pub fn set_options(&mut self, opts: SnakeOptions) {
+        self.options.val = opts;
+    }
+
+    pub fn set_scores(&mut self, scores: HighScores) {
+        self.scores = scores;
+    }
+
+    pub fn take_pending_options(&mut self) -> Option<SnakeOptions> {
+        self.options.take_pending()
+    }
+
+    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
+        self.pending_score.take()
+    }
+}
+
+// ── SnakeLive ────────────────────────────────────────────────────────
+
+/// Only resident while Snake is the active game.
+pub struct SnakeLive {
     // ── current page ──
     page: Page,
+    /// Page last drawn into each ping-pong buffer — a page change that
+    /// leaves the top-level `MenuState` unchanged (e.g. Menu → Play)
+    /// wouldn't otherwise trigger the framework's own full-screen clear,
+    /// so `draw` clears itself the first time each buffer shows a new
+    /// page. Tracked per buffer (not just once) since the two buffers are
+    /// drawn on alternating frames — a single flag would clear one and
+    /// leave the other stale.
+    last_page: [Option<Page>; 2],
 
     // ── gameplay ──
     pub(crate) game: Option<Snake>,
@@ -56,19 +109,17 @@ pub struct SnakeSession {
     initials_entry: Option<ScoreEntry>,
 }
 
-impl Default for SnakeSession {
+impl Default for SnakeLive {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl SnakeSession {
+impl SnakeLive {
     pub fn new() -> Self {
         Self {
-            options: Persisted::new(),
-            scores: HighScores::default(),
-            pending_score: None,
             page: Page::Menu,
+            last_page: [None, None],
             game: None,
             menu_sel: 0,
             opt_sel: 0,
@@ -105,34 +156,16 @@ impl SnakeSession {
         self.page == Page::Play
     }
 
-    // ── Options ──────────────────────────────────────────────────────
-
-    pub fn set_options(&mut self, opts: SnakeOptions) {
-        self.options.val = opts;
-    }
-
-    pub fn set_scores(&mut self, scores: HighScores) {
-        self.scores = scores;
-    }
-
-    pub fn take_pending_options(&mut self) -> Option<SnakeOptions> {
-        self.options.take_pending()
-    }
-
-    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.pending_score.take()
-    }
-
     // ── Input ────────────────────────────────────────────────────────
 
-    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut SnakePersisted) -> UpdateOutput {
         let request = match self.page {
-            Page::Menu => self.input_menu(c),
-            Page::Options => self.input_options(c),
+            Page::Menu => self.input_menu(c, p),
+            Page::Options => self.input_options(c, p),
             Page::Play => self.input_play(c),
-            Page::Pause => self.input_pause(c),
+            Page::Pause => self.input_pause(c, p),
             Page::Scores => self.input_scores(c),
-            Page::Initials => self.input_initials(c),
+            Page::Initials => self.input_initials(c, p),
         };
         UpdateOutput {
             redraw: true,
@@ -140,22 +173,19 @@ impl SnakeSession {
         }
     }
 
-    fn input_menu(&mut self, c: &GameControls) -> HostRequest {
+    fn input_menu(&mut self, c: &GameControls, p: &SnakePersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
             self.menu_sel = if self.menu_sel == 0 {
                 snake_menu::ITEM_COUNT - 1
             } else {
                 self.menu_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.menu_sel = (self.menu_sel + 1) % snake_menu::ITEM_COUNT;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.menu_sel {
                 snake_menu::ITEM_START => {
-                    self.start_game(c.now_ms);
-                    self.page = Page::Play;
+                    self.start_game(c.now_ms, p);
                 }
                 snake_menu::ITEM_OPTIONS => {
                     self.opt_sel = 0;
@@ -176,13 +206,13 @@ impl SnakeSession {
         HostRequest::None
     }
 
-    fn input_options(&mut self, c: &GameControls) -> HostRequest {
+    fn input_options(&mut self, c: &GameControls, p: &mut SnakePersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed
             || c.up == ButtonAction::HeldRepeating
             || c.encoder == EncoderAction::CounterClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, true);
+                p.options.val.adjust(self.opt_sel, true);
             } else {
                 self.opt_sel = if self.opt_sel == 0 {
                     OPT_COUNT - 1
@@ -195,23 +225,23 @@ impl SnakeSession {
             || c.encoder == EncoderAction::ClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, false);
+                p.options.val.adjust(self.opt_sel, false);
             } else {
                 self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
             }
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if self.opt_editing {
                 self.opt_editing = false;
-                self.options.persist();
+                p.options.persist();
             } else if self.opt_sel == OPT_BACK {
                 self.page = Page::Menu;
             } else {
-                self.options.snapshot();
+                p.options.snapshot();
                 self.opt_editing = true;
             }
         } else if c.back == ButtonAction::Pressed {
             if self.opt_editing {
-                self.options.restore();
+                p.options.restore();
                 self.opt_editing = false;
             } else {
                 self.page = Page::Menu;
@@ -237,7 +267,7 @@ impl SnakeSession {
             }
             return HostRequest::None;
         }
-        if c.back == ButtonAction::Pressed {
+        if c.start == ButtonAction::Pressed {
             self.pause_sel = 0;
             self.page = Page::Pause;
             return HostRequest::None;
@@ -248,23 +278,19 @@ impl SnakeSession {
         HostRequest::None
     }
 
-    fn input_pause(&mut self, c: &GameControls) -> HostRequest {
+    fn input_pause(&mut self, c: &GameControls, p: &SnakePersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
             self.pause_sel = if self.pause_sel == 0 {
                 2
             } else {
                 self.pause_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.pause_sel = (self.pause_sel + 1) % 3;
-        } else if c.center == ButtonAction::Pressed
-            || c.b == ButtonAction::Pressed
-        {
+        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pause_sel {
-                0 => self.page = Page::Play,   // Resume
-                1 => self.start_game(c.now_ms), // Restart
+                0 => self.page = Page::Play,       // Resume
+                1 => self.start_game(c.now_ms, p), // Restart
                 _ => {
                     self.page = Page::Menu;
                     self.game = None;
@@ -287,7 +313,7 @@ impl SnakeSession {
         HostRequest::None
     }
 
-    fn input_initials(&mut self, c: &GameControls) -> HostRequest {
+    fn input_initials(&mut self, c: &GameControls, p: &mut SnakePersisted) -> HostRequest {
         let step_letter = |ch: u8, up: bool| -> u8 {
             match (ch, up) {
                 (b'Z', true) => b'A',
@@ -316,8 +342,8 @@ impl SnakeSession {
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if let Some(mut entry) = self.initials_entry.take() {
                 entry.initials = self.initials;
-                let changed = self.scores.submit(entry);
-                self.pending_score = Some((entry, changed));
+                let changed = p.scores.submit(entry);
+                p.pending_score = Some((entry, changed));
             }
             self.page = Page::Scores;
         }
@@ -326,7 +352,7 @@ impl SnakeSession {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
-    pub fn tick(&mut self, now_ms: u64) {
+    pub fn tick(&mut self, now_ms: u64, p: &SnakePersisted) {
         if self.page != Page::Play {
             return;
         }
@@ -337,7 +363,7 @@ impl SnakeSession {
                 && let Some(entry) = GamePlugin::take_game_over_score(g)
             {
                 let score = entry.score;
-                if self.scores.would_place(score) {
+                if p.scores.would_place(score) {
                     self.initials = *b"AAA";
                     self.initials_cursor = 0;
                     self.initials_entry = Some(entry);
@@ -351,9 +377,9 @@ impl SnakeSession {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    fn start_game(&mut self, now_ms: u64) {
+    fn start_game(&mut self, now_ms: u64, p: &SnakePersisted) {
         let ctx = SessionContext { now_ms };
-        self.game = Some(Snake::new_session(ctx, &self.options.val));
+        self.game = Some(Snake::new_session(ctx, &p.options.val));
         self.page = Page::Play;
         self.hs_your_score = None;
         self.initials_entry = None;
@@ -369,22 +395,37 @@ mod render_impl {
     use crate::snake::options_page as snake_options;
     use crate::snake::render as page_snake;
     use crate::snake::theme as snake_theme;
-    use crate::ui::display::ACCENT_TITLE;
+    use crate::ui::display::{ACCENT_TITLE, TOKYO_BG};
     use crate::ui::game_theme::DECOR_H;
     use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
     use embedded_graphics::draw_target::DrawTarget;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
 
-    impl SnakeSession {
+    impl SnakeLive {
         /// Draw the current page.
-        pub fn draw<D: DrawTarget<Color = Rgb565>>(&mut self, target: &mut D, needs_full: bool) {
+        pub fn draw<D: DrawTarget<Color = Rgb565>>(
+            &mut self,
+            target: &mut D,
+            needs_full: bool,
+            back_idx: usize,
+            p: &SnakePersisted,
+        ) {
+            // A page change clears the canvas below, so the freshly-blanked
+            // page also needs a *full* draw of its own content — an
+            // incremental one (e.g. Play's head/tail-only step) would leave
+            // everything else it doesn't touch blank.
+            let needs_full = needs_full || self.last_page[back_idx] != Some(self.page);
+            if needs_full {
+                target.clear(TOKYO_BG).ok();
+            }
+            self.last_page[back_idx] = Some(self.page);
             match self.page {
                 Page::Menu => snake_menu::render(target, self.menu_sel),
                 Page::Options => {
-                    snake_options::render(target, &self.options.val, self.opt_sel, self.opt_editing)
+                    snake_options::render(target, &p.options.val, self.opt_sel, self.opt_editing)
                 }
-                Page::Play => self.draw_gameplay(target, needs_full),
+                Page::Play => self.draw_gameplay(target, needs_full, p),
                 Page::Pause => {
                     pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
                     snake_theme::draw_snake(target, Point::new(0, 296 - DECOR_H));
@@ -392,7 +433,7 @@ mod render_impl {
                 Page::Scores => {
                     let model = scores_widget::Model::Points {
                         header: "SCORES",
-                        table: &self.scores,
+                        table: &p.scores,
                         your_score: self.hs_your_score,
                         sub_unit: "food",
                         show_level: false,
@@ -422,11 +463,12 @@ mod render_impl {
             &mut self,
             target: &mut D,
             needs_full: bool,
+            p: &SnakePersisted,
         ) {
             let Some(s) = self.game.as_mut() else {
                 return;
             };
-            let best = self.scores.entries[0].score;
+            let best = p.scores.entries[0].score;
             let stamp = s.stamp();
             let delta = stamp.wrapping_sub(s.redraw.prev_stamp);
             if needs_full || s.redraw.needs_full || delta > 1 {

@@ -4,6 +4,9 @@
 
 //! Self-contained Uncle Worm lifecycle — menu, options, gameplay, pause,
 //! scores, and initials entry.
+//!
+//! Split into [`UncleWormPersisted`] (options/scores) and [`UncleWormLive`]
+//! (gameplay + chrome) — see `snake/session.rs`'s module doc for why.
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
@@ -27,16 +30,54 @@ enum Page {
     Initials,
 }
 
-// ── UncleWormSession ─────────────────────────────────────────────────
+// ── UncleWormPersisted ───────────────────────────────────────────────
 
-pub struct UncleWormSession {
+pub struct UncleWormPersisted {
     pub(crate) options: Persisted<UncleWormOptions>,
     pub(crate) scores: HighScores,
     pub(crate) pending_score: Option<(ScoreEntry, bool)>,
+}
 
+impl Default for UncleWormPersisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UncleWormPersisted {
+    pub fn new() -> Self {
+        Self {
+            options: Persisted::new(),
+            scores: HighScores::default(),
+            pending_score: None,
+        }
+    }
+
+    pub fn set_options(&mut self, opts: UncleWormOptions) {
+        self.options.val = opts;
+    }
+
+    pub fn set_scores(&mut self, scores: HighScores) {
+        self.scores = scores;
+    }
+
+    pub fn take_pending_options(&mut self) -> Option<UncleWormOptions> {
+        self.options.take_pending()
+    }
+
+    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
+        self.pending_score.take()
+    }
+}
+
+// ── UncleWormLive ────────────────────────────────────────────────────
+
+pub struct UncleWormLive {
     page: Page,
+    /// Page last drawn into each ping-pong buffer — see `SnakeLive`'s
+    /// field of the same name for why this is needed per buffer.
+    last_page: [Option<Page>; 2],
     pub(crate) game: Option<UncleWorm>,
-
     menu_sel: usize,
     opt_sel: usize,
     opt_editing: bool,
@@ -47,19 +88,17 @@ pub struct UncleWormSession {
     initials_entry: Option<ScoreEntry>,
 }
 
-impl Default for UncleWormSession {
+impl Default for UncleWormLive {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl UncleWormSession {
+impl UncleWormLive {
     pub fn new() -> Self {
         Self {
-            options: Persisted::new(),
-            scores: HighScores::default(),
-            pending_score: None,
             page: Page::Menu,
+            last_page: [None, None],
             game: None,
             menu_sel: 0,
             opt_sel: 0,
@@ -90,34 +129,16 @@ impl UncleWormSession {
         self.page == Page::Play
     }
 
-    // ── Persistence ─────────────────────────────────────────────────
-
-    pub fn set_options(&mut self, opts: UncleWormOptions) {
-        self.options.val = opts;
-    }
-
-    pub fn set_scores(&mut self, scores: HighScores) {
-        self.scores = scores;
-    }
-
-    pub fn take_pending_options(&mut self) -> Option<UncleWormOptions> {
-        self.options.take_pending()
-    }
-
-    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
-        self.pending_score.take()
-    }
-
     // ── Input ────────────────────────────────────────────────────────
 
-    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut UncleWormPersisted) -> UpdateOutput {
         let request = match self.page {
-            Page::Menu => self.input_menu(c),
-            Page::Options => self.input_options(c),
+            Page::Menu => self.input_menu(c, p),
+            Page::Options => self.input_options(c, p),
             Page::Play => self.input_play(c),
-            Page::Pause => self.input_pause(c),
+            Page::Pause => self.input_pause(c, p),
             Page::Scores => self.input_scores(c),
-            Page::Initials => self.input_initials(c),
+            Page::Initials => self.input_initials(c, p),
         };
         UpdateOutput {
             redraw: true,
@@ -125,21 +146,19 @@ impl UncleWormSession {
         }
     }
 
-    fn input_menu(&mut self, c: &GameControls) -> HostRequest {
+    fn input_menu(&mut self, c: &GameControls, p: &UncleWormPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
             self.menu_sel = if self.menu_sel == 0 {
                 worm_menu::ITEM_COUNT - 1
             } else {
                 self.menu_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.menu_sel = (self.menu_sel + 1) % worm_menu::ITEM_COUNT;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.menu_sel {
                 worm_menu::ITEM_START => {
-                    self.start_game(c.now_ms);
+                    self.start_game(c.now_ms, p);
                 }
                 worm_menu::ITEM_OPTIONS => {
                     self.opt_sel = 0;
@@ -160,13 +179,13 @@ impl UncleWormSession {
         HostRequest::None
     }
 
-    fn input_options(&mut self, c: &GameControls) -> HostRequest {
+    fn input_options(&mut self, c: &GameControls, p: &mut UncleWormPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed
             || c.up == ButtonAction::HeldRepeating
             || c.encoder == EncoderAction::CounterClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, true);
+                p.options.val.adjust(self.opt_sel, true);
             } else {
                 self.opt_sel = if self.opt_sel == 0 {
                     OPT_COUNT - 1
@@ -179,23 +198,23 @@ impl UncleWormSession {
             || c.encoder == EncoderAction::ClockwiseDetent
         {
             if self.opt_editing {
-                self.options.val.adjust(self.opt_sel, false);
+                p.options.val.adjust(self.opt_sel, false);
             } else {
                 self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
             }
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if self.opt_editing {
                 self.opt_editing = false;
-                self.options.persist();
+                p.options.persist();
             } else if self.opt_sel == OPT_BACK {
                 self.page = Page::Menu;
             } else {
-                self.options.snapshot();
+                p.options.snapshot();
                 self.opt_editing = true;
             }
         } else if c.back == ButtonAction::Pressed {
             if self.opt_editing {
-                self.options.restore();
+                p.options.restore();
                 self.opt_editing = false;
             } else {
                 self.page = Page::Menu;
@@ -221,7 +240,7 @@ impl UncleWormSession {
             }
             return HostRequest::None;
         }
-        if c.back == ButtonAction::Pressed {
+        if c.start == ButtonAction::Pressed {
             self.pause_sel = 0;
             self.page = Page::Pause;
             return HostRequest::None;
@@ -232,17 +251,19 @@ impl UncleWormSession {
         HostRequest::None
     }
 
-    fn input_pause(&mut self, c: &GameControls) -> HostRequest {
+    fn input_pause(&mut self, c: &GameControls, p: &UncleWormPersisted) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 { 2 } else { self.pause_sel - 1 };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+            self.pause_sel = if self.pause_sel == 0 {
+                2
+            } else {
+                self.pause_sel - 1
+            };
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.pause_sel = (self.pause_sel + 1) % 3;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pause_sel {
                 0 => self.page = Page::Play,
-                1 => self.start_game(c.now_ms),
+                1 => self.start_game(c.now_ms, p),
                 _ => {
                     self.page = Page::Menu;
                     self.game = None;
@@ -264,7 +285,7 @@ impl UncleWormSession {
         HostRequest::None
     }
 
-    fn input_initials(&mut self, c: &GameControls) -> HostRequest {
+    fn input_initials(&mut self, c: &GameControls, p: &mut UncleWormPersisted) -> HostRequest {
         let step_letter = |ch: u8, up: bool| -> u8 {
             match (ch, up) {
                 (b'Z', true) => b'A',
@@ -293,8 +314,8 @@ impl UncleWormSession {
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             if let Some(mut entry) = self.initials_entry.take() {
                 entry.initials = self.initials;
-                let changed = self.scores.submit(entry);
-                self.pending_score = Some((entry, changed));
+                let changed = p.scores.submit(entry);
+                p.pending_score = Some((entry, changed));
             }
             self.page = Page::Scores;
         }
@@ -303,7 +324,7 @@ impl UncleWormSession {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
-    pub fn tick(&mut self, now_ms: u64) {
+    pub fn tick(&mut self, now_ms: u64, p: &UncleWormPersisted) {
         if self.page != Page::Play {
             return;
         }
@@ -313,7 +334,7 @@ impl UncleWormSession {
                 && let Some(entry) = GamePlugin::take_game_over_score(g)
             {
                 let score = entry.score;
-                if self.scores.would_place(score) {
+                if p.scores.would_place(score) {
                     self.initials = *b"AAA";
                     self.initials_cursor = 0;
                     self.initials_entry = Some(entry);
@@ -325,9 +346,9 @@ impl UncleWormSession {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    fn start_game(&mut self, now_ms: u64) {
+    fn start_game(&mut self, now_ms: u64, p: &UncleWormPersisted) {
         let ctx = SessionContext { now_ms };
-        self.game = Some(UncleWorm::new_session(ctx, &self.options.val));
+        self.game = Some(UncleWorm::new_session(ctx, &p.options.val));
         self.page = Page::Play;
         self.hs_your_score = None;
         self.initials_entry = None;
@@ -339,33 +360,39 @@ impl UncleWormSession {
 #[cfg(feature = "render")]
 mod render_impl {
     use super::*;
+    use crate::ui::display::{ACCENT_TITLE, TOKYO_BG};
+    use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
     use crate::uncleworm::menu as worm_menu;
     use crate::uncleworm::options_page as worm_options;
     use crate::uncleworm::render as page_worm;
     use crate::uncleworm::theme::{DECOR_H, draw_worm_decor};
-    use crate::ui::display::ACCENT_TITLE;
-    use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
     use embedded_graphics::draw_target::DrawTarget;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
 
-    impl UncleWormSession {
+    impl UncleWormLive {
         pub fn draw<D: DrawTarget<Color = Rgb565>>(
             &mut self,
             target: &mut D,
             needs_full: bool,
+            back_idx: usize,
+            p: &UncleWormPersisted,
         ) {
+            // A page change clears the canvas below, so the freshly-blanked
+            // page also needs a *full* draw of its own content — an
+            // incremental one (e.g. Play's head/tail-only step) would leave
+            // everything else it doesn't touch blank.
+            let needs_full = needs_full || self.last_page[back_idx] != Some(self.page);
+            if needs_full {
+                target.clear(TOKYO_BG).ok();
+            }
+            self.last_page[back_idx] = Some(self.page);
             match self.page {
                 Page::Menu => worm_menu::render(target, self.menu_sel),
                 Page::Options => {
-                    worm_options::render(
-                        target,
-                        &self.options.val,
-                        self.opt_sel,
-                        self.opt_editing,
-                    );
+                    worm_options::render(target, &p.options.val, self.opt_sel, self.opt_editing);
                 }
-                Page::Play => self.draw_gameplay(target, needs_full),
+                Page::Play => self.draw_gameplay(target, needs_full, p),
                 Page::Pause => {
                     pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
                     draw_worm_decor(target, Point::new(24, 296 - DECOR_H));
@@ -373,7 +400,7 @@ mod render_impl {
                 Page::Scores => {
                     let model = scores_widget::Model::Points {
                         header: "UNCLE WORM",
-                        table: &self.scores,
+                        table: &p.scores,
                         your_score: self.hs_your_score,
                         sub_unit: "lv",
                         show_level: false,
@@ -403,11 +430,12 @@ mod render_impl {
             &mut self,
             target: &mut D,
             needs_full: bool,
+            p: &UncleWormPersisted,
         ) {
             let Some(s) = self.game.as_mut() else {
                 return;
             };
-            let best = self.scores.entries[0].score;
+            let best = p.scores.entries[0].score;
             let stamp = s.stamp();
             let delta = stamp.wrapping_sub(s.redraw.prev_stamp);
             if needs_full || s.redraw.needs_full || s.level != s.prev_level || delta > 1 {

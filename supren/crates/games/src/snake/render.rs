@@ -25,7 +25,7 @@ use crate::Color;
 use crate::snake::Snake;
 use crate::ui::board::{BoardGeometry, draw_grid};
 use crate::ui::display::{
-    rgb565, BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+    BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb565,
 };
 use crate::ui::game_theme::{cell_shades, fill};
 
@@ -64,14 +64,24 @@ where
         .ok();
     let mut txt: String<16> = String::new();
     let _ = write!(txt, "LENGTH {}", s.len);
-    Text::with_alignment(&txt, Point::new(DISPLAY_WIDTH / 2, y), dim, Alignment::Center)
-        .draw(target)
-        .ok();
+    Text::with_alignment(
+        &txt,
+        Point::new(DISPLAY_WIDTH / 2, y),
+        dim,
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
     let mut txt: String<20> = String::new();
     let _ = write!(txt, "BEST {}", best_score.max(s.score));
-    Text::with_alignment(&txt, Point::new(DISPLAY_WIDTH - 6, y), dim, Alignment::Right)
-        .draw(target)
-        .ok();
+    Text::with_alignment(
+        &txt,
+        Point::new(DISPLAY_WIDTH - 6, y),
+        dim,
+        Alignment::Right,
+    )
+    .draw(target)
+    .ok();
 }
 
 /// Clears one grid cell back to the field background. Cells are drawn one
@@ -110,8 +120,18 @@ where
         .ok();
     const GO_BLOCK: i32 = 7;
     let word_x = |w: &[u8]| px + (panel_w as i32 - snake_word_width(w, GO_BLOCK)) / 2;
-    draw_snake_word(target, b"GAME", Point::new(word_x(b"GAME"), py + 12), GO_BLOCK);
-    draw_snake_word(target, b"OVER", Point::new(word_x(b"OVER"), py + 50), GO_BLOCK);
+    draw_snake_word(
+        target,
+        b"GAME",
+        Point::new(word_x(b"GAME"), py + 12),
+        GO_BLOCK,
+    );
+    draw_snake_word(
+        target,
+        b"OVER",
+        Point::new(word_x(b"OVER"), py + 50),
+        GO_BLOCK,
+    );
     let mut sc: String<20> = String::new();
     let _ = write!(sc, "SCORE {}", s.score);
     Text::with_alignment(
@@ -136,7 +156,10 @@ where
     let (g, frame) = geo(s);
     let green = cell_shades(Color::Green);
     frame.into_styled(fill(green.1)).draw(target).ok();
-    g.content_rect().into_styled(fill(SNAKE_BG)).draw(target).ok();
+    g.content_rect()
+        .into_styled(fill(SNAKE_BG))
+        .draw(target)
+        .ok();
     draw_grid(target, &g, GRID_COLOR);
 
     let block = g.block();

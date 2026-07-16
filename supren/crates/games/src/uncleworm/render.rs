@@ -159,14 +159,24 @@ where
         .ok();
     let mut txt: String<16> = String::new();
     let _ = write!(txt, "LEVEL {}", g.level);
-    Text::with_alignment(&txt, Point::new(DISPLAY_WIDTH / 2, y), dim, Alignment::Center)
-        .draw(target)
-        .ok();
+    Text::with_alignment(
+        &txt,
+        Point::new(DISPLAY_WIDTH / 2, y),
+        dim,
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
     let mut txt: String<16> = String::new();
     let _ = write!(txt, "BEST {}", best.max(g.score));
-    Text::with_alignment(&txt, Point::new(DISPLAY_WIDTH - 6, y), dim, Alignment::Right)
-        .draw(target)
-        .ok();
+    Text::with_alignment(
+        &txt,
+        Point::new(DISPLAY_WIDTH - 6, y),
+        dim,
+        Alignment::Right,
+    )
+    .draw(target)
+    .ok();
 }
 
 /// Draws the top gate opening (field-colored gap through the top wall) when

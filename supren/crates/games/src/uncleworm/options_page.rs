@@ -24,12 +24,8 @@ fn item_rect(i: usize) -> Rectangle {
 
 /// Uncle Worm options — click-to-edit `SPEED` (Slow/Medium/Fast), then back.
 /// State owned by the renderer.
-pub fn render<D>(
-    target: &mut D,
-    opts: &UncleWormOptions,
-    selected: usize,
-    editing: bool,
-) where
+pub fn render<D>(target: &mut D, opts: &UncleWormOptions, selected: usize, editing: bool)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     draw_uncle_title(target, DISPLAY_WIDTH / 2, 36);

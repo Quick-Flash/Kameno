@@ -14,7 +14,7 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 
 use crate::Color;
 
-use super::display::{rgb565, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG};
+use super::display::{DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG, rgb565};
 
 /// (light, base, dark) shades per palette color — saturated, well-separated
 /// hues with strong highlight/shadow contrast so block bevels (and therefore
@@ -55,10 +55,19 @@ where
 {
     let (light, base, dark) = cell_shades(color);
     let s = size;
-    Rectangle::new(top_left, Size::new(s, s)).into_styled(fill(base)).draw(target).ok();
+    Rectangle::new(top_left, Size::new(s, s))
+        .into_styled(fill(base))
+        .draw(target)
+        .ok();
     // Highlight: top row + left column.
-    Rectangle::new(top_left, Size::new(s, 1)).into_styled(fill(light)).draw(target).ok();
-    Rectangle::new(top_left, Size::new(1, s)).into_styled(fill(light)).draw(target).ok();
+    Rectangle::new(top_left, Size::new(s, 1))
+        .into_styled(fill(light))
+        .draw(target)
+        .ok();
+    Rectangle::new(top_left, Size::new(1, s))
+        .into_styled(fill(light))
+        .draw(target)
+        .ok();
     // Shadow: bottom row + right column.
     Rectangle::new(top_left + Point::new(0, s as i32 - 1), Size::new(s, 1))
         .into_styled(fill(dark))
@@ -180,8 +189,14 @@ pub fn draw_menu_button<D>(
     if focused {
         // Solid beveled bar, like one giant locked block.
         rect.into_styled(fill(base)).draw(target).ok();
-        Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)).draw(target).ok();
-        Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)).draw(target).ok();
+        Rectangle::new(rect.top_left, Size::new(w, 2))
+            .into_styled(fill(light))
+            .draw(target)
+            .ok();
+        Rectangle::new(rect.top_left, Size::new(2, h))
+            .into_styled(fill(light))
+            .draw(target)
+            .ok();
         Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
             .into_styled(fill(dark))
             .draw(target)
@@ -234,8 +249,14 @@ pub fn draw_option_row<D>(
     let h = rect.size.height;
     if focused {
         rect.into_styled(fill(base)).draw(target).ok();
-        Rectangle::new(rect.top_left, Size::new(w, 2)).into_styled(fill(light)).draw(target).ok();
-        Rectangle::new(rect.top_left, Size::new(2, h)).into_styled(fill(light)).draw(target).ok();
+        Rectangle::new(rect.top_left, Size::new(w, 2))
+            .into_styled(fill(light))
+            .draw(target)
+            .ok();
+        Rectangle::new(rect.top_left, Size::new(2, h))
+            .into_styled(fill(light))
+            .draw(target)
+            .ok();
         Rectangle::new(rect.top_left + Point::new(0, h as i32 - 2), Size::new(w, 2))
             .into_styled(fill(dark))
             .draw(target)

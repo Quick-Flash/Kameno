@@ -203,11 +203,7 @@ where
 }
 
 /// Redraw a specific set of board cells at their current screen positions.
-pub fn render_cells<D>(
-    target: &mut D,
-    m: &Minesweeper,
-    cells: &[(u8, u8)],
-) -> (i32, i32)
+pub fn render_cells<D>(target: &mut D, m: &Minesweeper, cells: &[(u8, u8)]) -> (i32, i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {

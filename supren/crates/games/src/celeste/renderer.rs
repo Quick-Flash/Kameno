@@ -29,6 +29,45 @@ use super::pico8::Pico8;
 const W: usize = 128;
 const H: usize = 128;
 
+/// Native PICO-8 canvas size — both Celeste and Celeste 2 render at this
+/// resolution.
+pub const NATIVE_W: i32 = W as i32;
+pub const NATIVE_H: i32 = H as i32;
+/// Nearest-neighbor upscale factor — an aesthetic choice (clean pixel
+/// scaling; a non-integer stretch would visibly distort jump arcs and
+/// hitboxes in a precision platformer), independent of the display.
+const FIT_SCALE: i32 = 2;
+
+/// Resolved geometry for fitting the native PICO-8 canvas into a
+/// `display_w`×`display_h` panel: crops just enough native columns off
+/// each side so `FIT_SCALE`× lands exactly on `display_w`, then centers
+/// the (uncropped) height, letterboxing top/bottom. No display-resolution
+/// fact is baked into this crate — `display_w`/`display_h` are always
+/// caller-supplied plain numbers.
+#[derive(Clone, Copy)]
+pub struct FitGeometry {
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub scale: i32,
+    pub crop_x: i32,
+    pub scaled_w: i32,
+    pub scaled_h: i32,
+}
+
+pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
+    let crop_x = ((NATIVE_W * FIT_SCALE - display_w) / (2 * FIT_SCALE)).max(0);
+    let scaled_w = (NATIVE_W - 2 * crop_x) * FIT_SCALE;
+    let scaled_h = NATIVE_H * FIT_SCALE;
+    FitGeometry {
+        origin_x: (display_w - scaled_w) / 2,
+        origin_y: (display_h - scaled_h) / 2,
+        scale: FIT_SCALE,
+        crop_x,
+        scaled_w,
+        scaled_h,
+    }
+}
+
 /// Persistent PICO-8 platform state — palette swaps, camera offset, and
 /// button state all outlive any single `update()`/`draw()` call, so this is
 /// owned by the caller (alongside the `CelesteGame` itself) rather than by

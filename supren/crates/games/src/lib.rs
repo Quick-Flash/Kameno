@@ -64,6 +64,20 @@ pub enum GameId {
 impl GameId {
     pub const COUNT: usize = 9;
 
+    /// Every game, in a stable order — for boot-time flash loads and other
+    /// generic per-game iteration that doesn't care which game is which.
+    pub const ALL: [GameId; Self::COUNT] = [
+        Self::Tetris,
+        Self::Snake,
+        Self::Game2048,
+        Self::UncleWorm,
+        Self::BlockDude,
+        Self::Celeste,
+        Self::Minesweeper,
+        Self::Arduventure,
+        Self::Celeste2,
+    ];
+
     pub fn index(self) -> usize {
         match self {
             Self::Tetris => 0,

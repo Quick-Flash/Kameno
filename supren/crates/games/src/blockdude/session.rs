@@ -3,11 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Self-contained Block Dude lifecycle — menu, level select, gameplay,
-//! and pause.  No high-score table — Block Dude tracks per-level best
+//! and pause. No high-score table — Block Dude tracks per-level best
 //! move counts via `BlockDudeProgress`.
+//!
+//! Split into [`BlockDudePersisted`] (progress) and [`BlockDudeLive`]
+//! (gameplay + chrome) — see `snake/session.rs`'s module doc for why.
 
-use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::blockdude::plugin::BlockDudeOptions;
+use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
@@ -24,16 +27,44 @@ enum Page {
     Pause,
 }
 
-// ── BlockDudeSession ─────────────────────────────────────────────────
+// ── BlockDudePersisted ───────────────────────────────────────────────
 
-pub struct BlockDudeSession {
+pub struct BlockDudePersisted {
     pub(crate) progress: Persisted<BlockDudeProgress>,
+}
 
+impl Default for BlockDudePersisted {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BlockDudePersisted {
+    pub fn new() -> Self {
+        Self {
+            progress: Persisted::new(),
+        }
+    }
+
+    pub fn set_progress(&mut self, p: BlockDudeProgress) {
+        self.progress.val = p;
+    }
+
+    pub fn take_pending_progress(&mut self) -> Option<BlockDudeProgress> {
+        self.progress.take_pending()
+    }
+}
+
+// ── BlockDudeLive ────────────────────────────────────────────────────
+
+pub struct BlockDudeLive {
     page: Page,
+    /// Page last drawn into each ping-pong buffer — see `SnakeLive`'s
+    /// field of the same name for why this is needed per buffer.
+    last_page: [Option<Page>; 2],
     pub(crate) game: Option<BlockDude>,
 
-    /// Current level (persisted across runs in the renderer's old code;
-    /// here it's session-scoped — resets to 0 on game launch).
+    /// Current level (session-scoped — resets to 0 on game launch).
     level: usize,
 
     menu_sel: usize,
@@ -42,17 +73,17 @@ pub struct BlockDudeSession {
     pause_sel: usize,
 }
 
-impl Default for BlockDudeSession {
+impl Default for BlockDudeLive {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl BlockDudeSession {
+impl BlockDudeLive {
     pub fn new() -> Self {
         Self {
-            progress: Persisted::new(),
             page: Page::Menu,
+            last_page: [None, None],
             game: None,
             level: 0,
             menu_sel: 0,
@@ -79,23 +110,13 @@ impl BlockDudeSession {
         self.page == Page::Play
     }
 
-    // ── Persistence ─────────────────────────────────────────────────
-
-    pub fn set_progress(&mut self, p: BlockDudeProgress) {
-        self.progress.val = p;
-    }
-
-    pub fn take_pending_progress(&mut self) -> Option<BlockDudeProgress> {
-        self.progress.take_pending()
-    }
-
     // ── Input ────────────────────────────────────────────────────────
 
-    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+    pub fn handle_input(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> UpdateOutput {
         let request = match self.page {
             Page::Menu => self.input_menu(c),
             Page::Levels => self.input_levels(c),
-            Page::Play => self.input_play(c),
+            Page::Play => self.input_play(c, p),
             Page::Pause => self.input_pause(c),
         };
         UpdateOutput {
@@ -111,9 +132,7 @@ impl BlockDudeSession {
             } else {
                 self.menu_sel - 1
             };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.menu_sel = (self.menu_sel + 1) % bd_menu::ITEM_COUNT;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.menu_sel {
@@ -137,9 +156,13 @@ impl BlockDudeSession {
 
     fn input_levels(&mut self, c: &GameControls) -> HostRequest {
         let last = NUM_LEVELS.saturating_sub(1);
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
+        if c.up == ButtonAction::Pressed
+            || c.up == ButtonAction::HeldRepeating
+            || c.encoder == EncoderAction::CounterClockwiseDetent
+        {
             self.level_sel = self.level_sel.saturating_sub(1);
         } else if c.down == ButtonAction::Pressed
+            || c.down == ButtonAction::HeldRepeating
             || c.encoder == EncoderAction::ClockwiseDetent
         {
             self.level_sel = (self.level_sel + 1).min(last);
@@ -152,8 +175,8 @@ impl BlockDudeSession {
         HostRequest::None
     }
 
-    fn input_play(&mut self, c: &GameControls) -> HostRequest {
-        if c.back == ButtonAction::Pressed {
+    fn input_play(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> HostRequest {
+        if c.start == ButtonAction::Pressed {
             self.pause_sel = 0;
             self.page = Page::Pause;
             return HostRequest::None;
@@ -172,7 +195,7 @@ impl BlockDudeSession {
             } else if g.won {
                 let (level, moves) = (g.level, g.moves);
                 self.level = level;
-                self.record_best(level, moves);
+                self.record_best(level, moves, p);
             }
         }
         HostRequest::None
@@ -180,10 +203,12 @@ impl BlockDudeSession {
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 { 2 } else { self.pause_sel - 1 };
-        } else if c.down == ButtonAction::Pressed
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+            self.pause_sel = if self.pause_sel == 0 {
+                2
+            } else {
+                self.pause_sel - 1
+            };
+        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.pause_sel = (self.pause_sel + 1) % 3;
         } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
             match self.pause_sel {
@@ -215,9 +240,9 @@ impl BlockDudeSession {
         self.page = Page::Play;
     }
 
-    fn record_best(&mut self, level: usize, moves: u16) {
-        if self.progress.val.record_best(level, moves) {
-            self.progress.persist();
+    fn record_best(&mut self, level: usize, moves: u16, p: &mut BlockDudePersisted) {
+        if p.progress.val.record_best(level, moves) {
+            p.progress.persist();
         }
     }
 }
@@ -227,37 +252,41 @@ impl BlockDudeSession {
 #[cfg(feature = "render")]
 mod render_impl {
     use super::*;
-    use crate::blockdude::menu as bd_menu;
     use crate::blockdude::levels_page as page_levels;
+    use crate::blockdude::menu as bd_menu;
     use crate::blockdude::render as page_bd;
     use crate::blockdude::theme::{ACCENT, draw_pause_controls};
+    use crate::ui::display::TOKYO_BG;
     use crate::ui::pause as pause_widget;
     use embedded_graphics::draw_target::DrawTarget;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
 
-    impl BlockDudeSession {
+    impl BlockDudeLive {
         pub fn draw<D: DrawTarget<Color = Rgb565>>(
             &mut self,
             target: &mut D,
-            _needs_full: bool,
+            needs_full: bool,
+            back_idx: usize,
+            p: &BlockDudePersisted,
         ) {
+            if needs_full || self.last_page[back_idx] != Some(self.page) {
+                target.clear(TOKYO_BG).ok();
+            }
+            self.last_page[back_idx] = Some(self.page);
             match self.page {
                 Page::Menu => bd_menu::render(target, self.menu_sel),
                 Page::Levels => {
                     page_levels::render(
                         target,
                         self.level_sel,
-                        &self.progress.val.best_moves,
+                        &p.progress.val.best_moves,
                         NUM_LEVELS,
                     );
                 }
                 Page::Play => {
                     if let Some(g) = self.game.as_ref() {
-                        let best = self.progress.val.best_moves
-                            .get(g.level)
-                            .copied()
-                            .unwrap_or(0);
+                        let best = p.progress.val.best_moves.get(g.level).copied().unwrap_or(0);
                         page_bd::render(target, g, best);
                     }
                 }

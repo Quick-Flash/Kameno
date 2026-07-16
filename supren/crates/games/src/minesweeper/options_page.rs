@@ -27,12 +27,8 @@ fn item_rect(i: usize) -> Rectangle {
 }
 
 /// Minesweeper options page — preset selector and custom board settings.
-pub fn render<D>(
-    target: &mut D,
-    opts: &MinesweeperOptions,
-    selected: usize,
-    editing: bool,
-) where
+pub fn render<D>(target: &mut D, opts: &MinesweeperOptions, selected: usize, editing: bool)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     draw_title_text(target, "OPTIONS", 28, ACCENT_TITLE);

@@ -180,13 +180,8 @@ pub const SNAKE_BG: Rgb565 = rgb565(0x0C140C);
 /// A flat rounded cell — the snake's signature look (a proper rounded
 /// rectangle on all four corners, no tetromino bevel). `bg` is unused now
 /// that rounding is a real primitive, kept for call-site symmetry.
-pub fn draw_round_cell<D>(
-    target: &mut D,
-    top_left: Point,
-    size: u32,
-    color: Color,
-    _bg: Rgb565,
-) where
+pub fn draw_round_cell<D>(target: &mut D, top_left: Point, size: u32, color: Color, _bg: Rgb565)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     let (_, base, _) = cell_shades(color);
@@ -202,13 +197,8 @@ pub fn draw_round_cell<D>(
 
 /// The snake head: a rounded cell plus two eye pixels near the leading edge,
 /// oriented by `dir`.
-pub fn draw_head<D>(
-    target: &mut D,
-    top_left: Point,
-    size: u32,
-    dir: Direction,
-    bg: Rgb565,
-) where
+pub fn draw_head<D>(target: &mut D, top_left: Point, size: u32, dir: Direction, bg: Rgb565)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     draw_round_cell(target, top_left, size, Color::Green, bg);

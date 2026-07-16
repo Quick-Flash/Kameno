@@ -897,7 +897,7 @@ Phase 11 rejected macro-generating — flagged as optional polish, not
 done here). 366 tests passing, `cargo xtask clippy` clean on every crate
 (host and both embedded feature sets), both targets clean throughout.
 
-### Phase 14 & 15: Drop matrix_gui from game rendering; pilot a self-contained `GamesHost` 📋 PLANNED — NOT STARTED
+### Phase 14 & 15: Drop matrix_gui from game rendering; pilot a self-contained `GamesHost` ✅ COMPLETE
 
 Approved plan, not yet implemented (picking this up on another device).
 Full plan also lives at `/home/quickflash/.claude/plans/sharded-spinning-meadow.md`
@@ -1086,7 +1086,7 @@ power cycle, confirm it persisted.
 
 ---
 
-### Phase 16+: Self-Contained Games Architecture
+### Phase 16+: Self-Contained Games Architecture ✅ COMPLETE (all 9 games)
 
 Phase 15 proved GamesHost can own a game's session, input, tick, and
 render lifecycle.  The next step is a deeper shift: **each game owns its
@@ -1235,3 +1235,321 @@ Once all 9 are migrated:
   `GameInitials`
 - Delete the per-game `renderer/*.rs` submodules
 - `MenuState` collapses to: `Games` + `GamePlay` (+ non-game pages)
+
+#### Completing the migration: Celeste, Celeste 2, Arduventure
+
+The standard games (Tetris, Snake, 2048, UncleWorm, Minesweeper,
+BlockDude) landed on another device — `games/src/host.rs` and each
+game's `session.rs`/`lifecycle.rs` were already in place, `GameSession`
+had shrunk to 3 variants (`Celeste`, `Celeste2`, `Arduventure`), and
+`renderer/{celeste,celeste2,arduventure}.rs` were the only per-game
+`supren-core` files left. This pass ported those last three:
+
+- **`games/src/{celeste,celeste2}/session.rs`**: unlike the standard
+  games, these don't get shared menu/options/scores/initials widgets —
+  the PICO-8 game already draws its own title screen and (via
+  `SaveUiMode`) its own save/load picker. The wrapper is thin: it adds
+  the one thing the game didn't manage itself (pause — a `paused: bool`
+  flag, since Celeste's pause is an overlay drawn over the still-visible
+  game, not a separate page) plus the `Persisted<SaveSlots>` flash round
+  trip. Draw takes a `ScreenTarget` (already a plain, hardware-free
+  `games`-crate type) instead of the `DrawTarget`-generic signature the
+  standard games use — PICO-8 games write raw RGB565 bytes directly, not
+  through `embedded_graphics` primitives, so they get their own
+  `GamesHost::draw_celeste`/`draw_celeste2` methods rather than sharing
+  the unified `draw<D: DrawTarget<...>>`.
+- **`games/src/arduventure/session.rs`**: thinnest of the three —
+  Arduventure already manages title/menus/save-load entirely internally
+  (`GameState` enum, `take_pending_save`/`set_loaded_saves`), so the
+  wrapper is just the live `ArduventureGame` plus a resident
+  `ArduventureSaveSlots` cache kept in sync on each save. Its own
+  in-game "confirm exit" is detected at *tick* time, not input time
+  (`GamePlugin::tick`'s `take_exit_request` check) — the only one of the
+  9 games where `GamesHost::tick` itself can return `HostRequest::Quit`,
+  which required widening `tick`'s return type from `()` to
+  `HostRequest` (the other 8 always return `None` from tick; Quit comes
+  from `handle_input`).
+- **Deliberate behavior change**: Celeste/Celeste2's pause used to
+  trigger on Start/center-hold (a generic `handle_ui_controls` rule for
+  `MenuState::GamePlay`, shared with the old pre-migration standard-game
+  pause). `c.back` was unused by Celeste's own movement handling, so
+  pause now triggers on `back`, matching the convention every other
+  self-contained game already uses (Snake, Tetris, etc. all pause on
+  `back`). Flagging this explicitly since it's a real, visible control
+  change worth confirming on hardware, not just a refactor.
+- **`GameSession` deleted entirely** — `supren-core/ui/renderer.rs`'s
+  `session: Option<GameSession>` field, `ensure_session`, `game_input`
+  and its Celeste/Celeste2/Arduventure-specific input methods, and the
+  now-redundant renderer-local `Persisted<T>` (Celeste's saves route
+  through `games::host::Persisted<T>` inside `GamesHost` now, same as
+  every other game) are all gone.
+  `renderer/{celeste,celeste2,arduventure}.rs` are deleted; the
+  `renderer/` submodule directory is now empty.
+- **What's deliberately *not* done here**: `MenuState::GameMenu`,
+  `GameOptions`, `GamePause`, `GameScores`, `GameInitials` are still
+  defined (nothing transitions to them anymore for *any* of the 9 games,
+  but removing the variants means also auditing `ui/menu.rs`'s
+  `handle_ui_controls` and every page that still pattern-matches on
+  them) — left as flagged, genuinely dead code rather than bundling a
+  broader `MenuState` cleanup into this pass. That collapse (`MenuState`
+  → `Games` + `GamePlay` + non-game pages) is real, separately-scoped
+  follow-up work, not done now.
+
+366 tests passing, `cargo xtask clippy` clean on every crate (host and
+both embedded feature sets), `cargo check -p supren --target
+thumbv8m.main-none-eabihf` clean. Not yet verified on real hardware —
+worth a full on-device pass (all 9 games, including Celeste/Celeste2's
+now-`back`-triggered pause and a save/load round trip for all three
+Group-B games) before calling this phase fully done.
+
+### Phase 17: Move the Group-B raw-draw dispatch into `games`; enum-collapse `GamesHost`'s memory ✅ COMPLETE
+
+Two follow-ups the user raised looking at the Phase 16 code: (1) the
+Celeste/Celeste2/Arduventure raw-draw `match` still lived in
+`supren-core`'s `render()`, one `GamesHost` method call per game instead
+of one call total; (2) `GamesHost` held one full session struct per game,
+all nine always resident — real RAM waste on a 520 KB-SRAM MCU, since
+only one game is ever played at a time.
+
+**Raw-draw consolidation.** `GamesHost` gained one `draw_group_b` method
+covering all three PICO-8/mono-blit games, replacing the
+`match self.active_game { Celeste => ..., Celeste2 => ..., Arduventure
+=> ... }` that used to live in `renderer.rs`. The display-resolution
+geometry (`page_celeste`/`page_ardu`'s `OX`/`OY`/`SCALE`/`CROP_X`
+constants) stays in `supren-core` — those encode this specific board's
+240×320 panel, not portable game facts — resolved once via each page's
+`blit_params()` (mirroring the existing Arduventure convention, now
+matched by a new `page_celeste::blit_params()`/`CelesteBlitParams`) and
+handed into `draw_group_b` as plain numbers. `games` never sees the real
+framebuffer type: `render()` extracts `&mut [u8]` + `stride_px` itself
+via the (still `supren-core`-local) `RawPixelBytes` trait — moving that
+trait into `games` was tried and reverted, since `RawFrameBuf` (the
+concrete framebuffer type) is foreign to `supren-core` too (from
+`lcd_async`), and Rust's orphan rule blocks implementing a foreign trait
+for a foreign type regardless of which crate hosts the trait.
+
+**Memory: `PersistedGames` + `ActiveGame` enum.** Every one of the 9
+session structs already visually grouped its fields under a `//
+── persistent state ──` / `// ── current page/gameplay/chrome ──`
+comment boundary; this phase made that boundary real. Each game split
+into:
+- `*Persisted` (options/scores/save-slots) — nine small structs, always
+  resident on `GamesHost` regardless of which game is active, since
+  they're loaded once from flash at boot and polled by the display
+  task's write-drain every frame.
+- `*Live` (gameplay + chrome/menu-selection state) — moved into
+  `ActiveGame`, an enum holding only the currently active game's live
+  state, sized to its largest variant (`#[allow(clippy::
+  large_enum_variant)]`, same reasoning as `GameSession` before it — no
+  allocator to `Box` the gap shut) instead of the sum of all nine.
+  Methods that used to touch both kinds of field in one struct now take
+  an extra `p: &mut *Persisted` (or `&*Persisted` for read-only draw)
+  parameter — e.g. `SnakeLive::handle_input(&mut self, c, p: &mut
+  SnakePersisted)`. `GamesHost`'s dispatch methods match on
+  `&mut self.active` and pass `&mut self.persisted.<field>` alongside —
+  disjoint field borrows, no conflict.
+
+**Behavior change, confirmed with the user first (`AskUserQuestion`)
+before writing any code:** `enter_game` only reconstructs `ActiveGame`
+when switching to a genuinely *different* game (`if self.active_game ==
+Some(game) { return; }`) — re-entering the game you're already in is
+still a no-op, identical to today. Switching to a different game now
+discards whatever run was in progress (options/scores/saves are
+unaffected, since they live in `PersistedGames`). This matches how
+Celeste/Celeste2/Arduventure already behaved *before* Phase 16 (their old
+`ensure_session` always rebuilt fresh on re-entry) — for the 6 standard
+games it's a narrowing from Phase 16's behavior (which resumed any game
+exactly where left, even mid-play, since all 9 stayed resident).
+
+Arduventure needed one extra wrinkle: `ArduventureLive::new` takes
+`p: &ArduventureSaveSlots` and pushes it into `game.set_loaded_saves`
+once, at construction — under the old always-alive model, the boot-time
+flash load could push straight into the (already-existing) live game;
+under the enum model, there's no live game to push into until the
+player actually enters Arduventure, so the persisted cache is consulted
+lazily at that point instead.
+
+366 tests passing, `cargo xtask pre-commit` clean (fmt + clippy on every
+crate, both embedded feature sets, plus the GUI + license-header checks).
+Pure state reshaping plus the one confirmed behavior change — no other
+logic changed. Real hardware verification (from Phase 16) still open,
+now also covering: switching between two different games mid-play
+correctly resets the abandoned one, and Arduventure's save slots survive
+a fresh boot.
+
+### Phase 18: Collapse `MenuState`; delete the rest of the dead per-game pages ✅ COMPLETE
+
+Two more follow-ups: (1) `MenuState::GameMenu`/`GameOptions`/`GamePause`/
+`GameScores`/`GameInitials` — flagged as dead in Phase 16/17 but not yet
+removed — plus every match arm referencing them; (2) a wider dead-page
+sweep the deletions in (1) exposed.
+
+**`MenuState` collapse.** Deleted the 5 variants (`MenuState` is now
+`GamePlay` + `Games` + non-game pages), `page_id()`'s 5 mappings, and
+every dead match arm in `ui/menu.rs`'s `handle_ui_controls` — including
+`MenuState::GamePlay`'s own arm, which turned out to be equally dead
+(`self.games_host.active_game_id().is_some()` in `Renderer::handle_input`
+already returns early for `GamePlay` before `handle_ui_controls` is ever
+called, so the arm's "held center / Start presses pause" logic hadn't
+fired since Phase 16). It now falls through to the generic catch-all
+like every other page. Three `renderer.rs` call sites collapsed
+similarly: the `back_page_ws` `PageRenderState` match, the "keep the
+session alive" match in `update()`, and a `MenuState::GamePause`-gated
+border-redraw branch that was pure dead code (Celeste's pause is a
+`self.paused` flag now, never a `MenuState` transition).
+
+**Dead-page cascade.** Deleting the pages those 5 variants existed to
+serve (`game_pause.rs`, `game_scores.rs`, `game_initials.rs`) exposed a
+second, pre-existing dead layer that predates this cleanup: `game_decor.rs`
+(per-game menu decoration dispatch, only caller was the pages just
+removed) and all six per-game `*_theme.rs` files (`blockdude_theme.rs`,
+`game2048_theme.rs`, `minesweeper_theme.rs`, `snake_theme.rs`,
+`tetris_theme.rs`, `uncleworm_theme.rs` — `game_decor.rs`'s only callees).
+`game_theme.rs` (the shared arcade block kit — beveled blocks, block-letter
+words, menu buttons, palette cycling) shrank from ~240 lines to the one
+function (`fill`) still used, by Celeste/Arduventure's raw-draw letterbox
+borders; `display.rs`'s `rgb565()` helper, in turn only used by the
+deleted `cell_shades`, went too.
+
+That wasn't the only dead layer. `ui/pages/mod.rs` still declared
+`blockdude.rs`, `blockdude_art.rs`, `blockdude_levels.rs`,
+`blockdude_menu.rs`, `board.rs`, `game2048.rs`, `game2048_menu.rs`,
+`minesweeper.rs`, `minesweeper_menu.rs`, `minesweeper_options.rs`,
+`snake.rs`, `snake_menu.rs`, `snake_options.rs`, `tetris.rs`,
+`tetris_menu.rs`, `tetris_options.rs`, `uncleworm.rs`, `uncleworm_menu.rs`,
+`uncleworm_options.rs` — 19 files, every one an 8-line `pub use
+supren_games::X::Y::*;` re-export shim left over from before Phase 16
+(when standard games' rendering routed through supren-core's per-game
+`renderer/*.rs` dispatch files, since deleted). None of these showed up
+as `dead_code` warnings, because their re-exported items are `pub`
+(crate-public-API visible, so the compiler can't prove non-use) rather
+than `pub(crate)` like `game_decor`/`game_theme` were — confirmed dead
+anyway by grepping for cross-file usage: nothing outside each file's own
+immediate cluster (e.g. `blockdude_menu.rs` importing `blockdude.rs`)
+referenced any of them, and `renderer.rs`'s own `use crate::ui::pages::
+{...}` list never named them. Deleted all 19.
+
+**`PendingGameData` moved into `games`.** The last meaningfully
+per-game-repetitive thing left in `renderer.rs`: an 8-branch `if let
+Some(v) = self.games_host.take_pending_X() { return Some(PendingGameData
+::X(v)) }` chain, wrapping typed values `GamesHost` already exposed.
+Since `PendingGameData`'s variants are entirely `games`-crate types
+already (`TetrisOptions`, `SnakeOptions`, ..., `BlockDudeProgress`,
+`CelesteSaveSlots`, ...), moved the enum and the drain loop into
+`games/src/host.rs` as `GamesHost::take_next_pending_game_data()`;
+`renderer.rs`'s copy is now `pub use supren_games::host::PendingGameData;`
+plus a one-line delegating method. `display.rs`'s `use supren_core::ui::
+renderer::PendingGameData;` needed no change — the re-export keeps the
+same import path working.
+
+**What's left in `renderer.rs` that still names individual games** (not
+touched, and not further reducible without a larger redesign):
+- The 8 typed `set_X_options`/`set_X_saves` setter methods — Rust's
+  static typing means a setter for `TetrisOptions` and one for
+  `CelesteSaveSlots` can't share one generic method without type erasure
+  or a trait-object redesign; these mirror `PendingGameData`'s shape
+  exactly, just for the load direction instead of the write direction.
+- Three `GameId::Celeste | Celeste2 | Arduventure` vs `_` matches (dirty-
+  row sizing, which-draw-path, and border-redraw gating) — genuinely
+  necessary: those three games draw raw bytes instead of through
+  `embedded_graphics`, a real hardware-rendering-path difference from
+  the other six, already collapsed as far as Phase 17's `draw_group_b`
+  goes without moving this display's resolution-specific geometry
+  constants into `games` (rejected then for a real reason — orphan-rule
+  and hardware-boundary, not laziness).
+
+366 tests passing, `cargo xtask pre-commit` clean (fmt + clippy on every
+crate — host and both embedded feature sets — plus the GUI build and
+license-header checks). Pure deletion + one type relocation; no behavior
+change.
+
+### Phase 19: Remove the last per-game knowledge from `renderer.rs` ✅ COMPLETE
+
+Phase 18 concluded the 8 typed setters and the 3 `GameId::` raw-draw
+matches were "necessary" and couldn't move further. Wrong — flagged
+directly: *"there are still calls to celeste and other games in
+renderer.rs, this should not be the case. supren-core should not know
+about any specific game."* Both were reducible; the earlier reasoning
+had the direction of the fix backwards (assumed the display's own
+resolution had to be computed in `supren-core` to stay out of `games`,
+when it could just be a parameter into `games`, same as any other value
+`games` doesn't need to hardcode to use).
+
+**Raw-draw geometry + borders moved into `games`.** `ui/pages/celeste.rs`
+and `ui/pages/arduventure.rs` held the PICO-8/Arduboy-native-canvas →
+240×320-display fitting math (`fit_geometry`: crop enough native columns
+off each side so the upscale lands exactly on `display_w`, center the
+height, letterbox top/bottom) and the border-fill (`render_borders`, via
+`embedded_graphics`/`matrix_gui`). Neither actually needed to live in
+`supren-core` — the fitting math only needs the *display's* resolution as
+a plain `i32` parameter, which `supren-core` already has and can just
+pass in; it doesn't need to be a `games`-crate constant. Moved:
+- `fit_geometry(display_w, display_h) -> FitGeometry` into
+  `games/src/celeste/renderer.rs` (native 128×128, shared by Celeste and
+  Celeste 2) and `games/src/arduventure/session.rs` (native 128×96) —
+  same formula, verified to reproduce the old hardcoded constants exactly
+  (`crop_x = (128*2-240)/(2*2) = 4`, matching the deleted `CROP_X`).
+  Arduventure's version also bakes in its own quirk: `blit_to_rgb565` has
+  no separate crop parameter, so cropping is achieved by shifting the
+  blit origin off-screen (`blit_origin_x`) rather than passing a crop
+  value — `FitGeometry` exposes both the visible viewport origin (for
+  border placement) and the shifted blit origin (for the draw call).
+- Border-drawing reimplemented as raw RGB565 byte fills
+  (`draw_letterbox_borders` in `games/src/host.rs`) instead of
+  `embedded_graphics`/`matrix_gui` `Rectangle`s — it only ever wrote flat
+  black rects into the framebuffer, so this is a straight port with one
+  simplification: no more `Ui` borrow, so it runs in the same raw-byte
+  pass as the game's own pixel draw instead of a separate `Ui`-scoped
+  block.
+
+**`GamesHost::draw_group_b` → `draw()` (now returns `bool`) + `draw_raw`.**
+`draw()` (the six `DrawTarget`-based games) now reports whether it
+handled the frame; `renderer.rs` tries it first and falls through to
+`draw_raw` when it returns `false`, instead of pre-deciding via a
+`GameId` match which path to take. `draw_raw(dst, stride_px, display_w,
+display_h, needs_full_repaint, back_idx) -> Option<(i32, i32)>` resolves
+which raw-draw game (if any) is active entirely internally (`match
+&mut self.active`, a `games`-crate-local enum), draws its borders once on
+`needs_full_repaint`, blits it, and returns the changed row band — one
+call replaces the old four-part dance in `renderer.rs` (a pre-render
+`GameId` match sizing `dirty_rows`, a `game_rendered` match choosing the
+draw path, a border-redraw match, and the final `draw_group_b` call with
+9 geometry params threaded through by the caller).
+
+**8 typed setters → `load_game_data(PendingGameData)`.** Added
+`GamesHost::load_game_data`, matching `PendingGameData`'s 8 variants to
+the existing per-game setters (the setters themselves stay — this is one
+new dispatcher, not a retyping). `UiRenderer::load_game_data` is now the
+one method `display.rs` calls at boot for every game's persisted
+options/saves/progress, wrapping each value in its `PendingGameData`
+variant instead of calling `set_tetris_options`/`set_celeste_saves`/etc.
+by name.
+
+**`active_game: GameId` field deleted.** It duplicated
+`games_host.active_game_id()`; the `MenuState::Games` picker handler now
+just calls `self.games_host.enter_game(game)` directly.
+
+**`RawPixelBytes` relocated, not deleted.** Still has to live in
+`supren-core` (orphan rule — `RawFrameBuf` is foreign, from `lcd_async`,
+so only a locally-defined trait can be implemented for it here) — moved
+from the now-deleted `ui/pages/celeste.rs` into `ui/display.rs`, next to
+`DISPLAY_WIDTH`/`DISPLAY_HEIGHT`, since it's about the real framebuffer
+type, not any game.
+
+**Deleted:** `ui/pages/celeste.rs`, `ui/pages/arduventure.rs`,
+`ui/pages/game_theme.rs` (its one surviving function, `fill`, had no
+callers left once borders became raw-byte fills). `ui/pages/mod.rs` now
+declares no per-game modules at all.
+
+Net result: `grep -rn "GameId::Celeste\|GameId::Arduventure\|page_celeste\|page_ardu"` across
+`supren-core/src/` returns nothing. The only remaining `GameId::`
+variant-matching anywhere in `supren-core` is `ui/pages/games.rs` — the
+games-list picker menu, which inherently has to enumerate every game to
+build a selectable list; that's a different concern from dispatch/
+rendering logic and was never part of this complaint.
+
+366 tests passing, `cargo xtask pre-commit` clean (fmt + clippy on every
+crate — host and both embedded feature sets — plus the GUI build and
+license-header checks). Pure relocation of geometry/dispatch logic +
+API collapse; no behavior change (verified the fitting formula reproduces
+the old hardcoded constants exactly).

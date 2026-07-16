@@ -17,7 +17,7 @@ use multi_mono_font::MultiMonoTextStyle;
 use super::theme::level_variant;
 use crate::ui::board::{BoardGeometry, draw_grid};
 use crate::ui::display::{
-    rgb565, BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+    BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb565,
 };
 use crate::ui::game_theme::{
     cell_shades, draw_block, draw_block_word, fill, fmt_time, palette_color, word_width,
@@ -68,10 +68,8 @@ where
 /// Level progress: 10 mini blocks along the panel bottom, one per line
 /// toward the next level, in the current level's cycle color. Empty slots
 /// are dark outlines.
-fn draw_level_progress<D>(
-    target: &mut D,
-    game: &crate::tetris::Tetris<crate::rng::XorShift64>,
-) where
+fn draw_level_progress<D>(target: &mut D, game: &crate::tetris::Tetris<crate::rng::XorShift64>)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     const P_BLOCK: i32 = 8;
@@ -147,7 +145,10 @@ pub fn render<D>(
     // Playfield: frame + background, then every occupied cell (locked blocks
     // plus the falling piece). Repainted whole each frame — the page renders
     // continuously while active.
-    BOARD.into_styled(board_frame_style(level_accent)).draw(target).ok();
+    BOARD
+        .into_styled(board_frame_style(level_accent))
+        .draw(target)
+        .ok();
     let geo = BoardGeometry::inside(BOARD, BOARD_WIDTH as i32, BOARD_HEIGHT as i32);
     draw_grid(target, &geo, GRID_COLOR);
 
@@ -291,15 +292,28 @@ pub fn render<D>(
         let center_word = |word: &[u8]| -> i32 {
             BOARD.top_left.x + (BOARD.size.width as i32 - word_width(word, GO_BLOCK)) / 2
         };
-        draw_block_word(target, b"GAME", Point::new(center_word(b"GAME"), 110), GO_BLOCK);
-        draw_block_word(target, b"OVER", Point::new(center_word(b"OVER"), 150), GO_BLOCK);
+        draw_block_word(
+            target,
+            b"GAME",
+            Point::new(center_word(b"GAME"), 110),
+            GO_BLOCK,
+        );
+        draw_block_word(
+            target,
+            b"OVER",
+            Point::new(center_word(b"OVER"), 150),
+            GO_BLOCK,
+        );
     }
 
     // Side panel: next-piece preview, then labeled stats — small dim labels
     // over big arcade values, the LEVEL value in the level's own color.
     // Framed like the playfield (and the same height) so the two read as
     // one surface.
-    PANEL.into_styled(board_frame_style(level_accent)).draw(target).ok();
+    PANEL
+        .into_styled(board_frame_style(level_accent))
+        .draw(target)
+        .ok();
     let cx = PANEL.top_left.x + PANEL.size.width as i32 / 2;
     let label_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let value_style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
@@ -359,17 +373,27 @@ pub fn render<D>(
     }
     for (i, (name, value)) in sections.iter().enumerate() {
         let label_y = 106 + i as i32 * 40;
-        Text::with_alignment(name, Point::new(cx, label_y), label_style, Alignment::Center)
-            .draw(target)
-            .ok();
+        Text::with_alignment(
+            name,
+            Point::new(cx, label_y),
+            label_style,
+            Alignment::Center,
+        )
+        .draw(target)
+        .ok();
         let style = if *name == "LEVEL" {
             level_style
         } else {
             value_style
         };
-        Text::with_alignment(value, Point::new(cx, label_y + 20), style, Alignment::Center)
-            .draw(target)
-            .ok();
+        Text::with_alignment(
+            value,
+            Point::new(cx, label_y + 20),
+            style,
+            Alignment::Center,
+        )
+        .draw(target)
+        .ok();
     }
 
     if s.game.is_game_over() {

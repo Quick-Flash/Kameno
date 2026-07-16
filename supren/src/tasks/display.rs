@@ -13,11 +13,8 @@ use crate::boards::{
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
-    ARDUVENTURE_SAVE_KEY, BLOCKDUDE_PROGRESS_KEY, CACHE_UPDATE_COUNT, CELESTE_SAVES_KEY,
-    CELESTE2_SAVES_KEY, GAME_SCORES_KEY, GAME2048_SCORES_KEY, MINESWEEPER_OPTIONS_KEY,
-    MINESWEEPER_SCORES_KEY, SNAKE_OPTIONS_KEY, SNAKE_SCORES_KEY, SPRINT_SCORES_KEY,
-    TETRIS_OPTIONS_KEY, UNCLEWORM_OPTIONS_KEY, UNCLEWORM_SCORES_KEY, game_scores_key,
-    get_cached_app_cache, load_value, try_queue_flash_write,
+    CACHE_UPDATE_COUNT, SPRINT_SCORES_KEY, game_scores_key, get_cached_app_cache, load_value,
+    try_queue_flash_write,
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -35,7 +32,6 @@ use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTI
 use supren_core::ui::display::{
     DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, supren_canvas_color, supren_style,
 };
-use supren_core::ui::renderer::PendingGameData;
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
 use task_runtime::cpu_monitor::CpuStats;
@@ -298,56 +294,13 @@ pub async fn display_task(
 
         if !high_scores_loaded {
             high_scores_loaded = true;
-            for (game, key) in [
-                (supren_games::GameId::Tetris, GAME_SCORES_KEY),
-                (supren_games::GameId::Snake, SNAKE_SCORES_KEY),
-                (supren_games::GameId::Game2048, GAME2048_SCORES_KEY),
-                (supren_games::GameId::UncleWorm, UNCLEWORM_SCORES_KEY),
-                (supren_games::GameId::Minesweeper, MINESWEEPER_SCORES_KEY),
-            ] {
-                game_scores[game.index()] = load_value(key).await.unwrap_or_default();
+            game_scores = crate::tasks::storage::load_all_high_scores().await;
+            for game in supren_games::GameId::ALL {
                 renderer.set_high_scores(game, game_scores[game.index()]);
             }
-            renderer.set_tetris_options(
-                load_value::<supren_games::TetrisOptions>(TETRIS_OPTIONS_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_snake_options(
-                load_value::<supren_games::SnakeOptions>(SNAKE_OPTIONS_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_uncleworm_options(
-                load_value::<supren_games::UncleWormOptions>(UNCLEWORM_OPTIONS_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_blockdude_progress(
-                load_value::<supren_games::BlockDudeProgress>(BLOCKDUDE_PROGRESS_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_celeste_saves(
-                load_value::<supren_games::CelesteSaveSlots>(CELESTE_SAVES_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_celeste2_saves(
-                load_value::<supren_games::Celeste2SaveSlots>(CELESTE2_SAVES_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_minesweeper_options(
-                load_value::<supren_games::MinesweeperOptions>(MINESWEEPER_OPTIONS_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
-            renderer.set_arduventure_saves(
-                load_value::<supren_games::ArduventureSaveSlots>(ARDUVENTURE_SAVE_KEY)
-                    .await
-                    .unwrap_or_default(),
-            );
+            for data in crate::tasks::storage::load_all_pending_game_data().await {
+                renderer.load_game_data(data);
+            }
             sprint_scores = load_value(SPRINT_SCORES_KEY).await.unwrap_or_default();
             renderer.set_sprint_scores(sprint_scores);
         }
@@ -363,7 +316,7 @@ pub async fn display_task(
         }
 
         while let Some(data) = renderer.take_next_pending_game_data() {
-            if let Err(e) = write_pending_game_data(&data) {
+            if let Err(e) = crate::tasks::storage::write_pending_game_data(&data) {
                 defmt::warn!("game data save failed: {:?}", defmt::Debug2Format(&e));
             }
         }
@@ -371,9 +324,13 @@ pub async fn display_task(
         if let Some((game, entry)) = renderer.take_pending_score()
             && game_scores[game.index()].submit(entry)
         {
-            match try_queue_flash_write(game_scores_key(game), &game_scores[game.index()]) {
-                Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
-                Err(e) => defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e)),
+            if let Some(key) = game_scores_key(game) {
+                match try_queue_flash_write(key, &game_scores[game.index()]) {
+                    Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
+                    Err(e) => {
+                        defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e))
+                    }
+                }
             }
             renderer.set_high_scores(game, game_scores[game.index()]);
         }
@@ -625,20 +582,4 @@ pub async fn display_task(
         next_deadline = advance_deadline(next_deadline, frame_interval);
         input_received = false;
     });
-}
-
-/// Maps a [`PendingGameData`] variant to its flash key and serializes it.
-fn write_pending_game_data(data: &PendingGameData) -> crate::tasks::storage::StorageResult<()> {
-    match data {
-        PendingGameData::TetrisOptions(v) => try_queue_flash_write(TETRIS_OPTIONS_KEY, v),
-        PendingGameData::SnakeOptions(v) => try_queue_flash_write(SNAKE_OPTIONS_KEY, v),
-        PendingGameData::UncleWormOptions(v) => try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, v),
-        PendingGameData::MinesweeperOptions(v) => {
-            try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v)
-        }
-        PendingGameData::BlockDudeProgress(v) => try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v),
-        PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
-        PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
-        PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
-    }
 }

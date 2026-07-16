@@ -32,12 +32,8 @@ fn row_rect(i: usize) -> Rectangle {
 
 /// Renders the level list. `selected` is highlighted; levels at index
 /// `>= unlocked` are locked. `best[i] == 0` means no best recorded yet.
-pub fn render<D>(
-    target: &mut D,
-    selected: usize,
-    best: &[u16; NUM_LEVELS],
-    unlocked: usize,
-) where
+pub fn render<D>(target: &mut D, selected: usize, best: &[u16; NUM_LEVELS], unlocked: usize)
+where
     D: DrawTarget<Color = Rgb565>,
 {
     draw_title_text(target, "SELECT LEVEL", 24, ACCENT);

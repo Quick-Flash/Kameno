@@ -307,21 +307,81 @@ pub const ARDUVENTURE_SAVE_KEY: u16 = 0x400C;
 /// Storage key for Celeste 2's save slots (`supren_games::Celeste2SaveSlots`).
 pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
 
-/// Flash key for a game's points table.
-pub fn game_scores_key(game: supren_games::GameId) -> u16 {
+/// Flash key for a game's points table, or `None` if it doesn't have one —
+/// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
+/// a points table, and Celeste/Celeste2/Arduventure use save slots.
+pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
     match game {
-        supren_games::GameId::Tetris => GAME_SCORES_KEY,
-        supren_games::GameId::Snake => SNAKE_SCORES_KEY,
-        supren_games::GameId::Game2048 => GAME2048_SCORES_KEY,
-        supren_games::GameId::UncleWorm => UNCLEWORM_SCORES_KEY,
-        supren_games::GameId::Minesweeper => MINESWEEPER_SCORES_KEY,
-        // Block Dude uses its own progress store, not a points table; this is
-        // never called for it, but the match must be exhaustive.
-        supren_games::GameId::BlockDude => BLOCKDUDE_PROGRESS_KEY,
-        // Celeste/Celeste2/Arduventure have no score table; never called.
-        supren_games::GameId::Celeste
+        supren_games::GameId::Tetris => Some(GAME_SCORES_KEY),
+        supren_games::GameId::Snake => Some(SNAKE_SCORES_KEY),
+        supren_games::GameId::Game2048 => Some(GAME2048_SCORES_KEY),
+        supren_games::GameId::UncleWorm => Some(UNCLEWORM_SCORES_KEY),
+        supren_games::GameId::Minesweeper => Some(MINESWEEPER_SCORES_KEY),
+        supren_games::GameId::BlockDude
+        | supren_games::GameId::Celeste
         | supren_games::GameId::Celeste2
-        | supren_games::GameId::Arduventure => BLOCKDUDE_PROGRESS_KEY,
+        | supren_games::GameId::Arduventure => None,
+    }
+}
+
+/// Loads every game's high-score table from flash at boot — games without
+/// one (see `game_scores_key`) keep `HighScores::default()`. Indexed by
+/// `GameId::index()`, so the caller can hand this straight to
+/// `UiRenderer::set_high_scores` per game.
+pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::GameId::COUNT] {
+    let mut scores = [supren_games::HighScores::default(); supren_games::GameId::COUNT];
+    for game in supren_games::GameId::ALL {
+        if let Some(key) = game_scores_key(game) {
+            scores[game.index()] = load_value(key).await.unwrap_or_default();
+        }
+    }
+    scores
+}
+
+/// Loads every game's persisted options/saves/progress from flash at boot.
+/// The one place that needs to know the key ↔ type mapping for each of
+/// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
+/// downstream (the renderer, the games themselves) just consumes the enum.
+pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 8] {
+    use supren_core::ui::renderer::PendingGameData;
+    [
+        PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
+        PendingGameData::SnakeOptions(load_value(SNAKE_OPTIONS_KEY).await.unwrap_or_default()),
+        PendingGameData::UncleWormOptions(
+            load_value(UNCLEWORM_OPTIONS_KEY).await.unwrap_or_default(),
+        ),
+        PendingGameData::MinesweeperOptions(
+            load_value(MINESWEEPER_OPTIONS_KEY)
+                .await
+                .unwrap_or_default(),
+        ),
+        PendingGameData::BlockDudeProgress(
+            load_value(BLOCKDUDE_PROGRESS_KEY).await.unwrap_or_default(),
+        ),
+        PendingGameData::CelesteSaves(load_value(CELESTE_SAVES_KEY).await.unwrap_or_default()),
+        PendingGameData::Celeste2Saves(load_value(CELESTE2_SAVES_KEY).await.unwrap_or_default()),
+        PendingGameData::ArduventureSaves(
+            load_value(ARDUVENTURE_SAVE_KEY).await.unwrap_or_default(),
+        ),
+    ]
+}
+
+/// Maps a [`supren_core::ui::renderer::PendingGameData`] variant to its
+/// flash key and serializes it. The write-side counterpart of
+/// `load_all_pending_game_data`.
+pub fn write_pending_game_data(
+    data: &supren_core::ui::renderer::PendingGameData,
+) -> StorageResult<()> {
+    use supren_core::ui::renderer::PendingGameData;
+    match data {
+        PendingGameData::TetrisOptions(v) => try_queue_flash_write(TETRIS_OPTIONS_KEY, v),
+        PendingGameData::SnakeOptions(v) => try_queue_flash_write(SNAKE_OPTIONS_KEY, v),
+        PendingGameData::UncleWormOptions(v) => try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, v),
+        PendingGameData::MinesweeperOptions(v) => try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v),
+        PendingGameData::BlockDudeProgress(v) => try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v),
+        PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
+        PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
+        PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
     }
 }
 
