@@ -41,6 +41,7 @@ pub fn on_collide(me: &mut Entity, other: &mut Entity, game: &mut Game) -> Entit
 
         if game.room_type == RoomType::LastTorchOpensDoors && game.are_all_torches_lit() {
             game.remove_all_trigger_doors();
+            // Sfx::play(pickUpItem) — audio stubbed project-wide.
         }
     }
 

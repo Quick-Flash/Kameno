@@ -63,6 +63,19 @@ impl Default for ArdyniaSaveData {
 }
 
 impl ArdyniaSaveData {
+    /// Whether the player has previously saved. In the original this
+    /// checks a magic EEPROM ID byte; here we simply check whether any
+    /// room has been triggered or visited (i.e. play has begun).
+    ///
+    /// ardynia:src/state.cpp:48 State::hasUserSaved
+    pub fn has_user_saved(&self) -> bool {
+        self.room_states.iter().any(|&b| b != 0)
+            || self
+                .map_states
+                .iter()
+                .any(|row| row.iter().any(|&b| b != 0))
+    }
+
     pub fn is_in_dungeon(&self) -> bool {
         self.current_dungeon > 0
     }

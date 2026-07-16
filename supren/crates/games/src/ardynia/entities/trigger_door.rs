@@ -24,6 +24,7 @@ pub fn update(me: &mut Entity, player: &Entity) -> EntityType {
             &HORIZONTAL_TRIGGER_DOOR_TILES
         });
         me.health = 1;
+        // Sfx::play(doorCrash) — audio stubbed project-wide.
     }
 
     entity_types::UNSET

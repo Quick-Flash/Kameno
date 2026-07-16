@@ -7,8 +7,9 @@
 //! its existing call-sites continue to compile unchanged.
 
 /// Edge-triggered button state fed to games each frame.
-#[derive(Copy, Clone, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug, Default)]
 pub enum ButtonAction {
+    #[default]
     None,
     Pressed,
     Released,
@@ -19,12 +20,13 @@ pub enum ButtonAction {
 }
 
 /// Rotary encoder state.
-#[derive(Copy, Clone, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug, Default)]
 pub enum EncoderAction {
     ClockwiseBetween,
     CounterClockwiseBetween,
     ClockwiseDetent,
     CounterClockwiseDetent,
+    #[default]
     None,
 }
 

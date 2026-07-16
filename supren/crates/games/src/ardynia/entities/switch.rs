@@ -34,6 +34,7 @@ pub fn on_collide(game: &mut Game, me_index: usize, other_kind: EntityType) -> E
         || other_kind == entity_types::PROJECTILE
     {
         game.entities[me_index].mirror = MIRROR_HORIZONTAL;
+        // Sfx::play(metalCling) — audio stubbed project-wide.
 
         if other_kind == entity_types::BOOMERANG
             && game.room_type == RoomType::ThreeSwitchesOneBoomerang

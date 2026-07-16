@@ -227,13 +227,23 @@ impl TileRoom {
 
     /// ardynia:src/tileRoom.cpp:59 TileRoom::getTileAt
     pub fn get_tile_at(&self, px: u8, py: u8) -> TileDef {
-        let target = (py / TILE_SIZE) as usize * TILES_PER_ROW as usize + (px / TILE_SIZE) as usize;
+        let col = (px / TILE_SIZE) as usize;
+        let row = (py / TILE_SIZE) as usize;
+        if col >= TILES_PER_ROW as usize || row >= TILES_PER_COLUMN as usize {
+            return TileDef::Stone;
+        }
+        let target = row * TILES_PER_ROW as usize + col;
         self.rooms[self.current_room_offset + target]
     }
 
     /// ardynia:src/tileRoom.cpp:64 TileRoom::setTileAt
     pub fn set_tile_at(&mut self, px: u8, py: u8, offset: usize, tile: TileDef) {
-        let target = (py / TILE_SIZE) as usize * TILES_PER_ROW as usize + (px / TILE_SIZE) as usize;
+        let col = (px / TILE_SIZE) as usize;
+        let row = (py / TILE_SIZE) as usize;
+        if col >= TILES_PER_ROW as usize || row >= TILES_PER_COLUMN as usize {
+            return;
+        }
+        let target = row * TILES_PER_ROW as usize + col;
         self.rooms[offset + target] = tile;
     }
 

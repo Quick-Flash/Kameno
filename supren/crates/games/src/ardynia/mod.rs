@@ -19,6 +19,7 @@
 //! and save/flash wiring land in later phases — entering this game
 //! currently just shows a blank cleared screen.
 
+pub mod dispatch;
 pub mod dungeons_data;
 pub mod entities;
 pub mod entity;
@@ -27,6 +28,7 @@ pub mod game;
 pub mod map;
 pub mod overworld_data;
 pub mod player;
+pub mod render;
 pub mod rng;
 #[cfg(feature = "render")]
 pub mod session;

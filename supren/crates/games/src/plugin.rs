@@ -16,7 +16,7 @@ use crate::scores::ScoreEntry;
 
 /// Controls fed to the game each frame, mirroring UIControls but owned
 /// by the games crate so the trait has no supren-core dependency.
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 pub struct GameControls {
     pub up: ButtonAction,
     pub down: ButtonAction,

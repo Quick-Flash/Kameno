@@ -306,6 +306,8 @@ pub const MINESWEEPER_OPTIONS_KEY: u16 = 0x400B;
 pub const ARDUVENTURE_SAVE_KEY: u16 = 0x400C;
 /// Storage key for Celeste 2's save slots (`supren_games::Celeste2SaveSlots`).
 pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
+/// Storage key for Ardynia save data (`supren_games::ardynia::state::ArdyniaSaveData`).
+pub const ARDYNIA_SAVE_KEY: u16 = 0x400E;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
@@ -343,7 +345,7 @@ pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::
 /// The one place that needs to know the key ↔ type mapping for each of
 /// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
 /// downstream (the renderer, the games themselves) just consumes the enum.
-pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 8] {
+pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 9] {
     use supren_core::ui::renderer::PendingGameData;
     [
         PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
@@ -364,6 +366,7 @@ pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::Pending
         PendingGameData::ArduventureSaves(
             load_value(ARDUVENTURE_SAVE_KEY).await.unwrap_or_default(),
         ),
+        PendingGameData::ArdyniaSave(load_value(ARDYNIA_SAVE_KEY).await.unwrap_or_default()),
     ]
 }
 
@@ -383,6 +386,7 @@ pub fn write_pending_game_data(
         PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
         PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
         PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
+        PendingGameData::ArdyniaSave(v) => try_queue_flash_write(ARDYNIA_SAVE_KEY, v),
     }
 }
 

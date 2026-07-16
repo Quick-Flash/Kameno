@@ -24,6 +24,7 @@
 //!   the game you're already in is a no-op.
 use crate::GameId;
 use crate::arduventure::ArduventureSaveSlots;
+use crate::ardynia::state::ArdyniaSaveData;
 use crate::blockdude::BlockDudeProgress;
 use crate::celeste::CelesteSaveSlots;
 use crate::celeste2::Celeste2SaveSlots;
@@ -106,6 +107,7 @@ pub enum PendingGameData {
     CelesteSaves(CelesteSaveSlots),
     Celeste2Saves(Celeste2SaveSlots),
     ArduventureSaves(ArduventureSaveSlots),
+    ArdyniaSave(ArdyniaSaveData),
 }
 
 // ── PersistedGames ───────────────────────────────────────────────────
@@ -124,6 +126,7 @@ struct PersistedGames {
     celeste: crate::celeste::session::CelestePersisted,
     celeste2: crate::celeste2::session::Celeste2Persisted,
     arduventure: ArduventureSaveSlots,
+    ardynia: ArdyniaSaveData,
 }
 
 /// Host-testable fallback (no gameplay/render types, just the persisted
@@ -139,6 +142,7 @@ struct PersistedGames {
     celeste_saves: Persisted<CelesteSaveSlots>,
     celeste2_saves: Persisted<Celeste2SaveSlots>,
     arduventure_saves: Persisted<ArduventureSaveSlots>,
+    ardynia_save: Persisted<ArdyniaSaveData>,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -431,6 +435,34 @@ impl GamesHost {
         }
     }
 
+    // -- Ardynia --
+    pub fn set_ardynia_save(&mut self, save: ArdyniaSaveData) {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.ardynia = save;
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.ardynia_save.val = save;
+        }
+    }
+    pub fn take_pending_ardynia_save(&mut self) -> Option<ArdyniaSaveData> {
+        #[cfg(feature = "render")]
+        {
+            if let ActiveGame::Ardynia(live) = &mut self.active {
+                let save = live.take_pending_save()?;
+                self.persisted.ardynia = save;
+                Some(save)
+            } else {
+                None
+            }
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.ardynia_save.take_pending()
+        }
+    }
+
     /// Feed one game's persisted data (loaded from flash at startup, or
     /// after a profile switch) into the matching slot. The one entry
     /// point the display task needs, regardless of which game the data
@@ -445,6 +477,7 @@ impl GamesHost {
             PendingGameData::CelesteSaves(v) => self.set_celeste_saves(v),
             PendingGameData::Celeste2Saves(v) => self.set_celeste2_saves(v),
             PendingGameData::ArduventureSaves(v) => self.set_arduventure_saves(v),
+            PendingGameData::ArdyniaSave(v) => self.set_ardynia_save(v),
         }
     }
 
@@ -474,6 +507,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_arduventure_saves() {
             return Some(PendingGameData::ArduventureSaves(v));
+        }
+        if let Some(v) = self.take_pending_ardynia_save() {
+            return Some(PendingGameData::ArdyniaSave(v));
         }
         None
     }
@@ -555,7 +591,9 @@ impl GamesHost {
             GameId::Arduventure => ActiveGame::Arduventure(
                 crate::arduventure::session::ArduventureLive::new(&self.persisted.arduventure),
             ),
-            GameId::Ardynia => ActiveGame::Ardynia(crate::ardynia::session::ArdyniaLive::new()),
+            GameId::Ardynia => ActiveGame::Ardynia(crate::ardynia::session::ArdyniaLive::new(
+                &self.persisted.ardynia,
+            )),
         };
     }
 
@@ -847,6 +885,34 @@ impl GamesHost {
                         geo.origin_y + r1 as i32 * geo.scale,
                     )
                 })
+            }
+            ActiveGame::Ardynia(live) => {
+                let geo = crate::ardynia::render::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let fg = ARDU_FG;
+                let bg = ARDU_BG;
+                live.draw();
+                live.renderer.blit_to_rgb565(
+                    dst,
+                    stride_px,
+                    geo.blit_origin_x,
+                    geo.origin_y,
+                    geo.scale,
+                    fg,
+                    bg,
+                );
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             _ => None,
         }

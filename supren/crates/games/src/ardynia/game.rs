@@ -7,17 +7,12 @@
 //! original's `extern Game game;` global — verbatim port of the
 //! corresponding pieces of `src/game.h`/`src/game.cpp`.
 //!
-//! This is **not** the full `Game` yet — the state machine (Logo/Title/
-//! Play/RoomTransition/TeleportTransition/GameOver/Menu push/pop,
-//! `detectEntityCollisions`, `goToNextRoom`) needs rendering/input
-//! wiring and lands in a later phase (see the port plan's "phase 5/6
-//! boundary correction" note). What's here is only the data entity
-//! behaviors (this phase) turned out to need: the room's live entity
-//! array, the room-clear-condition flag, the boss-room flag, the tile
-//! room, and the handful of `Game` methods that just scan/mutate
-//! `entities[]` or `TileRoom` — pulled forward because there's no way
-//! to port entity behavior faithfully without them (Rust has no safe
-//! mutable-global equivalent to the original's approach).
+//! Grew beyond entity-only data in phase 6 (state machine + collision
+//! detection): the room-transition bookkeeping (`next_room_x/y`,
+//! `teleport_transition_count`, …) and the `detectEntityCollisions`
+//! dispatch now live in `super::dispatch`.  `Game` still owns all the
+//! core gameplay data while `ArdyniaSession` (the host-integration
+//! layer) owns `Game` + save data + the update/render FSM.
 //!
 //! ardynia:src/game.h ardynia:src/game.cpp
 
@@ -42,7 +37,7 @@ pub const ROOM_HEIGHT_PX: i16 = super::entity::HEIGHT;
 /// `Game::roomType`/`RoomType` uses once decoded.
 ///
 /// ardynia:src/entityTypes.h:62 enum RoomType
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
 pub enum RoomType {
     Normal = 0,
@@ -79,7 +74,8 @@ pub enum ChestState {
     ChestsOpenedWrong,
 }
 
-/// The subset of `Game`'s fields entity behaviors need — see module doc.
+/// Core game data — entity arrays, tile room, room-transition
+/// bookkeeping, and all the state the update/render loop needs.
 pub struct Game {
     pub player: Player,
     pub entities: [Entity; MAX_ENTITIES],
@@ -101,6 +97,36 @@ pub struct Game {
     /// comment.
     pub nemesis_mode: NemesisMode,
     pub nemesis_sword: Entity,
+
+    // ── State-machine / room-transition bookkeeping (phase 6) ────
+    /// Destination room for the next room or teleport transition.
+    /// ardynia:src/game.h:30-31
+    pub next_room_x: u8,
+    pub next_room_y: u8,
+    /// Delay frames before boss-room action starts.
+    /// ardynia:src/game.h:32 bossDelayCount
+    pub boss_delay_count: u8,
+    /// Pixel counter for the scrolling room transition.
+    /// ardynia:src/game.h:33 roomTransitionCount
+    pub room_transition_count: u8,
+    /// First frame of a room transition — triggers the "next room"
+    /// load. ardynia:src/game.h:34 firstRoomTransitionFrame
+    pub first_room_transition_frame: bool,
+    /// Pixel counter for the cross-fade teleport transition.
+    /// ardynia:src/game.h:35 teleportTransitionCount
+    pub teleport_transition_count: u8,
+    /// Current map's width in rooms (7 for overworld, 8 for dungeons).
+    /// ardynia:src/game.h:36 mapWidthInRooms
+    pub map_width_in_rooms: u8,
+    /// Frames the A button has been held — at 50, open the in-game
+    /// menu. ardynia:src/game.cpp:534
+    pub hold_a_count: u8,
+    /// Countdown for how long the toast message stays visible.
+    /// ardynia:src/game.h:39 toastCount
+    pub toast_count: u8,
+    /// Which string slice to display as the current toast.
+    /// ardynia:src/game.h:40 toastString
+    pub toast_string: &'static [u8],
 }
 
 impl Default for Game {
@@ -120,6 +146,16 @@ impl Default for Game {
             rng: XorShift64::new(0),
             nemesis_mode: NemesisMode::default(),
             nemesis_sword: Entity::default(),
+            next_room_x: 0,
+            next_room_y: 0,
+            boss_delay_count: 0,
+            room_transition_count: 0,
+            first_room_transition_frame: false,
+            teleport_transition_count: 0,
+            map_width_in_rooms: 7,
+            hold_a_count: 0,
+            toast_count: 0,
+            toast_string: &[0xFF],
         }
     }
 }
@@ -154,15 +190,15 @@ impl Game {
             damage: tpl.damage,
             duration: tpl.duration,
             needs_mask: tpl.needs_mask,
-            // Position/direction/death-count are spawn-site concerns,
-            // not part of the template — preserved from before the
-            // reset in the original (uninitialized garbage there; here,
-            // whatever the slot held), matching call sites that always
-            // set position right after loading.
+            // Position/direction are spawn-site concerns, not part of
+            // the template — preserved from before the reset in the
+            // original (uninitialized garbage there; here, whatever the
+            // slot held), matching call sites that always set position
+            // right after loading.
             x: entity.x,
             y: entity.y,
             dir: entity.dir,
-            death_count: entity.death_count,
+            death_count: 0,
         };
     }
 
@@ -297,6 +333,12 @@ impl Game {
         self.entities[slot].health = contained_item as i8;
     }
 
+    /// ardynia:src/game.cpp:899 Game::toast
+    pub fn toast(&mut self, str: &'static [u8]) {
+        self.toast_string = str;
+        self.toast_count = 130;
+    }
+
     /// ardynia:src/game.cpp:887 Game::countEntities
     pub fn count_entities(&self, entity_type: EntityType) -> u8 {
         self.entities
@@ -398,9 +440,7 @@ impl Game {
             e.kind = entity_types::UNSET;
         }
 
-        // Nemesis's detached sword (see the boss's own module, port
-        // phase 5 continuation) resets here too in the original —
-        // deferred until that module exists.
+        self.nemesis_sword.kind = entity_types::UNSET;
 
         if is_defeated_slam_shut_room {
             self.remove_all_trigger_doors();
@@ -411,12 +451,14 @@ impl Game {
             self.set_all_switches(1);
         }
 
-        if self.is_boss_room && room_is_triggered {
-            self.emerge_all_bridges(Some(tile_room_offset));
+        if self.is_boss_room {
+            if room_is_triggered {
+                self.emerge_all_bridges(Some(tile_room_offset));
+            } else {
+                // Sfx::play(bossRoar) — audio stubbed.
+                self.boss_delay_count = 100;
+            }
         }
-        // else if self.is_boss_room: play the boss-roar sfx + 100-frame
-        // delay — needs the state machine's frame-delay bookkeeping,
-        // deferred.
     }
 }
 

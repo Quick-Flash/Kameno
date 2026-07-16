@@ -2,20 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Player struct — verbatim port of `src/entities/player.h`'s fields and
-//! the parts of `player.cpp` that don't yet have somewhere to live.
+//! Player struct — verbatim port of `src/entities/player.h`'s fields,
+//! `update`/`useSword`/`bButtonAction`/`onCollide`/`receiveItemFromChest`.
 //!
 //! The original `Player : public Entity` holds a `Game*` back-pointer
-//! (used by `receiveItemFromChest`/`toast`/`roomType`) — this port
-//! doesn't have a `Game` yet (port phase 6), and won't reach for a
-//! back-pointer even then: idiomatic Rust passes `&mut Game` into
-//! whichever `Player` method needs it instead of storing a pointer.
-//! `useSword`/`bButtonAction`/`render`/`update` all need button-state
-//! reads (`GameControls`) and/or `Sfx`, which land with the state
-//! machine (port phase 6). `onCollide`/`receiveItemFromChest` only need
-//! `Game`'s core data (already pulled forward for phase 5, see
-//! `super::game`'s doc comment) and are ported here alongside the rest
-//! of this phase's entity behaviors.
+//! and reads buttons via the global `Arduboy2` object.  This port
+//! passes `&mut Game`/`&GameControls` into whichever method needs them
+//! instead of storing pointers.
 //!
 //! ardynia:src/entities/player.h ardynia:src/entities/player.cpp
 
@@ -23,13 +16,14 @@ use super::entity::{Entity, HEIGHT, WIDTH};
 use super::entity_types::{self, EntityType};
 use super::game::{ChestState, Game, RoomType};
 use super::state::ArdyniaSaveData;
+use crate::input::ButtonAction;
+use crate::plugin::GameControls;
 
 pub const MAX_PLAYER_ENTITIES: usize = 2;
 pub const MAX_BOMB_COUNT: u8 = 6;
 
-// `PLAYER_VELOCITY` (player.cpp:15) belongs to `update` — not ported
-// yet (see module doc) — so it's not declared here either, to avoid a
-// genuinely-unused constant. Re-added alongside that method.
+/// ardynia:src/entities/player.cpp:15
+const PLAYER_VELOCITY: i16 = 2;
 
 /// ardynia:src/entities/player.h:13 class Player
 pub struct Player {
@@ -100,6 +94,95 @@ impl Player {
         if save.num_acquired_items > 0 {
             self.b_button_entity_type = entity_types::BOOMERANG;
         }
+    }
+
+    /// ardynia:src/entities/player.cpp:38 Player::useSword
+    pub fn use_sword(&mut self, save: &ArdyniaSaveData) {
+        if save.has_sword == 0 || self.entities[0].kind != entity_types::UNSET {
+            return;
+        }
+        Game::load_entity(&mut self.entities[0], entity_types::SWORD);
+        // Sfx::play(sword) — audio stubbed project-wide.
+    }
+
+    /// ardynia:src/entities/player.cpp:47 Player::bButtonAction
+    pub fn b_button_action(&mut self) {
+        if self.entities[1].kind != entity_types::UNSET
+            || self.b_button_entity_type == entity_types::UNSET
+        {
+            return;
+        }
+
+        if self.b_button_entity_type == entity_types::BOMB {
+            if self.num_bombs == 0 {
+                return;
+            }
+            self.num_bombs -= 1;
+        }
+
+        let entity_to_load = if self.b_button_entity_type == entity_types::RING {
+            entity_types::PROJECTILE
+        } else {
+            self.b_button_entity_type
+        };
+
+        Game::load_entity(&mut self.entities[1], entity_to_load);
+
+        if self.b_button_entity_type == entity_types::BOMB {
+            // Hint that this is an active bomb, not an item drop.
+            self.entities[1].health = 1;
+            self.entities[1].x = self.entity.x;
+            self.entities[1].y = self.entity.y - 4;
+        }
+    }
+
+    /// ardynia:src/entities/player.cpp:127 Player::update
+    ///
+    /// Button mapping: d-pad movement uses `raw` (held-down) state;
+    /// sword (`a`) and B-item (`b`) use edge-triggered `Pressed`.
+    /// The session remaps physical Supren buttons before calling.
+    pub fn update(&mut self, controls: &GameControls, save: &ArdyniaSaveData) -> EntityType {
+        if self.entity.took_damage_count > 0 {
+            self.entity.took_damage_count -= 1;
+        }
+
+        if self.receive_item_count > 0 {
+            self.receive_item_count -= 1;
+            return entity_types::UNSET;
+        }
+
+        let mut new_x = self.entity.x;
+        let mut new_y = self.entity.y as i16;
+
+        if controls.raw.down {
+            new_y += PLAYER_VELOCITY;
+        }
+        if controls.raw.up {
+            new_y -= PLAYER_VELOCITY;
+        }
+        if controls.raw.left {
+            new_x -= PLAYER_VELOCITY;
+        }
+        if controls.raw.right {
+            new_x += PLAYER_VELOCITY;
+        }
+
+        if controls.a == ButtonAction::Pressed {
+            self.use_sword(save);
+        }
+        if controls.b == ButtonAction::Pressed {
+            self.b_button_action();
+        }
+
+        self.moved_this_frame = false;
+        let attacking_with_sword = self.entities[0].kind == entity_types::SWORD;
+
+        if !attacking_with_sword && (new_x != self.entity.x || new_y as i8 != self.entity.y) {
+            self.moved_this_frame = true;
+            self.entity.move_to(new_x, new_y as i8, false);
+        }
+
+        entity_types::UNSET
     }
 
     /// Takes `game`/`other_index` rather than `other: &mut Entity` —
@@ -342,6 +425,128 @@ mod tests {
         assert_eq!(game.entities[0].current_frame, 1);
         assert_eq!(save.has_sword, 1);
         assert_eq!(game.player.receive_item_count, 60);
+    }
+
+    fn make_controls() -> GameControls {
+        GameControls {
+            up: ButtonAction::None,
+            down: ButtonAction::None,
+            left: ButtonAction::None,
+            right: ButtonAction::None,
+            a: ButtonAction::None,
+            b: ButtonAction::None,
+            x: ButtonAction::None,
+            y: ButtonAction::None,
+            center: ButtonAction::None,
+            start: ButtonAction::None,
+            back: ButtonAction::None,
+            encoder: crate::input::EncoderAction::None,
+            raw: crate::input::RawButtons::default(),
+            now_ms: 0,
+        }
+    }
+
+    #[test]
+    fn use_sword_requires_has_sword() {
+        let mut p = Player::new(10, 10);
+        let save = ArdyniaSaveData::default(); // has_sword == 0
+        p.use_sword(&save);
+        assert_eq!(p.entities[0].kind, entity_types::UNSET);
+
+        let mut save2 = ArdyniaSaveData::default();
+        save2.has_sword = 1;
+        p.use_sword(&save2);
+        assert_eq!(p.entities[0].kind, entity_types::SWORD);
+    }
+
+    #[test]
+    fn use_sword_wont_overwrite_active_sword() {
+        let mut p = Player::new(10, 10);
+        let mut save = ArdyniaSaveData::default();
+        save.has_sword = 1;
+        p.use_sword(&save);
+        assert_eq!(p.entities[0].kind, entity_types::SWORD);
+        p.entities[0].duration = 5;
+        // Calling again while sword is active should be a no-op.
+        p.use_sword(&save);
+        assert_eq!(p.entities[0].duration, 5);
+    }
+
+    #[test]
+    fn b_button_bomb_consumes_ammo() {
+        let mut p = Player::new(10, 10);
+        p.b_button_entity_type = entity_types::BOMB;
+        p.num_bombs = 2;
+        p.b_button_action();
+        assert_eq!(p.num_bombs, 1);
+        assert_eq!(p.entities[1].kind, entity_types::BOMB);
+        assert_eq!(p.entities[1].health, 1); // active-bomb hint
+    }
+
+    #[test]
+    fn b_button_no_bombs_no_spawn() {
+        let mut p = Player::new(10, 10);
+        p.b_button_entity_type = entity_types::BOMB;
+        p.num_bombs = 0;
+        p.b_button_action();
+        assert_eq!(p.entities[1].kind, entity_types::UNSET);
+    }
+
+    #[test]
+    fn b_button_ring_spawns_projectile() {
+        let mut p = Player::new(10, 10);
+        p.b_button_entity_type = entity_types::RING;
+        p.b_button_action();
+        assert_eq!(p.entities[1].kind, entity_types::PROJECTILE);
+    }
+
+    #[test]
+    fn update_moves_player_with_dpad() {
+        let mut p = Player::new(50, 30);
+        let save = ArdyniaSaveData::default();
+        let mut c = make_controls();
+        c.raw.right = true;
+        c.raw.down = true;
+        p.update(&c, &save);
+        assert!(p.moved_this_frame);
+        assert_eq!(p.entity.x, 52); // 50 + 2
+        assert_eq!(p.entity.y, 32); // 30 + 2
+    }
+
+    #[test]
+    fn update_blocks_movement_while_sword_active() {
+        let mut p = Player::new(50, 30);
+        let mut save = ArdyniaSaveData::default();
+        save.has_sword = 1;
+        let mut c = make_controls();
+        c.a = ButtonAction::Pressed;
+        c.raw.right = true;
+        p.update(&c, &save);
+        // Sword should be spawned but movement blocked.
+        assert_eq!(p.entities[0].kind, entity_types::SWORD);
+        assert!(!p.moved_this_frame);
+        assert_eq!(p.entity.x, 50);
+    }
+
+    #[test]
+    fn update_damage_count_ticks_down() {
+        let mut p = Player::new(50, 30);
+        let save = ArdyniaSaveData::default();
+        p.entity.took_damage_count = 5;
+        p.update(&make_controls(), &save);
+        assert_eq!(p.entity.took_damage_count, 4);
+    }
+
+    #[test]
+    fn update_receive_item_blocks_movement() {
+        let mut p = Player::new(50, 30);
+        let save = ArdyniaSaveData::default();
+        p.receive_item_count = 3;
+        let mut c = make_controls();
+        c.raw.right = true;
+        p.update(&c, &save);
+        assert_eq!(p.receive_item_count, 2);
+        assert_eq!(p.entity.x, 50); // didn't move
     }
 
     #[test]

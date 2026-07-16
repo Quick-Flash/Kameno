@@ -44,11 +44,14 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, tile_room: &TileRoom)
         };
     }
 
-    let current_tile = tile_room.get_tile_at(me.x as u8, me.y as u8);
-    if entity::util::is_off_screen(me.x, me.y, 8)
-        || current_tile == TileDef::Stone
-        || current_tile == TileDef::Water
-    {
+    let off_screen = entity::util::is_off_screen(me.x, me.y, 8);
+    let hit_wall = if off_screen {
+        false
+    } else {
+        let current_tile = tile_room.get_tile_at(me.x as u8, me.y as u8);
+        current_tile == TileDef::Stone || current_tile == TileDef::Water
+    };
+    if off_screen || hit_wall {
         me.undo_move();
 
         if me.duration == LEISURE {
@@ -72,7 +75,11 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, tile_room: &TileRoom)
     );
 
     me.mirror = SNAKE_MIRRORS[me.dir as usize];
-    me.current_frame = frame.wrapping_sub(1) / 30;
+    // The sprite has only 2 frames; the original's `(frame - 1) / 30`
+    // produces indices 0–8 as frame wraps 0–255, reading garbage PROGMEM
+    // on AVR (visual glitch) but panicking on bounds-checked Rust.
+    // `& 1` keeps the 2-frame toggle the author intended.
+    me.current_frame = (frame.wrapping_sub(1) / 30) & 1;
 
     entity_types::UNSET
 }

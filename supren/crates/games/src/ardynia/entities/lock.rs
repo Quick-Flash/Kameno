@@ -39,6 +39,7 @@ pub fn on_collide(
 fn trigger_lock(me: &mut Entity, game: &Game, save: &mut ArdyniaSaveData) {
     game.set_current_room_triggered(save);
     me.kind = entity_types::UNSET;
+    // Sfx::play(pickUpItem) — audio stubbed project-wide.
 }
 
 #[cfg(test)]

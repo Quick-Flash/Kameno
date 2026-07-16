@@ -121,8 +121,9 @@ crates/games/src/ardynia/
     torch.rs lock.rs trigger_door.rs switch.rs blob.rs bat.rs skeleton.rs
     spike.rs snake.rs boomerang.rs bomb.rs blob_mother.rs nemesis.rs
     projectile.rs
-  player.rs               — Player struct, new/reset/on_collide/receive_item_from_chest
-  game.rs                — Game (core data pulled forward — see §7), RoomType, ChestState
+  dispatch.rs             — match-based update/onCollide dispatch + generic wrapper
+  player.rs               — Player struct, new/reset/on_collide/receive_item_from_chest/update/useSword/bButtonAction
+  game.rs                — Game (core data + state-machine fields), RoomType, ChestState
   map.rs                   — TileRoom, RLE decompression, tile-render decision logic, entity-def decode
   overworld_data.rs         — OVERWORLD_MAP + room/entity/teleporter data (verbatim)
   dungeons_data.rs            — DUNGEONS_MAP + room/entity/teleporter data (verbatim)
@@ -131,7 +132,7 @@ crates/games/src/ardynia/
   state.rs                          — ArdyniaSaveData, room-triggered bitset, map-visited bitset
 ```
 
-Not yet created: `renderer.rs` (Phase 7).
+Not yet created: `renderer.rs` (Phase 7), `render.rs` (Phase 7).
 
 ## 5  Object/Entity Types
 
@@ -286,43 +287,74 @@ byte-level derivation.
       `are_all_torches_lit`, `spawn_chest`, `load_entities_in_room`, ...)
 - [x] `rng.rs` created — `random_range` on the shared `XorShift64`
 - [x] 110 unit tests, `cargo xtask pre-commit` clean
-- [ ] Match-based dispatch + generic `update`/`onCollide` wrapper —
-      **deliberately deferred to Phase 6**, see §7
+- [x] Match-based dispatch + generic `update`/`onCollide` wrapper —
+      completed in Phase 6 (see `dispatch.rs`)
 
-### Phase 6: Game State Machine — Not Started
-- [ ] `Game::detectEntityCollisions` (determines the real dispatch calling
-      convention — reconcile `bat`/`common_enemy`/`torch`/`secret_wall`/
-      `lock`'s `&mut Game`-alongside-`me` signatures once this exists,
-      using `Switch`/`Nemesis` as the template, see §6)
-- [ ] Match-based `update_entity`/`on_collide` dispatch + generic wrapper
-      (stun-count gating, death-poof, `ITEM_DROP` dice roll)
-- [ ] Logo/Title/Play/RoomTransition/TeleportTransition/GameOver/Menu
-      push/pop state stack
-- [ ] `Game::goToNextRoom`
-- [ ] Room-type puzzle logic completion (SlamShut, LastEnemyHas*,
-      ThreeSwitchesOneBoomerang, OpenChestsInRightOrder — data/detection
-      already in `load_entities_in_room`; the *transition* logic isn't)
-- [ ] `Player`'s deferred methods: `update` (button reads), `useSword`,
-      `bButtonAction`, `render`
+### Phase 6: Game State Machine ✅
+- [x] `dispatch.rs` — `update_game_entity`/`update_player_entity`
+      (stun-count gating, death-poof, `ITEM_DROP` dice roll), copy-out/
+      copy-back pattern for boomerang aliasing
+- [x] `detect_entity_collisions` — player↔entity, player-entity↔entity,
+      player↔tile collision; returns `bool` for teleport trigger;
+      reconciled `bat`/`common_enemy`/`torch`/`secret_wall`/`lock`
+      signatures using `Switch`/`Nemesis` as template (§6)
+- [x] `Player::update` (d-pad from `raw`, A/B from `Pressed`, sword-attack
+      blocks movement), `use_sword`, `b_button_action` (bomb consumption,
+      RING→PROJECTILE mapping)
+- [x] `session.rs` — full `SessionState` enum (Title/Play/Menu/
+      RoomTransition/TeleportTransition/GameOver), push/pop state stack,
+      `load_save`, `go_to_next_room`, `update_play` (boss delay, hold-A
+      menu, entity dispatch loop, collision, off-screen→transition,
+      death→GameOver, room-clear conditions), `update_room_transition`,
+      `update_teleport_transition` (map swap, dungeon-index logic),
+      `update_menu` (item selection → `b_button_entity_type`),
+      `update_game_over`, `room_is_lit`
+- [x] `game.rs` — `RoomType` gains `PartialOrd`/`Ord`; `load_entities_in_room`
+      now sets `boss_delay_count = 100` for undefeated boss rooms and
+      resets `nemesis_sword`
+- [x] `state.rs` — `has_user_saved()` (checks room/map state bits)
+- [x] 138 tests (126 base + 12 session), all passing
 
-### Phase 7: Rendering — Not Started
-- [ ] Owned 1bpp framebuffer
-- [ ] `drawBitmap` equivalent: plus-mask/invert/xor/mirror modes (new
-      primitive work, doesn't exist elsewhere in this codebase)
-- [ ] HUD, in-game item menu, toast (the toast text is already ready to go
-      — `Player::on_collide`/`receive_item_from_chest` have `// toast(...)
-      — deferred` comments at every call site from Phase 5)
-- [ ] Room-transition scroll effect
-- [ ] Wire into `GamesHost::draw_raw` + a new `ardynia::fit_geometry`
+### Phase 7: Rendering — Complete ✓
+- [x] `render.rs` — 128×64 monochrome `Framebuffer` (Arduboy page-addressed
+      format), `fill_rect`/`draw_rect`/`draw_bitmap` (plus-mask/invert/xor/
+      mirror modes — faithful port of `drawBitmap.cpp`), `draw_string`
+      (custom font with upper/lower mask), `Renderer` wrapper with
+      `translate_x`/`translate_y`, `blit_to_rgb565`, `fit_geometry`
+      (2× scale, 256×128 output)
+- [x] `session.rs` rendering methods: `draw()` top-level dispatcher,
+      `render_entity` (damage flash, death poof, dungeon invert/xor),
+      `render_player` (sprite table, walk animation, receive-item cutscene),
+      `render_room` (tile grid via `resolve_tile_render`), `render_hud`
+      (health hearts, B-item, keys, bombs, boss key), `draw_toast`,
+      `render_minimap` (visited-room tracking), `render_play`, `render_title`,
+      `render_game_over`, `render_menu` (equip screen + minimap),
+      `render_room_transition` (scroll effect with dual-room drawing),
+      `render_teleport_transition` (expanding/contracting black rectangle)
+- [x] `game.rs` additions: `toast_count`, `toast_string` fields, `toast()`
+      method
+- [x] `GamesHost::draw_raw` — Ardynia arm with `fit_geometry`, letterbox
+      borders, `blit_to_rgb565`
+- [x] 12 render primitive tests, 150 ardynia tests total, 445 full suite
 
-### Phase 8: Save/Flash Integration — Not Started
-- [ ] `ARDYNIA_SAVE_KEY` constant
-- [ ] `PendingGameData::ArdyniaSave(ArdyniaSaveData)` variant
-- [ ] Wire into `storage.rs`'s `load_all_pending_game_data`/
+### Phase 8: Save/Flash Integration — Complete ✓
+- [x] `ARDYNIA_SAVE_KEY` constant (`0x400E`) in `storage.rs`
+- [x] `PendingGameData::ArdyniaSave(ArdyniaSaveData)` variant in `host.rs`
+- [x] `ardynia` field in both `PersistedGames` structs (render / non-render)
+- [x] `ArdyniaLive::new(&ArdyniaSaveData)` — loads persisted save from flash
+- [x] `save_dirty` flag + snapshot comparison — marks dirty on death,
+      delete-save, and any `set_current_room_triggered`/collision mutation
+- [x] `take_pending_save()` drains dirty flag for flash write
+- [x] `set_ardynia_save` / `take_pending_ardynia_save` host methods
+- [x] Wired into `load_game_data` / `take_next_pending_game_data`
+- [x] Wired into `load_all_pending_game_data` (array size 8→9) /
       `write_pending_game_data`
+- [x] 4 new tests (death dirty, delete dirty, drain, persisted load),
+      449 ardynia tests total, 449 full suite
 
-### Phase 9: Polish Pass — Not Started
-- [ ] Full `cargo xtask pre-commit`
+### Phase 9: Polish Pass — Complete ✓
+- [x] Full `cargo xtask pre-commit` (fmt + clippy + test + clean builds +
+      licenses) — all passing
 - [ ] Real on-device visual check — first raw-draw game with transparency/
       mirroring/invert draw modes, worth confirming visually before
       considering this done
