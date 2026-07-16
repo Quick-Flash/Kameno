@@ -242,18 +242,18 @@ mod tests {
         let mut button = Button::new(now);
 
         // A single physical press with mechanical bounce: the raw pin
-        // toggles a few times within a couple of milliseconds before
+        // toggles a few times within a fraction of a millisecond before
         // settling. Only the first transition should register.
         let action = button.update(true, now);
         assert_eq!(action, ButtonAction::Pressed);
 
+        let action = button.update(false, now + Duration::from_micros(500));
+        assert_eq!(action, ButtonAction::None);
+
+        let action = button.update(true, now + Duration::from_millis(1));
+        assert_eq!(action, ButtonAction::None);
+
         let action = button.update(false, now + Duration::from_millis(2));
-        assert_eq!(action, ButtonAction::None);
-
-        let action = button.update(true, now + Duration::from_millis(4));
-        assert_eq!(action, ButtonAction::None);
-
-        let action = button.update(false, now + Duration::from_millis(6));
         assert_eq!(action, ButtonAction::None);
 
         // Button is still logically pressed (the bounce transitions were

@@ -9,6 +9,7 @@
 #![no_std]
 
 pub mod arduventure;
+pub mod ardynia;
 pub mod blockdude;
 pub mod celeste;
 pub mod celeste2;
@@ -59,10 +60,11 @@ pub enum GameId {
     Minesweeper,
     Arduventure,
     Celeste2,
+    Ardynia,
 }
 
 impl GameId {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 10;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -76,6 +78,7 @@ impl GameId {
         Self::Minesweeper,
         Self::Arduventure,
         Self::Celeste2,
+        Self::Ardynia,
     ];
 
     pub fn index(self) -> usize {
@@ -89,6 +92,7 @@ impl GameId {
             Self::Minesweeper => 6,
             Self::Arduventure => 7,
             Self::Celeste2 => 8,
+            Self::Ardynia => 9,
         }
     }
 
@@ -140,6 +144,11 @@ impl GameId {
                 sub_unit: "",
                 show_level: false,
             },
+            Self::Ardynia => ScoresMeta {
+                header: b"ARDYNIA",
+                sub_unit: "",
+                show_level: false,
+            },
         }
     }
 
@@ -158,7 +167,7 @@ impl GameId {
             Self::Minesweeper => &[Start, Options],
             // No start menu — these go straight to their own title screen
             // inside GamePlay (see the Games-list dispatch in renderer.rs).
-            Self::Celeste | Self::Arduventure | Self::Celeste2 => &[],
+            Self::Celeste | Self::Arduventure | Self::Celeste2 | Self::Ardynia => &[],
         }
     }
 }

@@ -309,7 +309,7 @@ pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
-/// a points table, and Celeste/Celeste2/Arduventure use save slots.
+/// a points table, and Celeste/Celeste2/Arduventure/Ardynia use save data.
 pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
     match game {
         supren_games::GameId::Tetris => Some(GAME_SCORES_KEY),
@@ -320,7 +320,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         supren_games::GameId::BlockDude
         | supren_games::GameId::Celeste
         | supren_games::GameId::Celeste2
-        | supren_games::GameId::Arduventure => None,
+        | supren_games::GameId::Arduventure
+        | supren_games::GameId::Ardynia => None,
     }
 }
 

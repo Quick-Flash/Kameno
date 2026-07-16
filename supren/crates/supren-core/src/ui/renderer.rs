@@ -180,7 +180,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     calib_wizard: Option<CalibrationWizard>,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
-    games_focus: FocusState<10>,
+    games_focus: FocusState<11>,
     last_status: Option<(u16, ButtonAction)>,
     buffer_page_kind: [Option<u16>; 2],
     focus_force: [bool; 2],

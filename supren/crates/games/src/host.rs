@@ -165,6 +165,7 @@ enum ActiveGame {
     Celeste(crate::celeste::session::CelesteLive),
     Celeste2(crate::celeste2::session::Celeste2Live),
     Arduventure(crate::arduventure::session::ArduventureLive),
+    Ardynia(crate::ardynia::session::ArdyniaLive),
 }
 
 // ── GamesHost ─────────────────────────────────────────────────────────
@@ -554,6 +555,7 @@ impl GamesHost {
             GameId::Arduventure => ActiveGame::Arduventure(
                 crate::arduventure::session::ArduventureLive::new(&self.persisted.arduventure),
             ),
+            GameId::Ardynia => ActiveGame::Ardynia(crate::ardynia::session::ArdyniaLive::new()),
         };
     }
 
@@ -588,6 +590,7 @@ impl GamesHost {
             ActiveGame::Celeste(live) => live.is_frozen(),
             ActiveGame::Celeste2(live) => live.is_frozen(),
             ActiveGame::Arduventure(live) => live.is_frozen(),
+            ActiveGame::Ardynia(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -604,6 +607,7 @@ impl GamesHost {
             ActiveGame::Celeste(live) => live.visual_key(now_ms),
             ActiveGame::Celeste2(live) => live.visual_key(now_ms),
             ActiveGame::Arduventure(live) => live.visual_key(now_ms),
+            ActiveGame::Ardynia(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -631,6 +635,7 @@ impl GamesHost {
             ActiveGame::Celeste(live) => live.handle_input(c, &mut self.persisted.celeste),
             ActiveGame::Celeste2(live) => live.handle_input(c, &mut self.persisted.celeste2),
             ActiveGame::Arduventure(live) => live.handle_input(c),
+            ActiveGame::Ardynia(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -681,6 +686,7 @@ impl GamesHost {
                 HostRequest::None
             }
             ActiveGame::Arduventure(live) => live.tick(now_ms),
+            ActiveGame::Ardynia(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         if matches!(request, HostRequest::Quit) {
