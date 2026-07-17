@@ -22,6 +22,7 @@ define_settings! {
         startup_time_ms: u16 = 3000 in 0..=10000,
         animation_time_ms: u16 = 2000 in 0..=5000,
         overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO find more valid clock settings
+        alt_main_menu: bool = false,
     }
 
     pub struct Profile {

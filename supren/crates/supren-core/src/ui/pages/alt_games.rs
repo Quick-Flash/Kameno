@@ -1,0 +1,66 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Alt-UI version of `games` (the games list) — see `alt_common`'s module
+//! doc for the shared mechanics this delegates to.
+
+use embedded_graphics::draw_target::DrawTarget;
+use embedded_graphics::pixelcolor::Rgb565;
+use supren_games::GameId;
+
+use crate::ui::display::RawPixelBytes;
+use crate::ui::pages::alt_common;
+
+pub const ITEM_COUNT: usize = 11;
+const LABELS: [&str; ITEM_COUNT] = [
+    "Tetris",
+    "Snake",
+    "2048",
+    "Uncle Worm",
+    "Block Dude",
+    "Celeste",
+    "Celeste 2",
+    "Minesweeper",
+    "Arduventure",
+    "Ardynia",
+    "Back",
+];
+
+/// Which game each of the first 10 items launches. Index 10 (`Back`) has
+/// no `GameId` — input handling special-cases that index directly rather
+/// than needing a sentinel value here (mirrors `games::Dest::Back`).
+pub const DESTINATIONS: [GameId; ITEM_COUNT - 1] = [
+    GameId::Tetris,
+    GameId::Snake,
+    GameId::Game2048,
+    GameId::UncleWorm,
+    GameId::BlockDude,
+    GameId::Celeste,
+    GameId::Celeste2,
+    GameId::Minesweeper,
+    GameId::Arduventure,
+    GameId::Ardynia,
+];
+
+#[allow(clippy::too_many_arguments)]
+pub fn render<D>(
+    display: &mut D,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    force_full: bool,
+) -> (i32, i32)
+where
+    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+{
+    alt_common::render_list(
+        display,
+        "GAMES",
+        &LABELS,
+        position_scaled,
+        bounce_position_scaled,
+        selected,
+        force_full,
+    )
+}

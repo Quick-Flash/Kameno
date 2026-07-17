@@ -17,6 +17,11 @@
 //! has to stay here (orphan rule — see its doc comment).
 
 pub mod about;
+pub mod alt_about;
+pub mod alt_common;
+pub mod alt_games;
+pub mod alt_nav_menu;
+pub mod alt_settings;
 pub mod calibration;
 pub mod games;
 pub mod main_menu;

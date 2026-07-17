@@ -20,8 +20,8 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, games as games_menu, main_menu, nav_menu, profile_select,
-    settings, settings_group, startup,
+    about, alt_about, alt_common, alt_games, alt_nav_menu, alt_settings, calibration as page_cal,
+    games as games_menu, main_menu, nav_menu, profile_select, settings, settings_group, startup,
 };
 use supren_games::plugin::GameControls;
 use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
@@ -178,6 +178,14 @@ pub use supren_games::host::PendingGameData;
 pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize> {
     menu_system: MenuSystem,
     calib_wizard: Option<CalibrationWizard>,
+    /// Selection/scroll-animation state shared by all four `alt_main_menu`
+    /// pages (`alt_nav_menu`/`alt_settings`/`alt_games`; `alt_about` has
+    /// no item list) — bypasses `FocusState` entirely, see `alt_common`'s
+    /// module doc. Only one of the four pages is ever active at once, so
+    /// one shared instance is enough; reset on fresh entry to whichever
+    /// page is next (see the `MenuState::Menu`-entry reset block below,
+    /// mirrored for Settings/Games).
+    alt_menu_anim: alt_common::AltMenuAnim,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
     games_focus: FocusState<11>,
@@ -289,6 +297,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         Self {
             menu_system: MenuSystem::new(),
             calib_wizard: None,
+            alt_menu_anim: alt_common::AltMenuAnim::new(alt_nav_menu::ITEM_COUNT),
             menu_focus: FocusState::new(),
             settings_focus: FocusState::new(),
             games_focus: FocusState::new(),
@@ -411,6 +420,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         ) {
             self.buffer_page_kind = [None, None];
         }
+        // `alt_main_menu` may have just been toggled — force a repaint so
+        // the current page switches between its widget-based and alt-UI
+        // rendering on the spot rather than waiting for the next
+        // navigation away and back.
+        if matches!(
+            self.menu_system.current_page,
+            MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::About
+        ) {
+            self.buffer_page_kind = [None, None];
+        }
     }
 
     pub fn take_pending_setting(&mut self) -> Option<(u16, [u8; settings_group::EDIT_BYTES_LEN])> {
@@ -482,10 +501,40 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             return out.redraw;
         }
 
+        // Calibration owns input entirely via `feed_raw_io` (raw GPIO/
+        // MCP23017 samples, unmapped — see `calibration.rs`). `controls`
+        // here is built from the *old*, currently-stored button mapping
+        // (`RadioIO::update` runs every poll regardless of page), so
+        // running it through `handle_ui_controls` would let a physical
+        // button the old mapping happens to call `center`/`start` trigger
+        // the global "open menu" shortcut mid-calibration — exiting the
+        // wizard on an input it's specifically there to relearn. Bypass
+        // entirely, same shape as the self-contained-games check above.
+        // Calibration's own redraw is already driven independently
+        // (`should_render`'s `continuous` set includes it), so no menu
+        // action is needed here to keep it live.
+        if matches!(prev_page, MenuState::Calibration) {
+            return false;
+        }
+
         let action = handle_ui_controls(&mut self.menu_system, controls);
         let acted = !matches!(action, MenuAction::None);
 
         match (prev_page, action) {
+            (MenuState::Menu, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
+                self.alt_menu_anim.focus_next();
+            }
+            (MenuState::Menu, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
+                self.alt_menu_anim.focus_prev();
+            }
+            (MenuState::Menu, MenuAction::FocusTrigger) if self.settings_gs.alt_main_menu => {
+                let idx = self.alt_menu_anim.selected();
+                if idx == alt_nav_menu::ITEM_COUNT - 1 {
+                    self.menu_system.exit_menu();
+                } else {
+                    self.menu_system.goto_page(alt_nav_menu::DESTINATIONS[idx]);
+                }
+            }
             (MenuState::Menu, MenuAction::FocusNext) if self.menu_focus.focus_next() => {
                 self.focus_force = [true, true];
             }
@@ -496,6 +545,39 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.menu_focus.trigger_focus();
                 self.focus_force = [true, true];
             }
+            (MenuState::Settings, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
+                self.alt_menu_anim.focus_next();
+            }
+            (MenuState::Settings, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
+                self.alt_menu_anim.focus_prev();
+            }
+            (MenuState::Settings, MenuAction::FocusTrigger) if self.settings_gs.alt_main_menu => {
+                let idx = self.alt_menu_anim.selected();
+                if idx == alt_settings::SWITCH_PROFILE_INDEX {
+                    // Same setup as the `OpenProfileSelect` shortcut
+                    // (hold-right on the widget-based page) below — this
+                    // is a real, visible list item for it instead.
+                    self.psel_return_page = MenuState::Settings;
+                    self.psel_selected = self.active_profile_idx;
+                    self.psel_scroll = self.active_profile_idx.saturating_sub(10);
+                    self.update_psel_scroll();
+                    self.psel_mark((0, DISPLAY_HEIGHT));
+                    self.request_profile_names = true;
+                    self.menu_system.goto_page(MenuState::ProfileSelect);
+                } else {
+                    let dest = alt_settings::DESTINATIONS[idx];
+                    if let MenuState::SettingsGroup(_) = dest {
+                        // Reset sub-page state on entry — mirrors the
+                        // widget-based `MenuState::Settings` arm elsewhere
+                        // in this function.
+                        self.sgrp_selected = 0;
+                        self.sgrp_scroll = 0;
+                        self.sgrp_editing = false;
+                        self.sgrp_category = None;
+                    }
+                    self.menu_system.goto_page(dest);
+                }
+            }
             (MenuState::Settings, MenuAction::FocusNext) if self.settings_focus.focus_next() => {
                 self.settings_focus_force = [true, true];
             }
@@ -505,6 +587,22 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             (MenuState::Settings, MenuAction::FocusTrigger) => {
                 self.settings_focus.trigger_focus();
                 self.settings_focus_force = [true, true];
+            }
+            (MenuState::Games, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
+                self.alt_menu_anim.focus_next();
+            }
+            (MenuState::Games, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
+                self.alt_menu_anim.focus_prev();
+            }
+            (MenuState::Games, MenuAction::FocusTrigger) if self.settings_gs.alt_main_menu => {
+                let idx = self.alt_menu_anim.selected();
+                if idx == alt_games::ITEM_COUNT - 1 {
+                    self.menu_system.goto_page(MenuState::Menu);
+                } else {
+                    self.games_host.enter_game(alt_games::DESTINATIONS[idx]);
+                    self.menu_system.goto_page(MenuState::GamePlay);
+                    self.games_focus.clear_focus();
+                }
             }
             (MenuState::Games, MenuAction::FocusNext) if self.games_focus.focus_next() => {
                 self.games_focus_force = [true, true];
@@ -650,16 +748,19 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             && !matches!(prev_page, MenuState::Menu)
         {
             self.menu_focus.clear_focus();
+            self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_nav_menu::ITEM_COUNT);
         }
         if matches!(self.menu_system.current_page, MenuState::Settings)
             && !matches!(prev_page, MenuState::Settings)
         {
             self.settings_focus.clear_focus();
+            self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_settings::ITEM_COUNT);
         }
         if matches!(self.menu_system.current_page, MenuState::Games)
             && !matches!(prev_page, MenuState::Games)
         {
             self.games_focus.clear_focus();
+            self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_games::ITEM_COUNT);
         }
         // A non-`None` action always did something; a `None` action still
         // matters if it changed pages (open/close menu, back).
@@ -1056,10 +1157,16 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 
     pub fn should_render(&self, back_is_a: bool) -> bool {
+        let alt_menu_animating = matches!(
+            self.menu_system.current_page,
+            MenuState::Menu | MenuState::Settings | MenuState::Games
+        ) && self.settings_gs.alt_main_menu
+            && self.alt_menu_anim.is_animating();
         let continuous = matches!(
             self.menu_system.current_page,
             MenuState::Startup { .. } | MenuState::MainMenu | MenuState::Calibration
-        ) || self.sgrp_editing_text();
+        ) || self.sgrp_editing_text()
+            || alt_menu_animating;
         let back_idx = usize::from(!back_is_a);
         let stale_buffer =
             self.buffer_page_kind[back_idx] != Some(self.menu_system.current_page.page_id());
@@ -1114,6 +1221,56 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             );
             self.startup_buf_quetzal_y[back_idx] = Some(current_y);
             self.buffer_page_kind[back_idx] = Some(current_page.page_id());
+            return Some(dirty);
+        }
+
+        // Direct-draw, like `Startup` above — bypasses the `Ui`/widget
+        // machinery entirely (background image + hand-placed text, no
+        // `Button`/`Label`), so it never reaches the `back_page_ws`/`Ui`
+        // block below. See `alt_common`'s module doc.
+        if self.settings_gs.alt_main_menu
+            && matches!(
+                current_page,
+                MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::About
+            )
+        {
+            let page_id = current_page.page_id();
+            // First time *this* ping-ponged buffer shows the page (it may
+            // still hold whatever page was drawn into it before) needs a
+            // full repaint; every other animating frame only touches the
+            // rows the items actually occupy — see
+            // `alt_common::render_list`'s doc comment for why that
+            // distinction matters here.
+            let force_full = self.buffer_page_kind[back_idx] != Some(page_id);
+            let dirty = match current_page {
+                MenuState::Menu => {
+                    let selected = self.alt_menu_anim.selected();
+                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    alt_nav_menu::render(fbuf, position, bounce, selected, force_full)
+                }
+                MenuState::Settings => {
+                    let selected = self.alt_menu_anim.selected();
+                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    let active_name = self.settings_profile.name_str();
+                    alt_settings::render(
+                        fbuf,
+                        position,
+                        bounce,
+                        selected,
+                        self.active_profile_idx,
+                        active_name,
+                        force_full,
+                    )
+                }
+                MenuState::Games => {
+                    let selected = self.alt_menu_anim.selected();
+                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    alt_games::render(fbuf, position, bounce, selected, force_full)
+                }
+                MenuState::About => alt_about::render(fbuf),
+                _ => unreachable!(),
+            };
+            self.buffer_page_kind[back_idx] = Some(page_id);
             return Some(dirty);
         }
 

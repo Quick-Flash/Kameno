@@ -240,11 +240,18 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        // `MenuState::GamePlay` also falls through to this generic arm —
-        // self-contained games (`GamesHost`) consume all input themselves
-        // while active, so `handle_ui_controls` is never even called with
-        // `GamePlay` as the current page (see `Renderer::handle_input`'s
-        // early return). Nothing left to special-case here for it.
+        // `MenuState::GamePlay` and `MenuState::Calibration` also fall
+        // through to this generic arm on paper — but both are given an
+        // early return in `Renderer::handle_input` before this function is
+        // ever called, so neither actually reaches here in practice.
+        // GamePlay: self-contained games (`GamesHost`) consume all input
+        // themselves while active. Calibration: it owns input entirely via
+        // raw (unmapped) GPIO samples fed through `feed_raw_io` — running
+        // *mapped* `UIControls` through this match would let a physical
+        // button the *old* stored mapping happens to call `center`/`start`
+        // trigger the "open menu" shortcut below mid-calibration, exiting
+        // the wizard on the very input it's there to relearn. Nothing left
+        // to special-case here for either.
         _ => {
             if ui_controls.center == ButtonAction::Held
                 || ui_controls.start == ButtonAction::Pressed
