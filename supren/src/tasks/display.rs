@@ -2,13 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
-
 use crate::boards::{
-    THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT, all_setting_descriptors,
-    dispatch_apply_setting, dispatch_get, get_cached_active_profiles, get_cached_global_settings,
-    get_cached_hardware_settings, load_instance_into_cache, update_and_queue_hardware_settings,
+    all_setting_descriptors, dispatch_apply_setting, dispatch_get, get_cached_active_profiles,
+    get_cached_global_settings, get_cached_hardware_settings, load_instance_into_cache,
+    update_and_queue_hardware_settings,
 };
 use crate::bus::AnySpiBus;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
@@ -30,7 +27,7 @@ use lcd_async::options::{ColorInversion, Orientation, Rotation};
 use lcd_async::raw_framebuf::RawFrameBuf;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{
-    DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, supren_canvas_color, supren_style,
+    DISPLAY_HEIGHT, DISPLAY_WIDTH, supren_canvas_color, supren_style,
 };
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
@@ -38,14 +35,6 @@ use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
 use task_runtime::task_handle::TaskHandle;
-
-use crate::tasks::main_loop::DISPLAY_CHANNEL;
-
-pub type DisplayChannel = Channel<
-    CriticalSectionRawMutex,
-    DisplayData<TWO_POS_SWITCH_MAX_COUNT, THREE_POS_SWITCH_MAX_COUNT>,
-    2,
->;
 
 // Two full-frame Rgb565 framebuffers, owned exclusively by the display task
 // and ping-ponged: one streams to the panel over SPI while the other is
@@ -162,15 +151,8 @@ pub async fn display_task(
     let style = supren_style();
     let canvas_color = supren_canvas_color();
 
-    let mut renderer = UiRenderer::<
-        TOTAL_TASKS,
-        TOTAL_CORES,
-        TWO_POS_SWITCH_MAX_COUNT,
-        THREE_POS_SWITCH_MAX_COUNT,
-    >::new();
+    let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new();
 
-    let main_loop_receiver = DISPLAY_CHANNEL.receiver();
-    let mut data = main_loop_receiver.receive().await;
     let mut last_cpu_stats: CpuStats<TOTAL_TASKS, TOTAL_CORES> = CpuStats::new();
 
     renderer.set_descriptor_table(all_setting_descriptors());
@@ -238,10 +220,6 @@ pub async fn display_task(
                     renderer.feed_raw_io(raw, embassy_time::Instant::now().as_millis());
                 }
             }
-        }
-
-        if let Ok(new_data) = main_loop_receiver.try_receive() {
-            data = new_data;
         }
 
         let cpu_stats_updated = if let Some(fresh) = CPU_STATE.try_take() {
@@ -426,7 +404,6 @@ pub async fn display_task(
                     renderer.render(
                         &mut back_fbuf,
                         true,
-                        &data,
                         &last_cpu_stats,
                         cpu_stats_updated,
                         &style,
@@ -527,7 +504,6 @@ pub async fn display_task(
                             renderer.render(
                                 &mut back_fbuf,
                                 back_is_a,
-                                &data,
                                 &last_cpu_stats,
                                 cpu_stats_updated,
                                 &style,

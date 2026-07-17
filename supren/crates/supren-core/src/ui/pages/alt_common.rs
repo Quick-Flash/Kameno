@@ -34,7 +34,7 @@ use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
 /// Brighter than the rest of the UI's `TOKYO_FG` (a soft lavender-blue) —
 /// over a busy photographic background, pure white reads much more
 /// clearly than the muted theme foreground does over a flat panel color.
-const TEXT_COLOR: Rgb565 = rgb565!(0xFFFFFF);
+pub(super) const TEXT_COLOR: Rgb565 = rgb565!(0xFFFFFF);
 
 /// Background artwork — swap this file for different art with no code
 /// changes. Must stay exactly `DISPLAY_WIDTH * DISPLAY_HEIGHT * 2` bytes,
@@ -42,19 +42,19 @@ const TEXT_COLOR: Rgb565 = rgb565!(0xFFFFFF);
 /// elsewhere in this codebase, e.g. `crates/games/src/blockdude/theme.rs`).
 static BACKGROUND: &[u8] = include_bytes!("../../../../../../assets/alt_menu_bg.raw");
 
-const FONT_SMALL: UiFont<'static> = &[&FONT_6X10];
-const FONT_LARGE: UiFont<'static> = &[&FONT_10X20];
+pub(super) const FONT_SMALL: UiFont<'static> = &[&FONT_6X10];
+pub(super) const FONT_LARGE: UiFont<'static> = &[&FONT_10X20];
 
-const ROW_HEIGHT: i32 = 22;
-const CENTER_Y: i32 = DISPLAY_HEIGHT / 2;
-const LEFT_X: i32 = 18;
+pub(super) const ROW_HEIGHT: i32 = 22;
+pub(super) const CENTER_Y: i32 = DISPLAY_HEIGHT / 2;
+pub(super) const LEFT_X: i32 = 18;
 // The full glide duration. The size swap is instant (see `render_list`'s
 // per-item loop) the moment a transition starts, so this is purely how
 // long the list keeps easing into its resting position afterward — giving
 // the scroll some weight instead of everything snapping together.
 const TRANSITION_MS: u64 = 650;
-const BYTES_PER_PX: i32 = 2;
-const ROW_STRIDE: i32 = DISPLAY_WIDTH * BYTES_PER_PX;
+pub(super) const BYTES_PER_PX: i32 = 2;
+pub(super) const ROW_STRIDE: i32 = DISPLAY_WIDTH * BYTES_PER_PX;
 // Margin around each item's baseline the background gets redrawn/text gets
 // drawn within — needs to cover the tallest glyph's ascent/descent
 // (`FONT_LARGE` is 20px tall) plus how far an item can move between this
@@ -63,15 +63,15 @@ const ROW_STRIDE: i32 = DISPLAY_WIDTH * BYTES_PER_PX;
 // `ROW_HEIGHT`: it only needs to cover glyph height + motion, not a full
 // row's spacing, so keeping it fixed (rather than shrinking/growing with
 // row spacing) keeps the per-frame redraw band as tight as it can be.
-const ITEM_MARGIN: i32 = 24;
+pub(super) const ITEM_MARGIN: i32 = 24;
 
-const TITLE_Y: i32 = 30;
+pub(super) const TITLE_Y: i32 = 30;
 // Covers TITLE_FONT's height (20px) plus a little breathing room — the
 // title never moves, but it's still redrawn/reported dirty every frame
 // (not just on `force_full`) since a tight per-item `occupied_band` can,
 // for a long list, legitimately reach all the way up to row 0 and would
 // otherwise paint over it without redrawing the text back on top.
-const TITLE_MARGIN: i32 = 20;
+pub(super) const TITLE_MARGIN: i32 = 20;
 
 /// Renders a page's background + title + item list, positioned and sized
 /// from `position_scaled`/`bounce_position_scaled` (the animated
@@ -111,10 +111,10 @@ where
         (0, DISPLAY_HEIGHT)
     } else {
         let (item_y0, item_y1) = occupied_band(
+            labels.len(),
+            selected,
             position_scaled,
             bounce_position_scaled,
-            selected,
-            labels.len(),
         );
         let title_y0 = (TITLE_Y - TITLE_MARGIN).clamp(0, DISPLAY_HEIGHT);
         let title_y1 = (TITLE_Y + TITLE_MARGIN).clamp(0, DISPLAY_HEIGHT);
@@ -187,7 +187,7 @@ where
     (0, DISPLAY_HEIGHT)
 }
 
-fn draw_title<D>(display: &mut D, title: &str)
+pub(super) fn draw_title<D>(display: &mut D, title: &str)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -208,11 +208,11 @@ where
 /// this range and don't widen it. `selected` uses `bounce_position_scaled`
 /// (its overshoot can briefly reach a couple px further than the flat
 /// motion would), matching `render_list`'s own per-item position choice.
-fn occupied_band(
+pub(super) fn occupied_band(
+    item_count: usize,
+    selected: usize,
     position_scaled: i32,
     bounce_position_scaled: i32,
-    selected: usize,
-    item_count: usize,
 ) -> (i32, i32) {
     let mut min_y = i32::MAX;
     let mut max_y = i32::MIN;
@@ -238,7 +238,7 @@ fn occupied_band(
 /// `embedded_graphics::image::Image::draw`. `BACKGROUND` and the
 /// framebuffer share the same RGB565-big-endian, `DISPLAY_WIDTH`-stride
 /// layout, so each row is one `copy_from_slice`.
-fn blit_background_rows<D: RawPixelBytes>(display: &mut D, y0: i32, y1: i32) {
+pub(super) fn blit_background_rows<D: RawPixelBytes>(display: &mut D, y0: i32, y1: i32) {
     let dst_stride = display.width_px() * BYTES_PER_PX as usize;
     let dst = display.as_mut_rgb565_bytes();
     let row_len = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
@@ -271,10 +271,15 @@ pub struct AltMenuAnim {
 
 impl AltMenuAnim {
     pub fn new(item_count: usize) -> Self {
+        Self::new_at(item_count, 0)
+    }
+
+    pub fn new_at(item_count: usize, initial: usize) -> Self {
+        let pos = initial as i32 * ANIM_SCALE;
         Self {
-            selected: 0,
+            selected: initial,
             item_count,
-            anim: Anim::new(0, 0, core::time::Duration::from_millis(TRANSITION_MS)),
+            anim: Anim::new(pos, pos, core::time::Duration::from_millis(TRANSITION_MS)),
             anim_start: Instant::now(),
             animating: false,
         }

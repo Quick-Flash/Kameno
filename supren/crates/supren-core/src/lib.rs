@@ -19,4 +19,3 @@ pub use io::{
     ThreePosSwitchPosition, TrimButtons, TwoPosSwitchPosition, UIControls,
 };
 pub use settings::*;
-pub use ui::display::DisplayData;

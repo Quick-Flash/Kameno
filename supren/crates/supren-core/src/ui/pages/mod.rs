@@ -5,7 +5,7 @@
 //! One module per non-game `MenuState` page — each owns its own render
 //! function and whatever rendering-only helpers (text layout, formatting
 //! macros, images) only it needs. Region layout (`RegionId`), shared
-//! theme colors/fonts, and `DisplayData` stay in `super::display`:
+//! theme colors/fonts stay in `super::display`:
 //! matrix-gui needs one `RegionId` space across all pages (they share
 //! `WidgetStates`/`RenderState`), and a shared `Style` is what makes the
 //! theme swappable as a unit.
@@ -20,8 +20,11 @@ pub mod about;
 pub mod alt_about;
 pub mod alt_common;
 pub mod alt_games;
+pub mod alt_main_menu;
 pub mod alt_nav_menu;
+pub mod alt_profile_select;
 pub mod alt_settings;
+pub mod alt_settings_group;
 pub mod calibration;
 pub mod games;
 pub mod main_menu;

@@ -70,7 +70,7 @@ pub fn row_band(view_a: usize, view_b: usize) -> (i32, i32) {
     (LIST_TOP + lo * ROW_H, LIST_TOP + (hi + 1) * ROW_H)
 }
 
-fn group_title(group_id: u8) -> &'static str {
+pub(super) fn group_title(group_id: u8) -> &'static str {
     match group_id {
         0 => "GLOBAL SETTINGS",
         1 => "PROFILE",
@@ -419,7 +419,7 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
     }
 }
 
-fn fmt_value(desc: &SettingDescriptor, bytes: &[u8], out: &mut String<16>) {
+pub(super) fn fmt_value(desc: &SettingDescriptor, bytes: &[u8], out: &mut String<16>) {
     let offset = desc.field_offset as usize;
     if offset >= bytes.len() {
         let _ = out.push('?');
@@ -506,7 +506,7 @@ fn fmt_value(desc: &SettingDescriptor, bytes: &[u8], out: &mut String<16>) {
     }
 }
 
-fn fmt_edit_value(
+pub(super) fn fmt_edit_value(
     desc: &SettingDescriptor,
     edit_bytes: &[u8; EDIT_BYTES_LEN],
     out: &mut String<16>,

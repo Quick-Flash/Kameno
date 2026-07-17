@@ -9,8 +9,6 @@ use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
 
-use crate::io::RadioIOState;
-
 pub const DISPLAY_WIDTH: i32 = 240;
 pub const DISPLAY_HEIGHT: i32 = 320;
 
@@ -107,13 +105,4 @@ pub(crate) const ACCENT_TITLE: Rgb565 = TOKYO_BLUE;
 /// genuine text-to-background margin.
 pub fn panel_bg_style() -> PrimitiveStyle<Rgb565> {
     PrimitiveStyleBuilder::new().fill_color(TOKYO_BG).build()
-}
-
-/// Display update message
-#[derive(Clone, Copy)]
-pub struct DisplayData<const N2: usize, const N3: usize> {
-    pub counter: u32,
-    pub target_fps: u16,
-    pub target_frame_us: u64,
-    pub io_state: RadioIOState<N2, N3>,
 }

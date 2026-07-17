@@ -14,7 +14,7 @@ use crate::ui::pages::alt_common;
 
 pub const ITEM_COUNT: usize = 6;
 const LABELS: [&str; ITEM_COUNT] = [
-    "Main Menu",
+    "CPU Usage",
     "Calibration",
     "Settings",
     "Games",

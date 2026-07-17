@@ -9,8 +9,7 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use matrix_gui::prelude::*;
 
-use crate::io::ButtonAction;
-use crate::ui::display::{ACCENT_TITLE, BODY_FONT, DisplayData, TITLE_FONT, panel_bg_style};
+use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, panel_bg_style};
 use task_runtime::cpu_monitor::CpuStats;
 
 matrix_gui::free_form_region!(
@@ -46,9 +45,10 @@ macro_rules! format_percent {
     }};
 }
 
-pub fn render<D, const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>(
+pub fn render<D, const TASKS: usize, const CORES: usize>(
     ui: &mut Ui<'_, D, Rgb565>,
-    data: &DisplayData<N2, N3>,
+    frame_count: u32,
+    target_fps: u16,
     cpu_stats: &CpuStats<TASKS, CORES>,
 ) where
     D: DrawTarget<Color = Rgb565>,
@@ -123,7 +123,7 @@ pub fn render<D, const TASKS: usize, const CORES: usize, const N2: usize, const 
     ui.draw(&COUNTER.rectangle().into_styled(panel_bg_style()))
         .ok();
     let mut counter: String<32> = String::new();
-    let _ = writeln!(counter, "Count: {}", data.counter);
+    let _ = writeln!(counter, "Count: {}", frame_count);
     ui.add(
         PlainText::new(COUNTER, &counter)
             .with_font(BODY_FONT)
@@ -134,17 +134,7 @@ pub fn render<D, const TASKS: usize, const CORES: usize, const N2: usize, const 
         ui.draw(&STATUS.rectangle().into_styled(panel_bg_style()))
             .ok();
         let mut status: String<64> = String::new();
-        let _ = writeln!(status, "Target: {} FPS", data.target_fps);
-        let left_state = match data.io_state.ui.left {
-            ButtonAction::None => "left none",
-            ButtonAction::Pressed => "left pressed",
-            ButtonAction::Released => "left released",
-            ButtonAction::Tapped => "left tapped",
-            ButtonAction::DoubleTapped => "left double tapped",
-            ButtonAction::Held => "left held",
-            ButtonAction::HeldRepeating => "left held repeating",
-        };
-        let _ = writeln!(status, "{left_state}");
+        let _ = writeln!(status, "Target: {} FPS", target_fps);
         ui.add(
             PlainText::new(STATUS, &status)
                 .with_font(BODY_FONT)

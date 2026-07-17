@@ -44,7 +44,7 @@ where
 
     ui.set_focus_state(focus_state);
 
-    if ui.add(Button::new(BTN_MAIN, "Main Menu")).is_clicked() {
+    if ui.add(Button::new(BTN_MAIN, "CPU Usage")).is_clicked() {
         return Some(MenuState::MainMenu);
     }
     if ui

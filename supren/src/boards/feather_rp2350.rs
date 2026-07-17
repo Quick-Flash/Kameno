@@ -286,7 +286,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
 
     // ── Display (ST7789 over SPI) ─────────────────────────────────────────
     let mut spi_config = SpiConfig::default();
-    spi_config.frequency = 80_000_000;
+    spi_config.frequency = 100_000_000;
     spi_config.phase = spi::Phase::CaptureOnFirstTransition;
     spi_config.polarity = spi::Polarity::IdleLow;
     let d = hw.display;

@@ -15,13 +15,15 @@ use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
+use crate::telemetry::SYSTEM_TELEMETRY;
 use crate::ui::display::{
-    DISPLAY_HEIGHT, DISPLAY_WIDTH, DisplayData, RawPixelBytes, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+    DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, alt_about, alt_common, alt_games, alt_nav_menu, alt_settings, calibration as page_cal,
-    games as games_menu, main_menu, nav_menu, profile_select, settings, settings_group, startup,
+    about, alt_about, alt_common, alt_games, alt_main_menu, alt_nav_menu, alt_profile_select,
+    alt_settings, alt_settings_group, calibration as page_cal, games as games_menu, main_menu,
+    nav_menu, profile_select, settings, settings_group, startup,
 };
 use supren_games::plugin::GameControls;
 use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
@@ -175,13 +177,13 @@ impl<const N: usize> PageRenderState<N> {
 /// plain per-game data, defined in `games` alongside `GamesHost`.
 pub use supren_games::host::PendingGameData;
 
-pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize> {
+pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     menu_system: MenuSystem,
     calib_wizard: Option<CalibrationWizard>,
-    /// Selection/scroll-animation state shared by all four `alt_main_menu`
-    /// pages (`alt_nav_menu`/`alt_settings`/`alt_games`; `alt_about` has
-    /// no item list) — bypasses `FocusState` entirely, see `alt_common`'s
-    /// module doc. Only one of the four pages is ever active at once, so
+    /// Selection/scroll-animation state shared by all `alt_main_menu`
+    /// pages (`alt_nav_menu`/`alt_settings`/`alt_games`/`alt_profile_select`;
+    /// `alt_about` has no item list) — bypasses `FocusState` entirely, see
+    /// `alt_common`'s module doc. Only one of these pages is ever active, so
     /// one shared instance is enough; reset on fresh entry to whichever
     /// page is next (see the `MenuState::Menu`-entry reset block below,
     /// mirrored for Settings/Games).
@@ -189,7 +191,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
     games_focus: FocusState<11>,
-    last_status: Option<(u16, ButtonAction)>,
+    last_status: Option<u16>,
     buffer_page_kind: [Option<u16>; 2],
     focus_force: [bool; 2],
     settings_focus_force: [bool; 2],
@@ -290,9 +292,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize, const N2: usize, c
     game_rs: PageRenderState<0>,
 }
 
-impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
-    UiRenderer<TASKS, CORES, N2, N3>
-{
+impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     pub fn new() -> Self {
         Self {
             menu_system: MenuSystem::new(),
@@ -480,13 +480,17 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 self.sgrp_editing,
             );
             self.handle_text_edit_input(g, controls);
-            return before
+            let changed = before
                 != (
                     self.sgrp_edit_bytes,
                     self.sgrp_edit_cursor,
                     self.sgrp_edit_char_selected,
                     self.sgrp_editing,
                 );
+            if changed && self.settings_gs.alt_main_menu {
+                self.buffer_page_kind = [None, None];
+            }
+            return changed;
         }
 
         // Self-contained games (managed by GamesHost) handle ALL their own
@@ -566,7 +570,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     self.menu_system.goto_page(MenuState::ProfileSelect);
                 } else {
                     let dest = alt_settings::DESTINATIONS[idx];
-                    if let MenuState::SettingsGroup(_) = dest {
+                    if let MenuState::SettingsGroup(g) = dest {
                         // Reset sub-page state on entry — mirrors the
                         // widget-based `MenuState::Settings` arm elsewhere
                         // in this function.
@@ -574,6 +578,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         self.sgrp_scroll = 0;
                         self.sgrp_editing = false;
                         self.sgrp_category = None;
+                        let total = alt_settings_group::item_count(
+                            self.descriptor_table,
+                            g,
+                            None,
+                        );
+                        self.alt_menu_anim =
+                            alt_common::AltMenuAnim::new(total);
                     }
                     self.menu_system.goto_page(dest);
                 }
@@ -613,6 +624,115 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             (MenuState::Games, MenuAction::FocusTrigger) => {
                 self.games_focus.trigger_focus();
                 self.games_focus_force = [true, true];
+            }
+
+            (MenuState::SettingsGroup(g), MenuAction::FocusNext)
+                if self.settings_gs.alt_main_menu =>
+            {
+                if self.sgrp_editing {
+                    if let Some(d) = self.sgrp_current_desc(g) {
+                        settings_group::adjust(d, &mut self.sgrp_edit_bytes, 1);
+                    }
+                    self.buffer_page_kind = [None, None];
+                } else {
+                    self.alt_menu_anim.focus_next();
+                    self.sgrp_selected = self.alt_menu_anim.selected();
+                }
+            }
+            (MenuState::SettingsGroup(g), MenuAction::FocusPrev)
+                if self.settings_gs.alt_main_menu =>
+            {
+                if self.sgrp_editing {
+                    if let Some(d) = self.sgrp_current_desc(g) {
+                        settings_group::adjust(d, &mut self.sgrp_edit_bytes, -1);
+                    }
+                    self.buffer_page_kind = [None, None];
+                } else {
+                    self.alt_menu_anim.focus_prev();
+                    self.sgrp_selected = self.alt_menu_anim.selected();
+                }
+            }
+            (MenuState::SettingsGroup(g), MenuAction::FocusTrigger)
+                if self.settings_gs.alt_main_menu =>
+            {
+                if self.sgrp_editing {
+                    self.pending_setting = Some((self.sgrp_edit_id, self.sgrp_edit_bytes));
+                    self.sgrp_editing = false;
+                    self.buffer_page_kind = [None, None];
+                } else {
+                    let total = alt_settings_group::item_count(
+                        self.descriptor_table,
+                        g,
+                        self.sgrp_category,
+                    );
+                    let sel = self.alt_menu_anim.selected();
+                    if sel == alt_settings_group::back_index(total) {
+                        if self.sgrp_category.is_some() {
+                            self.sgrp_category = None;
+                            self.sgrp_selected = 0;
+                            let new_total = alt_settings_group::item_count(
+                                self.descriptor_table,
+                                g,
+                                None,
+                            );
+                            self.alt_menu_anim =
+                                alt_common::AltMenuAnim::new(new_total);
+                        } else {
+                            self.menu_system.goto_page(MenuState::Settings);
+                        }
+                    } else if self.sgrp_in_category_list(g) {
+                        let cats =
+                            settings_group::categories(self.descriptor_table, g);
+                        if let Some((cat, _)) = cats.get(sel) {
+                            self.sgrp_category = Some(*cat);
+                            self.sgrp_selected = 0;
+                            let new_total = alt_settings_group::item_count(
+                                self.descriptor_table,
+                                g,
+                                Some(*cat),
+                            );
+                            self.alt_menu_anim =
+                                alt_common::AltMenuAnim::new(new_total);
+                        }
+                    } else if settings_group::is_editable(g)
+                        && let Some(d) = self.sgrp_current_desc(g)
+                    {
+                        let struct_bytes = self.struct_bytes_for_group(g);
+                        let (bytes, _len) =
+                            settings_group::copy_field(d, struct_bytes);
+                        self.sgrp_edit_bytes = bytes;
+                        self.sgrp_edit_cursor = 0;
+                        self.sgrp_edit_char_selected = false;
+                        self.sgrp_edit_blink_anchor = Instant::now();
+                        self.sgrp_edit_id = d.id;
+                        self.sgrp_editing = true;
+                        self.buffer_page_kind = [None, None];
+                    }
+                }
+            }
+            (MenuState::SettingsGroup(_), MenuAction::MenuBack)
+                if self.settings_gs.alt_main_menu =>
+            {
+                if self.sgrp_editing {
+                    self.sgrp_editing = false;
+                    self.buffer_page_kind = [None, None];
+                } else if self.sgrp_category.is_some() {
+                    self.sgrp_category = None;
+                    self.sgrp_selected = 0;
+                    let g = match self.menu_system.current_page {
+                        MenuState::SettingsGroup(g) => g,
+                        _ => 0,
+                    };
+                    let new_total = alt_settings_group::item_count(
+                        self.descriptor_table,
+                        g,
+                        None,
+                    );
+                    self.alt_menu_anim =
+                        alt_common::AltMenuAnim::new(new_total);
+                } else {
+                    self.menu_system.goto_page(MenuState::Settings);
+                }
             }
 
             (MenuState::SettingsGroup(g), MenuAction::FocusNext) => {
@@ -703,6 +823,32 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                 }
             }
 
+            (MenuState::ProfileSelect, MenuAction::FocusNext)
+                if self.settings_gs.alt_main_menu =>
+            {
+                self.alt_menu_anim.focus_next();
+            }
+            (MenuState::ProfileSelect, MenuAction::FocusPrev)
+                if self.settings_gs.alt_main_menu =>
+            {
+                self.alt_menu_anim.focus_prev();
+            }
+            (MenuState::ProfileSelect, MenuAction::FocusTrigger)
+                if self.settings_gs.alt_main_menu =>
+            {
+                let idx = self.alt_menu_anim.selected();
+                if idx == alt_profile_select::BACK_INDEX {
+                    self.menu_system.goto_page(self.psel_return_page);
+                } else {
+                    self.pending_profile_change = Some(idx as u8);
+                    self.menu_system.goto_page(MenuState::Settings);
+                }
+            }
+            (MenuState::ProfileSelect, MenuAction::MenuBack)
+                if self.settings_gs.alt_main_menu =>
+            {
+                self.menu_system.goto_page(self.psel_return_page);
+            }
             (MenuState::ProfileSelect, MenuAction::FocusNext) => {
                 let total = crate::settings::NUM_PROFILES;
                 let old_sel = self.psel_selected;
@@ -761,6 +907,15 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         {
             self.games_focus.clear_focus();
             self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_games::ITEM_COUNT);
+        }
+        if matches!(self.menu_system.current_page, MenuState::ProfileSelect)
+            && !matches!(prev_page, MenuState::ProfileSelect)
+            && self.settings_gs.alt_main_menu
+        {
+            self.alt_menu_anim = alt_common::AltMenuAnim::new_at(
+                alt_profile_select::ITEM_COUNT,
+                self.active_profile_idx as usize,
+            );
         }
         // A non-`None` action always did something; a `None` action still
         // matters if it changed pages (open/close menu, back).
@@ -1159,7 +1314,11 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     pub fn should_render(&self, back_is_a: bool) -> bool {
         let alt_menu_animating = matches!(
             self.menu_system.current_page,
-            MenuState::Menu | MenuState::Settings | MenuState::Games
+            MenuState::Menu
+                | MenuState::Settings
+                | MenuState::Games
+                | MenuState::ProfileSelect
+                | MenuState::SettingsGroup(_)
         ) && self.settings_gs.alt_main_menu
             && self.alt_menu_anim.is_animating();
         let continuous = matches!(
@@ -1182,7 +1341,8 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// double-buffered render/transmit overlap. When true, `render` is always
     /// called with `back_is_a = true` (buffer index 0).
     pub fn wants_single_buffer(&self) -> bool {
-        matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
+        (matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
+            && !self.settings_gs.alt_main_menu)
             || self.games_host.wants_single_buffer()
     }
 
@@ -1192,6 +1352,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     /// but must not enable scrolling.
     pub fn wants_hw_scroll(&self) -> bool {
         matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
+            && !self.settings_gs.alt_main_menu
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1199,7 +1360,6 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         &mut self,
         fbuf: &mut D,
         back_is_a: bool,
-        data: &DisplayData<N2, N3>,
         cpu_stats: &CpuStats<TASKS, CORES>,
         cpu_stats_updated: bool,
         style: &Style<Rgb565>,
@@ -1231,7 +1391,13 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         if self.settings_gs.alt_main_menu
             && matches!(
                 current_page,
-                MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::About
+                MenuState::Menu
+                    | MenuState::Settings
+                    | MenuState::Games
+                    | MenuState::About
+                    | MenuState::MainMenu
+                    | MenuState::ProfileSelect
+                    | MenuState::SettingsGroup(_)
             )
         {
             let page_id = current_page.page_id();
@@ -1268,6 +1434,60 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                     alt_games::render(fbuf, position, bounce, selected, force_full)
                 }
                 MenuState::About => alt_about::render(fbuf),
+                MenuState::MainMenu => {
+                    if force_full || cpu_stats_updated {
+                        alt_main_menu::render::<_, TASKS, CORES>(
+                            fbuf,
+                            cpu_stats,
+                            force_full,
+                        )
+                    } else {
+                        (0, 0)
+                    }
+                }
+                MenuState::ProfileSelect => {
+                    let selected = self.alt_menu_anim.selected();
+                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    let active_name = self.settings_profile.name_str();
+                    alt_profile_select::render(
+                        fbuf,
+                        position,
+                        bounce,
+                        selected,
+                        self.active_profile_idx,
+                        active_name,
+                        &self.profile_names,
+                        force_full,
+                    )
+                }
+                MenuState::SettingsGroup(g) => {
+                    let selected = self.alt_menu_anim.selected();
+                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    let total = alt_settings_group::item_count(
+                        self.descriptor_table, g, self.sgrp_category,
+                    );
+                    let cursor_blink_on = self.sgrp_edit_char_selected
+                        || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
+                            .is_multiple_of(2);
+                    alt_settings_group::render(
+                        fbuf,
+                        g,
+                        self.sgrp_category,
+                        self.descriptor_table,
+                        &self.settings_gs,
+                        &self.settings_profile,
+                        &self.hw_bytes[..self.hw_bytes_len],
+                        position,
+                        bounce,
+                        selected,
+                        total,
+                        self.sgrp_editing,
+                        &self.sgrp_edit_bytes,
+                        self.sgrp_edit_cursor,
+                        cursor_blink_on,
+                        force_full,
+                    )
+                }
                 _ => unreachable!(),
             };
             self.buffer_page_kind[back_idx] = Some(page_id);
@@ -1278,7 +1498,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
         let needs_full_repaint = self.buffer_page_kind[back_idx] != Some(page_id);
 
         let status_changed = if let MenuState::MainMenu = current_page {
-            let new_status = (data.target_fps, data.io_state.ui.left);
+            let new_status = self.settings_gs.target_fps;
             if self.last_status != Some(new_status) {
                 self.last_status = Some(new_status);
                 true
@@ -1329,7 +1549,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
                         extend_dirty_rows(&mut dirty_rows, main_menu::VALUES.rectangle());
                     }
                     if status_changed {
-                        self.mm_rs.force_redraw_both(main_menu::RegionId::Status);
+                        back_page_ws.force_redraw(main_menu::RegionId::Status);
                         extend_dirty_rows(&mut dirty_rows, main_menu::STATUS.rectangle());
                     }
                 }
@@ -1457,7 +1677,12 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
             let mut ui = Ui::new_fullscreen(fbuf, &back_page_ws, style);
             match current_page {
                 MenuState::MainMenu => {
-                    main_menu::render::<_, TASKS, CORES, N2, N3>(&mut ui, data, cpu_stats);
+                    main_menu::render::<_, TASKS, CORES>(
+                        &mut ui,
+                        SYSTEM_TELEMETRY.frame_count(),
+                        self.settings_gs.target_fps,
+                        cpu_stats,
+                    );
                 }
                 MenuState::Calibration => {
                     page_cal::render(&mut ui, self.calib_wizard.as_ref());
@@ -1604,9 +1829,7 @@ impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize>
     }
 }
 
-impl<const TASKS: usize, const CORES: usize, const N2: usize, const N3: usize> Default
-    for UiRenderer<TASKS, CORES, N2, N3>
-{
+impl<const TASKS: usize, const CORES: usize> Default for UiRenderer<TASKS, CORES> {
     fn default() -> Self {
         Self::new()
     }

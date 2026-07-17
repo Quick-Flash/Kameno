@@ -13,7 +13,7 @@
 //! "#N" + name layout at this font size) and adds a real, visible
 //! "Switch Profile" item instead of relying on the hidden gesture.
 //!
-//! The name item is prefixed `"Profile Settings: "` rather than shown
+//! The name item is prefixed `"Profile: "` rather than shown
 //! bare — a bare name floating in the list read as an unlabeled mystery
 //! item, easy to miss as *the* thing "Switch Profile" (right below it)
 //! acts on.
@@ -67,11 +67,11 @@ where
     if active_profile_name.is_empty() {
         let _ = write!(profile_label, "Profile #{}", active_profile_idx);
     } else {
-        let _ = write!(profile_label, "Profile Settings: {}", active_profile_name);
+        let _ = write!(profile_label, "Profile: {}", active_profile_name);
     }
 
     let labels: [&str; ITEM_COUNT] = [
-        "Global Settings",
+        "Global",
         &profile_label,
         "Switch Profile",
         "Hardware",
