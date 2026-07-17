@@ -84,6 +84,10 @@ pub struct ArdyniaLive {
     state: SessionState,
     prev_state: SessionState,
     pending_state: Option<SessionState>,
+    /// Render state — lags `state` by one frame, matching the original
+    /// where `nextRender` is applied at the end of `render()`, not
+    /// `update()`.  Captured at the start of `advance_one_frame()`.
+    draw_state: SessionState,
     frame: u8,
     title_row: u8,
     map_kind: MapKind,
@@ -115,7 +119,8 @@ impl ArdyniaLive {
             state: SessionState::Title,
             prev_state: SessionState::Title,
             pending_state: None,
-            frame: 0,
+            draw_state: SessionState::Title,
+            frame: 1,
             title_row: 0,
             map_kind: MapKind::Overworld,
             swap_rooms: false,
@@ -192,8 +197,26 @@ impl ArdyniaLive {
 
     /// Runs exactly one simulation frame.
     fn advance_one_frame(&mut self) {
+        // Apply deferred room swap from the previous frame's state
+        // transition — deferred so both double-buffer draws see the
+        // pre-swap offsets, matching the original where swapRooms runs
+        // at the end of render().
+        if self.swap_rooms {
+            self.game.tile_room.swap_rooms();
+            self.swap_rooms = false;
+        }
+
+        // Capture the render state BEFORE any pending state change is
+        // applied.  The original applies nextRender at the end of
+        // render(), so the render on the push/pop frame still uses the
+        // OLD renderer.
+        self.draw_state = self.state;
+
         self.tick_count = self.tick_count.wrapping_add(1);
-        self.frame = self.frame.wrapping_add(1);
+        self.frame += 1;
+        if self.frame == 61 {
+            self.frame = 1;
+        }
         self.render_counters_ticked = false;
 
         let c = self.latest_controls;
@@ -223,14 +246,12 @@ impl ArdyniaLive {
         self.latest_controls.encoder = EncoderAction::None;
 
         // Apply pending state transition (push/pop).
+        // swap_rooms is NOT applied here — it is deferred to the start
+        // of the next advance_one_frame() so the current frame's draw()
+        // still sees pre-swap offsets.
         if let Some(next) = self.pending_state.take() {
             self.prev_state = self.state;
             self.state = next;
-
-            if self.swap_rooms {
-                self.game.tile_room.swap_rooms();
-                self.swap_rooms = false;
-            }
         }
     }
 
@@ -738,7 +759,7 @@ impl ArdyniaLive {
     pub fn draw(&mut self) {
         self.renderer.clear();
 
-        match self.state {
+        match self.draw_state {
             SessionState::Title => self.render_title(),
             SessionState::Play => self.render_play(),
             SessionState::Menu => self.render_menu(),

@@ -27,7 +27,12 @@ pub fn update(me: &mut Entity, frame: u8) -> EntityType {
 /// are also solid to the player (blocks walking through).
 ///
 /// ardynia:src/entities/torch.cpp:16 Torch::onCollide
-pub fn on_collide(me: &mut Entity, other: &mut Entity, game: &mut Game) -> EntityType {
+pub fn on_collide(
+    me: &mut Entity,
+    other: &mut Entity,
+    game: &mut Game,
+    me_index: usize,
+) -> EntityType {
     if other.kind == entity_types::PLAYER {
         other.undo_move();
     }
@@ -38,6 +43,10 @@ pub fn on_collide(me: &mut Entity, other: &mut Entity, game: &mut Game) -> Entit
         }
 
         me.health = 0;
+        // Sync to the array so are_all_torches_lit() sees the
+        // updated health — the copy-out dispatch pattern means
+        // game.entities[me_index] still has the old value.
+        game.entities[me_index].health = 0;
 
         if game.room_type == RoomType::LastTorchOpensDoors && game.are_all_torches_lit() {
             game.remove_all_trigger_doors();
@@ -78,16 +87,17 @@ mod tests {
     #[test]
     fn projectile_extinguishes_lit_torch() {
         let mut game = Game::default();
-        let mut torch = Entity {
+        game.entities[1] = Entity {
             kind: entity_types::TORCH,
             health: 1,
             ..Entity::default()
         };
+        let mut torch = game.entities[1];
         let mut projectile = Entity {
             kind: entity_types::PROJECTILE,
             ..Entity::default()
         };
-        on_collide(&mut torch, &mut projectile, &mut game);
+        on_collide(&mut torch, &mut projectile, &mut game, 1);
         assert_eq!(torch.health, 0);
     }
 
@@ -96,17 +106,18 @@ mod tests {
         let mut game = Game::default();
         game.room_type = RoomType::LastTorchOpensDoors;
         game.entities[0].kind = entity_types::TRIGGER_DOOR;
-        // No other lit torches in the room besides the one being hit.
-        let mut torch = Entity {
+        // Place the torch in the array at index 1 so the sync works.
+        game.entities[1] = Entity {
             kind: entity_types::TORCH,
             health: 1,
             ..Entity::default()
         };
+        let mut torch = game.entities[1];
         let mut projectile = Entity {
             kind: entity_types::PROJECTILE,
             ..Entity::default()
         };
-        on_collide(&mut torch, &mut projectile, &mut game);
+        on_collide(&mut torch, &mut projectile, &mut game, 1);
         assert_eq!(game.entities[0].kind, entity_types::UNSET);
     }
 }
