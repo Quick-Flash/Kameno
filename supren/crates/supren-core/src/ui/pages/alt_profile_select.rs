@@ -28,8 +28,8 @@ use multi_mono_font::MultiMonoTextStyle;
 use crate::settings::NUM_PROFILES;
 use crate::ui::display::{DISPLAY_HEIGHT, RawPixelBytes};
 use crate::ui::pages::alt_common::{
-    self, CENTER_Y, FONT_LARGE, FONT_SMALL, ITEM_MARGIN, LEFT_X, ROW_HEIGHT, TEXT_COLOR,
-    TITLE_MARGIN, TITLE_Y,
+    self, CENTER_Y, FONT_LARGE, FONT_LARGE_BASELINE, FONT_LARGE_H, FONT_SMALL, ITEM_MARGIN, LEFT_X,
+    ROW_HEIGHT, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
 
 /// Total items: 64 profiles + Back.
@@ -75,13 +75,8 @@ where
         let window = (DISPLAY_HEIGHT / ROW_HEIGHT + 2) as usize; // ~16
         let lo = selected.saturating_sub(window);
         let hi = (selected + window).min(ITEM_COUNT);
-        let (item_y0, item_y1) = occupied_band_window(
-            position_scaled,
-            bounce_position_scaled,
-            selected,
-            lo,
-            hi,
-        );
+        let (item_y0, item_y1) =
+            occupied_band_window(position_scaled, bounce_position_scaled, selected, lo, hi);
         let title_y0 = (TITLE_Y - TITLE_MARGIN).clamp(0, DISPLAY_HEIGHT);
         let title_y1 = (TITLE_Y + TITLE_MARGIN).clamp(0, DISPLAY_HEIGHT);
         (item_y0.min(title_y0), item_y1.max(title_y1))
@@ -103,13 +98,16 @@ where
         } else {
             position_scaled
         };
-        let y = CENTER_Y
-            + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
 
         // Skip items that are fully off-screen — avoids formatting their
         // label string and the (clipped) text draw call.
         if !(-ITEM_MARGIN..=DISPLAY_HEIGHT + ITEM_MARGIN).contains(&y) {
             continue;
+        }
+
+        if is_selected {
+            alt_common::draw_selection_bar(display, y, FONT_LARGE_BASELINE, FONT_LARGE_H);
         }
 
         let font = if is_selected { FONT_LARGE } else { FONT_SMALL };
@@ -156,8 +154,7 @@ fn occupied_band_window(
         } else {
             position_scaled
         };
-        let y = CENTER_Y
-            + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
         min_y = min_y.min(y);
         max_y = max_y.max(y);
     }

@@ -97,9 +97,7 @@ where
 
 /// Pre-compute the pixel row just past the last data line, so the
 /// render function can blit only the occupied band.
-fn data_end_y<const TASKS: usize, const CORES: usize>(
-    cpu_stats: &CpuStats<TASKS, CORES>,
-) -> i32 {
+fn data_end_y<const TASKS: usize, const CORES: usize>(cpu_stats: &CpuStats<TASKS, CORES>) -> i32 {
     let mut y = DATA_TOP;
     for executor_stat in cpu_stats.executor_stats.iter() {
         y += LINE_H; // core header

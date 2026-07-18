@@ -54,6 +54,5 @@ pub async fn main_loop_task(handle: &'static TaskHandle) {
             .await
             .unwrap();
         }
-
     });
 }

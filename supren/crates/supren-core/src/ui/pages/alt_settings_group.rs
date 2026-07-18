@@ -25,30 +25,40 @@ use embedded_graphics::text::{Alignment, Text};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use multi_mono_font::ascii::FONT_8X13;
+use multi_mono_font::ascii::FONT_9X15;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 
 use crate::settings::{GlobalSettings, Profile};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
 use crate::ui::pages::alt_common::{
-    self, CENTER_Y, FONT_SMALL, ITEM_MARGIN, LEFT_X, ROW_HEIGHT, TEXT_COLOR,
-    TITLE_MARGIN, TITLE_Y,
+    self, CENTER_Y, FONT_SMALL, ITEM_MARGIN, LEFT_X, ROW_HEIGHT, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
 
 use crate::ui::pages::settings_group;
 
-const FONT_MED: UiFont<'static> = &[&FONT_8X13];
-const FONT_MED_CHAR_W: i32 = 8;
-const FONT_MED_H: i32 = 13;
+const FONT_MED: UiFont<'static> = &[&FONT_9X15];
+const FONT_MED_CHAR_W: i32 = 9;
+const FONT_MED_H: i32 = 15;
+// `FONT_9X15`'s `baseline` field — see `alt_common::draw_selection_bar`'s
+// doc comment for why the row/cursor highlight boxes need this (not just
+// `FONT_MED_H`) to actually center on the glyphs.
+const FONT_MED_BASELINE: i32 = 11;
 const VALUE_RIGHT_X: i32 = DISPLAY_WIDTH - LEFT_X;
-const EDIT_BAR_COLOR: Rgb565 = Rgb565::new(4, 8, 4); // dark tinted bar behind edit row
+// The "now editing" row indicator — same darkening direction and tint as
+// `alt_common::SEL_BAR_TINT` (the plain-selection bar every alt list page
+// shares), just a heavier alpha so the two states stay visually distinct.
+// Text color never changes between "selected" and "selected, editing" —
+// only this bar's presence/alpha does.
+const EDIT_BAR_TINT: Rgb565 = alt_common::SEL_BAR_TINT;
+const EDIT_BAR_ALPHA_PCT: u32 = 45;
+// The per-character block cursor within a text field: opaque (it's a
+// caret, not a row-level state indicator), a filled box the full glyph
+// height with the character redrawn on top in a contrasting color.
+const CURSOR_BOX_COLOR: Rgb565 = TEXT_COLOR;
+const CURSOR_TEXT_COLOR: Rgb565 = Rgb565::new(2, 4, 2);
 
 /// Total items for the current view (settings/categories + Back).
-pub fn item_count(
-    descs: &[SettingDescriptor],
-    group: u8,
-    category: Option<&str>,
-) -> usize {
+pub fn item_count(descs: &[SettingDescriptor], group: u8, category: Option<&str>) -> usize {
     let n = if let Some(cat) = category {
         settings_group::count_in_category(descs, group, cat)
     } else if settings_group::use_categories(descs, group) {
@@ -138,7 +148,6 @@ where
     let selected_item_pos = selected as i32 * ANIM_SCALE;
     let back_idx = back_index(total_items);
 
-    let edit_color = Rgb565::new(31, 45, 0); // accent yellow
     let cat_items = if in_categories {
         Some(settings_group::categories(descs, group_id))
     } else {
@@ -155,21 +164,34 @@ where
         } else {
             position_scaled
         };
-        let y = CENTER_Y
-            + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
 
         if !(-ITEM_MARGIN..=DISPLAY_HEIGHT + ITEM_MARGIN).contains(&y) {
             continue;
         }
 
         let is_editing_this = is_selected && editing;
-        let text_color = if is_editing_this {
-            edit_color
-        } else {
-            TEXT_COLOR
-        };
         let font = if is_selected { FONT_MED } else { FONT_SMALL };
-        let style = MultiMonoTextStyle::new(font, text_color);
+        let style = MultiMonoTextStyle::new(font, TEXT_COLOR);
+
+        // Translucent bar under the whole row, drawn before any of this
+        // row's text so nothing needs redrawing on top of it. Every
+        // selected row gets one (not just while editing) — text color and
+        // the bigger font alone didn't read clearly enough against the
+        // busy photo background. Editing uses a darker/heavier tint than
+        // plain selection so the two states stay visually distinct.
+        if is_editing_this {
+            let top = y - FONT_MED_BASELINE;
+            alt_common::draw_translucent_bar(
+                display,
+                top - 1,
+                top + FONT_MED_H + 1,
+                EDIT_BAR_TINT,
+                EDIT_BAR_ALPHA_PCT,
+            );
+        } else if is_selected {
+            alt_common::draw_selection_bar(display, y, FONT_MED_BASELINE, FONT_MED_H);
+        }
 
         if i == back_idx {
             Text::with_alignment("Back", Point::new(LEFT_X, y), style, Alignment::Left)
@@ -183,14 +205,9 @@ where
                     .ok();
                 let mut val: String<8> = String::new();
                 let _ = write!(val, "{}", count);
-                Text::with_alignment(
-                    &val,
-                    Point::new(VALUE_RIGHT_X, y),
-                    style,
-                    Alignment::Right,
-                )
-                .draw(display)
-                .ok();
+                Text::with_alignment(&val, Point::new(VALUE_RIGHT_X, y), style, Alignment::Right)
+                    .draw(display)
+                    .ok();
             }
         } else {
             // Settings item: "name   value"
@@ -212,55 +229,51 @@ where
                 let mut val: String<16> = String::new();
                 let is_text = desc.data_type() == DataType::Bytes;
                 if is_editing_this {
-                    // Draw background bar behind the entire row.
-                    let bar_y = y - FONT_MED_H + 1;
-                    Rectangle::new(
-                        Point::new(0, bar_y),
-                        Size::new(DISPLAY_WIDTH as u32, (FONT_MED_H + 2) as u32),
-                    )
-                    .into_styled(
-                        PrimitiveStyleBuilder::new()
-                            .fill_color(EDIT_BAR_COLOR)
-                            .build(),
-                    )
-                    .draw(display)
-                    .ok();
-
-                    // Re-draw the name on top of the bar.
-                    Text::with_alignment(
-                        name,
-                        Point::new(LEFT_X, y),
-                        style,
-                        Alignment::Left,
-                    )
-                    .draw(display)
-                    .ok();
-
                     settings_group::fmt_edit_value(desc, edit_bytes, &mut val);
 
                     if is_text {
                         // Text field: draw value left-aligned at a fixed
-                        // position and show an underline cursor.
+                        // position, with a block cursor over the character
+                        // at `edit_cursor`. The block is always drawn while
+                        // `cursor_blink_on` is set — which is itself always
+                        // true once a character is locked in for value
+                        // adjustment (`sgrp_edit_char_selected`) and only
+                        // blinks (~500ms) while just moving between
+                        // character positions — so the cursor reads as a
+                        // steady "this is what you're editing" highlight
+                        // once selected, not a flicker.
                         let text_x = DISPLAY_WIDTH / 2;
-                        Text::with_alignment(
-                            &val,
-                            Point::new(text_x, y),
-                            style,
-                            Alignment::Left,
-                        )
-                        .draw(display)
-                        .ok();
-                        // Underline cursor
+                        Text::with_alignment(&val, Point::new(text_x, y), style, Alignment::Left)
+                            .draw(display)
+                            .ok();
                         if cursor_blink_on {
                             let cx = text_x + edit_cursor as i32 * FONT_MED_CHAR_W;
+                            let box_y = y - FONT_MED_BASELINE - 1;
                             Rectangle::new(
-                                Point::new(cx, y + 1),
-                                Size::new(FONT_MED_CHAR_W as u32, 2),
+                                Point::new(cx, box_y),
+                                Size::new(FONT_MED_CHAR_W as u32, (FONT_MED_H + 2) as u32),
                             )
                             .into_styled(
                                 PrimitiveStyleBuilder::new()
-                                    .fill_color(edit_color)
+                                    .fill_color(CURSOR_BOX_COLOR)
                                     .build(),
+                            )
+                            .draw(display)
+                            .ok();
+
+                            let cursor_byte = edit_bytes[edit_cursor];
+                            let cursor_char = if cursor_byte == 0 {
+                                ' '
+                            } else {
+                                cursor_byte as char
+                            };
+                            let mut cursor_str: String<1> = String::new();
+                            let _ = cursor_str.push(cursor_char);
+                            Text::with_alignment(
+                                &cursor_str,
+                                Point::new(cx, y),
+                                MultiMonoTextStyle::new(FONT_MED, CURSOR_TEXT_COLOR),
+                                Alignment::Left,
                             )
                             .draw(display)
                             .ok();

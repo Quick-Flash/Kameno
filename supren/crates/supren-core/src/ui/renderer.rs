@@ -14,8 +14,8 @@ use task_runtime::cpu_monitor::CpuStats;
 use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
-use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::telemetry::SYSTEM_TELEMETRY;
+use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{
     DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
 };
@@ -578,13 +578,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         self.sgrp_scroll = 0;
                         self.sgrp_editing = false;
                         self.sgrp_category = None;
-                        let total = alt_settings_group::item_count(
-                            self.descriptor_table,
-                            g,
-                            None,
-                        );
-                        self.alt_menu_anim =
-                            alt_common::AltMenuAnim::new(total);
+                        let total = alt_settings_group::item_count(self.descriptor_table, g, None);
+                        self.alt_menu_anim = alt_common::AltMenuAnim::new(total);
                     }
                     self.menu_system.goto_page(dest);
                 }
@@ -670,19 +665,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         if self.sgrp_category.is_some() {
                             self.sgrp_category = None;
                             self.sgrp_selected = 0;
-                            let new_total = alt_settings_group::item_count(
-                                self.descriptor_table,
-                                g,
-                                None,
-                            );
-                            self.alt_menu_anim =
-                                alt_common::AltMenuAnim::new(new_total);
+                            let new_total =
+                                alt_settings_group::item_count(self.descriptor_table, g, None);
+                            self.alt_menu_anim = alt_common::AltMenuAnim::new(new_total);
                         } else {
                             self.menu_system.goto_page(MenuState::Settings);
                         }
                     } else if self.sgrp_in_category_list(g) {
-                        let cats =
-                            settings_group::categories(self.descriptor_table, g);
+                        let cats = settings_group::categories(self.descriptor_table, g);
                         if let Some((cat, _)) = cats.get(sel) {
                             self.sgrp_category = Some(*cat);
                             self.sgrp_selected = 0;
@@ -691,15 +681,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                                 g,
                                 Some(*cat),
                             );
-                            self.alt_menu_anim =
-                                alt_common::AltMenuAnim::new(new_total);
+                            self.alt_menu_anim = alt_common::AltMenuAnim::new(new_total);
                         }
                     } else if settings_group::is_editable(g)
                         && let Some(d) = self.sgrp_current_desc(g)
                     {
                         let struct_bytes = self.struct_bytes_for_group(g);
-                        let (bytes, _len) =
-                            settings_group::copy_field(d, struct_bytes);
+                        let (bytes, _len) = settings_group::copy_field(d, struct_bytes);
                         self.sgrp_edit_bytes = bytes;
                         self.sgrp_edit_cursor = 0;
                         self.sgrp_edit_char_selected = false;
@@ -723,13 +711,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         MenuState::SettingsGroup(g) => g,
                         _ => 0,
                     };
-                    let new_total = alt_settings_group::item_count(
-                        self.descriptor_table,
-                        g,
-                        None,
-                    );
-                    self.alt_menu_anim =
-                        alt_common::AltMenuAnim::new(new_total);
+                    let new_total = alt_settings_group::item_count(self.descriptor_table, g, None);
+                    self.alt_menu_anim = alt_common::AltMenuAnim::new(new_total);
                 } else {
                     self.menu_system.goto_page(MenuState::Settings);
                 }
@@ -823,14 +806,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 }
             }
 
-            (MenuState::ProfileSelect, MenuAction::FocusNext)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::ProfileSelect, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
                 self.alt_menu_anim.focus_next();
             }
-            (MenuState::ProfileSelect, MenuAction::FocusPrev)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::ProfileSelect, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
                 self.alt_menu_anim.focus_prev();
             }
             (MenuState::ProfileSelect, MenuAction::FocusTrigger)
@@ -844,9 +823,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.menu_system.goto_page(MenuState::Settings);
                 }
             }
-            (MenuState::ProfileSelect, MenuAction::MenuBack)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::ProfileSelect, MenuAction::MenuBack) if self.settings_gs.alt_main_menu => {
                 self.menu_system.goto_page(self.psel_return_page);
             }
             (MenuState::ProfileSelect, MenuAction::FocusNext) => {
@@ -1436,11 +1413,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::About => alt_about::render(fbuf),
                 MenuState::MainMenu => {
                     if force_full || cpu_stats_updated {
-                        alt_main_menu::render::<_, TASKS, CORES>(
-                            fbuf,
-                            cpu_stats,
-                            force_full,
-                        )
+                        alt_main_menu::render::<_, TASKS, CORES>(fbuf, cpu_stats, force_full)
                     } else {
                         (0, 0)
                     }
@@ -1464,7 +1437,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     let selected = self.alt_menu_anim.selected();
                     let (position, bounce) = self.alt_menu_anim.positions_scaled();
                     let total = alt_settings_group::item_count(
-                        self.descriptor_table, g, self.sgrp_category,
+                        self.descriptor_table,
+                        g,
+                        self.sgrp_category,
                     );
                     let cursor_blink_on = self.sgrp_edit_char_selected
                         || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)

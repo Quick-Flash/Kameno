@@ -392,7 +392,8 @@ impl Game {
                 current.prev_x = door_defs[def.misc as usize * 2] as i16;
                 current.prev_y = door_defs[def.misc as usize * 2 + 1] as i8;
             } else if def.entity_type == entity_types::SECRET_WALL && room_is_triggered {
-                current.health = 0; // `tiles = NULL` — looked up from `kind` in this port, nothing to clear
+                current.health = 0;
+                current.tiles = None;
                 self.tile_room.set_tile_at(
                     current.x as u8,
                     current.y as u8,
@@ -568,5 +569,29 @@ mod tests {
         for e in &game.entities[2..] {
             assert_eq!(e.kind, entity_types::UNSET);
         }
+    }
+
+    #[test]
+    fn reloading_a_triggered_secret_wall_room_clears_its_sprite() {
+        // Regression: revisiting a room whose secret wall was already
+        // blown up must clear `tiles` (not just `health`) — otherwise the
+        // wall sprite keeps drawing over the now-blanked background tile,
+        // even though it's no longer solid (health == 0).
+        let mut game = Game::default();
+        let mut save = ArdyniaSaveData::default();
+        save.set_triggered(game.tile_room.get_room_index(0, 0));
+
+        game.load_entities_in_room(
+            &super::super::overworld_data::OVERWORLD_ROOM_0_0,
+            &super::super::overworld_data::OVERWORLD_TELEPORTERS,
+            0,
+            0,
+            &mut save,
+        );
+
+        assert_eq!(game.entities[0].kind, entity_types::SECRET_WALL);
+        assert_eq!(game.entities[0].health, 0);
+        assert!(game.entities[0].tiles.is_none());
+        assert_eq!(game.tile_room.get_tile_at(16, 16), TileDef::Blank);
     }
 }

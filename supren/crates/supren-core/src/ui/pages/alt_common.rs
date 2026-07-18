@@ -44,10 +44,25 @@ static BACKGROUND: &[u8] = include_bytes!("../../../../../../assets/alt_menu_bg.
 
 pub(super) const FONT_SMALL: UiFont<'static> = &[&FONT_6X10];
 pub(super) const FONT_LARGE: UiFont<'static> = &[&FONT_10X20];
+pub(super) const FONT_LARGE_H: i32 = 20;
+// `FONT_10X20`'s `baseline` field: how far the glyph bounding box's top
+// sits above the `Point` a `Text` draws at (which is the baseline, not the
+// box top) — see `draw_selection_bar`'s doc comment for why this matters.
+pub(super) const FONT_LARGE_BASELINE: i32 = 15;
+
+/// Plain "this row is selected" indicator, shared by every alt list page
+/// (`render_list` here, plus `alt_settings_group`/`alt_profile_select`,
+/// which have their own render loops for reasons specific to each). A
+/// subtle darkening translucent bar under the selected row — darkens
+/// rather than brightens (a white wash read as too strong/glary) — with
+/// text drawn on top afterward, same direction `alt_settings_group`'s
+/// heavier "now editing" bar darkens in, just at lower alpha.
+pub(super) const SEL_BAR_TINT: Rgb565 = Rgb565::BLACK;
+pub(super) const SEL_BAR_ALPHA_PCT: u32 = 22;
 
 pub(super) const ROW_HEIGHT: i32 = 22;
 pub(super) const CENTER_Y: i32 = DISPLAY_HEIGHT / 2;
-pub(super) const LEFT_X: i32 = 18;
+pub(super) const LEFT_X: i32 = 14;
 // The full glide duration. The size swap is instant (see `render_list`'s
 // per-item loop) the moment a transition starts, so this is purely how
 // long the list keeps easing into its resting position afterward — giving
@@ -159,6 +174,10 @@ where
         };
         let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
 
+        if is_selected {
+            draw_selection_bar(display, y, FONT_LARGE_BASELINE, FONT_LARGE_H);
+        }
+
         // Text baseline (not vertical center) — larger fonts sit very
         // slightly lower relative to their own glyph box than smaller
         // ones as a result. Acceptable for now; a real vertical-center
@@ -231,6 +250,70 @@ pub(super) fn occupied_band(
         (min_y - ITEM_MARGIN).clamp(0, DISPLAY_HEIGHT),
         (max_y + ITEM_MARGIN).clamp(0, DISPLAY_HEIGHT),
     )
+}
+
+/// Blends `tint` into whatever's already in the framebuffer for rows
+/// `[y0, y1)` at `alpha_pct`% opacity, instead of a flat opaque fill — used
+/// for row highlights (selection, `alt_settings_group`'s "now editing")
+/// that still let the photo background show through rather than a hard
+/// color swap. Callers should draw this after `blit_background_rows` but
+/// before the row's text, so the text lands on top rather than needing a
+/// redraw.
+pub(super) fn draw_translucent_bar<D: RawPixelBytes>(
+    display: &mut D,
+    y0: i32,
+    y1: i32,
+    tint: Rgb565,
+    alpha_pct: u32,
+) {
+    let y0 = y0.clamp(0, DISPLAY_HEIGHT);
+    let y1 = y1.clamp(0, DISPLAY_HEIGHT);
+    let stride = display.width_px() * BYTES_PER_PX as usize;
+    let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
+    let buf = display.as_mut_rgb565_bytes();
+    for y in y0..y1 {
+        let row_off = y as usize * stride;
+        for x in 0..DISPLAY_WIDTH as usize {
+            let off = row_off + x * BYTES_PER_PX as usize;
+            let raw = u16::from_be_bytes([buf[off], buf[off + 1]]);
+            let br = ((raw >> 11) & 0x1F) as u32;
+            let bg = ((raw >> 5) & 0x3F) as u32;
+            let bb = (raw & 0x1F) as u32;
+            let nr = (br * (100 - alpha_pct) + tr * alpha_pct) / 100;
+            let ng = (bg * (100 - alpha_pct) + tg * alpha_pct) / 100;
+            let nb = (bb * (100 - alpha_pct) + tb * alpha_pct) / 100;
+            let out = ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16;
+            let bytes = out.to_be_bytes();
+            buf[off] = bytes[0];
+            buf[off + 1] = bytes[1];
+        }
+    }
+}
+
+/// Draws `SEL_BAR_TINT`/`SEL_BAR_ALPHA_PCT` behind a selected row, sized to
+/// actually match the glyph box instead of guessing from the font's total
+/// height alone: `Text`'s `Point` is the *baseline*, not the box top, so a
+/// bar built from `glyph_h` centered on `y` sits too high (most of a
+/// font's height is ascent, above the baseline, with only a few px of
+/// descent below it) — it needs each font's `baseline` field (the ascent,
+/// from `multi_mono_font`'s generated font tables, e.g. `FONT_LARGE_BASELINE`)
+/// to place the box correctly: top at `y - baseline`, bottom at
+/// `y - baseline + glyph_h`. A 1px margin is added on both sides. Must be
+/// called before the row's own text is drawn.
+pub(super) fn draw_selection_bar<D: RawPixelBytes>(
+    display: &mut D,
+    y: i32,
+    baseline: i32,
+    glyph_h: i32,
+) {
+    let top = y - baseline;
+    draw_translucent_bar(
+        display,
+        top - 1,
+        top + glyph_h + 1,
+        SEL_BAR_TINT,
+        SEL_BAR_ALPHA_PCT,
+    );
 }
 
 /// Raw per-row byte copy of `BACKGROUND` into `display`'s framebuffer for

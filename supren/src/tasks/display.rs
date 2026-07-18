@@ -26,9 +26,7 @@ use lcd_async::models::ST7789;
 use lcd_async::options::{ColorInversion, Orientation, Rotation};
 use lcd_async::raw_framebuf::RawFrameBuf;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
-use supren_core::ui::display::{
-    DISPLAY_HEIGHT, DISPLAY_WIDTH, supren_canvas_color, supren_style,
-};
+use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, supren_canvas_color, supren_style};
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
 use task_runtime::cpu_monitor::CpuStats;
