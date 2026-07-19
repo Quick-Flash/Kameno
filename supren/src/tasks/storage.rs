@@ -308,10 +308,13 @@ pub const ARDUVENTURE_SAVE_KEY: u16 = 0x400C;
 pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
 /// Storage key for Ardynia save data (`supren_games::ardynia::state::ArdyniaSaveData`).
 pub const ARDYNIA_SAVE_KEY: u16 = 0x400E;
+/// Storage key for Balmung save data (`supren_games::balmung::save::BalmungSaveData`).
+pub const BALMUNG_SAVE_KEY: u16 = 0x400F;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
-/// a points table, and Celeste/Celeste2/Arduventure/Ardynia use save data.
+/// a points table, and Celeste/Celeste2/Arduventure/Ardynia/Balmung use
+/// save data.
 pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
     match game {
         supren_games::GameId::Tetris => Some(GAME_SCORES_KEY),
@@ -323,7 +326,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         | supren_games::GameId::Celeste
         | supren_games::GameId::Celeste2
         | supren_games::GameId::Arduventure
-        | supren_games::GameId::Ardynia => None,
+        | supren_games::GameId::Ardynia
+        | supren_games::GameId::Balmung => None,
     }
 }
 
@@ -345,7 +349,7 @@ pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::
 /// The one place that needs to know the key ↔ type mapping for each of
 /// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
 /// downstream (the renderer, the games themselves) just consumes the enum.
-pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 9] {
+pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 10] {
     use supren_core::ui::renderer::PendingGameData;
     [
         PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
@@ -367,6 +371,7 @@ pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::Pending
             load_value(ARDUVENTURE_SAVE_KEY).await.unwrap_or_default(),
         ),
         PendingGameData::ArdyniaSave(load_value(ARDYNIA_SAVE_KEY).await.unwrap_or_default()),
+        PendingGameData::BalmungSave(load_value(BALMUNG_SAVE_KEY).await.unwrap_or_default()),
     ]
 }
 
@@ -387,6 +392,7 @@ pub fn write_pending_game_data(
         PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
         PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
         PendingGameData::ArdyniaSave(v) => try_queue_flash_write(ARDYNIA_SAVE_KEY, v),
+        PendingGameData::BalmungSave(v) => try_queue_flash_write(BALMUNG_SAVE_KEY, v),
     }
 }
 

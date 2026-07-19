@@ -10,20 +10,21 @@ use supren_games::GameId;
 
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 
-// 11 rows (10 games + Back) need tighter spacing to fit above HINT.
+// 12 rows (11 games + Back) need tighter spacing to fit above HINT.
 matrix_gui::free_form_region!(
     RegionId,
     (TITLE, 0, 2, 240, 24),
     (BTN_TETRIS, 20, 28, 200, 22),
-    (BTN_SNAKE, 20, 52, 200, 22),
-    (BTN_2048, 20, 76, 200, 22),
-    (BTN_WORM, 20, 100, 200, 22),
-    (BTN_BLOCKDUDE, 20, 124, 200, 22),
-    (BTN_CELESTE, 20, 148, 200, 22),
-    (BTN_CELESTE2, 20, 172, 200, 22),
-    (BTN_MINESWEEPER, 20, 196, 200, 22),
-    (BTN_ARDUVENTURE, 20, 220, 200, 22),
-    (BTN_ARDYNIA, 20, 244, 200, 22),
+    (BTN_SNAKE, 20, 50, 200, 22),
+    (BTN_2048, 20, 72, 200, 22),
+    (BTN_WORM, 20, 94, 200, 22),
+    (BTN_BLOCKDUDE, 20, 116, 200, 22),
+    (BTN_CELESTE, 20, 138, 200, 22),
+    (BTN_CELESTE2, 20, 160, 200, 22),
+    (BTN_MINESWEEPER, 20, 182, 200, 22),
+    (BTN_ARDUVENTURE, 20, 204, 200, 22),
+    (BTN_ARDYNIA, 20, 226, 200, 22),
+    (BTN_BALMUNG, 20, 248, 200, 22),
     (BTN_BACK, 20, 270, 200, 14),
     (HINT, 0, 300, 240, 20),
 );
@@ -38,7 +39,7 @@ pub enum Dest {
 /// `None` if nothing was selected this frame.
 pub fn render<'a, D>(
     ui: &mut Ui<'a, D, Rgb565>,
-    focus_state: &'a mut FocusState<11>,
+    focus_state: &'a mut FocusState<12>,
 ) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
@@ -92,6 +93,9 @@ where
     }
     if ui.add(Button::new(BTN_ARDYNIA, "Ardynia")).is_clicked() {
         return Some(Dest::Game(GameId::Ardynia));
+    }
+    if ui.add(Button::new(BTN_BALMUNG, "Balmung")).is_clicked() {
+        return Some(Dest::Game(GameId::Balmung));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

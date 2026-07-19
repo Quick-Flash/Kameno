@@ -13,7 +13,14 @@ render = ["dep:embedded-graphics", "dep:multi-mono-font", "dep:heapless", "dep:e
 [dependencies]
 serde = { workspace = true }
 libm = "0.2"
+embassy-time = { workspace = true }
 embedded-graphics = { workspace = true, optional = true }
 multi-mono-font = { version = "0.5", optional = true }
 heapless = { workspace = true, optional = true }
 enum-iterator = { version = "2.3", optional = true }
+
+[dev-dependencies]
+# Host-only "std" time driver — matches supren-core's own dev-dependency
+# override for the same crate, so `Instant::now()` works in plain
+# `cargo test` builds without a real embedded executor.
+embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }

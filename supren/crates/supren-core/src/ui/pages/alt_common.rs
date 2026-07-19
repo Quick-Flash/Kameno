@@ -457,7 +457,7 @@ fn ease_out_quad(t: i32) -> i32 {
 // (e.g. Penner's easeOutBack) couples the overshoot's timing to its
 // magnitude and can't be tuned this way independently; splitting into two
 // explicit phases can.
-const BOUNCE_LAUNCH_FRACTION: i32 = ANIM_SCALE / 2; // how much of the duration is the fast launch phase
+const BOUNCE_LAUNCH_FRACTION: i32 = 3 * (ANIM_SCALE / 4); // how much of the duration is the fast launch phase
 const BOUNCE_PEAK_OVERSHOOT: i32 = 0; // how far past ANIM_SCALE the launch phase peaks
 
 fn ease_bounce(t: i32) -> i32 {

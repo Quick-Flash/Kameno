@@ -1,0 +1,575 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Balmung — a 1:1 port of the TIC-80 game of the same name (a
+//! full-color, open-world action-adventure). Self-contained lifecycle
+//! wired into `GamesHost` via `BalmungLive`, same pattern as
+//! Celeste/Arduventure/Ardynia.
+//!
+//! Phases 1-8 are done (skeleton, data, `Tic80` platform, core
+//! structs, mob/projectile/effect behaviors, player, game state
+//! machine, save/flash integration — see `project-balmung-port` memory
+//! for the full history). `BalmungLive` owns a real
+//! [`game::GameSession`] and [`renderer::Tic80State`], seeded from
+//! `GamesHost`'s persisted [`save::BalmungSaveData`] the same way
+//! Arduventure/Ardynia are — `take_pending_save` drains it back out
+//! whenever it's changed since the last drain, for the display task to
+//! write to flash.
+//!
+//! RNG seeding still uses a fixed constant rather than a wall-clock
+//! timestamp (`BalmungLive::new` has no `now_ms` available at
+//! construction, unlike `tick`) — a minor, bounded gap, not a
+//! fidelity/correctness issue. Also see `game.rs`'s module doc for the
+//! font-rendering and other documented gaps.
+
+use crate::host::{HostRequest, UpdateOutput};
+use crate::input::ButtonAction;
+use crate::plugin::GameControls;
+use save::BalmungSaveData;
+
+pub mod bosses;
+pub mod camera;
+pub mod data;
+pub mod effect;
+pub mod enemies;
+pub mod font;
+pub mod game;
+pub mod mob;
+pub mod npc;
+pub mod physics;
+pub mod player;
+pub mod projectile;
+pub mod renderer;
+pub mod rng;
+pub mod save;
+pub mod tic80;
+pub mod util;
+pub mod world_objects;
+
+/// balmung.lua's TIC-80 button indices this port actually uses (0-3
+/// d-pad, 4/5 attack+block, 7 map-toggle — see the port plan's Input
+/// Mapping table; button 6/X is unused).
+const BTN_UP: u8 = 1 << 0;
+const BTN_DOWN: u8 = 1 << 1;
+const BTN_LEFT: u8 = 1 << 2;
+const BTN_RIGHT: u8 = 1 << 3;
+const BTN_A: u8 = 1 << 4;
+const BTN_B: u8 = 1 << 5;
+const BTN_Y: u8 = 1 << 7;
+
+/// Only resident while Balmung is the active game.
+pub struct BalmungLive {
+    tic_state: renderer::Tic80State,
+    session: game::GameSession,
+    /// Currently-held button bitmask, latched by `handle_input` and
+    /// re-asserted into `tic_state` every `tick` (not only when
+    /// `handle_input` fires) — needed so `Tic80::btnp`'s edge
+    /// detection ages `prev_buttons` correctly every frame regardless
+    /// of whether a fresh input event arrived that frame (see
+    /// `Tic80State::set_buttons_raw`'s own doc comment).
+    buttons: u8,
+    /// Snapshot of `session.save` as of the last `take_pending_save`
+    /// drain — compared (via `BalmungSaveData`'s own `PartialEq`)
+    /// against the live value to decide whether a write is due, rather
+    /// than threading a manual dirty flag through every one of
+    /// `game.rs`'s many save-mutating call sites (pickups, shop
+    /// purchases, checkpoints, respawns, boss defeats, ...). Cheap: the
+    /// struct is a few dozen bytes.
+    last_saved: BalmungSaveData,
+    /// Wall-clock deadline for the next 60 Hz simulation step — see
+    /// `tick`'s doc comment. `None` until the first `tick` call, same
+    /// as Celeste's `next_tick_ms`.
+    next_tick_ms: Option<u64>,
+    /// Per-display-buffer dirty-row tracking state (index 0/1 = the
+    /// firmware's two ping-ponged framebuffers) — see `draw`'s doc
+    /// comment. `None` until that buffer's first draw.
+    dirty_state: [Option<DirtyState>; 2],
+}
+
+/// One display buffer's dirty-row bookkeeping — see `BalmungLive::draw`.
+/// This is a second attempt at what round 6 (see project memory)
+/// tried and had to fully revert: that version tracked `camera` and
+/// entity rows but not the day/night palette, so during any
+/// transition window the reported dirty range was silently wrong
+/// (stale colors left on the physical panel) — `day_night_input`
+/// closes that specific gap.
+#[derive(Clone, Copy, Debug)]
+struct DirtyState {
+    /// Rounded camera position as of this buffer's last draw.
+    camera: (i32, i32),
+    /// `GameSession::draw`'s actual palette input
+    /// (`day_night_palette_input`) as of this buffer's last draw — a
+    /// pure function of `frame`/`fade`, so exact equality is a valid,
+    /// not approximate, "did the background's colors change" check.
+    day_night_input: (f32, f32, f32),
+    /// `GameSession::draw`'s content-only row range as of this
+    /// buffer's last draw — unioned into the *next* draw's range so a
+    /// sprite's now-vacated old position (last drawn into *this*
+    /// buffer) still gets repainted, not just its new one.
+    content_rows: (i32, i32),
+}
+
+impl BalmungLive {
+    pub fn new(save: &BalmungSaveData) -> Self {
+        let mut tic_state = renderer::Tic80State::new();
+        // TODO: seed from a real entropy/wall-clock source once one's
+        // available at construction time (`now_ms` only reaches `tick`,
+        // not `new` — see the module doc).
+        let mut session = game::GameSession::new(*save, 1);
+        {
+            let mut tic = renderer::Tic80Screen::state_only(&mut tic_state);
+            session.start(&mut tic);
+        }
+        Self {
+            tic_state,
+            last_saved: session.save,
+            session,
+            buttons: 0,
+            next_tick_ms: None,
+            dirty_state: [None, None],
+        }
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        false
+    }
+
+    pub fn visual_key(&self, _now_ms: u64) -> u64 {
+        self.session.frame
+    }
+
+    /// Per-phase render timing — see `game::DrawPhaseTimings`'s own
+    /// doc comment.
+    pub fn last_draw_timings(&self) -> game::DrawPhaseTimings {
+        self.session.last_draw_timings
+    }
+
+    /// Drains the pending save (if `session.save` changed since the
+    /// last drain). Returns the current save data for the host to
+    /// persist to flash — same shape as `ArdyniaLive::take_pending_save`.
+    pub fn take_pending_save(&mut self) -> Option<BalmungSaveData> {
+        if self.session.save != self.last_saved {
+            self.last_saved = self.session.save;
+            Some(self.session.save)
+        } else {
+            None
+        }
+    }
+
+    pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+        if c.back == ButtonAction::Pressed {
+            return UpdateOutput {
+                redraw: false,
+                request: HostRequest::Quit,
+            };
+        }
+        let mut raw = 0u8;
+        if c.raw.up {
+            raw |= BTN_UP;
+        }
+        if c.raw.down {
+            raw |= BTN_DOWN;
+        }
+        if c.raw.left {
+            raw |= BTN_LEFT;
+        }
+        if c.raw.right {
+            raw |= BTN_RIGHT;
+        }
+        if c.raw.a {
+            raw |= BTN_A;
+        }
+        if c.raw.b {
+            raw |= BTN_B;
+        }
+        if c.raw.y {
+            raw |= BTN_Y;
+        }
+        self.buttons = raw;
+        UpdateOutput {
+            redraw: false,
+            request: HostRequest::None,
+        }
+    }
+
+    /// Steps the simulation at TIC-80's fixed 60 Hz rate, independent of
+    /// how often the caller polls. `game::GameSession::tick` is a 1:1
+    /// port of the Lua `TIC()` callback — every physics/timer constant
+    /// (gravity, speeds, `state_timer`, `hregen`, ...) assumes exactly
+    /// one `tick` per 1/60 s of simulated time. The render/game-tick
+    /// loop that calls this shares a single `target_fps` setting
+    /// (60-120 Hz, see `crates/supren-core/src/settings.rs`) with the
+    /// display task, so a call rate above 60 Hz would otherwise run the
+    /// game faster than intended — same problem Celeste's `advance()`
+    /// solves, same fixed-accumulator fix here (60 Hz instead of
+    /// Celeste's 30 Hz), including the catch-up cap so a brief stall
+    /// doesn't produce slow motion, and a resync (instead of a bursting
+    /// backlog) if it falls further behind than that.
+    pub fn tick(&mut self, now_ms: u64) -> HostRequest {
+        const FRAME_MS: u64 = 17; // ~58.8 Hz, closest integer-ms cadence to 60 Hz.
+        const MAX_CATCHUP_FRAMES: u8 = 4;
+
+        self.tic_state.set_buttons_raw(self.buttons);
+        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
+        let mut caught_up = 0;
+        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+            let mut tic = renderer::Tic80Screen::state_only(&mut self.tic_state);
+            self.session.tick(&mut tic);
+            deadline += FRAME_MS;
+            caught_up += 1;
+        }
+        if now_ms >= deadline {
+            deadline = now_ms + FRAME_MS;
+        }
+        self.next_tick_ms = Some(deadline);
+        HostRequest::None
+    }
+}
+
+#[cfg(feature = "render")]
+mod render_impl {
+    use super::renderer::{ScreenTarget, Tic80Screen, VISIBLE_H};
+    use super::{BalmungLive, DirtyState};
+
+    impl BalmungLive {
+        /// Draws one frame into `target` (one of the two ping-ponged
+        /// display buffers, selected by `back_idx`) and returns the
+        /// native-space row range (`0..VISIBLE_H`-clamped) that
+        /// actually needs retransmitting over SPI for *this specific*
+        /// buffer — `host.rs`'s `draw_raw` maps this into display
+        /// space for `display.rs`'s dirty-row transmit path.
+        ///
+        /// This is the second half of the dirty-row rework (the first
+        /// round only computed this range as *output* metadata without
+        /// ever using it to skip real work inside `GameSession::draw`
+        /// — see project memory's "round 15" entry): the decision of
+        /// which rows are safe to skip is now made *before* calling
+        /// `session.draw`, and threaded in as `bg_rows`, so
+        /// `draw_game`'s own `cls`/`map` background pass genuinely
+        /// skips the tile-clear-and-blit work for rows outside it —
+        /// that's where the actual CPU cost lives (`background_us`),
+        /// not just the SPI retransmit.
+        ///
+        /// It's safe to narrow only when *all three* independent
+        /// sources of background change agree nothing happened since
+        /// this buffer's own last draw: the camera hasn't moved (in
+        /// whole display pixels), the day/night palette input is
+        /// bit-for-bit identical (a pure function of `frame`/`fade`, so
+        /// exact equality is valid), and no currently-visible tile is
+        /// animated. Missing any one of the three was exactly what
+        /// round 6 (see project memory) got wrong and had to fully
+        /// revert. When narrowing, the actual background redraw uses
+        /// *this buffer's own last content range* (`prev.content_rows`)
+        /// — not the current frame's, which isn't known yet — since
+        /// that's precisely the region that needs repainting to erase
+        /// whatever moved away from it since this exact buffer was last
+        /// drawn into (entities are always redrawn in full regardless,
+        /// on top of whatever background ends up there, so only their
+        /// *vacated* old spot needs an explicit background repaint).
+        pub fn draw(&mut self, target: ScreenTarget<'_>, back_idx: usize) -> (i32, i32) {
+            let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
+            let day_night_input = self.session.day_night_palette_input();
+            let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
+            let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
+
+            let mut tic = Tic80Screen::with_target(&mut self.tic_state, target);
+            let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
+
+            let prev = self.dirty_state[back_idx];
+            let bg_rows = match prev {
+                Some(p)
+                    if !any_anim_now
+                        && p.camera == camera_now
+                        && p.day_night_input == day_night_input =>
+                {
+                    p.content_rows
+                }
+                _ => (0, VISIBLE_H),
+            };
+
+            let (content_lo, content_hi) = self.session.draw(&mut tic, bg_rows);
+
+            let dirty = match prev {
+                Some(p)
+                    if !any_anim_now
+                        && p.camera == camera_now
+                        && p.day_night_input == day_night_input =>
+                {
+                    (
+                        content_lo.min(p.content_rows.0),
+                        content_hi.max(p.content_rows.1),
+                    )
+                }
+                _ => (0, VISIBLE_H),
+            };
+            self.dirty_state[back_idx] = Some(DirtyState {
+                camera: camera_now,
+                day_night_input,
+                content_rows: (content_lo, content_hi),
+            });
+            dirty
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::balmung::renderer::{NATIVE_W, Tic80Screen};
+        use crate::balmung::save::BalmungSaveData;
+        use crate::balmung::tic80::Tic80;
+
+        const BUF_LEN: usize = NATIVE_W as usize * VISIBLE_H as usize * 2;
+
+        fn target(buf: &mut [u8]) -> ScreenTarget<'_> {
+            ScreenTarget {
+                buf,
+                stride_px: NATIVE_W as usize,
+                origin_x: 0,
+                origin_y: 0,
+                scale: 1,
+            }
+        }
+
+        /// Moves the camera to a fixed, known position, clears a
+        /// generous surrounding tile region of any `ANIM_TILES`
+        /// member, and forces `Game` state — so a repeat draw at this
+        /// same position/frame is guaranteed pixel-identical in the
+        /// background, isolating the "nothing changed" narrowing path
+        /// from the separate animated-tile/day-night/off-screen-entity
+        /// concerns covered by their own tests.
+        fn park_camera_in_a_clear_area(live: &mut BalmungLive) {
+            live.session.state = crate::balmung::game::GameState::Game;
+            live.session.camera.x = 1000.0;
+            live.session.camera.y = 1000.0;
+            live.session.player.x = 1040.0;
+            live.session.player.y = 1040.0;
+            let mut tic = Tic80Screen::state_only(&mut live.tic_state);
+            for row in 100..170 {
+                for col in 100..170 {
+                    tic.mset(col, row, 0);
+                }
+            }
+        }
+
+        #[test]
+        fn first_draw_of_each_buffer_is_full_range() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            let mut buf0 = [0u8; BUF_LEN];
+            let mut buf1 = [0u8; BUF_LEN];
+            assert_eq!(live.draw(target(&mut buf0), 0), (0, VISIBLE_H));
+            assert_eq!(
+                live.draw(target(&mut buf1), 1),
+                (0, VISIBLE_H),
+                "buffer 1's first draw is independently full too"
+            );
+        }
+
+        #[test]
+        fn stationary_camera_and_stable_day_night_narrows_range_on_repeat_draw() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            park_camera_in_a_clear_area(&mut live);
+            let mut buf = [0u8; BUF_LEN];
+            live.draw(target(&mut buf), 0);
+            let (r0, r1) = live.draw(target(&mut buf), 0); // same frame, nothing advanced
+            assert!(
+                r1 - r0 < VISIBLE_H,
+                "expected a narrower range when camera, day/night, and \
+                 animated tiles are all unchanged, got {r0}..{r1}"
+            );
+        }
+
+        #[test]
+        fn camera_movement_forces_full_range_again() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            park_camera_in_a_clear_area(&mut live);
+            let mut buf = [0u8; BUF_LEN];
+            live.draw(target(&mut buf), 0);
+            live.session.camera.x += 20.0;
+            let (r0, r1) = live.draw(target(&mut buf), 0);
+            assert_eq!(
+                (r0, r1),
+                (0, VISIBLE_H),
+                "camera moved since this buffer's last draw, must report full range"
+            );
+        }
+
+        #[test]
+        fn day_night_change_forces_full_range_even_with_a_stationary_camera() {
+            // The exact case round 6's reverted first attempt got
+            // wrong: camera and animated tiles both unchanged, but the
+            // day/night palette input differs — `time_of_day_colors`
+            // is a pure function of `frame`, so advancing `frame`
+            // (without calling `tick`, which would also move mobs/
+            // spawn streaming and complicate the test) is enough to
+            // change it, *as long as* both frames land in one of its
+            // two actually-changing windows (it also has two separate
+            // flat/plateau windows — `s` in `[30,180)` and `[240,330)`
+            // both return a constant tuple regardless of the exact
+            // frame — so picking two arbitrary 60-frame-apart values
+            // isn't guaranteed to differ; `frame=15600`/`15660` land in
+            // the `[180,210)` window, which is always changing).
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            park_camera_in_a_clear_area(&mut live);
+            let mut buf = [0u8; BUF_LEN];
+            live.session.frame = 15600;
+            live.draw(target(&mut buf), 0);
+            live.session.frame = 15660; // ~1s later, same changing window
+            let (r0, r1) = live.draw(target(&mut buf), 0);
+            assert_eq!(
+                (r0, r1),
+                (0, VISIBLE_H),
+                "day/night palette input changed since this buffer's last draw, must report full range"
+            );
+        }
+
+        #[test]
+        fn animated_tile_in_view_forces_full_range_even_when_stationary() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            park_camera_in_a_clear_area(&mut live);
+            let mut buf = [0u8; BUF_LEN];
+            live.draw(target(&mut buf), 0);
+            {
+                let mut tic = Tic80Screen::state_only(&mut live.tic_state);
+                tic.mset(125, 125, 14); // ANIM_TILES' first entry
+            }
+            let (r0, r1) = live.draw(target(&mut buf), 0);
+            assert_eq!(
+                (r0, r1),
+                (0, VISIBLE_H),
+                "an animated tile now visible must force full range even with a stationary camera"
+            );
+        }
+
+        #[test]
+        fn buffers_are_tracked_independently() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            park_camera_in_a_clear_area(&mut live);
+            let mut buf0 = [0u8; BUF_LEN];
+            let mut buf1 = [0u8; BUF_LEN];
+            live.draw(target(&mut buf0), 0);
+            live.draw(target(&mut buf1), 1);
+
+            // Move the camera and redraw buffer 0 only.
+            live.session.camera.x += 20.0;
+            live.draw(target(&mut buf0), 0);
+
+            // Buffer 1's tracked camera must be unaffected by buffer
+            // 0's redraw — moving the camera back and redrawing buffer
+            // 1 must still see it as "unmoved" relative to buffer 1's
+            // own last draw, and narrow accordingly.
+            live.session.camera.x -= 20.0;
+            let (r0, r1) = live.draw(target(&mut buf1), 1);
+            assert!(
+                r1 - r0 < VISIBLE_H,
+                "buffer 1's own tracking must be independent of buffer 0's, got {r0}..{r1}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_seeds_session_from_persisted_save() {
+        let mut save = BalmungSaveData::default();
+        save.money = 42;
+        let live = BalmungLive::new(&save);
+        assert_eq!(live.session.save.money, 42);
+    }
+
+    #[test]
+    fn take_pending_save_drains_only_on_change() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        assert!(
+            live.take_pending_save().is_none(),
+            "nothing changed since construction"
+        );
+        live.session.save.money = 100;
+        let drained = live.take_pending_save();
+        assert_eq!(drained.map(|s| s.money), Some(100));
+        assert!(
+            live.take_pending_save().is_none(),
+            "already drained, must not repeat"
+        );
+    }
+
+    #[test]
+    fn handle_input_back_requests_quit() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        let mut c = GameControls::default();
+        c.back = ButtonAction::Pressed;
+        let out = live.handle_input(&c);
+        assert!(matches!(out.request, HostRequest::Quit));
+    }
+
+    #[test]
+    fn handle_input_maps_dpad_and_buttons_into_tic80_bitmask() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        let mut c = GameControls::default();
+        c.raw.right = true;
+        c.raw.a = true;
+        live.handle_input(&c);
+        assert_eq!(live.buttons, BTN_RIGHT | BTN_A);
+    }
+
+    #[test]
+    fn tick_runs_without_panicking() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        let mut now_ms = 0u64;
+        for _ in 0..120 {
+            now_ms += 17;
+            live.tick(now_ms);
+        }
+    }
+
+    #[test]
+    fn tick_advances_at_fixed_60hz_rate_independent_of_poll_rate() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        // Polling once at t=0 shouldn't yet advance any simulation frame
+        // (the first call only establishes the deadline).
+        live.tick(0);
+        let frame_after_first_call = live.session.frame;
+        // Polling again immediately (same instant, as a very fast
+        // render loop would) must not tick the simulation again.
+        live.tick(0);
+        assert_eq!(
+            live.session.frame, frame_after_first_call,
+            "polling faster than 60 Hz must not speed up the simulation"
+        );
+        // Advancing real time by exactly one simulated frame must tick
+        // exactly once, not run ahead.
+        live.tick(17);
+        assert_eq!(live.session.frame, frame_after_first_call + 1);
+    }
+
+    #[test]
+    fn tick_catches_up_after_a_stall_but_caps_and_resyncs() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        live.tick(0);
+        let start_frame = live.session.frame;
+        // Simulate a long stall (e.g. a blocking flash write) followed
+        // by a huge jump in wall-clock time: must not try to burst
+        // through the entire backlog in one call.
+        live.tick(10_000);
+        assert_eq!(
+            live.session.frame,
+            start_frame + 4,
+            "must cap catch-up to MAX_CATCHUP_FRAMES, not replay the whole backlog"
+        );
+    }
+}

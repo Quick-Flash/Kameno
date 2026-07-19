@@ -190,7 +190,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     alt_menu_anim: alt_common::AltMenuAnim,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
-    games_focus: FocusState<11>,
+    games_focus: FocusState<12>,
     last_status: Option<u16>,
     buffer_page_kind: [Option<u16>; 2],
     focus_force: [bool; 2],
@@ -1286,6 +1286,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             return self.games_host.visual_key(Instant::now().as_millis());
         }
         u64::MAX - 1
+    }
+
+    /// Passthrough, see `GamesHost::balmung_draw_timings`'s own doc
+    /// comment.
+    pub fn balmung_draw_timings(&self) -> Option<supren_games::balmung::game::DrawPhaseTimings> {
+        self.games_host.balmung_draw_timings()
     }
 
     pub fn should_render(&self, back_is_a: bool) -> bool {

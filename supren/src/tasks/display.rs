@@ -191,6 +191,28 @@ pub async fn display_task(
     // Last VSCSAD value written, to avoid redundant register writes.
     let mut last_vscsad: u16 = SCROLL_BASE;
 
+    // Rough tick-vs-render CPU split, `defmt`-logged every
+    // `TICK_RENDER_LOG_EVERY` render passes — a coarse diagnostic to
+    // find out whether the game-logic tick (`renderer.update`,
+    // dominated by `GamesHost::tick` while a game is active) or the
+    // actual pixel-pushing render (`renderer.render`) is the bigger
+    // per-frame cost, instead of guessing from static analysis alone.
+    // Remove once no longer needed — not meant to be permanent.
+    const TICK_RENDER_LOG_EVERY: u32 = 60;
+    let mut tick_us_accum: u64 = 0;
+    let mut render_us_accum: u64 = 0;
+    let mut tick_render_sample_count: u32 = 0;
+    // Further Balmung-specific sub-split of `render_us_accum`, sourced
+    // from `GamesHost::balmung_draw_timings` (only `Some` while
+    // Balmung is the active game) — see
+    // `balmung::game::DrawPhaseTimings`'s own doc comment. A permanent
+    // rendering-pipeline profiling breakdown, not a one-off diagnostic.
+    let mut balmung_tile_clear_us_accum: u64 = 0;
+    let mut balmung_map_blit_us_accum: u64 = 0;
+    let mut balmung_entities_us_accum: u64 = 0;
+    let mut balmung_hud_us_accum: u64 = 0;
+    let mut balmung_sample_count: u32 = 0;
+
     event_task!(handle = handle, {
         // Wait for the next frame deadline, applying button/raw-IO input to
         // the menu system as soon as it arrives. Only the render itself is
@@ -232,10 +254,12 @@ pub async fn display_task(
             false
         };
 
+        let tick_t0 = embassy_time::Instant::now();
         renderer.update(
             settings.startup_time_ms as u64,
             embassy_time::Instant::now().as_millis(),
         );
+        tick_us_accum += tick_t0.elapsed().as_micros();
 
         if let Some((id, bytes)) = renderer.take_pending_setting() {
             match dispatch_apply_setting(id, &bytes).await {
@@ -493,6 +517,7 @@ pub async fn display_task(
                             .await
                     },
                     async {
+                        let render_t0 = embassy_time::Instant::now();
                         let dirty = {
                             let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
                                 &mut *back_storage,
@@ -509,6 +534,14 @@ pub async fn display_task(
                                 settings.animation_time_ms,
                             )
                         };
+                        render_us_accum += render_t0.elapsed().as_micros();
+                        if let Some(t) = renderer.balmung_draw_timings() {
+                            balmung_tile_clear_us_accum += t.tile_clear_us as u64;
+                            balmung_map_blit_us_accum += t.map_blit_us as u64;
+                            balmung_entities_us_accum += t.entities_us as u64;
+                            balmung_hud_us_accum += t.hud_us as u64;
+                            balmung_sample_count += 1;
+                        }
                         // In-place row recolor for an in-view selection move —
                         // applied to the raw back-buffer bytes instead of
                         // re-rendering any text (see `RowSwap`).
@@ -527,6 +560,35 @@ pub async fn display_task(
             tx_result.unwrap();
             pending_dirty_rows = new_dirty_rows;
             back_is_a = !back_is_a;
+
+            tick_render_sample_count += 1;
+            if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
+                defmt::info!(
+                    "tick/render avg over {} frames: tick={}us render={}us",
+                    tick_render_sample_count,
+                    tick_us_accum / tick_render_sample_count as u64,
+                    render_us_accum / tick_render_sample_count as u64,
+                );
+                tick_us_accum = 0;
+                render_us_accum = 0;
+                tick_render_sample_count = 0;
+
+                if balmung_sample_count > 0 {
+                    defmt::info!(
+                        "balmung render split avg over {} frames: tile_clear={}us map_blit={}us entities={}us hud={}us",
+                        balmung_sample_count,
+                        balmung_tile_clear_us_accum / balmung_sample_count as u64,
+                        balmung_map_blit_us_accum / balmung_sample_count as u64,
+                        balmung_entities_us_accum / balmung_sample_count as u64,
+                        balmung_hud_us_accum / balmung_sample_count as u64,
+                    );
+                }
+                balmung_tile_clear_us_accum = 0;
+                balmung_map_blit_us_accum = 0;
+                balmung_entities_us_accum = 0;
+                balmung_hud_us_accum = 0;
+                balmung_sample_count = 0;
+            }
         } else if let Some((y0, y1)) = pending_dirty_rows.take() {
             // Nothing new was rendered this tick, but the previous frame's
             // render still needs to reach the panel.

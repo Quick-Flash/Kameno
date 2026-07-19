@@ -11,20 +11,21 @@
 //! game is active and when it requests `Quit`.
 //!
 //! Split into two halves, since only one game is ever played at a time:
-//! - [`PersistedGames`] — nine small, always-resident structs (options,
+//! - [`PersistedGames`] — ten small, always-resident structs (options,
 //!   scores, save slots). Loaded once from flash at boot, read/written
 //!   whenever that game is (re)entered, polled by the display task's
 //!   flash-write drain every frame — so these have to survive regardless
 //!   of which game (if any) is currently active.
 //! - [`ActiveGame`] — an enum holding *only* the currently active game's
 //!   gameplay + chrome/menu state, sized to its largest variant rather
-//!   than the sum of all nine. Switching to a different game discards
+//!   than the sum of all ten. Switching to a different game discards
 //!   whatever run was in progress (options/scores/saves are unaffected —
 //!   they live in `PersistedGames`, never touched by this); re-entering
 //!   the game you're already in is a no-op.
 use crate::GameId;
 use crate::arduventure::ArduventureSaveSlots;
 use crate::ardynia::state::ArdyniaSaveData;
+use crate::balmung::save::BalmungSaveData;
 use crate::blockdude::BlockDudeProgress;
 use crate::celeste::CelesteSaveSlots;
 use crate::celeste2::Celeste2SaveSlots;
@@ -108,6 +109,7 @@ pub enum PendingGameData {
     Celeste2Saves(Celeste2SaveSlots),
     ArduventureSaves(ArduventureSaveSlots),
     ArdyniaSave(ArdyniaSaveData),
+    BalmungSave(BalmungSaveData),
 }
 
 // ── PersistedGames ───────────────────────────────────────────────────
@@ -127,6 +129,7 @@ struct PersistedGames {
     celeste2: crate::celeste2::session::Celeste2Persisted,
     arduventure: ArduventureSaveSlots,
     ardynia: ArdyniaSaveData,
+    balmung: BalmungSaveData,
 }
 
 /// Host-testable fallback (no gameplay/render types, just the persisted
@@ -143,6 +146,7 @@ struct PersistedGames {
     celeste2_saves: Persisted<Celeste2SaveSlots>,
     arduventure_saves: Persisted<ArduventureSaveSlots>,
     ardynia_save: Persisted<ArdyniaSaveData>,
+    balmung_save: Persisted<BalmungSaveData>,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -170,6 +174,7 @@ enum ActiveGame {
     Celeste2(crate::celeste2::session::Celeste2Live),
     Arduventure(crate::arduventure::session::ArduventureLive),
     Ardynia(crate::ardynia::session::ArdyniaLive),
+    Balmung(crate::balmung::BalmungLive),
 }
 
 // ── GamesHost ─────────────────────────────────────────────────────────
@@ -463,6 +468,34 @@ impl GamesHost {
         }
     }
 
+    // -- Balmung --
+    pub fn set_balmung_save(&mut self, save: BalmungSaveData) {
+        #[cfg(feature = "render")]
+        {
+            self.persisted.balmung = save;
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.balmung_save.val = save;
+        }
+    }
+    pub fn take_pending_balmung_save(&mut self) -> Option<BalmungSaveData> {
+        #[cfg(feature = "render")]
+        {
+            if let ActiveGame::Balmung(live) = &mut self.active {
+                let save = live.take_pending_save()?;
+                self.persisted.balmung = save;
+                Some(save)
+            } else {
+                None
+            }
+        }
+        #[cfg(not(feature = "render"))]
+        {
+            self.persisted.balmung_save.take_pending()
+        }
+    }
+
     /// Feed one game's persisted data (loaded from flash at startup, or
     /// after a profile switch) into the matching slot. The one entry
     /// point the display task needs, regardless of which game the data
@@ -478,6 +511,7 @@ impl GamesHost {
             PendingGameData::Celeste2Saves(v) => self.set_celeste2_saves(v),
             PendingGameData::ArduventureSaves(v) => self.set_arduventure_saves(v),
             PendingGameData::ArdyniaSave(v) => self.set_ardynia_save(v),
+            PendingGameData::BalmungSave(v) => self.set_balmung_save(v),
         }
     }
 
@@ -510,6 +544,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_ardynia_save() {
             return Some(PendingGameData::ArdyniaSave(v));
+        }
+        if let Some(v) = self.take_pending_balmung_save() {
+            return Some(PendingGameData::BalmungSave(v));
         }
         None
     }
@@ -594,6 +631,9 @@ impl GamesHost {
             GameId::Ardynia => ActiveGame::Ardynia(crate::ardynia::session::ArdyniaLive::new(
                 &self.persisted.ardynia,
             )),
+            GameId::Balmung => {
+                ActiveGame::Balmung(crate::balmung::BalmungLive::new(&self.persisted.balmung))
+            }
         };
     }
 
@@ -629,6 +669,7 @@ impl GamesHost {
             ActiveGame::Celeste2(live) => live.is_frozen(),
             ActiveGame::Arduventure(live) => live.is_frozen(),
             ActiveGame::Ardynia(live) => live.is_frozen(),
+            ActiveGame::Balmung(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -646,7 +687,17 @@ impl GamesHost {
             ActiveGame::Celeste2(live) => live.visual_key(now_ms),
             ActiveGame::Arduventure(live) => live.visual_key(now_ms),
             ActiveGame::Ardynia(live) => live.visual_key(now_ms),
+            ActiveGame::Balmung(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
+        }
+    }
+
+    /// Per-phase render timing, see `balmung::game::DrawPhaseTimings`'s
+    /// own doc comment — `None` unless Balmung is the active game.
+    pub fn balmung_draw_timings(&self) -> Option<crate::balmung::game::DrawPhaseTimings> {
+        match &self.active {
+            ActiveGame::Balmung(live) => Some(live.last_draw_timings()),
+            _ => None,
         }
     }
 
@@ -674,6 +725,7 @@ impl GamesHost {
             ActiveGame::Celeste2(live) => live.handle_input(c, &mut self.persisted.celeste2),
             ActiveGame::Arduventure(live) => live.handle_input(c),
             ActiveGame::Ardynia(live) => live.handle_input(c),
+            ActiveGame::Balmung(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -725,6 +777,7 @@ impl GamesHost {
             }
             ActiveGame::Arduventure(live) => live.tick(now_ms),
             ActiveGame::Ardynia(live) => live.tick(now_ms),
+            ActiveGame::Balmung(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         if matches!(request, HostRequest::Quit) {
@@ -913,6 +966,33 @@ impl GamesHost {
                     bg,
                 );
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
+            ActiveGame::Balmung(live) => {
+                let geo = crate::balmung::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        crate::balmung::renderer::NATIVE_W,
+                        crate::balmung::renderer::VISIBLE_H,
+                    );
+                }
+                let target = crate::balmung::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                };
+                let (r0, r1) = live.draw(target, back_idx);
+                if needs_full_repaint {
+                    return None;
+                }
+                Some((geo.origin_y + r0, geo.origin_y + r1))
             }
             _ => None,
         }
