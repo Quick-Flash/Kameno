@@ -59,20 +59,46 @@ where
 {
     let total_w = word_width(word, block);
     for (li, &ch) in word.iter().enumerate() {
-        let rows = glyph(ch);
-        let letter_x = origin.x + li as i32 * 4 * block;
-        for (ry, row) in rows.iter().enumerate() {
-            for cx in 0..3 {
-                if row & (0b100 >> cx) != 0 {
-                    let px = letter_x + cx * block;
-                    let color = lerp565(WORD_START, WORD_END, px - origin.x, total_w);
-                    draw_round_fill(
-                        target,
-                        Point::new(px, origin.y + ry as i32 * block),
-                        block as u32,
-                        color,
-                    );
-                }
+        draw_snake_glyph(target, ch, li, origin, block, total_w);
+    }
+}
+
+/// Draws the `li`-th letter of a word `draw_snake_word` would otherwise draw
+/// as a whole — same rounded-cell shapes, same green→lime gradient (which
+/// needs `total_w`, the *whole* word's pixel width, and `origin`, the whole
+/// word's start point, to place this one letter's slice of the gradient
+/// correctly).
+///
+/// Exposed separately (rendering overhaul Phase 4) so a caller that needs to
+/// keep each `render_via_commands` call small — a 4-letter word in rounded
+/// cells at a real game-over block size can be tens of KB if batched whole,
+/// since `RoundedRectangle` fills don't hit `CommandSink`'s cheap
+/// `fill_solid` path the way `game_theme::draw_block`'s plain rects do —
+/// can batch per letter instead of per word. See
+/// `snake::render::draw_game_over`.
+pub fn draw_snake_glyph<D>(
+    target: &mut D,
+    ch: u8,
+    li: usize,
+    origin: Point,
+    block: i32,
+    total_w: i32,
+) where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let rows = glyph(ch);
+    let letter_x = origin.x + li as i32 * 4 * block;
+    for (ry, row) in rows.iter().enumerate() {
+        for cx in 0..3 {
+            if row & (0b100 >> cx) != 0 {
+                let px = letter_x + cx * block;
+                let color = lerp565(WORD_START, WORD_END, px - origin.x, total_w);
+                draw_round_fill(
+                    target,
+                    Point::new(px, origin.y + ry as i32 * block),
+                    block as u32,
+                    color,
+                );
             }
         }
     }

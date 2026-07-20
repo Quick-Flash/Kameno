@@ -6815,6 +6815,7 @@ dependencies = [
  "supren-core",
  "supren-games",
  "supren-protocol",
+ "supren-render",
  "supren-settings-macros",
  "task-runtime",
 ]
@@ -6842,6 +6843,7 @@ dependencies = [
  "serde",
  "supren-games",
  "supren-protocol",
+ "supren-render",
  "supren-settings-macros",
  "task-runtime",
 ]
@@ -6857,6 +6859,7 @@ dependencies = [
  "libm",
  "multi-mono-font",
  "serde",
+ "supren-render",
 ]
 
 [[package]]
@@ -6885,6 +6888,16 @@ dependencies = [
  "postcard",
  "serde",
  "supren-settings-macros",
+]
+
+[[package]]
+name = "supren-render"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless 0.9.3",
+ "lcd-async",
+ "multi-mono-font",
 ]
 
 [[package]]

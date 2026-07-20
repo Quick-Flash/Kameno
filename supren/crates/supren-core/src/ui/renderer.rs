@@ -188,6 +188,13 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// page is next (see the `MenuState::Menu`-entry reset block below,
     /// mirrored for Settings/Games).
     alt_menu_anim: alt_common::AltMenuAnim,
+    /// Shared glyph ink-coverage cache (rendering overhaul Phase 5) for
+    /// every alt-UI page that draws text — see `alt_common::AltGlyphCache`'s
+    /// doc comment. One instance for the whole renderer, same reasoning as
+    /// `alt_menu_anim`: only one alt page is ever on screen at a time, and
+    /// cached glyph shapes are valid regardless of which page drew them
+    /// (the cache key is just `(font_id, char)`, not page-specific).
+    glyph_cache: alt_common::AltGlyphCache,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
     games_focus: FocusState<12>,
@@ -298,6 +305,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             menu_system: MenuSystem::new(),
             calib_wizard: None,
             alt_menu_anim: alt_common::AltMenuAnim::new(alt_nav_menu::ITEM_COUNT),
+            glyph_cache: alt_common::AltGlyphCache::new(),
             menu_focus: FocusState::new(),
             settings_focus: FocusState::new(),
             games_focus: FocusState::new(),
@@ -1338,6 +1346,35 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             && !self.settings_gs.alt_main_menu
     }
 
+    /// Rendering overhaul's literal Phase 5 (Sections 5-6): whether the
+    /// display task should use the real strip/DMA-window renderer instead
+    /// of the whole-framebuffer ping-pong path this frame. About is the
+    /// only page wired through it so far (Section 20's "adopted first by
+    /// whichever migrated UI page ... is simplest, not by Balmung").
+    ///
+    /// Must gate on `alt_main_menu` the same way the normal `render`
+    /// dispatch above does (`MenuState::About` alone is ambiguous between
+    /// the old widget-UI `about::render` and the new `alt_about::render` —
+    /// only the alt-UI one has a strip-mode entry point) — without this
+    /// check, a user on the old widget UI would get the alt-UI's About
+    /// content instead of their own.
+    pub fn wants_strip_render(&self) -> bool {
+        self.settings_gs.alt_main_menu && matches!(self.menu_system.current_page, MenuState::About)
+    }
+
+    /// Renders one strip/DMA window of the About page — see
+    /// `alt_about::render_strip`'s doc comment. Only meaningful while
+    /// [`UiRenderer::wants_strip_render`] is true; the caller (the display
+    /// task) is expected to check that first.
+    pub fn render_about_window<D: RawPixelBytes>(
+        &mut self,
+        display: &mut D,
+        window_y0: i32,
+        window_height: i32,
+    ) {
+        alt_about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render<D: DrawTarget<Color = Rgb565> + RawPixelBytes>(
         &mut self,
@@ -1395,7 +1432,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::Menu => {
                     let selected = self.alt_menu_anim.selected();
                     let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                    alt_nav_menu::render(fbuf, position, bounce, selected, force_full)
+                    alt_nav_menu::render(
+                        fbuf,
+                        &mut self.glyph_cache,
+                        position,
+                        bounce,
+                        selected,
+                        force_full,
+                    )
                 }
                 MenuState::Settings => {
                     let selected = self.alt_menu_anim.selected();
@@ -1403,6 +1447,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     let active_name = self.settings_profile.name_str();
                     alt_settings::render(
                         fbuf,
+                        &mut self.glyph_cache,
                         position,
                         bounce,
                         selected,
@@ -1414,12 +1459,24 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::Games => {
                     let selected = self.alt_menu_anim.selected();
                     let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                    alt_games::render(fbuf, position, bounce, selected, force_full)
+                    alt_games::render(
+                        fbuf,
+                        &mut self.glyph_cache,
+                        position,
+                        bounce,
+                        selected,
+                        force_full,
+                    )
                 }
-                MenuState::About => alt_about::render(fbuf),
+                MenuState::About => alt_about::render(fbuf, &mut self.glyph_cache),
                 MenuState::MainMenu => {
                     if force_full || cpu_stats_updated {
-                        alt_main_menu::render::<_, TASKS, CORES>(fbuf, cpu_stats, force_full)
+                        alt_main_menu::render::<_, TASKS, CORES>(
+                            fbuf,
+                            &mut self.glyph_cache,
+                            cpu_stats,
+                            force_full,
+                        )
                     } else {
                         (0, 0)
                     }
@@ -1430,6 +1487,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     let active_name = self.settings_profile.name_str();
                     alt_profile_select::render(
                         fbuf,
+                        &mut self.glyph_cache,
                         position,
                         bounce,
                         selected,
@@ -1452,6 +1510,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                             .is_multiple_of(2);
                     alt_settings_group::render(
                         fbuf,
+                        &mut self.glyph_cache,
                         g,
                         self.sgrp_category,
                         self.descriptor_table,

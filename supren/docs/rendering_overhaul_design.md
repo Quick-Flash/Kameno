@@ -2,10 +2,165 @@
 
 ## Status
 
-Design-only. Nothing in this document is implemented. Do not begin
-implementation until this plan is reviewed and a phase is explicitly
-approved to start — see [Section 20, Migration Plan](#20-migration-plan)
-for why this has to land in phases and where the real risk is.
+**Phases 0-4 implemented and verified** (all six `DrawTarget` games —
+Tetris, Snake, Game2048, UncleWorm, Minesweeper, Block Dude — now
+render through the command pipeline) — see [Section 20, Migration
+Plan](#20-migration-plan) for the full phase list.
+
+**Phase 5, a glyph ink-coverage cache (Section 22.1), done across the
+whole alt UI — confirmed CPU-neutral on real hardware, not yet the
+actual performance payoff.** User's explicit choice — Section 20's
+"Phase 5" is the strip-buffer/DMA mechanism (a RAM/DMA-overlap change),
+which doesn't touch the accepted Phase-3 CPU-cost regression; glyph/row
+caching does, so it was tried first. `supren-render/src/glyph_cache.rs`
+(new module, `multi-mono-font` now a real dependency of that crate) —
+caches ink-pixel *coverage offsets* keyed by `(font_id, char)`, not
+rendered pixels, because every alt-UI page draws text over a
+full-screen photo background that a baked-pixel cache can't handle (see
+that module's doc comment for the full reasoning, discovered while
+actually building this, not anticipated when Section 22.1 was written).
+Wired into every alt-UI page (`alt_settings_group`, `render_list` and
+its three callers, the About page, `alt_main_menu`, `alt_profile_select`)
+and verified byte-identical throughout, including under realistic
+cache-eviction churn.
+
+**Real finding after flashing hardware: CPU load was unchanged.** The
+cache removes the font's RLE-decode cost (confirmed real by reading
+`multi_mono_font`'s source) — but that was never the same cost as the
+regression's actual named cause (Phase 3's own finding: the
+`CommandSink`-build-then-`render_strip`-walk double-pass, which costs
+roughly the same regardless of how cheaply a command's content was
+computed). That double-pass is only supposed to be amortized once
+literal Phase 5 (Sections 5-6, real per-window DMA overlap) exists;
+without it, "build a list, then consume it once" has nothing to
+amortize against. So the honest characterization of this detour: a
+small RAM cost (+13KB, one 32-slot cache), CPU roughly a wash, in
+exchange for architectural consistency across the alt UI — not yet a
+performance win.
+
+**Literal Phase 5 (real strip buffers, Sections 5-6): built, About page
+only, on-device confirmation still outstanding.** `render_strip`
+(Section 12) was already fully window-shaped since Phase 0 — the real
+gap was `render_via_commands` always hardcoding the whole screen as one
+window. Fixed additively: `render_via_commands_windowed` (new sibling
+fn, `render_via_commands` now a thin wrapper over it, zero behavior
+change for every existing caller) accepts a real `(window_y0,
+window_height)`; a new `StripBuffer<WIDTH,HEIGHT,BYTES>` type provides
+the small window-sized backing storage; the display task ping-pongs two
+of them (`STRIP_BUF_A`/`STRIP_BUF_B`) the identical way it already
+ping-pongs `FRAMEBUF_A`/`FRAMEBUF_B`, just re-scoped to 20 real 16px
+windows with the same `embassy_futures::join` overlap. **Deviated from
+this section's own literal text on purpose, with the user's explicit
+sign-off**: rather than persisting one full-frame `DrawCommand` list per
+frame (Section 7's literal recommendation), pages keep their existing
+small per-item `CommandSink` calls exactly as before and skip an item
+when its already-computed Y-position doesn't overlap the current
+window — avoids ever holding a large persisted list, matching the
+small-transient-`CommandSink` discipline every other phase already
+established (see Section 3's two crashes). Verified via the load-bearing
+property "stitching N window-renders reproduces one full-height render
+exactly," both generically (synthetic shapes) and on the real About
+page (real background, title, glyph cache) — both pass. Only About
+uses strip mode; every other page/game is untouched. RAM +15KB (two
+`StripBuffer<240,16>` statics), FLASH +1KB. **Not yet confirmed on real
+hardware** — this phase touches genuine DMA/timing behavior no host
+test can exercise. See `project_rendering_overhaul` memory for the full
+round (a real gating bug was caught and fixed before shipping: the
+new strip path had to be gated on `alt_main_menu`, same as the existing
+dispatch, or a user on the old widget UI would see the alt-UI's About
+content instead of their own).
+
+**Correction, found mid-Phase-4 (superseding the finding below that
+`RoundedRectangle`/`Circle` cost one command per pixel)**: reading
+`embedded-graphics-0.8.2/src/primitives/common/scanline.rs:140-154`
+directly showed `Scanline::draw()` calls `target.fill_solid(&Rectangle
+::new(...), color)` **once per row**, not once per pixel — so
+`CommandSink`'s existing `fill_solid` override already catches these,
+making `RoundedRectangle`/`Circle` just as cheap as Tetris's plain
+rectangles. The originally-planned `Blit`+`PatchCache` mechanism for
+Snake/Game2048/BlockDude was abandoned in favor of the same simple
+per-item `render_via_commands` batching Tetris used. `Image::draw`
+(Block Dude's sprite blits) remains genuinely per-pixel (raw image data
+isn't scanline-fillable), but at 16×16=256px this was confirmed cheap
+without any caching. Full per-game details, real measured command
+counts, and every bug found while measuring are in this project's
+`project_rendering_overhaul` memory file (not duplicated here).
+
+**Scope decision for Phase 3 (explicit, from the project owner)**: only
+the alt-UI pages were migrated — the old widget UI (`nav_menu.rs`,
+`settings.rs`, `settings_group.rs`, etc.) was deliberately left
+untouched, since it's expected to be retired later. This resolves
+Section 19/20's earlier "open decision" about whether both UI systems
+need to migrate before Phase 9 can drop `FRAMEBUF_A`/`FRAMEBUF_B` — they
+don't both need to; the plan is to retire the old one, not migrate it.
+
+- **Phase 0**: the `supren-render` crate (`supren/crates/render-engine/`)
+  — `DrawCommand`, `render_strip`, `PatchCache`, `CommandSink`. Dead
+  code, zero integration, at the time it landed.
+- **Phase 1**: `supren-core`'s `ui::command_pipeline::render_via_commands`
+  — the opt-in integration point targeting the *existing* shared
+  framebuffer. Nothing called it until Phase 2.
+- **Phase 2**: the About page (`alt_common::render_static`) is the one
+  page migrated — its title text now routes through
+  `render_via_commands`; the background blit stays a direct raw-byte
+  copy, unchanged. Verified byte-identical output against the old
+  direct-draw path (`alt_common.rs`'s
+  `render_static_matches_direct_draw_pixel_for_pixel` test).
+  **On-device confirmation is still outstanding** — per this section's
+  own established discipline (end of Section 20), a clean build has
+  already been proven insufficient twice; this phase isn't "done" done
+  until it's been seen correct on real hardware.
+
+**A real finding from actually doing Phase 2, not just planning it**:
+measuring the About page's title against Phase 0's original
+`DrawCommand::Blit` shape (pixel data owned inline as `[u16; 64]`)
+found "ABOUT" alone produces ~250 individual `DrawCommand::Pixel`s
+(`Text::draw` never hits `fill_solid`), and because a Rust enum sizes
+to its largest variant, every one of those cost ~138 bytes regardless —
+about 34KB for one five-letter title, landing squarely in the exact
+size range that crashed real hardware twice before (Section 3). Fixed
+at the source: `Blit` now borrows `&[u16]` instead of owning it,
+shrinking `DrawCommand` to 32 bytes (the same 247 commands now cost
+under 8KB) — and this also better matches how `PatchCache::get` already
+returns a borrowed reference, so a real cache hit was always going to
+be referenced, not copied. This is exactly the kind of thing Phase 2
+was supposed to surface before Balmung (Phase 6) ever depends on this
+crate's sizing assumptions.
+
+**Two more real findings from Phase 3** (migrating `render_list` —
+shared by `alt_nav_menu`/`alt_settings`/`alt_games` — plus
+`alt_main_menu`, `alt_profile_select`, `alt_settings_group`):
+
+1. **Batching a whole page's text into one `CommandSink` call
+   reintroduces the same danger class Phase 2 had just fixed, just from
+   having more total content rather than one big command.** The 12-item
+   GAMES list, drawn as a single `render_via_commands` batch (title +
+   every label), measured ~1666 commands — ~52KB at 32 bytes each.
+   Fixed by calling `render_via_commands` once *per label* (and once for
+   the title) instead of once per page, bounding the transient stack
+   cost to the single largest item rather than the page's total. Even
+   per-item, one case (`alt_profile_select`'s selected line, up to 20
+   characters at `FONT_LARGE`) still measured ~988 commands (~31KB) as
+   a whole string — fixed by splitting *that* further, one character at
+   a time (`alt_common::draw_monospace_via_commands`), which bounds the
+   cost to the single densest glyph instead (a couple hundred bytes).
+   `alt_settings_group`'s dynamically-built title (group name + optional
+   category suffix, unlike every other page's short fixed title) needed
+   the same per-glyph treatment for the same reason.
+2. **`embedded_graphics::text::Text`'s real `Alignment::Center`/`Right`
+   formula is `(width - 1)`, not `width`.** Discovered because the
+   per-glyph splitter has to resolve Center/Right into a single
+   left-aligned starting column itself (once split, only left-aligned
+   single-character draws are meaningful) — using plain `width` shifted
+   every centered/right-aligned split string 1px off from the
+   pre-migration direct-draw output, caught by the byte-identical
+   regression tests, not by inspection. Confirmed against
+   `embedded-graphics-0.8.2/src/text/text.rs:122-136`.
+
+Both are captured as permanent code comments (not just this doc) at
+`alt_common::render_list`/`draw_monospace_via_commands` — read those
+before adding a new migrated page's text drawing rather than
+re-deriving either lesson from scratch.
 
 **Migration principle: additive, not replace-in-place.** Every phase
 below adds a new, opt-in code path alongside the existing one — it
@@ -23,6 +178,21 @@ ability to build, test, and bail out of each step independently — with
 every already-working game staying completely unaffected until it's
 deliberately migrated — matters more than reaching the RAM payoff
 quickly.
+
+**Scope: this has to include the settings/menu UI, not just games, or
+it never pays off.** The settings/menu pages draw into the exact same
+`FRAMEBUF_A`/`FRAMEBUF_B` every other game does (Section 2.7) — as
+long as *any* UI page is still drawing into them, the final cleanup
+phase can never actually remove them, regardless of how many games
+have migrated. See Section 2.7 for the UI-specific architecture and
+Section 20 for where UI phases sit in the plan. A genuinely useful
+discovery while researching this: the settings UI already draws
+through `embedded_graphics::DrawTarget` — the exact same trait the six
+"cheap" games use (Section 2.5) — which means one shared adapter
+(Section 21) can plausibly bring UI *and* those six games onto the new
+pipeline for close to the cost of building it once, not twice, and
+this reshapes the recommended phase *order*, not just the phase
+*scope* — see Section 20.
 
 This document exists because two attempts this session to shrink
 `Balmung`'s per-tile render cost via a 32KB precomputed RGB565 cache
@@ -215,6 +385,76 @@ the data doesn't depend on runtime state (palette does depend on
 runtime state — day/night, curse effects — which is exactly why the
 RGB565 form couldn't just live in flash like this).
 
+### 2.7 The settings/menu UI
+
+Two parallel, **both actively maintained** UI systems exist side by
+side — this is not an old-being-replaced-by-new situation, it's a
+user-facing toggle (`GlobalSettings::alt_main_menu: bool`, an ordinary
+editable setting, default `false`):
+
+* **Old widget UI** (`crates/supren-core/src/ui/pages/{main_menu,
+  nav_menu, settings, settings_group, profile_select, games, about,
+  calibration, startup}.rs`) — built on the `matrix_gui` crate's
+  `Ui`/`Widget`/`RegionId`/`FocusState` machinery.
+  `Ui::new_fullscreen(fbuf, ...)` wraps the destination and dispatches
+  widget draws down to it.
+* **"Alt" UI** (`ui/pages/alt_{main_menu, nav_menu, settings,
+  settings_group, profile_select, games, about}.rs`, plus shared
+  helpers in `alt_common.rs`) — direct-draw, no widget framework at
+  all; page functions take a generic `D: DrawTarget<Color = Rgb565> +
+  RawPixelBytes` and draw straight into it.
+
+**Both ultimately draw through `embedded_graphics::DrawTarget<Color =
+Rgb565>`** — the *exact same trait* the six `DrawTarget`-based games
+use (Section 2.5), just with `matrix_gui::Ui` as an extra dispatch
+layer in front of it for the old system. Text in both goes through
+`multi_mono_font::MultiMonoTextStyle`, which internally wraps the
+target in a `MultiMonoFontDrawTarget` that forwards `fill_solid`/
+`fill_contiguous` calls to the same underlying `DrawTarget` — meaning
+glyph rasterization is not a separate system needing its own bespoke
+adapter, it already arrives at the `DrawTarget` boundary as ordinary
+fill calls, same as any rectangle/border. `UiRenderer::render`
+dispatches to whichever system is active per-page (`renderer.rs`),
+calling straight into `pages::*`/`alt_*::render(...)` with either a
+raw `D`-shaped destination (alt) or a `Ui`-wrapped one (old) — both,
+in the end, writing into the same shared `FRAMEBUF_A`/`FRAMEBUF_B`
+bytes every game does.
+
+**The ST7789 hardware VSCRDEF/VSCSAD scroll trick (Section 2.4) is
+used by exactly one page**: the *old* `settings_group.rs`, and only
+while `alt_main_menu` is off (`wants_hw_scroll()`,
+`matches!(current_page, MenuState::SettingsGroup(_)) &&
+!alt_main_menu`). It's a real, already-proven, effectively-zero-CPU
+scroll mechanism (a register write moves the visible window; only a
+newly-revealed row needs any redraw at all). The *alt* settings-group
+page uses a completely different, software-only mechanism instead —
+every visible item's Y position is computed from an eased scroll/
+bounce animation every frame (`alt_common::AltMenuAnim`), with
+off-screen items simply skipped; there's no hardware assist and no
+ring buffer at all in the alt path.
+
+**Both systems already do some form of partial-redraw/dirty-tracking**
+— this isn't starting from "redraw everything every frame" the way
+Section 11 warns games often effectively do:
+
+* The old system tracks fairly fine-grained redraw bands (`settings_
+  group.rs`'s `redraw_band`/`row_in_band`, `profile_select.rs`'s
+  equivalent) and, for a plain selection move with no scroll, does an
+  in-place **raw-byte row recolor** (`RowSwap`/`recolor_row` in
+  `renderer.rs`) that swaps two rows' foreground/background colors
+  directly in framebuffer bytes, skipping font rasterization
+  entirely.
+* The alt system computes a coarser `occupied_band` from wherever the
+  animation currently is and only redraws/re-blits that band (plus a
+  `force_full` fallback the first time a given ping-ponged buffer
+  shows the page) — correct, but it re-rasterizes every visible row's
+  glyphs on every animation frame while something is moving, since
+  nothing caches a row's *rendered pixels* independent of its
+  *position*.
+
+That last point is the real remaining opportunity for UI specifically
+— see Section 22.2.
+
 ---
 
 ## 3. Why This Needs an Architecture Change, Not Another Cache Attempt
@@ -327,14 +567,39 @@ versus today's **307,200 bytes** for `FRAMEBUF_A`/`FRAMEBUF_B` — a
 **~95% reduction**, freeing on the order of **280KB** once the old
 framebuffers can actually be removed. Per the migration principle
 (Status section, Section 20), that removal is deliberately the last
-step, not the first — strip buffers get introduced (Phase 3) and used
-by whichever games have migrated *while the old framebuffers still
-exist* for everyone else, so the ~280KB isn't reclaimed until Phase 6.
-It's still the number that ultimately justifies the redesign: enough
-headroom that even a generous 64KB cache would leave far more free
+step, not the first — strip buffers get introduced (Phase 5) and used
+by whichever pages/games have migrated *while the old framebuffers
+still exist* for everyone else, so the ~280KB isn't reclaimed until
+Phase 9. It's still the number that ultimately justifies the redesign:
+enough headroom that even a generous 64KB cache would leave far more free
 space than exists today.
 
 20 strips cover the full 320px height (`320 / 16`).
+
+**Framing note (added after an external design review of this
+document — see Section 23 for what was and wasn't accepted): a
+"strip" is one instance of a more general concept, a DMA window —
+`{ y_start, y_end }` — not the design itself.** 16px is today's chosen
+window height, not a load-bearing constant; nothing about `DrawCommand`,
+`render_strip`'s Y-intersection filtering, or the double-buffer swap in
+Section 6 depends on that specific number. If profiling on real
+hardware later shows 8px, 24px, or 32px windows behave better (less
+CPU overhead per window vs. less DMA-transfer latency per window is
+the actual tradeoff), that's a tuning change to one constant, not a
+redesign. Keep calling the concrete type `StripBuffer`/`STRIP_HEIGHT`
+in code (no need to rename working code for a framing change alone),
+just don't design *future* pieces (Section 7's command list, any
+per-window cache) around the assumption that the window is always
+16 rows.
+
+Related reframing worth keeping in mind through the rest of this
+migration: the eventual `StripBuffer` pair is **DMA staging memory,
+not a framebuffer** — it never holds a complete frame, only whatever
+one window's worth of pixels is in flight to the panel right now. The
+goal isn't "replace two framebuffers with smaller ones," it's
+"stop needing a framebuffer-shaped concept at all" — Phase 9's
+`FRAMEBUF_A`/`FRAMEBUF_B` removal is the point where that becomes
+literally true, not just a size reduction.
 
 ---
 
@@ -413,6 +678,30 @@ The second option is very likely the right starting shape: it changes
 to draw," which keeps the blast radius of Phases 0-2 (Section 20) much
 smaller.
 
+### 7.1 Command Bucketing (a real cost, but not one that exists yet)
+
+Consuming "the same full-frame list once per strip, filtering by
+Y-intersection" (the option chosen above) means every window does a
+linear scan of every command, checking `y_range()` intersection —
+`render_strip`'s current implementation, exactly as measured in
+`crates/render-engine/src/strip.rs`. For W windows and C commands
+that's O(W×C) intersection tests per frame. At today's scale (a single
+window spanning the whole screen — `render_via_commands` hasn't
+introduced real multi-window strips yet, Phase 5 is what does) W=1,
+so this cost doesn't exist yet; it only becomes real once Phase 5
+actually renders strip-by-strip. Once it does, and once a scene
+produces enough commands for this to matter (Balmung's up to ~64
+mobs/32 effects/24 projectiles, not the alt UI's tens of commands per
+page), the fix is a once-per-frame bucketing pass: for each command,
+compute which window index range it can possibly intersect (from its
+`y_range()` and the fixed window height) and append its index into
+that window's own small list, so each window's actual render step
+walks only the commands that could touch it instead of the full list.
+This is a Phase 5 implementation detail to build *when the real
+per-window loop exists*, not something to retrofit onto the current
+single-window `render_via_commands` — there's nothing to bucket yet
+when there's only one window.
+
 ---
 
 ## 8. Sprite Cache
@@ -441,6 +730,29 @@ changes (day/night, curse effects, `PaletteAdjust`) — matching the
 reverted) this session, just scaled to whatever cache budget Section
 5's savings actually free up, not 32KB in one shot.
 
+**Decision (post external review, Section 23): merge with Section 9
+into one `ImageCache`.** Sprites and tiles are the same thing from the
+cache's point of view — a compile-time-known pixel source resolved
+through a palette/flip/rotation transform, keyed by *content identity*,
+not position. Rather than building `SpriteCache`/`TileCache` as two
+parallel types with the same shape, build one generic cache keyed by:
+
+```rust
+struct ImageCacheKey {
+    image_id: ImageId,       // sprite id or tile id — same id space, or a small enum distinguishing them if the id spaces overlap
+    palette_generation: u32,
+    flip_x: bool,
+    flip_y: bool,
+    rotation: Rotation90,     // if Balmung/a future game ever needs it; unit-variant today if not
+}
+```
+
+Both `SpriteCache`/`TileCache`'s described behavior below stays
+correct under this merge — it only removes the duplication of
+maintaining two structurally identical cache types. Build this when
+Balmung (Phase 6) actually needs the first real image cache; don't
+build two types now and merge them later.
+
 ---
 
 ## 9. Tile Cache
@@ -452,6 +764,57 @@ data (Section 2.6) already in flash. Given the RAM lesson from Section
 before scaling up — start with a fraction of the tile set (the most
 frequently visible ids, or a small LRU/direct-mapped cache) rather
 than caching all 256 tiles up front the way both crashed attempts did.
+
+Per Section 8's merge decision, this and Section 8 become one
+`ImageCache` type in practice — kept as separate sections here only
+because the *purpose* (pixel/palette resolution) is worth describing
+once each way (sprite framing, tile framing), even though the
+*implementation* is unified.
+
+### 9.1 Visible Tile-ID Cache (a different cache, a different problem)
+
+**This addresses a cost Section 8-9's pixel cache does *not* touch,
+and which this document previously underweighted (flagged by the same
+external review, Section 23).** Section 8's `map_blit_us` measurement
+is the cost of resolving a tile id's *pixels* (palette lookup + RGB565
+repack) — but before that can even happen, something has to answer
+"which tile id is at world position (x, y)?" for every visible cell,
+every frame. Today that means re-deriving the visible tile-id list
+from the world map array from scratch each frame — a second, separate
+cost from pixel resolution, and one an `ImageCache` (keyed by
+already-known tile id) can't do anything about, because it only starts
+working *after* the id is known.
+
+The fix is a small, separate cache: not of pixels, but of **which tile
+ids are currently visible**, indexed by screen-relative grid position
+(not world position):
+
+```rust
+struct VisibleTileIds {
+    ids: [[TileId; VISIBLE_COLS]; VISIBLE_ROWS], // e.g. 40x30 = 1200 bytes at 1 byte/id
+    origin: (i16, i16), // world tile coordinate this cache's [0][0] currently represents
+}
+```
+
+**Sub-tile scrolling** (Section 10) doesn't touch this at all — the
+same ids are still visible, just at a shifted pixel offset, so nothing
+in `VisibleTileIds` changes.
+
+**Tile-boundary crossing** (Section 10) shifts `origin` by one tile and
+only needs to fill in the single newly-revealed row or column (a world
+map lookup for `VISIBLE_COLS` or `VISIBLE_ROWS` cells, not the full
+grid) — the rest of `ids` is already correct, just needs its own
+position reinterpreted relative to the new `origin`.
+
+Rendering then becomes a fixed pipeline that never touches the world
+map array directly: `VisibleTileIds` (screen-relative ids) →
+`ImageCache` (id → resolved pixels) → command list → strip/window
+render. This is the piece that actually removes the "re-derive the
+visible list from the map every frame" cost Section 8's `map_blit_us`
+measurement doesn't explain by itself — worth building *before* the
+pixel-level `ImageCache`, not after, since it's what feeds it and is
+the larger of the two costs on a per-frame basis for an open-world
+game with a scrolling camera.
 
 ---
 
@@ -572,8 +935,9 @@ clock, frame byte counts) and this session's own measured render
 timings — not a measurement of the proposed pipeline itself, which
 doesn't exist yet.** Real SPI throughput (protocol overhead, DMA setup
 cost per transfer) and real per-strip CPU cost both need on-device
-measurement once Phase 3 (Section 20) exists, before later phases
-are sized.
+measurement once Phase 5 (Section 20) exists (strip buffers, first
+adopted by simpler already-migrated content), and again once Phase 6
+(Balmung on strips) exists, before later phases are sized.
 
 ---
 
@@ -595,18 +959,18 @@ SRAM (512KB total)
 +------------------------+
 ```
 
-Mid-migration (Phase 3, Section 20) — both systems resident at once,
-by design; this is expected to be the *tightest* RAM point of the
-whole migration, not the steady state:
+Mid-migration (Phases 5-8, Section 20) — old and new systems resident
+at once, by design; this is expected to be the *tightest* RAM point of
+the whole migration, not the steady state:
 
 ```
 SRAM (512KB total)
 +------------------------+
-| FRAMEBUF_A             |  153,600 B   (still used by every non-migrated game)
+| FRAMEBUF_A             |  153,600 B   (still used by every non-migrated page/game)
 | FRAMEBUF_B             |  153,600 B
-| Strip buffer A          |    7,680 B   (Balmung only, so far)
+| Strip buffer A          |    7,680 B   (used by whatever's migrated so far)
 | Strip buffer B          |    7,680 B
-| Sprite/tile cache       |  TBD, small, grown incrementally per Phase 2
+| Sprite/tile cache       |  TBD, small, grown incrementally through Phase 6
 | (everything else, as    |
 |  today)                 |   ~69,000 B
 +------------------------+
@@ -615,10 +979,10 @@ SRAM (512KB total)
 +------------------------+
 ```
 
-Illustrative target *after Phase 6* (Section 20), once every migrated
-game no longer needs `FRAMEBUF_A`/`FRAMEBUF_B` and they're removed or
-shrunk to whatever's still needed by any game that stayed on the old
-path:
+Illustrative target *after Phase 9* (Section 20), once everything that
+migrated no longer needs `FRAMEBUF_A`/`FRAMEBUF_B` and they're removed
+or shrunk to whatever's still needed by anything that stayed on the
+old path:
 
 ```
 SRAM (512KB total)
@@ -628,7 +992,8 @@ SRAM (512KB total)
 | Sprite/tile cache      |   TBD, sized incrementally, verified per step
 | (any remaining old      |
 |  framebuffer, only if   |
-|  a game never migrated) |   0 to 307,200 B, depending on Phase 5's outcome
+|  something never        |
+|  migrated)               |   0 to 307,200 B, depending on Phase 3/8's outcome
 | (everything else, as   |
 |  today)                |   ~69,000 B
 +------------------------+
@@ -690,15 +1055,15 @@ Never block rendering waiting on a cache fill.
 ## 18. Summary
 
 ```
-              GAME
-                |
-                v
-        Render Commands
-                |
-                v
-       Cached 2D Renderer
+       GAME (Tic80/Pico8)      UI (both systems)     6 cheap games
+                |                     |                    |
+                v                     v                    v
+        Render Commands      DrawTarget Adapter (Sec 21) ---'
+                |                     |
+                v                     v
+              Cached 2D Renderer (shared)
           /            \
- Sprite Cache        Tile Cache
+ Sprite Cache        Tile Cache      (+ glyph cache, Sec 22.1)
                 |
                 v
         Strip Renderer
@@ -713,7 +1078,8 @@ Never block rendering waiting on a cache fill.
               LCD
 ```
 
-Result, if fully realized:
+Result, if fully realized (Phase 9, Section 20 — the end state, not
+the starting point):
 
 * No full framebuffer — ~95% less static RAM committed to display
   buffers than today.
@@ -723,8 +1089,11 @@ Result, if fully realized:
   cause of `map_blit`'s dominance (Section 8) — not by finding a
   cleverer place to put 32KB, but by making 32KB (or more) genuinely
   free to spend.
-* Games/UI share one rendering system instead of each owning its own
-  `ScreenTarget` bridge into a shared buffer.
+* **Everything** that puts pixels on this panel — both UI systems, all
+  11 games — shares one rendering system instead of each owning its
+  own `ScreenTarget`/`DrawTarget`-into-a-shared-buffer bridge. Getting
+  there is one shared adapter (Section 21) plus one game-specific
+  command path (Section 7), not two unrelated efforts.
 
 ---
 
@@ -749,27 +1118,35 @@ premise is "think about this more carefully before building it again":
    Arduventure) have no natural place to intercept "pixel write" and
    turn it into "command" — they'd need bespoke adaptation, not a
    drop-in trait-body swap like Celeste/Balmung.
-4. **`DrawTarget`-based games** (Tetris, Snake, Game2048, UncleWorm,
-   Minesweeper, BlockDude) go through `embedded_graphics` today, a
-   different abstraction entirely from the raw-draw path this whole
-   document is framed around — folding them into the same command
-   system, versus leaving them on a separate (already working,
-   already small/cheap) path, is an open decision, not a foregone
-   conclusion. These games are cheap today; forcing them through a
-   new system for architectural purity alone may not be worth the
-   risk/effort.
-5. **The exact free-RAM number after Phase 6 needs a real
+4. **The `DrawTarget` adapter (Section 21) is unproven until Phase 2
+   actually builds and ships something through it.** The reasoning
+   that it can capture arbitrary `fill_solid`/`fill_contiguous`/
+   `draw_iter` calls (including glyph rendering via `multi_mono_font`,
+   Section 2.7) as generic commands is sound on paper, but a "one
+   adapter serves both UI and six unrelated games" claim needs the
+   first real page migrated (Phase 2) before it's more than a plan.
+   If it turns out UI and games need meaningfully different command
+   granularity, the "build once, reuse for free" premise behind moving
+   Phase 4 earlier weakens, and the six `DrawTarget` games' migration
+   should probably slip back to "not planned unless there's a concrete
+   reason," as an earlier draft of this plan had them.
+5. **Whether both UI systems need to fully migrate, or one gets
+   retired, is an open product decision** (Section 20, Phase 3) — this
+   document identifies the question but doesn't answer it. Until it's
+   answered, Phase 9 can't assume only one UI system's worth of pages
+   needs migrating.
+6. **The exact free-RAM number after Phase 9 needs a real
    `cargo xtask build-debug` measurement**, not the illustrative
    arithmetic in Section 14 — expect the actual number to differ from
-   the estimate, and to depend on whether any game ends up staying on
-   `FRAMEBUF_A`/`FRAMEBUF_B` permanently (Phase 5's "not planned" list).
-6. **RAM usage temporarily increases, not decreases, during Phases
-   3-5** (Section 14's mid-migration layout) — both the old
+   the estimate, and to depend on the Phase 3/Phase 8 decisions about
+   what (if anything) never migrates.
+7. **RAM usage temporarily increases, not decreases, during Phases
+   5-8** (Section 14's mid-migration layout) — both the old
    framebuffers and the new strip buffers/cache are resident at once.
    Worth confirming via `cargo xtask build-debug` at each of those
    phases that this temporary increase doesn't itself eat too far into
-   the ~136KB baseline margin from Section 2.2, especially early in
-   Phase 2 while the cache is still being grown incrementally.
+   the ~136KB baseline margin from Section 2.2, especially during
+   Phase 6 while Balmung's cache is still being grown incrementally.
 
 ---
 
@@ -781,83 +1158,168 @@ round history), this document is a plan only.** Nothing below starts
 until a specific phase is explicitly approved. Explicit instruction
 for the plan itself, given twice this session a "clean build" turned
 out not to mean "works on hardware": **the new system is added
-alongside the existing one and migrated into gradually, game by game —
-never a replace-in-place cutover.** Every phase up through Phase 5 is
-purely additive (new files, new opt-in code paths); nothing existing
-is modified or removed until Phase 6, and Phase 6 only touches what
-every remaining game has already stopped depending on.
+alongside the existing one and migrated into gradually, one thing at a
+time — never a replace-in-place cutover.** Every phase up through
+Phase 8 is purely additive (new files, new opt-in code paths); nothing
+existing is modified or removed until Phase 9, and Phase 9 only
+touches what everything remaining has already stopped depending on.
+Scope now explicitly includes both UI systems, not only games (Status
+section, Section 2.7) — without that, Phase 9 (the only phase that
+actually reclaims RAM) can never happen, since UI shares the same
+`FRAMEBUF_A`/`FRAMEBUF_B` every game does.
 
-**Phase 0 — foundation, dead code, zero integration.** Build the new
-primitives as an isolated module (or crate): `DrawCommand`, the
-command-consuming strip renderer (Sections 7/12), and a *small*
-sprite/tile RGB565 cache (Sections 8-9) — not 32KB, something on the
-order of a few KB to start. Fully unit-tested on host, the same way
-every other module in this codebase is. **Nothing existing imports or
-calls any of this yet** — it can't regress anything because nothing
-depends on it. This is where the cache-sizing lesson from Section 3
-gets applied for real: grow it in small steps, each one actually
-built and run, rather than committing to a size up front.
+**Recommended ordering, and why it changed from an earlier draft of
+this plan**: an earlier version of this plan put Balmung first, since
+it's the highest-value target (Section 13's numbers are the reason
+this document exists at all). Discovering that the settings UI and the
+six `DrawTarget` games share one adapter (Section 21) changes that —
+UI pages are lower complexity than Balmung (mostly rectangles and
+text, already have *some* dirty-tracking, Section 2.7), and migrating
+one is a much cheaper way to prove the strip/command pipeline actually
+works end-to-end before spending effort on Balmung's harder scanline-
+order problem (Section 7, Section 19 item 1). The plan below front-
+loads that lower-risk validation, then applies the now-proven mechanism
+to the higher-value, higher-complexity target.
 
-**Phase 1 — one opt-in integration point, existing games untouched.**
-Add a *new*, selectable rendering mode to the display task, alongside
-the ping-pong and single-buffer/list modes that already exist
-(Section 2.3-2.4) — defaulting to **off** for every game that exists
-today. When off (the default, and the only state for every current
-game at the end of this phase), behavior is bit-for-bit what it is
-right now. Deliberately, this new mode still targets the *existing*
-shared framebuffer, not new strip buffers — decoupling the CPU-cost
-fix (commands + cache) from the RAM-reduction fix (strips) means the
-cache can be validated against the current, already-understood memory
-layout before also changing that layout. Strip buffers are introduced
-later (Phase 3), once the command/cache path itself is proven.
+**Phase 0 — foundation, dead code, zero integration.** Build, as an
+isolated module (or crate), fully unit-tested on host, calling and
+called by nothing existing yet:
+* `DrawCommand` and the command-consuming strip renderer (Sections 7,
+  12).
+* A *small* sprite/tile RGB565 cache (Sections 8-9) — not 32KB,
+  something on the order of a few KB to start; grown in later phases,
+  never committed to a size up front (the direct fix for both crashes
+  Section 3 describes).
+* A generic `embedded_graphics::DrawTarget` adapter (Section 21) that
+  translates ordinary `fill_solid`/`fill_contiguous`/`draw_iter` calls
+  into `DrawCommand`s — this is what lets UI pages and the six cheap
+  games join later without rewriting their own drawing code.
 
-**Phase 2 — Balmung opts in; the other 10 games do not change at
-all.** Balmung is both the most expensive game today (Section 13) and
-the one with the cleanest seam (the `Tic80` trait, Section 2.5) — flip
-*only* its trait implementation to route through Phase 0/1's new path.
-Celeste, Tetris, Snake, every other game keeps running through the
-exact code it uses today, completely unaffected. Grow the cache size
-in small increments here, each one built, flashed, and confirmed
-stable **on real hardware** before growing further — this replaces
-the single 32KB leap that crashed twice. If anything regresses,
-reverting is a one-line flag flip back to the old path for Balmung
-alone, not a multi-file rollback affecting other games.
+**Phase 1 — one opt-in integration point, nothing existing changes
+behavior.** Add a *new*, selectable rendering mode to the display
+task, alongside the ping-pong and single-buffer/list modes that
+already exist (Section 2.3-2.4) — defaulting to **off** everywhere.
+This mode still targets the *existing* shared framebuffer, not new
+strip buffers yet — decoupling the CPU-cost fix (commands + cache)
+from the RAM-reduction fix (strips) lets both be validated one at a
+time against a memory layout that isn't also changing underneath them.
 
-**Phase 3 — strip buffers, still additive.** Once Phase 2 is stable,
-introduce the actual strip-buffer DMA mechanism (Sections 5-6) as
-*another* new, opt-in mode that Balmung (and only Balmung, so far)
-switches to. `FRAMEBUF_A`/`FRAMEBUF_B` still exist and are still used
-by every other game — total static RAM usage temporarily goes *up*
-slightly during this phase (old framebuffers + new strip buffers both
-resident at once), not down yet. That's expected and fine; the RAM
-payoff is Phase 6's job, not this one's.
+**Phase 2 — exactly one settings/menu page opts in.** Using Phase 0's
+`DrawTarget` adapter, migrate the single simplest, most static page
+(a good candidate: the About page, or a non-scrolling page with no
+animation) to route through the new pipeline. Every other page, both
+UI systems' remaining pages, and all 11 games are completely
+unaffected. This is the first real, on-hardware proof that a command
+list can become correct pixels through the new path at all, on the
+lowest-stakes possible content.
 
-**Phase 4 — Celeste/Celeste2 opt in**, reusing whatever Phases 2-3
-built for Balmung (same `Pico8`-shaped seam), one at a time, with the
-same on-hardware-before-widening discipline.
+**Phase 3 — remaining UI pages, one at a time, both systems.** Widen
+to the rest of the alt-UI pages (the actively-developed direction,
+Section 2.7), then the old widget-UI pages. **Open decision, not
+assumed here**: since both UI systems are independently user-
+selectable today and both actively maintained, either both need to
+finish migrating before Phase 9 can drop `FRAMEBUF_A`/`FRAMEBUF_B`
+entirely, or the project makes an explicit, separate decision to
+retire one of them — that's a product decision this document doesn't
+make on its own. The old settings-group page's hardware VSCRDEF/VSCSAD
+scroll trick (Section 2.7) should be **preserved as-is, coexisting
+with the new pipeline, not replaced by it** — it's already an
+effectively-zero-CPU mechanism; routing it through a generic command
+system wouldn't obviously improve it and risks losing that property.
 
-**Phase 5 (optional, lower priority) — Ardynia/Arduventure.** No
+**Phase 4 — the six `DrawTarget` games opt in.** Tetris, Snake,
+Game2048, UncleWorm, Minesweeper, BlockDude, via the *same* adapter
+Phase 2-3 already proved on UI — expected to be genuinely low-effort
+at this point, unlike treating them as a standalone effort (an earlier
+draft of this plan listed them as "not planned" for exactly that
+reason; that changes once the adapter exists for other reasons).
+
+**All six games done, Phase 4 complete.** Tetris was migrated first on
+the (later corrected — see the Status section above) assumption that
+Snake/Game2048/BlockDude's `RoundedRectangle`/`Circle`/`Image` draws
+would be far more expensive per-shape than Tetris's plain
+`Rectangle::fill_solid` blocks. Reading `embedded-graphics`'s own
+source mid-Snake-migration showed `RoundedRectangle`/`Circle` fills
+decompose into one `fill_solid` call *per row*, not per pixel — just as
+cheap as Tetris's rectangles — so Snake, Game2048, and UncleWorm all
+used the same simple per-item batching Tetris did, no special caching
+needed. Minesweeper turned out to already be in Tetris's cheap category
+(`draw_cell` is plain `fill_solid` only). Block Dude's `Image::draw`
+sprite blits *are* genuinely per-pixel (raw image data isn't
+scanline-fillable) but proved cheap at 16×16=256px without caching.
+Every game followed the same discipline: per-logical-unit
+`render_via_commands` calls (never per-frame, never per-pixel), a
+verbatim pre-migration reference copy, byte-identical regression tests,
+and measured (never guessed) `*_MAX_COMMANDS` constants — repeatedly
+catching real undersizing bugs from measuring the wrong "worst case"
+input (wrong size preset, wrong assumed-biggest value, digit *shape*
+mattering more than digit *count*). Full per-game numbers and every bug
+found are in this project's `project_rendering_overhaul` memory file,
+not duplicated here. Final verification: `cargo xtask fmt`/`clippy`/
+`test`/`build-debug` all clean, 716 `supren-games` tests passing, RAM
+unchanged at 73.55% (every `CommandSink` here is transient per-call
+stack, never static), FLASH 900KB/8MB (11.0%).
+
+Required, additive infrastructure move alongside Tetris:
+`RawPixelBytes`/`render_via_commands` relocated from `supren-core` to
+`supren-render` (Section 21 already anticipated this — `supren-render`
+is the shared foundation both `supren-core` and `supren-games` sit
+above) so `supren-games` can reach the command pipeline without gaining
+a dependency on `supren-core` (which already depends on it — the other
+direction would cycle). `supren-core` re-exports both from their old
+module paths, so no alt-UI call site needed to change.
+
+**Phase 5 — strip buffers, introduced on already-migrated, low-
+complexity content first.** Once Phases 2-4 have proven the command
+path, introduce the actual strip-buffer DMA mechanism (Sections 5-6)
+as another new, opt-in mode — adopted first by whichever migrated
+UI page or cheap game is simplest, not by Balmung. `FRAMEBUF_A`/
+`FRAMEBUF_B` still exist and are still used by anything not yet on
+strips — total static RAM usage temporarily goes *up* slightly during
+this phase and the two after it (old framebuffers + new strip buffers
+both resident at once); that's expected, not a regression. The RAM
+payoff is Phase 9's job.
+
+**Phase 6 — Balmung opts in; every other game and all migrated UI
+unaffected.** Now that the command/strip mechanism is proven on
+simpler content, apply it to the actual motivating problem (Section
+13): convert Balmung's `Tic80` trait implementation to emit commands
+(Section 7's per-frame-list approach), consuming Phase 5's strip
+renderer. Build the **visible tile-id cache (Section 9.1) before** the
+pixel-level `ImageCache` (Sections 8-9's merged cache, Section 23) —
+9.1 addresses "which tile is here" (re-derived from the world map every
+frame today), 8-9 addresses "what does this tile's id resolve to in
+pixels" (`map_blit_us`'s measured cost) — both real, but 9.1 is
+upstream of and larger than 8-9 for an open-world camera-scrolling
+game. Grow the `ImageCache` in small increments **verified on real
+hardware at each step** — never a single large jump, the direct lesson
+from Section 3's two crashes. This is also where the scanline-order
+mismatch (Section 7, Section 19 item 1) has to actually get solved,
+now informed by whatever Phases 2-5 learned about the mechanism's real
+per-window CPU behavior on simpler content, and where Section 7.1's
+command bucketing becomes worth doing if Balmung's real command counts
+(up to 64 mobs/32 effects/24 projectiles) show the naive per-window
+linear scan actually costing something.
+
+**Phase 7 — Celeste/Celeste2 opt in**, reusing Phase 6's approach (same
+`Pico8`-shaped seam), one at a time.
+
+**Phase 8 (optional, lower priority) — Ardynia/Arduventure.** No
 existing trait seam; requires touching their renderers directly, not
-a drop-in trait-body swap. Worth revisiting only once Phases 1-4 have
-proven the approach's value, and only if these two games are actually
-shown to need it (neither has Balmung's `map_blit`-scale cost problem
-today).
+a drop-in adapter or trait-body swap. Worth revisiting only once
+Phases 2-7 have proven the approach's value, and only if these two
+games are actually shown to need it (neither has Balmung's
+`map_blit`-scale cost problem today).
 
-**Not planned**: forcing Tetris/Snake/Game2048/UncleWorm/Minesweeper/
-BlockDude onto this system. They're cheap today via `DrawTarget`; there
-needs to be a concrete reason (not just consistency) before spending
-effort moving them — and per the migration principle, they're free to
-simply never move, staying on `FRAMEBUF_A`/`FRAMEBUF_B` indefinitely
-if that's the right call once the rest has migrated.
-
-**Phase 6 — cleanup, the only subtractive step.** Once every game
-that's going to migrate has migrated (and an explicit decision is made
-about which, if any, games are staying on the old path permanently —
-see the "not planned" list above), remove or shrink
-`FRAMEBUF_A`/`FRAMEBUF_B` to whatever's still actually needed by
-whichever games didn't move. This is where the ~280KB RAM reclaim from
-Section 5 actually materializes — deliberately last, not first, and
-only once nothing still depends on the memory being removed.
+**Phase 9 — cleanup, the only subtractive step.** Once everything
+that's going to migrate has migrated — both UI systems (or an explicit
+decision to retire one, Phase 3), the six `DrawTarget` games (Phase
+4), Balmung/Celeste/Celeste2 (Phases 6-7), and Ardynia/Arduventure if
+pursued (Phase 8) — remove or shrink `FRAMEBUF_A`/`FRAMEBUF_B` to
+whatever's still actually needed by anything that didn't move. This is
+where the ~280KB RAM reclaim from Section 5 actually materializes —
+deliberately last, not first, and only once nothing still depends on
+the memory being removed.
 
 Each phase gets the same verification discipline already established
 in this project: `cargo xtask test`/`clippy`/`fmt`, a full
@@ -865,7 +1327,191 @@ in this project: `cargo xtask test`/`clippy`/`fmt`, a full
 class of change has now caused two real on-device crashes from a
 passing build — **mandatory on-device confirmation before a phase is
 considered done**, not just a clean build. Because every phase through
-Phase 5 is additive and opt-in per game, a failure at any step is
-contained to whichever one game most recently opted in — every other
-game, including ones already successfully migrated in an earlier
-phase, is unaffected and needs no re-verification.
+Phase 8 is additive and opt-in per page/game, a failure at any step is
+contained to whichever one thing most recently opted in — everything
+else, including already-migrated pages/games from earlier phases, is
+unaffected and needs no re-verification.
+
+---
+
+## 21. A Shared `DrawTarget` Adapter — Unifying UI and the Six Cheap Games
+
+The single biggest reason to include UI in this plan at all (beyond
+"it has to migrate eventually or Phase 9 never happens"): **both UI
+systems and six of the eleven games already draw through the exact
+same trait**, `embedded_graphics::DrawTarget<Color = Rgb565>` (Section
+2.5, Section 2.7). That trait has a small, fixed set of required
+methods — `draw_iter` and (via a default `fill_solid`/
+`fill_contiguous`) rectangular fill operations. Anything that already
+calls these — old-widget UI via `matrix_gui::Ui`, alt UI directly,
+Tetris/Snake/Game2048/UncleWorm/Minesweeper/BlockDude — never has to
+change its own drawing calls at all if a *new implementor* of
+`DrawTarget` sits in place of today's raw-framebuffer one and turns
+those same calls into `DrawCommand`s instead of writing pixels
+immediately:
+
+```rust
+struct CommandDrawTarget<'a> {
+    commands: &'a mut Vec<DrawCommand, N>, // or similar bounded collection
+}
+
+impl DrawTarget for CommandDrawTarget<'_> {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where I: IntoIterator<Item = Pixel<Rgb565>> {
+        // one DrawCommand per pixel run, or coalesce adjacent same-color
+        // pixels into a single Rectangle command where cheap to detect
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+        self.commands.push(DrawCommand::Rectangle { color, rect: (*area).into() });
+        Ok(())
+    }
+}
+```
+
+Text rendering needs no special handling at all: `multi_mono_font`'s
+`MultiMonoTextStyle::draw` already only ever calls `fill_solid`/
+`fill_contiguous`/`draw_iter` on whatever `DrawTarget` it's given
+(Section 2.7) — swap the target, and glyph draws arrive at the command
+layer as ordinary rectangle/pixel-run commands automatically, with no
+UI-specific "Text" command needed in practice (Section 7's
+`DrawCommand::Text` variant may still be worth keeping for games that
+want to skip the per-glyph overhead, but UI doesn't need it to work).
+
+**This is why the six `DrawTarget` games moved from "not planned" to
+Phase 4** in the current plan (Section 20): once this adapter exists
+for UI's sake, it costs those games essentially nothing extra to also
+use it — the earlier draft's caution ("not worth the risk/effort" for
+architectural purity alone) was correct in isolation, but stops
+applying once the adapter is being built regardless. Section 19 item 4
+is the honest caveat: this is a reasonable bet, not yet a proven one,
+until Phase 2 actually migrates one real page through it.
+
+`matrix_gui::Ui` (the old widget system's wrapper, Section 2.7) is
+itself generic over its `DrawTarget`, so the old UI system needs no
+changes beyond handing it a `CommandDrawTarget` instead of a raw
+framebuffer reference — the widget layer itself is untouched.
+
+---
+
+## 22. Further Optimization Ideas
+
+Ideas beyond what a direct reading of the original sketch this
+document started from would have produced, informed by researching
+this codebase's actual UI architecture (Section 2.7) while extending
+the plan to cover it.
+
+### 22.1 A cross-cutting glyph cache, not a UI-specific one
+
+Both UI systems and several games (Balmung has its own bitmap font,
+Section 2.6-adjacent) render text every frame. Since Section 21
+establishes that glyph draws arrive at the command layer as ordinary
+rectangle/pixel-run commands, a single glyph-shaped cache — keyed by
+`(font_id, glyph, foreground_color, background_color)`, storing the
+rendered RGB565 pixel patch — could sit *underneath* both UI and any
+game using the same font rendering path, rasterizing each distinct
+glyph-in-a-given-style once and blitting the cached patch thereafter.
+This is a smaller, more targeted version of Section 8-9's sprite/tile
+cache, applied to the one asset class (text) that's common to
+*everything* in this system, UI and games alike — worth building once
+as a shared primitive rather than once per UI system and once per
+game.
+
+### 22.2 A UI row/widget content cache, distinct from position
+
+Flagged at the end of Section 2.7: the alt UI's animation-driven list
+rendering (`AltMenuAnim`) re-rasterizes every visible row's glyphs on
+every single animation frame while a scroll/selection-change animation
+is in flight, because nothing separates "what a row looks like" from
+"where a row currently is." A small cache keyed by
+`(row_content_hash, selected_state)`, storing the row's rendered
+pixels independent of its Y position, would let the animation loop
+become almost pure `memcpy`-to-a-moving-offset instead of re-running
+the font rasterizer at 60fps for content that isn't actually changing,
+only sliding. This is the UI-specific analog of Section 8's
+`SpriteCacheKey` design (position deliberately excluded from the key,
+for the same reason), and is a strong complement to — not a
+replacement for — the old system's already-fine-grained row-band
+tracking and the alt system's `occupied_band` mechanism (Section 2.7):
+those decide *whether* to touch a region at all; this would decide
+*how cheaply* to touch it once the decision is "yes."
+
+### 22.3 Keep the hardware scroll trick as a permanent special case
+
+Restated from Section 20 (Phase 3) because it's easy to lose sight of
+amid a big rewrite: the old settings-group page's VSCRDEF/VSCSAD
+mechanism (Section 2.4, Section 2.7) is *already* close to the
+theoretical best case for a scrolling list — a register write, no
+CPU-side re-render, no DMA transfer at all for the scroll motion
+itself. Nothing in this design should try to replace it with a
+software-generic mechanism; the recommendation is to leave it exactly
+as-is, coexisting with whatever else migrates, and treat it as a
+reminder that not every screen benefits from the same optimization —
+matching each screen's actual redraw pattern to the cheapest available
+mechanism (hardware scroll for a fixed-height row list; commands +
+cache + strips for a camera-scrolling game; a plain static command list
+for an About page that basically never changes) is more valuable than
+forcing everything through one identical pipeline for its own sake.
+
+---
+
+## 23. External Design Review — What Was Accepted and Rejected
+
+An external review pass of this document (a second AI, given the doc
+and asked for architectural feedback) produced several suggestions.
+Each was evaluated against this project's own established constraints
+(the RAM-crash history of Section 3 above all) rather than adopted
+wholesale — accepted where it genuinely improves the plan without
+fighting those constraints, rejected where it would reopen a problem
+already solved the hard way.
+
+**Accepted, and folded into the sections above (not repeated here):**
+
+- **DMA-window framing** — a "strip" is one instance of a general
+  `{ y_start, y_end }` DMA window, height a tunable, not a fixed
+  design choice (Section 5).
+- **"Framebuffer is temporary" reframing** — the eventual `StripBuffer`
+  pair is DMA staging memory, never a complete-frame concept; Phase 9's
+  removal is "stop needing a framebuffer," not "use a smaller one"
+  (Section 5).
+- **Command bucketing** — grouping commands by which DMA window(s)
+  they intersect, once per frame, instead of every window linearly
+  rescanning the full command list. Real, but only once Phase 5's
+  actual per-window loop exists — there is only one window today
+  (Section 7.1).
+- **Merged `ImageCache`** — one cache type keyed by
+  `(image_id, palette_generation, flip, rotation)` instead of parallel
+  `SpriteCache`/`TileCache` types with identical shape (Section 8).
+- **Visible tile-id cache** — a small, separate cache of *which tile
+  ids are currently on screen* (screen-relative, ~1200 bytes for a
+  40×30 view), updated one row/column per tile-boundary scroll,
+  sitting *upstream* of the pixel-level `ImageCache` and addressing a
+  cost (re-deriving the visible list from the world map every frame)
+  that Section 8's `map_blit_us` measurement doesn't cover by itself —
+  correctly identified as underweighted in earlier drafts of this
+  document (Section 9.1).
+
+**Rejected:** replacing `DrawCommand`'s enum with a `RenderItem { bounds(), draw() }`
+trait-object model (one dynamically-dispatched type per drawable kind,
+rather than a closed enum). This document's `DrawCommand` being a
+small, `Copy`, non-owning enum is not an oversight — it's the direct,
+hard-won fix for two real firmware crashes (Section 3) caused by
+oversized/unpredictable memory footprints, reinforced again when the
+original owned-`[u16; 64]` `Blit` variant was found to cost ~138 bytes
+per command regardless of which variant was actually in use (Section
+20, Phase 2's real finding) and fixed by borrowing instead. A
+trait-object model reintroduces exactly the size-unpredictability that
+fix eliminated: `dyn RenderItem` needs either boxing (a heap this
+project doesn't want) or an erased fixed-size storage buffer sized to
+the *largest* possible implementor, which is the same "every variant
+costs as much as the biggest one" problem the enum already solved,
+just hidden behind a trait instead of stated as a `match`. The enum
+approach — add a new `DrawCommand` variant when a genuinely new
+primitive doesn't fit the existing three, exactly as `Blit` itself was
+added — stays the design. Extensibility for circles/gradients/
+particles/nine-patches/vector icons, if any of those are ever actually
+needed, is a "add one more enum variant" problem, not a reason to
+generalize away from the enum pre-emptively.

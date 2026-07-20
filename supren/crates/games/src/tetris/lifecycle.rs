@@ -494,7 +494,7 @@ mod render_impl {
     const LOGO_Y: i32 = 16;
 
     impl TetrisLive {
-        pub fn draw<D: DrawTarget<Color = Rgb565>>(
+        pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
             needs_full: bool,

@@ -18,6 +18,7 @@ use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::{RawPixelBytes, render_via_commands};
 
 use super::theme::{CELL_MINE, draw_cell, number_color};
 use crate::ui::display::{
@@ -28,13 +29,38 @@ use crate::ui::game_theme::fill;
 const HUD: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(240, 22));
 const BOARD: Rectangle = Rectangle::new(Point::new(0, 22), Size::new(240, 298));
 
+// Rendering overhaul Phase 4: Minesweeper's `draw_cell` is entirely plain
+// axis-aligned `Rectangle::fill_solid` calls (no `RoundedRectangle`/
+// `Circle`/`Image`) — the same cheap category as Tetris's blocks, the
+// only one of the six games that's cheap this way from the start. The
+// board loop batches *per row* (up to 40 cells at `MinesweeperOptions::
+// MIN_CELL` = 6px, the smallest/densest zoom), not per cell and not the
+// whole board, same reasoning as `tetris/render.rs`'s board loop.
+// `render_cells` (the partial-redraw path used after a reveal/cursor
+// move) batches per cell instead, since its caller-provided list length
+// isn't bounded the same way a screen row is (a flood-fill reveal could
+// touch many cells). Real measured counts (host build, worst-case
+// inputs — large score/flag values, a `Custom` preset board at
+// `MIN_CELL` zoom for row width): hud=254, board_bg=1, row(40
+// cells)=308, arrows(3 simultaneous — up+down can never both be
+// active at once at this board's max vertical scroll range)=33,
+// cell(single)=8, end-game overlay (3-digit revealed/total text)=826.
+// Each constant below keeps ~30-35% headroom over its real measured
+// worst case.
+const HUD_MAX_COMMANDS: usize = 340;
+const BOARD_BG_MAX_COMMANDS: usize = 10;
+const ROW_MAX_COMMANDS: usize = 420;
+const ARROWS_MAX_COMMANDS: usize = 45;
+const CELL_MAX_COMMANDS: usize = 20;
+const OVERLAY_MAX_COMMANDS: usize = 1100;
+
 /// Full repaint of the minesweeper game — called on entry, after a reveal, or
 /// after a cursor move. `now_ms` drives the live timer in the HUD.
 /// `show_overlay` controls whether the end-of-game panel is drawn; when false
 /// the HUD becomes a colored status bar and the board is fully visible.
 pub fn render<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
     render_hud(target, m, now_ms, show_overlay);
     render_board(target, m);
@@ -50,64 +76,73 @@ where
 
 pub fn render_hud<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    // Browse mode: solid colored bar shows game result, full board visible.
-    if (m.game_over || m.won) && !show_overlay {
-        let bc = if m.game_over {
-            CELL_MINE
-        } else {
-            number_color(2)
-        };
-        HUD.into_styled(fill(bc)).draw(target).ok();
-        let label = if m.game_over { "GAME OVER" } else { "YOU WIN!" };
+    render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        // Browse mode: solid colored bar shows game result, full board visible.
+        if (m.game_over || m.won) && !show_overlay {
+            let bc = if m.game_over {
+                CELL_MINE
+            } else {
+                number_color(2)
+            };
+            HUD.into_styled(fill(bc)).draw(sink).ok();
+            let label = if m.game_over { "GAME OVER" } else { "YOU WIN!" };
+            Text::with_alignment(
+                label,
+                Point::new(DISPLAY_WIDTH / 2, HUD.top_left.y + 14),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG),
+                Alignment::Center,
+            )
+            .draw(sink)
+            .ok();
+            return;
+        }
+
+        HUD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+
+        let elapsed_s = m.elapsed_ms(now_ms) / 1000;
+        let mins = elapsed_s / 60;
+        let secs = elapsed_s % 60;
+
+        let mut left: String<24> = String::new();
+        let _ = write!(left, "M:{}/{}  F:{}", m.mines_remaining(), m.mines, m.flags);
+
+        let mut right: String<20> = String::new();
+        let _ = write!(right, "{:02}:{:02}", mins, secs);
+
+        let y = HUD.top_left.y + 15;
         Text::with_alignment(
-            label,
-            Point::new(DISPLAY_WIDTH / 2, HUD.top_left.y + 14),
-            MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG),
-            Alignment::Center,
+            &left,
+            Point::new(6, y),
+            MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
+            Alignment::Left,
         )
-        .draw(target)
+        .draw(sink)
         .ok();
-        return;
-    }
-
-    HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
-
-    let elapsed_s = m.elapsed_ms(now_ms) / 1000;
-    let mins = elapsed_s / 60;
-    let secs = elapsed_s % 60;
-
-    let mut left: String<24> = String::new();
-    let _ = write!(left, "M:{}/{}  F:{}", m.mines_remaining(), m.mines, m.flags);
-
-    let mut right: String<20> = String::new();
-    let _ = write!(right, "{:02}:{:02}", mins, secs);
-
-    let y = HUD.top_left.y + 15;
-    Text::with_alignment(
-        &left,
-        Point::new(6, y),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
-        Alignment::Left,
-    )
-    .draw(target)
-    .ok();
-    Text::with_alignment(
-        &right,
-        Point::new(DISPLAY_WIDTH - 6, y),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        Alignment::Right,
-    )
-    .draw(target)
-    .ok();
+        Text::with_alignment(
+            &right,
+            Point::new(DISPLAY_WIDTH - 6, y),
+            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+            Alignment::Right,
+        )
+        .draw(sink)
+        .ok();
+    });
 }
 
 fn render_board<D>(target: &mut D, m: &Minesweeper)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    BOARD.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    render_via_commands::<_, BOARD_BG_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            BOARD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+        },
+    );
 
     let cell = m.cell_px as i32;
     let (vcols, vrows) = m.view_dims();
@@ -120,92 +155,101 @@ where
     let ox = BOARD.top_left.x + (BOARD.size.width as i32 - content_w) / 2;
     let oy = BOARD.top_left.y + (BOARD.size.height as i32 - content_h) / 2;
 
+    // One `render_via_commands` call per row (see this file's own
+    // `ROW_MAX_COMMANDS` doc comment) — not per cell, not the whole board.
     for sr in 0..vrows as i32 {
-        for sc in 0..vcols as i32 {
-            let bc = vx as i32 + sc;
-            let br = vy as i32 + sr;
-            if bc >= m.cols as i32 || br >= m.rows as i32 {
-                continue;
-            }
-            let cell_data = m.cell(bc as u8, br as u8);
-            let p = Point::new(ox + sc * cell, oy + sr * cell);
-            let sz = (cell - 1).max(1) as u32;
-            let is_cursor = bc == cx as i32 && br == cy as i32;
-            let is_mine_rev = cell_data.is_mine() && cell_data.is_revealed();
+        render_via_commands::<_, ROW_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+            for sc in 0..vcols as i32 {
+                let bc = vx as i32 + sc;
+                let br = vy as i32 + sr;
+                if bc >= m.cols as i32 || br >= m.rows as i32 {
+                    continue;
+                }
+                let cell_data = m.cell(bc as u8, br as u8);
+                let p = Point::new(ox + sc * cell, oy + sr * cell);
+                let sz = (cell - 1).max(1) as u32;
+                let is_cursor = bc == cx as i32 && br == cy as i32;
+                let is_mine_rev = cell_data.is_mine() && cell_data.is_revealed();
 
-            draw_cell(
-                target,
-                p,
-                sz,
-                !cell_data.is_revealed(),
-                cell_data.is_flagged(),
-                is_mine_rev,
-                is_mine_rev && bc == cx as i32 && br == cy as i32,
-                cell_data.neighbors(),
-                is_cursor,
-            );
-        }
+                draw_cell(
+                    sink,
+                    p,
+                    sz,
+                    !cell_data.is_revealed(),
+                    cell_data.is_flagged(),
+                    is_mine_rev,
+                    is_mine_rev && bc == cx as i32 && br == cy as i32,
+                    cell_data.neighbors(),
+                    is_cursor,
+                );
+            }
+        });
     }
 
     // Scroll indicators: small arrows when there's board outside the viewport.
     let total_cols = m.cols;
     let total_rows = m.rows;
-    let arrow_color = TOKYO_FG;
-    const HALF: i32 = 5; // arrow half-size → 11px total, visible at any zoom
-    if (vx as i32 + vcols as i32) < total_cols as i32 {
-        // Right arrow
-        let ax = BOARD.top_left.x + BOARD.size.width as i32 - HALF - 2;
-        let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
-        for dy in -HALF..=HALF {
-            let w = (HALF - dy.abs()) as u32 + 1;
-            Rectangle::new(Point::new(ax + dy.abs(), ay + dy), Size::new(w, 1))
-                .into_styled(fill(arrow_color))
-                .draw(target)
-                .ok();
+    render_via_commands::<_, ARROWS_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        let arrow_color = TOKYO_FG;
+        const HALF: i32 = 5; // arrow half-size → 11px total, visible at any zoom
+        if (vx as i32 + vcols as i32) < total_cols as i32 {
+            // Right arrow
+            let ax = BOARD.top_left.x + BOARD.size.width as i32 - HALF - 2;
+            let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
+            for dy in -HALF..=HALF {
+                let w = (HALF - dy.abs()) as u32 + 1;
+                Rectangle::new(Point::new(ax + dy.abs(), ay + dy), Size::new(w, 1))
+                    .into_styled(fill(arrow_color))
+                    .draw(sink)
+                    .ok();
+            }
         }
-    }
-    if vx > 0 {
-        // Left arrow
-        let ax = BOARD.top_left.x + 2;
-        let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
-        for dy in -HALF..=HALF {
-            let w = (HALF - dy.abs()) as u32 + 1;
-            Rectangle::new(Point::new(ax, ay + dy), Size::new(w, 1))
-                .into_styled(fill(arrow_color))
-                .draw(target)
-                .ok();
+        if vx > 0 {
+            // Left arrow
+            let ax = BOARD.top_left.x + 2;
+            let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
+            for dy in -HALF..=HALF {
+                let w = (HALF - dy.abs()) as u32 + 1;
+                Rectangle::new(Point::new(ax, ay + dy), Size::new(w, 1))
+                    .into_styled(fill(arrow_color))
+                    .draw(sink)
+                    .ok();
+            }
         }
-    }
-    if (vy as i32 + vrows as i32) < total_rows as i32 {
-        // Down arrow
-        let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
-        let ay = BOARD.top_left.y + BOARD.size.height as i32 - HALF - 2;
-        for dx in -HALF..=HALF {
-            let h = (HALF - dx.abs()) as u32 + 1;
-            Rectangle::new(Point::new(ax + dx, ay + dx.abs()), Size::new(1, h))
-                .into_styled(fill(arrow_color))
-                .draw(target)
-                .ok();
+        if (vy as i32 + vrows as i32) < total_rows as i32 {
+            // Down arrow
+            let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
+            let ay = BOARD.top_left.y + BOARD.size.height as i32 - HALF - 2;
+            for dx in -HALF..=HALF {
+                let h = (HALF - dx.abs()) as u32 + 1;
+                Rectangle::new(Point::new(ax + dx, ay + dx.abs()), Size::new(1, h))
+                    .into_styled(fill(arrow_color))
+                    .draw(sink)
+                    .ok();
+            }
         }
-    }
-    if vy > 0 {
-        // Up arrow
-        let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
-        let ay = BOARD.top_left.y + 2;
-        for dx in -HALF..=HALF {
-            let h = (HALF - dx.abs()) as u32 + 1;
-            Rectangle::new(Point::new(ax + dx, ay), Size::new(1, h))
-                .into_styled(fill(arrow_color))
-                .draw(target)
-                .ok();
+        if vy > 0 {
+            // Up arrow
+            let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
+            let ay = BOARD.top_left.y + 2;
+            for dx in -HALF..=HALF {
+                let h = (HALF - dx.abs()) as u32 + 1;
+                Rectangle::new(Point::new(ax + dx, ay), Size::new(1, h))
+                    .into_styled(fill(arrow_color))
+                    .draw(sink)
+                    .ok();
+            }
         }
-    }
+    });
 }
 
 /// Redraw a specific set of board cells at their current screen positions.
+/// One `render_via_commands` call per cell — `cells` is caller-provided
+/// and not bounded the way a screen row is (see this file's own
+/// `ROW_MAX_COMMANDS`/`CELL_MAX_COMMANDS` doc comment).
 pub fn render_cells<D>(target: &mut D, m: &Minesweeper, cells: &[(u8, u8)]) -> (i32, i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
     let cell_sz = m.cell_px as i32;
     let (vcols, vrows) = m.view_dims();
@@ -234,16 +278,23 @@ where
         let cell_data = m.cell(bc as u8, br as u8);
         let is_cursor = pos == m.cursor;
         let is_mine_rev = cell_data.is_mine() && cell_data.is_revealed();
-        draw_cell(
+        render_via_commands::<_, CELL_MAX_COMMANDS>(
             target,
-            p,
-            sz,
-            !cell_data.is_revealed(),
-            cell_data.is_flagged(),
-            is_mine_rev,
-            is_mine_rev && is_cursor,
-            cell_data.neighbors(),
-            is_cursor,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_cell(
+                    sink,
+                    p,
+                    sz,
+                    !cell_data.is_revealed(),
+                    cell_data.is_flagged(),
+                    is_mine_rev,
+                    is_mine_rev && is_cursor,
+                    cell_data.neighbors(),
+                    is_cursor,
+                );
+            },
         );
         y0 = y0.min(p.y);
         y1 = y1.max(p.y + cell_sz);
@@ -254,98 +305,698 @@ where
 
 fn render_game_over_overlay<D>(target: &mut D, m: &Minesweeper)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    let panel_w: u32 = 160;
-    let panel_h: u32 = 80;
-    let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
-    let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
-    let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
+    render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        let panel_w: u32 = 160;
+        let panel_h: u32 = 80;
+        let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+        let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+        let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
 
-    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    panel
-        .into_styled(
-            PrimitiveStyleBuilder::new()
-                .stroke_color(CELL_MINE)
-                .stroke_width(2)
-                .build(),
+        panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+        panel
+            .into_styled(
+                PrimitiveStyleBuilder::new()
+                    .stroke_color(CELL_MINE)
+                    .stroke_width(2)
+                    .build(),
+            )
+            .draw(sink)
+            .ok();
+        Text::with_alignment(
+            "GAME OVER",
+            Point::new(px + panel_w as i32 / 2, py + 28),
+            MultiMonoTextStyle::new(TITLE_FONT, CELL_MINE),
+            Alignment::Center,
         )
-        .draw(target)
+        .draw(sink)
         .ok();
-    Text::with_alignment(
-        "GAME OVER",
-        Point::new(px + panel_w as i32 / 2, py + 28),
-        MultiMonoTextStyle::new(TITLE_FONT, CELL_MINE),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    let mut info: String<24> = String::new();
-    let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
-    Text::with_alignment(
-        &info,
-        Point::new(px + panel_w as i32 / 2, py + 50),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    Text::with_alignment(
-        "move: browse   ctr: new",
-        Point::new(px + panel_w as i32 / 2, py + 68),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+        let mut info: String<24> = String::new();
+        let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
+        Text::with_alignment(
+            &info,
+            Point::new(px + panel_w as i32 / 2, py + 50),
+            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+            Alignment::Center,
+        )
+        .draw(sink)
+        .ok();
+        Text::with_alignment(
+            "move: browse   ctr: new",
+            Point::new(px + panel_w as i32 / 2, py + 68),
+            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+            Alignment::Center,
+        )
+        .draw(sink)
+        .ok();
+    });
 }
 
 fn render_win_overlay<D>(target: &mut D, m: &Minesweeper, now_ms: u64)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    let panel_w: u32 = 160;
-    let panel_h: u32 = 80;
-    let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
-    let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
-    let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
+    render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        let panel_w: u32 = 160;
+        let panel_h: u32 = 80;
+        let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+        let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+        let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
 
-    let win_color = number_color(2); // green
-    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    panel
-        .into_styled(
-            PrimitiveStyleBuilder::new()
-                .stroke_color(win_color)
-                .stroke_width(2)
-                .build(),
+        let win_color = number_color(2); // green
+        panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+        panel
+            .into_styled(
+                PrimitiveStyleBuilder::new()
+                    .stroke_color(win_color)
+                    .stroke_width(2)
+                    .build(),
+            )
+            .draw(sink)
+            .ok();
+        Text::with_alignment(
+            "YOU WIN!",
+            Point::new(px + panel_w as i32 / 2, py + 28),
+            MultiMonoTextStyle::new(TITLE_FONT, win_color),
+            Alignment::Center,
         )
-        .draw(target)
+        .draw(sink)
         .ok();
-    Text::with_alignment(
-        "YOU WIN!",
-        Point::new(px + panel_w as i32 / 2, py + 28),
-        MultiMonoTextStyle::new(TITLE_FONT, win_color),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    let elapsed_s = m.elapsed_ms(now_ms) / 1000;
-    let mut time_str: String<16> = String::new();
-    let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
-    Text::with_alignment(
-        &time_str,
-        Point::new(px + panel_w as i32 / 2, py + 50),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    Text::with_alignment(
-        "move: browse   ctr: new",
-        Point::new(px + panel_w as i32 / 2, py + 68),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+        let elapsed_s = m.elapsed_ms(now_ms) / 1000;
+        let mut time_str: String<16> = String::new();
+        let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
+        Text::with_alignment(
+            &time_str,
+            Point::new(px + panel_w as i32 / 2, py + 50),
+            MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
+            Alignment::Center,
+        )
+        .draw(sink)
+        .ok();
+        Text::with_alignment(
+            "move: browse   ctr: new",
+            Point::new(px + panel_w as i32 / 2, py + 68),
+            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+            Alignment::Center,
+        )
+        .draw(sink)
+        .ok();
+    });
+}
+
+#[cfg(test)]
+mod minesweeper_command_pipeline_tests {
+    use core::convert::Infallible;
+
+    use embedded_graphics::Pixel;
+    use embedded_graphics::geometry::OriginDimensions;
+    use supren_render::command_count_for;
+
+    use super::*;
+    use crate::minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
+
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+
+    struct FakeFramebuf {
+        bytes: [u8; FB_BYTES],
+    }
+
+    impl FakeFramebuf {
+        fn new() -> Self {
+            Self {
+                bytes: [0u8; FB_BYTES],
+            }
+        }
+    }
+
+    impl DrawTarget for FakeFramebuf {
+        type Color = Rgb565;
+        type Error = Infallible;
+
+        fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            for Pixel(point, color) in pixels {
+                if point.x < 0
+                    || point.y < 0
+                    || point.x >= DISPLAY_WIDTH
+                    || point.y >= DISPLAY_HEIGHT
+                {
+                    continue;
+                }
+                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
+                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
+                let be = raw.to_be_bytes();
+                self.bytes[off] = be[0];
+                self.bytes[off + 1] = be[1];
+            }
+            Ok(())
+        }
+    }
+
+    impl OriginDimensions for FakeFramebuf {
+        fn size(&self) -> Size {
+            Size::new(DISPLAY_WIDTH as u32, DISPLAY_HEIGHT as u32)
+        }
+    }
+
+    impl RawPixelBytes for FakeFramebuf {
+        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+            &mut self.bytes
+        }
+        fn width_px(&self) -> usize {
+            DISPLAY_WIDTH as usize
+        }
+    }
+
+    fn small_zoom_opts() -> MinesweeperOptions {
+        // Worst case for row/arrow command counts: smallest cell (most
+        // cells visible at once) on a board large enough to fill the
+        // whole viewport (so scroll arrows are active on every side).
+        MinesweeperOptions {
+            preset: MinesweeperPreset::Custom,
+            custom_cols: 50,
+            custom_rows: 50,
+            custom_mine_pct: 15,
+            cell_px: MinesweeperOptions::MIN_CELL,
+        }
+    }
+
+    /// Verbatim copy of the pre-migration render bodies.
+    mod direct {
+        use super::*;
+
+        pub fn render_hud<D: DrawTarget<Color = Rgb565>>(
+            target: &mut D,
+            m: &Minesweeper,
+            now_ms: u64,
+            show_overlay: bool,
+        ) {
+            if (m.game_over || m.won) && !show_overlay {
+                let bc = if m.game_over {
+                    CELL_MINE
+                } else {
+                    number_color(2)
+                };
+                HUD.into_styled(fill(bc)).draw(target).ok();
+                let label = if m.game_over { "GAME OVER" } else { "YOU WIN!" };
+                Text::with_alignment(
+                    label,
+                    Point::new(DISPLAY_WIDTH / 2, HUD.top_left.y + 14),
+                    MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG),
+                    Alignment::Center,
+                )
+                .draw(target)
+                .ok();
+                return;
+            }
+            HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
+            let elapsed_s = m.elapsed_ms(now_ms) / 1000;
+            let mins = elapsed_s / 60;
+            let secs = elapsed_s % 60;
+            let mut left: String<24> = String::new();
+            let _ = write!(left, "M:{}/{}  F:{}", m.mines_remaining(), m.mines, m.flags);
+            let mut right: String<20> = String::new();
+            let _ = write!(right, "{:02}:{:02}", mins, secs);
+            let y = HUD.top_left.y + 15;
+            Text::with_alignment(
+                &left,
+                Point::new(6, y),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
+                Alignment::Left,
+            )
+            .draw(target)
+            .ok();
+            Text::with_alignment(
+                &right,
+                Point::new(DISPLAY_WIDTH - 6, y),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                Alignment::Right,
+            )
+            .draw(target)
+            .ok();
+        }
+
+        pub fn render_board<D: DrawTarget<Color = Rgb565>>(target: &mut D, m: &Minesweeper) {
+            BOARD.into_styled(fill(TOKYO_BG)).draw(target).ok();
+            let cell = m.cell_px as i32;
+            let (vcols, vrows) = m.view_dims();
+            let (vx, vy) = m.viewport;
+            let (cx, cy) = m.cursor;
+            let content_w = vcols as i32 * cell;
+            let content_h = vrows as i32 * cell;
+            let ox = BOARD.top_left.x + (BOARD.size.width as i32 - content_w) / 2;
+            let oy = BOARD.top_left.y + (BOARD.size.height as i32 - content_h) / 2;
+            for sr in 0..vrows as i32 {
+                for sc in 0..vcols as i32 {
+                    let bc = vx as i32 + sc;
+                    let br = vy as i32 + sr;
+                    if bc >= m.cols as i32 || br >= m.rows as i32 {
+                        continue;
+                    }
+                    let cell_data = m.cell(bc as u8, br as u8);
+                    let p = Point::new(ox + sc * cell, oy + sr * cell);
+                    let sz = (cell - 1).max(1) as u32;
+                    let is_cursor = bc == cx as i32 && br == cy as i32;
+                    let is_mine_rev = cell_data.is_mine() && cell_data.is_revealed();
+                    draw_cell(
+                        target,
+                        p,
+                        sz,
+                        !cell_data.is_revealed(),
+                        cell_data.is_flagged(),
+                        is_mine_rev,
+                        is_mine_rev && bc == cx as i32 && br == cy as i32,
+                        cell_data.neighbors(),
+                        is_cursor,
+                    );
+                }
+            }
+            let total_cols = m.cols;
+            let total_rows = m.rows;
+            let arrow_color = TOKYO_FG;
+            const HALF: i32 = 5;
+            if (vx as i32 + vcols as i32) < total_cols as i32 {
+                let ax = BOARD.top_left.x + BOARD.size.width as i32 - HALF - 2;
+                let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
+                for dy in -HALF..=HALF {
+                    let w = (HALF - dy.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax + dy.abs(), ay + dy), Size::new(w, 1))
+                        .into_styled(fill(arrow_color))
+                        .draw(target)
+                        .ok();
+                }
+            }
+            if vx > 0 {
+                let ax = BOARD.top_left.x + 2;
+                let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
+                for dy in -HALF..=HALF {
+                    let w = (HALF - dy.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax, ay + dy), Size::new(w, 1))
+                        .into_styled(fill(arrow_color))
+                        .draw(target)
+                        .ok();
+                }
+            }
+            if (vy as i32 + vrows as i32) < total_rows as i32 {
+                let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
+                let ay = BOARD.top_left.y + BOARD.size.height as i32 - HALF - 2;
+                for dx in -HALF..=HALF {
+                    let h = (HALF - dx.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax + dx, ay + dx.abs()), Size::new(1, h))
+                        .into_styled(fill(arrow_color))
+                        .draw(target)
+                        .ok();
+                }
+            }
+            if vy > 0 {
+                let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
+                let ay = BOARD.top_left.y + 2;
+                for dx in -HALF..=HALF {
+                    let h = (HALF - dx.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax + dx, ay), Size::new(1, h))
+                        .into_styled(fill(arrow_color))
+                        .draw(target)
+                        .ok();
+                }
+            }
+        }
+
+        pub fn render_game_over_overlay<D: DrawTarget<Color = Rgb565>>(
+            target: &mut D,
+            m: &Minesweeper,
+        ) {
+            let panel_w: u32 = 160;
+            let panel_h: u32 = 80;
+            let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+            let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+            let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
+            panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+            panel
+                .into_styled(
+                    PrimitiveStyleBuilder::new()
+                        .stroke_color(CELL_MINE)
+                        .stroke_width(2)
+                        .build(),
+                )
+                .draw(target)
+                .ok();
+            Text::with_alignment(
+                "GAME OVER",
+                Point::new(px + panel_w as i32 / 2, py + 28),
+                MultiMonoTextStyle::new(TITLE_FONT, CELL_MINE),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+            let mut info: String<24> = String::new();
+            let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
+            Text::with_alignment(
+                &info,
+                Point::new(px + panel_w as i32 / 2, py + 50),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+            Text::with_alignment(
+                "move: browse   ctr: new",
+                Point::new(px + panel_w as i32 / 2, py + 68),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+        }
+
+        pub fn render_win_overlay<D: DrawTarget<Color = Rgb565>>(
+            target: &mut D,
+            m: &Minesweeper,
+            now_ms: u64,
+        ) {
+            let panel_w: u32 = 160;
+            let panel_h: u32 = 80;
+            let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+            let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+            let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
+            let win_color = number_color(2);
+            panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+            panel
+                .into_styled(
+                    PrimitiveStyleBuilder::new()
+                        .stroke_color(win_color)
+                        .stroke_width(2)
+                        .build(),
+                )
+                .draw(target)
+                .ok();
+            Text::with_alignment(
+                "YOU WIN!",
+                Point::new(px + panel_w as i32 / 2, py + 28),
+                MultiMonoTextStyle::new(TITLE_FONT, win_color),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+            let elapsed_s = m.elapsed_ms(now_ms) / 1000;
+            let mut time_str: String<16> = String::new();
+            let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
+            Text::with_alignment(
+                &time_str,
+                Point::new(px + panel_w as i32 / 2, py + 50),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+            Text::with_alignment(
+                "move: browse   ctr: new",
+                Point::new(px + panel_w as i32 / 2, py + 68),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+        }
+
+        pub fn render<D: DrawTarget<Color = Rgb565>>(
+            target: &mut D,
+            m: &Minesweeper,
+            now_ms: u64,
+            show_overlay: bool,
+        ) {
+            render_hud(target, m, now_ms, show_overlay);
+            render_board(target, m);
+            if show_overlay {
+                if m.won {
+                    render_win_overlay(target, m, now_ms);
+                } else if m.game_over {
+                    render_game_over_overlay(target, m);
+                }
+            }
+        }
+    }
+
+    fn assert_matches_direct(m: &Minesweeper, now_ms: u64, show_overlay: bool) {
+        let mut direct = FakeFramebuf::new();
+        direct::render(&mut direct, m, now_ms, show_overlay);
+        let mut via_commands = FakeFramebuf::new();
+        render(&mut via_commands, m, now_ms, show_overlay);
+        assert!(
+            direct.bytes.iter().eq(via_commands.bytes.iter()),
+            "command-pipeline Minesweeper render must match the direct-draw path exactly"
+        );
+    }
+
+    #[test]
+    fn fresh_beginner_board_matches_direct_draw_pixel_for_pixel() {
+        let m = Minesweeper::new(0, MinesweeperOptions::default());
+        assert_matches_direct(&m, 12_345, true);
+    }
+
+    #[test]
+    fn max_zoom_full_viewport_matches_direct_draw_pixel_for_pixel() {
+        // Smallest cells (most visible) + scroll arrows active on every side.
+        let mut m = Minesweeper::new(1, small_zoom_opts());
+        m.viewport = (5, 5);
+        m.cursor = (25, 25);
+        assert_matches_direct(&m, 999, true);
+    }
+
+    #[test]
+    fn game_over_overlay_matches_direct_draw_pixel_for_pixel() {
+        let mut m = Minesweeper::new(2, MinesweeperOptions::default());
+        m.game_over = true;
+        m.revealed = 12;
+        assert_matches_direct(&m, 5000, true);
+    }
+
+    #[test]
+    fn win_overlay_matches_direct_draw_pixel_for_pixel() {
+        let mut m = Minesweeper::new(3, MinesweeperOptions::default());
+        m.won = true;
+        assert_matches_direct(&m, 65_000, true);
+    }
+
+    #[test]
+    fn browse_mode_hud_matches_direct_draw_pixel_for_pixel() {
+        let mut m = Minesweeper::new(4, MinesweeperOptions::default());
+        m.game_over = true;
+        assert_matches_direct(&m, 1000, false);
+    }
+
+    #[test]
+    fn render_cells_matches_direct_draw_pixel_for_pixel() {
+        let m = Minesweeper::new(5, MinesweeperOptions::default());
+        let cells: [(u8, u8); 3] = [(0, 0), (1, 1), (2, 2)];
+
+        let mut direct = FakeFramebuf::new();
+        for &pos in &cells {
+            let cell_sz = m.cell_px as i32;
+            let (vcols, vrows) = m.view_dims();
+            let (vx, vy) = m.viewport;
+            let content_w = vcols as i32 * cell_sz;
+            let content_h = vrows as i32 * cell_sz;
+            let ox = BOARD.top_left.x + (BOARD.size.width as i32 - content_w) / 2;
+            let oy = BOARD.top_left.y + (BOARD.size.height as i32 - content_h) / 2;
+            let sz = (cell_sz - 1).max(1) as u32;
+            let bc = pos.0 as i32;
+            let br = pos.1 as i32;
+            let sc = bc - vx as i32;
+            let sr = br - vy as i32;
+            let p = Point::new(ox + sc * cell_sz, oy + sr * cell_sz);
+            let cell_data = m.cell(bc as u8, br as u8);
+            let is_cursor = pos == m.cursor;
+            let is_mine_rev = cell_data.is_mine() && cell_data.is_revealed();
+            draw_cell(
+                &mut direct,
+                p,
+                sz,
+                !cell_data.is_revealed(),
+                cell_data.is_flagged(),
+                is_mine_rev,
+                is_mine_rev && is_cursor,
+                cell_data.neighbors(),
+                is_cursor,
+            );
+        }
+
+        let mut via_commands = FakeFramebuf::new();
+        render_cells(&mut via_commands, &m, &cells);
+
+        assert!(
+            direct.bytes.iter().eq(via_commands.bytes.iter()),
+            "command-pipeline render_cells must match the direct-draw path exactly"
+        );
+    }
+
+    // ── Command-count measurements — never guess a *_MAX_COMMANDS bound ──
+
+    const PROBE_CAPACITY: usize = 8192;
+
+    #[test]
+    fn hud_command_count_is_known_and_bounded() {
+        let mut m = Minesweeper::new(0, MinesweeperOptions::default());
+        m.flags = 999;
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            direct::render_hud(sink, &m, 359_999, true);
+        });
+        assert!(
+            count <= HUD_MAX_COMMANDS,
+            "Minesweeper HUD produced {count} commands — re-measure and update \
+             HUD_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn board_bg_command_count_is_known_and_bounded() {
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            BOARD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+        });
+        assert!(
+            count <= BOARD_BG_MAX_COMMANDS,
+            "Minesweeper board background produced {count} commands — re-measure \
+             and update BOARD_BG_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn row_command_count_is_known_and_bounded() {
+        // Worst case: smallest cell size (most cells per row) at Custom's
+        // max board width.
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            let cell = MinesweeperOptions::MIN_CELL as i32;
+            for sc in 0..40 {
+                let p = Point::new(sc * cell, 0);
+                let sz = (cell - 1).max(1) as u32;
+                draw_cell(sink, p, sz, true, false, false, false, 0, false);
+            }
+        });
+        assert!(
+            count <= ROW_MAX_COMMANDS,
+            "a Minesweeper board row (worst-case cell count) produced {count} \
+             commands — re-measure and update ROW_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn arrows_command_count_is_known_and_bounded() {
+        // Isolated arrow-drawing logic (not the whole board — that's
+        // measured separately by `row_command_count_is_known_and_bounded`,
+        // and running the direct, unbatched full-board render through a
+        // single `CommandSink` here would overflow `PROBE_CAPACITY` for
+        // reasons that have nothing to do with the arrows themselves).
+        let mut tiny = Minesweeper::new(0, small_zoom_opts());
+        // At this board size/zoom (50x50 cells, view_dims 40x49), up and
+        // down scroll conditions can never both be true at once (only 1
+        // row of vertical scroll headroom exists) — the real worst case
+        // is 3 simultaneous arrows (left+right+one vertical), not 4.
+        tiny.viewport = (5, 1);
+        let arrows_only = command_count_for::<PROBE_CAPACITY>(|sink| {
+            let total_cols = tiny.cols;
+            let total_rows = tiny.rows;
+            let (vx, vy) = tiny.viewport;
+            let (vcols, vrows) = tiny.view_dims();
+            let arrow_color = TOKYO_FG;
+            const HALF: i32 = 5;
+            if (vx as i32 + vcols as i32) < total_cols as i32 {
+                let ax = BOARD.top_left.x + BOARD.size.width as i32 - HALF - 2;
+                let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
+                for dy in -HALF..=HALF {
+                    let w = (HALF - dy.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax + dy.abs(), ay + dy), Size::new(w, 1))
+                        .into_styled(fill(arrow_color))
+                        .draw(sink)
+                        .ok();
+                }
+            }
+            if vx > 0 {
+                let ax = BOARD.top_left.x + 2;
+                let ay = BOARD.top_left.y + BOARD.size.height as i32 / 2;
+                for dy in -HALF..=HALF {
+                    let w = (HALF - dy.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax, ay + dy), Size::new(w, 1))
+                        .into_styled(fill(arrow_color))
+                        .draw(sink)
+                        .ok();
+                }
+            }
+            if (vy as i32 + vrows as i32) < total_rows as i32 {
+                let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
+                let ay = BOARD.top_left.y + BOARD.size.height as i32 - HALF - 2;
+                for dx in -HALF..=HALF {
+                    let h = (HALF - dx.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax + dx, ay + dx.abs()), Size::new(1, h))
+                        .into_styled(fill(arrow_color))
+                        .draw(sink)
+                        .ok();
+                }
+            }
+            if vy > 0 {
+                let ax = BOARD.top_left.x + BOARD.size.width as i32 / 2;
+                let ay = BOARD.top_left.y + 2;
+                for dx in -HALF..=HALF {
+                    let h = (HALF - dx.abs()) as u32 + 1;
+                    Rectangle::new(Point::new(ax + dx, ay), Size::new(1, h))
+                        .into_styled(fill(arrow_color))
+                        .draw(sink)
+                        .ok();
+                }
+            }
+        });
+        assert!(
+            arrows_only <= ARROWS_MAX_COMMANDS,
+            "Minesweeper's 4 scroll arrows produced {arrows_only} commands — \
+             re-measure and update ARROWS_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(arrows_only > 0);
+    }
+
+    #[test]
+    fn cell_command_count_is_known_and_bounded() {
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_cell(
+                sink,
+                Point::new(0, 0),
+                23,
+                true,
+                false,
+                false,
+                false,
+                0,
+                true,
+            );
+        });
+        assert!(
+            count <= CELL_MAX_COMMANDS,
+            "a single Minesweeper cell produced {count} commands — re-measure and \
+             update CELL_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn overlay_command_count_is_known_and_bounded() {
+        let mut m = Minesweeper::new(0, MinesweeperOptions::default());
+        m.revealed = 999;
+        m.non_mine_cells = 999;
+        let go = command_count_for::<PROBE_CAPACITY>(|sink| {
+            direct::render_game_over_overlay(sink, &m);
+        });
+        let win = command_count_for::<PROBE_CAPACITY>(|sink| {
+            direct::render_win_overlay(sink, &m, 359_999);
+        });
+        let count = go.max(win);
+        assert!(
+            count <= OVERLAY_MAX_COMMANDS,
+            "a Minesweeper end-game overlay produced {count} commands — re-measure \
+             and update OVERLAY_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
 }

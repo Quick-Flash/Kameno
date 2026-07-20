@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub mod calibration;
+pub mod command_pipeline;
 pub mod display;
 pub mod menu;
 pub mod pages;

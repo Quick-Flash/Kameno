@@ -15,11 +15,14 @@ use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::{RawPixelBytes, render_via_commands};
 
 use super::BlockDude;
 use super::EMPTY;
 use super::theme::{ACCENT, SKY, TILE, draw_carried, draw_dude, draw_tile};
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
+use crate::ui::display::{
+    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+};
 use crate::ui::game_theme::fill;
 
 // A two-line HUD strip (stats + a control hint), then the board.
@@ -27,6 +30,31 @@ const HUD_H: i32 = 28;
 const BOARD_Y: i32 = HUD_H;
 const BOARD_H: i32 = 320 - HUD_H;
 const SCREEN_W: i32 = 240;
+
+// Rendering overhaul Phase 4: Block Dude's tiles/dude/carried-block are all
+// raw 16x16 `Image` blits (`theme::blit`), which — unlike `fill_solid`-based
+// shapes — really are genuinely per-pixel through `CommandSink` (there's no
+// scanline-fill override for arbitrary image data). At 16x16=256px that's
+// still cheap per call; the danger (per this file's own Phase-4 history —
+// see `rendering_overhaul_design.md`) is batching many of them into one
+// call, not the per-tile cost itself. So every tile/dude/carried-block blit
+// gets its own `render_via_commands` call, same granularity as Snake's
+// per-segment / Tetris's per-row calls. Text draws (`Text::draw`) are also
+// genuinely per-glyph-ink-pixel through `CommandSink` (no scanline-fill
+// override), and — same surprise as Game2048's tile labels — ink-pixel
+// count depends on which digits appear, not just how many (e.g. '8'/'9'
+// cost more than '1'/'7'), so the HUD and solved-panel sizing tests sweep
+// the whole `u16` moves/best range rather than assuming the largest
+// number is worst. Real measured counts (host build): hud (worst over
+// full moves/best sweep)=777, board_bg=1, tile/dude(single 16x16
+// blit)=256, solved_panel (worst over full moves sweep)=540,
+// controls_panel (5-row legend)=1035. Each constant keeps ~30-35%
+// headroom over its real measured worst case.
+const HUD_MAX_COMMANDS: usize = 1050;
+const BOARD_BG_MAX_COMMANDS: usize = 10;
+const TILE_MAX_COMMANDS: usize = 340;
+const SOLVED_MAX_COMMANDS: usize = 720;
+const CONTROLS_MAX_COMMANDS: usize = 1400;
 
 /// Camera coordinate along one axis: the world pixel drawn at the view's
 /// start. If the level is smaller than the view it's pinned to the end (so
@@ -174,16 +202,23 @@ where
 /// Full page draw — HUD, the visible slice of the tile map, and the dude.
 pub fn render<D>(target: &mut D, g: &BlockDude, best: u16)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
     // Board background.
-    Rectangle::new(
-        Point::new(0, BOARD_Y),
-        Size::new(SCREEN_W as u32, BOARD_H as u32),
-    )
-    .into_styled(fill(SKY))
-    .draw(target)
-    .ok();
+    render_via_commands::<_, BOARD_BG_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            Rectangle::new(
+                Point::new(0, BOARD_Y),
+                Size::new(SCREEN_W as u32, BOARD_H as u32),
+            )
+            .into_styled(fill(SKY))
+            .draw(sink)
+            .ok();
+        },
+    );
 
     let (cam_x, cam_y) = camera(g);
     let screen = |c: i32, r: i32| Point::new(c * TILE - cam_x, BOARD_Y + r * TILE - cam_y);
@@ -196,7 +231,19 @@ where
         for r in first_row..last_row {
             let t = g.tile(c as i16, r as i16);
             if t != EMPTY {
-                draw_tile(target, screen(c, r), t);
+                // One call per tile blit — a 16x16 `Image` blit is
+                // genuinely per-pixel through `CommandSink` (see this
+                // file's module doc comment), so batching many tiles
+                // into one call would multiply that cost by the visible
+                // tile count.
+                render_via_commands::<_, TILE_MAX_COMMANDS>(
+                    target,
+                    DISPLAY_WIDTH,
+                    DISPLAY_HEIGHT,
+                    |sink| {
+                        draw_tile(sink, screen(c, r), t);
+                    },
+                );
             }
         }
     }
@@ -204,16 +251,311 @@ where
     // The dude, and the block above his head when carrying.
     let dude = screen(g.x as i32, g.y as i32);
     if g.holding {
-        draw_carried(target, dude - Point::new(0, TILE));
+        render_via_commands::<_, TILE_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_carried(sink, dude - Point::new(0, TILE));
+            },
+        );
     }
-    draw_dude(target, dude, g.facing_right);
+    render_via_commands::<_, TILE_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        draw_dude(sink, dude, g.facing_right);
+    });
 
     // HUD drawn last so tiles that scrolled up under it are covered.
-    draw_hud(target, g, best);
+    render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        draw_hud(sink, g, best);
+    });
 
     if g.won {
-        draw_solved(target, g);
+        render_via_commands::<_, SOLVED_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_solved(sink, g);
+            },
+        );
     } else if !g.started() {
-        draw_controls(target);
+        render_via_commands::<_, CONTROLS_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_controls(sink);
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod blockdude_command_pipeline_tests {
+    use core::convert::Infallible;
+
+    use embedded_graphics::Pixel;
+    use embedded_graphics::geometry::OriginDimensions;
+    use supren_render::command_count_for;
+
+    use super::*;
+
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+
+    struct FakeFramebuf {
+        bytes: [u8; FB_BYTES],
+    }
+
+    impl FakeFramebuf {
+        fn new() -> Self {
+            Self {
+                bytes: [0u8; FB_BYTES],
+            }
+        }
+    }
+
+    impl DrawTarget for FakeFramebuf {
+        type Color = Rgb565;
+        type Error = Infallible;
+
+        fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            for Pixel(point, color) in pixels {
+                if point.x < 0
+                    || point.y < 0
+                    || point.x >= DISPLAY_WIDTH
+                    || point.y >= DISPLAY_HEIGHT
+                {
+                    continue;
+                }
+                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
+                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
+                let be = raw.to_be_bytes();
+                self.bytes[off] = be[0];
+                self.bytes[off + 1] = be[1];
+            }
+            Ok(())
+        }
+    }
+
+    impl OriginDimensions for FakeFramebuf {
+        fn size(&self) -> Size {
+            Size::new(DISPLAY_WIDTH as u32, DISPLAY_HEIGHT as u32)
+        }
+    }
+
+    impl RawPixelBytes for FakeFramebuf {
+        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+            &mut self.bytes
+        }
+        fn width_px(&self) -> usize {
+            DISPLAY_WIDTH as usize
+        }
+    }
+
+    /// Verbatim copy of the pre-migration render body.
+    mod direct {
+        use super::*;
+
+        pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &BlockDude, best: u16) {
+            Rectangle::new(
+                Point::new(0, BOARD_Y),
+                Size::new(SCREEN_W as u32, BOARD_H as u32),
+            )
+            .into_styled(fill(SKY))
+            .draw(target)
+            .ok();
+
+            let (cam_x, cam_y) = camera(g);
+            let screen = |c: i32, r: i32| Point::new(c * TILE - cam_x, BOARD_Y + r * TILE - cam_y);
+
+            let first_col = (cam_x / TILE).max(0);
+            let last_col = ((cam_x + SCREEN_W) / TILE + 1).min(g.width() as i32);
+            let first_row = (cam_y / TILE).max(0);
+            let last_row = ((cam_y + BOARD_H) / TILE + 1).min(g.height() as i32);
+            for c in first_col..last_col {
+                for r in first_row..last_row {
+                    let t = g.tile(c as i16, r as i16);
+                    if t != EMPTY {
+                        draw_tile(target, screen(c, r), t);
+                    }
+                }
+            }
+
+            let dude = screen(g.x as i32, g.y as i32);
+            if g.holding {
+                draw_carried(target, dude - Point::new(0, TILE));
+            }
+            draw_dude(target, dude, g.facing_right);
+
+            draw_hud(target, g, best);
+
+            if g.won {
+                draw_solved(target, g);
+            } else if !g.started() {
+                draw_controls(target);
+            }
+        }
+    }
+
+    fn assert_matches_direct(g: &BlockDude, best: u16) {
+        let mut direct = FakeFramebuf::new();
+        direct::render(&mut direct, g, best);
+        let mut via_commands = FakeFramebuf::new();
+        render(&mut via_commands, g, best);
+        assert!(
+            direct.bytes.iter().eq(via_commands.bytes.iter()),
+            "command-pipeline Block Dude render must match the direct-draw path exactly"
+        );
+    }
+
+    #[test]
+    fn fresh_level_matches_direct_draw_pixel_for_pixel() {
+        let g = BlockDude::new(0);
+        assert_matches_direct(&g, 0);
+    }
+
+    #[test]
+    fn holding_a_block_matches_direct_draw_pixel_for_pixel() {
+        let mut g = BlockDude::new(3);
+        g.holding = true;
+        g.moves = 42;
+        assert_matches_direct(&g, 12);
+    }
+
+    #[test]
+    fn started_level_hides_controls_matches_direct_draw_pixel_for_pixel() {
+        // `started()` is driven by undo/redo history, not a public setter;
+        // drive a real move so this exercises the "controls hint hidden"
+        // branch faithfully rather than poking private fields.
+        let mut g = BlockDude::new(1);
+        g.input(super::super::Action::Right);
+        assert_matches_direct(&g, 0);
+    }
+
+    #[test]
+    fn won_level_matches_direct_draw_pixel_for_pixel() {
+        let mut g = BlockDude::new(2);
+        g.won = true;
+        g.moves = 999;
+        assert_matches_direct(&g, 5);
+    }
+
+    #[test]
+    fn best_score_hud_matches_direct_draw_pixel_for_pixel() {
+        let g = BlockDude::new(crate::blockdude::NUM_LEVELS - 1);
+        assert_matches_direct(&g, 65535);
+    }
+
+    // ── Command-count measurements — never guess a *_MAX_COMMANDS bound ──
+
+    const PROBE_CAPACITY: usize = 4096;
+
+    #[test]
+    fn hud_command_count_is_known_and_bounded() {
+        // As with the solved panel below: digit *shape* (e.g. '8'/'9' vs
+        // '1'/'7') affects ink-pixel count more than digit *count*, so
+        // sweep the full `moves` and `best` ranges rather than assuming
+        // the largest number is worst.
+        let mut g = BlockDude::new(0);
+        g.level = crate::blockdude::NUM_LEVELS - 1;
+        let mut worst = 0usize;
+        for moves in (0..=u16::MAX).step_by(1) {
+            g.moves = moves;
+            let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+                draw_hud(sink, &g, 65535);
+            });
+            worst = worst.max(count);
+        }
+        g.moves = 65535;
+        for best in (0..=u16::MAX).step_by(1) {
+            let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+                draw_hud(sink, &g, best);
+            });
+            worst = worst.max(count);
+        }
+        assert!(
+            worst <= HUD_MAX_COMMANDS,
+            "Block Dude HUD produced {worst} commands (worst over the full \
+             moves/best range) — re-measure and update HUD_MAX_COMMANDS if this \
+             genuinely grew"
+        );
+        assert!(worst > 0);
+    }
+
+    #[test]
+    fn board_bg_command_count_is_known_and_bounded() {
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            Rectangle::new(
+                Point::new(0, BOARD_Y),
+                Size::new(SCREEN_W as u32, BOARD_H as u32),
+            )
+            .into_styled(fill(SKY))
+            .draw(sink)
+            .ok();
+        });
+        assert!(
+            count <= BOARD_BG_MAX_COMMANDS,
+            "Block Dude board background produced {count} commands — re-measure \
+             and update BOARD_BG_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn tile_command_count_is_known_and_bounded() {
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_tile(sink, Point::new(0, 0), super::super::WALL);
+        });
+        let dude_count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_dude(sink, Point::new(0, 0), true);
+        });
+        let count = count.max(dude_count);
+        assert!(
+            count <= TILE_MAX_COMMANDS,
+            "a single Block Dude 16x16 sprite blit produced {count} commands — \
+             re-measure and update TILE_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn solved_command_count_is_known_and_bounded() {
+        // Text ink-pixel count depends on which digits appear, not just how
+        // many (a glyph like '8' or '9' costs more ink than '1' or '7') —
+        // the same surprise Game2048's tile-label sizing hit earlier this
+        // phase. Sweep the whole `moves: u16` range rather than guessing
+        // the "biggest" value is worst.
+        let mut g = BlockDude::new(0);
+        let mut worst = 0usize;
+        for moves in 0..=u16::MAX {
+            g.moves = moves;
+            let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+                draw_solved(sink, &g);
+            });
+            worst = worst.max(count);
+        }
+        assert!(
+            worst <= SOLVED_MAX_COMMANDS,
+            "Block Dude's solved panel produced {worst} commands (worst over the \
+             full moves range) — re-measure and update SOLVED_MAX_COMMANDS if this \
+             genuinely grew"
+        );
+        assert!(worst > 0);
+    }
+
+    #[test]
+    fn controls_command_count_is_known_and_bounded() {
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_controls(sink);
+        });
+        assert!(
+            count <= CONTROLS_MAX_COMMANDS,
+            "Block Dude's controls panel produced {count} commands — re-measure \
+             and update CONTROLS_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
     }
 }

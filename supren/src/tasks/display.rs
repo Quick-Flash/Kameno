@@ -42,6 +42,26 @@ const FRAMEBUF_SIZE: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 
 static mut FRAMEBUF_A: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 static mut FRAMEBUF_B: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 
+// ── Real strip/DMA-window renderer (rendering overhaul's literal Phase 5,
+// design doc Sections 5-6) — About page only so far (Section 20: "adopted
+// first by whichever migrated UI page ... is simplest, not by Balmung").
+// Two small window-sized buffers, ping-ponged the exact same way
+// `FRAMEBUF_A`/`FRAMEBUF_B` are above, just re-scoped from one whole frame
+// to one 16-row window — see the main loop's `wants_strip_render` branch.
+// `STRIP_HEIGHT` is a tunable choice, not a load-bearing constant (Section
+// 5's "a strip is one DMA-window choice, not the design" framing) —
+// 320 % 16 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
+// last window to special-case.
+const STRIP_HEIGHT: usize = 16;
+const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
+type AboutStrip = supren_render::StripBuffer<
+    { DISPLAY_WIDTH as usize },
+    STRIP_HEIGHT,
+    { DISPLAY_WIDTH as usize * STRIP_HEIGHT * 2 },
+>;
+static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
+static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
+
 // ── Hardware vertical scroll geometry (ST7789 VSCRDEF/VSCSAD) ────────────────
 // The scroll region is the settings-list area; the title and hint sit in the
 // fixed areas so they don't scroll. VSCRDEF/VSCSAD operate in NATIVE line
@@ -146,6 +166,13 @@ pub async fn display_task(
     let framebuf_b: &'static mut [u8; FRAMEBUF_SIZE] =
         unsafe { &mut *core::ptr::addr_of_mut!(FRAMEBUF_B) };
 
+    // SAFETY: same reasoning as `FRAMEBUF_A`/`FRAMEBUF_B` above — exclusive,
+    // non-reentrant ownership by this task, ping-ponged, never aliased.
+    let strip_buf_a: &'static mut AboutStrip =
+        unsafe { &mut *core::ptr::addr_of_mut!(STRIP_BUF_A) };
+    let strip_buf_b: &'static mut AboutStrip =
+        unsafe { &mut *core::ptr::addr_of_mut!(STRIP_BUF_B) };
+
     let style = supren_style();
     let canvas_color = supren_canvas_color();
 
@@ -185,6 +212,11 @@ pub async fn display_task(
     let mut back_is_a = true;
     let mut pending_dirty_rows: Option<(i32, i32)> = None;
     let mut input_received = false;
+    // Whether the About page's strip/DMA-window path has already fully
+    // drawn once since it was last entered — About never animates, so
+    // once shown there's nothing to re-render until input/settings
+    // change it or the page is left and re-entered (which resets this).
+    let mut about_strip_shown = false;
     // Whether the previous frame used single-buffer (list) mode, so we can set
     // up / tear down the hardware vertical scroll region on the transition.
     let mut prev_hw_scroll = false;
@@ -408,204 +440,285 @@ pub async fn display_task(
             prev_hw_scroll = hw_scroll;
         }
 
-        if single_buffer {
-            // Single-buffer list mode: render the page into one fixed buffer
-            // and transmit its dirty band sequentially (no ping-pong). The
-            // upcoming hardware scroll needs the panel's GRAM — not a second
-            // MCU frame — as the persistent surface, and the per-frame work
-            // here is tiny (a row recolor or a one-row scroll write), so the
-            // render/transmit overlap isn't worth the dual-buffer bookkeeping.
-            // `render` is always called with `back_is_a = true` (buffer 0).
-            if renderer.should_render(true) || input_received || cache_changed {
-                let dirty = {
-                    let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
-                        &mut framebuf_a[..],
-                        DISPLAY_WIDTH as usize,
-                        DISPLAY_HEIGHT as usize,
-                    );
-                    renderer.render(
-                        &mut back_fbuf,
-                        true,
-                        &last_cpu_stats,
-                        cpu_stats_updated,
-                        &style,
-                        canvas_color,
-                        settings.animation_time_ms,
-                    )
-                };
-                if let Some(swap) = renderer.take_row_swap() {
-                    swap.apply(
-                        &mut framebuf_a[..],
-                        DISPLAY_WIDTH as usize,
-                        DISPLAY_HEIGHT as usize,
-                    );
-                }
-                if let Some((y0, y1)) = dirty {
-                    let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
-                    let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
-                    let height = y1.saturating_sub(y0);
-                    if height > 0 {
-                        let stride = DISPLAY_WIDTH as usize * 2;
-                        let bytes = &framebuf_a[y0 as usize * stride..y1 as usize * stride];
-                        disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                            .await
-                            .unwrap();
-                    }
-                }
-                // Rotate the panel to the new scroll position immediately after
-                // the row band (which holds the moved highlight) reaches GRAM,
-                // and BEFORE the slower scrollbar-column transfer. Otherwise the
-                // panel can scan the new highlight under the old scroll for the
-                // duration of the scrollbar transfer, flashing it at the very
-                // edge for a frame before the scroll catches up.
-                if let Some(px) = renderer.take_scroll_offset() {
-                    let vscsad = scroll_offset_to_vscsad(px);
-                    if vscsad != last_vscsad {
-                        disp.set_vertical_scroll_offset(vscsad).await.ok();
-                        last_vscsad = vscsad;
-                    }
-                }
-                // On a partial scroll step the row band above doesn't cover the
-                // scrollbar (the thumb moved elsewhere), so gather and retransmit
-                // the 2px scrollbar column from the freshly drawn framebuffer.
-                if renderer.take_transmit_scrollbar() {
-                    let col = unsafe { &mut *core::ptr::addr_of_mut!(SCROLLBAR_COL) };
-                    let stride = DISPLAY_WIDTH as usize * 2;
-                    let px_w = SCROLLBAR_W as usize * 2;
-                    let mut n = 0;
-                    for y in SCROLLBAR_TOP..SCROLLBAR_TOP + SCROLLBAR_H {
-                        let off = y as usize * stride + SCROLLBAR_X as usize * 2;
-                        col[n..n + px_w].copy_from_slice(&framebuf_a[off..off + px_w]);
-                        n += px_w;
-                    }
-                    disp.show_raw_data(
-                        SCROLLBAR_X,
-                        SCROLLBAR_TOP,
-                        SCROLLBAR_W,
-                        SCROLLBAR_H,
-                        &col[..n],
-                    )
-                    .await
-                    .ok();
-                }
-            }
-            // A stale band from before must not be replayed when we return to
-            // the ping-pong path on the next page.
-            pending_dirty_rows = None;
-        } else if renderer.should_render(back_is_a) || input_received || cache_changed {
-            let (front_bytes, back_storage): (&[u8], &mut [u8]) = if back_is_a {
-                (&framebuf_b[..], &mut framebuf_a[..])
-            } else {
-                (&framebuf_a[..], &mut framebuf_b[..])
-            };
+        if renderer.wants_strip_render() {
+            // Real strip/DMA-window path (rendering overhaul's literal
+            // Phase 5) — About page only so far. About never animates on
+            // its own, so once it's fully drawn there's nothing to
+            // re-render until input or a settings change touches it, or
+            // the page is left and re-entered (both reset
+            // `about_strip_shown` — the latter via the `else` branch
+            // below, which every other page's branch falls into).
+            if !about_strip_shown || input_received || cache_changed {
+                // Ping-ponged the same way `FRAMEBUF_A`/`FRAMEBUF_B` are in
+                // the whole-frame path below, just re-scoped to one
+                // `STRIP_HEIGHT`-row window: render window N into the
+                // buffer not currently being transmitted, while window
+                // N-1 streams out over SPI/DMA.
+                let mut cur_is_a = true;
+                for i in 0..NUM_STRIPS {
+                    let window_y0 = (i * STRIP_HEIGHT) as i32;
 
-            let (tx_result, new_dirty_rows): (Result<(), _>, Option<(i32, i32)>) =
-                embassy_futures::join::join(
-                    async {
-                        let Some((y0, y1)) = pending_dirty_rows else {
-                            return Ok(());
-                        };
+                    let (prev_buf, render_buf): (&AboutStrip, &mut AboutStrip) = if cur_is_a {
+                        (&*strip_buf_b, &mut *strip_buf_a)
+                    } else {
+                        (&*strip_buf_a, &mut *strip_buf_b)
+                    };
+
+                    let (tx_result, ()): (Result<(), _>, ()) = embassy_futures::join::join(
+                        async {
+                            if i == 0 {
+                                // Nothing rendered yet on the very first
+                                // window — nothing to transmit.
+                                return Ok(());
+                            }
+                            let prev_y0 = ((i - 1) * STRIP_HEIGHT) as i32;
+                            disp.show_raw_data(
+                                0,
+                                prev_y0 as u16,
+                                DISPLAY_WIDTH as u16,
+                                STRIP_HEIGHT as u16,
+                                prev_buf.as_bytes(),
+                            )
+                            .await
+                        },
+                        async {
+                            renderer.render_about_window(
+                                render_buf,
+                                window_y0,
+                                STRIP_HEIGHT as i32,
+                            );
+                        },
+                    )
+                    .await;
+                    tx_result.unwrap();
+                    cur_is_a = !cur_is_a;
+                }
+                // The last window rendered has no following window to
+                // overlap its transmit with — send it now on its own.
+                let last_y0 = ((NUM_STRIPS - 1) * STRIP_HEIGHT) as i32;
+                let last_buf: &AboutStrip = if cur_is_a {
+                    &*strip_buf_b
+                } else {
+                    &*strip_buf_a
+                };
+                disp.show_raw_data(
+                    0,
+                    last_y0 as u16,
+                    DISPLAY_WIDTH as u16,
+                    STRIP_HEIGHT as u16,
+                    last_buf.as_bytes(),
+                )
+                .await
+                .unwrap();
+
+                about_strip_shown = true;
+            }
+            // The strip path never touches FRAMEBUF_A/B — a stale pending
+            // band from before must not be replayed once another page
+            // returns to the ping-pong path below.
+            pending_dirty_rows = None;
+        } else {
+            about_strip_shown = false;
+
+            if single_buffer {
+                // Single-buffer list mode: render the page into one fixed buffer
+                // and transmit its dirty band sequentially (no ping-pong). The
+                // upcoming hardware scroll needs the panel's GRAM — not a second
+                // MCU frame — as the persistent surface, and the per-frame work
+                // here is tiny (a row recolor or a one-row scroll write), so the
+                // render/transmit overlap isn't worth the dual-buffer bookkeeping.
+                // `render` is always called with `back_is_a = true` (buffer 0).
+                if renderer.should_render(true) || input_received || cache_changed {
+                    let dirty = {
+                        let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
+                            &mut framebuf_a[..],
+                            DISPLAY_WIDTH as usize,
+                            DISPLAY_HEIGHT as usize,
+                        );
+                        renderer.render(
+                            &mut back_fbuf,
+                            true,
+                            &last_cpu_stats,
+                            cpu_stats_updated,
+                            &style,
+                            canvas_color,
+                            settings.animation_time_ms,
+                        )
+                    };
+                    if let Some(swap) = renderer.take_row_swap() {
+                        swap.apply(
+                            &mut framebuf_a[..],
+                            DISPLAY_WIDTH as usize,
+                            DISPLAY_HEIGHT as usize,
+                        );
+                    }
+                    if let Some((y0, y1)) = dirty {
                         let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
                         let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
                         let height = y1.saturating_sub(y0);
-                        if height == 0 {
-                            return Ok(());
+                        if height > 0 {
+                            let stride = DISPLAY_WIDTH as usize * 2;
+                            let bytes = &framebuf_a[y0 as usize * stride..y1 as usize * stride];
+                            disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
+                                .await
+                                .unwrap();
                         }
+                    }
+                    // Rotate the panel to the new scroll position immediately after
+                    // the row band (which holds the moved highlight) reaches GRAM,
+                    // and BEFORE the slower scrollbar-column transfer. Otherwise the
+                    // panel can scan the new highlight under the old scroll for the
+                    // duration of the scrollbar transfer, flashing it at the very
+                    // edge for a frame before the scroll catches up.
+                    if let Some(px) = renderer.take_scroll_offset() {
+                        let vscsad = scroll_offset_to_vscsad(px);
+                        if vscsad != last_vscsad {
+                            disp.set_vertical_scroll_offset(vscsad).await.ok();
+                            last_vscsad = vscsad;
+                        }
+                    }
+                    // On a partial scroll step the row band above doesn't cover the
+                    // scrollbar (the thumb moved elsewhere), so gather and retransmit
+                    // the 2px scrollbar column from the freshly drawn framebuffer.
+                    if renderer.take_transmit_scrollbar() {
+                        let col = unsafe { &mut *core::ptr::addr_of_mut!(SCROLLBAR_COL) };
                         let stride = DISPLAY_WIDTH as usize * 2;
-                        let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
-                        disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                            .await
-                    },
-                    async {
-                        let render_t0 = embassy_time::Instant::now();
-                        let dirty = {
-                            let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
-                                &mut *back_storage,
-                                DISPLAY_WIDTH as usize,
-                                DISPLAY_HEIGHT as usize,
-                            );
-                            renderer.render(
-                                &mut back_fbuf,
-                                back_is_a,
-                                &last_cpu_stats,
-                                cpu_stats_updated,
-                                &style,
-                                canvas_color,
-                                settings.animation_time_ms,
-                            )
-                        };
-                        render_us_accum += render_t0.elapsed().as_micros();
-                        if let Some(t) = renderer.balmung_draw_timings() {
-                            balmung_tile_clear_us_accum += t.tile_clear_us as u64;
-                            balmung_map_blit_us_accum += t.map_blit_us as u64;
-                            balmung_entities_us_accum += t.entities_us as u64;
-                            balmung_hud_us_accum += t.hud_us as u64;
-                            balmung_sample_count += 1;
+                        let px_w = SCROLLBAR_W as usize * 2;
+                        let mut n = 0;
+                        for y in SCROLLBAR_TOP..SCROLLBAR_TOP + SCROLLBAR_H {
+                            let off = y as usize * stride + SCROLLBAR_X as usize * 2;
+                            col[n..n + px_w].copy_from_slice(&framebuf_a[off..off + px_w]);
+                            n += px_w;
                         }
-                        // In-place row recolor for an in-view selection move —
-                        // applied to the raw back-buffer bytes instead of
-                        // re-rendering any text (see `RowSwap`).
-                        if let Some(swap) = renderer.take_row_swap() {
-                            swap.apply(
-                                back_storage,
-                                DISPLAY_WIDTH as usize,
-                                DISPLAY_HEIGHT as usize,
-                            );
-                        }
-                        dirty
-                    },
-                )
-                .await;
-
-            tx_result.unwrap();
-            pending_dirty_rows = new_dirty_rows;
-            back_is_a = !back_is_a;
-
-            tick_render_sample_count += 1;
-            if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
-                defmt::info!(
-                    "tick/render avg over {} frames: tick={}us render={}us",
-                    tick_render_sample_count,
-                    tick_us_accum / tick_render_sample_count as u64,
-                    render_us_accum / tick_render_sample_count as u64,
-                );
-                tick_us_accum = 0;
-                render_us_accum = 0;
-                tick_render_sample_count = 0;
-
-                if balmung_sample_count > 0 {
-                    defmt::info!(
-                        "balmung render split avg over {} frames: tile_clear={}us map_blit={}us entities={}us hud={}us",
-                        balmung_sample_count,
-                        balmung_tile_clear_us_accum / balmung_sample_count as u64,
-                        balmung_map_blit_us_accum / balmung_sample_count as u64,
-                        balmung_entities_us_accum / balmung_sample_count as u64,
-                        balmung_hud_us_accum / balmung_sample_count as u64,
-                    );
+                        disp.show_raw_data(
+                            SCROLLBAR_X,
+                            SCROLLBAR_TOP,
+                            SCROLLBAR_W,
+                            SCROLLBAR_H,
+                            &col[..n],
+                        )
+                        .await
+                        .ok();
+                    }
                 }
-                balmung_tile_clear_us_accum = 0;
-                balmung_map_blit_us_accum = 0;
-                balmung_entities_us_accum = 0;
-                balmung_hud_us_accum = 0;
-                balmung_sample_count = 0;
-            }
-        } else if let Some((y0, y1)) = pending_dirty_rows.take() {
-            // Nothing new was rendered this tick, but the previous frame's
-            // render still needs to reach the panel.
-            let front_bytes: &[u8] = if back_is_a {
-                &framebuf_b[..]
-            } else {
-                &framebuf_a[..]
-            };
-            let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
-            let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
-            let height = y1.saturating_sub(y0);
-            if height > 0 {
-                let stride = DISPLAY_WIDTH as usize * 2;
-                let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
-                disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                    .await
-                    .unwrap();
+                // A stale band from before must not be replayed when we return to
+                // the ping-pong path on the next page.
+                pending_dirty_rows = None;
+            } else if renderer.should_render(back_is_a) || input_received || cache_changed {
+                let (front_bytes, back_storage): (&[u8], &mut [u8]) = if back_is_a {
+                    (&framebuf_b[..], &mut framebuf_a[..])
+                } else {
+                    (&framebuf_a[..], &mut framebuf_b[..])
+                };
+
+                let (tx_result, new_dirty_rows): (Result<(), _>, Option<(i32, i32)>) =
+                    embassy_futures::join::join(
+                        async {
+                            let Some((y0, y1)) = pending_dirty_rows else {
+                                return Ok(());
+                            };
+                            let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
+                            let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
+                            let height = y1.saturating_sub(y0);
+                            if height == 0 {
+                                return Ok(());
+                            }
+                            let stride = DISPLAY_WIDTH as usize * 2;
+                            let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
+                            disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
+                                .await
+                        },
+                        async {
+                            let render_t0 = embassy_time::Instant::now();
+                            let dirty = {
+                                let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
+                                    &mut *back_storage,
+                                    DISPLAY_WIDTH as usize,
+                                    DISPLAY_HEIGHT as usize,
+                                );
+                                renderer.render(
+                                    &mut back_fbuf,
+                                    back_is_a,
+                                    &last_cpu_stats,
+                                    cpu_stats_updated,
+                                    &style,
+                                    canvas_color,
+                                    settings.animation_time_ms,
+                                )
+                            };
+                            render_us_accum += render_t0.elapsed().as_micros();
+                            if let Some(t) = renderer.balmung_draw_timings() {
+                                balmung_tile_clear_us_accum += t.tile_clear_us as u64;
+                                balmung_map_blit_us_accum += t.map_blit_us as u64;
+                                balmung_entities_us_accum += t.entities_us as u64;
+                                balmung_hud_us_accum += t.hud_us as u64;
+                                balmung_sample_count += 1;
+                            }
+                            // In-place row recolor for an in-view selection move —
+                            // applied to the raw back-buffer bytes instead of
+                            // re-rendering any text (see `RowSwap`).
+                            if let Some(swap) = renderer.take_row_swap() {
+                                swap.apply(
+                                    back_storage,
+                                    DISPLAY_WIDTH as usize,
+                                    DISPLAY_HEIGHT as usize,
+                                );
+                            }
+                            dirty
+                        },
+                    )
+                    .await;
+
+                tx_result.unwrap();
+                pending_dirty_rows = new_dirty_rows;
+                back_is_a = !back_is_a;
+
+                tick_render_sample_count += 1;
+                if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
+                    defmt::info!(
+                        "tick/render avg over {} frames: tick={}us render={}us",
+                        tick_render_sample_count,
+                        tick_us_accum / tick_render_sample_count as u64,
+                        render_us_accum / tick_render_sample_count as u64,
+                    );
+                    tick_us_accum = 0;
+                    render_us_accum = 0;
+                    tick_render_sample_count = 0;
+
+                    if balmung_sample_count > 0 {
+                        defmt::info!(
+                            "balmung render split avg over {} frames: tile_clear={}us map_blit={}us entities={}us hud={}us",
+                            balmung_sample_count,
+                            balmung_tile_clear_us_accum / balmung_sample_count as u64,
+                            balmung_map_blit_us_accum / balmung_sample_count as u64,
+                            balmung_entities_us_accum / balmung_sample_count as u64,
+                            balmung_hud_us_accum / balmung_sample_count as u64,
+                        );
+                    }
+                    balmung_tile_clear_us_accum = 0;
+                    balmung_map_blit_us_accum = 0;
+                    balmung_entities_us_accum = 0;
+                    balmung_hud_us_accum = 0;
+                    balmung_sample_count = 0;
+                }
+            } else if let Some((y0, y1)) = pending_dirty_rows.take() {
+                // Nothing new was rendered this tick, but the previous frame's
+                // render still needs to reach the panel.
+                let front_bytes: &[u8] = if back_is_a {
+                    &framebuf_b[..]
+                } else {
+                    &framebuf_a[..]
+                };
+                let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
+                let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
+                let height = y1.saturating_sub(y0);
+                if height > 0 {
+                    let stride = DISPLAY_WIDTH as usize * 2;
+                    let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
+                    disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
+                        .await
+                        .unwrap();
+                }
             }
         }
 

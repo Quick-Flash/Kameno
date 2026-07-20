@@ -24,10 +24,13 @@ use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::{RawPixelBytes, render_via_commands};
 
 use super::theme::{EYE, EYE_WHITE, FIELD, WALL, WALL_EDGE, WORM, WORM_HEAD, draw_apple};
 use crate::ui::display::TITLE_FONT;
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
+use crate::ui::display::{
+    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+};
 use crate::ui::game_theme::fill;
 
 // Compact HUD strip, then the board filling the rest (BOARD_W × BOARD_H px).
@@ -38,6 +41,28 @@ const BOARD: Rectangle = Rectangle::new(Point::new(0, 20), Size::new(240, 300));
 /// body so that, when the head moves on and its cell is repainted as body,
 /// nothing of the old head is left behind (no bright halo trail).
 const DOT: u32 = (WORM_R * 2 + 1) as u32;
+
+// Rendering overhaul Phase 4: Uncle Worm's discs/apple are `Circle` fills
+// — same as Snake/Game2048, `embedded-graphics` draws these as one
+// `fill_solid` call per row (see `snake/render.rs`'s doc comment for the
+// full explanation and where this was confirmed against the library
+// source), so they're cheap despite not hitting `CommandSink`'s
+// `fill_solid` override at the whole-shape level. Every
+// `render_via_commands` call here is scoped to one segment/one HUD
+// line/one overlay, not the whole frame. Worst-case text (large
+// score/level, not the fresh-game 0/0 default — an earlier pass here
+// measured against the default and missed this) matters for
+// HUD/game_over: real measured counts (host build): hud(large
+// score/level/best)=455, board_frame(wall+edge+field+gate)=52,
+// body_disc=16, head(disc+4 eye circles)=25, apple(5 shapes)=41,
+// game_over_overlay(large score/level)=680. Each constant below keeps
+// ~30-35% headroom.
+const HUD_MAX_COMMANDS: usize = 610;
+const BOARD_FRAME_MAX_COMMANDS: usize = 80;
+const SEGMENT_MAX_COMMANDS: usize = 40;
+const APPLE_MAX_COMMANDS: usize = 60;
+const CLEAR_MAX_COMMANDS: usize = 10;
+const GAME_OVER_MAX_COMMANDS: usize = 920;
 
 /// Board-space pixel point → screen point.
 fn at(org: Point, p: (i16, i16)) -> Point {
@@ -107,17 +132,19 @@ fn near_apple(p: (i16, i16), a: Apple) -> bool {
 /// Clears the box a vacated disc occupied back to the field color.
 fn clear_dot<D>(target: &mut D, org: Point, p: (i16, i16))
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
     let pad = DOT as i32 + 2;
     let c = at(org, p);
-    Rectangle::new(
-        c - Point::new(pad / 2, pad / 2),
-        Size::new(pad as u32, pad as u32),
-    )
-    .into_styled(fill(FIELD))
-    .draw(target)
-    .ok();
+    render_via_commands::<_, CLEAR_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        Rectangle::new(
+            c - Point::new(pad / 2, pad / 2),
+            Size::new(pad as u32, pad as u32),
+        )
+        .into_styled(fill(FIELD))
+        .draw(sink)
+        .ok();
+    });
 }
 
 /// Erases the box the apple (body + stem + leaf) occupies back to the field,
@@ -125,7 +152,7 @@ where
 /// repainted in the incremental path).
 fn clear_apple<D>(target: &mut D, org: Point, a: Apple, w: i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
     let r = a.radius() as i32;
     let x0 = (a.cx as i32 - r - 4).max(w);
@@ -133,153 +160,202 @@ where
     let x1 = (a.cx as i32 + r + 4).min(BOARD_W as i32 - w);
     let y1 = (a.cy as i32 + r + 6).min(BOARD_H as i32 - w);
     if x1 > x0 && y1 > y0 {
-        Rectangle::new(
-            org + Point::new(x0, y0),
-            Size::new((x1 - x0) as u32, (y1 - y0) as u32),
-        )
-        .into_styled(fill(FIELD))
-        .draw(target)
-        .ok();
+        render_via_commands::<_, CLEAR_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                Rectangle::new(
+                    org + Point::new(x0, y0),
+                    Size::new((x1 - x0) as u32, (y1 - y0) as u32),
+                )
+                .into_styled(fill(FIELD))
+                .draw(sink)
+                .ok();
+            },
+        );
     }
 }
 
 /// The HUD line: SCORE left, LEVEL center, BEST right.
 fn draw_hud<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    let y = HUD.top_left.y + 13;
-    let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
-    let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
-    let mut txt: String<20> = String::new();
-    let _ = write!(txt, "SCORE {}", g.score);
-    Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
-        .draw(target)
+    render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        HUD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+        let y = HUD.top_left.y + 13;
+        let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
+        let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
+        let mut txt: String<20> = String::new();
+        let _ = write!(txt, "SCORE {}", g.score);
+        Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
+            .draw(sink)
+            .ok();
+        let mut txt: String<16> = String::new();
+        let _ = write!(txt, "LEVEL {}", g.level);
+        Text::with_alignment(
+            &txt,
+            Point::new(DISPLAY_WIDTH / 2, y),
+            dim,
+            Alignment::Center,
+        )
+        .draw(sink)
         .ok();
-    let mut txt: String<16> = String::new();
-    let _ = write!(txt, "LEVEL {}", g.level);
-    Text::with_alignment(
-        &txt,
-        Point::new(DISPLAY_WIDTH / 2, y),
-        dim,
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    let mut txt: String<16> = String::new();
-    let _ = write!(txt, "BEST {}", best.max(g.score));
-    Text::with_alignment(
-        &txt,
-        Point::new(DISPLAY_WIDTH - 6, y),
-        dim,
-        Alignment::Right,
-    )
-    .draw(target)
-    .ok();
+        let mut txt: String<16> = String::new();
+        let _ = write!(txt, "BEST {}", best.max(g.score));
+        Text::with_alignment(
+            &txt,
+            Point::new(DISPLAY_WIDTH - 6, y),
+            dim,
+            Alignment::Right,
+        )
+        .draw(sink)
+        .ok();
+    });
 }
 
 /// Draws the top gate opening (field-colored gap through the top wall) when
 /// the level is cleared.
 fn draw_gate<D>(target: &mut D, g: &UncleWorm, org: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
     if !g.lvl_complete {
         return;
     }
     let w = g.wall_px() as i32;
     let (glo, ghi) = g.gate();
-    Rectangle::new(
-        org + Point::new(glo as i32, 0),
-        Size::new((ghi - glo) as u32, w as u32),
-    )
-    .into_styled(fill(FIELD))
-    .draw(target)
-    .ok();
+    render_via_commands::<_, CLEAR_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        Rectangle::new(
+            org + Point::new(glo as i32, 0),
+            Size::new((ghi - glo) as u32, w as u32),
+        )
+        .into_styled(fill(FIELD))
+        .draw(sink)
+        .ok();
+    });
 }
 
 fn draw_apple_at<D>(target: &mut D, org: Point, a: Apple)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    draw_apple(target, at(org, (a.cx, a.cy)), a.radius());
+    render_via_commands::<_, APPLE_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        draw_apple(sink, at(org, (a.cx, a.cy)), a.radius());
+    });
 }
 
+/// Draws the whole worm, one `render_via_commands` call per segment (body
+/// disc or head+eyes) — not one call for the whole worm, which could grow
+/// to fill much of the board — matching this file's own per-item
+/// discipline (see the `*_MAX_COMMANDS` doc comment above).
 fn draw_worm<D>(target: &mut D, g: &UncleWorm, org: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
     // Body from tail to neck, then the head (with eyes) on top.
     for i in (1..g.len).rev() {
-        draw_body(target, org, g.segment(i));
+        let p = g.segment(i);
+        render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_body(sink, org, p);
+            },
+        );
     }
     if g.len >= 1 {
-        draw_head(target, org, g.segment(0), g.heading());
+        let p = g.segment(0);
+        let heading = g.heading();
+        render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_head(sink, org, p, heading);
+            },
+        );
     }
 }
 
 fn draw_game_over<D>(target: &mut D, g: &UncleWorm)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: RawPixelBytes,
 {
-    let (pw, ph): (u32, u32) = (150, 78);
-    let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
-    let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
-    let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
-    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    panel
-        .into_styled(
-            PrimitiveStyleBuilder::new()
-                .stroke_color(WORM)
-                .stroke_width(2)
-                .build(),
-        )
-        .draw(target)
-        .ok();
-    Text::with_alignment(
-        "GAME OVER",
-        Point::new(px + pw as i32 / 2, py + 34),
-        MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    let mut sc: String<24> = String::new();
-    let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
-    Text::with_alignment(
-        &sc,
-        Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            let (pw, ph): (u32, u32) = (150, 78);
+            let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
+            let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
+            let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
+            panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+            panel
+                .into_styled(
+                    PrimitiveStyleBuilder::new()
+                        .stroke_color(WORM)
+                        .stroke_width(2)
+                        .build(),
+                )
+                .draw(sink)
+                .ok();
+            Text::with_alignment(
+                "GAME OVER",
+                Point::new(px + pw as i32 / 2, py + 34),
+                MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
+                Alignment::Center,
+            )
+            .draw(sink)
+            .ok();
+            let mut sc: String<24> = String::new();
+            let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
+            Text::with_alignment(
+                &sc,
+                Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                Alignment::Center,
+            )
+            .draw(sink)
+            .ok();
+        },
+    );
 }
 
 /// Full page draw — HUD, walls, field, gate, apple, and the whole worm. Used
 /// on page entry, a new game, and level changes.
 pub fn render<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
     draw_hud(target, g, best);
 
     let org = BOARD.top_left;
-    // Wall = border; a lit inner rim; then the field.
-    BOARD.into_styled(fill(WALL)).draw(target).ok();
     let w = g.wall_px() as i32;
     let iw = (BOARD_W as i32 - 2 * w) as u32;
     let ih = (BOARD_H as i32 - 2 * w) as u32;
     let itl = org + Point::new(w, w);
-    Rectangle::new(itl - Point::new(2, 2), Size::new(iw + 4, ih + 4))
-        .into_styled(fill(WALL_EDGE))
-        .draw(target)
-        .ok();
-    Rectangle::new(itl, Size::new(iw, ih))
-        .into_styled(fill(FIELD))
-        .draw(target)
-        .ok();
+    // Wall = border; a lit inner rim; then the field — all plain fill_solid
+    // rects, cheap, one call.
+    render_via_commands::<_, BOARD_FRAME_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            BOARD.into_styled(fill(WALL)).draw(sink).ok();
+            Rectangle::new(itl - Point::new(2, 2), Size::new(iw + 4, ih + 4))
+                .into_styled(fill(WALL_EDGE))
+                .draw(sink)
+                .ok();
+            Rectangle::new(itl, Size::new(iw, ih))
+                .into_styled(fill(FIELD))
+                .draw(sink)
+                .ok();
+        },
+    );
     draw_gate(target, g, org);
 
     if let Some(a) = g.apple() {
@@ -302,7 +378,7 @@ pub fn render_step<D>(
     prev_complete: bool,
     best: u32,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
     if g.game_over {
         draw_game_over(target, g);
@@ -337,15 +413,40 @@ pub fn render_step<D>(
         {
             for k in 1..=3 {
                 if g.len >= k {
-                    draw_body(target, org, g.segment(g.len - k));
+                    let p = g.segment(g.len - k);
+                    render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
+                        target,
+                        DISPLAY_WIDTH,
+                        DISPLAY_HEIGHT,
+                        |sink| {
+                            draw_body(sink, org, p);
+                        },
+                    );
                 }
             }
         }
         if g.len >= 2 {
-            draw_body(target, org, g.segment(1));
+            let p = g.segment(1);
+            render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
+                target,
+                DISPLAY_WIDTH,
+                DISPLAY_HEIGHT,
+                |sink| {
+                    draw_body(sink, org, p);
+                },
+            );
         }
         if g.len >= 1 {
-            draw_head(target, org, g.segment(0), g.heading());
+            let p = g.segment(0);
+            let heading = g.heading();
+            render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
+                target,
+                DISPLAY_WIDTH,
+                DISPLAY_HEIGHT,
+                |sink| {
+                    draw_head(sink, org, p, heading);
+                },
+            );
         }
     }
 
@@ -355,4 +456,324 @@ pub fn render_step<D>(
     }
 
     draw_hud(target, g, best);
+}
+
+#[cfg(test)]
+mod uncleworm_command_pipeline_tests {
+    use core::convert::Infallible;
+
+    use embedded_graphics::Pixel;
+    use embedded_graphics::geometry::OriginDimensions;
+    use supren_render::command_count_for;
+
+    use super::*;
+
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+
+    struct FakeFramebuf {
+        bytes: [u8; FB_BYTES],
+    }
+
+    impl FakeFramebuf {
+        fn new() -> Self {
+            Self {
+                bytes: [0u8; FB_BYTES],
+            }
+        }
+    }
+
+    impl DrawTarget for FakeFramebuf {
+        type Color = Rgb565;
+        type Error = Infallible;
+
+        fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            for Pixel(point, color) in pixels {
+                if point.x < 0
+                    || point.y < 0
+                    || point.x >= DISPLAY_WIDTH
+                    || point.y >= DISPLAY_HEIGHT
+                {
+                    continue;
+                }
+                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
+                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
+                let be = raw.to_be_bytes();
+                self.bytes[off] = be[0];
+                self.bytes[off + 1] = be[1];
+            }
+            Ok(())
+        }
+    }
+
+    impl OriginDimensions for FakeFramebuf {
+        fn size(&self) -> Size {
+            Size::new(DISPLAY_WIDTH as u32, DISPLAY_HEIGHT as u32)
+        }
+    }
+
+    impl RawPixelBytes for FakeFramebuf {
+        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+            &mut self.bytes
+        }
+        fn width_px(&self) -> usize {
+            DISPLAY_WIDTH as usize
+        }
+    }
+
+    /// Verbatim copy of the pre-migration `render`/`render_step` bodies.
+    mod direct {
+        use super::*;
+
+        pub fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, best: u32) {
+            HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
+            let y = HUD.top_left.y + 13;
+            let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
+            let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
+            let mut txt: String<20> = String::new();
+            let _ = write!(txt, "SCORE {}", g.score);
+            Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
+                .draw(target)
+                .ok();
+            let mut txt: String<16> = String::new();
+            let _ = write!(txt, "LEVEL {}", g.level);
+            Text::with_alignment(
+                &txt,
+                Point::new(DISPLAY_WIDTH / 2, y),
+                dim,
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+            let mut txt: String<16> = String::new();
+            let _ = write!(txt, "BEST {}", best.max(g.score));
+            Text::with_alignment(
+                &txt,
+                Point::new(DISPLAY_WIDTH - 6, y),
+                dim,
+                Alignment::Right,
+            )
+            .draw(target)
+            .ok();
+        }
+
+        pub fn draw_gate<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, org: Point) {
+            if !g.lvl_complete {
+                return;
+            }
+            let w = g.wall_px() as i32;
+            let (glo, ghi) = g.gate();
+            Rectangle::new(
+                org + Point::new(glo as i32, 0),
+                Size::new((ghi - glo) as u32, w as u32),
+            )
+            .into_styled(fill(FIELD))
+            .draw(target)
+            .ok();
+        }
+
+        pub fn draw_apple_at<D: DrawTarget<Color = Rgb565>>(target: &mut D, org: Point, a: Apple) {
+            draw_apple(target, at(org, (a.cx, a.cy)), a.radius());
+        }
+
+        pub fn draw_worm<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, org: Point) {
+            for i in (1..g.len).rev() {
+                draw_body(target, org, g.segment(i));
+            }
+            if g.len >= 1 {
+                draw_head(target, org, g.segment(0), g.heading());
+            }
+        }
+
+        pub fn draw_game_over<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm) {
+            let (pw, ph): (u32, u32) = (150, 78);
+            let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
+            let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
+            let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
+            panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+            panel
+                .into_styled(
+                    PrimitiveStyleBuilder::new()
+                        .stroke_color(WORM)
+                        .stroke_width(2)
+                        .build(),
+                )
+                .draw(target)
+                .ok();
+            Text::with_alignment(
+                "GAME OVER",
+                Point::new(px + pw as i32 / 2, py + 34),
+                MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+            let mut sc: String<24> = String::new();
+            let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
+            Text::with_alignment(
+                &sc,
+                Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
+                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                Alignment::Center,
+            )
+            .draw(target)
+            .ok();
+        }
+
+        pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, best: u32) {
+            draw_hud(target, g, best);
+            let org = BOARD.top_left;
+            BOARD.into_styled(fill(WALL)).draw(target).ok();
+            let w = g.wall_px() as i32;
+            let iw = (BOARD_W as i32 - 2 * w) as u32;
+            let ih = (BOARD_H as i32 - 2 * w) as u32;
+            let itl = org + Point::new(w, w);
+            Rectangle::new(itl - Point::new(2, 2), Size::new(iw + 4, ih + 4))
+                .into_styled(fill(WALL_EDGE))
+                .draw(target)
+                .ok();
+            Rectangle::new(itl, Size::new(iw, ih))
+                .into_styled(fill(FIELD))
+                .draw(target)
+                .ok();
+            draw_gate(target, g, org);
+            if let Some(a) = g.apple() {
+                draw_apple_at(target, org, a);
+            }
+            draw_worm(target, g, org);
+            if g.game_over {
+                draw_game_over(target, g);
+            }
+        }
+    }
+
+    fn assert_matches_direct(g: &UncleWorm, best: u32) {
+        let mut direct = FakeFramebuf::new();
+        direct::render(&mut direct, g, best);
+        let mut via_commands = FakeFramebuf::new();
+        render(&mut via_commands, g, best);
+        assert!(
+            direct.bytes.iter().eq(via_commands.bytes.iter()),
+            "command-pipeline UncleWorm render must match the direct-draw path exactly"
+        );
+    }
+
+    #[test]
+    fn fresh_game_matches_direct_draw_pixel_for_pixel() {
+        let g = UncleWorm::new(0);
+        assert_matches_direct(&g, 999);
+    }
+
+    #[test]
+    fn game_over_matches_direct_draw_pixel_for_pixel() {
+        let mut g = UncleWorm::new(1);
+        g.game_over = true;
+        g.score = 12345;
+        g.level = 9;
+        assert_matches_direct(&g, 54321);
+    }
+
+    #[test]
+    fn lvl_complete_gate_matches_direct_draw_pixel_for_pixel() {
+        let mut g = UncleWorm::new(2);
+        g.lvl_complete = true;
+        assert_matches_direct(&g, 100);
+    }
+
+    // ── Command-count measurements — never guess a *_MAX_COMMANDS bound ──
+
+    const PROBE_CAPACITY: usize = 4096;
+
+    #[test]
+    fn hud_command_count_is_known_and_bounded() {
+        let mut g = UncleWorm::new(0);
+        g.score = 999_999;
+        g.level = 9999;
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            direct::draw_hud(sink, &g, 999999);
+        });
+        assert!(
+            count <= HUD_MAX_COMMANDS,
+            "Uncle Worm HUD produced {count} commands — re-measure and update \
+             HUD_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn board_frame_command_count_is_known_and_bounded() {
+        let g = UncleWorm::new(0);
+        let org = BOARD.top_left;
+        let w = g.wall_px() as i32;
+        let iw = (BOARD_W as i32 - 2 * w) as u32;
+        let ih = (BOARD_H as i32 - 2 * w) as u32;
+        let itl = org + Point::new(w, w);
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            BOARD.into_styled(fill(WALL)).draw(sink).ok();
+            Rectangle::new(itl - Point::new(2, 2), Size::new(iw + 4, ih + 4))
+                .into_styled(fill(WALL_EDGE))
+                .draw(sink)
+                .ok();
+            Rectangle::new(itl, Size::new(iw, ih))
+                .into_styled(fill(FIELD))
+                .draw(sink)
+                .ok();
+        });
+        assert!(
+            count <= BOARD_FRAME_MAX_COMMANDS,
+            "Uncle Worm board frame produced {count} commands — re-measure and \
+             update BOARD_FRAME_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn segment_command_count_is_known_and_bounded() {
+        let body = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_body(sink, Point::new(0, 0), (0, 0));
+        });
+        let head = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_head(sink, Point::new(0, 0), (0, 0), (256, 0));
+        });
+        let count = body.max(head);
+        assert!(
+            count <= SEGMENT_MAX_COMMANDS,
+            "an Uncle Worm segment produced {count} commands — re-measure and \
+             update SEGMENT_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn apple_command_count_is_known_and_bounded() {
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_apple(sink, Point::new(0, 0), 12);
+        });
+        assert!(
+            count <= APPLE_MAX_COMMANDS,
+            "Uncle Worm's apple produced {count} commands — re-measure and \
+             update APPLE_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
+
+    #[test]
+    fn game_over_command_count_is_known_and_bounded() {
+        // Worst-case score/level text, not the fresh-game default (0/0) —
+        // a short "SCORE 0  LVL 0" undersells the real cost.
+        let mut g = UncleWorm::new(0);
+        g.score = 999_999;
+        g.level = 9999;
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            direct::draw_game_over(sink, &g);
+        });
+        assert!(
+            count <= GAME_OVER_MAX_COMMANDS,
+            "Uncle Worm's game-over overlay produced {count} commands — re-measure \
+             and update GAME_OVER_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0);
+    }
 }

@@ -299,6 +299,7 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
         "supren-games",
         "supren-protocol",
         "supren-settings-macros",
+        "supren-render",
         "supren-gui",
         "xtask",
     ] {
@@ -331,6 +332,22 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
 
     println!("▶ Running tests on supren-games...");
     run_command("cargo", ["test", "-p", "supren-games"], project_root, &[])?;
+
+    // Rendering overhaul Phase 4: the six DrawTarget games' render code
+    // (e.g. tetris/render.rs) lives behind `#[cfg(feature = "render")]`,
+    // so the default-feature run above never compiles or runs it —
+    // without this, tests like Tetris's byte-identical regression check
+    // would silently never execute in `cargo xtask test`.
+    println!("▶ Running tests on supren-games (render feature)...");
+    run_command(
+        "cargo",
+        ["test", "-p", "supren-games", "--features", "render"],
+        project_root,
+        &[],
+    )?;
+
+    println!("▶ Running tests on supren-render...");
+    run_command("cargo", ["test", "-p", "supren-render"], project_root, &[])?;
 
     println!("▶ Running tests on supren-protocol...");
     run_command(

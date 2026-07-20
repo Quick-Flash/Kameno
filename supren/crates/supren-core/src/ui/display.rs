@@ -5,38 +5,18 @@
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder};
-use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
 
 pub const DISPLAY_WIDTH: i32 = 240;
 pub const DISPLAY_HEIGHT: i32 = 320;
 
-/// Bridges from the generic `embedded_graphics::DrawTarget` that `render()`
-/// draws everything else through, to the raw RGB565 bytes the raw-draw
-/// games (Celeste/Celeste2/Arduventure) write into directly via
-/// `GamesHost::draw_raw`. `render()`'s `D` is always a `RawFrameBuf` in
-/// practice (the two real call sites in `display.rs` build nothing else) —
-/// this trait just makes that capability nameable without requiring
-/// `render()` to give up its generic `DrawTarget` bound. Stays local to
-/// `supren-core`: `RawFrameBuf` is foreign (from `lcd_async`), so only a
-/// locally-defined trait can be implemented for it here (orphan rule) —
-/// `render()` extracts the raw bytes itself and hands plain `&mut [u8]`
-/// into `games`, which never needs this trait.
-pub trait RawPixelBytes {
-    fn as_mut_rgb565_bytes(&mut self) -> &mut [u8];
-    fn width_px(&self) -> usize;
-}
-
-impl<BUF: RawBufferBackendMut> RawPixelBytes for RawFrameBuf<Rgb565, BUF> {
-    fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
-        self.as_mut_bytes()
-    }
-
-    fn width_px(&self) -> usize {
-        self.width()
-    }
-}
+/// Moved to `supren-render` in the rendering overhaul's Phase 4 so
+/// `supren-games` can reach it too (see that crate's `raw_pixels.rs`
+/// module doc for the full reasoning) — re-exported here so every
+/// existing `crate::ui::display::RawPixelBytes` reference in this crate
+/// keeps working unchanged.
+pub use supren_render::RawPixelBytes;
 
 pub(crate) const TITLE_FONT: UiFont<'static> = &[&FONT_10X20];
 pub(crate) const BODY_FONT: UiFont<'static> = &[&FONT_6X10];

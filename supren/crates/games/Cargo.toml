@@ -8,7 +8,13 @@ edition.workspace = true
 default = []
 # Enable when building for the actual display (supren-core enables this).
 # Not enabled for host-only tests.
-render = ["dep:embedded-graphics", "dep:multi-mono-font", "dep:heapless", "dep:enum-iterator"]
+render = [
+    "dep:embedded-graphics",
+    "dep:multi-mono-font",
+    "dep:heapless",
+    "dep:enum-iterator",
+    "dep:supren-render",
+]
 
 [dependencies]
 serde = { workspace = true }
@@ -18,6 +24,11 @@ embedded-graphics = { workspace = true, optional = true }
 multi-mono-font = { version = "0.5", optional = true }
 heapless = { workspace = true, optional = true }
 enum-iterator = { version = "2.3", optional = true }
+# Rendering overhaul Phase 4: the DrawCommand/CommandSink pipeline, for
+# the six DrawTarget games opting into it. No dependency on supren-core
+# (which depends on this crate) — supren-render sits below both, see its
+# own lib.rs doc comment.
+supren-render = { path = "../render-engine", optional = true }
 
 [dev-dependencies]
 # Host-only "std" time driver — matches supren-core's own dev-dependency

@@ -9,6 +9,7 @@ members = [
     "supren/crates/task-runtime",
     "supren/crates/supren-protocol",
     "supren/crates/supren-settings-macros",
+    "supren/crates/render-engine",
     "supren-build",
     "supren-gui",
     "xtask",

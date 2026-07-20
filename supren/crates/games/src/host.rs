@@ -791,8 +791,17 @@ impl GamesHost {
     /// `DrawTarget`. Returns whether it handled the draw — `false` means
     /// either no game is active or the active game is a raw-framebuffer
     /// game (see `draw_raw`), which the caller should try next.
+    ///
+    /// The `supren_render::RawPixelBytes` bound is only actually used by
+    /// Tetris so far (rendering overhaul Phase 4 — see `tetris/render.rs`)
+    /// — it's on this shared signature because `D` is generic here, not
+    /// because every game needs it yet. Adding it is a no-op for the
+    /// other five: the real concrete `D` (`RawFrameBuf`, from the
+    /// `supren-core` caller) already implements it.
     pub fn draw<
-        D: embedded_graphics::draw_target::DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565>,
+        D: embedded_graphics::draw_target::DrawTarget<
+                Color = embedded_graphics::pixelcolor::Rgb565,
+            > + supren_render::RawPixelBytes,
     >(
         &mut self,
         target: &mut D,

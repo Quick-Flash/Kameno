@@ -50,7 +50,12 @@ pub fn text_color(value: u16) -> Rgb565 {
 pub const DECOR_H: i32 = 24;
 
 /// Draws a rounded tile with a centered `label` in the given colors.
-fn draw_label_tile<D>(
+///
+/// Public (rendering overhaul Phase 4) so `render.rs` can wrap each tile
+/// in its own `render_via_commands` call instead of drawing a whole
+/// multi-tile composition (the board, or the "2048" logo) in one pass —
+/// see `render.rs`'s own `TILE_MAX_COMMANDS` doc comment.
+pub fn draw_label_tile<D>(
     target: &mut D,
     top_left: Point,
     size: u32,
@@ -84,26 +89,40 @@ fn draw_label_tile<D>(
     .ok();
 }
 
+/// Per-digit `(label, fill color, text color, position)` for the "2048"
+/// logo's four tiles — the layout math `draw_2048_title` used to do
+/// inline, factored out (rendering overhaul Phase 4) so `render.rs` can
+/// draw each tile through its own `render_via_commands` call instead of
+/// the whole logo in one pass.
+pub fn digit_tile_positions(
+    center_x: i32,
+    top_y: i32,
+    tile: i32,
+) -> [(&'static str, Rgb565, Rgb565, Point); 4] {
+    const DIGITS: [(&str, u16); 4] = [("2", 2), ("0", 8), ("4", 64), ("8", 512)];
+    let gap = (tile / 6).max(2);
+    let total = 4 * tile + 3 * gap;
+    let mut x = center_x - total / 2;
+    let mut out = [("", Rgb565::BLACK, Rgb565::BLACK, Point::zero()); 4];
+    for (i, (label, cval)) in DIGITS.into_iter().enumerate() {
+        out[i] = (
+            label,
+            tile_color(cval),
+            text_color(cval),
+            Point::new(x, top_y),
+        );
+        x += tile + gap;
+    }
+    out
+}
+
 /// The "2048" logo: the four digits each on their own colored tile.
 pub fn draw_2048_title<D>(target: &mut D, center_x: i32, top_y: i32, tile: i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    const DIGITS: [(&str, u16); 4] = [("2", 2), ("0", 8), ("4", 64), ("8", 512)];
-    let gap = (tile / 6).max(2);
-    let total = 4 * tile + 3 * gap;
-    let mut x = center_x - total / 2;
-    for (label, cval) in DIGITS {
-        draw_label_tile(
-            target,
-            Point::new(x, top_y),
-            tile as u32,
-            label,
-            tile_color(cval),
-            text_color(cval),
-            false,
-        );
-        x += tile + gap;
+    for (label, fill, text, pos) in digit_tile_positions(center_x, top_y, tile) {
+        draw_label_tile(target, pos, tile as u32, label, fill, text, false);
     }
 }
 

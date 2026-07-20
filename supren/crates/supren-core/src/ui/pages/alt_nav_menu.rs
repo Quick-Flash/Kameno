@@ -38,6 +38,7 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
 #[allow(clippy::too_many_arguments)]
 pub fn render<D>(
     display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
     position_scaled: i32,
     bounce_position_scaled: i32,
     selected: usize,
@@ -48,6 +49,7 @@ where
 {
     alt_common::render_list(
         display,
+        glyph_cache,
         "MENU",
         &LABELS,
         position_scaled,
