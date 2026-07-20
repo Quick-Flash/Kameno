@@ -90,3 +90,47 @@ where
         force_full,
     )
 }
+
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `alt_common::render_list_strip`'s doc comment.
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    active_profile_idx: u8,
+    active_profile_name: &str,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let mut profile_label: String<48> = String::new();
+    if active_profile_name.is_empty() {
+        let _ = write!(profile_label, "Profile #{}", active_profile_idx);
+    } else {
+        let _ = write!(profile_label, "Profile: {}", active_profile_name);
+    }
+
+    let labels: [&str; ITEM_COUNT] = [
+        "Global",
+        &profile_label,
+        "Switch Profile",
+        "Hardware",
+        "Back",
+    ];
+
+    alt_common::render_list_strip(
+        display,
+        glyph_cache,
+        "SETTINGS",
+        &labels,
+        position_scaled,
+        bounce_position_scaled,
+        selected,
+        window_y0,
+        window_height,
+    )
+}

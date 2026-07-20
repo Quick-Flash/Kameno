@@ -15,9 +15,8 @@ use embassy_rp::peripherals::{
 use embassy_rp::pio::Pio;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
 use embassy_rp::pwm::Pwm;
-use embassy_rp::spi::{Config as SpiConfig, Spi};
 use embassy_rp::uart::{BufferedUart, Config as UartConfig, DataBits, Parity, StopBits};
-use embassy_rp::{bind_interrupts, dma, i2c, spi, uart, usb};
+use embassy_rp::{bind_interrupts, dma, i2c, uart, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use static_cell::StaticCell;
@@ -40,7 +39,10 @@ use supren_settings_macros::extend_registry;
 use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
-use crate::bus::{AnyI2c, AnySpiBus, AnyWs2812};
+use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
+use crate::ws2812_take_pin;
+use crate::driver::pio_spi;
+use crate::driver::pio_spi::PioDisplay;
 use crate::define_usb_task;
 use crate::pin_pool::PinPool;
 use crate::tasks::dfplayer::dfplayer_task;
@@ -50,7 +52,7 @@ use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::storage::storage_task;
 use crate::{
-    build_backlight, build_neopixel, claim_input, claim_output, pin_options, reclaim_into_pool,
+    build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool,
 };
 
 extend_registry! {
@@ -284,30 +286,15 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         ]
     );
 
-    // ── Display (ST7789 over SPI) ─────────────────────────────────────────
-    let mut spi_config = SpiConfig::default();
-    spi_config.frequency = 100_000_000;
-    spi_config.phase = spi::Phase::CaptureOnFirstTransition;
-    spi_config.polarity = spi::Polarity::IdleLow;
+    // ── Display (ST7789 over PIO SPI) ─────────────────────────────────────
+    // Reserve BOTH SPI bus-pin pairs before the pool sweep so they aren't
+    // reclaimed as AnyPin (PIO needs typed PioPin tokens). The unused pair
+    // is dropped — those are bus-dedicated pins with no other default role.
     let d = hw.display;
-    let spi = match d.spi {
-        1 => AnySpiBus::Spi1(Spi::new_txonly(
-            p.SPI1,
-            t10.take().unwrap(),
-            t11.take().unwrap(),
-            p.DMA_CH0,
-            Irqs,
-            spi_config,
-        )),
-        _ => AnySpiBus::Spi0(Spi::new_txonly(
-            p.SPI0,
-            t22.take().unwrap(),
-            t23.take().unwrap(),
-            p.DMA_CH0,
-            Irqs,
-            spi_config,
-        )),
-    };
+    let spi0_clk = t22.take();
+    let spi0_mosi = t23.take();
+    let spi1_clk = t10.take();
+    let spi1_mosi = t11.take();
 
     // ── MCP23017 (I2C) ────────────────────────────────────────────────────
     let mut i2c_config = I2cConfig::default();
@@ -362,22 +349,71 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         ),
     };
 
-    // ── NeoPixel (WS2812 over PIO) ────────────────────────────────────────
-    // Takes its data pin (any pin) as a *typed* token — typed so `PioWs2812::new`'s
-    // `impl PioPin` bound is met without a fork. Runs before the pool sweep so it gets
-    // first claim; a pin a bus is already driving (or a duplicate) falls back to PIN_21.
-    // PioWs2812 keeps only the state machine + DMA, so `common`/`program` drop as locals.
+    // ── NeoPixel + Display SPI (shared PIO block) ────────────────────────
+    // Both peripherals share the same PIO instance: SM0 for NeoPixel, SM1
+    // for display SPI. Instruction memory holds both programs (6 of 32
+    // words). The NeoPixel data pin is a typed token (PioPin bound); the
+    // display SPI CLK/MOSI pins were reserved above.
     let n = hw.neopixel;
-    let ws2812 = build_neopixel!(
-        p, Irqs, DMA_CH1, pio = n.pio, data = n.data, default t21,
-        [
-            0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-            8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-            15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-            22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-            29 => t29,
-        ]
-    );
+    let (ws2812, disp_sm) = match n.pio {
+        1 => {
+            let Pio { mut common, sm0, mut sm1, .. } = Pio::new(p.PIO1, Irqs);
+            let program = PioWs2812Program::new(&mut common);
+            let ws = ws2812_take_pin!(Pio1, &mut common, sm0, p.DMA_CH1, Irqs, &program,
+                n.data, default t21, [
+                    0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+                    8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+                    15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+                    22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+                    29 => t29,
+                ]);
+            match d.spi {
+                1 => pio_spi::configure_sm(&mut common, &mut sm1,
+                    spi1_clk.expect("SPI1 CLK"), spi1_mosi.expect("SPI1 MOSI"), 69_000_000),
+                _ => pio_spi::configure_sm(&mut common, &mut sm1,
+                    spi0_clk.expect("SPI0 CLK"), spi0_mosi.expect("SPI0 MOSI"), 69_000_000),
+            }
+            (ws, AnyPioSm::Pio1(sm1))
+        }
+        2 => {
+            let Pio { mut common, sm0, mut sm1, .. } = Pio::new(p.PIO2, Irqs);
+            let program = PioWs2812Program::new(&mut common);
+            let ws = ws2812_take_pin!(Pio2, &mut common, sm0, p.DMA_CH1, Irqs, &program,
+                n.data, default t21, [
+                    0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+                    8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+                    15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+                    22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+                    29 => t29,
+                ]);
+            match d.spi {
+                1 => pio_spi::configure_sm(&mut common, &mut sm1,
+                    spi1_clk.expect("SPI1 CLK"), spi1_mosi.expect("SPI1 MOSI"), 69_000_000),
+                _ => pio_spi::configure_sm(&mut common, &mut sm1,
+                    spi0_clk.expect("SPI0 CLK"), spi0_mosi.expect("SPI0 MOSI"), 69_000_000),
+            }
+            (ws, AnyPioSm::Pio2(sm1))
+        }
+        _ => {
+            let Pio { mut common, sm0, mut sm1, .. } = Pio::new(p.PIO0, Irqs);
+            let program = PioWs2812Program::new(&mut common);
+            let ws = ws2812_take_pin!(Pio0, &mut common, sm0, p.DMA_CH1, Irqs, &program,
+                n.data, default t21, [
+                    0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+                    8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+                    15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+                    22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+                    29 => t29,
+                ]);
+            match d.spi {
+                1 => pio_spi::configure_sm(&mut common, &mut sm1,
+                    spi1_clk.expect("SPI1 CLK"), spi1_mosi.expect("SPI1 MOSI"), 69_000_000),
+                _ => pio_spi::configure_sm(&mut common, &mut sm1,
+                    spi0_clk.expect("SPI0 CLK"), spi0_mosi.expect("SPI0 MOSI"), 69_000_000),
+            }
+            (ws, AnyPioSm::Pio0(sm1))
+        }
+    };
 
     // ── Display backlight (PWM dimming) ───────────────────────────────────
     // Runtime-selectable pin (default GPIO7). Each GPIO maps to a fixed PWM
@@ -425,6 +461,10 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let cs = claim_output!(gpio, d.cs, default 20, Level::High);
     let dc = claim_output!(gpio, d.dc, default 25, Level::High);
     let reset = claim_output!(gpio, d.reset, default 24, Level::High);
+
+    // Wrap the pre-configured SM1 with cs/dc/reset + DMA to form PioDisplay.
+    let dma_ch = dma::Channel::new(p.DMA_CH0, Irqs);
+    let disp = PioDisplay::new(disp_sm, dma_ch, dc, cs, reset);
     let inta = claim_input!(gpio, m.inta, default 5, Pull::Up);
     let intb = claim_input!(gpio, m.intb, default 6, Pull::Up);
     let busy = claim_input!(gpio, f.busy, default 8, Pull::None);
@@ -456,7 +496,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             },
             {
                 name = "DISPLAY",
-                task = display_task(spi, cs, dc, reset, backlight_pwm)
+                task = display_task(disp, backlight_pwm)
             },
             {
                 name = "MCP23017",

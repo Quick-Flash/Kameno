@@ -38,37 +38,54 @@ small RAM cost (+13KB, one 32-slot cache), CPU roughly a wash, in
 exchange for architectural consistency across the alt UI — not yet a
 performance win.
 
-**Literal Phase 5 (real strip buffers, Sections 5-6): built, About page
-only, on-device confirmation still outstanding.** `render_strip`
-(Section 12) was already fully window-shaped since Phase 0 — the real
-gap was `render_via_commands` always hardcoding the whole screen as one
-window. Fixed additively: `render_via_commands_windowed` (new sibling
-fn, `render_via_commands` now a thin wrapper over it, zero behavior
-change for every existing caller) accepts a real `(window_y0,
-window_height)`; a new `StripBuffer<WIDTH,HEIGHT,BYTES>` type provides
-the small window-sized backing storage; the display task ping-pongs two
-of them (`STRIP_BUF_A`/`STRIP_BUF_B`) the identical way it already
-ping-pongs `FRAMEBUF_A`/`FRAMEBUF_B`, just re-scoped to 20 real 16px
-windows with the same `embassy_futures::join` overlap. **Deviated from
-this section's own literal text on purpose, with the user's explicit
+**Literal Phase 5 (real strip buffers, Sections 5-6): built for all
+alt-UI pages, on-device confirmation still outstanding.**
+`render_strip` (Section 12) was already fully window-shaped since
+Phase 0 — the real gap was `render_via_commands` always hardcoding the
+whole screen as one window. Fixed additively:
+`render_via_commands_windowed` (new sibling fn, `render_via_commands`
+now a thin wrapper over it, zero behavior change for every existing
+caller) accepts a real `(window_y0, window_height)`; a new
+`StripBuffer<WIDTH,HEIGHT,BYTES>` type provides the small window-sized
+backing storage; the display task ping-pongs two of them
+(`STRIP_BUF_A`/`STRIP_BUF_B`) the identical way it already ping-pongs
+`FRAMEBUF_A`/`FRAMEBUF_B`, just re-scoped to 20 real 16px windows with
+the same `embassy_futures::join` overlap. **Deviated from this
+section's own literal text on purpose, with the user's explicit
 sign-off**: rather than persisting one full-frame `DrawCommand` list per
 frame (Section 7's literal recommendation), pages keep their existing
 small per-item `CommandSink` calls exactly as before and skip an item
 when its already-computed Y-position doesn't overlap the current
 window — avoids ever holding a large persisted list, matching the
 small-transient-`CommandSink` discipline every other phase already
-established (see Section 3's two crashes). Verified via the load-bearing
-property "stitching N window-renders reproduces one full-height render
-exactly," both generically (synthetic shapes) and on the real About
-page (real background, title, glyph cache) — both pass. Only About
-uses strip mode; every other page/game is untouched. RAM +15KB (two
-`StripBuffer<240,16>` statics), FLASH +1KB. **Not yet confirmed on real
-hardware** — this phase touches genuine DMA/timing behavior no host
-test can exercise. See `project_rendering_overhaul` memory for the full
-round (a real gating bug was caught and fixed before shipping: the
-new strip path had to be gated on `alt_main_menu`, same as the existing
-dispatch, or a user on the old widget UI would see the alt-UI's About
-content instead of their own).
+established (see Section 3's two crashes). Verified via the
+load-bearing property "stitching N window-renders reproduces one
+full-height render exactly," both generically (synthetic shapes) and on
+the real About page (real background, title, glyph cache) — both pass.
+
+**Strip expansion (Phase 5 continued)**: all seven alt-UI pages now
+have strip-mode entry points — Menu, Settings, Games, About,
+MainMenu (CPU Usage), ProfileSelect, and SettingsGroup. The display
+task's `wants_strip_render()` now matches all alt-UI pages (gated on
+`alt_main_menu`), and `render_strip_window()` dispatches to each
+page's `render_strip` based on `current_page`. New windowed helpers
+added to `alt_common`: `draw_translucent_bar_windowed`,
+`draw_selection_bar_windowed`, `render_list_strip`,
+`draw_monospace_via_commands_windowed`. Animated list pages (Menu,
+Settings, Games, ProfileSelect, SettingsGroup) use `should_render()`
+for dirty detection — animation, stale buffer, and continuous-render
+cases (CPU usage, settings editing/cursor blink) are all handled.
+The old `about_strip_shown` flag (only meaningful for the static About
+page) was replaced by the existing `should_render()` mechanism. RAM
++15KB (two `StripBuffer<240,16>` statics, unchanged), FLASH +1KB.
+All clippy + 85 supren-core tests + 30 protocol tests pass. **Not yet
+confirmed on real hardware** — this phase touches genuine DMA/timing
+behavior no host test can exercise. Games and non-alt-UI pages still
+use the framebuffer path — Phase 6 (Balmung) is next. See
+`project_rendering_overhaul` memory for the full round (a real gating
+bug was caught and fixed before shipping: the strip path must be gated
+on `alt_main_menu`, same as the existing dispatch, or a user on the
+old widget UI would see the alt-UI's content instead of their own).
 
 **Correction, found mid-Phase-4 (superseding the finding below that
 `RoundedRectangle`/`Circle` cost one command per pixel)**: reading
@@ -1045,6 +1062,17 @@ Never block rendering waiting on a cache fill.
 * RP2350 PIO for sprite-copy/palette-lookup acceleration — unexplored
   in this codebase so far, worth a feasibility spike once the strip
   pipeline itself is stable, not before.
+* **Wasted pins from PIO SPI migration** — the display moved from
+  hardware PL022 SPI to a PIO SPI driver (`pio_spi.rs`), which only
+  needs two PIO-capable pins (CLK + MOSI) on whichever SPI instance
+  is selected.  However, `init_and_spawn` currently reserves **both**
+  SPI bus-pin pairs before the pool sweep (`spi0_clk`/`spi0_mosi` =
+  GPIO 22/23, `spi1_clk`/`spi1_mosi` = GPIO 10/11) to keep the typed
+  `PioPin` tokens alive.  The unselected pair is dropped, wasting 2
+  GPIO pins that could otherwise enter the `PinPool` for auxiliary
+  use.  Fix: conditionally `take()` only the selected pair based on
+  `hw.display.spi`, letting the other pair flow into
+  `reclaim_into_pool!` as normal `AnyPin` GPIOs.
 * Explicit render layers (background / objects / particles / UI) —
   Balmung already has an implicit version of this via
   `depth_sorted_indices` + a separate HUD pass; formalizing it as
@@ -1515,3 +1543,98 @@ added — stays the design. Extensibility for circles/gradients/
 particles/nine-patches/vector icons, if any of those are ever actually
 needed, is a "add one more enum variant" problem, not a reason to
 generalize away from the enum pre-emptively.
+
+## Phase 7 — Glyph Blit: Direct-to-Buffer Rendering & Cache Structure Optimization
+
+**Status: implemented, measured on hardware.** Two changes shipped together;
+combined result on the hardware settings page (worst-case: ~15 items
+scrolling, all 10 strips dirty) was **47 → 48.5 fps** (~1.5 fps gain).
+The About-page benchmark (background blit + 5-char title, continuous
+10/10 strips) was **cpu-neutral** — its CPU time is dominated by the
+153 KB/frame background memcpy, not text rendering.
+
+### 7.1 Direct-to-buffer glyph rendering
+
+`draw_str_cached_direct` (new function in `glyph_cache.rs`, exported
+from `supren-render`) bypasses the `CommandSink` → `render_strip`
+pipeline entirely.  Instead of emitting 30–100 individual
+`DrawCommand::Pixel` commands per glyph through a `CommandSink`, then
+walking them in `render_strip` with per-command Y-intersection checks,
+the cached ink offsets are written **directly** to the strip buffer as
+RGB565 bytes — one `buf[off] = color_bytes[…]` per ink pixel.
+
+Transparency is preserved naturally: only ink pixels are written; the
+photographic background (already blitted into the strip buffer) is left
+untouched, same as the uncached path.  No `DrawCommand::Blit` variant
+was needed — `Blit` is opaque (Section 7) and would overwrite the
+background.
+
+All strip-rendering callers updated:
+- `alt_common.rs` — `render_list_strip`, `render_static_strip`,
+  `draw_monospace_via_commands_windowed` (now a thin wrapper over
+  `draw_str_cached_direct`), new `draw_title_direct` helper.
+- `alt_main_menu.rs` — `render_strip` (all text lines).
+- `alt_profile_select.rs` — `render_strip` (title, "Back", all
+  profile items; eliminated the selected/unselected CommandSink split
+  since overflow is no longer a concern).
+- `alt_settings_group.rs` — `draw_row_text_windowed` (both selected
+  and unselected paths unified into one `draw_str_cached_direct` call).
+
+Full-frame `render` functions (the non-strip path) were **not changed**
+— they still use `CommandSink` + `render_via_commands`.  Only the
+strip/DMA path was optimized.
+
+### 7.2 Structure-of-arrays GlyphCache
+
+The original `GlyphCache<32, 200>` stored entries as
+`Option<(GlyphKey, [(i8,i8); 200], u16)>` — each slot ~410 bytes.
+The `get` method did a linear scan through all 32 slots, striding
+through **~13 KB** of interleaved key+data just to compare 5-byte keys.
+On the RP2350 (Cortex-M33, no hardware data cache for RAM), this is
+extremely expensive.
+
+**Fix**: split into parallel arrays — `keys: [Option<GlyphKey>; SLOTS]`,
+`data: [[(i8,i8); MAX_INK]; SLOTS]`, `counts: [u16; SLOTS]`.  The key
+scan now touches only **~256 bytes** (32 × 8-byte `Option<GlyphKey>`),
+and the heavy data array is indexed only on a confirmed hit.
+
+Additionally, `draw_str_cached_direct` previously called `cache.get()`
+**twice per character** (once to check for a miss, once to read data).
+New `find_index` + `get_by_index` API reduces this to **one key scan
+per character**: `find_index` returns a slot index, `get_by_index`
+accesses the data array directly.  `insert` now returns `Option<usize>`
+(the slot index) so a miss-resolve-insert path can immediately index
+into the data without a second scan.
+
+### 7.3 Remaining CPU bottleneck analysis
+
+With text rendering now fast, the **background blit** dominates: 10
+strips × 240×32×2 = 153,600 bytes of memcpy ≈ 5,300 µs (measured on
+the About page, which is *just* background + title).  The hardware
+settings page adds ~10,800 µs on top of that for item processing.
+
+**Identified redundant work** (next optimization targets):
+
+1. **`nth_writable(descs, group_id, i)`** — linear scan of the full
+   descriptor table, called per visible item **per strip**.  The same
+   item appears in 1–3 overlapping strips; each strip re-scans from
+   scratch.  Should be computed **once per frame** and passed to each
+   strip call.
+
+2. **`fmt_value(desc, struct_bytes, &mut val)`** — formats each
+   setting's display value from raw bytes, called per visible item
+   **per strip**.  Same redundancy as above — the value doesn't change
+   within a frame.
+
+3. **Background blit for invisible strips** — `blit_background_rows_
+   windowed` runs unconditionally for every dirty strip, even those
+   that contain no visible items and no title.  Skipping these would
+   eliminate pure-memcpy strips at the edges of the dirty band.
+
+4. **STRIP_HEIGHT tuning** — currently 32 pixels.  Reducing to 16
+   would halve per-strip blit cost and double the opportunity for
+   dirty-strip skipping, at the expense of more SPI address-window
+   overhead per frame.
+
+These are the planned targets for Phase 8 (per-frame pre-computation
+and strip-level culling).

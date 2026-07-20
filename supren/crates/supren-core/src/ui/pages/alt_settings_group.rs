@@ -119,6 +119,43 @@ fn draw_row_text<D>(
         );
     }
 }
+
+/// Strip-local variant of [`draw_row_text`] — same per-glyph split for
+/// selected rows, just rendered via windowed calls.
+#[allow(clippy::too_many_arguments)]
+fn draw_row_text_windowed<D>(
+    display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
+    text: &str,
+    anchor: Point,
+    alignment: Alignment,
+    font: UiFont<'static>,
+    is_selected: bool,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let (font_id, char_w) = if is_selected {
+        (FONT_MED_ID, FONT_MED_CHAR_W)
+    } else {
+        (alt_common::FONT_SMALL_ID, alt_common::FONT_SMALL_CHAR_W)
+    };
+    let start = alt_common::resolve_monospace_left_start(anchor, text, char_w, alignment);
+    supren_render::draw_str_cached_direct(
+        display,
+        window_y0,
+        window_height,
+        glyph_cache,
+        font,
+        font_id,
+        text,
+        start,
+        char_w,
+        TEXT_COLOR,
+    );
+}
+
 // `FONT_9X15`'s `baseline` field — see `alt_common::draw_selection_bar`'s
 // doc comment for why the row/cursor highlight boxes need this (not just
 // `FONT_MED_H`) to actually center on the glyphs.
@@ -461,6 +498,304 @@ where
     }
 
     (y0, y1)
+}
+
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `alt_common::render_list_strip`'s doc comment for the
+/// general pattern. Same layout as [`render`] but uses windowed
+/// rendering calls.
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
+    group_id: u8,
+    category: Option<&'static str>,
+    descs: &[SettingDescriptor],
+    gs: &GlobalSettings,
+    profile: &Profile,
+    hw_bytes: &[u8],
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    total_items: usize,
+    editing: bool,
+    edit_bytes: &[u8; settings_group::EDIT_BYTES_LEN],
+    edit_cursor: usize,
+    cursor_blink_on: bool,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    use crate::ui::command_pipeline::render_via_commands_windowed;
+
+    let window_y1 = window_y0 + window_height;
+    let in_categories = category.is_none() && settings_group::use_categories(descs, group_id);
+
+    alt_common::blit_background_rows_windowed(display, window_y0, window_height);
+
+    // Struct bytes for value formatting.
+    let gs_bytes: &[u8] = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(gs) as *const u8,
+            core::mem::size_of::<GlobalSettings>(),
+        )
+    };
+    let prof_bytes: &[u8] = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(profile) as *const u8,
+            core::mem::size_of::<Profile>(),
+        )
+    };
+    let struct_bytes: &[u8] = match group_id {
+        0 => gs_bytes,
+        1 => prof_bytes,
+        _ => hw_bytes,
+    };
+
+    let selected_item_pos = selected as i32 * ANIM_SCALE;
+    let back_idx = back_index(total_items);
+
+    let cat_items = if in_categories {
+        Some(settings_group::categories(descs, group_id))
+    } else {
+        None
+    };
+
+    // Title
+    let mut title: String<24> = String::new();
+    let _ = title.push_str(settings_group::group_title(group_id));
+    if let Some(cat) = category {
+        let _ = title.push_str(": ");
+        for c in cat.chars() {
+            let _ = title.push(c.to_ascii_uppercase());
+        }
+    }
+    let title_top = TITLE_Y - TITLE_MARGIN;
+    let title_bot = TITLE_Y + TITLE_MARGIN;
+    if title_bot > window_y0 && title_top < window_y1 {
+        alt_common::draw_monospace_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+            display,
+            glyph_cache,
+            alt_common::FONT_LARGE_ID,
+            &title,
+            Point::new(DISPLAY_WIDTH / 2, TITLE_Y),
+            FONT_LARGE_CHAR_W,
+            Alignment::Center,
+            FONT_LARGE,
+            window_y0,
+            window_height,
+        );
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..total_items {
+        let item_pos = i as i32 * ANIM_SCALE;
+        let is_selected = item_pos == selected_item_pos;
+
+        let pos = if is_selected {
+            bounce_position_scaled
+        } else {
+            position_scaled
+        };
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+
+        if y + ITEM_MARGIN <= window_y0 || y - ITEM_MARGIN >= window_y1 {
+            continue;
+        }
+
+        let is_editing_this = is_selected && editing;
+        let font = if is_selected { FONT_MED } else { FONT_SMALL };
+
+        if is_editing_this {
+            let top = y - FONT_MED_BASELINE;
+            alt_common::draw_translucent_bar_windowed(
+                display,
+                top - 1,
+                top + FONT_MED_H + 1,
+                EDIT_BAR_TINT,
+                EDIT_BAR_ALPHA_PCT,
+                window_y0,
+                window_height,
+            );
+        } else if is_selected {
+            alt_common::draw_selection_bar_windowed(
+                display,
+                y,
+                FONT_MED_BASELINE,
+                FONT_MED_H,
+                window_y0,
+                window_height,
+            );
+        }
+
+        if i == back_idx {
+            draw_row_text_windowed(
+                display,
+                glyph_cache,
+                "Back",
+                Point::new(LEFT_X, y),
+                Alignment::Left,
+                font,
+                is_selected,
+                window_y0,
+                window_height,
+            );
+        } else if let Some(ref cats) = cat_items {
+            if let Some((name, count)) = cats.get(i) {
+                draw_row_text_windowed(
+                    display,
+                    glyph_cache,
+                    name,
+                    Point::new(LEFT_X, y),
+                    Alignment::Left,
+                    font,
+                    is_selected,
+                    window_y0,
+                    window_height,
+                );
+                let mut val: String<8> = String::new();
+                let _ = write!(val, "{}", count);
+                draw_row_text_windowed(
+                    display,
+                    glyph_cache,
+                    &val,
+                    Point::new(VALUE_RIGHT_X, y),
+                    Alignment::Right,
+                    font,
+                    is_selected,
+                    window_y0,
+                    window_height,
+                );
+            }
+        } else {
+            let desc = if let Some(cat) = category {
+                settings_group::nth_in_category(descs, group_id, cat, i)
+            } else {
+                settings_group::nth_writable(descs, group_id, i)
+            };
+            if let Some(desc) = desc {
+                let name = if category.is_some() {
+                    settings_group::name_within_category(desc.name)
+                } else {
+                    settings_group::short_name(desc.name)
+                };
+                draw_row_text_windowed(
+                    display,
+                    glyph_cache,
+                    name,
+                    Point::new(LEFT_X, y),
+                    Alignment::Left,
+                    font,
+                    is_selected,
+                    window_y0,
+                    window_height,
+                );
+
+                let mut val: String<16> = String::new();
+                let is_text = desc.data_type() == DataType::Bytes;
+                if is_editing_this {
+                    settings_group::fmt_edit_value(desc, edit_bytes, &mut val);
+
+                    if is_text {
+                        let text_x = DISPLAY_WIDTH / 2;
+                        draw_row_text_windowed(
+                            display,
+                            glyph_cache,
+                            &val,
+                            Point::new(text_x, y),
+                            Alignment::Left,
+                            font,
+                            is_selected,
+                            window_y0,
+                            window_height,
+                        );
+                        if cursor_blink_on {
+                            let cx = text_x + edit_cursor as i32 * FONT_MED_CHAR_W;
+                            let box_y = y - FONT_MED_BASELINE - 1;
+                            render_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                                display,
+                                DISPLAY_WIDTH,
+                                DISPLAY_HEIGHT,
+                                window_y0,
+                                window_height,
+                                |sink| {
+                                    Rectangle::new(
+                                        Point::new(cx, box_y),
+                                        Size::new(FONT_MED_CHAR_W as u32, (FONT_MED_H + 2) as u32),
+                                    )
+                                    .into_styled(
+                                        PrimitiveStyleBuilder::new()
+                                            .fill_color(CURSOR_BOX_COLOR)
+                                            .build(),
+                                    )
+                                    .draw(sink)
+                                    .ok();
+                                },
+                            );
+
+                            let cursor_byte = edit_bytes[edit_cursor];
+                            let cursor_char = if cursor_byte == 0 {
+                                ' '
+                            } else {
+                                cursor_byte as char
+                            };
+                            let mut cursor_str: String<1> = String::new();
+                            let _ = cursor_str.push(cursor_char);
+                            render_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                                display,
+                                DISPLAY_WIDTH,
+                                DISPLAY_HEIGHT,
+                                window_y0,
+                                window_height,
+                                |sink| {
+                                    Text::with_alignment(
+                                        &cursor_str,
+                                        Point::new(cx, y),
+                                        MultiMonoTextStyle::new(FONT_MED, CURSOR_TEXT_COLOR),
+                                        Alignment::Left,
+                                    )
+                                    .draw(sink)
+                                    .ok();
+                                },
+                            );
+                        }
+                    } else {
+                        let mut decorated: String<20> = String::new();
+                        let _ = decorated.push_str("< ");
+                        let _ = decorated.push_str(&val);
+                        let _ = decorated.push_str(" >");
+                        draw_row_text_windowed(
+                            display,
+                            glyph_cache,
+                            &decorated,
+                            Point::new(VALUE_RIGHT_X, y),
+                            Alignment::Right,
+                            font,
+                            is_selected,
+                            window_y0,
+                            window_height,
+                        );
+                    }
+                } else {
+                    if !struct_bytes.is_empty() {
+                        settings_group::fmt_value(desc, struct_bytes, &mut val);
+                    }
+                    draw_row_text_windowed(
+                        display,
+                        glyph_cache,
+                        &val,
+                        Point::new(VALUE_RIGHT_X, y),
+                        Alignment::Right,
+                        font,
+                        is_selected,
+                        window_y0,
+                        window_height,
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

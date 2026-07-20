@@ -7,7 +7,7 @@ use crate::boards::{
     get_cached_global_settings, get_cached_hardware_settings, load_instance_into_cache,
     update_and_queue_hardware_settings,
 };
-use crate::bus::AnySpiBus;
+use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{
     CACHE_UPDATE_COUNT, SPRINT_SCORES_KEY, game_scores_key, get_cached_app_cache, load_value,
@@ -15,15 +15,9 @@ use crate::tasks::storage::{
 };
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
-use embassy_rp::gpio::Output;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
 use embassy_time::Delay;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_hal_bus::spi::ExclusiveDevice;
-use lcd_async::Builder;
-use lcd_async::interface::SpiInterface;
-use lcd_async::models::ST7789;
-use lcd_async::options::{ColorInversion, Orientation, Rotation};
 use lcd_async::raw_framebuf::RawFrameBuf;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, supren_canvas_color, supren_style};
@@ -50,9 +44,11 @@ static mut FRAMEBUF_B: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 // to one 16-row window — see the main loop's `wants_strip_render` branch.
 // `STRIP_HEIGHT` is a tunable choice, not a load-bearing constant (Section
 // 5's "a strip is one DMA-window choice, not the design" framing) —
-// 320 % 16 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
-// last window to special-case.
-const STRIP_HEIGHT: usize = 16;
+// 320 % 32 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
+// last window to special-case.  32 rows halves the strip count (10 vs 20)
+// and saves ~2.5 ms/frame of per-strip SPI address-window overhead while
+// only costing 15 KB more RAM (30 KB total vs 307 KB for two framebuffers).
+const STRIP_HEIGHT: usize = 32;
 const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },
@@ -136,25 +132,12 @@ pub fn backlight_config(brightness: u8) -> PwmConfig {
 #[embassy_executor::task]
 pub async fn display_task(
     handle: &'static TaskHandle,
-    spi: AnySpiBus,
-    cs: Output<'static>,
-    dc: Output<'static>,
-    reset: Output<'static>,
+    mut disp: PioDisplay,
     mut backlight: Pwm<'static>,
 ) {
     let mut delay = Delay;
 
-    let spi_dev = ExclusiveDevice::new(spi, cs, delay.clone()).expect("SPI device creation failed");
-    let di = SpiInterface::new(spi_dev, dc);
-
-    let mut disp = Builder::new(ST7789, di)
-        .reset_pin(reset)
-        .display_size(DISPLAY_WIDTH as u16, DISPLAY_HEIGHT as u16)
-        .orientation(Orientation::new().rotate(Rotation::Deg180))
-        .invert_colors(ColorInversion::Inverted)
-        .init(&mut delay)
-        .await
-        .expect("display init failed");
+    disp.init_display(&mut delay).await;
 
     // SAFETY: these statics are exclusively owned by this task — it's the
     // only place FRAMEBUF_A/FRAMEBUF_B are named, and the task never yields
@@ -212,11 +195,6 @@ pub async fn display_task(
     let mut back_is_a = true;
     let mut pending_dirty_rows: Option<(i32, i32)> = None;
     let mut input_received = false;
-    // Whether the About page's strip/DMA-window path has already fully
-    // drawn once since it was last entered — About never animates, so
-    // once shown there's nothing to re-render until input/settings
-    // change it or the page is left and re-entered (which resets this).
-    let mut about_strip_shown = false;
     // Whether the previous frame used single-buffer (list) mode, so we can set
     // up / tear down the hardware vertical scroll region on the transition.
     let mut prev_hw_scroll = false;
@@ -233,6 +211,7 @@ pub async fn display_task(
     const TICK_RENDER_LOG_EVERY: u32 = 60;
     let mut tick_us_accum: u64 = 0;
     let mut render_us_accum: u64 = 0;
+    let mut strip_cpu_us_accum: u64 = 0;
     let mut tick_render_sample_count: u32 = 0;
     // Further Balmung-specific sub-split of `render_us_accum`, sourced
     // from `GamesHost::balmung_draw_timings` (only `Some` while
@@ -428,34 +407,74 @@ pub async fn display_task(
         let hw_scroll = renderer.wants_hw_scroll();
         if hw_scroll != prev_hw_scroll {
             if hw_scroll {
-                disp.set_vertical_scroll_region(SCROLL_TFA, SCROLL_BFA)
-                    .await
-                    .ok();
-                disp.set_vertical_scroll_offset(SCROLL_BASE).await.ok();
+                disp.set_vertical_scroll_region(SCROLL_TFA, SCROLL_BFA);
+                disp.set_vertical_scroll_offset(SCROLL_BASE);
                 last_vscsad = SCROLL_BASE;
             } else {
-                disp.set_vertical_scroll_offset(0).await.ok();
-                disp.set_vertical_scroll_region(0, 0).await.ok();
+                disp.set_vertical_scroll_offset(0);
+                disp.set_vertical_scroll_region(0, 0);
             }
             prev_hw_scroll = hw_scroll;
         }
 
         if renderer.wants_strip_render() {
             // Real strip/DMA-window path (rendering overhaul's literal
-            // Phase 5) — About page only so far. About never animates on
-            // its own, so once it's fully drawn there's nothing to
-            // re-render until input or a settings change touches it, or
-            // the page is left and re-entered (both reset
-            // `about_strip_shown` — the latter via the `else` branch
-            // below, which every other page's branch falls into).
-            if !about_strip_shown || input_received || cache_changed {
+            // Phase 5) — all alt-UI pages.
+            //
+            // `should_render_strip` checks animation + stale buffer only
+            // (NOT continuous), because rendering 20 full-screen strips
+            // every frame at 60 Hz is far too expensive.  Continuous
+            // sources — CPU-stats (1 Hz), cursor blink (2 Hz) — are
+            // explicit triggers here instead.
+            //
+            // `strip_blink_changed` has an internal side-effect (updates
+            // last-blink state), so it must be evaluated every frame
+            // regardless of the other conditions — compute it first.
+            let blink_dirty = renderer.strip_blink_changed();
+            // Benchmark mode: About page forces continuous rendering so
+            // the defmt log shows raw strip throughput (render + SPI).
+            let strip_bench = renderer.is_about_page();
+
+            if renderer.should_render_strip()
+                || input_received
+                || cache_changed
+                || cpu_stats_updated
+                || blink_dirty
+                || strip_bench
+            {
+                // Dirty-strip tracking: only render+send strips that
+                // overlap the dirty Y-pixel range, matching the
+                // framebuffer path's partial-update efficiency.
+                // Benchmark mode forces full-screen for throughput measurement.
+                let (dirty_y0, dirty_y1) = if strip_bench {
+                    (0i32, DISPLAY_HEIGHT)
+                } else {
+                    renderer.strip_dirty_rows()
+                };
+                let first_strip = (dirty_y0 / STRIP_HEIGHT as i32).max(0) as usize;
+                let last_strip =
+                    (((dirty_y1 + STRIP_HEIGHT as i32 - 1) / STRIP_HEIGHT as i32) as usize)
+                        .min(NUM_STRIPS);
+
+                let frame_t0 = embassy_time::Instant::now();
+                let mut cpu_render_us: u64 = 0;
+                // Set the display window once for the entire dirty region.
+                // The display auto-increments its write pointer after RAMWR,
+                // so subsequent send_pixels calls stream contiguously.
+                disp.begin_window(
+                    0,
+                    (first_strip * STRIP_HEIGHT) as u16,
+                    DISPLAY_WIDTH as u16,
+                    ((last_strip - first_strip) * STRIP_HEIGHT) as u16,
+                );
                 // Ping-ponged the same way `FRAMEBUF_A`/`FRAMEBUF_B` are in
                 // the whole-frame path below, just re-scoped to one
                 // `STRIP_HEIGHT`-row window: render window N into the
                 // buffer not currently being transmitted, while window
                 // N-1 streams out over SPI/DMA.
                 let mut cur_is_a = true;
-                for i in 0..NUM_STRIPS {
+                let mut prev_sent: Option<usize> = None;
+                for i in first_strip..last_strip {
                     let window_y0 = (i * STRIP_HEIGHT) as i32;
 
                     let (prev_buf, render_buf): (&AboutStrip, &mut AboutStrip) = if cur_is_a {
@@ -464,61 +483,68 @@ pub async fn display_task(
                         (&*strip_buf_a, &mut *strip_buf_b)
                     };
 
-                    let (tx_result, ()): (Result<(), _>, ()) = embassy_futures::join::join(
+                    let prev_to_send = prev_sent;
+                    embassy_futures::join::join(
                         async {
-                            if i == 0 {
-                                // Nothing rendered yet on the very first
-                                // window — nothing to transmit.
-                                return Ok(());
+                            if prev_to_send.is_some() {
+                                disp.send_pixels(prev_buf.as_bytes()).await;
                             }
-                            let prev_y0 = ((i - 1) * STRIP_HEIGHT) as i32;
-                            disp.show_raw_data(
-                                0,
-                                prev_y0 as u16,
-                                DISPLAY_WIDTH as u16,
-                                STRIP_HEIGHT as u16,
-                                prev_buf.as_bytes(),
-                            )
-                            .await
                         },
                         async {
-                            renderer.render_about_window(
+                            let strip_t0 = embassy_time::Instant::now();
+                            renderer.render_strip_window(
                                 render_buf,
                                 window_y0,
                                 STRIP_HEIGHT as i32,
+                                &last_cpu_stats,
                             );
+                            cpu_render_us += strip_t0.elapsed().as_micros();
                         },
                     )
                     .await;
-                    tx_result.unwrap();
+                    prev_sent = Some(i);
                     cur_is_a = !cur_is_a;
                 }
-                // The last window rendered has no following window to
+                // The last rendered strip has no following strip to
                 // overlap its transmit with — send it now on its own.
-                let last_y0 = ((NUM_STRIPS - 1) * STRIP_HEIGHT) as i32;
-                let last_buf: &AboutStrip = if cur_is_a {
-                    &*strip_buf_b
-                } else {
-                    &*strip_buf_a
-                };
-                disp.show_raw_data(
-                    0,
-                    last_y0 as u16,
-                    DISPLAY_WIDTH as u16,
-                    STRIP_HEIGHT as u16,
-                    last_buf.as_bytes(),
-                )
-                .await
-                .unwrap();
+                if prev_sent.is_some() {
+                    let last_buf: &AboutStrip = if cur_is_a {
+                        &*strip_buf_b
+                    } else {
+                        &*strip_buf_a
+                    };
+                    disp.send_pixels(last_buf.as_bytes()).await;
+                }
 
-                about_strip_shown = true;
+                let frame_us = frame_t0.elapsed().as_micros();
+                render_us_accum += frame_us;
+                strip_cpu_us_accum += cpu_render_us;
+                renderer.mark_strip_rendered();
+
+                tick_render_sample_count += 1;
+                if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
+                    let strips_rendered = last_strip - first_strip;
+                    defmt::info!(
+                        "strip avg over {} frames: total={}us cpu={}us spi~={}us ({}fps, {}/{} strips)",
+                        tick_render_sample_count,
+                        render_us_accum / tick_render_sample_count as u64,
+                        strip_cpu_us_accum / tick_render_sample_count as u64,
+                        (render_us_accum - strip_cpu_us_accum) / tick_render_sample_count as u64,
+                        (1_000_000u64 * tick_render_sample_count as u64).checked_div(render_us_accum).unwrap_or(0),
+                        strips_rendered,
+                        NUM_STRIPS,
+                    );
+                    tick_us_accum = 0;
+                    render_us_accum = 0;
+                    strip_cpu_us_accum = 0;
+                    tick_render_sample_count = 0;
+                }
             }
             // The strip path never touches FRAMEBUF_A/B — a stale pending
             // band from before must not be replayed once another page
             // returns to the ping-pong path below.
             pending_dirty_rows = None;
         } else {
-            about_strip_shown = false;
 
             if single_buffer {
                 // Single-buffer list mode: render the page into one fixed buffer
@@ -560,8 +586,7 @@ pub async fn display_task(
                             let stride = DISPLAY_WIDTH as usize * 2;
                             let bytes = &framebuf_a[y0 as usize * stride..y1 as usize * stride];
                             disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                                .await
-                                .unwrap();
+                                .await;
                         }
                     }
                     // Rotate the panel to the new scroll position immediately after
@@ -573,7 +598,7 @@ pub async fn display_task(
                     if let Some(px) = renderer.take_scroll_offset() {
                         let vscsad = scroll_offset_to_vscsad(px);
                         if vscsad != last_vscsad {
-                            disp.set_vertical_scroll_offset(vscsad).await.ok();
+                            disp.set_vertical_scroll_offset(vscsad);
                             last_vscsad = vscsad;
                         }
                     }
@@ -597,8 +622,7 @@ pub async fn display_task(
                             SCROLLBAR_H,
                             &col[..n],
                         )
-                        .await
-                        .ok();
+                        .await;
                     }
                 }
                 // A stale band from before must not be replayed when we return to
@@ -611,22 +635,22 @@ pub async fn display_task(
                     (&framebuf_a[..], &mut framebuf_b[..])
                 };
 
-                let (tx_result, new_dirty_rows): (Result<(), _>, Option<(i32, i32)>) =
+                let ((), new_dirty_rows): ((), Option<(i32, i32)>) =
                     embassy_futures::join::join(
                         async {
                             let Some((y0, y1)) = pending_dirty_rows else {
-                                return Ok(());
+                                return;
                             };
                             let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
                             let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
                             let height = y1.saturating_sub(y0);
                             if height == 0 {
-                                return Ok(());
+                                return;
                             }
                             let stride = DISPLAY_WIDTH as usize * 2;
                             let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
                             disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                                .await
+                                .await;
                         },
                         async {
                             let render_t0 = embassy_time::Instant::now();
@@ -669,7 +693,6 @@ pub async fn display_task(
                     )
                     .await;
 
-                tx_result.unwrap();
                 pending_dirty_rows = new_dirty_rows;
                 back_is_a = !back_is_a;
 
@@ -716,8 +739,7 @@ pub async fn display_task(
                     let stride = DISPLAY_WIDTH as usize * 2;
                     let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
                     disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                        .await
-                        .unwrap();
+                        .await;
                 }
             }
         }

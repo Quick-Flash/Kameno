@@ -77,19 +77,41 @@ const SCRATCH_SIZE: u32 = 64;
 /// largest font cell (`char_w * char_h`) any caller will ever cache —
 /// [`GlyphCache::insert`] refuses (and does not partially store) an
 /// oversized entry rather than risk silently truncating a glyph's shape.
-type GlyphEntry<const MAX_INK: usize> = Option<(GlyphKey, [(i8, i8); MAX_INK], u16)>;
-
+/// Structure-of-arrays glyph cache: the key array (`keys`) is scanned
+/// separately from the heavy offset data (`data`/`counts`), so a
+/// lookup only touches ~`SLOTS × 8` bytes instead of striding through
+/// `SLOTS × (8 + 2 × MAX_INK)` — a critical difference when `MAX_INK`
+/// is 200 (400 bytes per slot, 12.8 KB for 32 slots) and the MCU has
+/// no hardware data cache.
 pub struct GlyphCache<const SLOTS: usize, const MAX_INK: usize> {
-    entries: [GlyphEntry<MAX_INK>; SLOTS],
+    keys: [Option<GlyphKey>; SLOTS],
+    data: [[(i8, i8); MAX_INK]; SLOTS],
+    counts: [u16; SLOTS],
     next_evict: usize,
 }
 
 impl<const SLOTS: usize, const MAX_INK: usize> GlyphCache<SLOTS, MAX_INK> {
     pub const fn new() -> Self {
         Self {
-            entries: [None; SLOTS],
+            keys: [None; SLOTS],
+            data: [[(0, 0); MAX_INK]; SLOTS],
+            counts: [0; SLOTS],
             next_evict: 0,
         }
+    }
+
+    /// Returns the slot index for `key`, or `None` on a cache miss.
+    /// Scans only the compact `keys` array (~`SLOTS × 8` bytes).
+    #[inline]
+    pub fn find_index(&self, key: GlyphKey) -> Option<usize> {
+        self.keys.iter().position(|k| *k == Some(key))
+    }
+
+    /// Returns the cached ink offsets at `index` (returned by
+    /// [`find_index`] or [`insert`]).
+    #[inline]
+    pub fn get_by_index(&self, index: usize) -> &[(i8, i8)] {
+        &self.data[index][..self.counts[index] as usize]
     }
 
     /// Looks up `key`; `None` on a cache miss. Never blocks/resolves the
@@ -97,49 +119,41 @@ impl<const SLOTS: usize, const MAX_INK: usize> GlyphCache<SLOTS, MAX_INK> {
     /// discipline as `PatchCache`, Section 16) — callers resolve a miss
     /// via [`glyph_ink_offsets`] and then [`GlyphCache::insert`].
     pub fn get(&self, key: GlyphKey) -> Option<&[(i8, i8)]> {
-        self.entries.iter().find_map(|entry| match entry {
-            Some((k, offsets, count)) if *k == key => Some(&offsets[..*count as usize]),
-            _ => None,
-        })
+        self.find_index(key).map(|i| self.get_by_index(i))
     }
 
-    /// Inserts (or overwrites) `key`'s coverage. Returns `false` (storing
-    /// nothing) if `offsets.len()` exceeds `MAX_INK` — this should never
-    /// happen if `MAX_INK` is sized correctly for the fonts in use (see
-    /// this type's own doc comment), but refusing beats silently
-    /// truncating a glyph's real ink shape.
-    pub fn insert(&mut self, key: GlyphKey, offsets: &[(i8, i8)]) -> bool {
+    /// Inserts (or overwrites) `key`'s coverage. Returns the slot index
+    /// on success, or `None` if `offsets.len()` exceeds `MAX_INK` — this
+    /// should never happen if `MAX_INK` is sized correctly for the fonts
+    /// in use (see this type's own doc comment), but refusing beats
+    /// silently truncating a glyph's real ink shape.
+    pub fn insert(&mut self, key: GlyphKey, offsets: &[(i8, i8)]) -> Option<usize> {
         if offsets.len() > MAX_INK {
-            return false;
+            return None;
         }
-        let mut arr = [(0i8, 0i8); MAX_INK];
-        arr[..offsets.len()].copy_from_slice(offsets);
-        let count = offsets.len() as u16;
-
-        if let Some(slot) = self
-            .entries
-            .iter_mut()
-            .find(|entry| matches!(entry, Some((k, _, _)) if *k == key))
-        {
-            *slot = Some((key, arr, count));
-            return true;
-        }
-        if let Some(slot) = self.entries.iter_mut().find(|entry| entry.is_none()) {
-            *slot = Some((key, arr, count));
-            return true;
-        }
-        self.entries[self.next_evict] = Some((key, arr, count));
-        self.next_evict = (self.next_evict + 1) % SLOTS;
-        true
+        let idx = if let Some(i) = self.keys.iter().position(|k| *k == Some(key)) {
+            i
+        } else if let Some(i) = self.keys.iter().position(|k| k.is_none()) {
+            i
+        } else {
+            let i = self.next_evict;
+            self.next_evict = (i + 1) % SLOTS;
+            i
+        };
+        self.keys[idx] = Some(key);
+        self.data[idx][..offsets.len()].copy_from_slice(offsets);
+        self.counts[idx] = offsets.len() as u16;
+        Some(idx)
     }
 
     pub fn clear(&mut self) {
-        self.entries = [None; SLOTS];
+        self.keys = [None; SLOTS];
+        self.counts = [0; SLOTS];
         self.next_evict = 0;
     }
 
     pub fn len(&self) -> usize {
-        self.entries.iter().filter(|e| e.is_some()).count()
+        self.keys.iter().filter(|k| k.is_some()).count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -254,7 +268,7 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const 
         // `(font_id, char)` for the process's whole lifetime.
         match glyph_ink_offsets::<512, MAX_INK>(font, ch) {
             Some(offsets) => {
-                cache.insert(key, &offsets);
+                let _ = cache.insert(key, &offsets);
                 for &(dx, dy) in &offsets {
                     let _ = sink.draw_iter(core::iter::once(embedded_graphics::Pixel(
                         Point::new(origin.x + dx as i32, origin.y + dy as i32),
@@ -269,6 +283,75 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const 
                 Text::with_alignment(s, origin, style, Alignment::Left)
                     .draw(sink)
                     .ok();
+            }
+        }
+    }
+}
+
+/// Draws `text` directly into a [`RawPixelBytes`] buffer, bypassing the
+/// `CommandSink`/`render_strip` pipeline entirely.  Each glyph's cached
+/// ink offsets are rasterized straight to the buffer — no intermediate
+/// `DrawCommand`s, no per-pixel Y-intersection checks in `render_strip`,
+/// just direct byte writes.
+///
+/// For full-frame rendering, pass `window_y0 = 0` and
+/// `window_height = screen_height`.  For strip rendering, pass the
+/// strip's own window parameters.
+///
+/// On a cache miss, resolves the glyph and inserts it into the cache
+/// before rasterizing — same behaviour as [`draw_str_cached`], just
+/// without the `CommandSink` detour.  If a miss can't be resolved
+/// (glyph too complex for `MAX_INK` — not expected in practice), that
+/// character is silently skipped.
+pub fn draw_str_cached_direct<D, const SLOTS: usize, const MAX_INK: usize>(
+    display: &mut D,
+    window_y0: i32,
+    window_height: i32,
+    cache: &mut GlyphCache<SLOTS, MAX_INK>,
+    font: MultiMonoFontList<'static>,
+    font_id: u8,
+    text: &str,
+    start: Point,
+    char_w: i32,
+    color: Rgb565,
+) where
+    D: crate::raw_pixels::RawPixelBytes,
+{
+    let color_bytes = crate::strip::rgb565_bytes(color);
+    let strip_width = display.width_px() as i32;
+    let stride_bytes = strip_width as usize * 2;
+    let buf = display.as_mut_rgb565_bytes();
+    let window_y1 = window_y0 + window_height;
+
+    for (i, ch) in text.chars().enumerate() {
+        let origin_x = start.x + i as i32 * char_w;
+        let origin_y = start.y;
+        let key = GlyphKey { font_id, ch };
+
+        // Single lookup: find_index scans only the compact key array,
+        // then get_by_index indexes directly into the data array.
+        let idx = match cache.find_index(key) {
+            Some(idx) => idx,
+            None => match glyph_ink_offsets::<512, MAX_INK>(font, ch) {
+                Some(offsets) => match cache.insert(key, &offsets) {
+                    Some(idx) => idx,
+                    None => continue,
+                },
+                None => continue,
+            },
+        };
+
+        for &(dx, dy) in cache.get_by_index(idx) {
+            let px = origin_x + dx as i32;
+            let py = origin_y + dy as i32;
+            if px < 0 || px >= strip_width || py < window_y0 || py >= window_y1 {
+                continue;
+            }
+            let row = (py - window_y0) as usize;
+            let off = row * stride_bytes + px as usize * 2;
+            if off + 2 <= buf.len() {
+                buf[off] = color_bytes[0];
+                buf[off + 1] = color_bytes[1];
             }
         }
     }
@@ -306,7 +389,7 @@ mod tests {
             font_id: 0,
             ch: 'A',
         };
-        assert!(cache.insert(key, &[(1, 2), (3, 4)]));
+        assert!(cache.insert(key, &[(1, 2), (3, 4)]).is_some());
         assert_eq!(cache.get(key), Some(&[(1i8, 2i8), (3, 4)][..]));
         assert_eq!(cache.len(), 1);
     }
@@ -391,7 +474,7 @@ mod tests {
             font_id: 0,
             ch: 'A',
         };
-        assert!(!cache.insert(key, &[(1, 1), (2, 2), (3, 3)]));
+        assert!(cache.insert(key, &[(1, 1), (2, 2), (3, 3)]).is_none());
         assert!(
             cache.get(key).is_none(),
             "a refused insert must not leave a partial/wrong entry behind"

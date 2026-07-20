@@ -236,6 +236,9 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// mid-cycle.
     sgrp_edit_blink_anchor: Instant,
     sgrp_edit_id: u16,
+    /// Last blink-on/off state seen by the strip path, so we re-render
+    /// only on the actual toggle (every 500ms) instead of every frame.
+    strip_last_blink: bool,
     sgrp_focus_force: [bool; 2],
     /// Per-buffer dirty row band paired with `sgrp_focus_force`: the rows that
     /// actually changed since each buffer was last drawn, so a selection move
@@ -335,6 +338,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             sgrp_edit_char_selected: false,
             sgrp_edit_blink_anchor: Instant::now(),
             sgrp_edit_id: 0,
+            strip_last_blink: true,
             sgrp_focus_force: [false, false],
             sgrp_focus_dirty: [None, None],
             sgrp_hl_row: [None, None],
@@ -1348,31 +1352,260 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     /// Rendering overhaul's literal Phase 5 (Sections 5-6): whether the
     /// display task should use the real strip/DMA-window renderer instead
-    /// of the whole-framebuffer ping-pong path this frame. About is the
-    /// only page wired through it so far (Section 20's "adopted first by
-    /// whichever migrated UI page ... is simplest, not by Balmung").
+    /// of the whole-framebuffer ping-pong path this frame. All alt-UI pages
+    /// are now wired through their own strip-mode entry points.
     ///
     /// Must gate on `alt_main_menu` the same way the normal `render`
-    /// dispatch above does (`MenuState::About` alone is ambiguous between
-    /// the old widget-UI `about::render` and the new `alt_about::render` —
-    /// only the alt-UI one has a strip-mode entry point) — without this
-    /// check, a user on the old widget UI would get the alt-UI's About
-    /// content instead of their own.
+    /// dispatch does — without this check, a user on the old widget UI
+    /// would get the alt-UI's content instead of their own.
     pub fn wants_strip_render(&self) -> bool {
-        self.settings_gs.alt_main_menu && matches!(self.menu_system.current_page, MenuState::About)
+        self.settings_gs.alt_main_menu
+            && matches!(
+                self.menu_system.current_page,
+                MenuState::Menu
+                    | MenuState::Settings
+                    | MenuState::Games
+                    | MenuState::About
+                    | MenuState::MainMenu
+                    | MenuState::ProfileSelect
+                    | MenuState::SettingsGroup(_)
+            )
     }
 
-    /// Renders one strip/DMA window of the About page — see
-    /// `alt_about::render_strip`'s doc comment. Only meaningful while
-    /// [`UiRenderer::wants_strip_render`] is true; the caller (the display
-    /// task) is expected to check that first.
-    pub fn render_about_window<D: RawPixelBytes>(
+    /// Returns `true` when the current page is `About` — used by the
+    /// display task's benchmark mode to force continuous strip rendering
+    /// so the defmt log shows raw render+SPI throughput.
+    pub fn is_about_page(&self) -> bool {
+        matches!(self.menu_system.current_page, MenuState::About)
+    }
+
+    /// Renders one strip/DMA window of the current alt-UI page — dispatches
+    /// to each page's own `render_strip` based on `current_page`. Only
+    /// meaningful while [`UiRenderer::wants_strip_render`] is true; the
+    /// caller (the display task) is expected to check that first.
+    pub fn render_strip_window<D: RawPixelBytes>(
         &mut self,
         display: &mut D,
         window_y0: i32,
         window_height: i32,
+        cpu_stats: &CpuStats<TASKS, CORES>,
     ) {
-        alt_about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
+        match self.menu_system.current_page {
+            MenuState::Menu => {
+                let selected = self.alt_menu_anim.selected();
+                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                alt_nav_menu::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    position,
+                    bounce,
+                    selected,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::Settings => {
+                let selected = self.alt_menu_anim.selected();
+                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                let active_name = self.settings_profile.name_str();
+                alt_settings::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    position,
+                    bounce,
+                    selected,
+                    self.active_profile_idx,
+                    active_name,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::Games => {
+                let selected = self.alt_menu_anim.selected();
+                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                alt_games::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    position,
+                    bounce,
+                    selected,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::About => {
+                alt_about::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::MainMenu => {
+                alt_main_menu::render_strip::<_, TASKS, CORES>(
+                    display,
+                    &mut self.glyph_cache,
+                    cpu_stats,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::ProfileSelect => {
+                let selected = self.alt_menu_anim.selected();
+                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                let active_name = self.settings_profile.name_str();
+                alt_profile_select::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    position,
+                    bounce,
+                    selected,
+                    self.active_profile_idx,
+                    active_name,
+                    &self.profile_names,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::SettingsGroup(g) => {
+                let selected = self.alt_menu_anim.selected();
+                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                let total = alt_settings_group::item_count(
+                    self.descriptor_table,
+                    g,
+                    self.sgrp_category,
+                );
+                let cursor_blink_on = self.sgrp_edit_char_selected
+                    || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
+                        .is_multiple_of(2);
+                alt_settings_group::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    g,
+                    self.sgrp_category,
+                    self.descriptor_table,
+                    &self.settings_gs,
+                    &self.settings_profile,
+                    &self.hw_bytes[..self.hw_bytes_len],
+                    position,
+                    bounce,
+                    selected,
+                    total,
+                    self.sgrp_editing,
+                    &self.sgrp_edit_bytes,
+                    self.sgrp_edit_cursor,
+                    cursor_blink_on,
+                    window_y0,
+                    window_height,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Strip-mode variant of [`should_render`]: returns true only for
+    /// animation or stale buffer — **not** for `continuous` pages.
+    /// Continuous pages (MainMenu = CPU-stats, SettingsGroup = cursor
+    /// blink) are handled by explicit triggers the display task passes
+    /// alongside this (`cpu_stats_updated`, `strip_blink_changed`).
+    /// This avoids rendering all 20 strips at 60 Hz when data only
+    /// changes at 1 Hz or 2 Hz.
+    pub fn should_render_strip(&self) -> bool {
+        let animating = matches!(
+            self.menu_system.current_page,
+            MenuState::Menu
+                | MenuState::Settings
+                | MenuState::Games
+                | MenuState::ProfileSelect
+                | MenuState::SettingsGroup(_)
+        ) && self.alt_menu_anim.is_animating();
+        if animating {
+            return true;
+        }
+        let page_id = self.menu_system.current_page.page_id();
+        self.buffer_page_kind[0] != Some(page_id)
+            || self.buffer_page_kind[1] != Some(page_id)
+    }
+
+    /// Returns true exactly once per cursor-blink toggle (every 500ms)
+    /// while editing a text setting. The display task calls this each
+    /// frame and ORs the result into its strip-render condition, so the
+    /// cursor blink still works without continuous 60-Hz re-rendering.
+    pub fn strip_blink_changed(&mut self) -> bool {
+        if !self.sgrp_editing {
+            return false;
+        }
+        let blink_on = self.sgrp_edit_char_selected
+            || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
+                .is_multiple_of(2);
+        let changed = blink_on != self.strip_last_blink;
+        self.strip_last_blink = blink_on;
+        changed
+    }
+
+    /// Returns the Y-pixel range `(y0, y1)` that is dirty this frame.
+    /// The display task uses this to skip strips outside this range,
+    /// matching the framebuffer path's partial-update efficiency.
+    ///
+    /// On a page transition (first frame), returns `(0, DISPLAY_HEIGHT)`
+    /// so every strip gets painted.  On static pages (About) after the
+    /// first frame, the range is tight (just the title band) — and since
+    /// `should_render_strip` already returns false for non-animating
+    /// pages, the strip loop is skipped entirely.
+    ///
+    /// For animating pages the range covers the title plus all items
+    /// whose Y falls within one `ROW_HEIGHT` of the screen edges
+    /// (same logic as the framebuffer path's `occupied_band`).
+    pub fn strip_dirty_rows(&mut self) -> (i32, i32) {
+        use crate::ui::display::DISPLAY_HEIGHT;
+        use crate::ui::pages::alt_common::{TITLE_MARGIN, TITLE_Y};
+
+        // First frame on this page → full screen.
+        let page_id = self.menu_system.current_page.page_id();
+        if self.buffer_page_kind[0] != Some(page_id) {
+            return (0, DISPLAY_HEIGHT);
+        }
+
+        // Title band is always included (it can be overwritten by items
+        // scrolling past it, so it must be repainted every frame).
+        let title_y0 = (TITLE_Y - TITLE_MARGIN).max(0);
+        let title_y1 = (TITLE_Y + TITLE_MARGIN).min(DISPLAY_HEIGHT);
+
+        match self.menu_system.current_page {
+            MenuState::About => (title_y0, title_y1),
+            MenuState::MainMenu => (0, DISPLAY_HEIGHT),
+            MenuState::Menu
+            | MenuState::Settings
+            | MenuState::Games
+            | MenuState::ProfileSelect => {
+                let selected = self.alt_menu_anim.selected();
+                let (pos, bounce) = self.alt_menu_anim.positions_scaled();
+                let item_count = self.alt_menu_anim.item_count();
+                let (item_y0, item_y1) = alt_common::occupied_band(
+                    item_count, selected, pos, bounce,
+                );
+                (item_y0.min(title_y0), item_y1.max(title_y1))
+            }
+            MenuState::SettingsGroup(_) => {
+                // Settings group uses the full screen during animation
+                // (items can span the whole display).
+                (0, DISPLAY_HEIGHT)
+            }
+            // Non-alt-UI pages never reach the strip path.
+            _ => (0, DISPLAY_HEIGHT),
+        }
+    }
+
+    /// Called by the display task after a full strip render completes.
+    /// Marks both `buffer_page_kind` entries so `should_render` returns
+    /// false on the next frame if nothing changed — without this, the
+    /// strip path re-renders all 20 strips every frame because
+    /// `stale_buffer` is always true (the framebuffer `render()` path
+    /// that normally sets `buffer_page_kind` is never called).
+    pub fn mark_strip_rendered(&mut self) {
+        let page_id = self.menu_system.current_page.page_id();
+        self.buffer_page_kind[0] = Some(page_id);
+        self.buffer_page_kind[1] = Some(page_id);
     }
 
     #[allow(clippy::too_many_arguments)]

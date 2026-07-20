@@ -17,11 +17,11 @@
 //! parameter), so UART0 and UART1 produce the same type.
 
 use embassy_rp::i2c::{Async as I2cAsync, Error as I2cError, I2c};
-use embassy_rp::peripherals::{I2C0, I2C1, PIO0, PIO1, PIO2, SPI0, SPI1};
+use embassy_rp::peripherals::{I2C0, I2C1, PIO0, PIO1, PIO2};
+use embassy_rp::pio::StateMachine;
 use embassy_rp::pio_programs::ws2812::{Grb, PioWs2812};
-use embassy_rp::spi::{Async as SpiAsync, Error as SpiError, Spi};
+use embassy_rp::dma;
 use embedded_hal_async::i2c::{ErrorType as I2cErrorType, I2c as AsyncI2c, Operation as I2cOp};
-use embedded_hal_async::spi::{ErrorType as SpiErrorType, SpiBus};
 use smart_leds::RGB8;
 
 // ── I2C ──────────────────────────────────────────────────────────────────────
@@ -51,55 +51,48 @@ impl AsyncI2c for AnyI2c {
     }
 }
 
-// ── SPI ──────────────────────────────────────────────────────────────────────
+// ── PIO Display SPI (type-erased state machine) ────────────────────────────────
 
-/// An async SPI bus on either RP2350 controller. Implements
-/// [`embedded_hal_async::spi::SpiBus`] by forwarding to the active instance, so it
-/// can back the `ExclusiveDevice` the display driver runs on.
-pub enum AnySpiBus {
-    Spi0(Spi<'static, SPI0, SpiAsync>),
-    Spi1(Spi<'static, SPI1, SpiAsync>),
+/// A type-erased PIO state machine on SM1 of any PIO block. The display and
+/// NeoPixel share the same PIO (different SMs, same instruction memory);
+/// the NeoPixel uses SM0 and the display uses SM1. This enum hides the PIO
+/// instance type so [`crate::driver::pio_spi::PioDisplay`] can be non-generic.
+pub enum AnyPioSm {
+    Pio0(StateMachine<'static, PIO0, 1>),
+    Pio1(StateMachine<'static, PIO1, 1>),
+    Pio2(StateMachine<'static, PIO2, 1>),
 }
 
-impl SpiErrorType for AnySpiBus {
-    type Error = SpiError;
-}
-
-impl SpiBus<u8> for AnySpiBus {
-    async fn read(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
+impl AnyPioSm {
+    pub fn tx_empty(&mut self) -> bool {
         match self {
-            AnySpiBus::Spi0(b) => b.read(words).await,
-            AnySpiBus::Spi1(b) => b.read(words).await,
+            AnyPioSm::Pio0(sm) => sm.tx().empty(),
+            AnyPioSm::Pio1(sm) => sm.tx().empty(),
+            AnyPioSm::Pio2(sm) => sm.tx().empty(),
         }
     }
 
-    async fn write(&mut self, words: &[u8]) -> Result<(), Self::Error> {
+    pub fn tx_stalled(&mut self) -> bool {
         match self {
-            AnySpiBus::Spi0(b) => b.write(words).await,
-            AnySpiBus::Spi1(b) => b.write(words).await,
+            AnyPioSm::Pio0(sm) => sm.tx().stalled(),
+            AnyPioSm::Pio1(sm) => sm.tx().stalled(),
+            AnyPioSm::Pio2(sm) => sm.tx().stalled(),
         }
     }
 
-    async fn transfer(&mut self, read: &mut [u8], write: &[u8]) -> Result<(), Self::Error> {
+    pub fn tx_try_push(&mut self, v: u32) -> bool {
         match self {
-            AnySpiBus::Spi0(b) => b.transfer(read, write).await,
-            AnySpiBus::Spi1(b) => b.transfer(read, write).await,
+            AnyPioSm::Pio0(sm) => sm.tx().try_push(v),
+            AnyPioSm::Pio1(sm) => sm.tx().try_push(v),
+            AnyPioSm::Pio2(sm) => sm.tx().try_push(v),
         }
     }
 
-    async fn transfer_in_place(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
+    pub async fn tx_dma_push(&mut self, ch: &mut dma::Channel<'_>, data: &[u8]) {
         match self {
-            AnySpiBus::Spi0(b) => b.transfer_in_place(words).await,
-            AnySpiBus::Spi1(b) => b.transfer_in_place(words).await,
-        }
-    }
-
-    async fn flush(&mut self) -> Result<(), Self::Error> {
-        // embassy-rp's `Spi::flush` is a synchronous no-op (returns `Result`, not a
-        // future), so it's returned directly rather than awaited.
-        match self {
-            AnySpiBus::Spi0(b) => b.flush(),
-            AnySpiBus::Spi1(b) => b.flush(),
+            AnyPioSm::Pio0(sm) => sm.tx().dma_push(ch, data, false).await,
+            AnyPioSm::Pio1(sm) => sm.tx().dma_push(ch, data, false).await,
+            AnyPioSm::Pio2(sm) => sm.tx().dma_push(ch, data, false).await,
         }
     }
 }

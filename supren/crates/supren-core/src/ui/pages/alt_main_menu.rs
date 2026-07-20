@@ -151,6 +151,108 @@ where
     (y0, y1)
 }
 
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `alt_common::render_static_strip`'s doc comment for
+/// the general pattern. Each data line is checked against the current
+/// window before drawing — lines whose Y doesn't intersect the window
+/// are skipped entirely (cheap integer check).
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
+    display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
+    cpu_stats: &CpuStats<TASKS, CORES>,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let window_y1 = window_y0 + window_height;
+
+    alt_common::blit_background_rows_windowed(display, window_y0, window_height);
+
+    let title_y0 = TITLE_Y - TITLE_MARGIN;
+    let title_y1 = TITLE_Y + TITLE_MARGIN;
+    if title_y1 > window_y0 && title_y0 < window_y1 {
+        alt_common::draw_title_direct(display, glyph_cache, "CPU USAGE", window_y0, window_height);
+    }
+
+    let mut y = DATA_TOP;
+
+    for executor_stat in cpu_stats.executor_stats.iter() {
+        if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+            let mut line: String<48> = String::new();
+            let _ = write!(
+                line,
+                "CORE {}  {:>6} {}",
+                executor_stat.core,
+                executor_stat.task_ticks,
+                format_percent(executor_stat.total_cpu_percent),
+            );
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                FONT_SMALL,
+                alt_common::FONT_SMALL_ID,
+                &line,
+                Point::new(LEFT_X, y),
+                alt_common::FONT_SMALL_CHAR_W,
+                TEXT_COLOR,
+            );
+        }
+        y += LINE_H;
+
+        for task_stat in cpu_stats.task_stats.iter() {
+            if task_stat.core != executor_stat.core {
+                continue;
+            }
+            if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+                let mut line: String<48> = String::new();
+                let _ = write!(
+                    line,
+                    "  {:<8} {:>5} {} x{}",
+                    task_stat.name,
+                    task_stat.avg_runtime_ticks,
+                    format_percent(task_stat.cpu_percent),
+                    task_stat.run_count,
+                );
+                supren_render::draw_str_cached_direct(
+                    display,
+                    window_y0,
+                    window_height,
+                    glyph_cache,
+                    FONT_SMALL,
+                    alt_common::FONT_SMALL_ID,
+                    &line,
+                    Point::new(LEFT_X, y),
+                    alt_common::FONT_SMALL_CHAR_W,
+                    TEXT_COLOR,
+                );
+            }
+            y += LINE_H;
+        }
+
+        if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+            let mut line: String<24> = String::new();
+            let _ = write!(line, "  Idle   {:>5}", executor_stat.non_task_ticks);
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                FONT_SMALL,
+                alt_common::FONT_SMALL_ID,
+                &line,
+                Point::new(LEFT_X, y),
+                alt_common::FONT_SMALL_CHAR_W,
+                TEXT_COLOR,
+            );
+        }
+        y += LINE_H * 2;
+    }
+}
+
 /// Pre-compute the pixel row just past the last data line, so the
 /// render function can blit only the occupied band.
 fn data_end_y<const TASKS: usize, const CORES: usize>(cpu_stats: &CpuStats<TASKS, CORES>) -> i32 {

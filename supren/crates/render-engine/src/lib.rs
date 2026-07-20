@@ -32,7 +32,7 @@ pub mod strip_buffer;
 
 pub use command::{DrawCommand, Rect};
 pub use draw_target::CommandSink;
-pub use glyph_cache::{GlyphCache, GlyphKey, draw_str_cached};
+pub use glyph_cache::{GlyphCache, GlyphKey, draw_str_cached, draw_str_cached_direct};
 pub use pipeline::{command_count_for, render_via_commands, render_via_commands_windowed};
 pub use raw_pixels::RawPixelBytes;
 pub use strip::render_strip;

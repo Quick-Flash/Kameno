@@ -17,7 +17,7 @@ use crate::command::DrawCommand;
 /// own `to_be_bytes()` calls) — the strip buffer's bytes need to be
 /// exactly what `show_raw_data`/`ScreenTarget::buf` already expect.
 #[inline]
-fn rgb565_bytes(color: Rgb565) -> [u8; 2] {
+pub(crate) fn rgb565_bytes(color: Rgb565) -> [u8; 2] {
     let value = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | (color.b() as u16);
     value.to_be_bytes()
 }

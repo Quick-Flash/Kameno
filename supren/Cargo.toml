@@ -55,5 +55,7 @@ embedded-io-async = "0.7.0"
 heapless = { workspace = true }
 sequential-storage = "7.2.0"
 embedded-storage-async = "0.4.1"
+fixed = "1.29.0"
+pio = "0.3.0"
 postcard = { workspace = true }
 serde = { workspace = true }

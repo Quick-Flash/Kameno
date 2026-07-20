@@ -4,4 +4,5 @@
 
 pub mod dfplayer;
 pub mod mcp23017;
+pub mod pio_spi;
 pub mod smart_led;

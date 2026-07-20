@@ -205,6 +205,110 @@ where
     (y0, y1)
 }
 
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `alt_common::render_list_strip`'s doc comment for the
+/// general pattern. Same layout as [`render`] but uses windowed
+/// rendering calls and skips items whose Y doesn't intersect the window.
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    active: u8,
+    active_name: &str,
+    names: &[[u8; 16]; NUM_PROFILES],
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let window_y1 = window_y0 + window_height;
+
+    alt_common::blit_background_rows_windowed(display, window_y0, window_height);
+
+    let title_y0 = TITLE_Y - TITLE_MARGIN;
+    let title_y1 = TITLE_Y + TITLE_MARGIN;
+    if title_y1 > window_y0 && title_y0 < window_y1 {
+        alt_common::draw_title_direct(display, glyph_cache, "PROFILES", window_y0, window_height);
+    }
+
+    let selected_item_pos = selected as i32 * ANIM_SCALE;
+
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..ITEM_COUNT {
+        let item_pos = i as i32 * ANIM_SCALE;
+        let is_selected = item_pos == selected_item_pos;
+
+        let pos = if is_selected {
+            bounce_position_scaled
+        } else {
+            position_scaled
+        };
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+
+        if y + ITEM_MARGIN <= window_y0 || y - ITEM_MARGIN >= window_y1 {
+            continue;
+        }
+
+        if is_selected {
+            alt_common::draw_selection_bar_windowed(
+                display,
+                y,
+                FONT_LARGE_BASELINE,
+                FONT_LARGE_H,
+                window_y0,
+                window_height,
+            );
+        }
+
+        let font = if is_selected { FONT_LARGE } else { FONT_SMALL };
+        let (font_id, char_w) = if is_selected {
+            (alt_common::FONT_LARGE_ID, alt_common::FONT_LARGE_CHAR_W)
+        } else {
+            (alt_common::FONT_SMALL_ID, alt_common::FONT_SMALL_CHAR_W)
+        };
+
+        if i == BACK_INDEX {
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                font,
+                font_id,
+                "Back",
+                Point::new(LEFT_X, y),
+                char_w,
+                alt_common::TEXT_COLOR,
+            );
+        } else {
+            let mut line: String<24> = String::new();
+            let is_active = i as u8 == active;
+            let marker = if is_active { '*' } else { ' ' };
+            let _ = write!(line, "{}{:>2} ", marker, i);
+            if is_active {
+                let _ = line.push_str(active_name);
+            } else {
+                push_name(&mut line, &names[i]);
+            }
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                font,
+                font_id,
+                &line,
+                Point::new(LEFT_X, y),
+                char_w,
+                alt_common::TEXT_COLOR,
+            );
+        }
+    }
+}
+
 /// Like `alt_common`'s `occupied_band` but only considers items in `lo..hi`
 /// to avoid iterating all 65 entries every frame.
 fn occupied_band_window(

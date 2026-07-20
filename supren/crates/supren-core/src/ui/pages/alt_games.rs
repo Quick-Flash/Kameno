@@ -68,3 +68,30 @@ where
         force_full,
     )
 }
+
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `alt_common::render_list_strip`'s doc comment.
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut alt_common::AltGlyphCache,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    alt_common::render_list_strip(
+        display,
+        glyph_cache,
+        "GAMES",
+        &LABELS,
+        position_scaled,
+        bounce_position_scaled,
+        selected,
+        window_y0,
+        window_height,
+    )
+}

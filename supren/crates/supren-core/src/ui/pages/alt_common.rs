@@ -107,13 +107,13 @@ pub(super) const ROW_STRIDE: i32 = DISPLAY_WIDTH * BYTES_PER_PX;
 // row spacing) keeps the per-frame redraw band as tight as it can be.
 pub(super) const ITEM_MARGIN: i32 = 24;
 
-pub(super) const TITLE_Y: i32 = 30;
+pub const TITLE_Y: i32 = 30;
 // Covers TITLE_FONT's height (20px) plus a little breathing room — the
 // title never moves, but it's still redrawn/reported dirty every frame
 // (not just on `force_full`) since a tight per-item `occupied_band` can,
 // for a long list, legitimately reach all the way up to row 0 and would
 // otherwise paint over it without redrawing the text back on top.
-pub(super) const TITLE_MARGIN: i32 = 20;
+pub const TITLE_MARGIN: i32 = 20;
 
 /// Renders a page's background + title + item list, positioned and sized
 /// from `position_scaled`/`bounce_position_scaled` (the animated
@@ -277,6 +277,93 @@ where
     (y0, y1)
 }
 
+/// Real strip/DMA-window variant of [`render_list`] (rendering overhaul's
+/// literal Phase 5 expansion): renders one window of a list page into a
+/// small strip buffer. Same layout math as `render_list` — same Y
+/// positions, same font choices, same selection bar — just drawn via
+/// `render_via_commands_windowed` and `draw_selection_bar_windowed` so each
+/// call only rasterizes the pixels that fall within `[window_y0,
+/// window_y0 + window_height)`. Items whose baseline ± `ITEM_MARGIN`
+/// doesn't intersect the window are skipped entirely (cheap integer
+/// check, same discipline as `render_static_strip`'s title check).
+#[allow(clippy::too_many_arguments)]
+pub fn render_list_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut AltGlyphCache,
+    title: &str,
+    labels: &[&str],
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let window_y1 = window_y0 + window_height;
+
+    blit_background_rows_windowed(display, window_y0, window_height);
+
+    let selected_y = CENTER_Y
+        + ((selected as i32 * ANIM_SCALE - bounce_position_scaled) as i64 * ROW_HEIGHT as i64
+            / ANIM_SCALE as i64) as i32;
+    let bar_top = selected_y - FONT_LARGE_BASELINE - 1;
+    let bar_bot = selected_y - FONT_LARGE_BASELINE + FONT_LARGE_H + 1;
+    if bar_bot > window_y0 && bar_top < window_y1 {
+        draw_selection_bar_windowed(
+            display,
+            selected_y,
+            FONT_LARGE_BASELINE,
+            FONT_LARGE_H,
+            window_y0,
+            window_height,
+        );
+    }
+
+    let title_y0 = TITLE_Y - TITLE_MARGIN;
+    let title_y1 = TITLE_Y + TITLE_MARGIN;
+    if title_y1 > window_y0 && title_y0 < window_y1 {
+        draw_title_direct(display, glyph_cache, title, window_y0, window_height);
+    }
+
+    let selected_item_pos = selected as i32 * ANIM_SCALE;
+
+    for (i, label) in labels.iter().enumerate() {
+        let item_pos = i as i32 * ANIM_SCALE;
+        let is_selected = item_pos == selected_item_pos;
+
+        let pos = if is_selected {
+            bounce_position_scaled
+        } else {
+            position_scaled
+        };
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+
+        if y + ITEM_MARGIN <= window_y0 || y - ITEM_MARGIN >= window_y1 {
+            continue;
+        }
+
+        let (font_id, char_w) = if is_selected {
+            (FONT_LARGE_ID, FONT_LARGE_CHAR_W)
+        } else {
+            (FONT_SMALL_ID, FONT_SMALL_CHAR_W)
+        };
+
+        supren_render::draw_str_cached_direct(
+            display,
+            window_y0,
+            window_height,
+            glyph_cache,
+            if is_selected { FONT_LARGE } else { FONT_SMALL },
+            font_id,
+            label,
+            Point::new(LEFT_X, y),
+            char_w,
+            TEXT_COLOR,
+        );
+    }
+}
+
 /// Rendering overhaul Phase 2 (`rendering_overhaul_design.md` Section
 /// 20): the one page migrated through the `DrawCommand`/`CommandSink`
 /// pipeline (`crate::ui::command_pipeline`) so far — chosen because it's
@@ -346,14 +433,7 @@ pub fn render_static_strip<D>(
     let title_y1 = TITLE_Y + TITLE_MARGIN;
     let window_y1 = window_y0 + window_height;
     if title_y1 > window_y0 && title_y0 < window_y1 {
-        crate::ui::command_pipeline::render_via_commands_windowed::<_, TITLE_MAX_COMMANDS>(
-            display,
-            DISPLAY_WIDTH,
-            DISPLAY_HEIGHT,
-            window_y0,
-            window_height,
-            |sink| draw_title_cached(sink, glyph_cache, title),
-        );
+        draw_title_direct(display, glyph_cache, title, window_y0, window_height);
     }
 }
 
@@ -508,13 +588,76 @@ pub(super) fn draw_monospace_via_commands<D, const N: usize>(
     }
 }
 
+/// Direct-to-buffer title draw for strip rendering — same text placement
+/// as [`draw_title_cached`], just rasterized via [`supren_render::draw_str_cached_direct`]
+/// instead of through a `CommandSink`.
+pub(super) fn draw_title_direct<D: RawPixelBytes>(
+    display: &mut D,
+    cache: &mut AltGlyphCache,
+    title: &str,
+    window_y0: i32,
+    window_height: i32,
+) {
+    let start = resolve_monospace_left_start(
+        Point::new(DISPLAY_WIDTH / 2, TITLE_Y),
+        title,
+        FONT_LARGE_CHAR_W,
+        Alignment::Center,
+    );
+    supren_render::draw_str_cached_direct(
+        display,
+        window_y0,
+        window_height,
+        cache,
+        FONT_LARGE,
+        FONT_LARGE_ID,
+        title,
+        start,
+        FONT_LARGE_CHAR_W,
+        TEXT_COLOR,
+    );
+}
+
+/// Strip-local variant of [`draw_monospace_via_commands`] — draws the
+/// whole string in a single [`supren_render::draw_str_cached_direct`]
+/// call, bypassing `CommandSink`/`render_strip` entirely.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_monospace_via_commands_windowed<D, const N: usize>(
+    display: &mut D,
+    cache: &mut AltGlyphCache,
+    font_id: u8,
+    text: &str,
+    anchor: Point,
+    char_w: i32,
+    alignment: Alignment,
+    font: UiFont<'static>,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let start = resolve_monospace_left_start(anchor, text, char_w, alignment);
+    supren_render::draw_str_cached_direct(
+        display,
+        window_y0,
+        window_height,
+        cache,
+        font,
+        font_id,
+        text,
+        start,
+        char_w,
+        TEXT_COLOR,
+    );
+}
+
 /// The `[y0, y1)` row band all `item_count` items' glyphs fall within this
 /// frame, padded by `ITEM_MARGIN` and clamped to the screen. Items far
 /// enough from the focus position to be off-screen naturally fall outside
 /// this range and don't widen it. `selected` uses `bounce_position_scaled`
 /// (its overshoot can briefly reach a couple px further than the flat
 /// motion would), matching `render_list`'s own per-item position choice.
-pub(super) fn occupied_band(
+pub fn occupied_band(
     item_count: usize,
     selected: usize,
     position_scaled: i32,
@@ -575,6 +718,72 @@ pub(super) fn draw_translucent_bar<D: RawPixelBytes>(
             buf[off + 1] = bytes[1];
         }
     }
+}
+
+/// Strip-local variant of [`draw_translucent_bar`] for a real DMA-window
+/// renderer (rendering overhaul's literal Phase 5): `display` here is a
+/// small window-sized buffer (e.g. a `StripBuffer`), not a full-screen one,
+/// so its row 0 represents *screen* row `window_y0`. The bar's `y0`/`y1`
+/// are still in global (screen) coordinates — this function clips them to
+/// the current window and remaps to local rows before blending.
+pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
+    display: &mut D,
+    y0: i32,
+    y1: i32,
+    tint: Rgb565,
+    alpha_pct: u32,
+    window_y0: i32,
+    window_height: i32,
+) {
+    let win_y1 = window_y0 + window_height;
+    let clamped_y0 = y0.clamp(window_y0, win_y1);
+    let clamped_y1 = y1.clamp(window_y0, win_y1);
+    if clamped_y0 >= clamped_y1 {
+        return;
+    }
+    let stride = display.width_px() * BYTES_PER_PX as usize;
+    let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
+    let buf = display.as_mut_rgb565_bytes();
+    for y in clamped_y0..clamped_y1 {
+        let local_y = y - window_y0;
+        let row_off = local_y as usize * stride;
+        for x in 0..DISPLAY_WIDTH as usize {
+            let off = row_off + x * BYTES_PER_PX as usize;
+            let raw = u16::from_be_bytes([buf[off], buf[off + 1]]);
+            let br = ((raw >> 11) & 0x1F) as u32;
+            let bg = ((raw >> 5) & 0x3F) as u32;
+            let bb = (raw & 0x1F) as u32;
+            let nr = (br * (100 - alpha_pct) + tr * alpha_pct) / 100;
+            let ng = (bg * (100 - alpha_pct) + tg * alpha_pct) / 100;
+            let nb = (bb * (100 - alpha_pct) + tb * alpha_pct) / 100;
+            let out = ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16;
+            let bytes = out.to_be_bytes();
+            buf[off] = bytes[0];
+            buf[off + 1] = bytes[1];
+        }
+    }
+}
+
+/// Strip-local variant of [`draw_selection_bar`] — same bar appearance,
+/// just remapped to a window-local buffer via [`draw_translucent_bar_windowed`].
+pub(super) fn draw_selection_bar_windowed<D: RawPixelBytes>(
+    display: &mut D,
+    y: i32,
+    baseline: i32,
+    glyph_h: i32,
+    window_y0: i32,
+    window_height: i32,
+) {
+    let top = y - baseline;
+    draw_translucent_bar_windowed(
+        display,
+        top - 1,
+        top + glyph_h + 1,
+        SEL_BAR_TINT,
+        SEL_BAR_ALPHA_PCT,
+        window_y0,
+        window_height,
+    );
 }
 
 /// Draws `SEL_BAR_TINT`/`SEL_BAR_ALPHA_PCT` behind a selected row, sized to
@@ -683,6 +892,10 @@ impl AltMenuAnim {
 
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    pub fn item_count(&self) -> usize {
+        self.item_count
     }
 
     pub fn focus_next(&mut self) {
