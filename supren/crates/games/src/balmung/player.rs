@@ -347,29 +347,14 @@ fn drop_sprite(kind: EffectKind) -> i32 {
     }
 }
 
-/// balmung.lua:739-747 `Drop.Draw` (shared by `Heart`/`Coin`). Doesn't
-/// decrement `e.life` itself — same as every other `Effect` kind in
-/// this project, that's the phase-7 effects-list driver's job.
-pub fn drop_draw(
-    e: &mut Effect,
-    tic: &mut impl Tic80,
-    cam: &Camera,
-    player_x: f32,
-    player_y: f32,
-) -> Option<DropPickup> {
-    if e.life == 1 {
-        tic.sfx(match e.kind {
-            EffectKind::HeartDrop => 9,
-            _ => 20,
-        });
-        return Some(match e.kind {
-            EffectKind::HeartDrop => DropPickup::Heal(5),
-            EffectKind::CoinSmall => DropPickup::Money(1),
-            EffectKind::CoinMedium => DropPickup::Money(5),
-            EffectKind::CoinLarge => DropPickup::Money(25),
-            _ => unreachable!("drop_draw only ever spawned with a Drop-family kind"),
-        });
-    }
+/// balmung.lua:739-747 `Drop.Draw` (shared by `Heart`/`Coin`)'s
+/// pixel-only half — paints the sprite at the drop's *current* position
+/// when `life>1`. Doesn't decrement `e.life` itself — same as every
+/// other `Effect` kind in this project, that's `GameSession::
+/// update_effects`'s job. The pickup-firing and homing-motion halves
+/// are [`drop_update`], called once per frame from there too — see
+/// `curse_draw`'s doc comment (`effect.rs`) for why this split exists.
+pub fn drop_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     if e.life > 1 {
         cam.sprc(
             tic,
@@ -383,6 +368,32 @@ pub fn drop_draw(
             1,
             1,
         );
+    }
+}
+
+/// balmung.lua:739-747 `Drop.Draw`'s pickup-firing (`life==1`) and
+/// homing-motion (`life>1`, drifts toward the player) halves. Hoisted
+/// out so both only ever run once per frame.
+pub fn drop_update(
+    e: &mut Effect,
+    tic: &mut impl Tic80,
+    player_x: f32,
+    player_y: f32,
+) -> Option<DropPickup> {
+    if e.life == 1 {
+        tic.sfx(match e.kind {
+            EffectKind::HeartDrop => 9,
+            _ => 20,
+        });
+        return Some(match e.kind {
+            EffectKind::HeartDrop => DropPickup::Heal(5),
+            EffectKind::CoinSmall => DropPickup::Money(1),
+            EffectKind::CoinMedium => DropPickup::Money(5),
+            EffectKind::CoinLarge => DropPickup::Money(25),
+            _ => unreachable!("drop_update only ever spawned with a Drop-family kind"),
+        });
+    }
+    if e.life > 1 {
         let sf = 30.0 / (e.life * e.life) as f32;
         e.x += (player_x - e.x) * sf;
         e.y += (player_y - e.y) * sf + e.dy;
@@ -778,14 +789,28 @@ mod tests {
     }
 
     #[test]
-    fn drop_draw_fires_pickup_on_last_frame() {
+    fn drop_update_fires_pickup_on_last_frame() {
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut e = heart_new(0.0, 0.0, &mut XorShift64::new(1));
+        e.life = 1;
+        let pickup = drop_update(&mut e, &mut tic, 0.0, 0.0);
+        assert_eq!(pickup, Some(DropPickup::Heal(5)));
+    }
+
+    #[test]
+    fn drop_draw_never_fires_pickup_regardless_of_life() {
+        // Purity check: the pixel-only half must never fire a pickup or
+        // move the drop — safe to call any number of times per frame.
+        // See `project-balmung-draw-side-effects` memory.
         let mut state = Tic80State::new();
         let mut tic = Tic80Screen::state_only(&mut state);
         let cam = Camera::new(0.0, 0.0);
-        let mut e = heart_new(0.0, 0.0, &mut XorShift64::new(1));
+        let mut e = heart_new(5.0, 5.0, &mut XorShift64::new(1));
         e.life = 1;
-        let pickup = drop_draw(&mut e, &mut tic, &cam, 0.0, 0.0);
-        assert_eq!(pickup, Some(DropPickup::Heal(5)));
+        drop_draw(&e, &mut tic, &cam);
+        drop_draw(&e, &mut tic, &cam);
+        assert_eq!((e.x, e.y, e.life), (5.0, 5.0, 1));
     }
 
     #[test]
@@ -814,5 +839,128 @@ mod tests {
         );
         assert!(mobs[0].health <= 0);
         assert!(hit_count >= 1, "should have spawned at least a hit effect");
+    }
+
+    /// `player_draw` triggers `player_attack` internally (the source's
+    /// own "hit detection lives in Draw" idiom — see this module's
+    /// `player_attack` doc comment) — checking whether that's actually
+    /// safe to call multiple times per frame (as strip rendering would
+    /// do) before deciding whether it needs the same
+    /// draw/update split every other fused side effect in this port
+    /// got. `player_attack`'s own damage/spawn logic is gated behind
+    /// each mob's `invuln == 0` check, and `invuln` is set to a
+    /// positive value the instant a mob is hit — so as long as repeated
+    /// calls use identical inputs (true here: nothing mutates `player`/
+    /// `mobs` positions between draw calls within one frame under strip
+    /// rendering), the second call should find every mob already
+    /// `invuln > 0` and hit nothing new. This test proves that directly
+    /// rather than trusting the reasoning alone. See
+    /// `project-balmung-draw-side-effects` memory for the fuller
+    /// picture across the rest of this file.
+    #[test]
+    fn player_draw_triggering_player_attack_is_idempotent_across_repeated_calls() {
+        let mut state = Tic80State::new();
+        clear_tiles(&mut state, -2, -2, 2, 2);
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut cam = Camera::new(0.0, 0.0);
+        let mut player = player_new(0.0, 0.0);
+        player.dir = 0;
+        player.attackid_player = 1;
+        player.attack = 0;
+        player.cooldown = 20; // `m.attack > -m.cooldown` must hold for the attack block to run at all.
+        player.health = 50;
+        // Oversized hitbox (`w`/`h`), not a realistic enemy size — the
+        // point of this test is only to guarantee the sword swing (its
+        // exact geometry, derived from `dir`/`attackid_player`/`attack`,
+        // isn't worth hand-deriving here) lands on *something*, not to
+        // model a specific matchup.
+        let mut mobs = [Mob::new(MobKind::Imp, 0.0, 0.0)];
+        mobs[0].health = 100;
+        mobs[0].w = 200;
+        mobs[0].h = 200;
+        let mut rng = XorShift64::new(1);
+
+        player_draw(
+            &mut player,
+            &mut mobs,
+            &mut tic,
+            &mut cam,
+            0,
+            &mut rng,
+            |_| {},
+        );
+        let health_after_one_call = mobs[0].health;
+        assert!(
+            health_after_one_call < 100,
+            "sanity check: the first call must actually land a hit for this test to mean anything"
+        );
+
+        player_draw(
+            &mut player,
+            &mut mobs,
+            &mut tic,
+            &mut cam,
+            0,
+            &mut rng,
+            |_| {},
+        );
+        assert_eq!(
+            mobs[0].health, health_after_one_call,
+            "a second player_draw call this same frame must not deal a second hit"
+        );
+    }
+
+    /// `player_draw`'s other two apparent side effects — the "jump"
+    /// lunge (`m.y -= 1.0`, `attackid_player == 3`) and `cam.shake =
+    /// 10` — checked the same way as `player_attack` above:
+    /// `m.y`'s bump is paired with an unconditional restore
+    /// (`m.y += 1.0`) later in the same function body with no early
+    /// `return` between them, so it never actually escapes one call;
+    /// `cam.shake = 10` is a direct set (not an accumulate), so
+    /// repeating it changes nothing. Both should be no-ops across
+    /// repeated same-frame calls — this proves it rather than trusting
+    /// the read-through. See `project-balmung-draw-side-effects` memory.
+    #[test]
+    fn player_draw_lunge_y_bump_and_camera_shake_are_stable_across_repeated_calls() {
+        let mut state = Tic80State::new();
+        clear_tiles(&mut state, -2, -2, 2, 2);
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut cam = Camera::new(0.0, 0.0);
+        let mut player = player_new(0.0, 0.0);
+        player.dir = 0;
+        player.attackid_player = 3;
+        player.attack = 0; // the specific frame that sets `cam.shake = 10`.
+        player.cooldown = 20;
+        player.health = 50;
+        let mut mobs: [Mob; 0] = [];
+        let mut rng = XorShift64::new(1);
+        let y_before = player.y;
+
+        player_draw(
+            &mut player,
+            &mut mobs,
+            &mut tic,
+            &mut cam,
+            0,
+            &mut rng,
+            |_| {},
+        );
+        assert_eq!(
+            player.y, y_before,
+            "the lunge bump must fully restore itself"
+        );
+        assert_eq!(cam.shake, 10);
+
+        player_draw(
+            &mut player,
+            &mut mobs,
+            &mut tic,
+            &mut cam,
+            0,
+            &mut rng,
+            |_| {},
+        );
+        assert_eq!(player.y, y_before, "still restored after a second call");
+        assert_eq!(cam.shake, 10, "direct-set shake must not compound");
     }
 }

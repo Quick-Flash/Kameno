@@ -419,4 +419,25 @@ mod tests {
         npc_draw(&mut m, &mut tic, &cam, 31, 150.0); // player to the east
         assert_eq!(m.npc_flip, 0);
     }
+
+    /// `npc_draw` sets `m.npc_flip` (a direct `=`, not an accumulate),
+    /// gated only on `frame` and `player_x`/`m.x` — all frame-constant
+    /// under strip rendering (nothing mutates them between the several
+    /// draw calls one frame makes). Checked the same way `player_draw`'s
+    /// similar-looking mutations were in this project's draw/update
+    /// purity pass (see `project-balmung-draw-side-effects` memory):
+    /// repeated same-frame calls just re-set the same value, so this
+    /// doesn't need to move to an `*_update` fn. Proven directly rather
+    /// than trusting the reasoning alone.
+    #[test]
+    fn npc_draw_flip_is_stable_across_repeated_calls_within_one_frame() {
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let cam = Camera::new(0.0, 0.0);
+        let mut m = eril_166_new(100.0, 100.0);
+        npc_draw(&mut m, &mut tic, &cam, 1, 50.0);
+        let flip_after_one_call = m.npc_flip;
+        npc_draw(&mut m, &mut tic, &cam, 1, 50.0);
+        assert_eq!(m.npc_flip, flip_after_one_call);
+    }
 }

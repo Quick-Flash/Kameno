@@ -26,16 +26,28 @@
 //! `draw` fires every tick in practice, same assumption every other
 //! real-time game in this project (Celeste, Ardynia) already relies
 //! on. Given that, the split here is:
-//! - `tick()`: world-state mutation that doesn't already live inside a
-//!   `*_draw` function — spawn streaming, per-mob/player/projectile
-//!   `*_update` dispatch, physics, camera follow/lock, day/night
-//!   palette, dialog-box input-advance.
+//! - `tick()`: world-state mutation — spawn streaming, per-mob/player/
+//!   projectile/effect `*_update` dispatch, physics, camera follow/
+//!   lock, day/night palette, dialog-box input-advance.
 //! - `draw()`: `cls`/`map`, then every mob/projectile/effect's
-//!   `*_draw` dispatch (several of which *also* mutate — `Effect`
-//!   life-based spawns, `Breakable`'s post-death animation, a boss's
-//!   death countdown — matching the source's own "logic lives in
-//!   Draw" pattern already established in `enemies.rs`/`bosses.rs`),
-//!   HUD, cutscene bars, dialog box.
+//!   `*_draw` dispatch, HUD, cutscene bars, dialog box.
+//!
+//! **Draw functions are pure** (rendering-overhaul prep — see
+//! `project-balmung-draw-side-effects` memory,
+//! `~/.claude/plans/sharded-spinning-meadow.md`): every `*_draw`
+//! function in this dispatch either never mutates its `Mob`/`Effect`
+//! argument, or was proven safe to call several times per frame with
+//! identical inputs (self-gated via `invuln`, self-correcting
+//! bump+restore, or a plain idempotent `=` set — `player_draw`,
+//! `npc_draw`). The original source fuses update+draw for several of
+//! these (a TIC-80 idiom); this port used to mirror that exactly, but
+//! it doesn't decompose into strip/DMA-window rendering (a draw
+//! function called once per strip would fire those fused side effects
+//! several times per frame) — every genuine side effect (spawn
+//! triggers, decrementing timers, position drift) has been hoisted
+//! into the corresponding `*_update` function instead. Proven
+//! end-to-end by
+//! `tests::draw_called_multiple_times_per_frame_does_not_change_gameplay_state`.
 //!
 //! Both take a generic `tic: &mut impl Tic80`, so calling either with
 //! `Tic80Screen::state_only` (no target) is always safe — every draw
@@ -72,17 +84,18 @@
 
 use super::bosses::{
     ARCANE_BOSS_ROOM, BossTransition, RoomRect, arcane_boss_draw, arcane_boss_new,
-    arcane_boss_update, archer_boss_draw, archer_boss_new, archer_boss_update, arrow_barrage_draw,
-    falling_arrow_draw, golem_boss_new, golem_draw, golem_new, golem_update, leaf_draw,
-    lerp_proj_draw, player_crosshair_draw, rising_arrow_draw, siegfried_draw, siegfried_new,
-    siegfried_update,
+    arcane_boss_update, archer_boss_draw, archer_boss_new, archer_boss_update,
+    arrow_barrage_update, falling_arrow_draw, falling_arrow_update, golem_boss_new, golem_draw,
+    golem_new, golem_update, leaf_draw, leaf_update, lerp_proj_draw, player_crosshair_draw,
+    rising_arrow_draw, siegfried_draw, siegfried_new, siegfried_update,
 };
 use super::camera::Camera;
 use super::data;
-use super::effect::{Effect, EffectKind, curse_draw, hit_draw, wither_draw};
+use super::effect::{Effect, EffectKind, curse_draw, curse_update, hit_draw, wither_draw};
 use super::enemies::{
     blast_draw, dire_imp_new, dire_mino_new, dire_sentinel_new, imp_draw, imp_new, line_blast_draw,
-    line_blast2_draw, mino_draw, mino_new, sentinel_draw, sentinel_new,
+    line_blast_update, line_blast2_draw, line_blast2_update, mino_draw, mino_new, sentinel_draw,
+    sentinel_new,
 };
 use super::mob::{Mob, MobKind};
 use super::npc::{
@@ -91,8 +104,8 @@ use super::npc::{
     portrait_148_new, portrait_149_new, portrait_151_new, roderick_168_new, roderick_169_new,
 };
 use super::player::{
-    DropPickup, PlayerTransition, drop_draw, player_draw, player_new, player_respawn_reset,
-    player_update,
+    DropPickup, PlayerTransition, drop_draw, drop_update, player_draw, player_new,
+    player_respawn_reset, player_update,
 };
 use super::projectile::{
     Projectile, ProjectileHitEvent, ProjectileKind, projectile_draw, projectile_update,
@@ -609,6 +622,16 @@ impl GameSession {
             self.cutscene -= 1;
         }
 
+        // Placed here (unconditionally, not inside the `global_hitpause`
+        // gate above) to match this logic's previous effective timing:
+        // before this refactor it ran unconditionally during `draw_game`
+        // (which itself always runs strictly after all of `tick_game`),
+        // never gated on hitpause — moving it into `tick_game` changes
+        // *where* in the code it runs, not *when* relative to a frozen
+        // hitpause frame or *how many times* per frame. See
+        // `Self::update_effects`'s own doc comment.
+        self.update_effects(tic);
+
         if tic.btnp(7) {
             self.state = GameState::Map;
         }
@@ -916,10 +939,17 @@ impl GameSession {
                     }
                 }
                 MobKind::Golem | MobKind::GolemBoss => {
-                    let ev =
-                        golem_update(m, tic, frame, player_x, player_y, player_health, rng, |p| {
-                            Self::spawn_projectile_slot(projectiles, p)
-                        });
+                    let ev = golem_update(
+                        m,
+                        tic,
+                        frame,
+                        player_x,
+                        player_y,
+                        player_health,
+                        rng,
+                        |p| Self::spawn_projectile_slot(projectiles, p),
+                        |e| Self::spawn_effect_slot(effects, e),
+                    );
                     apply_boss_transition(idx, ev, boss, dialog, camera, tic);
                     if ev.fight_ended.is_some() {
                         save_despawn_fields(save, m.spawnx, m.spawny);
@@ -1018,7 +1048,11 @@ impl GameSession {
                         }
                     }
                 }
-                MobKind::Breakable(_) | MobKind::Tree => {
+                MobKind::Breakable(_) => {
+                    m.base_update(tic, frame);
+                    super::world_objects::breakable_update(m);
+                }
+                MobKind::Tree => {
                     m.base_update(tic, frame);
                 }
                 _ => {
@@ -1488,32 +1522,20 @@ impl GameSession {
         let kind = self.mobs[idx].kind;
         let health_price = self.save.health_buy_price;
         let stamina_price = self.save.stamina_buy_price;
-        let GameSession {
-            mobs,
-            camera,
-            rng,
-            effects,
-            ..
-        } = self;
+        let GameSession { mobs, camera, .. } = self;
         let m = &mut mobs[idx];
         match kind {
             MobKind::Imp | MobKind::DireImp => imp_draw(m, tic, camera, frame),
             MobKind::Mino | MobKind::DireMino => mino_draw(m, tic, camera, frame),
             MobKind::Sentinel | MobKind::DireSentinel => sentinel_draw(m, tic, camera, frame),
             MobKind::Golem | MobKind::GolemBoss => {
-                golem_draw(m, tic, camera, frame, player_x, player_y, rng, |e| {
-                    Self::spawn_effect_slot(effects, e)
-                });
+                golem_draw(m, tic, camera, frame, player_x, player_y);
             }
             MobKind::ArcherBoss => {
-                archer_boss_draw(m, tic, camera, frame, rng, |e| {
-                    Self::spawn_effect_slot(effects, e)
-                });
+                archer_boss_draw(m, tic, camera, frame);
             }
             MobKind::ArcaneBoss => {
-                arcane_boss_draw(m, tic, camera, frame, rng, |e| {
-                    Self::spawn_effect_slot(effects, e)
-                });
+                arcane_boss_draw(m, tic, camera, frame);
             }
             MobKind::Siegfried => siegfried_draw(m, tic, camera, frame),
             MobKind::Gate(_) | MobKind::OpenGate(_) => gate_draw(m, tic, camera),
@@ -1543,8 +1565,17 @@ impl GameSession {
         }
     }
 
-    fn draw_effects(&mut self, tic: &mut impl Tic80) {
-        let frame = self.frame;
+    /// Every `Effect`'s per-frame side effects: life countdown/removal,
+    /// pickup application, and follow-on projectile/effect spawning.
+    /// Split out of what used to be `draw_effects` (rendering overhaul
+    /// prep — see `project-balmung-draw-side-effects` memory / design
+    /// doc §19 risk #1): those side effects used to run once per
+    /// *draw* call, harmless under the old always-exactly-once-per-frame
+    /// full-framebuffer draw, but would multiply under strip rendering
+    /// (draw called several times per frame). Called once per frame
+    /// from `tick_game`, not from `draw`. [`Self::draw_effects`] is now
+    /// pixel-only and safe to call any number of times.
+    fn update_effects(&mut self, tic: &mut impl Tic80) {
         let player_x = self.player.x;
         let player_y = self.player.y;
         for i in 0..MAX_EFFECTS {
@@ -1554,29 +1585,27 @@ impl GameSession {
             let mut pickup: Option<DropPickup> = None;
             let mut extra_projectile: Option<Projectile> = None;
             match e.kind {
-                EffectKind::Hit => hit_draw(&e, tic, &self.camera),
-                EffectKind::Curse => curse_draw(&mut e, tic, &self.camera),
-                EffectKind::Wither => wither_draw(&e, tic, &self.camera),
+                EffectKind::Hit => {}
+                EffectKind::Curse => curse_update(&mut e),
+                EffectKind::Wither => {}
                 EffectKind::LineBlast => {
-                    extra_projectile = line_blast_draw(&e, tic, &self.camera);
+                    extra_projectile = line_blast_update(&e, tic);
                 }
                 EffectKind::LineBlast2 => {
-                    line_blast2_draw(&e, tic, &self.camera, |p| {
+                    line_blast2_update(&e, tic, |p| {
                         Self::spawn_projectile_slot(&mut self.projectiles, p)
                     });
                 }
-                EffectKind::Leaf => leaf_draw(&mut e, tic, &self.camera),
-                EffectKind::PlayerCrosshair => {
-                    player_crosshair_draw(&e, tic, &self.camera, player_x, player_y);
-                }
-                EffectKind::RisingArrow => rising_arrow_draw(&e, tic, &self.camera),
+                EffectKind::Leaf => leaf_update(&mut e),
+                EffectKind::PlayerCrosshair => {}
+                EffectKind::RisingArrow => {}
                 EffectKind::FallingArrow => {
-                    extra_projectile = falling_arrow_draw(&e, tic, &self.camera);
+                    extra_projectile = falling_arrow_update(&e, tic);
                 }
                 EffectKind::ArrowBarrage => {
                     let mut spawned: [Option<Effect>; 4] = core::array::from_fn(|_| None);
                     let mut n = 0;
-                    arrow_barrage_draw(&e, player_x, player_y, &mut self.rng, |ne| {
+                    arrow_barrage_update(&e, player_x, player_y, &mut self.rng, |ne| {
                         if n < spawned.len() {
                             spawned[n] = Some(ne);
                             n += 1;
@@ -1586,12 +1615,12 @@ impl GameSession {
                         Self::spawn_effect_slot(&mut self.effects, s);
                     }
                 }
-                EffectKind::LerpProj => lerp_proj_draw(&e, tic, &self.camera, frame),
+                EffectKind::LerpProj => {}
                 EffectKind::HeartDrop
                 | EffectKind::CoinSmall
                 | EffectKind::CoinMedium
                 | EffectKind::CoinLarge => {
-                    pickup = drop_draw(&mut e, tic, &self.camera, player_x, player_y);
+                    pickup = drop_update(&mut e, tic, player_x, player_y);
                 }
                 EffectKind::Crosshair | EffectKind::FogCloud | EffectKind::Shine => {}
             }
@@ -1614,6 +1643,40 @@ impl GameSession {
             } else {
                 e.life -= 1;
                 self.effects[i] = Some(e);
+            }
+        }
+    }
+
+    /// Pixel-only: every active `Effect`'s `*_draw` dispatch, no
+    /// mutation, no spawning, no life countdown (that's
+    /// [`Self::update_effects`], called once per frame elsewhere). Safe
+    /// to call any number of times per frame — required for eventual
+    /// strip rendering, see [`Self::update_effects`]'s own doc comment.
+    fn draw_effects(&self, tic: &mut impl Tic80) {
+        let frame = self.frame;
+        let player_x = self.player.x;
+        let player_y = self.player.y;
+        for slot in self.effects.iter() {
+            let Some(e) = slot else { continue };
+            match e.kind {
+                EffectKind::Hit => hit_draw(e, tic, &self.camera),
+                EffectKind::Curse => curse_draw(e, tic, &self.camera),
+                EffectKind::Wither => wither_draw(e, tic, &self.camera),
+                EffectKind::LineBlast => line_blast_draw(e, tic, &self.camera),
+                EffectKind::LineBlast2 => line_blast2_draw(e, tic, &self.camera),
+                EffectKind::Leaf => leaf_draw(e, tic, &self.camera),
+                EffectKind::PlayerCrosshair => {
+                    player_crosshair_draw(e, tic, &self.camera, player_x, player_y);
+                }
+                EffectKind::RisingArrow => rising_arrow_draw(e, tic, &self.camera),
+                EffectKind::FallingArrow => falling_arrow_draw(e, tic, &self.camera),
+                EffectKind::ArrowBarrage => {}
+                EffectKind::LerpProj => lerp_proj_draw(e, tic, &self.camera, frame),
+                EffectKind::HeartDrop
+                | EffectKind::CoinSmall
+                | EffectKind::CoinMedium
+                | EffectKind::CoinLarge => drop_draw(e, tic, &self.camera),
+                EffectKind::Crosshair | EffectKind::FogCloud | EffectKind::Shine => {}
             }
         }
     }
@@ -2971,5 +3034,84 @@ mod tests {
                 session.draw(&mut tic, (0, VISIBLE_H));
             }
         }
+    }
+
+    /// The capstone proof for this project's draw/update purity pass
+    /// (see `project-balmung-draw-side-effects` memory and this file's
+    /// own module doc "tick/draw split" section): runs two identical
+    /// sessions (same seed, same scripted input) for several hundred
+    /// frames, one calling `draw` once per `tick` (today's real usage)
+    /// and one calling it three times per `tick` (simulating strip
+    /// rendering's several-draws-per-frame pattern) — every `*_draw`
+    /// function in this file's dispatch is now either pure or verified
+    /// idempotent (see the per-function tests throughout this module),
+    /// so both sessions should reach byte-comparable gameplay state:
+    /// same player health/position/money/deaths, same total mob health
+    /// (would diverge if any hit/spawn/timer fired extra times).
+    #[test]
+    fn draw_called_multiple_times_per_frame_does_not_change_gameplay_state() {
+        fn run(draws_per_tick: u32) -> GameSession {
+            let mut state = Tic80State::new();
+            let save = BalmungSaveData::default();
+            let mut session = GameSession::new(save, 42);
+            {
+                let mut tic = Tic80Screen::state_only(&mut state);
+                session.start(&mut tic);
+            }
+            for frame in 0..600u32 {
+                let buttons: u8 = match frame % 20 {
+                    0..=4 => 1 << 3,   // right
+                    5..=9 => 1 << 1,   // down
+                    10 => 1 << 5,      // confirm/attack
+                    11..=14 => 1 << 4, // block
+                    _ => 0,
+                };
+                state.set_buttons_raw(buttons);
+                {
+                    let mut tic = Tic80Screen::state_only(&mut state);
+                    session.tick(&mut tic);
+                }
+                for _ in 0..draws_per_tick {
+                    let mut tic = Tic80Screen::state_only(&mut state);
+                    session.draw(&mut tic, (0, VISIBLE_H));
+                }
+            }
+            session
+        }
+
+        let single = run(1);
+        let strip_like = run(3);
+
+        assert_eq!(single.player.health, strip_like.player.health);
+        assert_eq!(single.player.x, strip_like.player.x);
+        assert_eq!(single.player.y, strip_like.player.y);
+        assert_eq!(single.money, strip_like.money);
+        assert_eq!(single.deaths, strip_like.deaths);
+        let total_mob_health = |s: &GameSession| -> i32 { s.mobs.iter().map(|m| m.health).sum() };
+        assert_eq!(total_mob_health(&single), total_mob_health(&strip_like));
+    }
+
+    /// `GameSession` is embedded directly (not boxed) in `ActiveGame`
+    /// (`crates/games/src/host.rs`), which is itself embedded directly
+    /// in `GamesHost`, which is embedded in `UiRenderer` — a local
+    /// variable in `display_task` (`src/tasks/display.rs`) that's held
+    /// across `.await` points, so the whole chain lands in that task's
+    /// statically-sized future (counted in the linker's reported RAM
+    /// usage, not a hidden extra cost). Measured on the host target
+    /// (x86_64) as 17,280 bytes as of this writing — the real
+    /// embedded-target size will differ slightly (different alignment/
+    /// padding rules) but should be the same order of magnitude. Bound
+    /// generous relative to that measurement; if this ever fails,
+    /// something grew a lot and it's worth checking why before assuming
+    /// it's fine, given this project's history of RAM-driven crashes
+    /// (see `project-rendering-overhaul` memory, Section 3 of the
+    /// design doc).
+    #[test]
+    fn game_session_size_is_known_and_bounded() {
+        let size = core::mem::size_of::<GameSession>();
+        assert!(
+            size < 24_000,
+            "GameSession grew to {size} bytes (was ~17,280) — see this test's own doc comment"
+        );
     }
 }

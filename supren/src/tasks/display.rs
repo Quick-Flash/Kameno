@@ -44,11 +44,15 @@ static mut FRAMEBUF_B: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 // to one 16-row window — see the main loop's `wants_strip_render` branch.
 // `STRIP_HEIGHT` is a tunable choice, not a load-bearing constant (Section
 // 5's "a strip is one DMA-window choice, not the design" framing) —
-// 320 % 32 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
-// last window to special-case.  32 rows halves the strip count (10 vs 20)
-// and saves ~2.5 ms/frame of per-strip SPI address-window overhead while
-// only costing 15 KB more RAM (30 KB total vs 307 KB for two framebuffers).
-const STRIP_HEIGHT: usize = 32;
+// 320 % 80 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
+// last window to special-case.  Retuned 32 -> 80 after on-device A/B
+// testing (design doc Section 7.4 item 4): measured CPU on the scrolling
+// hardware settings page dropped from ~67% to ~50%.  Costs more RAM per
+// strip buffer (2 * 240 * 80 * 2 = 76.8 KB total vs 30 KB at 32 rows),
+// accepted because the two full-screen `FRAMEBUF_A`/`FRAMEBUF_B` below
+// are slated for removal once every page has migrated to strip
+// rendering, which will free far more RAM than this costs.
+const STRIP_HEIGHT: usize = 80;
 const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },
@@ -433,6 +437,8 @@ pub async fn display_task(
             let blink_dirty = renderer.strip_blink_changed();
             // Benchmark mode: About page forces continuous rendering so
             // the defmt log shows raw strip throughput (render + SPI).
+            // Intentional — a baseline measurement for a near-empty
+            // full-screen update. Leave this on until told to remove it.
             let strip_bench = renderer.is_about_page();
 
             if renderer.should_render_strip()
@@ -452,9 +458,16 @@ pub async fn display_task(
                     renderer.strip_dirty_rows()
                 };
                 let first_strip = (dirty_y0 / STRIP_HEIGHT as i32).max(0) as usize;
-                let last_strip =
-                    (((dirty_y1 + STRIP_HEIGHT as i32 - 1) / STRIP_HEIGHT as i32) as usize)
-                        .min(NUM_STRIPS);
+                let last_strip = (((dirty_y1 + STRIP_HEIGHT as i32 - 1) / STRIP_HEIGHT as i32)
+                    as usize)
+                    .min(NUM_STRIPS);
+
+                // Rendering overhaul Phase 8: one-time per-frame prep
+                // (currently just rebuilds SettingsGroup's descriptor
+                // cache) — must run before the per-strip loop, never
+                // once per strip. See `UiRenderer::prepare_strip_frame`'s
+                // own doc comment.
+                renderer.prepare_strip_frame();
 
                 let frame_t0 = embassy_time::Instant::now();
                 let mut cpu_render_us: u64 = 0;
@@ -530,7 +543,9 @@ pub async fn display_task(
                         render_us_accum / tick_render_sample_count as u64,
                         strip_cpu_us_accum / tick_render_sample_count as u64,
                         (render_us_accum - strip_cpu_us_accum) / tick_render_sample_count as u64,
-                        (1_000_000u64 * tick_render_sample_count as u64).checked_div(render_us_accum).unwrap_or(0),
+                        (1_000_000u64 * tick_render_sample_count as u64)
+                            .checked_div(render_us_accum)
+                            .unwrap_or(0),
                         strips_rendered,
                         NUM_STRIPS,
                     );
@@ -545,7 +560,6 @@ pub async fn display_task(
             // returns to the ping-pong path below.
             pending_dirty_rows = None;
         } else {
-
             if single_buffer {
                 // Single-buffer list mode: render the page into one fixed buffer
                 // and transmit its dirty band sequentially (no ping-pong). The
@@ -635,63 +649,62 @@ pub async fn display_task(
                     (&framebuf_a[..], &mut framebuf_b[..])
                 };
 
-                let ((), new_dirty_rows): ((), Option<(i32, i32)>) =
-                    embassy_futures::join::join(
-                        async {
-                            let Some((y0, y1)) = pending_dirty_rows else {
-                                return;
-                            };
-                            let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
-                            let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
-                            let height = y1.saturating_sub(y0);
-                            if height == 0 {
-                                return;
-                            }
-                            let stride = DISPLAY_WIDTH as usize * 2;
-                            let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
-                            disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
-                                .await;
-                        },
-                        async {
-                            let render_t0 = embassy_time::Instant::now();
-                            let dirty = {
-                                let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
-                                    &mut *back_storage,
-                                    DISPLAY_WIDTH as usize,
-                                    DISPLAY_HEIGHT as usize,
-                                );
-                                renderer.render(
-                                    &mut back_fbuf,
-                                    back_is_a,
-                                    &last_cpu_stats,
-                                    cpu_stats_updated,
-                                    &style,
-                                    canvas_color,
-                                    settings.animation_time_ms,
-                                )
-                            };
-                            render_us_accum += render_t0.elapsed().as_micros();
-                            if let Some(t) = renderer.balmung_draw_timings() {
-                                balmung_tile_clear_us_accum += t.tile_clear_us as u64;
-                                balmung_map_blit_us_accum += t.map_blit_us as u64;
-                                balmung_entities_us_accum += t.entities_us as u64;
-                                balmung_hud_us_accum += t.hud_us as u64;
-                                balmung_sample_count += 1;
-                            }
-                            // In-place row recolor for an in-view selection move —
-                            // applied to the raw back-buffer bytes instead of
-                            // re-rendering any text (see `RowSwap`).
-                            if let Some(swap) = renderer.take_row_swap() {
-                                swap.apply(
-                                    back_storage,
-                                    DISPLAY_WIDTH as usize,
-                                    DISPLAY_HEIGHT as usize,
-                                );
-                            }
-                            dirty
-                        },
-                    )
-                    .await;
+                let ((), new_dirty_rows): ((), Option<(i32, i32)>) = embassy_futures::join::join(
+                    async {
+                        let Some((y0, y1)) = pending_dirty_rows else {
+                            return;
+                        };
+                        let y0 = y0.clamp(0, DISPLAY_HEIGHT) as u16;
+                        let y1 = y1.clamp(0, DISPLAY_HEIGHT) as u16;
+                        let height = y1.saturating_sub(y0);
+                        if height == 0 {
+                            return;
+                        }
+                        let stride = DISPLAY_WIDTH as usize * 2;
+                        let bytes = &front_bytes[y0 as usize * stride..y1 as usize * stride];
+                        disp.show_raw_data(0, y0, DISPLAY_WIDTH as u16, height, bytes)
+                            .await;
+                    },
+                    async {
+                        let render_t0 = embassy_time::Instant::now();
+                        let dirty = {
+                            let mut back_fbuf = RawFrameBuf::<Rgb565, _>::new(
+                                &mut *back_storage,
+                                DISPLAY_WIDTH as usize,
+                                DISPLAY_HEIGHT as usize,
+                            );
+                            renderer.render(
+                                &mut back_fbuf,
+                                back_is_a,
+                                &last_cpu_stats,
+                                cpu_stats_updated,
+                                &style,
+                                canvas_color,
+                                settings.animation_time_ms,
+                            )
+                        };
+                        render_us_accum += render_t0.elapsed().as_micros();
+                        if let Some(t) = renderer.balmung_draw_timings() {
+                            balmung_tile_clear_us_accum += t.tile_clear_us as u64;
+                            balmung_map_blit_us_accum += t.map_blit_us as u64;
+                            balmung_entities_us_accum += t.entities_us as u64;
+                            balmung_hud_us_accum += t.hud_us as u64;
+                            balmung_sample_count += 1;
+                        }
+                        // In-place row recolor for an in-view selection move —
+                        // applied to the raw back-buffer bytes instead of
+                        // re-rendering any text (see `RowSwap`).
+                        if let Some(swap) = renderer.take_row_swap() {
+                            swap.apply(
+                                back_storage,
+                                DISPLAY_WIDTH as usize,
+                                DISPLAY_HEIGHT as usize,
+                            );
+                        }
+                        dirty
+                    },
+                )
+                .await;
 
                 pending_dirty_rows = new_dirty_rows;
                 back_is_a = !back_is_a;

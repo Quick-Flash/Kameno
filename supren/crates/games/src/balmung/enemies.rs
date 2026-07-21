@@ -309,11 +309,11 @@ pub fn line_blast_new(x1: f32, y1: f32, dx: f32, dy: f32, dmg: i32, freq: i32) -
     e
 }
 
-/// balmung.lua:1533-1545 `LineBlast.Draw` — flashes a warning line,
-/// then (from `life<50` on, every `freq` frames) spawns a `Blast`
-/// walking along it. Returns the `Blast` to add to the projectile list,
-/// if this call spawned one.
-pub fn line_blast_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) -> Option<Projectile> {
+/// balmung.lua:1533-1545 `LineBlast.Draw`'s pixel-only half — flashes a
+/// warning line. The `Blast`-spawning half is [`line_blast_update`],
+/// called once per frame from `GameSession::update_effects`. See
+/// `curse_draw`'s doc comment (`effect.rs`) for why this split exists.
+pub fn line_blast_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     let d = util::clamp(1.0 - e.life as f32 / 50.0, 0.0, 1.0);
     let d2 = util::clamp(4.0 - e.life as f32 / 20.0, 0.0, 1.0);
     if (e.life / 2) % 2 == 1 {
@@ -325,6 +325,15 @@ pub fn line_blast_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) -> Option
             15,
         );
     }
+}
+
+/// balmung.lua:1533-1545 `LineBlast.Draw`'s spawn half (from `life<50`
+/// on, every `freq` frames spawns a `Blast` walking along the line),
+/// hoisted out so it only ever fires once per frame. `tic` is only for
+/// `sfx` (a no-op in this project, kept for structural fidelity — see
+/// `line_blast_draw`'s own former body).
+pub fn line_blast_update(e: &Effect, tic: &mut impl Tic80) -> Option<Projectile> {
+    let d = util::clamp(1.0 - e.life as f32 / 50.0, 0.0, 1.0);
     if e.life < 50 && e.freq > 0 && e.life % e.freq == 1 {
         let mut b = blast_new(e.x + e.dx * d, e.y + e.dy * d);
         b.damage = e.dmg;
@@ -345,17 +354,11 @@ pub fn line_blast2_new(x1: f32, y1: f32, dx: f32, dy: f32, dmg: i32) -> Effect {
     e
 }
 
-/// balmung.lua:1554-1567 `LineBlast2.Draw`. `spawn` is called once per
-/// `Blast` along the line on the final frame — unlike every other
-/// spawn-a-projectile behavior in this phase (which return at most one
-/// `Option`), a single `dire` Sentinel volley can spawn several at
-/// once, so this needs a callback instead.
-pub fn line_blast2_draw(
-    e: &Effect,
-    tic: &mut impl Tic80,
-    cam: &Camera,
-    mut spawn: impl FnMut(Projectile),
-) {
+/// balmung.lua:1554-1567 `LineBlast2.Draw`'s pixel-only half — the
+/// warning line. The spawn half is [`line_blast2_update`], called once
+/// per frame from `GameSession::update_effects`. See `curse_draw`'s doc
+/// comment (`effect.rs`) for why this split exists.
+pub fn line_blast2_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     if (e.life / 2) % 2 == 1 {
         tic.line(
             (e.x - cam.x) as i32,
@@ -365,6 +368,15 @@ pub fn line_blast2_draw(
             6,
         );
     }
+}
+
+/// balmung.lua:1554-1567 `LineBlast2.Draw`'s spawn half — `spawn` is
+/// called once per `Blast` along the line on the final frame — unlike
+/// every other spawn-a-projectile behavior in this phase (which return
+/// at most one `Option`), a single `dire` Sentinel volley can spawn
+/// several at once, so this needs a callback instead. Hoisted out so
+/// it only ever fires once per frame.
+pub fn line_blast2_update(e: &Effect, tic: &mut impl Tic80, mut spawn: impl FnMut(Projectile)) {
     if e.life == 1 {
         tic.sfx(10);
         let len = util::sqrt(e.dx * e.dx + e.dy * e.dy);
@@ -673,7 +685,7 @@ mod tests {
         let mut tic = Tic80Screen::state_only(&mut state);
         let mut e = line_blast_new(0.0, 0.0, 80.0, 0.0, 6, 8);
         e.life = 49; // 49 % 8 == 1: should spawn
-        let spawned = line_blast_draw(&e, &mut tic, &cam());
+        let spawned = line_blast_update(&e, &mut tic);
         assert!(spawned.is_some());
         assert_eq!(spawned.unwrap().damage, 6);
     }
@@ -684,7 +696,22 @@ mod tests {
         let mut tic = Tic80Screen::state_only(&mut state);
         let mut e = line_blast_new(0.0, 0.0, 80.0, 0.0, 6, 8);
         e.life = 79; // still well above the life<50 gate
-        assert!(line_blast_draw(&e, &mut tic, &cam()).is_none());
+        assert!(line_blast_update(&e, &mut tic).is_none());
+    }
+
+    #[test]
+    fn line_blast_draw_never_spawns_regardless_of_life() {
+        // Purity check: the pixel-only half must never spawn, matching
+        // this project's rendering-overhaul prep (see
+        // `project-balmung-draw-side-effects` memory) — safe to call
+        // any number of times per frame with no side effect.
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut e = line_blast_new(0.0, 0.0, 80.0, 0.0, 6, 8);
+        e.life = 49;
+        line_blast_draw(&e, &mut tic, &cam());
+        line_blast_draw(&e, &mut tic, &cam());
+        assert_eq!(e.life, 49, "draw must never mutate the effect");
     }
 
     #[test]
@@ -695,7 +722,7 @@ mod tests {
         e.life = 1;
         let mut count = 0;
         let mut all_correct_damage = true;
-        line_blast2_draw(&e, &mut tic, &cam(), |p| {
+        line_blast2_update(&e, &mut tic, |p| {
             count += 1;
             all_correct_damage &= p.damage == 6;
         });
@@ -710,7 +737,7 @@ mod tests {
         let mut e = line_blast2_new(0.0, 0.0, 30.0, 0.0, 6);
         e.life = 10;
         let mut count = 0;
-        line_blast2_draw(&e, &mut tic, &cam(), |_| count += 1);
+        line_blast2_update(&e, &mut tic, |_| count += 1);
         assert_eq!(count, 0);
     }
 

@@ -195,6 +195,12 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// cached glyph shapes are valid regardless of which page drew them
     /// (the cache key is just `(font_id, char)`, not page-specific).
     glyph_cache: alt_common::AltGlyphCache,
+    /// Rendering overhaul Phase 8: per-frame descriptor-lookup cache for
+    /// `alt_settings_group`'s strip-render path — see
+    /// `alt_settings_group::SgrpStripCache`'s own doc comment. Rebuilt
+    /// once per strip-render frame ([`UiRenderer::prepare_strip_frame`]),
+    /// read (not recomputed) by every strip call in that frame.
+    sgrp_strip_cache: alt_settings_group::SgrpStripCache,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
     games_focus: FocusState<12>,
@@ -309,6 +315,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             calib_wizard: None,
             alt_menu_anim: alt_common::AltMenuAnim::new(alt_nav_menu::ITEM_COUNT),
             glyph_cache: alt_common::AltGlyphCache::new(),
+            sgrp_strip_cache: alt_settings_group::SgrpStripCache::new(),
             menu_focus: FocusState::new(),
             settings_focus: FocusState::new(),
             games_focus: FocusState::new(),
@@ -1374,15 +1381,40 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     /// Returns `true` when the current page is `About` — used by the
     /// display task's benchmark mode to force continuous strip rendering
-    /// so the defmt log shows raw render+SPI throughput.
+    /// so the defmt log shows raw render+SPI throughput. Intentional,
+    /// kept on purpose as a baseline measurement for a near-empty full
+    /// screen update — do not remove until told to.
     pub fn is_about_page(&self) -> bool {
         matches!(self.menu_system.current_page, MenuState::About)
+    }
+
+    /// Rendering overhaul Phase 8: per-strip-render-frame preparation —
+    /// call once, before the display task's per-strip loop starts (i.e.
+    /// before the first [`UiRenderer::render_strip_window`] call for this
+    /// frame), never once per strip. Currently only `SettingsGroup`
+    /// needs this (rebuilds `sgrp_strip_cache` — see
+    /// `alt_settings_group::SgrpStripCache`'s own doc comment for why);
+    /// every other page is a no-op here.
+    pub fn prepare_strip_frame(&mut self) {
+        if let MenuState::SettingsGroup(g) = self.menu_system.current_page {
+            let total =
+                alt_settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
+            alt_settings_group::rebuild_strip_cache(
+                &mut self.sgrp_strip_cache,
+                self.descriptor_table,
+                g,
+                self.sgrp_category,
+                total,
+            );
+        }
     }
 
     /// Renders one strip/DMA window of the current alt-UI page — dispatches
     /// to each page's own `render_strip` based on `current_page`. Only
     /// meaningful while [`UiRenderer::wants_strip_render`] is true; the
-    /// caller (the display task) is expected to check that first.
+    /// caller (the display task) is expected to check that first. Callers
+    /// must call [`UiRenderer::prepare_strip_frame`] once before the
+    /// first call for a given frame.
     pub fn render_strip_window<D: RawPixelBytes>(
         &mut self,
         display: &mut D,
@@ -1434,12 +1466,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::About => {
-                alt_about::render_strip(
-                    display,
-                    &mut self.glyph_cache,
-                    window_y0,
-                    window_height,
-                );
+                alt_about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
             }
             MenuState::MainMenu => {
                 alt_main_menu::render_strip::<_, TASKS, CORES>(
@@ -1470,17 +1497,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::SettingsGroup(g) => {
                 let selected = self.alt_menu_anim.selected();
                 let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                let total = alt_settings_group::item_count(
-                    self.descriptor_table,
-                    g,
-                    self.sgrp_category,
-                );
+                let total =
+                    alt_settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
                 let cursor_blink_on = self.sgrp_edit_char_selected
-                    || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
-                        .is_multiple_of(2);
+                    || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500).is_multiple_of(2);
                 alt_settings_group::render_strip(
                     display,
                     &mut self.glyph_cache,
+                    &self.sgrp_strip_cache,
                     g,
                     self.sgrp_category,
                     self.descriptor_table,
@@ -1523,8 +1547,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             return true;
         }
         let page_id = self.menu_system.current_page.page_id();
-        self.buffer_page_kind[0] != Some(page_id)
-            || self.buffer_page_kind[1] != Some(page_id)
+        self.buffer_page_kind[0] != Some(page_id) || self.buffer_page_kind[1] != Some(page_id)
     }
 
     /// Returns true exactly once per cursor-blink toggle (every 500ms)
@@ -1536,8 +1559,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             return false;
         }
         let blink_on = self.sgrp_edit_char_selected
-            || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
-                .is_multiple_of(2);
+            || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500).is_multiple_of(2);
         let changed = blink_on != self.strip_last_blink;
         self.strip_last_blink = blink_on;
         changed
@@ -1574,16 +1596,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         match self.menu_system.current_page {
             MenuState::About => (title_y0, title_y1),
             MenuState::MainMenu => (0, DISPLAY_HEIGHT),
-            MenuState::Menu
-            | MenuState::Settings
-            | MenuState::Games
-            | MenuState::ProfileSelect => {
+            MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
                 let selected = self.alt_menu_anim.selected();
                 let (pos, bounce) = self.alt_menu_anim.positions_scaled();
                 let item_count = self.alt_menu_anim.item_count();
-                let (item_y0, item_y1) = alt_common::occupied_band(
-                    item_count, selected, pos, bounce,
-                );
+                let (item_y0, item_y1) =
+                    alt_common::occupied_band(item_count, selected, pos, bounce);
                 (item_y0.min(title_y0), item_y1.max(title_y1))
             }
             MenuState::SettingsGroup(_) => {

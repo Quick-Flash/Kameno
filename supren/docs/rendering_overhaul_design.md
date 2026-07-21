@@ -1137,6 +1137,17 @@ premise is "think about this more carefully before building it again":
    strip or restructuring the games' own draw calls. Needs a working
    prototype against Balmung specifically (the most render-cost-heavy
    game) before claiming this generalizes to all 11 games.
+   **Partial progress**: a concrete, more specific blocker was found
+   and fixed first — Balmung's `*_draw` functions had real gameplay
+   side effects fused in (hit detection, RNG-driven spawning, timer
+   decrements — the source's own fused update+draw idiom), which would
+   have multiplied under repeated per-strip draw calls regardless of
+   scanline order. That's now resolved (every draw function is pure or
+   proven idempotent under repeated same-frame calls, verified by an
+   end-to-end 600-frame test) — see `project-balmung-draw-side-effects`
+   memory and `~/.claude/plans/sharded-spinning-meadow.md`. The
+   scanline-order decomposition itself (actually wiring Balmung's draw
+   calls into strip windows) is still not attempted.
 2. **Real per-strip CPU cost is unmeasured** (Section 13) — the
    estimate that per-strip work fits inside the per-strip DMA window
    assumes caching removes most of the redundant per-strip background
@@ -1638,3 +1649,361 @@ settings page adds ~10,800 µs on top of that for item processing.
 
 These are the planned targets for Phase 8 (per-frame pre-computation
 and strip-level culling).
+
+### 7.4 Phase 8 progress: item 1 done, items 2-4 deliberately deferred
+
+**Item 1 (`nth_writable`/`nth_in_category`/`categories` hoisted to
+once-per-frame): done.** `alt_settings_group::SgrpStripCache` holds the
+resolved descriptor-per-item and category-list lookups for one
+strip-render frame; `UiRenderer::prepare_strip_frame()` (a new method,
+called once by the display task right before its per-strip loop, never
+inside it) rebuilds the cache once, and every `render_strip` call in
+that frame reads it instead of re-scanning. Falls back to the direct
+(uncached) lookup if the cache wasn't built for the exact
+`(group_id, category)` being rendered — a defensive path that should
+never trigger given the call ordering, but degrades to "slower," never
+"wrong," if it ever does. Verified via a new test
+(`strip_render_with_and_without_the_cache_match_exactly`) proving a
+full-screen render assembled from real strip windows with a properly
+rebuilt cache is byte-identical to the same assembly with a stale/empty
+cache (which always falls back) — the same "cache changes speed, never
+output" property this project has verified for every other cache
+(`GlyphCache`, `PatchCache`).
+
+**Honest caveat**: the real descriptor table this session measured is
+small (12 entries total across all setting groups today), so this
+specific scan's absolute cost is likely modest — implemented because it
+was named as a real, profiler-identified target and the fix carries no
+correctness risk, not because independent re-measurement confirmed a
+large win at today's table size. If the descriptor table grows
+substantially later, this is exactly the kind of fix that starts
+mattering more.
+
+**Item 2 (caching formatted *values*) deliberately not done** — see
+`SgrpStripCache`'s own doc comment: `fmt_value`/`fmt_edit_value` are
+cheap string formatting, not table scans, and the editing row's
+formatted value depends on `edit_bytes`, which has no natural
+per-frame invalidation hook in this cache's current shape. Not worth
+the added complexity for what §7.3 itself frames as a much smaller cost
+than item 1's scan.
+
+**Items 3-4 (background-blit skipping for content-free strips;
+STRIP_HEIGHT retuning) deliberately not attempted this round** — both
+carry real visual-correctness risk this session can't verify (no
+hardware access): item 3 specifically requires per-strip (not just
+per-band) dirty tracking to be safe — naively skipping a blit while
+still transmitting that strip would send stale/wrong pixels to the
+panel, not just waste CPU. Left for a round with on-device verification
+available at each step, matching this project's own established
+discipline for anything that could show as visual corruption rather
+than a caught-by-tests logic bug.
+
+### 7.5 Real on-device measurement after item 1: background blit confirmed as the dominant cost, made cheaper
+
+User measured the About-page benchmark (§7's "continuous 10/10 strips"
+mode — intentionally kept on as a controlled baseline for a near-empty
+full-screen update, **not** removed) after item 1 landed: CPU load
+33%→40%. Since item 1 only touches `SettingsGroup` (a no-op for every
+other page), this wasn't a regression from that change — it's a real
+measurement confirming §7.3's own finding that the background blit
+dominates a strip-render frame's cost, now precisely quantified for the
+continuous-full-redraw case.
+
+**Fix**: `blit_background_rows`/`blit_background_rows_windowed`
+(`alt_common.rs`) did one `copy_from_slice` **per row** (32 calls per
+strip at today's `STRIP_HEIGHT`). Both `BACKGROUND` (the source image)
+and every real destination buffer (`StripBuffer`, `FRAMEBUF_A`/`B`) lay
+consecutive rows out with no gap — `dst_stride == row_len` always, in
+every real call site — so the whole `[y0, y1)` band is one contiguous
+run on *both* sides, not 32 separate ones. Both functions now detect
+this (checking `dst_stride == row_len`, falling back to the original
+row-by-row loop for any hypothetical narrower buffer — not exercised by
+any real caller today, but kept correct rather than assumed away) and
+issue a single `copy_from_slice` for the whole band instead of one per
+row. Pure algorithmic change, zero behavior difference — verified via
+every existing byte-identical regression test across every alt-UI page
+(all use one of these two functions) plus the strip-stitching
+correctness test, all still passing unchanged. RAM/FLASH unaffected (no
+new storage, just fewer, larger copies).
+
+**Confirmed on hardware**: user re-measured after this change — CPU
+down, FPS up. The bulk-copy blit is a real win, not just a theoretical
+one.
+
+### 7.6 Translucent selection-bar blend: division replaced with a precomputed lookup table
+
+Same "batch the redundant per-pixel work" pattern, applied to
+`draw_translucent_bar`/`draw_translucent_bar_windowed` (`alt_common.rs`)
+— the selection/editing-row highlight, called once per animating frame
+for whichever row is selected. Unlike the background blit, this is a
+genuine per-pixel blend (reads the existing pixel, computes a weighted
+average with the tint, writes it back), not a plain copy, so it can't
+be reduced to a bulk `copy_from_slice` — but the blend math (2
+multiplies + a division, per channel, per pixel — up to ~5,000+ pixels
+for a full-width row) doesn't need to be redone from scratch for every
+pixel either, since RGB565's channels are only 5/6/5 bits wide (32+64+32
+= 128 total possible input values).
+
+**Fix**: new `BlendTables` type precomputes all 128 possible per-channel
+blend results **once per bar** (via the *exact same* formula the old
+per-pixel code used — a precomputed table of a real division's results,
+not an approximation of division), then every pixel in the bar does 3
+table lookups instead of 2 multiplies + a division. Verified bit-for-bit
+identical to the original formula via an exhaustive test sweeping the
+*entire* RGB565 domain (65,536 raw pixel values) against both alpha
+values this codebase uses and a non-black tint (every real caller today
+uses `Rgb565::BLACK`, but the table isn't given a black-specific
+shortcut — it stays correct for any tint). All existing byte-identical
+regression tests (every list page's selected-row rendering exercises
+this) still pass unchanged. RAM/FLASH essentially unaffected — the
+table is a small transient stack value (~128 bytes), not a static.
+
+Re-measured on hardware: no measurable CPU/FPS difference from this
+change alone ("basically the same performance"). Kept — it's verified
+correct, harmless, and removes real per-pixel division work — but it
+isn't the win the background blit was. Consistent with this page's own
+`ANIM_SCALE` finding in §7.7 below: not every arithmetic-reduction
+target shows up in the measured numbers, since some of what looks
+expensive at the source level (a division) is already cheap at the
+instruction level (RGB565 blend here was a *real* division being
+replaced, unlike `ANIM_SCALE`'s power-of-2 case — so this result argues
+the remaining cost lives elsewhere, likely the sheer pixel/glyph
+*volume* moved per frame, not the per-pixel arithmetic).
+
+### 7.7 Per-item Y-position caching: same pattern as item 1, same modest expectation
+
+`alt_settings_group::render_strip`'s per-item loop recomputed each
+row's Y position — `CENTER_Y + (item_pos - pos) * ROW_HEIGHT /
+ANIM_SCALE` — from scratch on every strip call, for every item, even
+though `position_scaled`/`bounce_position_scaled`/`selected` (the only
+per-frame-varying inputs) are constant across all ~10 strip calls in a
+frame. Same redundant-per-strip-work shape item 1 (descriptor lookups)
+already fixed.
+
+**Fix**: `SgrpStripCache` gained a `y_positions: Vec<i32, MAX_SGRP_ITEMS>`
+field, computed once in `rebuild_strip_cache` (now also takes
+`position_scaled`/`bounce_position_scaled`/`selected`) and validated
+against a separate `built_for_pos` key (distinct from `built_for`'s
+`(group_id, category)`, since position/selection change every animating
+frame even when the page doesn't). `render_strip` reads the cached Y
+when valid, falls back to the original inline formula otherwise —
+same "degrade to slower, never wrong" discipline as the rest of
+`SgrpStripCache`. Verified via the existing
+`strip_render_with_and_without_the_cache_match_exactly` test (extended
+to pass the new params) — byte-identical output with a properly
+rebuilt cache vs. the always-fallback path.
+
+Before implementing, checked whether this was worth doing at all:
+`ANIM_SCALE` (from the `matrix_gui` crate) is `1024`, a power of 2, so
+`x / ANIM_SCALE` is very likely already lowered to a cheap shift by
+LLVM — meaning the "expensive division" this change removes was
+probably never expensive to begin with, unlike §7.6's genuine RGB565
+division. Expectation going in, stated plainly per this project's
+performance-claims discipline: likely a small or unmeasurable win, in
+the same category as §7.6, not a repeat of §7.5's confirmed blit fix.
+Implemented anyway because it's low-risk, closes out the last
+per-item redundant-computation target from §7.3's list, and the value
+here is ruling the target in or out with actual measurement rather
+than by inspection alone.
+
+**Measured on hardware — real regression, not a wash**: About page
+39% CPU (up from ~32-33% baseline) and the hardware settings page down
+~1fps with CPU up ~10%. Root cause: `AltMenuAnim::positions_scaled(&mut
+self)` samples wall-clock elapsed time on *every call* (it's a live
+interpolation getter, not a frame-stable value) — `prepare_strip_frame`
+sampled it once to build `y_positions`, but `render_strip_window`'s
+`SettingsGroup` arm was still calling it fresh for each of the ~10
+strip calls per frame. During any animation those resampled values
+essentially never matched the cache-build sample, so `y_cache_valid`
+was false on nearly every strip call — every frame paid *both* the new
+per-frame `y_positions` build cost *and* the old per-strip fallback
+recompute cost it was meant to replace. (The About-page number moving
+too is unexplained by this specific bug — `prepare_strip_frame` is a
+no-op for `MenuState::About` — and needs its own look if it doesn't
+settle back down once this fix is confirmed.)
+
+**Attempted fix (also didn't work)**: added
+`SgrpStripCache::frame_anim_state()` exposing the
+`(position_scaled, bounce_position_scaled, selected)` triple the cache
+was built from, so `render_strip_window` could reuse that single
+per-frame sample instead of resampling the live `AltMenuAnim` getter
+mid-frame. Re-measured on hardware: **no discernible change** — CPU
+still higher and framerate still slightly down vs. the pre-Y-cache
+baseline (the blend-table round). This rules out the resampling theory
+as the (or at least the whole) explanation.
+
+**Reverted entirely.** Rather than keep patching against an
+unconfirmed theory, backed out the whole per-item Y-position cache —
+`SgrpStripCache` is back to just `cat_items`/`items`/`in_categories`/
+`built_for` (the item-1 descriptor cache only), `rebuild_strip_cache`
+back to its original 5-arg signature, `render_strip`'s Y computation
+back to the original always-inline formula, `prepare_strip_frame`/
+`render_strip_window` in `renderer.rs` back to their pre-this-section
+form. This isolates the variable cleanly: the next hardware
+measurement tells us whether reverting restores the pre-regression
+numbers (confirming this whole feature, root cause still not fully
+understood, was the cause) or whether the regression persists even at
+the item-1-only baseline (meaning it's unrelated to this section
+entirely and was already present, undetected, before). Full workspace
+`fmt`/`clippy`/`test`/`build-debug` clean after the revert; the
+byte-identical cache-consistency test still exercises the item-1-only
+cache. §7.4's item 2 (last remaining Phase 8 target) stays deferred —
+no reason to revisit it until this is understood.
+
+**Confirmed on hardware**: CPU load back down after the revert. The
+Y-position cache (in either form) really was the cause, though the
+exact mechanism was never fully nailed down (the resampling fix should
+have helped if that were the whole story, and it didn't). Per-item
+Y-position caching is a dead end for now — don't retry without
+on-device profiling to actually confirm a mechanism first, not just
+source-level reasoning. Net for this sub-thread of §7: 1 of 3 attempts
+(background blit) was a clear win; the other two (blend table,
+Y-position) were neutral-to-negative. The easy wins in this specific
+"cache/precompute redundant per-strip arithmetic" style look exhausted
+for `SettingsGroup`; the remaining cost is more likely dominated by
+something this style doesn't touch (e.g. glyph/pixel write volume in
+`draw_str_cached_direct`).
+
+**Notable side finding**: the About page's CPU number, which never
+touches `SgrpStripCache`/`alt_settings_group.rs` at all, regressed and
+recovered *in lockstep* with the Y-position-cache code being added and
+reverted. Two logically-independent pages moving together on a change
+neither depends on isn't consistent with coincidence twice in a row —
+the most plausible mechanism is the RP2350's XIP flash cache: About and
+`SettingsGroup` share hot code in `alt_common.rs`
+(`blit_background_rows_windowed`, `draw_str_cached_direct`, etc.), and
+growing `alt_settings_group.rs` shifts where the rest of the binary
+lands in flash, which can change XIP-cache alignment/hit-rate for those
+shared functions regardless of which page is on screen. Not
+independently proven, but the best explanation available. **Practical
+consequence**: from now on, re-measure at least one other page (About
+is the natural choice — already the deliberate near-empty-page
+baseline) alongside whichever page a change directly targets, since a
+page-scoped-looking change can regress unrelated pages purely through
+code-size/flash-layout effects.
+
+### 7.8 Glyph-write fast path: skip the per-pixel bounds check when a whole glyph is provably in-window
+
+Different category of target this time, deliberately: rather than
+another `SettingsGroup`-only redundant-arithmetic cache (two of the
+last three attempts in that style didn't pay off, see §7.6/§7.7), this
+targets `draw_str_cached_direct` in `glyph_cache.rs` — shared by
+*every* alt-UI page including About, so any real win here should show
+up broadly rather than being confined to one page (and, per §7.7's
+side finding, is less likely to trigger an unrelated XIP-layout
+regression on other pages purely by growing one file's code, since the
+change is *in* the shared hot function itself).
+
+Per ink pixel, the old code always paid: 2 adds (`px`/`py`), a 4-way
+bounds comparison, a subtract+cast (`row`), a multiply+add (`off`), a
+second bounds comparison (`off + 2 <= buf.len()`), then the 2-byte
+write. Most of that exists only to handle a glyph that straddles a
+strip's edge — which does happen (items can span 1-3 overlapping
+strips, see `ITEM_MARGIN`'s doc comment) but isn't every glyph, every
+pixel.
+
+**Fix**: `GlyphCache` gained a `bounds: [(i8, i8, i8, i8); SLOTS]` field
+— each slot's `(min_dx, max_dx, min_dy, max_dy)` over its ink offsets,
+computed once in `insert` (amortized over every future draw of that
+glyph shape, not recomputed per draw or per pixel). `draw_str_cached_direct`
+now does one O(1) check per *glyph* — is `origin + bounds` entirely
+inside `[0, strip_width) × [window_y0, window_y1)`? — and if so, every
+ink pixel in that glyph is provably in-bounds, so the fast-path loop
+skips both bounds checks entirely (the buffer-length check is
+mathematically redundant once the coordinate check holds, since a real
+strip buffer's length is always exactly `stride_bytes * window_height`).
+Glyphs that fail the check (straddling a strip edge, or off the visible
+X range) fall through to the original always-checked loop, byte-for-byte
+unchanged.
+
+**Verification**: new test
+`strip_windowed_direct_draw_matches_full_height_direct_draw` — renders
+the same text once into one full-height buffer (ground truth, no
+glyph ever needs the slow path there) and once via several narrow
+(8px) strip windows stitched back together (`FONT_LARGE` at 10x20 into
+an 8px strip height guarantees most strips straddle the text, so both
+the fast and slow paths run somewhere in the sweep), asserts
+byte-identical output — same "stitch windows, compare to whole-height
+render" pattern as `pipeline::tests::
+windowed_calls_stitched_together_match_one_full_height_call`. All
+existing byte-identical regression tests for every alt-UI page
+(`cached_draw_matches_direct_draw_pixel_for_pixel`, every page's own
+`render_matches_direct_draw_pixel_for_pixel`) still pass unchanged.
+Full workspace `fmt`/`clippy`/`test`/`build-debug` clean.
+
+**Measured on hardware: regressed, "CPU is up across the board again."**
+Reverted entirely — `GlyphCache` back to just
+`keys`/`data`/`counts`/`next_evict`, `draw_str_cached_direct` back to
+its single always-checked loop, the fast/slow-path split test replaced
+with a simpler general windowed-vs-full-height correctness test (still
+useful on its own merits, no longer framed around a fast path that no
+longer exists). Full workspace `fmt`/`clippy`/`test`/`build-debug`
+clean after the revert.
+
+**This is the second regression in a row from a change that was
+algorithmically sound** (§7.7's Y-position cache was the first). Both
+were verified correct, both reduced real per-pixel/per-strip work by
+construction, and both measurably regressed CPU on real hardware
+anyway. Track record for this session's "cache/precompute redundant
+work" style across four attempts: 1 confirmed win (§7.5, background
+blit), 1 neutral (§7.6, blend table), 2 regressions (§7.7, §7.8). That
+ratio means source-level reasoning about op-count reduction is not a
+reliable predictor of measured performance on this platform — something
+not visible from the source (most likely RP2350 XIP flash-cache
+behavior, per §7.7's cross-page finding, though never independently
+confirmed) dominates enough of the time that guessing-and-checking this
+way has a real cost: two rounds of implement-verify-flash-revert with
+nothing to show for either.
+
+**Recommendation going forward**: pause this specific style of
+optimization (source-level op-count reduction, verify-then-flash) until
+there's a way to see *why* a change helps or hurts before committing to
+it — e.g. an actual on-device cycle-count/profiler reading, or a flash
+map/disassembly diff between builds — rather than continuing to spend
+rounds on plausible-sounding changes with a 50% hit rate on this
+specific class of edit.
+
+### 7.9 Phase 8 closed out: STRIP_HEIGHT retuned via real on-device A/B (item 4), item 3 deliberately not attempted
+
+User ran their own on-device A/B on `STRIP_HEIGHT` (item 4 — the one
+remaining item this session's speculative-reasoning approach wasn't
+suited to anyway, since the doc always framed it as needing real
+hardware measurement, not source-level reasoning): retuning from 32 to
+**80** dropped CPU on the scrolling hardware settings page from ~67% to
+~50%. This is a real, user-measured result, not another guess-then-flash
+round — `320 % 80 == 0` still holds (4 strips instead of 10), so no
+partial-window special-casing is needed. Costs more RAM per strip
+buffer (2 × 240×80×2 = 76.8 KB total vs. 30 KB at 32 rows,
+~47 KB more) — accepted deliberately, since the two full-screen
+`FRAMEBUF_A`/`FRAMEBUF_B` (currently ~307 KB combined) are slated for
+removal once every page has migrated to strip rendering, which will
+free far more RAM than this costs. `display.rs`'s `STRIP_HEIGHT`
+comment updated to record the measurement and the RAM tradeoff
+reasoning.
+
+**Item 3 (background-blit skipping for content-free strips)**
+deliberately **not attempted**, by explicit user choice, given this
+session's 2-regression track record on changes verified correct by
+host tests alone — item 3 is the highest-risk item in this whole phase
+(a bug shows as *stuck/stale pixels on the panel*, not just a missed
+CPU win, and correctness here depends on real per-strip dirty tracking
+across frames/animation that host tests can't fully exercise). Left for
+a future round with deliberate on-screen visual verification alongside
+CPU/FPS numbers, not folded into this session's coin-flip streak.
+
+**Phase 8 is now closed**: item 1 (descriptor cache) confirmed net
+positive alongside the background-blit fix; item 2 deliberately not
+worth doing (see §7.4); item 3 deliberately deferred (visual-correctness
+risk, needs dedicated on-screen verification); item 4 done and
+confirmed via real on-device A/B. Full workspace
+`fmt`/`clippy`/`test`/`build-debug` clean.
+
+**RAM after this build: 464 KB / 512 KB (90.77% used, ~48 KB free)** —
+precise measured number, not the rough estimate in the comment above.
+Down from ~93 KB free before the `STRIP_HEIGHT` change. This is
+meaningfully closer to the ~136 KB-free zone both of Balmung's prior
+tile-cache crashes happened around (Section 3's motivating incident for
+this whole project) — noted here for visibility, not as an objection;
+the tradeoff (RAM now for a bigger RAM release later, once
+`FRAMEBUF_A`/`FRAMEBUF_B` are removed) was made deliberately with this
+number in view.

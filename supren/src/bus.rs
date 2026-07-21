@@ -16,11 +16,11 @@
 //! instance to a `&'static Info` at construction and carries no instance type
 //! parameter), so UART0 and UART1 produce the same type.
 
+use embassy_rp::dma;
 use embassy_rp::i2c::{Async as I2cAsync, Error as I2cError, I2c};
 use embassy_rp::peripherals::{I2C0, I2C1, PIO0, PIO1, PIO2};
 use embassy_rp::pio::StateMachine;
 use embassy_rp::pio_programs::ws2812::{Grb, PioWs2812};
-use embassy_rp::dma;
 use embedded_hal_async::i2c::{ErrorType as I2cErrorType, I2c as AsyncI2c, Operation as I2cOp};
 use smart_leds::RGB8;
 

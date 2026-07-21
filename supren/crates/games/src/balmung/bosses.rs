@@ -118,6 +118,7 @@ pub fn golem_update(
     player_health: i32,
     rng: &mut XorShift64,
     mut spawn: impl FnMut(Projectile),
+    mut spawn_effect: impl FnMut(Effect),
 ) -> BossTransition {
     m.base_update(tic, frame);
     let mut ev = BossTransition::default();
@@ -221,24 +222,40 @@ pub fn golem_update(
         ev.lock_room = Some((150, 80, 180, 100)); // to unlock
         ev.music_track = Some(if m.health <= 0 { 2 } else { -1 });
     }
+    // balmung.lua:1788-1831 `Golem.Draw`'s death-animation countdown and
+    // periodic `Hit`-particle spawn, moved here from `golem_draw` (see
+    // that fn's own doc comment) — both were ungated per-frame mutation/
+    // spawn, unsafe to leave in a function strip rendering will call
+    // several times per frame. Unlike `arcane_boss_update`,
+    // `m.update_timer()` above only runs inside the `can_act()` guard,
+    // so `state_timer` genuinely needs its own decrement here too, not
+    // just the spawn.
+    if m.state == STATE_DYING && m.state_timer >= 0 {
+        if frame.is_multiple_of(9) {
+            spawn_effect(Effect::new(
+                EffectKind::Hit,
+                m.x + rng::random_int(rng, -8, 8) as f32,
+                m.y + rng::random_int(rng, -12, 4) as f32,
+                11,
+            ));
+        }
+        m.state_timer -= 1;
+    }
     ev
 }
 
-/// balmung.lua:1788-1831 `Golem.Draw` (shared by `GolemBoss`). `&mut
-/// Mob`/`rng`/`spawn` because the death animation's countdown and
-/// periodic `HitEffect` spawn are driven from `Draw`, not `Update` —
-/// same "logic lives in Draw" pattern `enemies.rs`'s `LineBlast`/
-/// `LineBlast2` already established for `Effect`s, here on a `Mob`.
-#[allow(clippy::too_many_arguments)]
+/// balmung.lua:1788-1831 `Golem.Draw` (shared by `GolemBoss`)'s
+/// pixel-only half — the death animation's countdown and periodic
+/// `HitEffect` spawn are now [`golem_update`], called once per frame.
+/// See `curse_draw`'s doc comment (`effect.rs`) for why this split
+/// exists project-wide.
 pub fn golem_draw(
-    m: &mut Mob,
+    m: &Mob,
     tic: &mut impl Tic80,
     cam: &Camera,
     frame: u64,
     player_x: f32,
     player_y: f32,
-    rng: &mut XorShift64,
-    mut spawn_effect: impl FnMut(Effect),
 ) {
     if m.health > 0 {
         cam.sprc(tic, 332, m.x - 8.0, m.y - 2.0, 0, 1, 0, 0, 2, 1);
@@ -297,15 +314,6 @@ pub fn golem_draw(
             2,
             2,
         );
-        if frame.is_multiple_of(9) {
-            spawn_effect(Effect::new(
-                EffectKind::Hit,
-                m.x + rng::random_int(rng, -8, 8) as f32,
-                m.y + rng::random_int(rng, -12, 4) as f32,
-                11,
-            ));
-        }
-        m.state_timer -= 1;
     }
 }
 
@@ -319,9 +327,17 @@ pub fn leaf_new(x: f32, y: f32, rng: &mut XorShift64) -> Effect {
     e
 }
 
-/// balmung.lua:1845-1848 `Leaf.Draw` — drifts by `(dx, dy)` every frame.
-pub fn leaf_draw(e: &mut Effect, tic: &mut impl Tic80, cam: &Camera) {
+/// balmung.lua:1845-1848 `Leaf.Draw`'s pixel-only half — the drift
+/// itself is [`leaf_update`], called once per frame from
+/// `GameSession::update_effects`. See `curse_draw`'s doc comment
+/// (`effect.rs`) for why this split exists.
+pub fn leaf_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     tic.pix((e.x - cam.x) as i32, (e.y - cam.y) as i32, 5);
+}
+
+/// balmung.lua:1845-1848 `Leaf.Draw`'s drift, hoisted out so it only
+/// ever runs once per frame.
+pub fn leaf_update(e: &mut Effect) {
     e.x += e.dx;
     e.y += e.dy;
 }
@@ -372,7 +388,11 @@ pub fn falling_arrow_new(x: f32, y: f32) -> Effect {
     Effect::new(EffectKind::FallingArrow, x, y, 70)
 }
 
-pub fn falling_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) -> Option<Projectile> {
+/// balmung.lua:1881-1897 `FallingArrow.Draw`'s pixel-only half. The
+/// spawn half is [`falling_arrow_update`], called once per frame from
+/// `GameSession::update_effects`. See `curse_draw`'s doc comment
+/// (`effect.rs`) for why this split exists.
+pub fn falling_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     let warn = ((e.life / 2) % 2 == 1 && e.life < 20) || (e.life >= 20 && (e.life / 3) % 3 == 1);
     if warn {
         cam.sprc(tic, 314, e.x - 8.0, e.y - 12.0, 0, 1, 0, 0, 2, 2);
@@ -389,6 +409,12 @@ pub fn falling_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) -> Opt
         1,
         1,
     );
+}
+
+/// balmung.lua:1881-1897 `FallingArrow.Draw`'s spawn half — spawns a
+/// `Blast` on its last frame (`life==1`). Hoisted out so it only ever
+/// fires once per frame.
+pub fn falling_arrow_update(e: &Effect, tic: &mut impl Tic80) -> Option<Projectile> {
     if e.life == 1 {
         let mut b = blast_new(e.x, e.y);
         tic.sfx(10);
@@ -404,7 +430,12 @@ pub fn arrow_barrage_new() -> Effect {
     Effect::new(EffectKind::ArrowBarrage, 0.0, 0.0, 240)
 }
 
-pub fn arrow_barrage_draw(
+/// balmung.lua:1899-1912 `ArrowBarrage.Draw` — draws nothing (an
+/// invisible timer effect), so unlike this file's other `*_draw`/
+/// `*_update` pairs there's no pixel-only counterpart: the whole thing
+/// is a side effect, called once per frame from
+/// `GameSession::update_effects`, never from `draw_effects`.
+pub fn arrow_barrage_update(
     e: &Effect,
     player_x: f32,
     player_y: f32,
@@ -485,6 +516,20 @@ pub fn archer_boss_update(
                 m.state_timer = 180;
                 m.attackid = rng::random_int(rng, 0, 1);
             }
+            // balmung.lua:2003-2034 `ArcherBoss.Draw`'s grass-camouflage
+            // leaf spawn — moved here from `archer_boss_draw` (see that
+            // fn's own doc comment) since it's an ungated per-frame
+            // spawn, unsafe to leave in a function strip rendering will
+            // call several times per frame.
+            if super::data::is_grass(m.current_tile(tic) as u8) && frame.is_multiple_of(15) {
+                for _ in 0..4 {
+                    spawn_effect(leaf_new(
+                        m.x + rng::random_int(rng, -3, 3) as f32,
+                        m.y + rng::random_int(rng, -3, 3) as f32,
+                        rng,
+                    ));
+                }
+            }
         } else if m.state == STATE_ATTACK {
             if m.attackid == 0 {
                 m.face_point(player_x, player_y);
@@ -532,27 +577,15 @@ pub fn archer_boss_update(
     ev
 }
 
-/// balmung.lua:2003-2034 `ArcherBoss.Draw`. Returns `true` if it drew
-/// itself normally, `false` if it took the grass-camouflage early
-/// return (still spawns `Leaf` particles via `spawn_effect` either way).
-pub fn archer_boss_draw(
-    m: &Mob,
-    tic: &mut impl Tic80,
-    cam: &Camera,
-    frame: u64,
-    rng: &mut XorShift64,
-    mut spawn_effect: impl FnMut(Effect),
-) {
+/// balmung.lua:2003-2034 `ArcherBoss.Draw`'s pixel-only half — takes an
+/// early return (drawing nothing) while grass-camouflaged
+/// (`STATE_WALK` + standing on grass), same as the source. The
+/// grass-camouflage `Leaf`-particle spawn that used to live in this
+/// function is now [`archer_boss_update`], called once per frame — see
+/// `curse_draw`'s doc comment (`effect.rs`) for why this split exists
+/// project-wide.
+pub fn archer_boss_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     if m.state == STATE_WALK && super::data::is_grass(m.current_tile(tic) as u8) {
-        if frame.is_multiple_of(15) {
-            for _ in 0..4 {
-                spawn_effect(leaf_new(
-                    m.x + rng::random_int(rng, -3, 3) as f32,
-                    m.y + rng::random_int(rng, -3, 3) as f32,
-                    rng,
-                ));
-            }
-        }
         return;
     }
     cam.sprc(tic, 321, m.x - 4.0, m.y - 3.0, 0, 1, 0, 0, 1, 1);
@@ -762,18 +795,30 @@ pub fn arcane_boss_update(
         ev.lock_room = Some(ARCANE_BOSS_ROOM); // to unlock
         ev.music_track = Some(2);
     }
+    // balmung.lua:2154-2186 `ArcaneBoss.Draw`'s periodic death-throes
+    // `Hit`-particle spawn, moved here from `arcane_boss_draw` (see that
+    // fn's own doc comment) since it's an ungated per-frame spawn,
+    // unsafe to leave in a function strip rendering will call several
+    // times per frame. `state_timer`'s own countdown doesn't need to
+    // move — `m.update_timer()` above already decrements it
+    // unconditionally, including while dying (unlike `golem_update`,
+    // which only calls it inside the `can_act()` guard).
+    if m.state == STATE_DYING && m.state_timer > 0 && frame.is_multiple_of(9) {
+        spawn_effect(Effect::new(
+            EffectKind::Hit,
+            m.x + rng::random_int(rng, -8, 8) as f32,
+            m.y + rng::random_int(rng, -12, 4) as f32,
+            11,
+        ));
+    }
     ev
 }
 
-/// balmung.lua:2154-2186 `ArcaneBoss.Draw`.
-pub fn arcane_boss_draw(
-    m: &Mob,
-    tic: &mut impl Tic80,
-    cam: &Camera,
-    frame: u64,
-    rng: &mut XorShift64,
-    mut spawn_effect: impl FnMut(Effect),
-) {
+/// balmung.lua:2154-2186 `ArcaneBoss.Draw`'s pixel-only half — the
+/// periodic death-throes `Hit`-particle spawn is now
+/// [`arcane_boss_update`], called once per frame. See `curse_draw`'s
+/// doc comment (`effect.rs`) for why this split exists project-wide.
+pub fn arcane_boss_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     if m.health > 0 {
         cam.sprc(tic, 332, m.x - 8.0, m.y - 2.0, 0, 1, 0, 0, 2, 1);
         let flip = if util::COS[m.dir as usize] < 0.0 {
@@ -819,14 +864,6 @@ pub fn arcane_boss_draw(
             2,
             2,
         );
-        if frame.is_multiple_of(9) {
-            spawn_effect(Effect::new(
-                EffectKind::Hit,
-                m.x + rng::random_int(rng, -8, 8) as f32,
-                m.y + rng::random_int(rng, -12, 4) as f32,
-                11,
-            ));
-        }
     }
 }
 
@@ -1072,7 +1109,17 @@ mod tests {
         let mut tic = Tic80Screen::state_only(&mut state);
         let mut m = golem_boss_new(100.0, 100.0);
         let mut rng = XorShift64::new(1);
-        let ev = golem_update(&mut m, &mut tic, 0, 100.0, 100.0, 50, &mut rng, |_| {});
+        let ev = golem_update(
+            &mut m,
+            &mut tic,
+            0,
+            100.0,
+            100.0,
+            50,
+            &mut rng,
+            |_| {},
+            |_| {},
+        );
         assert!(ev.aggro);
         assert!(ev.lock_camera.is_some());
         assert_eq!(ev.lock_room, Some((150, 80, 180, 100)));
@@ -1087,7 +1134,17 @@ mod tests {
         let mut tic = Tic80Screen::state_only(&mut state);
         let mut m = golem_new(100.0, 100.0);
         let mut rng = XorShift64::new(1);
-        let ev = golem_update(&mut m, &mut tic, 0, 100.0, 100.0, 50, &mut rng, |_| {});
+        let ev = golem_update(
+            &mut m,
+            &mut tic,
+            0,
+            100.0,
+            100.0,
+            50,
+            &mut rng,
+            |_| {},
+            |_| {},
+        );
         assert!(!ev.aggro);
         assert!(ev.lock_room.is_none());
         assert_eq!(m.state, STATE_ATTACK, "still attacks, just doesn't aggro");
@@ -1100,25 +1157,66 @@ mod tests {
         let mut m = golem_boss_new(0.0, 0.0);
         m.health = 0;
         let mut rng = XorShift64::new(1);
-        let ev = golem_update(&mut m, &mut tic, 0, 1000.0, 1000.0, 50, &mut rng, |_| {});
+        let ev = golem_update(
+            &mut m,
+            &mut tic,
+            0,
+            1000.0,
+            1000.0,
+            50,
+            &mut rng,
+            |_| {},
+            |_| {},
+        );
         assert_eq!(ev.fight_ended, Some(true));
         assert_eq!(ev.lock_room, Some((150, 80, 180, 100)));
         assert_eq!(ev.music_track, Some(2));
     }
 
     #[test]
-    fn golem_draw_death_animation_spawns_hit_effect_and_counts_down() {
+    fn golem_update_death_animation_spawns_hit_effect_and_counts_down() {
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut m = golem_boss_new(0.0, 0.0);
+        m.health = 0;
+        m.state = STATE_DYING;
+        m.state_timer = 90;
+        let mut rng = XorShift64::new(1);
+        let mut hits = 0;
+        // Far enough from the player that none of `can_act()`'s living
+        // logic re-triggers — irrelevant here since `health<=0` already
+        // gates `can_act()` false, but keeps this test's intent obvious.
+        golem_update(
+            &mut m,
+            &mut tic,
+            9,
+            1000.0,
+            1000.0,
+            50,
+            &mut rng,
+            |_| {},
+            |_| hits += 1,
+        );
+        assert_eq!(hits, 1, "frame 9 is a multiple of 9, should spawn a hit");
+        assert_eq!(m.state_timer, 89);
+    }
+
+    #[test]
+    fn golem_draw_never_spawns_or_mutates_during_death_animation() {
+        // Purity check: the pixel-only half must never spawn a hit
+        // effect or advance the death countdown — safe to call any
+        // number of times per frame. See
+        // `project-balmung-draw-side-effects` memory.
         let mut state = Tic80State::new();
         let mut tic = Tic80Screen::state_only(&mut state);
         let cam = Camera::new(0.0, 0.0);
         let mut m = golem_boss_new(0.0, 0.0);
         m.health = 0;
+        m.state = STATE_DYING;
         m.state_timer = 90;
-        let mut rng = XorShift64::new(1);
-        let mut hits = 0;
-        golem_draw(&mut m, &mut tic, &cam, 9, 0.0, 0.0, &mut rng, |_| hits += 1);
-        assert_eq!(hits, 1, "frame 9 is a multiple of 9, should spawn a hit");
-        assert_eq!(m.state_timer, 89);
+        golem_draw(&m, &mut tic, &cam, 9, 0.0, 0.0);
+        golem_draw(&m, &mut tic, &cam, 9, 0.0, 0.0);
+        assert_eq!(m.state_timer, 90);
     }
 
     // ── ArcherBoss ───────────────────────────────────────────────────
@@ -1181,9 +1279,41 @@ mod tests {
     }
 
     #[test]
-    fn archer_boss_draw_camouflages_on_grass_and_spawns_leaves() {
+    fn archer_boss_update_spawns_leaves_while_walking_on_grass() {
         let mut state = Tic80State::new();
         // Tile 3 is one of the GRASS ids (data::GRASS = &[3,6,11,54,120]).
+        {
+            let mut w = Tic80Screen::state_only(&mut state);
+            w.mset(5, 5, 3);
+        }
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut m = archer_boss_new(5.0 * 8.0 + 4.0, 5.0 * 8.0 + 4.0, 10);
+        m.state = STATE_WALK;
+        m.state_timer = 90; // avoid tripping the `st <= 0` -> STATE_ATTACK transition.
+        let mut rng = XorShift64::new(1);
+        let mut leaves = 0;
+        archer_boss_update(
+            &mut m,
+            &mut tic,
+            15,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            50,
+            &mut rng,
+            |_| {},
+            |_| leaves += 1,
+        );
+        assert_eq!(leaves, 4, "frame 15 is a multiple of 15, spawns 4 leaves");
+    }
+
+    #[test]
+    fn archer_boss_draw_never_spawns_leaves() {
+        // Purity check: the pixel-only half must never spawn — safe to
+        // call any number of times per frame. See
+        // `project-balmung-draw-side-effects` memory.
+        let mut state = Tic80State::new();
         {
             let mut w = Tic80Screen::state_only(&mut state);
             w.mset(5, 5, 3);
@@ -1192,10 +1322,8 @@ mod tests {
         let cam = Camera::new(0.0, 0.0);
         let mut m = archer_boss_new(5.0 * 8.0 + 4.0, 5.0 * 8.0 + 4.0, 10);
         m.state = STATE_WALK;
-        let mut rng = XorShift64::new(1);
-        let mut leaves = 0;
-        archer_boss_draw(&m, &mut tic, &cam, 15, &mut rng, |_| leaves += 1);
-        assert_eq!(leaves, 4, "frame 15 is a multiple of 15, spawns 4 leaves");
+        archer_boss_draw(&m, &mut tic, &cam, 15);
+        archer_boss_draw(&m, &mut tic, &cam, 15);
     }
 
     // ── ArcaneBoss ───────────────────────────────────────────────────
@@ -1253,6 +1381,46 @@ mod tests {
         assert_eq!(ev.fight_ended, Some(true));
         assert_eq!(ev.lock_room, Some(ARCANE_BOSS_ROOM));
         assert_eq!(m.state, STATE_DYING);
+    }
+
+    #[test]
+    fn arcane_boss_update_death_animation_spawns_hit_effect_periodically() {
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let mut m = arcane_boss_new(10);
+        m.health = 0;
+        m.state = STATE_DYING;
+        m.state_timer = 90;
+        let mut rng = XorShift64::new(1);
+        let mut hits = 0;
+        arcane_boss_update(
+            &mut m,
+            &mut tic,
+            9,
+            1000.0,
+            1000.0,
+            50,
+            &mut rng,
+            |_| {},
+            |_| hits += 1,
+        );
+        assert_eq!(hits, 1, "frame 9 is a multiple of 9, should spawn a hit");
+    }
+
+    #[test]
+    fn arcane_boss_draw_never_spawns_during_death_animation() {
+        // Purity check: the pixel-only half must never spawn — safe to
+        // call any number of times per frame. See
+        // `project-balmung-draw-side-effects` memory.
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let cam = Camera::new(0.0, 0.0);
+        let mut m = arcane_boss_new(10);
+        m.health = 0;
+        m.state = STATE_DYING;
+        m.state_timer = 90;
+        arcane_boss_draw(&m, &mut tic, &cam, 9);
+        arcane_boss_draw(&m, &mut tic, &cam, 9);
     }
 
     // ── Siegfried ────────────────────────────────────────────────────
@@ -1372,29 +1540,66 @@ mod tests {
     }
 
     #[test]
-    fn falling_arrow_draw_spawns_blast_only_on_last_frame() {
+    fn leaf_update_drifts_by_dx_dy() {
+        let mut e = Effect::new(EffectKind::Leaf, 1.0, 2.0, 10);
+        e.dx = 0.5;
+        e.dy = -0.3;
+        leaf_update(&mut e);
+        assert_eq!((e.x, e.y), (1.5, 1.7));
+    }
+
+    #[test]
+    fn leaf_draw_never_mutates() {
+        // Purity check: the pixel-only half must never drift the
+        // effect — safe to call any number of times per frame. See
+        // `project-balmung-draw-side-effects` memory.
         let mut state = Tic80State::new();
         let mut tic = Tic80Screen::state_only(&mut state);
         let cam = Camera::new(0.0, 0.0);
+        let mut e = Effect::new(EffectKind::Leaf, 1.0, 2.0, 10);
+        e.dx = 0.5;
+        e.dy = -0.3;
+        leaf_draw(&e, &mut tic, &cam);
+        leaf_draw(&e, &mut tic, &cam);
+        assert_eq!((e.x, e.y), (1.0, 2.0));
+    }
+
+    #[test]
+    fn falling_arrow_update_spawns_blast_only_on_last_frame() {
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
         let mut e = falling_arrow_new(10.0, 10.0);
         e.life = 5;
-        assert!(falling_arrow_draw(&e, &mut tic, &cam).is_none());
+        assert!(falling_arrow_update(&e, &mut tic).is_none());
         e.life = 1;
-        let p = falling_arrow_draw(&e, &mut tic, &cam);
+        let p = falling_arrow_update(&e, &mut tic);
         assert!(p.is_some());
         assert_eq!(p.unwrap().damage, 10);
     }
 
     #[test]
-    fn arrow_barrage_draw_spawns_falling_arrow_periodically() {
+    fn falling_arrow_draw_never_spawns_regardless_of_life() {
+        // Purity check: the pixel-only half must never spawn — safe to
+        // call any number of times per frame. See
+        // `project-balmung-draw-side-effects` memory.
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let cam = Camera::new(0.0, 0.0);
+        let e = falling_arrow_new(10.0, 10.0);
+        falling_arrow_draw(&e, &mut tic, &cam);
+        falling_arrow_draw(&e, &mut tic, &cam);
+    }
+
+    #[test]
+    fn arrow_barrage_update_spawns_falling_arrow_periodically() {
         let e = arrow_barrage_new();
         let mut rng = XorShift64::new(1);
         let mut count = 0;
         // life starts at 240; life%12==1 at life=1,13,25,... — simulate a
         // handful of lives to confirm at least one spawn fires.
         for life in [240, 229, 1, 40] {
-            let mut e2 = Effect { life, ..e };
-            arrow_barrage_draw(&mut e2, 0.0, 0.0, &mut rng, |_| count += 1);
+            let e2 = Effect { life, ..e };
+            arrow_barrage_update(&e2, 0.0, 0.0, &mut rng, |_| count += 1);
         }
         assert!(count > 0);
     }

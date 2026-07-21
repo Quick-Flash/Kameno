@@ -40,10 +40,9 @@ use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
 use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
-use crate::ws2812_take_pin;
+use crate::define_usb_task;
 use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
-use crate::define_usb_task;
 use crate::pin_pool::PinPool;
 use crate::tasks::dfplayer::dfplayer_task;
 use crate::tasks::display::{backlight_config, display_task};
@@ -51,9 +50,8 @@ use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::storage::storage_task;
-use crate::{
-    build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool,
-};
+use crate::ws2812_take_pin;
+use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
 
 extend_registry! {
     base = supren_core::settings,
@@ -357,59 +355,104 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let n = hw.neopixel;
     let (ws2812, disp_sm) = match n.pio {
         1 => {
-            let Pio { mut common, sm0, mut sm1, .. } = Pio::new(p.PIO1, Irqs);
+            let Pio {
+                mut common,
+                sm0,
+                mut sm1,
+                ..
+            } = Pio::new(p.PIO1, Irqs);
             let program = PioWs2812Program::new(&mut common);
             let ws = ws2812_take_pin!(Pio1, &mut common, sm0, p.DMA_CH1, Irqs, &program,
-                n.data, default t21, [
-                    0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-                    8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-                    15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-                    22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-                    29 => t29,
-                ]);
+            n.data, default t21, [
+                0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+                8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+                15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+                22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+                29 => t29,
+            ]);
             match d.spi {
-                1 => pio_spi::configure_sm(&mut common, &mut sm1,
-                    spi1_clk.expect("SPI1 CLK"), spi1_mosi.expect("SPI1 MOSI"), 69_000_000),
-                _ => pio_spi::configure_sm(&mut common, &mut sm1,
-                    spi0_clk.expect("SPI0 CLK"), spi0_mosi.expect("SPI0 MOSI"), 69_000_000),
+                1 => pio_spi::configure_sm(
+                    &mut common,
+                    &mut sm1,
+                    spi1_clk.expect("SPI1 CLK"),
+                    spi1_mosi.expect("SPI1 MOSI"),
+                    69_000_000,
+                ),
+                _ => pio_spi::configure_sm(
+                    &mut common,
+                    &mut sm1,
+                    spi0_clk.expect("SPI0 CLK"),
+                    spi0_mosi.expect("SPI0 MOSI"),
+                    69_000_000,
+                ),
             }
             (ws, AnyPioSm::Pio1(sm1))
         }
         2 => {
-            let Pio { mut common, sm0, mut sm1, .. } = Pio::new(p.PIO2, Irqs);
+            let Pio {
+                mut common,
+                sm0,
+                mut sm1,
+                ..
+            } = Pio::new(p.PIO2, Irqs);
             let program = PioWs2812Program::new(&mut common);
             let ws = ws2812_take_pin!(Pio2, &mut common, sm0, p.DMA_CH1, Irqs, &program,
-                n.data, default t21, [
-                    0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-                    8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-                    15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-                    22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-                    29 => t29,
-                ]);
+            n.data, default t21, [
+                0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+                8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+                15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+                22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+                29 => t29,
+            ]);
             match d.spi {
-                1 => pio_spi::configure_sm(&mut common, &mut sm1,
-                    spi1_clk.expect("SPI1 CLK"), spi1_mosi.expect("SPI1 MOSI"), 69_000_000),
-                _ => pio_spi::configure_sm(&mut common, &mut sm1,
-                    spi0_clk.expect("SPI0 CLK"), spi0_mosi.expect("SPI0 MOSI"), 69_000_000),
+                1 => pio_spi::configure_sm(
+                    &mut common,
+                    &mut sm1,
+                    spi1_clk.expect("SPI1 CLK"),
+                    spi1_mosi.expect("SPI1 MOSI"),
+                    69_000_000,
+                ),
+                _ => pio_spi::configure_sm(
+                    &mut common,
+                    &mut sm1,
+                    spi0_clk.expect("SPI0 CLK"),
+                    spi0_mosi.expect("SPI0 MOSI"),
+                    69_000_000,
+                ),
             }
             (ws, AnyPioSm::Pio2(sm1))
         }
         _ => {
-            let Pio { mut common, sm0, mut sm1, .. } = Pio::new(p.PIO0, Irqs);
+            let Pio {
+                mut common,
+                sm0,
+                mut sm1,
+                ..
+            } = Pio::new(p.PIO0, Irqs);
             let program = PioWs2812Program::new(&mut common);
             let ws = ws2812_take_pin!(Pio0, &mut common, sm0, p.DMA_CH1, Irqs, &program,
-                n.data, default t21, [
-                    0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-                    8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-                    15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-                    22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-                    29 => t29,
-                ]);
+            n.data, default t21, [
+                0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+                8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+                15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+                22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+                29 => t29,
+            ]);
             match d.spi {
-                1 => pio_spi::configure_sm(&mut common, &mut sm1,
-                    spi1_clk.expect("SPI1 CLK"), spi1_mosi.expect("SPI1 MOSI"), 69_000_000),
-                _ => pio_spi::configure_sm(&mut common, &mut sm1,
-                    spi0_clk.expect("SPI0 CLK"), spi0_mosi.expect("SPI0 MOSI"), 69_000_000),
+                1 => pio_spi::configure_sm(
+                    &mut common,
+                    &mut sm1,
+                    spi1_clk.expect("SPI1 CLK"),
+                    spi1_mosi.expect("SPI1 MOSI"),
+                    69_000_000,
+                ),
+                _ => pio_spi::configure_sm(
+                    &mut common,
+                    &mut sm1,
+                    spi0_clk.expect("SPI0 CLK"),
+                    spi0_mosi.expect("SPI0 MOSI"),
+                    69_000_000,
+                ),
             }
             (ws, AnyPioSm::Pio0(sm1))
         }

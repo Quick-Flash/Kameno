@@ -111,24 +111,43 @@ struct DirtyState {
 }
 
 impl BalmungLive {
+    /// Constructs `Self` as one struct literal (`GameSession::new(...)`
+    /// feeding directly into the `session` field, not through a named
+    /// intermediate local) rather than the previous shape (`let mut
+    /// session = GameSession::new(...); session.start(...); Self {
+    /// session, .. }`) — `GameSession` is ~17 KB, and the old shape
+    /// forced the compiler to keep it addressable as a standalone local
+    /// (required for `.start()`'s `&mut` borrow) before moving it into
+    /// place, a real stack-pressure risk on this project's small,
+    /// no-debug-probe embedded targets (see `stack_paint.rs`'s own
+    /// module doc on why a stack overflow here is silent — no panic, no
+    /// defmt, just a frozen display and dead input). `start()` now runs
+    /// *after* construction, mutating the already-in-place value via
+    /// `&mut self` instead of a pre-move local.
     pub fn new(save: &BalmungSaveData) -> Self {
-        let mut tic_state = renderer::Tic80State::new();
         // TODO: seed from a real entropy/wall-clock source once one's
         // available at construction time (`now_ms` only reaches `tick`,
         // not `new` — see the module doc).
-        let mut session = game::GameSession::new(*save, 1);
-        {
-            let mut tic = renderer::Tic80Screen::state_only(&mut tic_state);
-            session.start(&mut tic);
-        }
-        Self {
-            tic_state,
-            last_saved: session.save,
-            session,
+        let mut live = Self {
+            tic_state: renderer::Tic80State::new(),
+            last_saved: *save,
+            session: game::GameSession::new(*save, 1),
             buttons: 0,
             next_tick_ms: None,
             dirty_state: [None, None],
-        }
+        };
+        live.start();
+        live
+    }
+
+    /// First-time world population — see `GameSession::start`'s own
+    /// doc comment. Split out of `new` so construction and mutation are
+    /// two separate steps against the same already-in-place value (see
+    /// `new`'s doc comment) rather than one interleaved with the other.
+    fn start(&mut self) {
+        let mut tic = renderer::Tic80Screen::state_only(&mut self.tic_state);
+        self.session.start(&mut tic);
+        self.last_saved = self.session.save;
     }
 
     pub fn is_frozen(&self) -> bool {

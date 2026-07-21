@@ -396,13 +396,25 @@ pub fn breakable_new(sp: u8, x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     m
 }
 
-/// balmung.lua:1303-1310 `Breakable.Draw` — flickers out over 60
-/// frames once destroyed (`health<0`, i.e. after `player_attack`'s
-/// `health -= dmg` has driven it below zero).
-pub fn breakable_draw(m: &mut Mob, tic: &mut impl Tic80, cam: &Camera) {
+/// balmung.lua:1303-1310 `Breakable.Draw`'s flicker-counter advance,
+/// called once per frame from `GameSession::update_mobs`'s
+/// `MobKind::Breakable` arm — moved out of `breakable_draw` (see that
+/// fn's own doc comment) since it's an ungated per-frame mutation,
+/// unsafe to leave in a function strip rendering will call several
+/// times per frame.
+pub fn breakable_update(m: &mut Mob) {
     if m.health < 0 {
         m.anim += 1.0;
     }
+}
+
+/// balmung.lua:1303-1310 `Breakable.Draw`'s pixel-only half — flickers
+/// out over 60 frames once destroyed (`health<0`, i.e. after
+/// `player_attack`'s `health -= dmg` has driven it below zero). The
+/// `anim` counter's own advance is now [`breakable_update`], called
+/// once per frame — see `curse_draw`'s doc comment (`effect.rs`) for
+/// why this split exists project-wide.
+pub fn breakable_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     if m.anim < 60.0
         && (m.anim / 3.0) as i32 % 2 == 0
         && let MobKind::Breakable(sp) = m.kind
@@ -704,16 +716,28 @@ mod tests {
     }
 
     #[test]
-    fn breakable_draw_flickers_then_stops_after_60_frames() {
+    fn breakable_update_flickers_then_stops_after_60_frames() {
+        let mut m = breakable_new(176, 0.0, 0.0, &mut XorShift64::new(1));
+        m.health = -1;
+        for _ in 0..70 {
+            breakable_update(&mut m);
+        }
+        assert!(m.anim >= 60.0);
+    }
+
+    #[test]
+    fn breakable_draw_never_advances_anim() {
+        // Purity check: the pixel-only half must never advance the
+        // flicker counter — safe to call any number of times per frame.
+        // See `project-balmung-draw-side-effects` memory.
         let mut state = Tic80State::new();
         let mut tic = Tic80Screen::state_only(&mut state);
         let cam = Camera::new(0.0, 0.0);
         let mut m = breakable_new(176, 0.0, 0.0, &mut XorShift64::new(1));
         m.health = -1;
-        for _ in 0..70 {
-            breakable_draw(&mut m, &mut tic, &cam);
-        }
-        assert!(m.anim >= 60.0);
+        breakable_draw(&m, &mut tic, &cam);
+        breakable_draw(&m, &mut tic, &cam);
+        assert_eq!(m.anim, 0.0);
     }
 
     #[test]

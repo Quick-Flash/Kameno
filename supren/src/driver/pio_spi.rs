@@ -31,13 +31,13 @@
 //! 2. [`PioDisplay::new`] — call after the pool sweep, wrapping the configured SM
 //!    with the GPIO outputs and DMA channel.
 
+use embassy_rp::Peri;
 use embassy_rp::clocks::clk_sys_freq;
 use embassy_rp::dma;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::pio::{
     Common, Config, Direction, FifoJoin, Instance, PioPin, ShiftDirection, StateMachine,
 };
-use embassy_rp::Peri;
 use embedded_hal_async::delay::DelayNs;
 use fixed::traits::ToFixed;
 use fixed::types::extra::U8;
@@ -123,7 +123,13 @@ impl PioDisplay {
         cs: Output<'static>,
         reset: Output<'static>,
     ) -> Self {
-        Self { sm, dma_ch, dc, cs, reset }
+        Self {
+            sm,
+            dma_ch,
+            dc,
+            cs,
+            reset,
+        }
     }
 
     // ── Low-level helpers ───────────────────────────────────────────────
@@ -181,22 +187,12 @@ impl PioDisplay {
         // CASET
         self.send_command(
             CMD_CASET,
-            &[
-                (x >> 8) as u8,
-                x as u8,
-                (ex >> 8) as u8,
-                ex as u8,
-            ],
+            &[(x >> 8) as u8, x as u8, (ex >> 8) as u8, ex as u8],
         );
         // RASET
         self.send_command(
             CMD_RASET,
-            &[
-                (y >> 8) as u8,
-                y as u8,
-                (ey >> 8) as u8,
-                ey as u8,
-            ],
+            &[(y >> 8) as u8, y as u8, (ey >> 8) as u8, ey as u8],
         );
         // RAMWR command byte
         self.wait_idle();

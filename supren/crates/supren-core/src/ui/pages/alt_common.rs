@@ -682,6 +682,50 @@ pub fn occupied_band(
     )
 }
 
+/// Precomputed per-channel blend results for one `(tint, alpha_pct)`
+/// pair — built once per [`draw_translucent_bar`]/
+/// [`draw_translucent_bar_windowed`] call instead of doing the blend
+/// math (2 multiplies + a division, per channel) for every one of a
+/// bar's pixels (up to ~5000+ for a full-width row). RGB565's channels
+/// are only 5/6/5 bits wide, so the entire input domain is 32+64+32=128
+/// values — cheap to precompute exhaustively via the *exact same*
+/// formula the old per-pixel code used, which is what keeps this
+/// bit-for-bit identical to it (a table lookup of a precomputed
+/// division result, not an approximation of division).
+struct BlendTables {
+    r: [u8; 32],
+    g: [u8; 64],
+    b: [u8; 32],
+}
+
+impl BlendTables {
+    fn build(tint: Rgb565, alpha_pct: u32) -> Self {
+        let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
+        let blend = |v: u32, t: u32| ((v * (100 - alpha_pct) + t * alpha_pct) / 100) as u8;
+        let mut r = [0u8; 32];
+        for (v, slot) in r.iter_mut().enumerate() {
+            *slot = blend(v as u32, tr);
+        }
+        let mut g = [0u8; 64];
+        for (v, slot) in g.iter_mut().enumerate() {
+            *slot = blend(v as u32, tg);
+        }
+        let mut b = [0u8; 32];
+        for (v, slot) in b.iter_mut().enumerate() {
+            *slot = blend(v as u32, tb);
+        }
+        Self { r, g, b }
+    }
+
+    #[inline]
+    fn blend_pixel(&self, raw: u16) -> u16 {
+        let br = ((raw >> 11) & 0x1F) as usize;
+        let bg = ((raw >> 5) & 0x3F) as usize;
+        let bb = (raw & 0x1F) as usize;
+        ((self.r[br] as u16) << 11) | ((self.g[bg] as u16) << 5) | self.b[bb] as u16
+    }
+}
+
 /// Blends `tint` into whatever's already in the framebuffer for rows
 /// `[y0, y1)` at `alpha_pct`% opacity, instead of a flat opaque fill — used
 /// for row highlights (selection, `alt_settings_group`'s "now editing")
@@ -699,21 +743,14 @@ pub(super) fn draw_translucent_bar<D: RawPixelBytes>(
     let y0 = y0.clamp(0, DISPLAY_HEIGHT);
     let y1 = y1.clamp(0, DISPLAY_HEIGHT);
     let stride = display.width_px() * BYTES_PER_PX as usize;
-    let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
+    let tables = BlendTables::build(tint, alpha_pct);
     let buf = display.as_mut_rgb565_bytes();
     for y in y0..y1 {
         let row_off = y as usize * stride;
         for x in 0..DISPLAY_WIDTH as usize {
             let off = row_off + x * BYTES_PER_PX as usize;
             let raw = u16::from_be_bytes([buf[off], buf[off + 1]]);
-            let br = ((raw >> 11) & 0x1F) as u32;
-            let bg = ((raw >> 5) & 0x3F) as u32;
-            let bb = (raw & 0x1F) as u32;
-            let nr = (br * (100 - alpha_pct) + tr * alpha_pct) / 100;
-            let ng = (bg * (100 - alpha_pct) + tg * alpha_pct) / 100;
-            let nb = (bb * (100 - alpha_pct) + tb * alpha_pct) / 100;
-            let out = ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16;
-            let bytes = out.to_be_bytes();
+            let bytes = tables.blend_pixel(raw).to_be_bytes();
             buf[off] = bytes[0];
             buf[off + 1] = bytes[1];
         }
@@ -742,7 +779,7 @@ pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
         return;
     }
     let stride = display.width_px() * BYTES_PER_PX as usize;
-    let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
+    let tables = BlendTables::build(tint, alpha_pct);
     let buf = display.as_mut_rgb565_bytes();
     for y in clamped_y0..clamped_y1 {
         let local_y = y - window_y0;
@@ -750,14 +787,7 @@ pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
         for x in 0..DISPLAY_WIDTH as usize {
             let off = row_off + x * BYTES_PER_PX as usize;
             let raw = u16::from_be_bytes([buf[off], buf[off + 1]]);
-            let br = ((raw >> 11) & 0x1F) as u32;
-            let bg = ((raw >> 5) & 0x3F) as u32;
-            let bb = (raw & 0x1F) as u32;
-            let nr = (br * (100 - alpha_pct) + tr * alpha_pct) / 100;
-            let ng = (bg * (100 - alpha_pct) + tg * alpha_pct) / 100;
-            let nb = (bb * (100 - alpha_pct) + tb * alpha_pct) / 100;
-            let out = ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16;
-            let bytes = out.to_be_bytes();
+            let bytes = tables.blend_pixel(raw).to_be_bytes();
             buf[off] = bytes[0];
             buf[off + 1] = bytes[1];
         }
@@ -819,12 +849,35 @@ pub(super) fn draw_selection_bar<D: RawPixelBytes>(
 /// layout, so each row is one `copy_from_slice`.
 pub(super) fn blit_background_rows<D: RawPixelBytes>(display: &mut D, y0: i32, y1: i32) {
     let dst_stride = display.width_px() * BYTES_PER_PX as usize;
-    let dst = display.as_mut_rgb565_bytes();
     let row_len = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
-    for y in y0..y1 {
-        let src_off = (y * ROW_STRIDE) as usize;
-        let dst_off = y as usize * dst_stride;
-        dst[dst_off..dst_off + row_len].copy_from_slice(&BACKGROUND[src_off..src_off + row_len]);
+    let dst = display.as_mut_rgb565_bytes();
+    if y0 >= y1 {
+        return;
+    }
+    // `BACKGROUND` (source) and `dst` (destination, whenever its stride
+    // equals one row's byte length — true for every real full-width
+    // framebuffer/strip buffer in this codebase) are both laid out with
+    // no gap between consecutive rows, so the whole `[y0, y1)` band is
+    // one contiguous run on both sides — copy it in a single call
+    // instead of one `copy_from_slice` per row. Real measured cost
+    // (design doc Section 7.3/7.4): this blit is the dominant CPU cost
+    // of a strip-render frame (~5300us/frame for the About page alone,
+    // which is background+title only), so cutting the per-row call
+    // overhead here is a real, not speculative, win. Falls back to the
+    // row-by-row loop for any (hypothetical, not exercised by real
+    // callers today) narrower destination buffer.
+    if dst_stride == row_len {
+        let src_off = (y0 * ROW_STRIDE) as usize;
+        let dst_off = y0 as usize * dst_stride;
+        let len = (y1 - y0) as usize * row_len;
+        dst[dst_off..dst_off + len].copy_from_slice(&BACKGROUND[src_off..src_off + len]);
+    } else {
+        for y in y0..y1 {
+            let src_off = (y * ROW_STRIDE) as usize;
+            let dst_off = y as usize * dst_stride;
+            dst[dst_off..dst_off + row_len]
+                .copy_from_slice(&BACKGROUND[src_off..src_off + row_len]);
+        }
     }
 }
 
@@ -841,16 +894,33 @@ pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
     window_height: i32,
 ) {
     let dst_stride = display.width_px() * BYTES_PER_PX as usize;
-    let dst = display.as_mut_rgb565_bytes();
     let row_len = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
-    for local_y in 0..window_height {
-        let global_y = window_y0 + local_y;
-        if !(0..DISPLAY_HEIGHT).contains(&global_y) {
-            continue;
+    let dst = display.as_mut_rgb565_bytes();
+
+    let clip_y0 = window_y0.max(0);
+    let clip_y1 = (window_y0 + window_height).min(DISPLAY_HEIGHT);
+    if clip_y0 >= clip_y1 {
+        return;
+    }
+
+    // Same single-contiguous-copy optimization as `blit_background_rows`
+    // — see that fn's doc comment. `clip_y0 - window_y0` accounts for a
+    // window clipped at the top (real strip calls never actually clip,
+    // since `NUM_STRIPS * STRIP_HEIGHT == DISPLAY_HEIGHT` exactly, but
+    // this keeps the fast path correct for any window shape anyway).
+    if dst_stride == row_len {
+        let src_off = (clip_y0 * ROW_STRIDE) as usize;
+        let dst_off = (clip_y0 - window_y0) as usize * dst_stride;
+        let len = (clip_y1 - clip_y0) as usize * row_len;
+        dst[dst_off..dst_off + len].copy_from_slice(&BACKGROUND[src_off..src_off + len]);
+    } else {
+        for global_y in clip_y0..clip_y1 {
+            let local_y = global_y - window_y0;
+            let src_off = (global_y * ROW_STRIDE) as usize;
+            let dst_off = local_y as usize * dst_stride;
+            dst[dst_off..dst_off + row_len]
+                .copy_from_slice(&BACKGROUND[src_off..src_off + row_len]);
         }
-        let src_off = (global_y * ROW_STRIDE) as usize;
-        let dst_off = local_y as usize * dst_stride;
-        dst[dst_off..dst_off + row_len].copy_from_slice(&BACKGROUND[src_off..src_off + row_len]);
     }
 }
 
@@ -999,6 +1069,56 @@ fn ease_bounce(t: i32) -> i32 {
             / settle_duration as i64) as i32;
         peak - ((peak - ANIM_SCALE) as i64 * ease_out_quad(settle_t) as i64 / ANIM_SCALE as i64)
             as i32
+    }
+}
+
+#[cfg(test)]
+mod blend_tables_tests {
+    use super::*;
+
+    /// Rendering overhaul Phase 8 continued: `BlendTables` replaces a
+    /// per-pixel division-based blend with a precomputed lookup table,
+    /// built once per bar instead of once per pixel. This must be
+    /// exactly the same computation, not an approximation — sweep the
+    /// *entire* RGB565 input domain (32×64×32 = 65,536 combinations,
+    /// trivial on host) against the original naive per-channel formula,
+    /// for both alpha values this codebase actually uses
+    /// (`SEL_BAR_ALPHA_PCT`/`EDIT_BAR_ALPHA_PCT`) and both a black tint
+    /// (every real caller today) and a non-black one (so this doesn't
+    /// silently depend on tint being black).
+    #[test]
+    fn blend_tables_match_naive_per_pixel_division_exhaustively() {
+        fn naive_blend(raw: u16, tint: Rgb565, alpha_pct: u32) -> u16 {
+            let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
+            let br = ((raw >> 11) & 0x1F) as u32;
+            let bg = ((raw >> 5) & 0x3F) as u32;
+            let bb = (raw & 0x1F) as u32;
+            let nr = (br * (100 - alpha_pct) + tr * alpha_pct) / 100;
+            let ng = (bg * (100 - alpha_pct) + tg * alpha_pct) / 100;
+            let nb = (bb * (100 - alpha_pct) + tb * alpha_pct) / 100;
+            ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16
+        }
+
+        // 45 mirrors `alt_settings_group::EDIT_BAR_ALPHA_PCT` — that
+        // module depends on this one, not the other way around, so it's
+        // hardcoded here rather than imported.
+        for tint in [SEL_BAR_TINT, Rgb565::new(17, 40, 9)] {
+            for alpha_pct in [SEL_BAR_ALPHA_PCT, 45, 0, 100] {
+                let tables = BlendTables::build(tint, alpha_pct);
+                for br in 0u16..32 {
+                    for bg in 0u16..64 {
+                        for bb in 0u16..32 {
+                            let raw = (br << 11) | (bg << 5) | bb;
+                            assert_eq!(
+                                tables.blend_pixel(raw),
+                                naive_blend(raw, tint, alpha_pct),
+                                "mismatch at raw={raw:#06x} tint={tint:?} alpha={alpha_pct}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

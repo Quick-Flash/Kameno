@@ -41,6 +41,94 @@ const FONT_MED: UiFont<'static> = &[&FONT_9X15];
 const FONT_MED_CHAR_W: i32 = 9;
 const FONT_MED_H: i32 = 15;
 
+/// Rendering overhaul Phase 8 (design doc Section 7.3, items 1-2):
+/// `render_strip` is called once per dirty strip (up to `NUM_STRIPS`
+/// times per frame in the display task's per-strip loop), and each call
+/// used to re-derive the same descriptor lookups (`nth_writable`/
+/// `nth_in_category`) and category list (`categories`) from scratch —
+/// identical work redone on every strip an item happens to overlap
+/// (an item can appear in 1-3 overlapping strips, per `ITEM_MARGIN`'s
+/// own doc comment). This cache holds that resolution for one
+/// strip-render frame; [`rebuild_strip_cache`] is called once, before
+/// the per-strip loop starts (`UiRenderer::prepare_strip_frame`), and
+/// every subsequent `render_strip` call in that frame just reads it.
+///
+/// Deliberately does **not** cache formatted *values* (`fmt_value`/
+/// `fmt_edit_value`) — those are cheap string formatting, not a
+/// table scan, and (for the editing row) depend on `edit_bytes`, which
+/// the cache has no natural invalidation hook for. Only the descriptor
+/// *lookup* (the actual `O(n)` scan over the shared descriptor table)
+/// is cached.
+///
+/// Sized generously relative to the real descriptor table (a dozen or
+/// so entries today) — `Option<&'static SettingDescriptor>` is a single
+/// pointer (4 bytes on this target, niche-optimized since references are
+/// non-null), so even a generous bound costs well under 200 bytes.
+const MAX_SGRP_ITEMS: usize = 32;
+
+pub struct SgrpStripCache {
+    cat_items: heapless::Vec<(&'static str, usize), { settings_group::MAX_CATEGORIES }>,
+    items: heapless::Vec<Option<&'static SettingDescriptor>, MAX_SGRP_ITEMS>,
+    in_categories: bool,
+    /// `(group_id, category)` this cache was built for — a `render_strip`
+    /// call whose own `(group_id, category)` doesn't match falls back to
+    /// direct (uncached) lookups rather than risk showing stale data;
+    /// this should never actually happen if `prepare_strip_frame` is
+    /// always called before the per-strip loop, but a display-task bug
+    /// here should degrade to "slower," never "wrong."
+    built_for: Option<(u8, Option<&'static str>)>,
+}
+
+impl SgrpStripCache {
+    pub const fn new() -> Self {
+        Self {
+            cat_items: heapless::Vec::new(),
+            items: heapless::Vec::new(),
+            in_categories: false,
+            built_for: None,
+        }
+    }
+}
+
+impl Default for SgrpStripCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Rebuilds `cache` for `(group_id, category)` — see [`SgrpStripCache`]'s
+/// own doc comment. Call once per strip-render frame, before the
+/// per-strip loop, not once per strip.
+pub fn rebuild_strip_cache(
+    cache: &mut SgrpStripCache,
+    descs: &'static [SettingDescriptor],
+    group_id: u8,
+    category: Option<&'static str>,
+    total_items: usize,
+) {
+    let in_categories = category.is_none() && settings_group::use_categories(descs, group_id);
+    cache.in_categories = in_categories;
+    cache.items.clear();
+    if in_categories {
+        cache.cat_items = settings_group::categories(descs, group_id);
+    } else {
+        cache.cat_items.clear();
+        // Every item except the trailing "Back" entry (see `item_count`)
+        // resolves to a real descriptor.
+        for i in 0..total_items.saturating_sub(1) {
+            let desc = if let Some(cat) = category {
+                settings_group::nth_in_category(descs, group_id, cat, i)
+            } else {
+                settings_group::nth_writable(descs, group_id, i)
+            };
+            if cache.items.push(desc).is_err() {
+                break; // Exceeded MAX_SGRP_ITEMS — see this const's doc comment.
+            }
+        }
+    }
+    cache.built_for = Some((group_id, category));
+}
+
 /// Rendering overhaul Phase 3: shared bound for every `render_via_commands`
 /// call on this page. The selected row (`FONT_MED`, up to a 20-char
 /// decorated value) draws through `draw_row_text` below, which — like
@@ -508,6 +596,7 @@ where
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut alt_common::AltGlyphCache,
+    strip_cache: &SgrpStripCache,
     group_id: u8,
     category: Option<&'static str>,
     descs: &[SettingDescriptor],
@@ -530,7 +619,17 @@ pub fn render_strip<D>(
     use crate::ui::command_pipeline::render_via_commands_windowed;
 
     let window_y1 = window_y0 + window_height;
-    let in_categories = category.is_none() && settings_group::use_categories(descs, group_id);
+    // `strip_cache` is rebuilt once per strip-render frame by
+    // `UiRenderer::prepare_strip_frame` (see `SgrpStripCache`'s own doc
+    // comment) — falls back to direct (uncached) lookups if it wasn't
+    // built for this exact `(group_id, category)`, which should never
+    // happen in practice but must never show wrong data if it does.
+    let cache_valid = strip_cache.built_for == Some((group_id, category));
+    let in_categories = if cache_valid {
+        strip_cache.in_categories
+    } else {
+        category.is_none() && settings_group::use_categories(descs, group_id)
+    };
 
     alt_common::blit_background_rows_windowed(display, window_y0, window_height);
 
@@ -556,8 +655,16 @@ pub fn render_strip<D>(
     let selected_item_pos = selected as i32 * ANIM_SCALE;
     let back_idx = back_index(total_items);
 
-    let cat_items = if in_categories {
-        Some(settings_group::categories(descs, group_id))
+    let fallback_cats;
+    let cat_items: Option<
+        &heapless::Vec<(&'static str, usize), { settings_group::MAX_CATEGORIES }>,
+    > = if in_categories {
+        if cache_valid {
+            Some(&strip_cache.cat_items)
+        } else {
+            fallback_cats = settings_group::categories(descs, group_id);
+            Some(&fallback_cats)
+        }
     } else {
         None
     };
@@ -641,7 +748,7 @@ pub fn render_strip<D>(
                 window_y0,
                 window_height,
             );
-        } else if let Some(ref cats) = cat_items {
+        } else if let Some(cats) = cat_items {
             if let Some((name, count)) = cats.get(i) {
                 draw_row_text_windowed(
                     display,
@@ -669,7 +776,9 @@ pub fn render_strip<D>(
                 );
             }
         } else {
-            let desc = if let Some(cat) = category {
+            let desc = if cache_valid {
+                strip_cache.items.get(i).copied().flatten()
+            } else if let Some(cat) = category {
                 settings_group::nth_in_category(descs, group_id, cat, i)
             } else {
                 settings_group::nth_writable(descs, group_id, i)
@@ -1108,6 +1217,91 @@ mod settings_group_command_pipeline_tests {
             direct_bytes.iter().eq(command_bytes.iter()),
             "the final frame of a repeated-render sweep (warm, evicting cache) must \
              still match the direct-draw path exactly"
+        );
+    }
+
+    /// Rendering overhaul Phase 8: `SgrpStripCache` must be purely a
+    /// speed optimization, never a correctness change — assembling a
+    /// full-screen render from real strip windows (`STRIP_HEIGHT=32`,
+    /// matching the display task's real constant) with a properly
+    /// rebuilt cache must produce byte-identical output to the same
+    /// assembly done with a stale/empty cache (which falls back to the
+    /// direct, uncached lookups on every call). If this ever diverges,
+    /// the cache is serving wrong descriptor data for some item.
+    #[test]
+    fn strip_render_with_and_without_the_cache_match_exactly() {
+        const STRIP_HEIGHT: i32 = 32;
+
+        let descs = all_setting_descriptors();
+        let gs = GlobalSettings::const_default();
+        let profile = Profile::const_default();
+        let hw_bytes: [u8; 0] = [];
+        let group_id = 0u8;
+        let category = None;
+        let total_items = item_count(descs, group_id, category);
+        let selected = 1usize;
+        let position_scaled = selected as i32 * ANIM_SCALE;
+        let bounce_position_scaled = position_scaled;
+        let edit_bytes = [0u8; settings_group::EDIT_BYTES_LEN];
+
+        let render_all_strips = |fbuf: &mut RawFrameBuf<Rgb565, &mut [u8]>,
+                                 strip_cache: &SgrpStripCache| {
+            let mut y0 = 0;
+            while y0 < DISPLAY_HEIGHT {
+                let mut glyph_cache = alt_common::AltGlyphCache::new();
+                render_strip(
+                    fbuf,
+                    &mut glyph_cache,
+                    strip_cache,
+                    group_id,
+                    category,
+                    descs,
+                    &gs,
+                    &profile,
+                    &hw_bytes,
+                    position_scaled,
+                    bounce_position_scaled,
+                    selected,
+                    total_items,
+                    false,
+                    &edit_bytes,
+                    0,
+                    false,
+                    y0,
+                    STRIP_HEIGHT,
+                );
+                y0 += STRIP_HEIGHT;
+            }
+        };
+
+        let mut cached_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut cached_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            let mut strip_cache = SgrpStripCache::new();
+            rebuild_strip_cache(&mut strip_cache, descs, group_id, category, total_items);
+            render_all_strips(&mut fbuf, &strip_cache);
+        }
+
+        let mut uncached_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut uncached_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            // Fresh, never-rebuilt cache — `built_for` is `None`, so every
+            // call falls back to the direct (uncached) lookup path.
+            let strip_cache = SgrpStripCache::new();
+            render_all_strips(&mut fbuf, &strip_cache);
+        }
+
+        assert!(
+            cached_bytes.iter().eq(uncached_bytes.iter()),
+            "strip rendering with a rebuilt cache must match the uncached fallback exactly"
         );
     }
 

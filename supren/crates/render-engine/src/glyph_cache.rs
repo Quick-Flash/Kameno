@@ -582,4 +582,76 @@ mod tests {
             }
         }
     }
+
+    /// `draw_str_cached_direct` must produce the same output whether
+    /// drawn once into a full-height buffer or via several narrow strip
+    /// windows stitched back together — same "stitch windows, compare to
+    /// one full-height render" pattern as `pipeline::tests::
+    /// windowed_calls_stitched_together_match_one_full_height_call`.
+    /// `FONT_LARGE` (10x20) into an 8px strip height guarantees most
+    /// strips straddle the text, exercising the per-pixel window-clip
+    /// check on real glyph shapes.
+    #[test]
+    fn strip_windowed_direct_draw_matches_full_height_direct_draw() {
+        use crate::raw_pixels::RawPixelBytes;
+        use crate::strip_buffer::StripBuffer;
+
+        const CANVAS_W: usize = 64;
+        const FULL_H: usize = 40;
+        const STRIP_H: usize = 8;
+        const NUM_STRIPS: usize = FULL_H / STRIP_H;
+
+        for font in [FONT_SMALL, FONT_LARGE] {
+            for text in ["HELLO", "abc123", "M:9/9"] {
+                let color = Rgb565::new(31, 63, 31);
+                let start = Point::new(2, 15);
+                let char_w = 10;
+
+                let mut ground_truth: StripBuffer<CANVAS_W, FULL_H, { CANVAS_W * FULL_H * 2 }> =
+                    StripBuffer::new();
+                let mut gt_cache: GlyphCache<64, 200> = GlyphCache::new();
+                draw_str_cached_direct(
+                    &mut ground_truth,
+                    0,
+                    FULL_H as i32,
+                    &mut gt_cache,
+                    font,
+                    0,
+                    text,
+                    start,
+                    char_w,
+                    color,
+                );
+
+                let mut stitched = [0u8; CANVAS_W * FULL_H * 2];
+                let mut strip_cache: GlyphCache<64, 200> = GlyphCache::new();
+                for s in 0..NUM_STRIPS {
+                    let window_y0 = (s * STRIP_H) as i32;
+                    let mut strip: StripBuffer<CANVAS_W, STRIP_H, { CANVAS_W * STRIP_H * 2 }> =
+                        StripBuffer::new();
+                    draw_str_cached_direct(
+                        &mut strip,
+                        window_y0,
+                        STRIP_H as i32,
+                        &mut strip_cache,
+                        font,
+                        0,
+                        text,
+                        start,
+                        char_w,
+                        color,
+                    );
+                    let dst_off = s * STRIP_H * CANVAS_W * 2;
+                    stitched[dst_off..dst_off + STRIP_H * CANVAS_W * 2]
+                        .copy_from_slice(strip.as_mut_rgb565_bytes());
+                }
+
+                assert_eq!(
+                    ground_truth.as_mut_rgb565_bytes(),
+                    &stitched[..],
+                    "strip-windowed draw of {text:?} must match one full-height draw"
+                );
+            }
+        }
+    }
 }

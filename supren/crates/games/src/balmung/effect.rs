@@ -157,9 +157,20 @@ pub fn hit_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::cam
     );
 }
 
-/// balmung.lua:494-497 `CurseEffect.Draw` — drifts upward each frame.
-pub fn curse_draw(e: &mut Effect, tic: &mut impl super::tic80::Tic80, cam: &super::camera::Camera) {
+/// balmung.lua:494-497 `CurseEffect.Draw`'s pixel-only half — the
+/// upward drift itself is [`curse_update`], called once per frame from
+/// `GameSession::update_effects`, not from here (this fn is called once
+/// per strip under strip rendering, so it must stay pure — see
+/// `project-balmung-draw-side-effects` memory / the design doc's §19
+/// risk #1 discussion for why).
+pub fn curse_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::camera::Camera) {
     tic.pix((e.x - cam.x) as i32, (e.y - cam.y) as i32, 1);
+}
+
+/// balmung.lua:494-497 `CurseEffect.Draw`'s drift, hoisted out so it
+/// only ever runs once per frame regardless of how many times
+/// [`curse_draw`] is called for the same frame.
+pub fn curse_update(e: &mut Effect) {
     e.y -= 0.05;
 }
 
@@ -183,5 +194,28 @@ mod tests {
     fn wither_effect_life() {
         let e = Effect::wither(1.0, 2.0);
         assert_eq!(e.life, 79);
+    }
+
+    #[test]
+    fn curse_update_drifts_upward() {
+        let mut e = Effect::new(EffectKind::Curse, 1.0, 2.0, 10);
+        curse_update(&mut e);
+        assert_eq!(e.y, 2.0 - 0.05);
+    }
+
+    #[test]
+    fn curse_draw_never_mutates() {
+        // Purity check: the pixel-only half must never drift the
+        // effect — safe to call any number of times per frame. See
+        // `project-balmung-draw-side-effects` memory.
+        use crate::balmung::camera::Camera;
+        use crate::balmung::renderer::{Tic80Screen, Tic80State};
+        let mut state = Tic80State::new();
+        let mut tic = Tic80Screen::state_only(&mut state);
+        let cam = Camera::new(0.0, 0.0);
+        let e = Effect::new(EffectKind::Curse, 1.0, 2.0, 10);
+        curse_draw(&e, &mut tic, &cam);
+        curse_draw(&e, &mut tic, &cam);
+        assert_eq!(e.y, 2.0);
     }
 }
