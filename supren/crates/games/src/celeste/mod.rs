@@ -557,6 +557,13 @@ pub struct CelesteGame {
     // monotonic frame counter for render gating (never wraps in practice)
     total_frames: u32,
 
+    /// Guards object draw-time side effects (orb physics, big_chest
+    /// state machine, room_title delay, lifeup flash, chest_particle
+    /// motion) so they only run once per frame even when `draw()` is
+    /// called multiple times for strip rendering. Reset in
+    /// `prepare_draw()`, set `true` at the end of `draw()`.
+    draw_side_effects_done: bool,
+
     // wall-clock deadline (ms) for the next fixed-rate `update()` — see `advance()`.
     next_tick_ms: Option<u64>,
 }
@@ -604,6 +611,7 @@ impl CelesteGame {
             next_obj_id: 0,
             room_just_loaded: false,
             total_frames: 0,
+            draw_side_effects_done: false,
             next_tick_ms: None,
         }
     }
@@ -658,6 +666,7 @@ impl CelesteGame {
         self.next_obj_id = 0;
         self.room_just_loaded = false;
         self.total_frames = 0;
+        self.draw_side_effects_done = false;
         self.next_tick_ms = None;
     }
 

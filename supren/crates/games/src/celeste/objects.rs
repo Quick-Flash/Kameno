@@ -427,17 +427,13 @@ impl CelesteGame {
         p8.pal(8, c);
     }
 
-    fn draw_hair(&mut self, idx: usize, facing: i32, p8: &mut dyn Pico8) {
-        let o = &self.objects[idx];
-        let mut last_x = o.x + 4.0 - facing as f32 * 2.0;
-        let mut last_y = o.y + if p8.btn(3) { 4.0 } else { 3.0 };
+    fn draw_hair(&self, idx: usize, _facing: i32, p8: &mut dyn Pico8) {
+        // Hair positions are advanced once per frame in prepare_draw();
+        // this method only renders them (safe to call per strip).
+        let _o = &self.objects[idx];
         for i in 0..5 {
-            let h = &mut self.player.hair[i];
-            h.x += (last_x - h.x) / 1.5;
-            h.y += (last_y + 0.5 - h.y) / 1.5;
+            let h = &self.player.hair[i];
             p8.circfill(h.x as i32, h.y as i32, h.size as i32, 8);
-            last_x = h.x;
-            last_y = h.y;
             if h.is_last {
                 break;
             }
@@ -920,7 +916,9 @@ impl CelesteGame {
     }
 
     fn lifeup_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        self.objects[idx].flash += 0.5;
+        if !self.draw_side_effects_done {
+            self.objects[idx].flash += 0.5;
+        }
         let o = &self.objects[idx];
         p8.print("1000", o.x as i32 - 2, o.y as i32, 7 + (o.flash as i32) % 2);
     }
@@ -1006,8 +1004,10 @@ impl CelesteGame {
     }
 
     fn big_chest_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
+        let do_effects = !self.draw_side_effects_done;
         if self.objects[idx].state == 0 {
-            if let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 8.0)
+            if do_effects
+                && let Some(hit) = self.obj_collide(idx, ObjType::Player, 0.0, 8.0)
                 && self.obj_is_solid(hit, 0.0, 1.0)
             {
                 p8.music(-1, 500, 7);
@@ -1026,32 +1026,36 @@ impl CelesteGame {
             p8.spr(96, o.x as i32, o.y as i32, 1, 1, false, false);
             p8.spr(97, o.x as i32 + 8, o.y as i32, 1, 1, false, false);
         } else if self.objects[idx].state == 1 {
-            self.objects[idx].timer -= 1;
-            self.shake = 5;
-            self.flash_bg = true;
-            if self.objects[idx].timer <= 45 && self.objects[idx].particle_count < 50 {
-                let pc = self.objects[idx].particle_count as usize;
-                self.chest_particles[pc] = Particle {
-                    x: 1.0 + p8_rnd(&mut self.rng, 14.0),
-                    y: 0.0,
-                    spd: 8.0 + p8_rnd(&mut self.rng, 8.0),
-                    h: 32.0 + p8_rnd(&mut self.rng, 32.0),
-                    ..Particle::default()
-                };
-                self.objects[idx].particle_count += 1;
-            }
-            if self.objects[idx].timer < 0 {
-                self.objects[idx].state = 2;
-                self.objects[idx].particle_count = 0;
-                self.flash_bg = false;
-                self.new_bg = true;
-                let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Orb, ox + 4.0, oy + 4.0, p8);
-                self.pause_player = false;
+            if do_effects {
+                self.objects[idx].timer -= 1;
+                self.shake = 5;
+                self.flash_bg = true;
+                if self.objects[idx].timer <= 45 && self.objects[idx].particle_count < 50 {
+                    let pc = self.objects[idx].particle_count as usize;
+                    self.chest_particles[pc] = Particle {
+                        x: 1.0 + p8_rnd(&mut self.rng, 14.0),
+                        y: 0.0,
+                        spd: 8.0 + p8_rnd(&mut self.rng, 8.0),
+                        h: 32.0 + p8_rnd(&mut self.rng, 32.0),
+                        ..Particle::default()
+                    };
+                    self.objects[idx].particle_count += 1;
+                }
+                if self.objects[idx].timer < 0 {
+                    self.objects[idx].state = 2;
+                    self.objects[idx].particle_count = 0;
+                    self.flash_bg = false;
+                    self.new_bg = true;
+                    let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
+                    self.init_object(ObjType::Orb, ox + 4.0, oy + 4.0, p8);
+                    self.pause_player = false;
+                }
             }
             let pc = self.objects[idx].particle_count as usize;
             for i in 0..pc {
-                self.chest_particles[i].y += self.chest_particles[i].spd;
+                if do_effects {
+                    self.chest_particles[i].y += self.chest_particles[i].spd;
+                }
                 let cp = &self.chest_particles[i];
                 let ox = self.objects[idx].x;
                 let oy = self.objects[idx].y;
@@ -1079,9 +1083,13 @@ impl CelesteGame {
     }
 
     fn orb_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        self.objects[idx].spd.y = appr(self.objects[idx].spd.y, 0.0, 0.5);
+        let do_effects = !self.draw_side_effects_done;
+        if do_effects {
+            self.objects[idx].spd.y = appr(self.objects[idx].spd.y, 0.0, 0.5);
+        }
         let mut destroy_self = false;
-        if self.objects[idx].spd.y == 0.0
+        if do_effects
+            && self.objects[idx].spd.y == 0.0
             && let Some(_hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0)
         {
             self.music_timer = 45;
@@ -1151,7 +1159,9 @@ impl CelesteGame {
     }
 
     fn room_title_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        self.objects[idx].delay -= 1;
+        if !self.draw_side_effects_done {
+            self.objects[idx].delay -= 1;
+        }
         if self.objects[idx].delay < -30 {
             self.destroy_object(idx);
         } else if self.objects[idx].delay < 0 {

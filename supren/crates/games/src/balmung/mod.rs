@@ -85,6 +85,15 @@ pub struct BalmungLive {
     /// firmware's two ping-ponged framebuffers) — see `draw`'s doc
     /// comment. `None` until that buffer's first draw.
     dirty_state: [Option<DirtyState>; 2],
+    /// Cached bg_rows for strip rendering — computed once per frame by
+    /// [`prepare_draw`] so that multi-strip calls to [`draw`] don't
+    /// corrupt the dirty-state tracking by reading the just-written
+    /// state on the second strip call.
+    #[cfg(feature = "render")]
+    strip_bg_rows: Option<(i32, i32)>,
+    /// Monotonic counter incremented each time physics advances,
+    /// used by the renderer to skip strip rendering on idle frames.
+    tick_stamp: u32,
 }
 
 /// One display buffer's dirty-row bookkeeping — see `BalmungLive::draw`.
@@ -147,6 +156,9 @@ impl BalmungLive {
             buttons: 0,
             next_tick_ms: None,
             dirty_state: [None, None],
+            #[cfg(feature = "render")]
+            strip_bg_rows: None,
+            tick_stamp: 0,
         }
     }
 
@@ -261,7 +273,15 @@ impl BalmungLive {
             deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
+        if caught_up > 0 {
+            self.tick_stamp = self.tick_stamp.wrapping_add(1);
+        }
         HostRequest::None
+    }
+
+    /// Monotonic frame counter for render gating.
+    pub fn stamp(&self) -> u32 {
+        self.tick_stamp
     }
 }
 
@@ -271,48 +291,21 @@ mod render_impl {
     use super::{BalmungLive, DirtyState};
 
     impl BalmungLive {
-        /// Draws one frame into `target` (one of the two ping-ponged
-        /// display buffers, selected by `back_idx`) and returns the
-        /// native-space row range (`0..VISIBLE_H`-clamped) that
-        /// actually needs retransmitting over SPI for *this specific*
-        /// buffer — `host.rs`'s `draw_raw` maps this into display
-        /// space for `display.rs`'s dirty-row transmit path.
-        ///
-        /// This is the second half of the dirty-row rework (the first
-        /// round only computed this range as *output* metadata without
-        /// ever using it to skip real work inside `GameSession::draw`
-        /// — see project memory's "round 15" entry): the decision of
-        /// which rows are safe to skip is now made *before* calling
-        /// `session.draw`, and threaded in as `bg_rows`, so
-        /// `draw_game`'s own `cls`/`map` background pass genuinely
-        /// skips the tile-clear-and-blit work for rows outside it —
-        /// that's where the actual CPU cost lives (`background_us`),
-        /// not just the SPI retransmit.
-        ///
-        /// It's safe to narrow only when *all three* independent
-        /// sources of background change agree nothing happened since
-        /// this buffer's own last draw: the camera hasn't moved (in
-        /// whole display pixels), the day/night palette input is
-        /// bit-for-bit identical (a pure function of `frame`/`fade`, so
-        /// exact equality is valid), and no currently-visible tile is
-        /// animated. Missing any one of the three was exactly what
-        /// round 6 (see project memory) got wrong and had to fully
-        /// revert. When narrowing, the actual background redraw uses
-        /// *this buffer's own last content range* (`prev.content_rows`)
-        /// — not the current frame's, which isn't known yet — since
-        /// that's precisely the region that needs repainting to erase
-        /// whatever moved away from it since this exact buffer was last
-        /// drawn into (entities are always redrawn in full regardless,
-        /// on top of whatever background ends up there, so only their
-        /// *vacated* old spot needs an explicit background repaint).
-        pub fn draw(&mut self, target: ScreenTarget<'_>, back_idx: usize) -> (i32, i32) {
+        /// Compute and cache `bg_rows` once per frame, before strip
+        /// rendering begins. Strip rendering calls [`draw`] multiple
+        /// times (once per strip); without this, the second call would
+        /// read its own just-written `dirty_state` and incorrectly
+        /// narrow `bg_rows`. Call once before the first [`draw`] of a
+        /// frame; cleared automatically at the end of `draw`.
+        pub fn prepare_draw(&mut self, back_idx: usize) {
             let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
             let day_night_input = self.session.day_night_palette_input();
             let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
             let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
-
-            let mut tic = Tic80Screen::with_target(&mut self.tic_state, target);
-            let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
+            let any_anim_now = {
+                let tic = Tic80Screen::state_only(&mut self.tic_state);
+                self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty)
+            };
 
             let prev = self.dirty_state[back_idx];
             let bg_rows = match prev {
@@ -325,9 +318,57 @@ mod render_impl {
                 }
                 _ => (0, VISIBLE_H),
             };
+            self.strip_bg_rows = Some(bg_rows);
+        }
+
+        /// Draws one frame into `target` (one of the two ping-ponged
+        /// display buffers, selected by `back_idx`) and returns the
+        /// native-space row range (`0..VISIBLE_H`-clamped) that
+        /// actually needs retransmitting over SPI for *this specific*
+        /// buffer — `host.rs`'s `draw_raw` maps this into display
+        /// space for `display.rs`'s dirty-row transmit path.
+        ///
+        /// When [`prepare_draw`] has been called (strip rendering),
+        /// uses the cached `bg_rows` and updates `dirty_state` only
+        /// on the first strip call (when `strip_bg_rows` is `Some`).
+        /// When called directly (legacy full-frame path), computes
+        /// `bg_rows` inline as before.
+        pub fn draw(&mut self, target: ScreenTarget<'_>, back_idx: usize) -> (i32, i32) {
+            let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
+            let day_night_input = self.session.day_night_palette_input();
+            let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
+            let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
+
+            // Strip mode: prepare_draw() cached bg_rows; take() on first
+            // strip, then subsequent strips recompute from the (now-current)
+            // dirty_state — which is safe because within a single frame
+            // the camera/palette/anim state doesn't change between strips.
+            // Legacy mode (no prepare_draw): compute bg_rows inline.
+            let bg_rows = if let Some(cached) = self.strip_bg_rows.take() {
+                cached
+            } else {
+                let tic = Tic80Screen::state_only(&mut self.tic_state);
+                let any_anim_now =
+                    self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
+                let prev = self.dirty_state[back_idx];
+                match prev {
+                    Some(p)
+                        if !any_anim_now
+                            && p.camera == camera_now
+                            && p.day_night_input == day_night_input =>
+                    {
+                        p.content_rows
+                    }
+                    _ => (0, VISIBLE_H),
+                }
+            };
+
+            let mut tic = Tic80Screen::with_target(&mut self.tic_state, target);
+            let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
 
             let (content_lo, content_hi) = self.session.draw(&mut tic, bg_rows);
 
+            let prev = self.dirty_state[back_idx];
             let dirty = match prev {
                 Some(p)
                     if !any_anim_now

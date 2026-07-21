@@ -177,6 +177,28 @@ enum ActiveGame {
     Balmung(crate::balmung::BalmungLive),
 }
 
+#[cfg(feature = "render")]
+impl ActiveGame {
+    /// Read the active game's monotonic frame/change counter.
+    /// Returns 0 for `None` (no game active).
+    fn game_stamp(&self) -> u32 {
+        match self {
+            Self::Snake(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::Game2048(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::UncleWorm(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::Minesweeper(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::BlockDude(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::Tetris(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::Celeste(l) => l.stamp(),
+            Self::Celeste2(l) => l.stamp(),
+            Self::Arduventure(l) => l.stamp(),
+            Self::Ardynia(l) => l.stamp(),
+            Self::Balmung(l) => l.stamp(),
+            Self::None => 0,
+        }
+    }
+}
+
 // ── GamesHost ─────────────────────────────────────────────────────────
 
 /// Wrapper owning every game's persisted state plus (at most) one
@@ -186,6 +208,11 @@ pub struct GamesHost {
     persisted: PersistedGames,
     #[cfg(feature = "render")]
     active: ActiveGame,
+    /// Monotonic stamp incremented by [`tick`] when game state changes
+    /// (physics advanced). The renderer compares against its own cached
+    /// copy to decide whether strip rendering is needed this iteration.
+    #[cfg(feature = "render")]
+    draw_stamp: u32,
 }
 
 impl Default for GamesHost {
@@ -195,6 +222,8 @@ impl Default for GamesHost {
             persisted: PersistedGames::default(),
             #[cfg(feature = "render")]
             active: ActiveGame::None,
+            #[cfg(feature = "render")]
+            draw_stamp: 0,
         }
     }
 }
@@ -209,6 +238,12 @@ impl GamesHost {
     /// Which game the user has entered, if any.
     pub fn active_game_id(&self) -> Option<GameId> {
         self.active_game
+    }
+
+    /// Current draw stamp — incremented each time game state changes.
+    #[cfg(feature = "render")]
+    pub fn draw_stamp(&self) -> u32 {
+        self.draw_stamp
     }
 
     /// Whether this host manages the given game — now all nine.
@@ -749,6 +784,8 @@ impl GamesHost {
     /// is the exception — its own in-game "confirm exit" is detected at
     /// tick time (see `ArduventureLive::tick`).
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
+        #[cfg(feature = "render")]
+        let stamp_before = self.active.game_stamp();
         let request = match &mut self.active {
             ActiveGame::Snake(live) => {
                 live.tick(now_ms, &self.persisted.snake);
@@ -787,6 +824,10 @@ impl GamesHost {
             ActiveGame::Balmung(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
+        #[cfg(feature = "render")]
+        if self.active.game_stamp() != stamp_before {
+            self.draw_stamp = self.draw_stamp.wrapping_add(1);
+        }
         if matches!(request, HostRequest::Quit) {
             self.leave_game();
         }
@@ -1013,6 +1054,189 @@ impl GamesHost {
             _ => None,
         }
     }
+
+    /// Run once-per-frame draw preparation before the strip loop starts.
+    ///
+    /// Strip rendering calls each game's `draw()` multiple times per frame
+    /// (once per strip). This method ensures side-effect state updates
+    /// (particle positions, internal framebuffer renders, etc.) happen
+    /// exactly once. Call before the first [`draw_strip`] /
+    /// [`draw_raw_strip`] of a frame.
+    #[cfg(feature = "render")]
+    pub fn prepare_draw(&mut self) {
+        match &mut self.active {
+            // Celeste / Celeste2: advance cloud/particle/snow positions
+            ActiveGame::Celeste(live) => live.prepare_draw(),
+            ActiveGame::Celeste2(live) => live.prepare_draw(),
+            // Arduventure: render to internal framebuffer once
+            ActiveGame::Arduventure(live) => live.prepare_draw(),
+            // Ardynia: render to internal framebuffer once
+            ActiveGame::Ardynia(live) => live.draw(),
+            // Balmung: compute + cache bg_rows from dirty_state
+            ActiveGame::Balmung(live) => live.prepare_draw(0),
+            _ => {}
+        }
+    }
+
+    /// Strip-mode variant of [`GamesHost::draw`] for the six `DrawTarget`
+    /// games. Wraps the strip buffer bytes in a [`supren_render::WindowedTarget`]
+    /// that translates Y coordinates by `-window_y0` and clips to the strip.
+    /// Returns `true` if the active game is one of the six handled here.
+    #[cfg(feature = "render")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_strip(
+        &mut self,
+        buf: &mut [u8],
+        buf_width: usize,
+        buf_height: usize,
+        window_y0: i32,
+        display_w: i32,
+        display_h: i32,
+        back_idx: usize,
+    ) -> bool {
+        let mut wt = supren_render::WindowedTarget::new(
+            buf, buf_width, buf_height, window_y0, display_w, display_h,
+        );
+        match &mut self.active {
+            ActiveGame::Snake(live) => {
+                live.draw(&mut wt, true, back_idx, &self.persisted.snake);
+                true
+            }
+            ActiveGame::Game2048(live) => {
+                live.draw(&mut wt, true, back_idx, &self.persisted.game2048);
+                true
+            }
+            ActiveGame::UncleWorm(live) => {
+                live.draw(&mut wt, true, back_idx, &self.persisted.uncleworm);
+                true
+            }
+            ActiveGame::Minesweeper(live) => {
+                live.draw(&mut wt, true, back_idx, &self.persisted.minesweeper);
+                true
+            }
+            ActiveGame::BlockDude(live) => {
+                live.draw(&mut wt, true, back_idx, &self.persisted.blockdude);
+                true
+            }
+            ActiveGame::Tetris(live) => {
+                live.draw(&mut wt, true, back_idx, &self.persisted.tetris);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Strip-mode variant of [`GamesHost::draw_raw`] for the five raw-draw
+    /// games. `dst` is the strip buffer (not a full framebuffer), `stride_px`
+    /// is the strip width (same as display width). `window_y0` is the
+    /// screen-space Y of the strip's first row. Origin coordinates are
+    /// adjusted by `-window_y0` so the game draws into the correct strip
+    /// position; writes that fall outside the strip are clipped by the
+    /// `fill_rect_windowed` helper's bounds checks.
+    #[cfg(feature = "render")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_raw_strip(
+        &mut self,
+        dst: &mut [u8],
+        stride_px: usize,
+        strip_height: usize,
+        window_y0: i32,
+        display_w: i32,
+        display_h: i32,
+        back_idx: usize,
+    ) -> bool {
+        match &mut self.active {
+            ActiveGame::Celeste(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst, stride_px, strip_height, window_y0,
+                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                );
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                };
+                live.draw(target, &self.persisted.celeste);
+                true
+            }
+            ActiveGame::Celeste2(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst, stride_px, strip_height, window_y0,
+                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                );
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                };
+                live.draw(target, &self.persisted.celeste2);
+                true
+            }
+            ActiveGame::Arduventure(live) => {
+                let geo = crate::arduventure::session::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst, stride_px, strip_height, window_y0,
+                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                );
+                // game.draw() already called in prepare_draw — only blit here
+                live.blit_strip(
+                    dst,
+                    stride_px,
+                    geo.blit_origin_x,
+                    geo.origin_y - window_y0,
+                    geo.scale,
+                    ARDU_FG,
+                    ARDU_BG,
+                );
+                true
+            }
+            ActiveGame::Ardynia(live) => {
+                let geo = crate::ardynia::render::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst, stride_px, strip_height, window_y0,
+                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                );
+                // live.draw() already called in prepare_draw — only blit here
+                live.renderer.blit_to_rgb565(
+                    dst,
+                    stride_px,
+                    geo.blit_origin_x,
+                    geo.origin_y - window_y0,
+                    geo.scale,
+                    ARDU_FG,
+                    ARDU_BG,
+                );
+                true
+            }
+            ActiveGame::Balmung(live) => {
+                let geo = crate::balmung::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst, stride_px, strip_height, window_y0,
+                    display_w, geo.origin_x, geo.origin_y,
+                    crate::balmung::renderer::NATIVE_W,
+                    crate::balmung::renderer::VISIBLE_H,
+                );
+                let target = crate::balmung::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                };
+                live.draw(target, back_idx);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// RGB565 White/Black, big-endian, as `blit_to_rgb565` expects — this
@@ -1059,6 +1283,57 @@ fn draw_letterbox_borders(
         origin_y + scaled_h,
         display_w,
         display_h - origin_y - scaled_h,
+    ); // bottom
+    fill_rect(0, origin_y, origin_x, scaled_h); // left
+    fill_rect(
+        origin_x + scaled_w,
+        origin_y,
+        display_w - origin_x - scaled_w,
+        scaled_h,
+    ); // right
+}
+
+/// Strip-mode variant of [`draw_letterbox_borders`]: `dst` is a strip
+/// buffer covering rows `[window_y0, window_y0 + strip_height)`. Fills
+/// the same four border rectangles, but coordinates are translated to
+/// strip-local space and clipped to `[0, strip_height)`.
+#[cfg(feature = "render")]
+#[allow(clippy::too_many_arguments)]
+fn draw_letterbox_borders_windowed(
+    dst: &mut [u8],
+    stride_px: usize,
+    strip_height: usize,
+    window_y0: i32,
+    display_w: i32,
+    origin_x: i32,
+    origin_y: i32,
+    scaled_w: i32,
+    scaled_h: i32,
+) {
+    let strip_h = strip_height as i32;
+    let stride_bytes = stride_px * 2;
+    let mut fill_rect = |x0: i32, y0_global: i32, w: i32, h: i32| {
+        let x0 = x0.max(0);
+        let w = w.min(display_w - x0).max(0);
+        if w == 0 {
+            return;
+        }
+        let y0_local = (y0_global - window_y0).max(0);
+        let y1_local = (y0_global + h - window_y0).min(strip_h);
+        for y in y0_local..y1_local {
+            let row_start = y as usize * stride_bytes + x0 as usize * 2;
+            let row_end = row_start + w as usize * 2;
+            if let Some(row) = dst.get_mut(row_start..row_end) {
+                row.fill(0); // RGB565 black
+            }
+        }
+    };
+    fill_rect(0, 0, display_w, origin_y); // top
+    fill_rect(
+        0,
+        origin_y + scaled_h,
+        display_w,
+        display_w, // large enough to cover remaining bottom
     ); // bottom
     fill_rect(0, origin_y, origin_x, scaled_h); // left
     fill_rect(

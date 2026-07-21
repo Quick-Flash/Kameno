@@ -146,6 +146,24 @@ pub struct ScreenTarget<'a> {
     pub scale: i32,
 }
 
+impl ScreenTarget<'_> {
+    /// Range of native-space Y rows that can produce visible output in
+    /// this strip buffer. Returns `(min_y, max_y)` — rows in
+    /// `min_y..max_y` may land inside the buffer; rows outside can be
+    /// skipped without any pixel-level bounds checks.
+    #[inline]
+    fn visible_y_range(&self) -> (i32, i32) {
+        let buf_h = (self.buf.len() / (self.stride_px * 2).max(1)) as i32;
+        let min_y = if self.origin_y >= 0 {
+            0
+        } else {
+            ((-self.origin_y) / self.scale).max(0)
+        };
+        let max_y = ((buf_h - self.origin_y + self.scale - 1) / self.scale).min(VISIBLE_H);
+        (min_y, max_y)
+    }
+}
+
 /// TIC-80 platform implementation for one `update()` or `draw()` call.
 /// Binds a persistent [`Tic80State`] to an optional [`ScreenTarget`] —
 /// see the module doc comment for why the target is optional.
@@ -322,6 +340,15 @@ impl Tic80 for Tic80Screen<'_> {
     ) {
         if !(0..512).contains(&id) || w <= 0 || h <= 0 || scale <= 0 {
             return;
+        }
+        // Strip clipping: skip the entire sprite if none of its rows
+        // fall within the strip buffer's visible native-Y range.
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_y_range();
+            let sprite_h = 8 * h * scale;
+            if y + sprite_h <= vis_min || y >= vis_max {
+                return;
+            }
         }
         let single_tile = w == 1 && h == 1;
 
@@ -543,8 +570,23 @@ impl Tic80 for Tic80Screen<'_> {
     }
 
     fn map(&mut self, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, colorkey: i32, scale: i32) {
+        // Strip clipping: compute which tile rows overlap the visible
+        // range so we can skip entire rows whose 8-pixel height falls
+        // outside the strip buffer (same optimisation as Celeste's
+        // renderer — eliminates ~75% of tile processing per strip).
+        let (vis_min, vis_max) = if let Some(t) = self.target.as_ref() {
+            t.visible_y_range()
+        } else {
+            (0, VISIBLE_H)
+        };
+        let tile_px = 8 * scale;
         let frame = self.state.frame;
         for row in 0..h {
+            // Tile row occupies native rows [sy + row*tile_px, sy + row*tile_px + tile_px)
+            let tile_y = sy + row * tile_px;
+            if tile_y + tile_px <= vis_min || tile_y >= vis_max {
+                continue;
+            }
             for col in 0..w {
                 let tile = self.mget(x + col, y + row);
                 let mut tile_id = tile;
@@ -575,7 +617,12 @@ impl Tic80 for Tic80Screen<'_> {
     }
 
     fn cls(&mut self, color: i32) {
-        for y in 0..VISIBLE_H {
+        let (y0, y1) = if let Some(t) = self.target.as_ref() {
+            t.visible_y_range()
+        } else {
+            (0, VISIBLE_H)
+        };
+        for y in y0..y1 {
             self.fill_run(0, NATIVE_W - 1, y, color);
         }
     }
@@ -598,19 +645,26 @@ impl Tic80 for Tic80Screen<'_> {
         // overhead on every row otherwise. Same "hoist the
         // constant-per-call work out of the loop" idea as `spr`'s
         // fast paths and `fill_run` itself.
-        let Some(scale) = self.target.as_ref().map(|t| t.scale) else {
+        let Some(t_ref) = self.target.as_ref() else {
             return;
         };
+        let scale = t_ref.scale;
+        let (vis_min, vis_max) = t_ref.visible_y_range();
         if scale != 1 {
             for row in 0..h {
-                self.fill_run(x, x + w - 1, y + row, color);
+                let ry = y + row;
+                if ry >= vis_min && ry < vis_max {
+                    self.fill_run(x, x + w - 1, ry, color);
+                }
             }
             return;
         }
         let x0 = x.max(0);
         let x1 = (x + w - 1).min(NATIVE_W - 1);
-        let y0 = y.max(0);
-        let y1 = (y + h - 1).min(VISIBLE_H - 1);
+        // Clamp to visible strip range (avoids per-row origin_y checks
+        // for rows entirely outside this strip buffer).
+        let y0 = y.max(0).max(vis_min);
+        let y1 = (y + h - 1).min(VISIBLE_H - 1).min(vis_max - 1);
         if x1 < x0 || y1 < y0 {
             return;
         }
@@ -645,6 +699,12 @@ impl Tic80 for Tic80Screen<'_> {
         if w <= 0 || h <= 0 {
             return;
         }
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_y_range();
+            if y + h <= vis_min || y >= vis_max {
+                return;
+            }
+        }
         self.fill_run(x, x + w - 1, y, color);
         self.fill_run(x, x + w - 1, y + h - 1, color);
         for row in 0..h {
@@ -657,6 +717,12 @@ impl Tic80 for Tic80Screen<'_> {
         if r < 0 {
             return;
         }
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_y_range();
+            if cy - r >= vis_max || cy + r < vis_min {
+                return;
+            }
+        }
         for dy in -r..=r {
             let span = sqrtf((r * r - dy * dy) as f32) as i32;
             self.fill_run(cx - span, cx + span, cy + dy, color);
@@ -666,6 +732,12 @@ impl Tic80 for Tic80Screen<'_> {
     fn circb(&mut self, cx: i32, cy: i32, r: i32, color: i32) {
         if r < 0 {
             return;
+        }
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_y_range();
+            if cy - r >= vis_max || cy + r < vis_min {
+                return;
+            }
         }
         // Midpoint circle algorithm, outline only.
         let mut f = 1 - r;
@@ -699,6 +771,14 @@ impl Tic80 for Tic80Screen<'_> {
     }
 
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: i32) {
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_y_range();
+            let min_y = y0.min(y1);
+            let max_y = y0.max(y1);
+            if max_y < vis_min || min_y >= vis_max {
+                return;
+            }
+        }
         let mut x0 = x0;
         let mut y0 = y0;
         let dx = (x1 - x0).abs();
@@ -739,6 +819,17 @@ impl Tic80 for Tic80Screen<'_> {
         // it couldn't be extracted the same way as the map/sprites) and
         // the `width+1` proportional-advance rule this loop relies on.
         let scale = scale.max(1);
+        // Strip clipping: text is 8*scale pixels tall; skip if entirely
+        // outside the strip. Guard: y < 0 measurement calls (y=-99)
+        // must still run for accurate width — `plot` clips them anyway.
+        if y >= 0
+            && let Some(t) = self.target.as_ref()
+        {
+            let (vis_min, vis_max) = t.visible_y_range();
+            if y + 8 * scale <= vis_min || y >= vis_max {
+                return 0;
+            }
+        }
         let start_x = x;
         let mut cursor_x = x;
         for ch in text.chars() {

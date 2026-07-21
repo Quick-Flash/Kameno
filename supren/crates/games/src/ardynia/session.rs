@@ -174,6 +174,11 @@ impl ArdyniaLive {
         }
     }
 
+    /// Monotonic frame counter for render gating.
+    pub fn stamp(&self) -> u32 {
+        self.tick_count as u32
+    }
+
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         // Fixed 60 Hz simulation rate, independent of display refresh.
         const FRAME_MS: u64 = 16; // ~60 Hz

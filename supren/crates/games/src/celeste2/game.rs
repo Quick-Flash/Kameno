@@ -482,6 +482,35 @@ impl Celeste2Game {
 
     // ── Draw ────────────────────────────────────────────────────────
 
+    /// Advance per-frame draw-side-effect state (snow drift, cloud drift).
+    /// Must be called exactly **once per frame**, before the first [`draw`]
+    /// call. Strip rendering calls `draw()` multiple times per frame (once
+    /// per strip); this method ensures position updates happen only once.
+    pub fn prepare_draw(&mut self) {
+        // snow
+        let t = self.time();
+        for i in 0..MAX_SNOW {
+            let s = &mut self.snow[i];
+            s.x += (4 - (i as i32 % 4)) as f32;
+            s.y += p8_sin(t * 0.25 + i as f32 * 0.1);
+        }
+        // clouds (background + foreground fog share the same array)
+        for i in 0..MAX_CLOUDS {
+            self.clouds[i].x += (4 - (i as i32 % 4)) as f32 * 0.25;
+        }
+        // Cache camera-shake offsets so all strips see the same shake.
+        // The RNG calls must happen exactly once per frame.
+        if self.shake > 0 {
+            self.shake_cam_x =
+                (self.camera_x - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32;
+            self.shake_cam_y =
+                (self.camera_y - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32;
+        } else {
+            self.shake_cam_x = self.camera_x as i32;
+            self.shake_cam_y = self.camera_y as i32;
+        }
+    }
+
     /// Draw the current frame — port of `_draw()`.
     pub fn draw(&mut self, p8: &mut dyn Pico8) {
         p8.pal_reset();
@@ -498,17 +527,10 @@ impl Celeste2Game {
             return;
         }
 
-        // camera shake
+        // camera shake (offsets cached by prepare_draw)
         let cam_x = self.camera_x;
         let cam_y = self.camera_y;
-        if self.shake > 0 {
-            p8.camera(
-                (cam_x - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32,
-                (cam_y - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32,
-            );
-        } else {
-            p8.camera(cam_x as i32, cam_y as i32);
-        }
+        p8.camera(self.shake_cam_x, self.shake_cam_y);
 
         // clear screen
         let bg = self.level().map_or(0, |l| l.bg);
@@ -851,9 +873,8 @@ impl Celeste2Game {
     fn draw_snow(&mut self, p8: &mut dyn Pico8) {
         let cx = self.camera_x;
         let cy = self.camera_y;
-        let t = self.time();
         for i in 0..MAX_SNOW {
-            let s = &mut self.snow[i];
+            let s = &self.snow[i];
             // PICO-8's `%` on floats is floor-modulo (same sign as the
             // divisor, wrapping [0,132) as intended). Rust's `%` is a
             // truncated remainder — once `s.x - cx*0.5` (or the y
@@ -864,8 +885,7 @@ impl Celeste2Game {
             let sy = cy + p8_modulo(s.y - cy * 0.5, 132.0);
             let r = (i % 2) as i32;
             p8.circfill(sx as i32, sy as i32, r, 7);
-            s.x += (4 - (i as i32 % 4)) as f32;
-            s.y += p8_sin(t * 0.25 + i as f32 * 0.1);
+            // positions advanced by prepare_draw
         }
     }
 
@@ -900,7 +920,7 @@ impl Celeste2Game {
                 p8.circfill((x - s / 3.0) as i32, y as i32, (s / 5.0) as i32, color);
                 p8.circfill((x + s / 3.0) as i32, y as i32, (s / 6.0) as i32, color);
             }
-            self.clouds[i].x += (4 - (i as i32 % 4)) as f32 * 0.25;
+            // positions advanced by prepare_draw
         }
         p8.clip_reset();
     }

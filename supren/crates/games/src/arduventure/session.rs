@@ -119,6 +119,11 @@ impl ArduventureLive {
             HostRequest::None
         }
     }
+
+    /// Monotonic frame counter for render gating.
+    pub fn stamp(&self) -> u32 {
+        self.game.stamp()
+    }
 }
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
@@ -128,6 +133,32 @@ mod render_impl {
     use super::*;
 
     impl ArduventureLive {
+        /// Render the game scene to the internal 128×96 mono framebuffer.
+        /// Call once per frame before the strip loop; per-strip calls
+        /// should use [`blit_strip`] to copy from the internal buffer.
+        pub fn prepare_draw(&mut self) {
+            self.game.draw();
+        }
+
+        /// Blit the already-rendered internal framebuffer into `dst`'s
+        /// raw RGB565 bytes at `scale`, positioned at `(origin_x,
+        /// origin_y)`. Does NOT re-render the game scene — call
+        /// [`prepare_draw`] once before the first strip.
+        #[allow(clippy::too_many_arguments)]
+        pub fn blit_strip(
+            &self,
+            dst: &mut [u8],
+            stride_px: usize,
+            origin_x: i32,
+            origin_y: i32,
+            scale: i32,
+            fg: [u8; 2],
+            bg: [u8; 2],
+        ) {
+            self.game
+                .blit_to_rgb565(dst, stride_px, origin_x, origin_y, scale, fg, bg);
+        }
+
         /// Draws the 128×96 mono framebuffer into `dst`'s raw RGB565 bytes
         /// at `scale`, positioned at `(origin_x, origin_y)`. Returns the
         /// changed native row range (for the caller to shrink the

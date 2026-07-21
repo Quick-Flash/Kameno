@@ -29,6 +29,7 @@ pub mod pipeline;
 pub mod raw_pixels;
 pub mod strip;
 pub mod strip_buffer;
+pub mod windowed_target;
 
 pub use command::{DrawCommand, Rect};
 pub use draw_target::CommandSink;
@@ -37,3 +38,4 @@ pub use pipeline::{command_count_for, render_via_commands, render_via_commands_w
 pub use raw_pixels::RawPixelBytes;
 pub use strip::render_strip;
 pub use strip_buffer::StripBuffer;
+pub use windowed_target::WindowedTarget;

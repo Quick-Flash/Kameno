@@ -473,10 +473,82 @@ impl CelesteGame {
 
     // ── Draw loop ───────────────────────────────────────────────────
 
-    pub fn draw(&mut self, p8: &mut dyn Pico8) {
+    /// Advance per-frame draw-side-effect state (cloud drift, particle
+    /// motion, dead-particle timers). Must be called exactly **once per
+    /// frame**, before the first [`draw`] call. Strip rendering calls
+    /// `draw()` multiple times per frame (once per strip); this method
+    /// ensures the position updates happen only once.
+    pub fn prepare_draw(&mut self) {
+        self.draw_side_effects_done = false;
         if self.freeze > 0 {
             return;
         }
+        // clouds (only advance when not on the title screen —
+        // matches original where cloud draw+advance was inside
+        // `if !self.is_title()`)
+        if !self.is_title() {
+            for i in 0..=16 {
+                self.clouds[i].x += self.clouds[i].spd;
+                if self.clouds[i].x > 128.0 {
+                    self.clouds[i].x = -self.clouds[i].w;
+                    self.clouds[i].y = p8_rnd(&mut self.rng, 120.0);
+                }
+            }
+        }
+        // particles (always advance, including on title screen)
+        for i in 0..=24 {
+            let p = &mut self.particles[i];
+            p.x -= p.spd;
+            p.y += p8_sin(p.off);
+            p.off += p8_min(0.05, p.spd / 32.0);
+            if p.x < -1.0 {
+                p.x = 129.0;
+                p.y = p8_rnd(&mut self.rng, 128.0);
+            }
+        }
+        // dead particles
+        for i in 0..=7 {
+            let p = &mut self.dead_particles[i];
+            if p.active {
+                p.x += p.spd2.x;
+                p.y += p.spd2.y;
+                p.t -= 1.0;
+                if p.t <= 0.0 {
+                    p.active = false;
+                }
+            }
+        }
+        // hair position lerp — trails behind the player with a
+        // spring-like approach. Running this 4× per strip makes the
+        // hair snap to the head; must happen exactly once per frame.
+        if let Some(idx) = self.objects.iter().position(|o| {
+            o.active && o.obj_type == ObjType::Player
+        }) {
+            let o = &self.objects[idx];
+            let facing = if o.flip_x { -1 } else { 1 };
+            let btn_down = self.buttons & (1 << 3) != 0;
+            let mut last_x = o.x + 4.0 - facing as f32 * 2.0;
+            let mut last_y = o.y + if btn_down { 4.0 } else { 3.0 };
+            for i in 0..5 {
+                let h = &mut self.player.hair[i];
+                h.x += (last_x - h.x) / 1.5;
+                h.y += (last_y + 0.5 - h.y) / 1.5;
+                last_x = h.x;
+                last_y = h.y;
+                if h.is_last {
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn draw(&mut self, p8: &mut dyn Pico8) {
+        // NOTE: no `freeze > 0` early-return here. With strip rendering each
+        // strip buffer must be painted every frame — skipping leaves stale
+        // data from a different strip of the previous frame in the ping-pong
+        // buffer, causing the "top shows bottom" glitch during dash/boost.
+        // Game state doesn't advance during freeze (tick() returns early),
+        // so rendering produces the same image — matching PICO-8 behavior.
         p8.pal_reset();
 
         // start_game flash palette effect
@@ -511,10 +583,9 @@ impl CelesteGame {
         };
         p8.rectfill(0, 0, 128, 128, bg_col);
 
-        // clouds
+        // clouds (positions advanced by prepare_draw)
         if !self.is_title() {
             for i in 0..=16 {
-                self.clouds[i].x += self.clouds[i].spd;
                 let c = &self.clouds[i];
                 let col = if self.new_bg { 14 } else { 1 };
                 p8.rectfill(
@@ -524,10 +595,6 @@ impl CelesteGame {
                     (c.y + 4.0 + (1.0 - c.w / 64.0) * 12.0) as i32,
                     col,
                 );
-                if self.clouds[i].x > 128.0 {
-                    self.clouds[i].x = -self.clouds[i].w;
-                    self.clouds[i].y = p8_rnd(&mut self.rng, 120.0);
-                }
             }
         }
 
@@ -561,15 +628,9 @@ impl CelesteGame {
         // foreground terrain (flag 8)
         p8.map(self.room.x * 16, self.room.y * 16, 0, 0, 16, 16, 8);
 
-        // particles
+        // particles (positions advanced by prepare_draw)
         for i in 0..=24 {
-            let p = &mut self.particles[i];
-            // PICO-8: `p.x-=p.spd` — drifts left, wrapping to the right
-            // edge. This was `+=`/wrapping off the right edge instead,
-            // drifting the wrong way.
-            p.x -= p.spd;
-            p.y += p8_sin(p.off);
-            p.off += p8_min(0.05, p.spd / 32.0);
+            let p = &self.particles[i];
             p8.rectfill(
                 p.x as i32,
                 p.y as i32,
@@ -577,22 +638,12 @@ impl CelesteGame {
                 (p.y + p.s - 1.0) as i32,
                 p.c as i32,
             );
-            if p.x < -1.0 {
-                p.x = 129.0;
-                p.y = p8_rnd(&mut self.rng, 128.0);
-            }
         }
 
-        // dead particles
+        // dead particles (timers advanced by prepare_draw)
         for i in 0..=7 {
-            let p = &mut self.dead_particles[i];
+            let p = &self.dead_particles[i];
             if p.active {
-                p.x += p.spd2.x;
-                p.y += p.spd2.y;
-                p.t -= 1.0;
-                if p.t <= 0.0 {
-                    p.active = false;
-                }
                 let r = p.t / 5.0;
                 p8.rectfill(
                     (p.x - r) as i32,
@@ -619,6 +670,7 @@ impl CelesteGame {
             p8.print("matt thorson", 42, 66, 5);
             p8.print("noel berry", 46, 74, 5);
         }
+        self.draw_side_effects_done = true;
     }
 }
 

@@ -513,6 +513,12 @@ pub struct Celeste2Game {
     // monotonic frame counter
     pub total_frames: u32,
 
+    /// Cached camera-shake offsets, computed once per frame in
+    /// [`prepare_draw`] so that multi-strip calls to [`draw`] all see
+    /// the same shake instead of each strip rolling fresh RNG values.
+    shake_cam_x: i32,
+    shake_cam_y: i32,
+
     // fixed-rate timing
     next_tick_ms: Option<u64>,
 }
@@ -563,6 +569,8 @@ impl Celeste2Game {
             level_map: [0u8; data::MAX_MAP_SIZE],
             level_map_len: 0,
             total_frames: 0,
+            shake_cam_x: 0,
+            shake_cam_y: 0,
             next_tick_ms: None,
         }
     }
@@ -612,6 +620,8 @@ impl Celeste2Game {
         self.level_map = [0u8; data::MAX_MAP_SIZE];
         self.level_map_len = 0;
         self.total_frames = 0;
+        self.shake_cam_x = 0;
+        self.shake_cam_y = 0;
         self.next_tick_ms = None;
     }
 

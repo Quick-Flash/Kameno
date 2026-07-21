@@ -18,6 +18,7 @@ use crate::telemetry::SYSTEM_TELEMETRY;
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{
     DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
+    supren_canvas_color,
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
@@ -215,6 +216,10 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     game_key: [u64; 2],
     /// Games-crate wrapper managing every game's session and rendering.
     games_host: GamesHost,
+    /// Cached copy of `games_host.draw_stamp()` from the last rendered
+    /// frame — compared each iteration so `should_render_strip` can
+    /// return `false` when the game hasn't ticked.
+    last_game_draw_stamp: u32,
     startup_instant: Instant,
     // Per-buffer quetzal Y from each buffer's last startup render (None = never
     // rendered into this buffer yet). Ping-pong requires two independent values.
@@ -327,6 +332,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             pending_calib_result: None,
             game_key: [u64::MAX, u64::MAX],
             games_host: GamesHost::new(),
+            last_game_draw_stamp: 0,
             startup_instant: Instant::now(),
             startup_buf_quetzal_y: [None, None],
 
@@ -1366,7 +1372,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// dispatch does — without this check, a user on the old widget UI
     /// would get the alt-UI's content instead of their own.
     pub fn wants_strip_render(&self) -> bool {
-        self.settings_gs.alt_main_menu
+        matches!(
+            self.menu_system.current_page,
+            MenuState::Startup { .. } | MenuState::Calibration | MenuState::GamePlay
+        ) || (self.settings_gs.alt_main_menu
             && matches!(
                 self.menu_system.current_page,
                 MenuState::Menu
@@ -1376,7 +1385,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     | MenuState::MainMenu
                     | MenuState::ProfileSelect
                     | MenuState::SettingsGroup(_)
-            )
+            ))
     }
 
     /// Returns `true` when the current page is `About` — used by the
@@ -1396,16 +1405,22 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// `alt_settings_group::SgrpStripCache`'s own doc comment for why);
     /// every other page is a no-op here.
     pub fn prepare_strip_frame(&mut self) {
-        if let MenuState::SettingsGroup(g) = self.menu_system.current_page {
-            let total =
-                alt_settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
-            alt_settings_group::rebuild_strip_cache(
-                &mut self.sgrp_strip_cache,
-                self.descriptor_table,
-                g,
-                self.sgrp_category,
-                total,
-            );
+        match self.menu_system.current_page {
+            MenuState::SettingsGroup(g) => {
+                let total =
+                    alt_settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
+                alt_settings_group::rebuild_strip_cache(
+                    &mut self.sgrp_strip_cache,
+                    self.descriptor_table,
+                    g,
+                    self.sgrp_category,
+                    total,
+                );
+            }
+            MenuState::GamePlay => {
+                self.games_host.prepare_draw();
+            }
+            _ => {}
         }
     }
 
@@ -1423,6 +1438,40 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         cpu_stats: &CpuStats<TASKS, CORES>,
     ) {
         match self.menu_system.current_page {
+            MenuState::Startup { .. } => {
+                startup::render_strip(
+                    display,
+                    Instant::now().as_micros(),
+                    self.startup_instant.as_micros(),
+                    self.settings_gs.animation_time_ms,
+                    supren_canvas_color(),
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::Calibration => {
+                page_cal::render_strip(
+                    display,
+                    self.calib_wizard.as_ref(),
+                    supren_canvas_color(),
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::GamePlay => {
+                let w = display.width_px();
+                let h = window_height as usize;
+                let handled = self.games_host.draw_strip(
+                    display.as_mut_rgb565_bytes(),
+                    w, h, window_y0, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0,
+                );
+                if !handled {
+                    self.games_host.draw_raw_strip(
+                        display.as_mut_rgb565_bytes(),
+                        w, h, window_y0, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0,
+                    );
+                }
+            }
             MenuState::Menu => {
                 let selected = self.alt_menu_anim.selected();
                 let (position, bounce) = self.alt_menu_anim.positions_scaled();
@@ -1523,7 +1572,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     window_height,
                 );
             }
-            _ => {}
         }
     }
 
@@ -1534,7 +1582,27 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// alongside this (`cpu_stats_updated`, `strip_blink_changed`).
     /// This avoids rendering all 20 strips at 60 Hz when data only
     /// changes at 1 Hz or 2 Hz.
-    pub fn should_render_strip(&self) -> bool {
+    pub fn should_render_strip(&mut self) -> bool {
+        // Startup is always continuous (animating quetzal).
+        // Calibration is continuous (wizard state changes each step).
+        if matches!(
+            self.menu_system.current_page,
+            MenuState::Startup { .. } | MenuState::Calibration
+        ) {
+            return true;
+        }
+        // GamePlay: only render when the game has actually ticked (its
+        // monotonic stamp advanced). This lets the display loop run at
+        // its full target rate (e.g. 120 Hz) while games that tick at
+        // 30–60 Hz only produce strip renders when state changed.
+        if matches!(self.menu_system.current_page, MenuState::GamePlay) {
+            let stamp = self.games_host.draw_stamp();
+            if stamp != self.last_game_draw_stamp {
+                self.last_game_draw_stamp = stamp;
+                return true;
+            }
+            return false;
+        }
         let animating = matches!(
             self.menu_system.current_page,
             MenuState::Menu
@@ -1594,6 +1662,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let title_y1 = (TITLE_Y + TITLE_MARGIN).min(DISPLAY_HEIGHT);
 
         match self.menu_system.current_page {
+            MenuState::Startup { .. } | MenuState::Calibration | MenuState::GamePlay => {
+                (0, DISPLAY_HEIGHT)
+            }
             MenuState::About => (title_y0, title_y1),
             MenuState::MainMenu => (0, DISPLAY_HEIGHT),
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
@@ -1609,8 +1680,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 // (items can span the whole display).
                 (0, DISPLAY_HEIGHT)
             }
-            // Non-alt-UI pages never reach the strip path.
-            _ => (0, DISPLAY_HEIGHT),
         }
     }
 

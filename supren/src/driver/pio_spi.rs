@@ -52,8 +52,10 @@ const CMD_DISPLAY_ON: u8 = 0x29;
 const CMD_CASET: u8 = 0x2A;
 const CMD_RASET: u8 = 0x2B;
 const CMD_RAMWR: u8 = 0x2C;
+#[allow(dead_code)]
 const CMD_VSCRDEF: u8 = 0x33;
 const CMD_MADCTL: u8 = 0x36;
+#[allow(dead_code)]
 const CMD_VSCSAD: u8 = 0x37;
 const CMD_PIXFMT: u8 = 0x3A;
 
@@ -210,12 +212,14 @@ impl PioDisplay {
 
     /// Send the CASET + RASET + RAMWR header, then DMA the pixel data.
     /// Convenience wrapper around [`begin_window`] + [`send_pixels`].
+    #[allow(dead_code)]
     pub async fn show_raw_data(&mut self, x: u16, y: u16, w: u16, h: u16, data: &[u8]) {
         self.begin_window(x, y, w, h);
         self.send_pixels(data).await;
     }
 
     /// Set the vertical scroll region (VSCRDEF).
+    #[allow(dead_code)]
     pub fn set_vertical_scroll_region(&mut self, tfa: u16, bfa: u16) {
         let vsa = 320u16.saturating_sub(tfa).saturating_sub(bfa);
         self.send_command(
@@ -232,6 +236,7 @@ impl PioDisplay {
     }
 
     /// Set the vertical scroll offset (VSCSAD).
+    #[allow(dead_code)]
     pub fn set_vertical_scroll_offset(&mut self, offset: u16) {
         self.send_command(CMD_VSCSAD, &[(offset >> 8) as u8, offset as u8]);
     }

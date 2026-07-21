@@ -81,6 +81,12 @@ impl Celeste2Live {
         false
     }
 
+    /// Run once-per-frame draw preparation (advance snow/cloud drift).
+    /// Must be called before the first strip [`draw`].
+    pub fn prepare_draw(&mut self) {
+        self.game.prepare_draw();
+    }
+
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         GamePlugin::visual_key(&self.game, now_ms)
     }
@@ -212,6 +218,11 @@ impl Celeste2Live {
             return;
         }
         self.game.tick(now_ms);
+    }
+
+    /// Monotonic frame counter for render gating.
+    pub fn stamp(&self) -> u32 {
+        self.game.stamp()
     }
 }
 

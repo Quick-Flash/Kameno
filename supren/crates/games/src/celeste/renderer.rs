@@ -136,6 +136,29 @@ pub struct ScreenTarget<'a> {
     pub crop_x: i32,
 }
 
+impl ScreenTarget<'_> {
+    /// Compute the range of native PICO-8 Y rows that are visible in this
+    /// strip buffer. Returns `(min_y, max_y)` — native rows in
+    /// `min_y..max_y` can produce visible output. Rows outside this range
+    /// will be clipped to nothing by `fill_run` and can be skipped entirely.
+    #[inline]
+    fn visible_native_y_range(&self) -> (i32, i32) {
+        let buf_h = (self.buf.len() / (self.stride_px * 2).max(1)) as i32;
+        // Native row y maps to display row: origin_y + y * scale
+        // Visible when: origin_y + y * scale + scale > 0
+        //           and: origin_y + y * scale < buf_h
+        // => y > (-origin_y - scale) / scale  =>  y >= (-origin_y - scale + 1) / scale  (ceiling)
+        // => y < (buf_h - origin_y) / scale
+        let min_y = if self.origin_y >= 0 {
+            0
+        } else {
+            ((-self.origin_y) / self.scale).max(0)
+        };
+        let max_y = ((buf_h - self.origin_y + self.scale - 1) / self.scale).min(H as i32);
+        (min_y, max_y)
+    }
+}
+
 /// Sprite-sheet pixel reader: returns the 4-bit color at `(x, y)` in the
 /// game's sprite sheet. Celeste 1 and 2 each have their own sprite data;
 /// callers pick the right one via [`Pico8Screen::with_gfx`].
@@ -205,6 +228,15 @@ impl<'a> Pico8Screen<'a> {
         let Some(t) = self.target.as_mut() else {
             return;
         };
+        // Fast strip-clip: skip rows entirely outside this strip.
+        let dst_y0 = t.origin_y + y * t.scale;
+        if dst_y0 + t.scale <= 0 {
+            return;
+        }
+        let buf_h = (t.buf.len() / (t.stride_px * 2).max(1)) as i32;
+        if dst_y0 >= buf_h {
+            return;
+        }
         let x0 = x0.max(t.crop_x);
         let x1 = x1.min(W as i32 - t.crop_x - 1);
         if x0 > x1 {
@@ -273,6 +305,15 @@ impl Pico8 for Pico8Screen<'_> {
         let dx = x - self.state.cam_x;
         let dy = y - self.state.cam_y;
 
+        // Strip row clipping: skip the entire sprite if none of its
+        // 8 native rows fall within the visible strip range.
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_native_y_range();
+            if dy + 8 <= vis_min || dy >= vis_max {
+                return;
+            }
+        }
+
         for py in 0..8i32 {
             for px in 0..8i32 {
                 let src_x = if flip_x { 7 - px } else { px } as usize;
@@ -288,6 +329,12 @@ impl Pico8 for Pico8Screen<'_> {
     fn sspr(&mut self, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32) {
         let dx = dx - self.state.cam_x;
         let dy = dy - self.state.cam_y;
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_native_y_range();
+            if dy + sh <= vis_min || dy >= vis_max {
+                return;
+            }
+        }
         for py in 0..sh {
             for px in 0..sw {
                 let color = (self.gfx_fn)((sx + px) as usize, (sy + py) as usize);
@@ -303,6 +350,14 @@ impl Pico8 for Pico8Screen<'_> {
         let cy0 = (y0 - self.state.cam_y).max(0).min(H as i32 - 1);
         let cx1 = (x1 - self.state.cam_x).max(0).min(W as i32 - 1);
         let cy1 = (y1 - self.state.cam_y).max(0).min(H as i32 - 1);
+        // Clip row range to visible strip.
+        let (vis_min, vis_max) = if let Some(t) = self.target.as_ref() {
+            t.visible_native_y_range()
+        } else {
+            (0, H as i32)
+        };
+        let cy0 = cy0.max(vis_min);
+        let cy1 = cy1.min(vis_max - 1);
         let c = col as u8;
         for y in cy0..=cy1 {
             self.fill_run(cx0, cx1, y, c);
@@ -313,6 +368,14 @@ impl Pico8 for Pico8Screen<'_> {
         let cx = cx - self.state.cam_x;
         let cy = cy - self.state.cam_y;
         let c = col as u8;
+
+        // Strip clipping: skip if bounding box is entirely outside strip.
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_native_y_range();
+            if cy - r > vis_max || cy + r < vis_min {
+                return;
+            }
+        }
 
         if r <= 1 {
             self.hline(cx - 1, cx + 1, cy, c);
@@ -369,6 +432,16 @@ impl Pico8 for Pico8Screen<'_> {
         let y1 = y1 - self.state.cam_y;
         let c = col as u8;
 
+        // Strip clipping: skip if both endpoints are outside strip range.
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_native_y_range();
+            let min_y = y0.min(y1);
+            let max_y = y0.max(y1);
+            if max_y < vis_min || min_y >= vis_max {
+                return;
+            }
+        }
+
         let dx = (x1 - x0).abs();
         let dy = (y1 - y0).abs();
         if dx == 0 && dy == 0 {
@@ -400,6 +473,13 @@ impl Pico8 for Pico8Screen<'_> {
         let c = col as u8 & 15;
         let mut cx = x - self.state.cam_x;
         let cy = y - self.state.cam_y;
+        // Strip clipping: text is 8px tall; skip if entirely outside.
+        if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_native_y_range();
+            if cy + 8 <= vis_min || cy >= vis_max {
+                return;
+            }
+        }
         for &ch in text.as_bytes() {
             let ch = ch & 0x7F;
             let font_x = (ch % 16) as usize * 8;
@@ -419,7 +499,21 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32) {
+        // Compute which tile rows are visible in this strip so we can
+        // skip entire rows of tiles whose 8-pixel height falls outside
+        // the visible native-Y range.
+        let (vis_min, vis_max) = if let Some(t) = self.target.as_ref() {
+            t.visible_native_y_range()
+        } else {
+            (0, H as i32)
+        };
+        let cam_y = self.state.cam_y;
         for cy in 0..mh {
+            // Tile row occupies native rows [ty + cy*8 - cam_y, ty + cy*8 + 8 - cam_y)
+            let tile_y_top = ty + cy * 8 - cam_y;
+            if tile_y_top + 8 <= vis_min || tile_y_top >= vis_max {
+                continue;
+            }
             for cx in 0..mw {
                 let tile = data::mget(mx + cx, my + cy);
                 if tile <= 0 {
