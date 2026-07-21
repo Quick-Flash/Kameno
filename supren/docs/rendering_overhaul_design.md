@@ -2007,3 +2007,38 @@ this whole project) — noted here for visibility, not as an objection;
 the tradeoff (RAM now for a bigger RAM release later, once
 `FRAMEBUF_A`/`FRAMEBUF_B` are removed) was made deliberately with this
 number in view.
+
+### 7.10 STRIP_HEIGHT=80 reverted to 32 — confirmed real cause of the Balmung freeze, tradeoff put on hold
+
+The RAM-margin flag raised in §7.9 turned out to be exactly right,
+proven directly rather than left as a hypothesis. Selecting Balmung
+from the games menu froze the whole UI (screen static, no button
+response) — investigated at length (see
+`project-balmung-draw-side-effects` memory for the full trail: a git
+bisection across real commits, a size comparison against Ardynia, and
+a construction-shape fix to `BalmungLive::new`/`GamesHost::enter_game`
+that turned out to be necessary but not sufficient on its own).
+`BalmungLive` measures **~50 KB** (`core::mem::size_of`) — dominated by
+`Tic80State`'s owned, mutable copy of the world map (~32 KB, can't be a
+borrowed reference since tiles mutate at runtime) — embedded directly
+(not `Box`ed) in `ActiveGame`/`GamesHost`/`UiRenderer`. At
+`STRIP_HEIGHT=80`'s ~48 KB free, there wasn't enough headroom left for
+that ~50 KB value to exist safely. **Confirmed by direct experiment**:
+reverting `STRIP_HEIGHT` to 32 (restoring ~45 KB of the RAM this change
+had consumed) — nothing else — made the freeze go away.
+
+`STRIP_HEIGHT` is back to **32** as of this writing. The ~67%→~50% CPU
+win from 80 is real and not abandoned, just on hold: re-raising it
+needs Balmung's own resident footprint reduced first, not just "more
+free RAM at the moment of testing" (the margin is this tight *specifically
+because* one already-shipped game's state is enormous relative to
+everything else — the next thing that grows the static RAM budget even
+a little could reintroduce the exact same crash at 32 too, not just at
+80).
+
+**User's stated direction for this** (explicitly asked to be documented
+here, not implemented yet — return to it later): reduce the size of our
+stack. Things like balmung are using a lot of our stack and creating 
+invisible size to our RAM, thus making our ram size estimate inaccurate when
+we compile the code. This leads to crashes at runtime. We need to eliminate
+this sort of bug.

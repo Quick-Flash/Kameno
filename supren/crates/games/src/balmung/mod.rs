@@ -111,43 +111,62 @@ struct DirtyState {
 }
 
 impl BalmungLive {
-    /// Constructs `Self` as one struct literal (`GameSession::new(...)`
-    /// feeding directly into the `session` field, not through a named
-    /// intermediate local) rather than the previous shape (`let mut
-    /// session = GameSession::new(...); session.start(...); Self {
-    /// session, .. }`) — `GameSession` is ~17 KB, and the old shape
-    /// forced the compiler to keep it addressable as a standalone local
-    /// (required for `.start()`'s `&mut` borrow) before moving it into
-    /// place, a real stack-pressure risk on this project's small,
-    /// no-debug-probe embedded targets (see `stack_paint.rs`'s own
-    /// module doc on why a stack overflow here is silent — no panic, no
-    /// defmt, just a frozen display and dead input). `start()` now runs
-    /// *after* construction, mutating the already-in-place value via
-    /// `&mut self` instead of a pre-move local.
+    /// Constructs `Self` as one struct-literal *tail expression* — no
+    /// named local, no `.start()` call inside. `Self` is ~49 KB
+    /// (`Tic80State` alone owns a ~32 KB mutable copy of the world map,
+    /// necessarily owned since it's mutated at runtime — see that
+    /// type's own doc comment), and `BalmungLive` is embedded directly
+    /// (not `Box`ed) in `ActiveGame`/`GamesHost`, which lives inside
+    /// `UiRenderer` — a local held across `.await` points in
+    /// `display_task`, so this value's *final* resting place is already
+    /// pre-allocated static/task-future storage, not a problem on its
+    /// own. The problem is *getting there*: any named local of this
+    /// size that needs a stable address (which a `&mut self` method
+    /// call like the old in-`new()` `.start()` requires) forces the
+    /// compiler to materialize a full extra copy somewhere first — a
+    /// real crash on this project's small, no-debug-probe embedded
+    /// targets (confirmed by a real investigation, see
+    /// `project-balmung-draw-side-effects` memory and `stack_paint.rs`'s
+    /// module doc on why a stack overflow here is silent: no panic, no
+    /// defmt, just a frozen display and dead input).
+    ///
+    /// Callers **must** call [`BalmungLive::start`] once, and *only*
+    /// through a `&mut` reference into wherever this value's final home
+    /// already is (e.g. `&mut self.active` after the `ActiveGame::
+    /// Balmung(BalmungLive::new(..))` assignment already landed) — never
+    /// on a local returned from `new` and then moved again. See
+    /// `GamesHost::enter_game`'s `Balmung` arm for the real usage.
     pub fn new(save: &BalmungSaveData) -> Self {
         // TODO: seed from a real entropy/wall-clock source once one's
         // available at construction time (`now_ms` only reaches `tick`,
         // not `new` — see the module doc).
-        let mut live = Self {
+        Self {
             tic_state: renderer::Tic80State::new(),
             last_saved: *save,
             session: game::GameSession::new(*save, 1),
             buttons: 0,
             next_tick_ms: None,
             dirty_state: [None, None],
-        };
-        live.start();
-        live
+        }
     }
 
     /// First-time world population — see `GameSession::start`'s own
-    /// doc comment. Split out of `new` so construction and mutation are
-    /// two separate steps against the same already-in-place value (see
-    /// `new`'s doc comment) rather than one interleaved with the other.
-    fn start(&mut self) {
+    /// doc comment. Must be called once after `new`, through a `&mut`
+    /// reference into the value's already-final location — see `new`'s
+    /// own doc comment for why this is a separate step instead of being
+    /// folded into construction.
+    pub fn start(&mut self) {
         let mut tic = renderer::Tic80Screen::state_only(&mut self.tic_state);
         self.session.start(&mut tic);
         self.last_saved = self.session.save;
+    }
+
+    /// Test-only accessor (crate-visible) — `session` itself stays
+    /// private to keep this module's own invariants (e.g. `start`
+    /// having actually run) from being bypassed by other modules.
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> &game::GameSession {
+        &self.session
     }
 
     pub fn is_frozen(&self) -> bool {
@@ -375,6 +394,7 @@ mod render_impl {
         fn first_draw_of_each_buffer_is_full_range() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
+            live.start();
             let mut buf0 = [0u8; BUF_LEN];
             let mut buf1 = [0u8; BUF_LEN];
             assert_eq!(live.draw(target(&mut buf0), 0), (0, VISIBLE_H));
@@ -389,6 +409,7 @@ mod render_impl {
         fn stationary_camera_and_stable_day_night_narrows_range_on_repeat_draw() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
+            live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
             live.draw(target(&mut buf), 0);
@@ -404,6 +425,7 @@ mod render_impl {
         fn camera_movement_forces_full_range_again() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
+            live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
             live.draw(target(&mut buf), 0);
@@ -433,6 +455,7 @@ mod render_impl {
             // the `[180,210)` window, which is always changing).
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
+            live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
             live.session.frame = 15600;
@@ -450,6 +473,7 @@ mod render_impl {
         fn animated_tile_in_view_forces_full_range_even_when_stationary() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
+            live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
             live.draw(target(&mut buf), 0);
@@ -469,6 +493,7 @@ mod render_impl {
         fn buffers_are_tracked_independently() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
+            live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf0 = [0u8; BUF_LEN];
             let mut buf1 = [0u8; BUF_LEN];
@@ -501,7 +526,8 @@ mod tests {
     fn new_seeds_session_from_persisted_save() {
         let mut save = BalmungSaveData::default();
         save.money = 42;
-        let live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save);
+        live.start();
         assert_eq!(live.session.save.money, 42);
     }
 
@@ -509,6 +535,7 @@ mod tests {
     fn take_pending_save_drains_only_on_change() {
         let save = BalmungSaveData::default();
         let mut live = BalmungLive::new(&save);
+        live.start();
         assert!(
             live.take_pending_save().is_none(),
             "nothing changed since construction"
@@ -526,6 +553,7 @@ mod tests {
     fn handle_input_back_requests_quit() {
         let save = BalmungSaveData::default();
         let mut live = BalmungLive::new(&save);
+        live.start();
         let mut c = GameControls::default();
         c.back = ButtonAction::Pressed;
         let out = live.handle_input(&c);
@@ -536,6 +564,7 @@ mod tests {
     fn handle_input_maps_dpad_and_buttons_into_tic80_bitmask() {
         let save = BalmungSaveData::default();
         let mut live = BalmungLive::new(&save);
+        live.start();
         let mut c = GameControls::default();
         c.raw.right = true;
         c.raw.a = true;
@@ -547,6 +576,7 @@ mod tests {
     fn tick_runs_without_panicking() {
         let save = BalmungSaveData::default();
         let mut live = BalmungLive::new(&save);
+        live.start();
         let mut now_ms = 0u64;
         for _ in 0..120 {
             now_ms += 17;
@@ -558,6 +588,7 @@ mod tests {
     fn tick_advances_at_fixed_60hz_rate_independent_of_poll_rate() {
         let save = BalmungSaveData::default();
         let mut live = BalmungLive::new(&save);
+        live.start();
         // Polling once at t=0 shouldn't yet advance any simulation frame
         // (the first call only establishes the deadline).
         live.tick(0);
@@ -579,6 +610,7 @@ mod tests {
     fn tick_catches_up_after_a_stall_but_caps_and_resyncs() {
         let save = BalmungSaveData::default();
         let mut live = BalmungLive::new(&save);
+        live.start();
         live.tick(0);
         let start_frame = live.session.frame;
         // Simulate a long stall (e.g. a blocking flash write) followed

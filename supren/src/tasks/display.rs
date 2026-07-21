@@ -44,15 +44,26 @@ static mut FRAMEBUF_B: [u8; FRAMEBUF_SIZE] = [0u8; FRAMEBUF_SIZE];
 // to one 16-row window — see the main loop's `wants_strip_render` branch.
 // `STRIP_HEIGHT` is a tunable choice, not a load-bearing constant (Section
 // 5's "a strip is one DMA-window choice, not the design" framing) —
-// 320 % 80 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
-// last window to special-case.  Retuned 32 -> 80 after on-device A/B
-// testing (design doc Section 7.4 item 4): measured CPU on the scrolling
-// hardware settings page dropped from ~67% to ~50%.  Costs more RAM per
-// strip buffer (2 * 240 * 80 * 2 = 76.8 KB total vs 30 KB at 32 rows),
-// accepted because the two full-screen `FRAMEBUF_A`/`FRAMEBUF_B` below
-// are slated for removal once every page has migrated to strip
-// rendering, which will free far more RAM than this costs.
-const STRIP_HEIGHT: usize = 80;
+// 320 % 32 == 0 so every window is a full `STRIP_HEIGHT` rows, no partial
+// last window to special-case.
+//
+// Retuned 32 -> 80 after on-device A/B testing (design doc Section 7.4
+// item 4): measured CPU on the scrolling hardware settings page dropped
+// from ~67% to ~50%. **Reverted back to 32** after that change (~45 KB
+// more RAM for the strip buffers) reduced free RAM enough to reintroduce
+// a real crash: selecting Balmung froze the whole UI (see
+// `project-balmung-draw-side-effects` memory) — `BalmungLive` alone is
+// ~50 KB (its own `Tic80State` owns a full mutable copy of the world
+// map), and at STRIP_HEIGHT=80 there wasn't enough headroom left for it
+// to construct safely. Confirmed directly: reverting this to 32 (this
+// change, nothing else) made the freeze go away. Don't re-raise this
+// without either (a) reducing Balmung's own resident size first (the
+// user's stated direction: move large one-off game state like this onto
+// a small heap via `Box`/an allocator, instead of embedding it directly
+// in `ActiveGame`/`GamesHost`/`UiRenderer`'s static storage — not done
+// yet, tracked as future work), or (b) re-confirming on hardware that
+// Balmung still loads at whatever new value is tried.
+const STRIP_HEIGHT: usize = 32;
 const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },

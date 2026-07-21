@@ -635,6 +635,13 @@ impl GamesHost {
                 ActiveGame::Balmung(crate::balmung::BalmungLive::new(&self.persisted.balmung))
             }
         };
+        // `BalmungLive::start` must run through a `&mut` reference into
+        // `self.active`'s already-final location, never on a local
+        // that then gets moved again — see `BalmungLive::new`'s own
+        // doc comment for why (a real crash, not theoretical).
+        if let ActiveGame::Balmung(live) = &mut self.active {
+            live.start();
+        }
     }
 
     #[cfg(not(feature = "render"))]
@@ -1060,4 +1067,60 @@ fn draw_letterbox_borders(
         display_w - origin_x - scaled_w,
         scaled_h,
     ); // right
+}
+
+#[cfg(all(test, feature = "render"))]
+mod enter_game_tests {
+    use super::*;
+
+    /// Regression test for the crash fixed alongside
+    /// `active_game_size_is_known_and_bounded` (see that test's doc
+    /// comment): `enter_game(Balmung)` must actually run
+    /// `BalmungLive::start` (via the `&mut self.active` reference in
+    /// `enter_game`, not a pre-move local) — checked here by a real
+    /// observable effect only `start` produces (`GameSession::new`
+    /// leaves every mob slot `delete: true`; only `start`'s
+    /// `spawn_mobs` call populates any). If this ever breaks again
+    /// (e.g. someone re-inlines `start()` into `new()`), Balmung would
+    /// load into a world with no mobs at all — not a hang, but a
+    /// silent, wrong-feeling bug, which is exactly the kind of thing
+    /// worth locking in a test for after a hard-to-diagnose crash.
+    #[test]
+    fn entering_balmung_actually_starts_the_session() {
+        let mut host = GamesHost::new();
+        host.enter_game(GameId::Balmung);
+        let ActiveGame::Balmung(live) = &host.active else {
+            panic!("expected ActiveGame::Balmung after enter_game(Balmung)");
+        };
+        assert!(
+            live.session().mobs.iter().any(|m| !m.delete),
+            "start() must have spawned at least one mob"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod size_diag_tests {
+    /// `ActiveGame` is a plain (non-`Box`ed) enum, so its size is its
+    /// largest variant's size — currently `BalmungLive` (~49 KB,
+    /// dominated by `Tic80State`'s owned, mutable copy of the world map,
+    /// ~32 KB — necessarily owned since it's mutated at runtime, can't
+    /// just borrow the static source). For comparison, `ArdyniaLive` is
+    /// ~1.8 KB. This matters because `ActiveGame` is embedded directly
+    /// (not boxed) in `GamesHost`, itself a field of `UiRenderer` — a
+    /// local held across `.await` points in `display_task`, so this
+    /// size is baked into that task's statically-sized future. A crash
+    /// investigation (see `project-balmung-draw-side-effects` memory)
+    /// found that constructing this value through a named local (rather
+    /// than directly into its final resting place) causes a silent
+    /// freeze on real hardware — this test exists so the size is
+    /// visible and doesn't silently grow further without notice.
+    #[test]
+    fn active_game_size_is_known_and_bounded() {
+        let size = core::mem::size_of::<super::ActiveGame>();
+        assert!(
+            size < 60_000,
+            "ActiveGame grew to {size} bytes (was ~50,136, dominated by BalmungLive) — see this test's own doc comment"
+        );
+    }
 }
