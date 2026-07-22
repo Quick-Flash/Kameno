@@ -72,9 +72,23 @@ const CLEAR_CELL_MAX_COMMANDS: usize = 10;
 const GAME_OVER_PANEL_MAX_COMMANDS: usize = 700;
 const GAME_OVER_LETTER_MAX_COMMANDS: usize = 110;
 
+#[inline]
+fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
+    target
+        .window_rows()
+        .is_none_or(|(window_y0, height)| y0 < window_y0 + height && y1 > window_y0)
+}
+
 /// Board geometry for the current grid size.
 fn geo(s: &Snake) -> (BoardGeometry, Rectangle) {
     BoardGeometry::framed(BOARD, s.width() as i32, s.height() as i32, BORDER)
+}
+
+pub fn cell_row_band(s: &Snake, a: (i8, i8), b: (i8, i8)) -> (i32, i32) {
+    let (g, _) = geo(s);
+    let ay = g.cell_point(0, a.1 as i32).y;
+    let by = g.cell_point(0, b.1 as i32).y;
+    (ay.min(by), ay.max(by) + g.cell)
 }
 
 /// The compact HUD line: SCORE left, LENGTH center, BEST right.
@@ -203,7 +217,13 @@ pub fn render<D>(target: &mut D, s: &Snake, best_score: u32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
-    draw_hud(target, s, best_score);
+    if window_intersects(
+        target,
+        HUD.top_left.y,
+        HUD.top_left.y + HUD.size.height as i32,
+    ) {
+        draw_hud(target, s, best_score);
+    }
 
     // Board: a frame that hugs the grid exactly, the dark field, then grid —
     // all plain fill_solid rects, cheap regardless of size, one call.
@@ -223,11 +243,21 @@ where
     let block = g.block();
     let cell_point = |c: (i8, i8)| g.cell_point(c.0 as i32, c.1 as i32);
     let food_p = cell_point(s.food);
-    render_via_commands::<_, FOOD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        draw_food(sink, food_p, block, SNAKE_BG);
-    });
+    if window_intersects(target, food_p.y, food_p.y + g.cell) {
+        render_via_commands::<_, FOOD_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_food(sink, food_p, block, SNAKE_BG);
+            },
+        );
+    }
     for i in (0..s.len).rev() {
         let p = cell_point(s.segment(i));
+        if !window_intersects(target, p.y, p.y + g.cell) {
+            continue;
+        }
         if i == 0 {
             let dir = s.direction();
             render_via_commands::<_, SEGMENT_MAX_COMMANDS>(

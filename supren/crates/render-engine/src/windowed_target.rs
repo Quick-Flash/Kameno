@@ -109,7 +109,8 @@ impl DrawTarget for WindowedTarget<'_> {
         let y0_global = area.top_left.y;
         let x1 = (area.top_left.x + area.size.width as i32).min(self.width as i32);
         let y0_local = (y0_global - self.window_y0).max(0);
-        let y1_local = (y0_global + area.size.height as i32 - self.window_y0).min(self.height as i32);
+        let y1_local =
+            (y0_global + area.size.height as i32 - self.window_y0).min(self.height as i32);
 
         if x0 >= x1 || y0_local >= y1_local {
             return Ok(());
@@ -138,6 +139,10 @@ impl RawPixelBytes for WindowedTarget<'_> {
 
     fn width_px(&self) -> usize {
         self.width
+    }
+
+    fn window_rows(&self) -> Option<(i32, i32)> {
+        Some((self.window_y0, self.height as i32))
     }
 }
 

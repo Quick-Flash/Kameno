@@ -82,6 +82,19 @@ impl SnakePersisted {
 
 // ── SnakeLive ────────────────────────────────────────────────────────
 
+#[derive(Clone, Copy)]
+struct SnakeStripSnapshot {
+    head: (i8, i8),
+    tail: (i8, i8),
+    food: (i8, i8),
+    len: usize,
+    score: u32,
+    stamp: u32,
+    game_over: bool,
+    width: i8,
+    height: i8,
+}
+
 /// Only resident while Snake is the active game.
 pub struct SnakeLive {
     // ── current page ──
@@ -107,6 +120,7 @@ pub struct SnakeLive {
     initials: [u8; 3],
     initials_cursor: usize,
     initials_entry: Option<ScoreEntry>,
+    strip_snapshot: Option<SnakeStripSnapshot>,
 }
 
 impl Default for SnakeLive {
@@ -129,6 +143,7 @@ impl SnakeLive {
             initials: *b"AAA",
             initials_cursor: 0,
             initials_entry: None,
+            strip_snapshot: None,
         }
     }
 
@@ -149,6 +164,43 @@ impl SnakeLive {
             // Chrome pages are static — only change on input.
             _ => 0,
         }
+    }
+
+    pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
+        let Some(s) = self.game.as_ref().filter(|_| self.page == Page::Play) else {
+            self.strip_snapshot = None;
+            return [Some((0, 320)), None, None];
+        };
+        let current = SnakeStripSnapshot {
+            head: s.segment(0),
+            tail: s.segment(s.len - 1),
+            food: s.food,
+            len: s.len,
+            score: s.score,
+            stamp: s.stamp(),
+            game_over: s.game_over,
+            width: s.width(),
+            height: s.height(),
+        };
+        let Some(previous) = self.strip_snapshot.replace(current) else {
+            return [Some((0, 320)), None, None];
+        };
+        if previous.len != current.len
+            || previous.score != current.score
+            || previous.food != current.food
+            || previous.game_over != current.game_over
+            || previous.width != current.width
+            || previous.height != current.height
+            || previous.stamp == current.stamp
+        {
+            return [Some((0, 320)), None, None];
+        }
+        let band = |a, b| crate::snake::render::cell_row_band(s, a, b);
+        [
+            Some(band(previous.head, current.head)),
+            Some(band(previous.tail, current.tail)),
+            None,
+        ]
     }
 
     /// Whether gameplay is currently active (for single-buffer check).

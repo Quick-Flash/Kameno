@@ -76,6 +76,7 @@ use input::InputState;
 pub const MAX_OBJECTS: usize = 188;
 /// Total collectible berries across all levels.
 pub const MAX_BERRIES: usize = 16;
+
 /// Number of snow particles.
 const MAX_SNOW: usize = 26;
 /// Number of cloud particles.
@@ -666,7 +667,7 @@ impl Celeste2Game {
         self.pico8.set_buttons_raw(self.buttons);
         let mut pico8 = self.pico8;
         let mut screen =
-            crate::celeste::renderer::Pico8Screen::state_only(&mut pico8).with_gfx(data::gfx_pixel);
+            crate::celeste::renderer::Pico8Screen::state_only(&mut pico8).with_gfx(data::GFX_DATA);
         self.advance(&mut screen, now_ms);
         self.pico8 = pico8;
     }

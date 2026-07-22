@@ -25,6 +25,13 @@ use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 pub trait RawPixelBytes {
     fn as_mut_rgb565_bytes(&mut self) -> &mut [u8];
     fn width_px(&self) -> usize;
+
+    /// Screen-space rows represented by this backing buffer. Full-frame
+    /// targets return `None`; strip adapters override this so raw-byte
+    /// renderers preserve screen Y instead of treating every strip as row 0.
+    fn window_rows(&self) -> Option<(i32, i32)> {
+        None
+    }
 }
 
 impl<BUF: RawBufferBackendMut> RawPixelBytes for RawFrameBuf<Rgb565, BUF> {

@@ -72,6 +72,19 @@ impl UncleWormPersisted {
 
 // ── UncleWormLive ────────────────────────────────────────────────────
 
+#[derive(Clone, Copy)]
+struct UncleWormStripSnapshot {
+    head: (i16, i16),
+    tail: (i16, i16),
+    apple: Option<crate::uncleworm::Apple>,
+    len: usize,
+    level: u16,
+    score: u32,
+    stamp: u32,
+    complete: bool,
+    game_over: bool,
+}
+
 pub struct UncleWormLive {
     page: Page,
     /// Page last drawn into each ping-pong buffer — see `SnakeLive`'s
@@ -86,6 +99,7 @@ pub struct UncleWormLive {
     initials: [u8; 3],
     initials_cursor: usize,
     initials_entry: Option<ScoreEntry>,
+    strip_snapshot: Option<UncleWormStripSnapshot>,
 }
 
 impl Default for UncleWormLive {
@@ -108,6 +122,7 @@ impl UncleWormLive {
             initials: *b"AAA",
             initials_cursor: 0,
             initials_entry: None,
+            strip_snapshot: None,
         }
     }
 
@@ -127,6 +142,43 @@ impl UncleWormLive {
 
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
+    }
+
+    pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
+        let Some(g) = self.game.as_ref().filter(|_| self.page == Page::Play) else {
+            self.strip_snapshot = None;
+            return [Some((0, 320)), None, None];
+        };
+        let current = UncleWormStripSnapshot {
+            head: g.segment(0),
+            tail: g.segment(g.len - 1),
+            apple: g.apple(),
+            len: g.len,
+            level: g.level,
+            score: g.score,
+            stamp: g.stamp(),
+            complete: g.lvl_complete,
+            game_over: g.game_over,
+        };
+        let Some(previous) = self.strip_snapshot.replace(current) else {
+            return [Some((0, 320)), None, None];
+        };
+        if previous.apple != current.apple
+            || previous.len != current.len
+            || previous.level != current.level
+            || previous.score != current.score
+            || previous.complete != current.complete
+            || previous.game_over != current.game_over
+            || previous.stamp == current.stamp
+        {
+            return [Some((0, 320)), None, None];
+        }
+        let band = |a, b| crate::uncleworm::render::point_row_band(a, b);
+        [
+            Some(band(previous.head, current.head)),
+            Some(band(previous.tail, current.tail)),
+            None,
+        ]
     }
 
     // ── Input ────────────────────────────────────────────────────────

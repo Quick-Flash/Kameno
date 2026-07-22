@@ -86,6 +86,7 @@ pub struct Tic80State {
     /// gameplay was on screen: `map()` alone touches on the order of
     /// 1000+ tiles × 64px every frame). See `poke`'s own doc comment.
     palette_rgb565: [u16; 16],
+    palette_rgb565_be: [u16; 16],
 }
 
 pub(crate) fn rgb565_from_bytes(r: u8, g: u8, b: u8) -> u16 {
@@ -96,11 +97,13 @@ impl Tic80State {
     pub fn new() -> Self {
         let mut palette_bytes = [0u8; 48];
         let mut palette_rgb565 = [0u16; 16];
+        let mut palette_rgb565_be = [0u16; 16];
         for (i, &(r, g, b)) in data::PALETTE_RGB888.iter().enumerate() {
             palette_bytes[i * 3] = r;
             palette_bytes[i * 3 + 1] = g;
             palette_bytes[i * 3 + 2] = b;
             palette_rgb565[i] = rgb565_from_bytes(r, g, b);
+            palette_rgb565_be[i] = palette_rgb565[i].to_be();
         }
         Self {
             map: *data::MAP_DATA,
@@ -109,6 +112,7 @@ impl Tic80State {
             frame: 0,
             palette_bytes,
             palette_rgb565,
+            palette_rgb565_be,
         }
     }
 
@@ -435,11 +439,14 @@ impl Tic80 for Tic80Screen<'_> {
                         if needs_colorkey_check && color as i32 == colorkey {
                             continue;
                         }
-                        let bytes = self.state.color_rgb565(color as i32).to_be_bytes();
                         let off = row_off + px as usize * 2;
                         if off + 2 <= t.buf.len() {
-                            t.buf[off] = bytes[0];
-                            t.buf[off + 1] = bytes[1];
+                            unsafe {
+                                core::ptr::write_unaligned(
+                                    t.buf.as_mut_ptr().add(off).cast::<u16>(),
+                                    self.state.palette_rgb565_be[color as usize],
+                                );
+                            }
                         }
                     }
                 }
@@ -581,6 +588,102 @@ impl Tic80 for Tic80Screen<'_> {
         };
         let tile_px = 8 * scale;
         let frame = self.state.frame;
+
+        // Balmung's gameplay map is always an unflipped scale-1 tile
+        // grid. Blit that case directly instead of routing every tile
+        // through generic spr(), which repeats bank/scale/flip/target
+        // checks for all 64 pixels.
+        if scale == 1 && w <= 31 {
+            let Some(t) = self.target.as_mut() else {
+                return;
+            };
+            let stride_bytes = t.stride_px * 2;
+            for row in 0..h {
+                let tile_y = sy + row * 8;
+                let draw_y0 = tile_y.max(vis_min).max(0);
+                let draw_y1 = (tile_y + 8).min(vis_max).min(VISIBLE_H);
+                if draw_y0 >= draw_y1 {
+                    continue;
+                }
+                let map_y = y + row;
+                let mut tile_ids = [0u8; 31];
+                let mut opaque_tiles = 0u32;
+                for col in 0..w {
+                    let map_x = x + col;
+                    let tile = if map_x >= 0
+                        && map_y >= 0
+                        && (map_x as usize) < data::MAP_W
+                        && (map_y as usize) < data::MAP_H
+                    {
+                        self.state.map[map_y as usize * data::MAP_W + map_x as usize]
+                    } else {
+                        0
+                    };
+                    let group = data::ANIM_TILE_LUT[tile as usize];
+                    let tile_id = if group == 0xFF {
+                        tile as usize
+                    } else {
+                        let (first, count) = data::ANIM_TILES[group as usize];
+                        first as usize
+                            + ((frame / 15) as usize + col as usize + row as usize * 2)
+                                % count as usize
+                    };
+                    tile_ids[col as usize] = tile_id as u8;
+                    if colorkey < 0
+                        || (colorkey == 13 && data::TILE_FULLY_OPAQUE_VS_COLORKEY_13[tile_id])
+                    {
+                        opaque_tiles |= 1 << col;
+                    }
+                }
+                for col in 0..w {
+                    let tile_x = sx + col * 8;
+                    let draw_x0 = tile_x.max(0).max(-t.origin_x);
+                    let draw_x1 = (tile_x + 8)
+                        .min(NATIVE_W)
+                        .min(t.stride_px as i32 - t.origin_x);
+                    if draw_x0 >= draw_x1 {
+                        continue;
+                    }
+                    let tile_base = tile_ids[col as usize] as usize * 64;
+                    let opaque = opaque_tiles & (1 << col) != 0;
+                    for dst_y in draw_y0..draw_y1 {
+                        let src_y = (dst_y - tile_y) as usize;
+                        let src_base = tile_base + src_y * 8;
+                        let row_off = (t.origin_y + dst_y) as usize * stride_bytes;
+                        if opaque {
+                            for dst_x in draw_x0..draw_x1 {
+                                let color =
+                                    data::TILES_UNPACKED[src_base + (dst_x - tile_x) as usize];
+                                let off = row_off + (t.origin_x + dst_x) as usize * 2;
+                                unsafe {
+                                    core::ptr::write_unaligned(
+                                        t.buf.as_mut_ptr().add(off).cast::<u16>(),
+                                        self.state.palette_rgb565_be[color as usize],
+                                    );
+                                }
+                            }
+                        } else {
+                            for dst_x in draw_x0..draw_x1 {
+                                let color =
+                                    data::TILES_UNPACKED[src_base + (dst_x - tile_x) as usize];
+                                if color as i32 == colorkey {
+                                    continue;
+                                }
+                                let off = row_off + (t.origin_x + dst_x) as usize * 2;
+                                unsafe {
+                                    core::ptr::write_unaligned(
+                                        t.buf.as_mut_ptr().add(off).cast::<u16>(),
+                                        self.state.palette_rgb565_be[color as usize],
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         for row in 0..h {
             // Tile row occupies native rows [sy + row*tile_px, sy + row*tile_px + tile_px)
             let tile_y = sy + row * tile_px;
@@ -614,6 +717,12 @@ impl Tic80 for Tic80Screen<'_> {
 
     fn set_frame(&mut self, frame: u64) {
         self.state.frame = frame;
+    }
+
+    fn visible_y_range(&self) -> (i32, i32) {
+        self.target
+            .as_ref()
+            .map_or((0, VISIBLE_H), ScreenTarget::visible_y_range)
     }
 
     fn cls(&mut self, color: i32) {
@@ -898,6 +1007,7 @@ impl Tic80 for Tic80Screen<'_> {
                 self.state.palette_bytes[base + 1],
                 self.state.palette_bytes[base + 2],
             );
+            self.state.palette_rgb565_be[color] = self.state.palette_rgb565[color].to_be();
         }
     }
 

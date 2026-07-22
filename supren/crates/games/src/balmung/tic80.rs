@@ -66,6 +66,11 @@ pub trait Tic80 {
     /// global `t`, incremented once per `TIC()` call).
     fn set_frame(&mut self, frame: u64);
 
+    /// Native screen-space Y rows rendered by current strip target.
+    fn visible_y_range(&self) -> (i32, i32) {
+        (0, super::renderer::VISIBLE_H)
+    }
+
     /// Clear the whole screen to `color`.
     fn cls(&mut self, color: i32);
 

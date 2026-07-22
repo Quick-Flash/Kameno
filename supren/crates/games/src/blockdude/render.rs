@@ -56,6 +56,13 @@ const TILE_MAX_COMMANDS: usize = 340;
 const SOLVED_MAX_COMMANDS: usize = 720;
 const CONTROLS_MAX_COMMANDS: usize = 1400;
 
+#[inline]
+fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
+    target
+        .window_rows()
+        .is_none_or(|(window_y0, height)| y0 < window_y0 + height && y1 > window_y0)
+}
+
 /// Camera coordinate along one axis: the world pixel drawn at the view's
 /// start. If the level is smaller than the view it's pinned to the end (so
 /// short levels sit on the floor); otherwise the camera follows the player,
@@ -230,7 +237,8 @@ where
     for c in first_col..last_col {
         for r in first_row..last_row {
             let t = g.tile(c as i16, r as i16);
-            if t != EMPTY {
+            let tile_y = screen(c, r).y;
+            if t != EMPTY && window_intersects(target, tile_y, tile_y + TILE) {
                 // One call per tile blit — a 16x16 `Image` blit is
                 // genuinely per-pixel through `CommandSink` (see this
                 // file's module doc comment), so batching many tiles
@@ -250,7 +258,7 @@ where
 
     // The dude, and the block above his head when carrying.
     let dude = screen(g.x as i32, g.y as i32);
-    if g.holding {
+    if g.holding && window_intersects(target, dude.y - TILE, dude.y) {
         render_via_commands::<_, TILE_MAX_COMMANDS>(
             target,
             DISPLAY_WIDTH,
@@ -260,14 +268,23 @@ where
             },
         );
     }
-    render_via_commands::<_, TILE_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        draw_dude(sink, dude, g.facing_right);
-    });
+    if window_intersects(target, dude.y, dude.y + TILE) {
+        render_via_commands::<_, TILE_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_dude(sink, dude, g.facing_right);
+            },
+        );
+    }
 
     // HUD drawn last so tiles that scrolled up under it are covered.
-    render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        draw_hud(sink, g, best);
-    });
+    if window_intersects(target, 0, HUD_H) {
+        render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+            draw_hud(sink, g, best);
+        });
+    }
 
     if g.won {
         render_via_commands::<_, SOLVED_MAX_COMMANDS>(

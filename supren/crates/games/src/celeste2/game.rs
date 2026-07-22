@@ -501,10 +501,8 @@ impl Celeste2Game {
         // Cache camera-shake offsets so all strips see the same shake.
         // The RNG calls must happen exactly once per frame.
         if self.shake > 0 {
-            self.shake_cam_x =
-                (self.camera_x - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32;
-            self.shake_cam_y =
-                (self.camera_y - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32;
+            self.shake_cam_x = (self.camera_x - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32;
+            self.shake_cam_y = (self.camera_y - 2.0 + p8_rnd(&mut self.rng, 5.0)) as i32;
         } else {
             self.shake_cam_x = self.camera_x as i32;
             self.shake_cam_y = self.camera_y as i32;
@@ -531,7 +529,6 @@ impl Celeste2Game {
         let cam_x = self.camera_x;
         let cam_y = self.camera_y;
         p8.camera(self.shake_cam_x, self.shake_cam_y);
-
         // clear screen
         let bg = self.level().map_or(0, |l| l.bg);
         p8.rectfill(
@@ -541,13 +538,11 @@ impl Celeste2Game {
             cam_y as i32 + 127,
             bg,
         );
-
         // draw background clouds
         let cloud_color = self.level().map_or(13, |l| l.clouds);
         if cloud_color >= 0 {
             self.draw_clouds(1.0, 0.0, 0.0, 1.0, 1.0, cloud_color, MAX_CLOUDS, p8);
         }
-
         // draw columns
         if let Some(lev) = self.level()
             && lev.columns
@@ -557,35 +552,49 @@ impl Celeste2Game {
             while x < lev.width {
                 let tx = (x as f32 * 8.0 + cam_x * 0.1) as i32;
                 let w = (x % 2) * 8 + 8;
-                p8.rectfill(tx, 0, tx + w, lev.height * 8, col_color);
+                // Columns span the whole room. Skip columns outside the
+                // camera viewport before rectfill performs per-row work.
+                if tx + w >= cam_x as i32 && tx <= cam_x as i32 + 127 {
+                    p8.rectfill(tx, 0, tx + w, lev.height * 8, col_color);
+                }
                 x += 1 + x % 7;
             }
         }
-
         // draw tileset
         if let Some(lev) = self.level() {
-            let x0 = p8_flr_i(cam_x / 8.0).max(0).min(lev.width);
-            let x1 = p8_flr_i((cam_x + 128.0) / 8.0).max(0).min(lev.width);
-            let y0 = p8_flr_i(cam_y / 8.0).max(0).min(lev.height);
-            let y1 = p8_flr_i((cam_y + 128.0) / 8.0).max(0).min(lev.height);
+            let (visible_y0, visible_y1) = p8.visible_y_range();
+            let x0 = p8_flr_i(cam_x / 8.0).max(0).min(lev.width - 1);
+            let x1 = p8_flr_i((cam_x + 128.0 - 0.01) / 8.0)
+                .max(0)
+                .min(lev.width - 1);
+            let draw_cam_y = self.shake_cam_y as f32;
+            let y0 = p8_flr_i((draw_cam_y + visible_y0 as f32) / 8.0)
+                .max(0)
+                .min(lev.height - 1);
+            let y1 = p8_flr_i((draw_cam_y + visible_y1 as f32 - 0.01) / 8.0)
+                .max(0)
+                .min(lev.height - 1);
             for x in x0..=x1 {
                 for y in y0..=y1 {
                     let tile = self.tile_at(x, y);
+                    if tile == 0 || !data::fget(tile, 0) {
+                        continue;
+                    }
                     // per-tile palette swap: only for tiles with flag 7
-                    if lev.pal_swap_count > 0 && data::fget(tile, 7) {
+                    let palette_swapped = lev.pal_swap_count > 0 && data::fget(tile, 7);
+                    if palette_swapped {
                         for i in 0..lev.pal_swap_count as usize {
                             let (from, to) = lev.pal_swaps[i];
                             p8.pal(from, to);
                         }
                     }
-                    if tile != 0 && data::fget(tile, 0) {
-                        p8.spr(tile, x * 8, y * 8, 1, 1, false, false);
+                    p8.spr(tile, x * 8, y * 8, 1, 1, false, false);
+                    if palette_swapped {
+                        p8.pal_reset();
                     }
-                    p8.pal_reset();
                 }
             }
         }
-
         // score display (level 8 ending)
         if self.show_score > 105 {
             p8.rectfill(34, 392, 98, 434, 1);
@@ -611,20 +620,31 @@ impl Celeste2Game {
 
         // draw objects (player last)
         let mut player_idx: Option<usize> = None;
+        // Object coordinates are world-space. PICO-8 would clip these draws
+        // at the camera viewport, but invoking each off-screen draw still
+        // performs sprite decode/palette work in our software target. Margin
+        // covers custom 8px sprites plus checkpoint/berry effects.
+        let visible_x0 = cam_x - 16.0;
+        let visible_y0 = cam_y - 16.0;
+        let visible_x1 = cam_x + 144.0;
+        let visible_y1 = cam_y + 144.0;
         for idx in 0..MAX_OBJECTS {
             if !self.objects[idx].active {
                 continue;
             }
             if self.objects[idx].obj_type == ObjType::Player {
                 player_idx = Some(idx);
-            } else {
+            } else if self.objects[idx].x >= visible_x0
+                && self.objects[idx].x <= visible_x1
+                && self.objects[idx].y >= visible_y0
+                && self.objects[idx].y <= visible_y1
+            {
                 self.obj_draw(idx, p8);
             }
         }
         if let Some(pidx) = player_idx {
             self.obj_draw(pidx, p8);
         }
-
         // draw snow
         self.draw_snow(p8);
 
@@ -903,18 +923,25 @@ impl Celeste2Game {
     ) {
         let cam_x = self.camera_x;
         let cam_y = self.camera_y;
+        let (visible_y0, visible_y1) = p8.visible_y_range();
         for i in 0..count.min(MAX_CLOUDS) {
             let c = &self.clouds[i];
             let s = c.s * scale;
             let x = ox + (cam_x + (c.x - cam_x * 0.9) % (128.0 + s) - s / 2.0) * sx;
             let y = oy + (cam_y + (c.y - cam_y * 0.9) % (128.0 + s / 2.0)) * sy;
             // clip region for this cloud
-            p8.clip(
-                (x - s / 2.0 - cam_x) as i32,
-                (y - s / 2.0 - cam_y) as i32,
-                s as i32,
-                (s / 2.0) as i32,
-            );
+            let clip_x = (x - s / 2.0 - cam_x) as i32;
+            let clip_y = (y - s / 2.0 - cam_y) as i32;
+            let clip_w = s as i32;
+            let clip_h = (s / 2.0) as i32;
+            if clip_x + clip_w <= 0
+                || clip_x >= 128
+                || clip_y + clip_h <= visible_y0
+                || clip_y >= visible_y1
+            {
+                continue;
+            }
+            p8.clip(clip_x, clip_y, clip_w, clip_h);
             p8.circfill(x as i32, y as i32, (s / 3.0) as i32, color);
             if i % 2 == 0 {
                 p8.circfill((x - s / 3.0) as i32, y as i32, (s / 5.0) as i32, color);

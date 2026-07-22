@@ -254,8 +254,9 @@ impl BlockDude {
         self.hist_cur -= 1;
         let s = self.hist[self.hist_cur];
         self.restore(s.before);
-        if let Some((idx, before, _)) = s.cell {
+        if let Some((idx, before, after)) = s.cell {
             self.grid[idx as usize] = before;
+            self.cell_change = Some((idx, after, before));
         }
         self.stamp = self.stamp.wrapping_add(1);
         true
@@ -268,8 +269,9 @@ impl BlockDude {
         }
         let s = self.hist[self.hist_cur];
         self.restore(s.after);
-        if let Some((idx, _, after)) = s.cell {
+        if let Some((idx, before, after)) = s.cell {
             self.grid[idx as usize] = after;
+            self.cell_change = Some((idx, before, after));
         }
         self.hist_cur += 1;
         self.stamp = self.stamp.wrapping_add(1);
@@ -296,6 +298,11 @@ impl BlockDude {
     /// Monotonic change counter for render gating.
     pub fn stamp(&self) -> u32 {
         self.stamp
+    }
+
+    pub fn changed_cell(&self) -> Option<(i16, i16)> {
+        self.cell_change
+            .map(|(idx, _, _)| (idx as i16 % self.w, idx as i16 / self.w))
     }
 
     /// Tile at `(x, y)`; out-of-bounds reads as [`WALL`] so the player and
@@ -328,6 +335,7 @@ impl BlockDude {
         if self.won {
             return false;
         }
+        self.cell_change = None;
         match a {
             Action::Undo => return self.undo(),
             Action::Redo => return self.redo(),
@@ -339,8 +347,6 @@ impl BlockDude {
         let oh = self.holding;
         let d = self.dir();
         let before = self.snapshot();
-        self.cell_change = None;
-
         match a {
             Action::Undo | Action::Redo => unreachable!(),
             Action::Left => {

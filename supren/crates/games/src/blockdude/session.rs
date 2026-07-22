@@ -71,6 +71,7 @@ pub struct BlockDudeLive {
     /// Selected row in the level-select list.
     level_sel: usize,
     pause_sel: usize,
+    strip_snapshot: Option<(i16, i16, bool, bool, u32, i32, i32)>,
 }
 
 impl Default for BlockDudeLive {
@@ -89,6 +90,7 @@ impl BlockDudeLive {
             menu_sel: 0,
             level_sel: 0,
             pause_sel: 0,
+            strip_snapshot: None,
         }
     }
 
@@ -110,7 +112,51 @@ impl BlockDudeLive {
         self.page == Page::Play
     }
 
-    // ── Input ────────────────────────────────────────────────────────
+    pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
+        const TILE: i32 = 16;
+        const BOARD_Y: i32 = 28;
+        const BOARD_H: i32 = 292;
+        let Some(g) = self.game.as_ref().filter(|_| self.page == Page::Play) else {
+            self.strip_snapshot = None;
+            return [Some((0, 320)), None, None];
+        };
+        let level_w = g.width() as i32 * TILE;
+        let level_h = g.height() as i32 * TILE;
+        let cam_axis = |follow: i32, level_px: i32, view_px: i32| {
+            let max = level_px - view_px;
+            if max <= 0 { max } else { follow.clamp(0, max) }
+        };
+        let cam_x = cam_axis(g.x as i32 * TILE + TILE / 2 - 120, level_w, 240);
+        let cam_y = cam_axis(g.y as i32 * TILE + TILE / 2 - BOARD_H / 2, level_h, BOARD_H);
+        let current = (g.x, g.y, g.holding, g.started(), g.stamp(), cam_x, cam_y);
+        let Some(previous) = self.strip_snapshot.replace(current) else {
+            return [Some((0, 320)), None, None];
+        };
+        if previous.5 != cam_x
+            || previous.6 != cam_y
+            || previous.3 != current.3
+            || previous.4 == current.4
+            || g.won
+        {
+            return [Some((0, 320)), None, None];
+        }
+        let mut y0 = BOARD_Y + (previous.1 as i32 * TILE - cam_y).min(g.y as i32 * TILE - cam_y)
+            - if previous.2 || g.holding { TILE } else { 0 };
+        let mut y1 =
+            BOARD_Y + (previous.1 as i32 * TILE - cam_y).max(g.y as i32 * TILE - cam_y) + TILE;
+        if let Some((_, row)) = g.changed_cell() {
+            let cell_y = BOARD_Y + row as i32 * TILE - cam_y;
+            y0 = y0.min(cell_y);
+            y1 = y1.max(cell_y + TILE);
+        }
+        [
+            Some((0, BOARD_Y)),
+            Some((y0.clamp(BOARD_Y, 320), y1.clamp(BOARD_Y, 320))),
+            None,
+        ]
+
+        // ── Input ────────────────────────────────────────────────────────
+    }
 
     pub fn handle_input(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> UpdateOutput {
         let request = match self.page {

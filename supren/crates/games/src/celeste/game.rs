@@ -521,9 +521,11 @@ impl CelesteGame {
         // hair position lerp — trails behind the player with a
         // spring-like approach. Running this 4× per strip makes the
         // hair snap to the head; must happen exactly once per frame.
-        if let Some(idx) = self.objects.iter().position(|o| {
-            o.active && o.obj_type == ObjType::Player
-        }) {
+        if let Some(idx) = self
+            .objects
+            .iter()
+            .position(|o| o.active && o.obj_type == ObjType::Player)
+        {
             let o = &self.objects[idx];
             let facing = if o.flip_x { -1 } else { 1 };
             let btn_down = self.buttons & (1 << 3) != 0;
@@ -582,19 +584,20 @@ impl CelesteGame {
             0
         };
         p8.rectfill(0, 0, 128, 128, bg_col);
+        let (visible_y0, visible_y1) = p8.visible_y_range();
+        const SHAKE_MARGIN: i32 = 3;
 
         // clouds (positions advanced by prepare_draw)
         if !self.is_title() {
             for i in 0..=16 {
                 let c = &self.clouds[i];
                 let col = if self.new_bg { 14 } else { 1 };
-                p8.rectfill(
-                    c.x as i32,
-                    c.y as i32,
-                    (c.x + c.w) as i32,
-                    (c.y + 4.0 + (1.0 - c.w / 64.0) * 12.0) as i32,
-                    col,
-                );
+                let cloud_y0 = c.y as i32;
+                let cloud_y1 = (c.y + 4.0 + (1.0 - c.w / 64.0) * 12.0) as i32;
+                if cloud_y1 < visible_y0 - SHAKE_MARGIN || cloud_y0 >= visible_y1 + SHAKE_MARGIN {
+                    continue;
+                }
+                p8.rectfill(c.x as i32, cloud_y0, (c.x + c.w) as i32, cloud_y1, col);
             }
         }
 
@@ -631,11 +634,16 @@ impl CelesteGame {
         // particles (positions advanced by prepare_draw)
         for i in 0..=24 {
             let p = &self.particles[i];
+            let particle_y0 = p.y as i32;
+            let particle_y1 = (p.y + p.s - 1.0) as i32;
+            if particle_y1 < visible_y0 - SHAKE_MARGIN || particle_y0 >= visible_y1 + SHAKE_MARGIN {
+                continue;
+            }
             p8.rectfill(
                 p.x as i32,
-                p.y as i32,
+                particle_y0,
                 (p.x + p.s - 1.0) as i32,
-                (p.y + p.s - 1.0) as i32,
+                particle_y1,
                 p.c as i32,
             );
         }
@@ -645,11 +653,18 @@ impl CelesteGame {
             let p = &self.dead_particles[i];
             if p.active {
                 let r = p.t / 5.0;
+                let particle_y0 = (p.y - r) as i32;
+                let particle_y1 = (p.y + r) as i32;
+                if particle_y1 < visible_y0 - SHAKE_MARGIN
+                    || particle_y0 >= visible_y1 + SHAKE_MARGIN
+                {
+                    continue;
+                }
                 p8.rectfill(
                     (p.x - r) as i32,
-                    (p.y - r) as i32,
+                    particle_y0,
                     (p.x + r) as i32,
-                    (p.y + r) as i32,
+                    particle_y1,
                     14 + p8_modulo(p.t, 2.0) as i32,
                 );
             }

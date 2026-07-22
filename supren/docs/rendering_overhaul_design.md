@@ -2,7 +2,30 @@
 
 ## Status
 
-**Phases 0-4 implemented and verified** (all six `DrawTarget` games —
+**Rendering migration complete through Phase 9.** All UI pages and all 11
+games now render through the strip/DMA-window path. The display task owns two
+`240×80` RGB565 staging buffers and no full-screen framebuffer. `STRIP_HEIGHT`
+is 80: real-hardware testing found this fastest, and removing the former two
+full-screen buffers made its RAM cost affordable. Phase 9 reclaimed those
+buffers and made strip rendering the only display-task path.
+
+Current verification state:
+
+* Visual operation confirmed on hardware.
+* `cargo xtask test` passes across host-testable crates.
+* Letterboxed raw games report their exact content-row band. After the first
+  full-screen repaint, unchanged black bars are neither rendered nor sent;
+  windows start at the content Y and the final window may be shorter than 80
+  rows. Balmung uses 3 windows for rows 72-248; Ardynia uses 2 for 96-224.
+* Further performance work requires measured CPU/FPS or profiling evidence.
+  `STRIP_HEIGHT=80` is accepted baseline. Prior source-level micro-
+  optimizations were frequently neutral or slower on RP2350 hardware.
+
+Sections below preserve implementation history and original migration design.
+Statements describing future phases or full framebuffers reflect their point
+in that history, not current code.
+
+**Historical status: Phases 0-4 implemented and verified** (all six `DrawTarget` games —
 Tetris, Snake, Game2048, UncleWorm, Minesweeper, Block Dude — now
 render through the command pipeline) — see [Section 20, Migration
 Plan](#20-migration-plan) for the full phase list.

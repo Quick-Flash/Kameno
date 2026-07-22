@@ -77,6 +77,11 @@ pub trait Pico8 {
     #[allow(clippy::too_many_arguments)]
     fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32);
 
+    /// Native screen-space Y rows rendered by current target pass.
+    fn visible_y_range(&self) -> (i32, i32) {
+        (0, 128)
+    }
+
     // ── Palette ─────────────────────────────────────────────────────────
 
     /// Swap palette entry `a` to display as color `b`.

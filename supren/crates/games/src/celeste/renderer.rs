@@ -159,18 +159,13 @@ impl ScreenTarget<'_> {
     }
 }
 
-/// Sprite-sheet pixel reader: returns the 4-bit color at `(x, y)` in the
-/// game's sprite sheet. Celeste 1 and 2 each have their own sprite data;
-/// callers pick the right one via [`Pico8Screen::with_gfx`].
-pub type GfxPixelFn = fn(usize, usize) -> u8;
-
 /// PICO-8 platform implementation for one `update()` or `draw()` call.
 /// Binds a persistent [`Pico8State`] to an optional [`ScreenTarget`] — see
 /// the module docs for why the target is optional.
 pub struct Pico8Screen<'a> {
     state: &'a mut Pico8State,
     target: Option<ScreenTarget<'a>>,
-    gfx_fn: GfxPixelFn,
+    gfx_data: &'static [u8; 4096],
 }
 
 impl<'a> Pico8Screen<'a> {
@@ -181,7 +176,7 @@ impl<'a> Pico8Screen<'a> {
         Self {
             state,
             target: None,
-            gfx_fn: data::gfx_pixel,
+            gfx_data: data::GFX_DATA,
         }
     }
 
@@ -190,15 +185,20 @@ impl<'a> Pico8Screen<'a> {
         Self {
             state,
             target: Some(target),
-            gfx_fn: data::gfx_pixel,
+            gfx_data: data::GFX_DATA,
         }
     }
 
-    /// Override the sprite-sheet pixel reader. Celeste 2 uses its own
-    /// sprite data (`celeste2::data::gfx_pixel`); Celeste 1's is the default.
-    pub fn with_gfx(mut self, gfx: GfxPixelFn) -> Self {
-        self.gfx_fn = gfx;
+    /// Override sprite-sheet data. Celeste 2 uses its own cartridge sheet.
+    pub fn with_gfx(mut self, gfx_data: &'static [u8; 4096]) -> Self {
+        self.gfx_data = gfx_data;
         self
+    }
+
+    #[inline]
+    fn gfx_pixel(&self, x: usize, y: usize) -> u8 {
+        let byte = self.gfx_data[y * data::GFX_ROW_BYTES + x / 2];
+        if x & 1 == 0 { byte >> 4 } else { byte & 0x0f }
     }
 
     /// Convenience passthrough — see [`Pico8State::set_buttons_raw`].
@@ -307,21 +307,48 @@ impl Pico8 for Pico8Screen<'_> {
 
         // Strip row clipping: skip the entire sprite if none of its
         // 8 native rows fall within the visible strip range.
-        if let Some(t) = self.target.as_ref() {
+        let (py_start, py_end) = if let Some(t) = self.target.as_ref() {
             let (vis_min, vis_max) = t.visible_native_y_range();
             if dy + 8 <= vis_min || dy >= vis_max {
                 return;
             }
-        }
+            ((vis_min - dy).max(0), (vis_max - dy).min(8))
+        } else {
+            (0, 8)
+        };
 
-        for py in 0..8i32 {
-            for px in 0..8i32 {
-                let src_x = if flip_x { 7 - px } else { px } as usize;
-                let src_y = if flip_y { 7 - py } else { py } as usize;
-                let color = (self.gfx_fn)(sx + src_x, sy + src_y);
-                if color != 0 {
-                    self.set_pixel(dx + px, dy + py, color);
+        // Emit horizontal same-color runs. Tile-heavy scenes previously sent
+        // every opaque sprite pixel through fill_run independently, repeating
+        // clipping, palette lookup, RGB conversion, and destination math.
+        for py in py_start..py_end {
+            let src_y = if flip_y { 7 - py } else { py } as usize;
+            let mut row = [0u8; 8];
+            let row_start = (sy + src_y) * data::GFX_ROW_BYTES + sx / 2;
+            for byte_x in 0..4 {
+                let packed = self.gfx_data[row_start + byte_x];
+                row[byte_x * 2] = packed >> 4;
+                row[byte_x * 2 + 1] = packed & 0x0f;
+            }
+            if flip_x {
+                row.reverse();
+            }
+            let mut px = 0;
+            while px < 8 {
+                let color = row[px as usize];
+                if color == 0 {
+                    px += 1;
+                    continue;
                 }
+
+                let run_start = px;
+                px += 1;
+                while px < 8 {
+                    if row[px as usize] != color {
+                        break;
+                    }
+                    px += 1;
+                }
+                self.fill_run(dx + run_start, dx + px - 1, dy + py, color);
             }
         }
     }
@@ -337,7 +364,7 @@ impl Pico8 for Pico8Screen<'_> {
         }
         for py in 0..sh {
             for px in 0..sw {
-                let color = (self.gfx_fn)((sx + px) as usize, (sy + py) as usize);
+                let color = self.gfx_pixel((sx + px) as usize, (sy + py) as usize);
                 if color != 0 {
                     self.set_pixel(dx + px, dy + py, color);
                 }
@@ -396,31 +423,19 @@ impl Pico8 for Pico8Screen<'_> {
             self.hline(cx - 2, cx + 2, cy - 2, c);
             self.hline(cx - 2, cx + 2, cy + 2, c);
         } else {
-            // General midpoint circle
-            let mut f = 1 - r;
-            let mut dd_fx = 1;
-            let mut dd_fy = -2 * r;
-            let mut x = 0;
-            let mut y = r;
-
-            self.hline(cx - r, cx + r, cy, c);
-            self.set_pixel(cx, cy - y, c);
-            self.set_pixel(cx, cy + y, c);
-
-            while x < y {
-                if f >= 0 {
-                    y -= 1;
-                    dd_fy += 2;
-                    f += dd_fy;
+            // Emit each destination row once. Midpoint-fill variants emit
+            // several progressively wider spans onto some rows; those
+            // duplicate RGB565 writes dominate large cloud circles.
+            let radius_squared = r * r;
+            let mut x = r;
+            for y in 0..=r {
+                while x * x + y * y > radius_squared {
+                    x -= 1;
                 }
-                x += 1;
-                dd_fx += 2;
-                f += dd_fx;
-
-                self.hline(cx - x, cx + x, cy + y, c);
                 self.hline(cx - x, cx + x, cy - y, c);
-                self.hline(cx - y, cx + y, cy + x, c);
-                self.hline(cx - y, cx + y, cy - x, c);
+                if y != 0 {
+                    self.hline(cx - x, cx + x, cy + y, c);
+                }
             }
         }
     }
@@ -525,6 +540,12 @@ impl Pico8 for Pico8Screen<'_> {
                 }
             }
         }
+    }
+
+    fn visible_y_range(&self) -> (i32, i32) {
+        self.target
+            .as_ref()
+            .map_or((0, H as i32), ScreenTarget::visible_native_y_range)
     }
 
     // ── Palette ─────────────────────────────────────────────────────────

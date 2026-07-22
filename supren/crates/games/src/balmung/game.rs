@@ -1297,6 +1297,9 @@ impl GameSession {
         let cam_ty = libm::floorf(self.camera.y / 8.0) as i32;
         let sx0 = 8 * cam_tx - self.camera.x as i32;
         let sy0 = 8 * cam_ty - self.camera.y as i32;
+        let (strip_y0, strip_y1) = tic.visible_y_range();
+        let world_y0 = self.camera.y + strip_y0 as f32 - 32.0;
+        let world_y1 = self.camera.y + strip_y1 as f32 + 32.0;
 
         // Tile-row sub-range actually worth touching this frame — see
         // `draw`'s own doc comment on `bg_rows`. Tile row `r` covers
@@ -1357,14 +1360,17 @@ impl GameSession {
         // union — so the rows it paints over are never among the ones
         // this call actually chose to skip above.
         for m in self.mobs.iter() {
-            if !m.delete && m.health > 0 {
+            if !m.delete && m.health > 0 && m.y >= world_y0 && m.y < world_y1 {
                 let sp = 390 + ((self.frame / 10 + (m.x / 2.0) as u64) % 4) as i32;
                 self.camera
                     .sprc(tic, sp, m.x - 4.0, m.y + 3.0, 0, 1, 0, 0, 1, 1);
             }
         }
 
-        self.last_draw_timings.tile_clear_us = tile_clear_t0.elapsed().as_micros() as u32;
+        self.last_draw_timings.tile_clear_us = self
+            .last_draw_timings
+            .tile_clear_us
+            .saturating_add(tile_clear_t0.elapsed().as_micros() as u32);
         let map_blit_t0 = embassy_time::Instant::now();
 
         // Tile counts: `ceil(NATIVE_W/8)+1` / `ceil(VISIBLE_H/8)+1` — the
@@ -1386,13 +1392,17 @@ impl GameSession {
             );
         }
 
-        self.last_draw_timings.map_blit_us = map_blit_t0.elapsed().as_micros() as u32;
+        self.last_draw_timings.map_blit_us = self
+            .last_draw_timings
+            .map_blit_us
+            .saturating_add(map_blit_t0.elapsed().as_micros() as u32);
         let entities_t0 = embassy_time::Instant::now();
 
         let draw_order = depth_sorted_indices(&self.mobs);
 
         for idx in draw_order {
-            if self.mobs[idx].delete {
+            if self.mobs[idx].delete || self.mobs[idx].y < world_y0 || self.mobs[idx].y >= world_y1
+            {
                 continue;
             }
             self.draw_one_mob(idx, tic);
@@ -1421,6 +1431,9 @@ impl GameSession {
 
         for i in 0..MAX_PROJECTILES {
             if let Some(p) = &self.projectiles[i] {
+                if p.y + p.h as f32 + 16.0 < world_y0 || p.y - 16.0 >= world_y1 {
+                    continue;
+                }
                 match p.kind {
                     ProjectileKind::Basic => projectile_draw(p, tic, &self.camera),
                     ProjectileKind::Blast => blast_draw(p, tic, &self.camera),
@@ -1430,7 +1443,10 @@ impl GameSession {
 
         self.draw_effects(tic);
 
-        self.last_draw_timings.entities_us = entities_t0.elapsed().as_micros() as u32;
+        self.last_draw_timings.entities_us = self
+            .last_draw_timings
+            .entities_us
+            .saturating_add(entities_t0.elapsed().as_micros() as u32);
         let hud_t0 = embassy_time::Instant::now();
 
         self.healthbar
@@ -1510,7 +1526,10 @@ impl GameSession {
             }
         }
 
-        self.last_draw_timings.hud_us = hud_t0.elapsed().as_micros() as u32;
+        self.last_draw_timings.hud_us = self
+            .last_draw_timings
+            .hud_us
+            .saturating_add(hud_t0.elapsed().as_micros() as u32);
 
         self.content_dirty_rows()
     }
@@ -1656,8 +1675,16 @@ impl GameSession {
         let frame = self.frame;
         let player_x = self.player.x;
         let player_y = self.player.y;
+        let (strip_y0, strip_y1) = tic.visible_y_range();
+        let world_y0 = self.camera.y + strip_y0 as f32;
+        let world_y1 = self.camera.y + strip_y1 as f32;
         for slot in self.effects.iter() {
             let Some(e) = slot else { continue };
+            let effect_y0 = e.y.min(e.y + e.dy) - 16.0;
+            let effect_y1 = e.y.max(e.y + e.dy) + 16.0;
+            if effect_y1 < world_y0 || effect_y0 >= world_y1 {
+                continue;
+            }
             match e.kind {
                 EffectKind::Hit => hit_draw(e, tic, &self.camera),
                 EffectKind::Curse => curse_draw(e, tic, &self.camera),

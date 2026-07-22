@@ -54,9 +54,9 @@ impl GamePlugin for CelesteGame {
         if c.raw.b {
             btns |= 1 << 5;
         }
+        let changed = self.buttons != btns;
         self.buttons = btns;
-        // Input is always consumed; the game reads buttons on the next tick.
-        (true, GameRequest::None)
+        (changed, GameRequest::None)
     }
 
     fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {

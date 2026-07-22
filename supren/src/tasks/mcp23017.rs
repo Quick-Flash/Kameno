@@ -10,7 +10,7 @@ use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Instant, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use supren_core::{RadioIO, RadioIOState, UIControls};
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
@@ -72,16 +72,21 @@ pub async fn mcp23017_task(
 
     let mut radio_io = RadioIO::new(Instant::now());
     let mut previous_state = initial_state;
+    let poll_interval = Duration::from_millis(5);
+    let mut next_poll = Instant::now() + poll_interval;
 
     // Use event_task! macro for event-driven behavior with a fallback timer
     event_task!(handle = handle, {
-        // Wait for either interrupt pin to go low or the timer to pass
-        embassy_futures::select::select3(
+        // Fixed wall-clock fallback cadence. A relative `after_millis(5)` here
+        // accumulated both I2C/debounce time and renderer scheduling delay,
+        // reducing an intended 200 Hz poll to 151-183 Hz.
+        let wake = embassy_futures::select::select3(
             inta_pin.wait_for_low(),
             intb_pin.wait_for_low(),
-            Timer::after_millis(50),
+            Timer::at(next_poll),
         )
         .await;
+        let timer_fired = matches!(wake, embassy_futures::select::Either3::Third(()));
 
         // Read INTCAP before GPIO: INTCAP is latched at the moment the interrupt fired,
         // capturing which pin(s) had changed at that instant. Reading GPIO clears the
@@ -123,5 +128,13 @@ pub async fn mcp23017_task(
 
         // Small delay for debounce
         Timer::after_micros(250).await;
+
+        if timer_fired { // TODO revert to the logic before we changed this code, this is just for testing
+            next_poll += poll_interval;
+            let now = Instant::now();
+            while next_poll <= now {
+                next_poll += poll_interval;
+            }
+        }
     });
 }

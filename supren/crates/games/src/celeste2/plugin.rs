@@ -52,8 +52,9 @@ impl GamePlugin for Celeste2Game {
         if c.raw.b {
             btns |= 1 << 5;
         }
+        let changed = self.buttons != btns;
         self.buttons = btns;
-        (true, GameRequest::None)
+        (changed, GameRequest::None)
     }
 
     fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {

@@ -67,6 +67,13 @@ const HINTS_MAX_COMMANDS: usize = 300;
 const PROGRESS_MAX_COMMANDS: usize = 60;
 const HINT_STRIP_MAX_COMMANDS: usize = 350;
 
+#[inline]
+fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
+    target
+        .window_rows()
+        .is_none_or(|(window_y0, height)| y0 < window_y0 + height && y1 > window_y0)
+}
+
 /// Playfield/panel frame — the stroke takes the current level's color, so
 /// the whole surface visibly shifts hue on level-up along with the pieces.
 fn board_frame_style(accent: Rgb565) -> PrimitiveStyle<Rgb565> {
@@ -139,9 +146,16 @@ pub fn render<D>(
     const TITLE_WORD: &[u8] = b"TETRIS";
     const TITLE_BLOCK: i32 = 5;
     let title_x = (DISPLAY_WIDTH - word_width(TITLE_WORD, TITLE_BLOCK)) / 2;
-    render_via_commands::<_, TITLE_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        draw_block_word(sink, TITLE_WORD, Point::new(title_x, 8), TITLE_BLOCK);
-    });
+    if window_intersects(target, 8, 36) {
+        render_via_commands::<_, TITLE_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_block_word(sink, TITLE_WORD, Point::new(title_x, 8), TITLE_BLOCK);
+            },
+        );
+    }
 
     let Some(s) = session else {
         return;
@@ -170,11 +184,18 @@ pub fn render<D>(
 
     // Mini blocks flanking the title, in the level color — a little arcade
     // marquee that recolors on level-up.
-    render_via_commands::<_, MARQUEE_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        for (bx, by) in [(20, 10), (28, 18), (204, 10), (212, 18)] {
-            draw_block(sink, Point::new(bx, by), 7, palette_color(level));
-        }
-    });
+    if window_intersects(target, 10, 25) {
+        render_via_commands::<_, MARQUEE_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                for (bx, by) in [(20, 10), (28, 18), (204, 10), (212, 18)] {
+                    draw_block(sink, Point::new(bx, by), 7, palette_color(level));
+                }
+            },
+        );
+    }
 
     // Playfield: frame + background, then every occupied cell (locked blocks
     // plus the falling piece). Repainted whole each frame — the page renders
@@ -226,6 +247,10 @@ pub fn render<D>(
     // single row's worth of cells (see this file's own `*_MAX_COMMANDS`
     // doc comment), not the whole board and not one call per cell.
     for y in 0..BOARD_HEIGHT {
+        let row_y0 = geo.cell_point(0, y as i32).y;
+        if !window_intersects(target, row_y0, row_y0 + geo.cell) {
+            continue;
+        }
         let row_clearing = clearing & (1 << y) != 0;
         render_via_commands::<_, ROW_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
             for x in 0..BOARD_WIDTH {
@@ -450,6 +475,9 @@ pub fn render<D>(
     // not one call for all four, matching this file's per-item discipline.
     for (i, (name, value)) in sections.iter().enumerate() {
         let label_y = 106 + i as i32 * 40;
+        if !window_intersects(target, label_y - 12, label_y + 24) {
+            continue;
+        }
         let style = if *name == "LEVEL" {
             level_style
         } else {
@@ -499,31 +527,35 @@ pub fn render<D>(
             },
         );
     }
-    render_via_commands::<_, PROGRESS_MAX_COMMANDS>(
-        target,
-        DISPLAY_WIDTH,
-        DISPLAY_HEIGHT,
-        |sink| {
-            draw_level_progress(sink, &s.game);
-        },
-    );
+    if window_intersects(target, 295, 303) {
+        render_via_commands::<_, PROGRESS_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                draw_level_progress(sink, &s.game);
+            },
+        );
+    }
 
-    render_via_commands::<_, HINT_STRIP_MAX_COMMANDS>(
-        target,
-        DISPLAY_WIDTH,
-        DISPLAY_HEIGHT,
-        |sink| {
-            HINT.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-            Text::with_alignment(
-                "<>: move  y/x: rotate  b: drop",
-                Point::new(DISPLAY_WIDTH / 2, 316),
-                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-                Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
-        },
-    );
+    if window_intersects(target, HINT.top_left.y, DISPLAY_HEIGHT) {
+        render_via_commands::<_, HINT_STRIP_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                HINT.into_styled(fill(TOKYO_BG)).draw(sink).ok();
+                Text::with_alignment(
+                    "<>: move  y/x: rotate  b: drop",
+                    Point::new(DISPLAY_WIDTH / 2, 316),
+                    MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                    Alignment::Center,
+                )
+                .draw(sink)
+                .ok();
+            },
+        );
+    }
 }
 
 #[cfg(test)]

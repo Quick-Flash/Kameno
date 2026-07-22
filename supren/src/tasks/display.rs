@@ -340,74 +340,74 @@ pub async fn display_task(
             || blink_dirty
             || strip_bench
         {
-            let (dirty_y0, dirty_y1) = if strip_bench {
-                (0i32, DISPLAY_HEIGHT)
+            let dirty_regions = if strip_bench {
+                [Some((0i32, DISPLAY_HEIGHT)), None, None]
             } else {
-                renderer.strip_dirty_rows()
+                renderer.strip_dirty_regions()
             };
-            let first_strip = (dirty_y0 / STRIP_HEIGHT as i32).max(0) as usize;
-            let last_strip = (((dirty_y1 + STRIP_HEIGHT as i32 - 1) / STRIP_HEIGHT as i32)
-                as usize)
-                .min(NUM_STRIPS);
 
             renderer.prepare_strip_frame();
 
             let frame_t0 = embassy_time::Instant::now();
             let mut cpu_render_us: u64 = 0;
-            disp.begin_window(
-                0,
-                (first_strip * STRIP_HEIGHT) as u16,
-                DISPLAY_WIDTH as u16,
-                ((last_strip - first_strip) * STRIP_HEIGHT) as u16,
-            );
-            // Ping-ponged strip buffers: render strip N into the idle
-            // buffer while strip N-1 streams out over SPI/DMA.
-            let mut cur_is_a = true;
-            let mut prev_sent: Option<usize> = None;
-            for i in first_strip..last_strip {
-                let window_y0 = (i * STRIP_HEIGHT) as i32;
-
-                let (prev_buf, render_buf): (&AboutStrip, &mut AboutStrip) = if cur_is_a {
-                    (&*strip_buf_b, &mut *strip_buf_a)
-                } else {
-                    (&*strip_buf_a, &mut *strip_buf_b)
-                };
-
-                let prev_to_send = prev_sent;
-                embassy_futures::join::join(
-                    async {
-                        if prev_to_send.is_some() {
-                            disp.send_pixels(prev_buf.as_bytes()).await;
-                        }
-                    },
-                    async {
-                        let strip_t0 = embassy_time::Instant::now();
-                        renderer.render_strip_window(
-                            render_buf,
-                            window_y0,
-                            STRIP_HEIGHT as i32,
-                            &last_cpu_stats,
-                        );
-                        cpu_render_us += strip_t0.elapsed().as_micros();
-                    },
-                )
-                .await;
-                prev_sent = Some(i);
-                cur_is_a = !cur_is_a;
-                // Yield to the executor between strips so other tasks
-                // (MCP23017, DFPlayer, USB, NeoPixel) can run during
-                // multi-strip render passes instead of being starved
-                // for the entire 4-strip sequence.
-                yield_now().await;
-            }
-            // Flush the last rendered strip (no following strip to overlap with).
-            if prev_sent.is_some() {
-                let last_buf: &AboutStrip = if cur_is_a {
-                    &*strip_buf_b
-                } else {
-                    &*strip_buf_a
-                };
-                disp.send_pixels(last_buf.as_bytes()).await;
+            let mut strips_rendered = 0usize;
+            for region in dirty_regions.into_iter().flatten() {
+                let window_y0 = region.0.clamp(0, DISPLAY_HEIGHT);
+                let window_y1 = region.1.clamp(window_y0, DISPLAY_HEIGHT);
+                if window_y0 == window_y1 {
+                    continue;
+                }
+                let window_count = ((window_y1 - window_y0) as usize).div_ceil(STRIP_HEIGHT);
+                strips_rendered += window_count;
+                disp.begin_window(
+                    0,
+                    window_y0 as u16,
+                    DISPLAY_WIDTH as u16,
+                    (window_y1 - window_y0) as u16,
+                );
+                // Ping-ponged strip buffers within this disjoint damage band.
+                let mut cur_is_a = true;
+                let mut prev_sent: Option<usize> = None;
+                for i in 0..window_count {
+                    let strip_y0 = window_y0 + (i * STRIP_HEIGHT) as i32;
+                    let strip_height = (window_y1 - strip_y0).min(STRIP_HEIGHT as i32);
+                    let strip_bytes = DISPLAY_WIDTH as usize * strip_height as usize * 2;
+                    let (prev_buf, render_buf): (&AboutStrip, &mut AboutStrip) = if cur_is_a {
+                        (&*strip_buf_b, &mut *strip_buf_a)
+                    } else {
+                        (&*strip_buf_a, &mut *strip_buf_b)
+                    };
+                    let prev_to_send = prev_sent;
+                    embassy_futures::join::join(
+                        async {
+                            if let Some(bytes) = prev_to_send {
+                                disp.send_pixels(&prev_buf.as_bytes()[..bytes]).await;
+                            }
+                        },
+                        async {
+                            let strip_t0 = embassy_time::Instant::now();
+                            renderer.render_strip_window(
+                                render_buf,
+                                strip_y0,
+                                strip_height,
+                                &last_cpu_stats,
+                            );
+                            cpu_render_us += strip_t0.elapsed().as_micros();
+                        },
+                    )
+                    .await;
+                    prev_sent = Some(strip_bytes);
+                    cur_is_a = !cur_is_a;
+                    yield_now().await;
+                }
+                if let Some(last_bytes) = prev_sent {
+                    let last_buf: &AboutStrip = if cur_is_a {
+                        &*strip_buf_b
+                    } else {
+                        &*strip_buf_a
+                    };
+                    disp.send_pixels(&last_buf.as_bytes()[..last_bytes]).await;
+                }
             }
 
             let frame_us = frame_t0.elapsed().as_micros();
@@ -417,7 +417,6 @@ pub async fn display_task(
 
             tick_render_sample_count += 1;
             if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
-                let strips_rendered = last_strip - first_strip;
                 defmt::info!(
                     "strip avg over {} frames: tick={}us total={}us cpu={}us spi~={}us ({}fps, {}/{} strips)",
                     tick_render_sample_count,
@@ -431,6 +430,15 @@ pub async fn display_task(
                     strips_rendered,
                     NUM_STRIPS,
                 );
+                if let Some(t) = renderer.balmung_draw_timings() {
+                    defmt::info!(
+                        "balmung clear={}us map={}us entities={}us hud={}us",
+                        t.tile_clear_us,
+                        t.map_blit_us,
+                        t.entities_us,
+                        t.hud_us,
+                    );
+                }
                 tick_us_accum = 0;
                 render_us_accum = 0;
                 strip_cpu_us_accum = 0;

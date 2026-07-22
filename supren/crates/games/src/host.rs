@@ -743,6 +743,48 @@ impl GamesHost {
         }
     }
 
+    /// Screen-space rows occupied by raw-draw game pixels. Letterbox rows are
+    /// painted on game entry and remain unchanged, so later frames only need
+    /// to render and transmit this band. `None` keeps full-screen behavior for
+    /// games whose renderer does not expose one fixed viewport.
+    pub fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let rows = match &self.active {
+            ActiveGame::Celeste(_) | ActiveGame::Celeste2(_) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                (geo.origin_y, geo.origin_y + geo.scaled_h)
+            }
+            ActiveGame::Arduventure(_) => {
+                let geo = crate::arduventure::session::fit_geometry(display_w, display_h);
+                (geo.origin_y, geo.origin_y + geo.scaled_h)
+            }
+            ActiveGame::Ardynia(_) => {
+                let geo = crate::ardynia::render::fit_geometry(display_w, display_h);
+                (geo.origin_y, geo.origin_y + geo.scaled_h)
+            }
+            ActiveGame::Balmung(_) => {
+                let geo = crate::balmung::renderer::fit_geometry(display_w, display_h);
+                (
+                    geo.origin_y,
+                    geo.origin_y + crate::balmung::renderer::VISIBLE_H,
+                )
+            }
+            _ => return None,
+        };
+        Some((rows.0.max(0), rows.1.min(display_h)))
+    }
+
+    /// Tight screen-row damage for games that can prove it. `None` keeps
+    /// conservative content/full-screen behavior.
+    pub fn dirty_regions(&mut self) -> Option<[Option<(i32, i32)>; 3]> {
+        match &mut self.active {
+            ActiveGame::Tetris(live) => Some(live.strip_dirty_regions()),
+            ActiveGame::BlockDude(live) => Some(live.strip_dirty_regions()),
+            ActiveGame::Snake(live) => Some(live.strip_dirty_regions()),
+            ActiveGame::UncleWorm(live) => Some(live.strip_dirty_regions()),
+            _ => None,
+        }
+    }
+
     /// Whether a managed game needs a single persistent framebuffer
     /// (incremental rendering) rather than the double-buffered ping-pong.
     pub fn wants_single_buffer(&self) -> bool {
@@ -1149,8 +1191,15 @@ impl GamesHost {
             ActiveGame::Celeste(live) => {
                 let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
-                    dst, stride_px, strip_height, window_y0,
-                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
                 );
                 let target = crate::celeste::renderer::ScreenTarget {
                     buf: dst,
@@ -1166,8 +1215,15 @@ impl GamesHost {
             ActiveGame::Celeste2(live) => {
                 let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
-                    dst, stride_px, strip_height, window_y0,
-                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
                 );
                 let target = crate::celeste::renderer::ScreenTarget {
                     buf: dst,
@@ -1183,8 +1239,15 @@ impl GamesHost {
             ActiveGame::Arduventure(live) => {
                 let geo = crate::arduventure::session::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
-                    dst, stride_px, strip_height, window_y0,
-                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
                 );
                 // game.draw() already called in prepare_draw — only blit here
                 live.blit_strip(
@@ -1201,8 +1264,15 @@ impl GamesHost {
             ActiveGame::Ardynia(live) => {
                 let geo = crate::ardynia::render::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
-                    dst, stride_px, strip_height, window_y0,
-                    display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h,
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
                 );
                 // live.draw() already called in prepare_draw — only blit here
                 live.renderer.blit_to_rgb565(
@@ -1219,8 +1289,13 @@ impl GamesHost {
             ActiveGame::Balmung(live) => {
                 let geo = crate::balmung::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
-                    dst, stride_px, strip_height, window_y0,
-                    display_w, geo.origin_x, geo.origin_y,
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
                     crate::balmung::renderer::NATIVE_W,
                     crate::balmung::renderer::VISIBLE_H,
                 );
@@ -1371,6 +1446,17 @@ mod enter_game_tests {
             live.session().mobs.iter().any(|m| !m.delete),
             "start() must have spawned at least one mob"
         );
+    }
+
+    #[test]
+    fn raw_game_content_rows_exclude_letterbox_bars() {
+        let mut host = GamesHost::new();
+
+        host.enter_game(GameId::Ardynia);
+        assert_eq!(host.content_rows(240, 320), Some((96, 224)));
+
+        host.enter_game(GameId::Balmung);
+        assert_eq!(host.content_rows(240, 320), Some((72, 248)));
     }
 }
 

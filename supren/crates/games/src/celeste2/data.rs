@@ -18,7 +18,7 @@ pub const GFX_W: usize = 128;
 pub const GFX_H: usize = 64;
 pub const GFX_ROW_BYTES: usize = GFX_W / 2; // 64
 
-static GFX_DATA: &[u8] = include_bytes!("data/gfx.bin");
+pub static GFX_DATA: &[u8; 4096] = include_bytes!("data/gfx.bin");
 
 /// Read a single pixel from the sprite sheet.
 /// Returns a 4-bit color index (0–15), or 0 if out of range / no data.

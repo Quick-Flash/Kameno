@@ -260,10 +260,10 @@ impl BalmungLive {
         const FRAME_MS: u64 = 17; // ~58.8 Hz, closest integer-ms cadence to 60 Hz.
         const MAX_CATCHUP_FRAMES: u8 = 4;
 
-        self.tic_state.set_buttons_raw(self.buttons);
         let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
         let mut caught_up = 0;
         while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+            self.tic_state.set_buttons_raw(self.buttons);
             let mut tic = renderer::Tic80Screen::state_only(&mut self.tic_state);
             self.session.tick(&mut tic);
             deadline += FRAME_MS;
@@ -298,6 +298,7 @@ mod render_impl {
         /// narrow `bg_rows`. Call once before the first [`draw`] of a
         /// frame; cleared automatically at the end of `draw`.
         pub fn prepare_draw(&mut self, back_idx: usize) {
+            self.session.last_draw_timings = super::game::DrawPhaseTimings::default();
             let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
             let day_night_input = self.session.day_night_palette_input();
             let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
@@ -348,8 +349,7 @@ mod render_impl {
                 cached
             } else {
                 let tic = Tic80Screen::state_only(&mut self.tic_state);
-                let any_anim_now =
-                    self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
+                let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
                 let prev = self.dirty_state[back_idx];
                 match prev {
                     Some(p)
@@ -562,6 +562,7 @@ mod render_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::balmung::tic80::Tic80;
 
     #[test]
     fn new_seeds_session_from_persisted_save() {
@@ -611,6 +612,24 @@ mod tests {
         c.raw.a = true;
         live.handle_input(&c);
         assert_eq!(live.buttons, BTN_RIGHT | BTN_A);
+    }
+
+    #[test]
+    fn input_edge_waits_for_an_actual_game_tick() {
+        let save = BalmungSaveData::default();
+        let mut live = BalmungLive::new(&save);
+        live.start();
+        live.tick(0);
+
+        let mut c = GameControls::default();
+        c.raw.right = true;
+        live.handle_input(&c);
+        live.tick(1);
+        live.tick(2);
+
+        live.tick(17);
+        let tic = renderer::Tic80Screen::state_only(&mut live.tic_state);
+        assert!(tic.btnp(3), "press edge must survive faster display polls");
     }
 
     #[test]

@@ -113,6 +113,11 @@ impl MinesweeperLive {
 
     pub fn handle_input(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> UpdateOutput {
         self.last_now_ms = c.now_ms;
+        let play_key_before = if self.page == Page::Play {
+            Some(self.visual_key(c.now_ms))
+        } else {
+            None
+        };
         let request = match self.page {
             Page::Menu => self.input_menu(c, p),
             Page::Options => self.input_options(c, p),
@@ -120,7 +125,9 @@ impl MinesweeperLive {
             Page::Pause => self.input_pause(c, p),
         };
         UpdateOutput {
-            redraw: true,
+            // Bounded zoom/pan input can be a visual no-op. Do not force an
+            // expensive board render when its visual key stayed unchanged.
+            redraw: play_key_before.is_none() || play_key_before != Some(self.visual_key(c.now_ms)),
             request,
         }
     }

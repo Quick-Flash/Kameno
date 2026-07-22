@@ -64,7 +64,8 @@ pub fn render_via_commands<D, const N: usize>(
 ) where
     D: RawPixelBytes,
 {
-    render_via_commands_windowed(display, width, height, 0, height, draw);
+    let (window_y0, window_height) = display.window_rows().unwrap_or((0, height));
+    render_via_commands_windowed(display, width, height, window_y0, window_height, draw);
 }
 
 /// See [`render_via_commands`]'s doc comment. `full_height` is the whole
@@ -181,6 +182,23 @@ mod tests {
             (31u16) << 11,
             "the fill must have reached the raw bytes"
         );
+    }
+
+    #[test]
+    fn render_via_commands_honors_windowed_target_rows() {
+        use crate::windowed_target::WindowedTarget;
+
+        let mut bytes = [0u8; 4 * 4 * 2];
+        let mut target = WindowedTarget::new(&mut bytes, 4, 4, 4, 4, 8);
+        render_via_commands::<_, 8>(&mut target, 4, 8, |sink| {
+            Rectangle::new(Point::new(0, 5), Size::new(4, 1))
+                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+                .draw(sink)
+                .unwrap();
+        });
+
+        assert!(bytes[..8].iter().all(|&byte| byte == 0));
+        assert!(bytes[8..16].iter().any(|&byte| byte != 0));
     }
 
     /// The correctness property the whole strip mechanism depends on:

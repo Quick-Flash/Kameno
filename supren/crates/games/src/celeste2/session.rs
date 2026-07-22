@@ -8,7 +8,6 @@
 //! reader and save types.
 
 use crate::celeste::renderer::Pico8Screen;
-use crate::celeste2::data::gfx_pixel;
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SaveUiMode};
@@ -21,7 +20,7 @@ use super::save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 /// (`title_input`, `init`, `load_checkpoint`) — see `Pico8Screen::
 /// state_only`'s doc comment for why no destination buffer is needed there.
 fn state_only_screen(state: &mut crate::celeste::renderer::Pico8State) -> Pico8Screen<'_> {
-    Pico8Screen::state_only(state).with_gfx(gfx_pixel)
+    Pico8Screen::state_only(state).with_gfx(crate::celeste2::data::GFX_DATA)
 }
 
 // ── Celeste2Persisted ────────────────────────────────────────────────
@@ -94,28 +93,25 @@ impl Celeste2Live {
     // ── Input ────────────────────────────────────────────────────────
 
     pub fn handle_input(&mut self, c: &GameControls, p: &mut Celeste2Persisted) -> UpdateOutput {
-        let request = if self.game.save_ui.is_some() {
-            self.input_save_ui(c, p)
+        let (redraw, request) = if self.game.save_ui.is_some() {
+            (true, self.input_save_ui(c, p))
         } else if self.paused {
-            self.input_pause(c)
+            (true, self.input_pause(c))
         } else if self.game.is_title() {
-            self.input_title(c)
+            (true, self.input_title(c))
         } else {
             self.input_play(c)
         };
-        UpdateOutput {
-            redraw: true,
-            request,
-        }
+        UpdateOutput { redraw, request }
     }
 
-    fn input_play(&mut self, c: &GameControls) -> HostRequest {
+    fn input_play(&mut self, c: &GameControls) -> (bool, HostRequest) {
         if c.start == ButtonAction::Pressed {
             self.paused = true;
-            return HostRequest::None;
+            return (true, HostRequest::None);
         }
-        GamePlugin::handle_input(&mut self.game, c);
-        HostRequest::None
+        let (changed, _) = GamePlugin::handle_input(&mut self.game, c);
+        (changed, HostRequest::None)
     }
 
     fn input_title(&mut self, c: &GameControls) -> HostRequest {
@@ -249,7 +245,7 @@ mod render_impl {
             if let Some(mode) = self.game.save_ui {
                 let mut menu_pico8 = Pico8State::new();
                 let mut screen = Pico8Screen::with_target(&mut menu_pico8, target)
-                    .with_gfx(crate::celeste2::data::gfx_pixel);
+                    .with_gfx(crate::celeste2::data::GFX_DATA);
                 celeste2_menu::render_save_slots_c2(
                     &mut screen,
                     mode,
@@ -260,7 +256,7 @@ mod render_impl {
             }
             let mut pico8 = self.game.pico8;
             let mut screen = Pico8Screen::with_target(&mut pico8, target)
-                .with_gfx(crate::celeste2::data::gfx_pixel);
+                .with_gfx(crate::celeste2::data::GFX_DATA);
             self.game.draw(&mut screen);
             if self.paused {
                 celeste_menu::render_pause_overlay(&mut screen, self.game.pause_sel);

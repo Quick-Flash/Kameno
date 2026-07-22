@@ -231,12 +231,17 @@ pub fn render_strip<D>(
     D: RawPixelBytes,
 {
     let width = display.width_px();
-    let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
-        display.as_mut_rgb565_bytes(),
-        width,
-        window_height as usize,
+    let mut fbuf =
+        RawFrameBuf::<Rgb565, _>::new(display.as_mut_rgb565_bytes(), width, window_height as usize);
+    render_strip_inner(
+        &mut fbuf,
+        current_instant_us,
+        startup_instant_us,
+        animation_time_ms,
+        canvas_color,
+        window_y0,
+        window_height,
     );
-    render_strip_inner(&mut fbuf, current_instant_us, startup_instant_us, animation_time_ms, canvas_color, window_y0, window_height);
 }
 
 /// Inner helper that draws the startup animation into a `DrawTarget`

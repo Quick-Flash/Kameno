@@ -64,6 +64,23 @@ const APPLE_MAX_COMMANDS: usize = 60;
 const CLEAR_MAX_COMMANDS: usize = 10;
 const GAME_OVER_MAX_COMMANDS: usize = 920;
 
+#[inline]
+fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
+    target
+        .window_rows()
+        .is_none_or(|(window_y0, height)| y0 < window_y0 + height && y1 > window_y0)
+}
+
+pub fn point_row_band(a: (i16, i16), b: (i16, i16)) -> (i32, i32) {
+    const PAD: i32 = 8;
+    let ay = BOARD.top_left.y + a.1 as i32;
+    let by = BOARD.top_left.y + b.1 as i32;
+    (
+        (ay.min(by) - PAD).max(0),
+        (ay.max(by) + PAD + 1).min(DISPLAY_HEIGHT),
+    )
+}
+
 /// Board-space pixel point → screen point.
 fn at(org: Point, p: (i16, i16)) -> Point {
     org + Point::new(p.0 as i32, p.1 as i32)
@@ -257,6 +274,10 @@ where
     // Body from tail to neck, then the head (with eyes) on top.
     for i in (1..g.len).rev() {
         let p = g.segment(i);
+        let y = org.y + p.1 as i32;
+        if !window_intersects(target, y - 8, y + 9) {
+            continue;
+        }
         render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
             target,
             DISPLAY_WIDTH,
@@ -268,6 +289,10 @@ where
     }
     if g.len >= 1 {
         let p = g.segment(0);
+        let y = org.y + p.1 as i32;
+        if !window_intersects(target, y - 8, y + 9) {
+            return;
+        }
         let heading = g.heading();
         render_via_commands::<_, SEGMENT_MAX_COMMANDS>(
             target,
@@ -331,7 +356,13 @@ pub fn render<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
-    draw_hud(target, g, best);
+    if window_intersects(
+        target,
+        HUD.top_left.y,
+        HUD.top_left.y + HUD.size.height as i32,
+    ) {
+        draw_hud(target, g, best);
+    }
 
     let org = BOARD.top_left;
     let w = g.wall_px() as i32;
@@ -359,7 +390,11 @@ where
     draw_gate(target, g, org);
 
     if let Some(a) = g.apple() {
-        draw_apple_at(target, org, a);
+        let r = a.radius() as i32;
+        let y = org.y + a.cy as i32;
+        if window_intersects(target, y - r - 12, y + r + 7) {
+            draw_apple_at(target, org, a);
+        }
     }
     draw_worm(target, g, org);
 

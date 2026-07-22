@@ -216,10 +216,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     game_key: [u64; 2],
     /// Games-crate wrapper managing every game's session and rendering.
     games_host: GamesHost,
-    /// Cached copy of `games_host.draw_stamp()` from the last rendered
-    /// frame — compared each iteration so `should_render_strip` can
-    /// return `false` when the game hasn't ticked.
-    last_game_draw_stamp: u32,
+    last_game_strip_key: u64,
     startup_instant: Instant,
     // Per-buffer quetzal Y from each buffer's last startup render (None = never
     // rendered into this buffer yet). Ping-pong requires two independent values.
@@ -332,7 +329,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             pending_calib_result: None,
             game_key: [u64::MAX, u64::MAX],
             games_host: GamesHost::new(),
-            last_game_draw_stamp: 0,
+            last_game_strip_key: u64::MAX,
             startup_instant: Instant::now(),
             startup_buf_quetzal_y: [None, None],
 
@@ -1463,12 +1460,22 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let h = window_height as usize;
                 let handled = self.games_host.draw_strip(
                     display.as_mut_rgb565_bytes(),
-                    w, h, window_y0, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0,
+                    w,
+                    h,
+                    window_y0,
+                    DISPLAY_WIDTH,
+                    DISPLAY_HEIGHT,
+                    0,
                 );
                 if !handled {
                     self.games_host.draw_raw_strip(
                         display.as_mut_rgb565_bytes(),
-                        w, h, window_y0, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0,
+                        w,
+                        h,
+                        window_y0,
+                        DISPLAY_WIDTH,
+                        DISPLAY_HEIGHT,
+                        0,
                     );
                 }
             }
@@ -1591,14 +1598,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         ) {
             return true;
         }
-        // GamePlay: only render when the game has actually ticked (its
-        // monotonic stamp advanced). This lets the display loop run at
-        // its full target rate (e.g. 120 Hz) while games that tick at
-        // 30–60 Hz only produce strip renders when state changed.
+        // GamePlay: render when visible state changes. Unlike the mutation
+        // stamp, this includes time-driven visuals such as Tetris line-clear
+        // blinking and clocks.
         if matches!(self.menu_system.current_page, MenuState::GamePlay) {
-            let stamp = self.games_host.draw_stamp();
-            if stamp != self.last_game_draw_stamp {
-                self.last_game_draw_stamp = stamp;
+            let key = self.game_visual_key();
+            if key != self.last_game_strip_key {
+                self.last_game_strip_key = key;
                 return true;
             }
             return false;
@@ -1646,14 +1652,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// For animating pages the range covers the title plus all items
     /// whose Y falls within one `ROW_HEIGHT` of the screen edges
     /// (same logic as the framebuffer path's `occupied_band`).
-    pub fn strip_dirty_rows(&mut self) -> (i32, i32) {
+    pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         use crate::ui::display::DISPLAY_HEIGHT;
         use crate::ui::pages::alt_common::{TITLE_MARGIN, TITLE_Y};
 
         // First frame on this page → full screen.
         let page_id = self.menu_system.current_page.page_id();
         if self.buffer_page_kind[0] != Some(page_id) {
-            return (0, DISPLAY_HEIGHT);
+            return [Some((0, DISPLAY_HEIGHT)), None, None];
         }
 
         // Title band is always included (it can be overwritten by items
@@ -1661,9 +1667,15 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let title_y0 = (TITLE_Y - TITLE_MARGIN).max(0);
         let title_y1 = (TITLE_Y + TITLE_MARGIN).min(DISPLAY_HEIGHT);
 
-        match self.menu_system.current_page {
-            MenuState::Startup { .. } | MenuState::Calibration | MenuState::GamePlay => {
-                (0, DISPLAY_HEIGHT)
+        let rows = match self.menu_system.current_page {
+            MenuState::Startup { .. } | MenuState::Calibration => (0, DISPLAY_HEIGHT),
+            MenuState::GamePlay => {
+                if let Some(regions) = self.games_host.dirty_regions() {
+                    return regions;
+                }
+                self.games_host
+                    .content_rows(crate::ui::display::DISPLAY_WIDTH, DISPLAY_HEIGHT)
+                    .unwrap_or((0, DISPLAY_HEIGHT))
             }
             MenuState::About => (title_y0, title_y1),
             MenuState::MainMenu => (0, DISPLAY_HEIGHT),
@@ -1680,7 +1692,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 // (items can span the whole display).
                 (0, DISPLAY_HEIGHT)
             }
-        }
+        };
+        [Some(rows), None, None]
     }
 
     /// Called by the display task after a full strip render completes.

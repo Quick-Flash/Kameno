@@ -128,6 +128,20 @@ pub struct TetrisLive {
     /// Auto-advance timer after game over (if score didn't place).
     game_over_at_ms: Option<u64>,
     last_now_ms: u64,
+    strip_snapshot: Option<TetrisStripSnapshot>,
+}
+
+#[derive(Clone, Copy)]
+struct TetrisStripSnapshot {
+    board: [[Option<crate::Color>; crate::tetris::BOARD_WIDTH]; crate::tetris::BOARD_HEIGHT],
+    shape: [(u8, u8); 4],
+    piece_pos: (i8, i8),
+    ghost: i8,
+    stamp: u32,
+    clearing: u32,
+    score: u32,
+    lines: u32,
+    game_over: bool,
 }
 
 impl Default for TetrisLive {
@@ -156,6 +170,7 @@ impl TetrisLive {
             pending_initials: None,
             game_over_at_ms: None,
             last_now_ms: 0,
+            strip_snapshot: None,
         }
     }
 
@@ -175,6 +190,75 @@ impl TetrisLive {
 
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
+    }
+
+    /// Screen rows needing repaint for strip mode. Panel GRAM preserves all
+    /// rows outside this band; renderer still produces complete pixels inside
+    /// it. Piece-only movement uses old/new piece and ghost bounds. Structural
+    /// changes remain conservative.
+    pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
+        const BOARD_Y: i32 = 46;
+        const CELL: i32 = 13;
+        const BOARD_END: i32 = BOARD_Y + crate::tetris::BOARD_HEIGHT as i32 * CELL;
+
+        let Some(session) = self.game.as_ref().filter(|_| self.page == Page::Play) else {
+            self.strip_snapshot = None;
+            return [Some((0, crate::ui::display::DISPLAY_HEIGHT)), None, None];
+        };
+        let game = &session.game;
+        let current = TetrisStripSnapshot {
+            board: game.board,
+            shape: game.current_piece.shape,
+            piece_pos: game.piece_pos,
+            ghost: game.drop_distance(),
+            stamp: session.stamp(),
+            clearing: game.clearing_rows(),
+            score: game.score,
+            lines: game.lines,
+            game_over: game.game_over,
+        };
+        let previous = self.strip_snapshot.replace(current);
+        let Some(previous) = previous else {
+            return [Some((0, crate::ui::display::DISPLAY_HEIGHT)), None, None];
+        };
+
+        if previous.board != current.board
+            || previous.clearing != current.clearing
+            || previous.score != current.score
+            || previous.lines != current.lines
+            || previous.game_over != current.game_over
+            || previous.stamp == current.stamp
+        {
+            return [Some((0, crate::ui::display::DISPLAY_HEIGHT)), None, None];
+        }
+
+        let bounds = |ghost: bool| {
+            let mut min_row = crate::tetris::BOARD_HEIGHT as i32;
+            let mut max_row = 0;
+            for snapshot in [previous, current] {
+                let offset = if ghost { snapshot.ghost as i32 } else { 0 };
+                for &(_, dy) in &snapshot.shape {
+                    let row = snapshot.piece_pos.1 as i32 + dy as i32 + offset;
+                    min_row = min_row.min(row);
+                    max_row = max_row.max(row + 1);
+                }
+            }
+            let y0 = (BOARD_Y + min_row.max(0) * CELL).clamp(BOARD_Y, BOARD_END);
+            let y1 = (BOARD_Y + max_row.min(crate::tetris::BOARD_HEIGHT as i32) * CELL)
+                .clamp(y0, BOARD_END);
+            (y0, y1)
+        };
+        let piece = bounds(false);
+        let ghost = bounds(true);
+        if piece.1 >= ghost.0 && ghost.1 >= piece.0 {
+            [
+                Some((piece.0.min(ghost.0), piece.1.max(ghost.1))),
+                None,
+                None,
+            ]
+        } else {
+            [Some(piece), Some(ghost), None]
+        }
     }
 
     // ── Input ────────────────────────────────────────────────────────
