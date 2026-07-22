@@ -1670,7 +1670,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let rows = match self.menu_system.current_page {
             MenuState::Startup { .. } | MenuState::Calibration => (0, DISPLAY_HEIGHT),
             MenuState::GamePlay => {
-                if let Some(regions) = self.games_host.dirty_regions() {
+                if let Some(regions) = self.games_host.dirty_regions(DISPLAY_HEIGHT) {
                     return regions;
                 }
                 self.games_host

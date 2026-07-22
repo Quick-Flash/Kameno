@@ -307,6 +307,11 @@ pub struct GameSession {
     /// Per-phase render timing — see `DrawPhaseTimings`'s own doc
     /// comment.
     pub last_draw_timings: DrawPhaseTimings,
+    /// Active mob indices in depth order, rebuilt at most once per
+    /// simulation frame and reused by every display strip.
+    draw_order: [u8; MAX_MOBS],
+    draw_order_len: u8,
+    draw_order_frame: u64,
 }
 
 impl GameSession {
@@ -361,7 +366,37 @@ impl GameSession {
             staminabar: HudBar::new(5, 11, 11),
             bossbar: HudBar::new(5, 120, 6).with_bright_fill(255, 25, 25),
             last_draw_timings: DrawPhaseTimings::default(),
+            draw_order: [0; MAX_MOBS],
+            draw_order_len: 0,
+            draw_order_frame: u64::MAX,
         }
+    }
+
+    pub(crate) fn prepare_draw_order(&mut self) {
+        if self.draw_order_frame == self.frame {
+            return;
+        }
+
+        let mut len = 0usize;
+        for idx in 0..MAX_MOBS {
+            if self.mobs[idx].delete {
+                continue;
+            }
+            let mut pos = len;
+            while pos > 0
+                && depth_before(
+                    &self.mobs[idx],
+                    &self.mobs[self.draw_order[pos - 1] as usize],
+                )
+            {
+                self.draw_order[pos] = self.draw_order[pos - 1];
+                pos -= 1;
+            }
+            self.draw_order[pos] = idx as u8;
+            len += 1;
+        }
+        self.draw_order_len = len as u8;
+        self.draw_order_frame = self.frame;
     }
 
     /// First-time world population — call once after `new` with a real
@@ -511,6 +546,8 @@ impl GameSession {
             GameState::Map => {
                 if tic.btnp(7) {
                     self.state = GameState::Game;
+                } else if self.state_timer < 136 {
+                    self.state_timer += 1;
                 }
             }
             GameState::End => {
@@ -609,7 +646,7 @@ impl GameSession {
         self.update_dialog(tic);
 
         // balmung.lua:3086 `cutscene=cutscene-1` — a real porting gap:
-        // `cutscene_bars`' own ramp (`draw_game`) was ported, but this
+        // `cutscene_bars`' own ramp was ported, but this
         // counter itself was never decremented anywhere, so once a
         // gate-opening cutscene set `cutscene=2` (or a boss/dialog
         // trigger set it to `64*9`), `update_player`'s
@@ -620,6 +657,11 @@ impl GameSession {
         // attacking since only the player's own input is gated).
         if self.cutscene > 0 {
             self.cutscene -= 1;
+        }
+        if self.cutscene > 0 {
+            self.cutscene_bars = (self.cutscene_bars + 0.25).min(8.0);
+        } else {
+            self.cutscene_bars = (self.cutscene_bars - 0.25).max(0.0);
         }
 
         // Placed here (unconditionally, not inside the `global_hitpause`
@@ -1150,28 +1192,6 @@ impl GameSession {
 
     // ── Draw ──────────────────────────────────────────────────────────
 
-    /// The day/night palette shift **actually applied this tick**
-    /// (`tick_game`'s own `palette_adjust(tic, pal.0-fade, ...)` call)
-    /// — a pure, deterministic function of `frame`/`fade` alone, so
-    /// recomputing it here and comparing against a *previous* call's
-    /// result (rather than trying to track "is it currently in a flat
-    /// period" indirectly) is exact, not approximate. This is the
-    /// piece round 6's reverted dirty-row attempt was missing: the
-    /// background's colors keep shifting as long as this keeps
-    /// changing, *independent* of camera movement or animated tiles,
-    /// so any caller doing "can I skip repainting the background"
-    /// must treat a changed palette input as another unconditional
-    /// "no, full redraw" signal, on top of camera movement and
-    /// currently-visible animated tiles.
-    pub(crate) fn day_night_palette_input(&self) -> (f32, f32, f32) {
-        let pal = time_of_day_colors(self.frame);
-        (
-            pal.0 - self.fade as f32,
-            pal.1 - self.fade as f32,
-            pal.2 - self.fade as f32,
-        )
-    }
-
     /// Whether any currently-visible map tile (the same `cam_tx`/
     /// `cam_ty`/31x23 region `draw_game`'s own `tic.map()` call
     /// covers) is one of `data::ANIM_TILES`' cycling ids — cheap
@@ -1207,7 +1227,7 @@ impl GameSession {
     /// audit per-kind; deliberately generous since under-counting here
     /// would be a silent visual bug (stale pixels left on screen), not
     /// just a missed optimization.
-    fn content_dirty_rows(&self) -> (i32, i32) {
+    pub(crate) fn content_dirty_rows(&self) -> (i32, i32) {
         const MARGIN: f32 = 16.0;
         let mut lo = i32::MAX;
         let mut hi = i32::MIN;
@@ -1280,7 +1300,12 @@ impl GameSession {
                 (0, VISIBLE_H)
             }
             GameState::Map => {
+                let t0 = embassy_time::Instant::now();
                 self.draw_map(tic);
+                self.last_draw_timings.map_blit_us = self
+                    .last_draw_timings
+                    .map_blit_us
+                    .saturating_add(t0.elapsed().as_micros() as u32);
                 (0, VISIBLE_H)
             }
             GameState::End => {
@@ -1317,6 +1342,10 @@ impl GameSession {
         // to `0..=23` guarantees that regardless of `sy0`'s sign.
         let row_lo = (libm::floorf((bg_rows.0 - sy0) as f32 / 8.0) as i32).clamp(0, 23);
         let row_hi = (libm::ceilf((bg_rows.1 - sy0) as f32 / 8.0) as i32).clamp(0, 23);
+        let clear_row_lo =
+            row_lo.max((libm::floorf((strip_y0 - sy0) as f32 / 8.0) as i32).clamp(0, 23));
+        let clear_row_hi =
+            row_hi.min((libm::ceilf((strip_y1 - sy0) as f32 / 8.0) as i32).clamp(0, 23));
 
         // Selective background clear, replacing an unconditional
         // `cls(13)` over the whole canvas. `map()` below fully
@@ -1340,7 +1369,7 @@ impl GameSession {
         // range is assumed (by the caller, see `bg_rows`) to already be
         // pixel-identical to what's already sitting in this exact
         // framebuffer from its own last draw.
-        for row in row_lo..row_hi {
+        for row in clear_row_lo..clear_row_hi {
             for col in 0..31 {
                 let tile = tic.mget(cam_tx + col, cam_ty + row);
                 let animated = data::ANIM_TILE_LUT[tile as usize] != 0xFF;
@@ -1398,11 +1427,10 @@ impl GameSession {
             .saturating_add(map_blit_t0.elapsed().as_micros() as u32);
         let entities_t0 = embassy_time::Instant::now();
 
-        let draw_order = depth_sorted_indices(&self.mobs);
-
-        for idx in draw_order {
-            if self.mobs[idx].delete || self.mobs[idx].y < world_y0 || self.mobs[idx].y >= world_y1
-            {
+        self.prepare_draw_order();
+        for pos in 0..self.draw_order_len as usize {
+            let idx = self.draw_order[pos] as usize;
+            if self.mobs[idx].y < world_y0 || self.mobs[idx].y >= world_y1 {
                 continue;
             }
             self.draw_one_mob(idx, tic);
@@ -1448,23 +1476,29 @@ impl GameSession {
             .entities_us
             .saturating_add(entities_t0.elapsed().as_micros() as u32);
         let hud_t0 = embassy_time::Instant::now();
+        let (hud_y0, hud_y1) = tic.visible_y_range();
+        let top_visible = hud_y0 < 27 && hud_y1 > 0;
+        let lower_visible = hud_y0 < 132 && hud_y1 > 99;
 
-        self.healthbar
-            .draw(tic, self.player.health as f32, self.player.maxhealth as f32);
-        self.staminabar
-            .draw(tic, self.player.stamina, self.player.maxstamina);
+        if top_visible {
+            self.healthbar
+                .draw(tic, self.player.health as f32, self.player.maxhealth as f32);
+            self.staminabar
+                .draw(tic, self.player.stamina, self.player.maxstamina);
 
-        let mut kx = 5;
-        for &key in &[157u8, 158, 159] {
-            if self.save.has_key(key) {
-                tic.spr(key as i32, kx, 18, 0, 1, 0, 0, 1, 1);
-                kx += 8;
+            let mut kx = 5;
+            for &key in &[157u8, 158, 159] {
+                if self.save.has_key(key) {
+                    tic.spr(key as i32, kx, 18, 0, 1, 0, 0, 1, 1);
+                    kx += 8;
+                }
             }
+
+            draw_money_hud(tic, self.money);
         }
 
-        draw_money_hud(tic, self.money);
-
-        if let Some(idx) = self.boss
+        if lower_visible
+            && let Some(idx) = self.boss
             && !self.mobs[idx].delete
             && matches!(
                 self.mobs[idx].kind,
@@ -1497,11 +1531,6 @@ impl GameSession {
             tic.print(self.mobs[idx].name, 10, 110, 15, false, 1, false);
         }
 
-        if self.cutscene > 0 {
-            self.cutscene_bars = (self.cutscene_bars + 0.25).min(8.0);
-        } else {
-            self.cutscene_bars = (self.cutscene_bars - 0.25).max(0.0);
-        }
         if self.cutscene_bars > 0.0 {
             // balmung.lua:3090-3092 `rect(0,0,240,cutscene_bars,0)` /
             // `rect(0,136-cutscene_bars,240,8,0)` — the bottom bar's own
@@ -1509,11 +1538,15 @@ impl GameSession {
             // to `VISIBLE_H` instead of native 136. This used to be a
             // hardcoded `296` that silently went stale the moment
             // `VISIBLE_H` changed — use the constant instead.
-            tic.rect(0, 0, 240, self.cutscene_bars as i32, 0);
-            tic.rect(0, VISIBLE_H - self.cutscene_bars as i32, 240, 8, 0);
+            if top_visible {
+                tic.rect(0, 0, 240, self.cutscene_bars as i32, 0);
+            }
+            if hud_y1 > VISIBLE_H - 8 {
+                tic.rect(0, VISIBLE_H - self.cutscene_bars as i32, 240, 8, 0);
+            }
         }
 
-        if let Some(d) = self.dialog {
+        if lower_visible && let Some(d) = self.dialog {
             tic.rect(5, 105, 230, 26, 1);
             tic.rectb(5, 105, 230, 26, 15);
             tic.print(d.speaker, 10, 100, d.color, false, 1, false);
@@ -1758,7 +1791,8 @@ impl GameSession {
     fn draw_map(&mut self, tic: &mut impl Tic80) {
         tic.cls(0);
         let revealed_rows = (self.state_timer as i32 + 1).min(136);
-        for row in 0..revealed_rows {
+        let (visible_y0, visible_y1) = tic.visible_y_range();
+        for row in visible_y0.max(0)..visible_y1.min(revealed_rows) {
             for i in 0..240 {
                 let tile = tic.mget(i, row) as u8;
                 let c = if data::is_water(tile) {
@@ -1771,9 +1805,7 @@ impl GameSession {
                 tic.pix(i, row, c);
             }
         }
-        if self.state_timer < 136 {
-            self.state_timer += 1;
-        } else {
+        if self.state_timer >= 136 {
             tic.spr(
                 256,
                 (self.player.x / 8.0) as i32 - 4,
@@ -2148,6 +2180,7 @@ fn depth_before(a: &Mob, b: &Mob) -> bool {
 /// itself — and every index into it, including `self.boss` — untouched;
 /// `core` alone (no `alloc`) has no `[T]::sort_by`, and `MAX_MOBS` is
 /// small enough that O(n²) once per frame is fine either way.
+#[cfg(test)]
 fn depth_sorted_indices(mobs: &[Mob; MAX_MOBS]) -> [usize; MAX_MOBS] {
     let mut order: [usize; MAX_MOBS] = core::array::from_fn(|i| i);
     for i in 1..order.len() {
@@ -2418,6 +2451,27 @@ mod tests {
             before,
             "sorting must never move mobs' own array slots — only the returned index order changes"
         );
+    }
+
+    #[test]
+    fn prepared_draw_order_contains_only_active_mobs_and_reuses_frame() {
+        let mut session = GameSession::new(BalmungSaveData::default(), 1);
+        session.mobs[2].delete = false;
+        session.mobs[2].y = 20.0;
+        session.mobs[5].delete = false;
+        session.mobs[5].y = 10.0;
+
+        session.prepare_draw_order();
+        assert_eq!(session.draw_order_len, 2);
+        assert_eq!(&session.draw_order[..2], &[5, 2]);
+
+        session.mobs[2].y = 0.0;
+        session.prepare_draw_order();
+        assert_eq!(&session.draw_order[..2], &[5, 2]);
+
+        session.frame += 1;
+        session.prepare_draw_order();
+        assert_eq!(&session.draw_order[..2], &[2, 5]);
     }
 
     #[test]
@@ -2950,6 +3004,10 @@ mod tests {
         let mut buf_b = [0u8; STRIDE * VISIBLE_H as usize * 2];
 
         for frame in 0..10 {
+            {
+                let mut tic = Tic80Screen::state_only(&mut state);
+                session.tick(&mut tic);
+            }
             let buf: &mut [u8] = if frame % 2 == 0 {
                 &mut buf_a
             } else {
@@ -2968,9 +3026,9 @@ mod tests {
             session.draw(&mut tic, (0, VISIBLE_H));
         }
         // 10 calls alternate 5 into buffer A (frames 0,2,4,6,8) and 5
-        // into B (1,3,5,7,9). Buffer A's *last* update (frame 8, with
-        // `state_timer==8` at that point) reveals rows 0..=8; buffer
-        // B's last update (frame 9) reveals rows 0..=9 — one row
+        // into B (1,3,5,7,9). Buffer A's last update (frame 8, after
+        // nine simulation ticks) reveals rows 0..=9; B's last update
+        // (frame 9) reveals rows 0..=10 — one row
         // ahead, since it was updated one frame later, which is
         // correct/expected (each buffer is always exactly one frame
         // behind the other in real ping-ponged rendering, not a bug).

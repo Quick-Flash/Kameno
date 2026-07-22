@@ -85,12 +85,17 @@ pub struct BalmungLive {
     /// firmware's two ping-ponged framebuffers) — see `draw`'s doc
     /// comment. `None` until that buffer's first draw.
     dirty_state: [Option<DirtyState>; 2],
-    /// Cached bg_rows for strip rendering — computed once per frame by
-    /// [`prepare_draw`] so that multi-strip calls to [`draw`] don't
-    /// corrupt the dirty-state tracking by reading the just-written
-    /// state on the second strip call.
+    /// Frame-level strip state. Computed once before strip rendering so
+    /// every strip uses identical dirty inputs and only first strip
+    /// commits buffer history.
     #[cfg(feature = "render")]
-    strip_bg_rows: Option<(i32, i32)>,
+    prepared_draw: Option<PreparedDraw>,
+    #[cfg(feature = "render")]
+    prepared_pending: bool,
+    /// Last overview-map reveal step sent to panel GRAM. Panel retains
+    /// older rows, so later frames only need newly revealed row.
+    #[cfg(feature = "render")]
+    map_rendered_timer: Option<u64>,
     /// Monotonic counter incremented each time physics advances,
     /// used by the renderer to skip strip rendering on idle frames.
     tick_stamp: u32,
@@ -100,23 +105,35 @@ pub struct BalmungLive {
 /// This is a second attempt at what round 6 (see project memory)
 /// tried and had to fully revert: that version tracked `camera` and
 /// entity rows but not the day/night palette, so during any
-/// transition window the reported dirty range was silently wrong
-/// (stale colors left on the physical panel) — `day_night_input`
-/// closes that specific gap.
+/// transition window the reported dirty range was silently wrong.
+/// `palette_signature` closes that gap using actual RGB565 output.
 #[derive(Clone, Copy, Debug)]
 struct DirtyState {
     /// Rounded camera position as of this buffer's last draw.
     camera: (i32, i32),
-    /// `GameSession::draw`'s actual palette input
-    /// (`day_night_palette_input`) as of this buffer's last draw — a
-    /// pure function of `frame`/`fade`, so exact equality is a valid,
-    /// not approximate, "did the background's colors change" check.
-    day_night_input: (f32, f32, f32),
+    palette_signature: u32,
+    animation_phase: u64,
+    map_revision: u32,
     /// `GameSession::draw`'s content-only row range as of this
     /// buffer's last draw — unioned into the *next* draw's range so a
     /// sprite's now-vacated old position (last drawn into *this*
     /// buffer) still gets repainted, not just its new one.
     content_rows: (i32, i32),
+}
+
+#[cfg(feature = "render")]
+#[derive(Clone, Copy, Debug)]
+struct PreparedDraw {
+    back_idx: usize,
+    camera: (i32, i32),
+    palette_signature: u32,
+    any_anim: bool,
+    animation_phase: u64,
+    map_revision: u32,
+    previous: Option<DirtyState>,
+    bg_rows: (i32, i32),
+    dirty_rows: Option<(i32, i32)>,
+    planned_dirty_rows: (i32, i32),
 }
 
 impl BalmungLive {
@@ -157,7 +174,11 @@ impl BalmungLive {
             next_tick_ms: None,
             dirty_state: [None, None],
             #[cfg(feature = "render")]
-            strip_bg_rows: None,
+            prepared_draw: None,
+            #[cfg(feature = "render")]
+            prepared_pending: false,
+            #[cfg(feature = "render")]
+            map_rendered_timer: None,
             tick_stamp: 0,
         }
     }
@@ -186,6 +207,10 @@ impl BalmungLive {
     }
 
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
+        #[cfg(feature = "render")]
+        if self.session.state == game::GameState::Map {
+            return (1u64 << 63) | self.session.state_timer.min(136);
+        }
         self.session.frame
     }
 
@@ -283,12 +308,40 @@ impl BalmungLive {
     pub fn stamp(&self) -> u32 {
         self.tick_stamp
     }
+
+    #[cfg(feature = "render")]
+    pub fn strip_dirty_regions(&mut self, display_h: i32) -> [Option<(i32, i32)>; 3] {
+        let origin_y = (display_h - renderer::VISIBLE_H) / 2;
+        if self.session.state != game::GameState::Map {
+            self.map_rendered_timer = None;
+            self.prepare_draw(0);
+            let rows = self
+                .prepared_draw
+                .map_or((0, renderer::VISIBLE_H), |p| p.planned_dirty_rows);
+            return [Some((origin_y + rows.0, origin_y + rows.1)), None, None];
+        }
+
+        let timer = self.session.state_timer.min(136);
+        match self.map_rendered_timer {
+            None => [Some((origin_y, origin_y + renderer::VISIBLE_H)), None, None],
+            Some(previous) if timer == previous => [None, None, None],
+            // Completion adds player marker and prompt in several rows.
+            Some(_) if timer >= 136 => {
+                [Some((origin_y, origin_y + renderer::VISIBLE_H)), None, None]
+            }
+            Some(_) => [
+                Some((origin_y + timer as i32, origin_y + timer as i32 + 1)),
+                None,
+                None,
+            ],
+        }
+    }
 }
 
 #[cfg(feature = "render")]
 mod render_impl {
     use super::renderer::{ScreenTarget, Tic80Screen, VISIBLE_H};
-    use super::{BalmungLive, DirtyState};
+    use super::{BalmungLive, DirtyState, PreparedDraw};
 
     impl BalmungLive {
         /// Compute and cache `bg_rows` once per frame, before strip
@@ -296,30 +349,53 @@ mod render_impl {
         /// times (once per strip); without this, the second call would
         /// read its own just-written `dirty_state` and incorrectly
         /// narrow `bg_rows`. Call once before the first [`draw`] of a
-        /// frame; cleared automatically at the end of `draw`.
+        /// frame; replaced by next frame's `prepare_draw` call.
         pub fn prepare_draw(&mut self, back_idx: usize) {
+            if self.prepared_pending {
+                return;
+            }
             self.session.last_draw_timings = super::game::DrawPhaseTimings::default();
+            self.session.prepare_draw_order();
             let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
-            let day_night_input = self.session.day_night_palette_input();
+            let palette_signature = self.tic_state.palette_signature();
             let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
             let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
             let any_anim_now = {
                 let tic = Tic80Screen::state_only(&mut self.tic_state);
                 self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty)
             };
+            let animation_phase = self.session.frame / 15;
+            let map_revision = self.tic_state.map_revision();
+            let content_now = self.session.content_dirty_rows();
 
             let prev = self.dirty_state[back_idx];
             let bg_rows = match prev {
                 Some(p)
-                    if !any_anim_now
+                    if (!any_anim_now || p.animation_phase == animation_phase)
                         && p.camera == camera_now
-                        && p.day_night_input == day_night_input =>
+                        && p.map_revision == map_revision
+                        && p.palette_signature == palette_signature =>
                 {
-                    p.content_rows
+                    (
+                        content_now.0.min(p.content_rows.0),
+                        content_now.1.max(p.content_rows.1),
+                    )
                 }
                 _ => (0, VISIBLE_H),
             };
-            self.strip_bg_rows = Some(bg_rows);
+            self.prepared_draw = Some(PreparedDraw {
+                back_idx,
+                camera: camera_now,
+                palette_signature,
+                any_anim: any_anim_now,
+                animation_phase,
+                map_revision,
+                previous: prev,
+                bg_rows,
+                dirty_rows: None,
+                planned_dirty_rows: bg_rows,
+            });
+            self.prepared_pending = true;
         }
 
         /// Draws one frame into `target` (one of the two ping-ponged
@@ -330,50 +406,76 @@ mod render_impl {
         /// space for `display.rs`'s dirty-row transmit path.
         ///
         /// When [`prepare_draw`] has been called (strip rendering),
-        /// uses the cached `bg_rows` and updates `dirty_state` only
-        /// on the first strip call (when `strip_bg_rows` is `Some`).
+        /// uses cached frame inputs and updates `dirty_state` only on
+        /// first strip call.
         /// When called directly (legacy full-frame path), computes
         /// `bg_rows` inline as before.
         pub fn draw(&mut self, target: ScreenTarget<'_>, back_idx: usize) -> (i32, i32) {
-            let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
-            let day_night_input = self.session.day_night_palette_input();
-            let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
-            let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
-
-            // Strip mode: prepare_draw() cached bg_rows; take() on first
-            // strip, then subsequent strips recompute from the (now-current)
-            // dirty_state — which is safe because within a single frame
-            // the camera/palette/anim state doesn't change between strips.
-            // Legacy mode (no prepare_draw): compute bg_rows inline.
-            let bg_rows = if let Some(cached) = self.strip_bg_rows.take() {
-                cached
+            let prepared = self.prepared_draw;
+            let (
+                camera_now,
+                palette_signature,
+                any_anim_now,
+                animation_phase,
+                map_revision,
+                prev,
+                bg_rows,
+            ) = if let Some(frame) = prepared {
+                (
+                    frame.camera,
+                    frame.palette_signature,
+                    frame.any_anim,
+                    frame.animation_phase,
+                    frame.map_revision,
+                    frame.previous,
+                    frame.bg_rows,
+                )
             } else {
+                let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
+                let palette_signature = self.tic_state.palette_signature();
+                let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
+                let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
                 let tic = Tic80Screen::state_only(&mut self.tic_state);
                 let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
                 let prev = self.dirty_state[back_idx];
-                match prev {
+                let bg_rows = match prev {
                     Some(p)
                         if !any_anim_now
                             && p.camera == camera_now
-                            && p.day_night_input == day_night_input =>
+                            && p.palette_signature == palette_signature =>
                     {
                         p.content_rows
                     }
                     _ => (0, VISIBLE_H),
-                }
+                };
+                (
+                    camera_now,
+                    palette_signature,
+                    any_anim_now,
+                    self.session.frame / 15,
+                    self.tic_state.map_revision(),
+                    prev,
+                    bg_rows,
+                )
             };
 
+            if let Some(frame) = prepared {
+                debug_assert_eq!(frame.back_idx, back_idx);
+            }
+
             let mut tic = Tic80Screen::with_target(&mut self.tic_state, target);
-            let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
-
             let (content_lo, content_hi) = self.session.draw(&mut tic, bg_rows);
+            self.prepared_pending = false;
+            if self.session.state == super::game::GameState::Map {
+                self.map_rendered_timer = Some(self.session.state_timer.min(136));
+            }
 
-            let prev = self.dirty_state[back_idx];
             let dirty = match prev {
                 Some(p)
-                    if !any_anim_now
+                    if (!any_anim_now || p.animation_phase == animation_phase)
                         && p.camera == camera_now
-                        && p.day_night_input == day_night_input =>
+                        && p.map_revision == map_revision
+                        && p.palette_signature == palette_signature =>
                 {
                     (
                         content_lo.min(p.content_rows.0),
@@ -382,11 +484,28 @@ mod render_impl {
                 }
                 _ => (0, VISIBLE_H),
             };
-            self.dirty_state[back_idx] = Some(DirtyState {
-                camera: camera_now,
-                day_night_input,
-                content_rows: (content_lo, content_hi),
-            });
+
+            if let Some(frame) = self.prepared_draw.as_mut() {
+                if let Some(cached_dirty) = frame.dirty_rows {
+                    return cached_dirty;
+                }
+                frame.dirty_rows = Some(dirty);
+                self.dirty_state[frame.back_idx] = Some(DirtyState {
+                    camera: frame.camera,
+                    palette_signature: frame.palette_signature,
+                    animation_phase: frame.animation_phase,
+                    map_revision: frame.map_revision,
+                    content_rows: (content_lo, content_hi),
+                });
+            } else {
+                self.dirty_state[back_idx] = Some(DirtyState {
+                    camera: camera_now,
+                    palette_signature,
+                    animation_phase: self.session.frame / 15,
+                    map_revision: self.tic_state.map_revision(),
+                    content_rows: (content_lo, content_hi),
+                });
+            }
             dirty
         }
     }
@@ -447,6 +566,57 @@ mod render_impl {
         }
 
         #[test]
+        fn prepared_frame_commits_dirty_state_once() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            live.start();
+            park_camera_in_a_clear_area(&mut live);
+            let mut buf = [0u8; BUF_LEN];
+
+            live.prepare_draw(0);
+            let first_dirty = live.draw(target(&mut buf), 0);
+            let committed = live.dirty_state[0].expect("first strip must commit dirty state");
+
+            // Simulate state changing between strip calls. Prepared
+            // metadata and buffer history must stay frozen until next
+            // frame's prepare_draw() replaces them.
+            live.session.camera.x += 64.0;
+            let second_dirty = live.draw(target(&mut buf), 0);
+            let after_second = live.dirty_state[0].expect("dirty state must remain present");
+
+            assert_eq!(second_dirty, first_dirty);
+            assert_eq!(after_second.camera, committed.camera);
+            assert_eq!(after_second.palette_signature, committed.palette_signature);
+            assert_eq!(after_second.content_rows, committed.content_rows);
+        }
+
+        #[test]
+        fn overview_map_dirties_full_once_then_only_new_row() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            live.start();
+            live.session.state = crate::balmung::game::GameState::Map;
+            live.session.state_timer = 10;
+            let origin_y = (320 - VISIBLE_H) / 2;
+
+            assert_eq!(
+                live.strip_dirty_regions(320),
+                [Some((origin_y, origin_y + VISIBLE_H)), None, None]
+            );
+
+            let mut buf = [0u8; BUF_LEN];
+            live.prepare_draw(0);
+            live.draw(target(&mut buf), 0);
+            assert_eq!(live.strip_dirty_regions(320), [None, None, None]);
+
+            live.session.state_timer = 11;
+            assert_eq!(
+                live.strip_dirty_regions(320),
+                [Some((origin_y + 11, origin_y + 12)), None, None]
+            );
+        }
+
+        #[test]
         fn stationary_camera_and_stable_day_night_narrows_range_on_repeat_draw() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
@@ -480,33 +650,22 @@ mod render_impl {
         }
 
         #[test]
-        fn day_night_change_forces_full_range_even_with_a_stationary_camera() {
-            // The exact case round 6's reverted first attempt got
-            // wrong: camera and animated tiles both unchanged, but the
-            // day/night palette input differs — `time_of_day_colors`
-            // is a pure function of `frame`, so advancing `frame`
-            // (without calling `tick`, which would also move mobs/
-            // spawn streaming and complicate the test) is enough to
-            // change it, *as long as* both frames land in one of its
-            // two actually-changing windows (it also has two separate
-            // flat/plateau windows — `s` in `[30,180)` and `[240,330)`
-            // both return a constant tuple regardless of the exact
-            // frame — so picking two arbitrary 60-frame-apart values
-            // isn't guaranteed to differ; `frame=15600`/`15660` land in
-            // the `[180,210)` window, which is always changing).
+        fn rendered_palette_change_forces_full_range_with_stationary_camera() {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
-            live.session.frame = 15600;
             live.draw(target(&mut buf), 0);
-            live.session.frame = 15660; // ~1s later, same changing window
+            {
+                let mut tic = Tic80Screen::state_only(&mut live.tic_state);
+                tic.poke(0x3fc0, 255);
+            }
             let (r0, r1) = live.draw(target(&mut buf), 0);
             assert_eq!(
                 (r0, r1),
                 (0, VISIBLE_H),
-                "day/night palette input changed since this buffer's last draw, must report full range"
+                "rendered palette changed since last draw, must report full range"
             );
         }
 
@@ -528,6 +687,26 @@ mod render_impl {
                 (0, VISIBLE_H),
                 "an animated tile now visible must force full range even with a stationary camera"
             );
+        }
+
+        #[test]
+        fn unchanged_animated_tile_phase_uses_narrow_strip_damage() {
+            let save = BalmungSaveData::default();
+            let mut live = BalmungLive::new(&save);
+            live.start();
+            park_camera_in_a_clear_area(&mut live);
+            {
+                let mut tic = Tic80Screen::state_only(&mut live.tic_state);
+                tic.mset(125, 125, 14);
+            }
+            let mut buf = [0u8; BUF_LEN];
+            live.strip_dirty_regions(320);
+            live.prepare_draw(0);
+            live.draw(target(&mut buf), 0);
+
+            let regions = live.strip_dirty_regions(320);
+            let (y0, y1) = regions[0].expect("content remains dirty");
+            assert!(y1 - y0 < VISIBLE_H);
         }
 
         #[test]

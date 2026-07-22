@@ -78,6 +78,7 @@ pub struct Tic80State {
     buttons: u8,
     prev_buttons: u8,
     frame: u64,
+    map_revision: u32,
     palette_bytes: [u8; 48],
     /// Cached RGB565 conversion of `palette_bytes`, refreshed only in
     /// `poke` (the only place `palette_bytes` ever changes) — was
@@ -110,6 +111,7 @@ impl Tic80State {
             buttons: 0,
             prev_buttons: 0,
             frame: 0,
+            map_revision: 0,
             palette_bytes,
             palette_rgb565,
             palette_rgb565_be,
@@ -123,6 +125,19 @@ impl Tic80State {
     pub fn set_buttons_raw(&mut self, raw: u8) {
         self.prev_buttons = self.buttons;
         self.buttons = raw;
+    }
+
+    pub(crate) fn map_revision(&self) -> u32 {
+        self.map_revision
+    }
+
+    pub(crate) fn palette_signature(&self) -> u32 {
+        let mut hash = 0x811c9dc5u32;
+        for &color in &self.palette_rgb565 {
+            hash ^= color as u32;
+            hash = hash.wrapping_mul(0x01000193);
+        }
+        hash
     }
 
     #[inline]
@@ -977,7 +992,11 @@ impl Tic80 for Tic80Screen<'_> {
         if x < 0 || y < 0 || x >= data::MAP_W as i32 || y >= data::MAP_H as i32 {
             return;
         }
-        self.state.map[y as usize * data::MAP_W + x as usize] = tile;
+        let cell = &mut self.state.map[y as usize * data::MAP_W + x as usize];
+        if *cell != tile {
+            *cell = tile;
+            self.state.map_revision = self.state.map_revision.wrapping_add(1);
+        }
     }
 
     fn peek(&self, addr: i32) -> u8 {

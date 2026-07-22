@@ -775,12 +775,13 @@ impl GamesHost {
 
     /// Tight screen-row damage for games that can prove it. `None` keeps
     /// conservative content/full-screen behavior.
-    pub fn dirty_regions(&mut self) -> Option<[Option<(i32, i32)>; 3]> {
+    pub fn dirty_regions(&mut self, display_h: i32) -> Option<[Option<(i32, i32)>; 3]> {
         match &mut self.active {
             ActiveGame::Tetris(live) => Some(live.strip_dirty_regions()),
             ActiveGame::BlockDude(live) => Some(live.strip_dirty_regions()),
             ActiveGame::Snake(live) => Some(live.strip_dirty_regions()),
             ActiveGame::UncleWorm(live) => Some(live.strip_dirty_regions()),
+            ActiveGame::Balmung(live) => Some(live.strip_dirty_regions(display_h)),
             _ => None,
         }
     }
