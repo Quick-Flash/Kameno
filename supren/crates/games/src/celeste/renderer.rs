@@ -165,7 +165,7 @@ impl ScreenTarget<'_> {
 pub struct Pico8Screen<'a> {
     state: &'a mut Pico8State,
     target: Option<ScreenTarget<'a>>,
-    gfx_data: &'static [u8; 4096],
+    gfx_data: &'static [u8],
 }
 
 impl<'a> Pico8Screen<'a> {
@@ -189,15 +189,20 @@ impl<'a> Pico8Screen<'a> {
         }
     }
 
-    /// Override sprite-sheet data. Celeste 2 uses its own cartridge sheet.
-    pub fn with_gfx(mut self, gfx_data: &'static [u8; 4096]) -> Self {
+    /// Override sprite-sheet data. Celeste 2 uses its own cartridge sheet;
+    /// Just One Boss uses a full 128×128 sheet (8192 bytes).
+    pub fn with_gfx(mut self, gfx_data: &'static [u8]) -> Self {
         self.gfx_data = gfx_data;
         self
     }
 
     #[inline]
     fn gfx_pixel(&self, x: usize, y: usize) -> u8 {
-        let byte = self.gfx_data[y * data::GFX_ROW_BYTES + x / 2];
+        let idx = y * data::GFX_ROW_BYTES + x / 2;
+        if idx >= self.gfx_data.len() {
+            return 0;
+        }
+        let byte = self.gfx_data[idx];
         if x & 1 == 0 { byte >> 4 } else { byte & 0x0f }
     }
 
@@ -324,6 +329,9 @@ impl Pico8 for Pico8Screen<'_> {
             let src_y = if flip_y { 7 - py } else { py } as usize;
             let mut row = [0u8; 8];
             let row_start = (sy + src_y) * data::GFX_ROW_BYTES + sx / 2;
+            if row_start + 3 >= self.gfx_data.len() {
+                continue;
+            }
             for byte_x in 0..4 {
                 let packed = self.gfx_data[row_start + byte_x];
                 row[byte_x * 2] = packed >> 4;
@@ -353,7 +361,17 @@ impl Pico8 for Pico8Screen<'_> {
         }
     }
 
-    fn sspr(&mut self, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32) {
+    fn sspr(
+        &mut self,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        dx: i32,
+        dy: i32,
+        flip_x: bool,
+        flip_y: bool,
+    ) {
         let dx = dx - self.state.cam_x;
         let dy = dy - self.state.cam_y;
         if let Some(t) = self.target.as_ref() {
@@ -363,8 +381,10 @@ impl Pico8 for Pico8Screen<'_> {
             }
         }
         for py in 0..sh {
+            let src_y = if flip_y { sh - 1 - py } else { py };
             for px in 0..sw {
-                let color = self.gfx_pixel((sx + px) as usize, (sy + py) as usize);
+                let src_x = if flip_x { sw - 1 - px } else { px };
+                let color = self.gfx_pixel((sx + src_x) as usize, (sy + src_y) as usize);
                 if color != 0 {
                     self.set_pixel(dx + px, dy + py, color);
                 }
@@ -796,7 +816,7 @@ mod tests {
 
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0);
+        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, false, false);
 
         assert_eq!(&buf1[..], &buf2[..]);
     }
@@ -807,11 +827,11 @@ mod tests {
         let mut buf = [0u8; NATIVE_BYTES];
         let mut s = native_screen(&mut state, &mut buf);
         s.camera(5, 5);
-        s.sspr(0, 0, 8, 8, 5, 5); // should draw at native (0,0)
+        s.sspr(0, 0, 8, 8, 5, 5, false, false); // should draw at native (0,0)
 
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0);
+        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, false, false);
 
         assert_eq!(&buf[..], &buf2[..]);
     }

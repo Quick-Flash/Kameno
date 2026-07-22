@@ -1,0 +1,624 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Just One Boss — a Rust port of the PICO-8 game by Ayla~Nonsense
+//! (formerly Bridgs).
+//!
+//! A single-screen boss duel where the player moves on an 8×5 grid,
+//! fighting a magic mirror boss through 5 phases of escalating attack
+//! patterns. Features a hard mode, score multiplier, timer tracking,
+//! and high score persistence.
+//!
+//! Reuses the [`Pico8`] trait, renderer, and math helpers from the
+//! Celeste Classic port. Game-specific data (full 128×128 sprite sheet,
+//! sprite flags, map) lives in [`data`].
+
+pub mod boss;
+pub mod boss_patterns;
+pub mod data;
+pub mod drawing;
+pub mod entity;
+pub mod game_flow;
+pub mod movement;
+pub mod player;
+pub mod plugin;
+pub mod promise;
+pub mod session;
+pub mod supporting_entities;
+
+use crate::celeste::math::Pico8Rng;
+use crate::celeste::pico8::Pico8;
+use crate::celeste::renderer::Pico8State;
+
+use entity::{EntityIdx, EntityPool};
+use promise::{PromiseIdx, PromisePool};
+
+// ── Constants ───────────────────────────────────────────────────────────
+
+/// PICO-8 screen dimensions.
+pub const SCREEN_W: i32 = 128;
+pub const SCREEN_H: i32 = 128;
+
+/// Maximum number of live entities.
+pub const MAX_ENTITIES: usize = 128;
+
+/// Maximum number of active promises.
+pub const MAX_PROMISES: usize = 64;
+
+/// Game runs at 30 fps (standard PICO-8).
+pub const TARGET_FPS: u32 = 30;
+pub const FRAME_MS: u64 = 1000 / TARGET_FPS as u64;
+
+// ── Game state ──────────────────────────────────────────────────────────
+
+/// Top-level game struct.
+#[allow(dead_code)]
+pub struct JustOneBossGame {
+    pub rng: Pico8Rng,
+    pub pico8: Pico8State,
+
+    // ── Entities ────────────────────────────────────────────────────
+    pub entities: EntityPool,
+
+    // ── Promises ─────────────────────────────────────────────────────
+    pub promises: PromisePool,
+
+    // ── Named entity references ─────────────────────────────────────
+    pub player: EntityIdx,
+    pub player_health: EntityIdx,
+    pub player_reflection: EntityIdx,
+    pub player_figment: EntityIdx,
+    pub boss: EntityIdx,
+    pub boss_health: EntityIdx,
+    pub boss_reflection: EntityIdx,
+    pub curtains: EntityIdx,
+    pub title_screen: EntityIdx,
+
+    // ── Timing ──────────────────────────────────────────────────────
+    /// Total frames elapsed (for advance() pacing).
+    total_frames: u64,
+
+    // ── Scene state ─────────────────────────────────────────────────
+    pub scene_frame: i32,
+    pub freeze_frames: i32,
+    pub screen_shake_frames: i32,
+    pub timer_seconds: i32,
+    pub rainbow_color: i32,
+    pub boss_phase: i32,
+    pub score: i32,
+    pub score_mult: i32,
+    pub is_paused: bool,
+    pub hard_mode: bool,
+
+    // ── Cart data indices ───────────────────────────────────────────
+    pub score_data_index: i32,
+    pub time_data_index: i32,
+
+    // ── Input ────────────────────────────────────────────────────────
+    pub buttons: u8,
+    pub prev_buttons: u8,
+
+    // ── Game over ────────────────────────────────────────────────────
+    pub game_over: bool,
+    pub game_over_score_taken: bool,
+
+    // ── Debug / startup ─────────────────────────────────────────────
+    pub starting_phase: i32,
+    pub conjure_flowers_counter: i32,
+    pub next_reflection_color: i32,
+}
+
+impl JustOneBossGame {
+    /// Create a new game with the given RNG seed.
+    pub fn new(seed: u32) -> Self {
+        let mut rng = Pico8Rng::new();
+        rng.srand(seed);
+        Self {
+            rng,
+            pico8: Pico8State::new(),
+            entities: EntityPool::new(),
+            promises: PromisePool::new(),
+            player: None,
+            player_health: None,
+            player_reflection: None,
+            player_figment: None,
+            boss: None,
+            boss_health: None,
+            boss_reflection: None,
+            curtains: None,
+            title_screen: None,
+            total_frames: 0,
+            scene_frame: 0,
+            freeze_frames: 0,
+            screen_shake_frames: 0,
+            timer_seconds: 0,
+            rainbow_color: 8,
+            boss_phase: 0,
+            score: 0,
+            score_mult: 0,
+            is_paused: false,
+            hard_mode: false,
+            score_data_index: 0,
+            time_data_index: 1,
+            buttons: 0,
+            prev_buttons: 0,
+            game_over: false,
+            game_over_score_taken: false,
+            starting_phase: 0,
+            conjure_flowers_counter: 1,
+            next_reflection_color: 1,
+        }
+    }
+
+    /// Monotonic frame counter — increments every `update()` call.
+    /// Used by the UI layer's render gating to detect visual changes.
+    pub fn stamp(&self) -> u32 {
+        self.total_frames as u32
+    }
+
+    /// PICO-8 `btnp(n)` — button n was just pressed this frame.
+    #[inline]
+    pub fn btnp(&self, n: u8) -> bool {
+        let mask = 1u8 << n;
+        (self.buttons & mask) != 0 && (self.prev_buttons & mask) == 0
+    }
+
+    /// PICO-8 `btn(n)` — button n is currently held.
+    #[inline]
+    pub fn btn(&self, n: u8) -> bool {
+        (self.buttons & (1u8 << n)) != 0
+    }
+
+    /// Initialize the game (equivalent to PICO-8 `_init()`).
+    pub fn init(&mut self, _p8: &mut dyn Pico8) {
+        self.game_init();
+    }
+
+    /// Advance game state by one frame if enough time has passed.
+    /// Returns `true` if a tick was consumed.
+    pub fn advance(&mut self, _p8: &mut dyn Pico8, now_ms: u64) -> bool {
+        let target = (self.total_frames + 1) * FRAME_MS;
+        if now_ms < target {
+            return false;
+        }
+        self.total_frames += 1;
+        self.update(_p8);
+        true
+    }
+
+    /// One frame of game logic (equivalent to PICO-8 `_update()`).
+    fn update(&mut self, _p8: &mut dyn Pico8) {
+        // Build player input from button state
+        let player_input = player::PlayerInput {
+            btnp: [
+                self.btnp(0), // left
+                self.btnp(1), // right
+                self.btnp(2), // up
+                self.btnp(3), // down
+            ],
+        };
+
+        if self.freeze_frames > 0 {
+            self.freeze_frames = decrement_counter(self.freeze_frames);
+            // Check inputs during freeze (buffer step direction)
+            if self.player.is_some() {
+                player::player_check_inputs(self, &player_input);
+            }
+            self.prev_buttons = self.buttons;
+            return;
+        }
+
+        // Update timer
+        if self.scene_frame % 30 == 0 && !self.is_paused && self.boss_phase > 0 {
+            self.timer_seconds = (self.timer_seconds + 1).min(5999);
+        }
+
+        // Increment counters
+        self.screen_shake_frames = decrement_counter(self.screen_shake_frames);
+        self.scene_frame = increment_counter(self.scene_frame);
+
+        // Rainbow color cycle
+        self.rainbow_color = (self.scene_frame / 4) % 6 + 8;
+        if self.rainbow_color == 13 {
+            self.rainbow_color = 14;
+        }
+
+        // Update promises
+        self.promises.tick();
+        self.dispatch_pending_actions();
+        self.promises.cleanup();
+
+        // Player update (handles input, movement, collision)
+        if self.player.is_some() && !self.is_paused {
+            player::player_update(self, &player_input);
+        }
+
+        // Update entities
+        self.update_entities();
+
+        // Hit detection
+        if !self.is_paused {
+            let hits = self.entities.detect_hits();
+            for &(attacker, victim) in hits.iter() {
+                supporting_entities::on_hurt(self, victim, attacker);
+            }
+        }
+
+        // Remove finished entities
+        self.entities.filter_finished();
+
+        // Sort entities for rendering
+        self.entities.sort_for_render();
+
+        // Save button state for edge detection next frame
+        self.prev_buttons = self.buttons;
+    }
+
+    /// Per-frame entity update loop.
+    /// Mirrors PICO-8: for each entity, call update, apply_velocity,
+    /// decrement counters, check frames_to_death.
+    fn update_entities(&mut self) {
+        for i in 0..MAX_ENTITIES as u8 {
+            let should_update = self
+                .entities
+                .get(i)
+                .map(|e| !e.finished && (!self.is_paused || e.is_pause_immune))
+                .unwrap_or(false);
+
+            if !should_update {
+                continue;
+            }
+
+            // Decrement default_counter, pass "reached zero" flag to update
+            let counter_reached_zero;
+            {
+                let e = self.entities.get_mut(i).unwrap();
+                counter_reached_zero = decrement_counter_prop(&mut e.default_counter);
+            }
+
+            let ur = supporting_entities::update_entity(self, i, counter_reached_zero);
+            let skip_velocity = ur.skip_velocity;
+
+            {
+                let e = self.entities.get_mut(i).unwrap();
+                if !skip_velocity {
+                    e.apply_velocity();
+                }
+                decrement_counter_prop(&mut e.invincibility_frames);
+                e.frames_alive = increment_counter(e.frames_alive);
+                if decrement_counter_prop(&mut e.frames_to_death) {
+                    e.die();
+                }
+            }
+        }
+    }
+
+    /// Freeze and shake screen (max of current and new values).
+    pub fn freeze_and_shake_screen(&mut self, freeze: i32, shake: i32) {
+        self.freeze_frames = self.freeze_frames.max(freeze);
+        self.screen_shake_frames = self.screen_shake_frames.max(shake);
+    }
+
+    // ── Promise helpers (entity:promise / entity:promise_sequence) ─────
+
+    /// Equivalent to PICO-8 `entity:promise(fn, args)`.
+    /// Creates and starts a promise with the given entity as context.
+    pub fn entity_promise(
+        &mut self,
+        entity_idx: u8,
+        action: promise::Action,
+    ) -> PromiseIdx {
+        self.promises.start_promise(Some(entity_idx), action)
+    }
+
+    /// Equivalent to PICO-8 `entity:promise_sequence(a, b, c, ...)`.
+    /// Creates a no-op promise (finishes immediately) then chains actions.
+    pub fn entity_promise_sequence(
+        &mut self,
+        entity_idx: u8,
+        actions: &[promise::Action],
+    ) -> PromiseIdx {
+        let root = match self.promises.start_promise(Some(entity_idx), promise::Action::Noop) {
+            Some(idx) => idx,
+            None => return None,
+        };
+        self.promises
+            .and_then_sequence(root, Some(entity_idx), actions)
+    }
+
+    /// Equivalent to PICO-8 `entity:cancel_promises()`.
+    /// Cancels all promises belonging to the given entity. Returns `false`
+    /// (matching the Lua return used to clear `is_holding_wand`).
+    pub fn cancel_entity_promises(&mut self, entity_idx: u8) -> bool {
+        self.promises.cancel_for_entity(entity_idx);
+        false
+    }
+
+    /// Draw the current frame (equivalent to PICO-8 `_draw()`).
+    pub fn draw(&self, p8: &mut dyn Pico8) {
+        self.draw_frame(p8);
+    }
+}
+
+// ── Helper functions ────────────────────────────────────────────────────
+
+/// Decrement a counter but not below 0.
+#[inline]
+pub fn decrement_counter(n: i32) -> i32 {
+    (n - 1).max(0)
+}
+
+/// Decrement a counter property in-place. Returns `true` when it reaches 0.
+/// Equivalent to PICO-8's `decrement_counter_prop(obj, k)`.
+#[inline]
+pub fn decrement_counter_prop(val: &mut i32) -> bool {
+    if *val > 0 {
+        *val = decrement_counter(*val);
+        *val <= 0
+    } else {
+        false
+    }
+}
+
+/// Increment a counter, wrapping to 20000 if it risks overflowing.
+#[inline]
+pub fn increment_counter(n: i32) -> i32 {
+    if n > 32000 { n - 12000 + 1 } else { n + 1 }
+}
+
+/// Format a timer value as "M:SS" into a fixed buffer.
+/// Returns the number of bytes written (always ≤ 8).
+pub fn format_timer(seconds: i32, buf: &mut [u8; 8]) -> usize {
+    let mins = seconds / 60;
+    let secs = seconds % 60;
+    let mut pos = 0;
+
+    // Write minutes (up to 2 digits)
+    if mins >= 10 {
+        buf[pos] = b'0' + (mins / 10) as u8;
+        pos += 1;
+    }
+    buf[pos] = b'0' + (mins % 10) as u8;
+    pos += 1;
+
+    buf[pos] = b':';
+    pos += 1;
+
+    // Write seconds (always 2 digits)
+    buf[pos] = b'0' + (secs / 10) as u8;
+    pos += 1;
+    buf[pos] = b'0' + (secs % 10) as u8;
+    pos += 1;
+
+    pos
+}
+
+// ── Easing functions ────────────────────────────────────────────────────
+
+#[inline]
+pub fn linear(t: f32) -> f32 {
+    t
+}
+
+#[inline]
+pub fn ease_in(t: f32) -> f32 {
+    1.0 - ease_out(1.0 - t)
+}
+
+#[inline]
+pub fn ease_out(t: f32) -> f32 {
+    t * t
+}
+
+#[inline]
+pub fn ease_out_in(t: f32) -> f32 {
+    if t < 0.5 {
+        ease_out(2.0 * t) / 2.0
+    } else {
+        (1.0 + ease_in(2.0 * t - 1.0)) / 2.0
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decrement_counter_clamps() {
+        assert_eq!(decrement_counter(5), 4);
+        assert_eq!(decrement_counter(1), 0);
+        assert_eq!(decrement_counter(0), 0);
+    }
+
+    #[test]
+    fn increment_counter_normal() {
+        assert_eq!(increment_counter(0), 1);
+        assert_eq!(increment_counter(100), 101);
+    }
+
+    #[test]
+    fn increment_counter_wraps() {
+        assert_eq!(increment_counter(32001), 20002);
+    }
+
+    #[test]
+    fn format_timer_basic() {
+        let mut buf = [0u8; 8];
+        let n = format_timer(0, &mut buf);
+        assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "0:00");
+        let n = format_timer(59, &mut buf);
+        assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "0:59");
+        let n = format_timer(60, &mut buf);
+        assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "1:00");
+        let n = format_timer(125, &mut buf);
+        assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "2:05");
+        let n = format_timer(5999, &mut buf);
+        assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "99:59");
+    }
+
+    #[test]
+    fn easing_endpoints() {
+        assert!((linear(0.0)).abs() < 1e-6);
+        assert!((linear(1.0) - 1.0).abs() < 1e-6);
+        assert!((ease_in(0.0)).abs() < 1e-6);
+        assert!((ease_in(1.0) - 1.0).abs() < 1e-6);
+        assert!((ease_out(0.0)).abs() < 1e-6);
+        assert!((ease_out(1.0) - 1.0).abs() < 1e-6);
+        assert!((ease_out_in(0.0)).abs() < 1e-6);
+        assert!((ease_out_in(1.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rainbow_color_skips_13() {
+        // 13 (lavender) should be replaced with 14 (pink)
+        for frame in 0..200 {
+            let color = (frame / 4) % 6 + 8;
+            let color = if color == 13 { 14 } else { color };
+            assert_ne!(color, 13);
+            assert!((8..=14).contains(&color));
+        }
+    }
+
+    #[test]
+    fn game_new_defaults() {
+        let g = JustOneBossGame::new(42);
+        assert_eq!(g.scene_frame, 0);
+        assert_eq!(g.boss_phase, 0);
+        assert_eq!(g.score, 0);
+        assert!(!g.hard_mode);
+        assert!(!g.is_paused);
+        assert_eq!(g.entities.count(), 0);
+    }
+
+    #[test]
+    fn decrement_counter_prop_fires_once() {
+        let mut v = 3;
+        assert!(!decrement_counter_prop(&mut v)); // 3→2
+        assert_eq!(v, 2);
+        assert!(!decrement_counter_prop(&mut v)); // 2→1
+        assert_eq!(v, 1);
+        assert!(decrement_counter_prop(&mut v)); // 1→0, fires!
+        assert_eq!(v, 0);
+        assert!(!decrement_counter_prop(&mut v)); // already 0
+    }
+
+    #[test]
+    fn freeze_and_shake_takes_max() {
+        let mut g = JustOneBossGame::new(1);
+        g.freeze_and_shake_screen(5, 10);
+        assert_eq!(g.freeze_frames, 5);
+        assert_eq!(g.screen_shake_frames, 10);
+        g.freeze_and_shake_screen(3, 15);
+        assert_eq!(g.freeze_frames, 5); // max(5, 3)
+        assert_eq!(g.screen_shake_frames, 15); // max(10, 15)
+    }
+
+    #[test]
+    fn update_loop_entity_dies_on_frames_to_death() {
+        use entity::{Entity, EntityKind};
+
+        let mut g = JustOneBossGame::new(1);
+        let mut e = Entity::new(27, 0.0, 0.0, EntityKind::Poof);
+        e.frames_to_death = 3;
+        let idx = g.entities.spawn(e).unwrap();
+
+        // Tick 3 update frames (using a dummy Pico8)
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        for _ in 0..3 {
+            g.update(&mut screen);
+        }
+
+        // Entity should be gone after filter_finished
+        assert!(g.entities.get(idx).is_none());
+    }
+
+    #[test]
+    fn update_loop_increments_frames_alive() {
+        use entity::{Entity, EntityKind};
+
+        let mut g = JustOneBossGame::new(1);
+        let e = Entity::new(27, 0.0, 0.0, EntityKind::Poof);
+        let idx = g.entities.spawn(e).unwrap();
+        // Override frames_to_death to 0 so entity lives forever
+        g.entities.get_mut(idx).unwrap().frames_to_death = 0;
+
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        g.update(&mut screen);
+        g.update(&mut screen);
+
+        assert_eq!(g.entities.get(idx).unwrap().frames_alive, 2);
+    }
+
+    #[test]
+    fn entity_promise_sequence_chains_and_ticks() {
+        use entity::{Entity, EntityKind};
+        use promise::Action;
+
+        let mut g = JustOneBossGame::new(1);
+        let e = Entity::new(27, 0.0, 0.0, EntityKind::Poof);
+        let idx = g.entities.spawn(e).unwrap();
+        g.entities.get_mut(idx).unwrap().frames_to_death = 0;
+
+        let last = g.entity_promise_sequence(idx, &[
+            Action::Wait(2),
+            Action::Wait(1),
+        ]);
+        assert!(last.is_some());
+
+        // Tick 2 for first Wait(2), then 1 for Wait(1)
+        g.promises.tick();
+        g.promises.tick();
+        g.promises.tick();
+        assert!(g.promises.get(last.unwrap()).unwrap().finished);
+    }
+
+    #[test]
+    fn cancel_entity_promises_clears_all() {
+        use entity::{Entity, EntityKind};
+        use promise::Action;
+
+        let mut g = JustOneBossGame::new(1);
+        let e = Entity::new(27, 0.0, 0.0, EntityKind::Poof);
+        let idx = g.entities.spawn(e).unwrap();
+        g.entities.get_mut(idx).unwrap().frames_to_death = 0;
+
+        let p1 = g.entity_promise(idx, Action::Wait(10));
+        let p2 = g.entity_promise(idx, Action::Wait(20));
+        assert!(p1.is_some());
+        assert!(p2.is_some());
+
+        let result = g.cancel_entity_promises(idx);
+        assert!(!result); // returns false (for is_holding_wand)
+        assert!(g.promises.get(p1.unwrap()).unwrap().canceled);
+        assert!(g.promises.get(p2.unwrap()).unwrap().canceled);
+    }
+
+    #[test]
+    fn promises_tick_in_update_loop() {
+        use entity::{Entity, EntityKind};
+        use promise::Action;
+
+        let mut g = JustOneBossGame::new(1);
+        let e = Entity::new(27, 0.0, 0.0, EntityKind::Poof);
+        let idx = g.entities.spawn(e).unwrap();
+        g.entities.get_mut(idx).unwrap().frames_to_death = 0;
+
+        let p = g.entity_promise(idx, Action::Wait(2));
+        assert!(p.is_some());
+
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        g.update(&mut screen);
+        g.update(&mut screen);
+        // Promise should be finished and cleaned up
+        assert!(g.promises.get(p.unwrap()).is_none());
+    }
+}

@@ -61,8 +61,20 @@ pub trait Pico8 {
     /// Draw a sub-region of the sprite sheet to screen.
     /// `sx,sy`: source pixel coords in sheet. `sw,sh`: source size.
     /// `dx,dy`: destination pixel coords on screen.
+    /// `flip_x,flip_y`: mirror horizontally/vertically.
     #[allow(clippy::too_many_arguments)]
-    fn sspr(&mut self, _sx: i32, _sy: i32, _sw: i32, _sh: i32, _dx: i32, _dy: i32) {}
+    fn sspr(
+        &mut self,
+        _sx: i32,
+        _sy: i32,
+        _sw: i32,
+        _sh: i32,
+        _dx: i32,
+        _dy: i32,
+        _flip_x: bool,
+        _flip_y: bool,
+    ) {
+    }
 
     /// Draw a line (Bresenham).
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32);

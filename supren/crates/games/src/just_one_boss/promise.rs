@@ -1,0 +1,674 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Promise system — async sequencing for animations and game events.
+//!
+//! Translates PICO-8's `make_promise` / `and_then` / `and_then_sequence`
+//! into a flat, fixed-capacity pool. Each promise optionally holds an
+//! [`Action`] to execute on start, a frame countdown, and links to
+//! child/parent promises for chaining.
+
+use crate::just_one_boss::entity::{Easing, EntityIdx};
+
+// ── Promise index ───────────────────────────────────────────────────────
+
+/// Index into the promise pool. `None` = no promise.
+pub type PromiseIdx = Option<u8>;
+
+// ── Action ──────────────────────────────────────────────────────────────
+
+/// An action a promise executes when started. The action's return value
+/// determines what happens next:
+/// - `ActionResult::Wait(n)` → count down n frames then finish
+/// - `ActionResult::Chain(p)` → finish when promise p finishes
+/// - `ActionResult::Done` → finish immediately
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    /// No-op, finish immediately.
+    Noop,
+    /// Wait a fixed number of frames.
+    Wait(i32),
+    /// Call `entity.start_move(x, y, dur, easing, anchors)`.
+    MoveTo {
+        entity: u8,
+        x: f32,
+        y: f32,
+        dur: i32,
+        easing: Easing,
+        anchors: Option<[f32; 4]>,
+        relative: bool,
+    },
+    /// Set entity's expression field (boss).
+    SetExpression { entity: u8, expr: i32 },
+    /// Set hand pose.
+    SetPose { entity: u8, pose: i32 },
+    /// Kill an entity.
+    Die { entity: u8 },
+    /// Set curtain animation.
+    SetCurtainAnim { entity: u8, anim: u8 },
+    /// Entity poof effect (spawn poof + return 12 frames).
+    Poof { entity: u8, dx: f32, dy: f32 },
+    /// Set idle state on boss + hands.
+    SetAllIdle { boss: u8 },
+    /// Generic entity method call — dispatched by entity kind.
+    /// The `method` discriminant selects the behavior; args packed inline.
+    EntityMethod { entity: u8, method: EntityMethod },
+
+    // ── Attack-pattern side-effect actions ────────────────────────────
+    /// Set is_idle on a single entity.
+    SetIdle { entity: u8, idle: bool },
+    /// Hand spawns a playing card in the direction it faces.
+    SpawnPlayingCard { hand: u8 },
+    /// Set bouquet holding state on a hand.
+    SetBouquet { hand: u8, holding: bool },
+    /// Set wand holding state on a hand.
+    SetWand { hand: u8, holding: bool },
+    /// Set top hat wearing state on boss.
+    SetTopHat { boss: u8, wearing: bool },
+    /// Set cracked state on boss.
+    SetCracked { boss: u8, cracked: bool },
+    /// Spawn spinning top hat from boss.
+    SpawnSpinningTopHat { boss: u8 },
+    /// Spawn magic tile with given frames_to_death.
+    SpawnMagicTile { frames: i32 },
+    /// Increment boss_phase, reset scene_frame, show player health.
+    StartBattle,
+    /// Spawn particle burst at entity + freeze/shake (flourish effect).
+    FlourishEffect { entity: u8 },
+    /// Spawn a heart at random grid position.
+    SpawnHeart,
+    /// Boss: set default_counter (laser charge timer).
+    SetLaserCharge { boss: u8, frames: i32 },
+    /// Coin: set tile-occupying + hitbox after landing.
+    CoinLand { coin: u8 },
+    /// Coin: activate hurtbox after settling.
+    CoinActivate { coin: u8 },
+    /// Music change.
+    Music { track: i32 },
+    /// Spawn player_reflection (entity 16).
+    SpawnPlayerReflection,
+    /// Spawn boss_reflection (entity 23).
+    SpawnBossReflection,
+    /// Freeze and shake screen.
+    FreezeShake { freeze: i32, shake: i32 },
+    /// Spawn mirror_laser from boss/reflection.
+    SpawnMirrorLaser { boss: u8, long_duration: bool },
+    /// Spawn flower patches for conjure_flowers pattern.
+    SpawnFlowerPatches { boss: u8 },
+    /// Spawn a coin towards the target entity's current position.
+    SpawnCoin { boss: u8, target: EntityIdx },
+    /// Bloom all flower patches owned by a boss.
+    BloomFlowers { boss: u8 },
+}
+
+/// Named entity methods callable from promises.
+#[derive(Clone, Copy, Debug)]
+pub enum EntityMethod {
+    Appear,
+    Disappear,
+    CancelEverything,
+    ReturnToReadyPosition { expression: i32 },
+    ThrowCards,
+    ThrowCoins { target_entity: EntityIdx, num_coins: i32 },
+    ShootLasers { sweep: bool },
+    ShootLaser { long_duration: bool },
+    ConjureFlowers { extra_delay: i32 },
+    DespawnCoins,
+    Intro,
+    DecideNextAction,
+    PhaseChange,
+    FlourishWand,
+    MoveToTemple,
+    Pound,
+    ThrowHat,
+    CastReflection { upgraded: bool },
+    Reel { times: i32 },
+    CheckForActivation,
+    Reform,
+}
+
+/// Result of executing an action.
+pub enum ActionResult {
+    /// Finish immediately.
+    Done,
+    /// Wait this many frames then finish.
+    Wait(i32),
+    /// Wait for another promise to finish first.
+    Chain(u8),
+}
+
+// ── Promise ─────────────────────────────────────────────────────────────
+
+/// Maximum children per promise (and_thens).
+const MAX_AND_THENS: usize = 8;
+
+/// A single promise in the pool.
+#[derive(Clone, Copy, Debug)]
+pub struct Promise {
+    /// Entity context for this promise.
+    pub ctx: EntityIdx,
+    /// Action to execute on start (consumed once).
+    pub action: Action,
+    /// Frames remaining before auto-finish. Only ticked when in the active pool.
+    pub frames_to_finish: i32,
+    /// Child promises started when this one finishes.
+    pub and_thens: [PromiseIdx; MAX_AND_THENS],
+    pub and_then_count: u8,
+    /// Parent promise (for cancel propagation).
+    pub parent: PromiseIdx,
+
+    pub started: bool,
+    pub finished: bool,
+    pub canceled: bool,
+    /// Whether this promise is in the "waiting" list (frames_to_finish > 0).
+    pub waiting: bool,
+}
+
+impl Promise {
+    pub const fn new(ctx: EntityIdx, action: Action) -> Self {
+        Self {
+            ctx,
+            action,
+            frames_to_finish: 0,
+            and_thens: [None; MAX_AND_THENS],
+            and_then_count: 0,
+            parent: None,
+            started: false,
+            finished: false,
+            canceled: false,
+            waiting: false,
+        }
+    }
+}
+
+// ── Promise pool ────────────────────────────────────────────────────────
+
+const POOL_SIZE: usize = super::MAX_PROMISES;
+
+pub struct PromisePool {
+    slots: [Option<Promise>; POOL_SIZE],
+    /// Indices of promises that are actively counting down frames.
+    waiting: [PromiseIdx; POOL_SIZE],
+    waiting_count: usize,
+}
+
+impl PromisePool {
+    pub const fn new() -> Self {
+        Self {
+            slots: [None; POOL_SIZE],
+            waiting: [None; POOL_SIZE],
+            waiting_count: 0,
+        }
+    }
+
+    /// Allocate a new promise. Returns its pool index, or `None` if full.
+    pub fn alloc(&mut self, promise: Promise) -> PromiseIdx {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some(promise);
+                return Some(i as u8);
+            }
+        }
+        None
+    }
+
+    pub fn get(&self, idx: u8) -> Option<&Promise> {
+        self.slots.get(idx as usize).and_then(|s| s.as_ref())
+    }
+
+    pub fn get_mut(&mut self, idx: u8) -> Option<&mut Promise> {
+        self.slots.get_mut(idx as usize).and_then(|s| s.as_mut())
+    }
+
+    /// Start a promise: mark started, execute action, handle result.
+    /// Returns the promise index for chaining.
+    ///
+    /// **Note**: Actions that need game state (entity methods, spawns) are
+    /// not executed here — they return `ActionResult` for the caller to
+    /// dispatch. This method only handles `Wait` and `Noop` actions.
+    /// Complex actions should be started via `start_with_result`.
+    pub fn start(&mut self, idx: u8) -> PromiseIdx {
+        let p = match self.get_mut(idx) {
+            Some(p) if !p.started && !p.canceled => p,
+            _ => return Some(idx),
+        };
+        p.started = true;
+
+        match p.action {
+            Action::Noop => {
+                self.finish(idx);
+            }
+            Action::Wait(frames) => {
+                if frames > 0 {
+                    let p = self.get_mut(idx).unwrap();
+                    p.frames_to_finish = frames;
+                    p.waiting = true;
+                    self.add_to_waiting(idx);
+                } else {
+                    self.finish(idx);
+                }
+            }
+            _ => {
+                // Complex actions — caller must handle via start_with_result
+            }
+        }
+        Some(idx)
+    }
+
+    /// Start a promise and set its result (for actions executed externally).
+    pub fn set_result(&mut self, idx: u8, result: ActionResult) {
+        match result {
+            ActionResult::Done => self.finish(idx),
+            ActionResult::Wait(frames) => {
+                if frames > 0 {
+                    if let Some(p) = self.get_mut(idx) {
+                        p.frames_to_finish = frames;
+                        p.waiting = true;
+                        self.add_to_waiting(idx);
+                    }
+                } else {
+                    self.finish(idx);
+                }
+            }
+            ActionResult::Chain(child) => {
+                // When child finishes, finish this promise
+                self.add_and_then(child, idx);
+            }
+        }
+    }
+
+    /// Finish a promise: mark finished, start all and_then children.
+    pub fn finish(&mut self, idx: u8) {
+        let children = {
+            let p = match self.get_mut(idx) {
+                Some(p) if !p.finished => p,
+                _ => return,
+            };
+            p.finished = true;
+            let mut children = [None; MAX_AND_THENS];
+            let count = p.and_then_count as usize;
+            children[..count].copy_from_slice(&p.and_thens[..count]);
+            (children, count)
+        };
+        for i in 0..children.1 {
+            if let Some(child_idx) = children.0[i] {
+                self.start(child_idx);
+            }
+        }
+    }
+
+    /// Cancel a promise and propagate to parent and children.
+    pub fn cancel(&mut self, idx: u8) {
+        let (parent, children, count) = {
+            let p = match self.get_mut(idx) {
+                Some(p) if !p.canceled => p,
+                _ => return,
+            };
+            p.canceled = true;
+            p.finished = true;
+            let parent = p.parent;
+            let mut children = [None; MAX_AND_THENS];
+            let count = p.and_then_count as usize;
+            children[..count].copy_from_slice(&p.and_thens[..count]);
+            (parent, children, count)
+        };
+        if let Some(pi) = parent {
+            self.cancel(pi);
+        }
+        for i in 0..count {
+            if let Some(ci) = children[i] {
+                self.cancel(ci);
+            }
+        }
+    }
+
+    /// Add a child promise to a parent's and_then list.
+    /// If parent is already finished, start child immediately.
+    /// If parent is canceled, cancel child.
+    pub fn and_then(&mut self, parent_idx: u8, ctx: EntityIdx, action: Action) -> PromiseIdx {
+        let mut child = Promise::new(ctx, action);
+        child.parent = Some(parent_idx);
+
+        let child_idx = match self.alloc(child) {
+            Some(i) => i,
+            None => return None,
+        };
+
+        let parent = match self.get_mut(parent_idx) {
+            Some(p) => p,
+            None => return Some(child_idx),
+        };
+
+        if parent.canceled {
+            self.cancel(child_idx);
+        } else if parent.finished {
+            self.start(child_idx);
+        } else {
+            self.add_and_then(parent_idx, child_idx);
+        }
+        Some(child_idx)
+    }
+
+    /// Chain a sequence: create promises for each action, linked via and_then.
+    /// Returns the index of the *last* promise in the chain.
+    pub fn and_then_sequence(
+        &mut self,
+        parent_idx: u8,
+        ctx: EntityIdx,
+        actions: &[Action],
+    ) -> PromiseIdx {
+        let mut current = parent_idx;
+        let entity_ctx = ctx;
+        for &action in actions {
+            match self.and_then(current, entity_ctx, action) {
+                Some(next) => current = next,
+                None => return None,
+            }
+        }
+        Some(current)
+    }
+
+    /// Tick all waiting promises. Decrement frames, finish when reaching 0.
+    /// Mirrors PICO-8: `num_promises=#promises` snapshots count before loop
+    /// so promises started mid-tick aren't processed this frame.
+    pub fn tick(&mut self) {
+        // Snapshot: only process promises that were waiting at start of tick
+        let snapshot_count = self.waiting_count;
+        // Collect indices to finish (avoid borrow issues with finish() modifying pool)
+        let mut to_finish = [0u8; POOL_SIZE];
+        let mut finish_count = 0;
+        let mut to_remove = [false; POOL_SIZE];
+
+        for i in 0..snapshot_count {
+            let idx = match self.waiting[i] {
+                Some(idx) => idx,
+                None => continue,
+            };
+            let should_remove = if let Some(p) = self.get_mut(idx) {
+                if p.finished || p.canceled {
+                    true
+                } else if p.frames_to_finish > 0 {
+                    p.frames_to_finish -= 1;
+                    if p.frames_to_finish <= 0 {
+                        to_finish[finish_count] = idx;
+                        finish_count += 1;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+            if should_remove {
+                to_remove[i] = true;
+            }
+        }
+
+        // Remove finished/dead entries from waiting list (compact in place)
+        let mut write = 0;
+        for read in 0..self.waiting_count {
+            if read < snapshot_count && to_remove[read] {
+                continue;
+            }
+            self.waiting[write] = self.waiting[read];
+            write += 1;
+        }
+        for j in write..self.waiting_count {
+            self.waiting[j] = None;
+        }
+        self.waiting_count = write;
+
+        // Now finish the promises (may add new entries to waiting list)
+        for i in 0..finish_count {
+            let idx = to_finish[i];
+            if let Some(p) = self.get(idx) {
+                if !p.finished && !p.canceled {
+                    self.finish(idx);
+                }
+            }
+        }
+    }
+
+    /// Remove finished/canceled promises from the pool.
+    pub fn cleanup(&mut self) {
+        for slot in self.slots.iter_mut() {
+            if let Some(p) = slot {
+                if p.finished || p.canceled {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
+    /// Cancel all promises belonging to a given entity.
+    pub fn cancel_for_entity(&mut self, entity_idx: u8) {
+        // Collect indices first to avoid borrow issues
+        let mut to_cancel = [0u8; POOL_SIZE];
+        let mut count = 0;
+        for (i, slot) in self.slots.iter().enumerate() {
+            if let Some(p) = slot {
+                if p.ctx == Some(entity_idx) && !p.canceled {
+                    to_cancel[count] = i as u8;
+                    count += 1;
+                }
+            }
+        }
+        for i in 0..count {
+            self.cancel(to_cancel[i]);
+        }
+    }
+
+    /// Cancel all promises.
+    pub fn cancel_all(&mut self) {
+        for slot in self.slots.iter_mut() {
+            *slot = None;
+        }
+        self.waiting_count = 0;
+    }
+
+    /// Create and immediately start a promise (entity.promise() equivalent).
+    pub fn start_promise(&mut self, ctx: EntityIdx, action: Action) -> PromiseIdx {
+        let p = Promise::new(ctx, action);
+        match self.alloc(p) {
+            Some(idx) => {
+                self.start(idx);
+                Some(idx)
+            }
+            None => None,
+        }
+    }
+
+    fn add_to_waiting(&mut self, idx: u8) {
+        if self.waiting_count < POOL_SIZE {
+            self.waiting[self.waiting_count] = Some(idx);
+            self.waiting_count += 1;
+        }
+    }
+
+    fn add_and_then(&mut self, parent_idx: u8, child_idx: u8) {
+        if let Some(p) = self.get_mut(parent_idx) {
+            let c = p.and_then_count as usize;
+            if c < MAX_AND_THENS {
+                p.and_thens[c] = Some(child_idx);
+                p.and_then_count += 1;
+            }
+        }
+    }
+
+    /// Number of active (non-None) promises.
+    pub fn count(&self) -> usize {
+        self.slots.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// Collect promises whose action needs external dispatch (not Noop/Wait).
+    /// Returns indices of promises that are started but need their action executed.
+    pub fn pending_actions(&self) -> PendingActions {
+        let mut buf = PendingActions::new();
+        for (i, slot) in self.slots.iter().enumerate() {
+            if let Some(p) = slot {
+                if p.started && !p.finished && !p.canceled && !p.waiting {
+                    match p.action {
+                        Action::Noop | Action::Wait(_) => {}
+                        _ => buf.push(i as u8),
+                    }
+                }
+            }
+        }
+        buf
+    }
+}
+
+/// Small buffer of promise indices needing action dispatch.
+pub struct PendingActions {
+    indices: [u8; POOL_SIZE],
+    pub len: usize,
+}
+
+impl PendingActions {
+    const fn new() -> Self {
+        Self {
+            indices: [0; POOL_SIZE],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, idx: u8) {
+        if self.len < POOL_SIZE {
+            self.indices[self.len] = idx;
+            self.len += 1;
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &u8> {
+        self.indices[..self.len].iter()
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noop_finishes_immediately() {
+        let mut pool = PromisePool::new();
+        let idx = pool.alloc(Promise::new(None, Action::Noop)).unwrap();
+        pool.start(idx);
+        assert!(pool.get(idx).unwrap().finished);
+    }
+
+    #[test]
+    fn wait_counts_down() {
+        let mut pool = PromisePool::new();
+        let idx = pool.alloc(Promise::new(None, Action::Wait(3))).unwrap();
+        pool.start(idx);
+        assert!(!pool.get(idx).unwrap().finished);
+
+        pool.tick(); // 3→2
+        assert!(!pool.get(idx).unwrap().finished);
+        pool.tick(); // 2→1
+        assert!(!pool.get(idx).unwrap().finished);
+        pool.tick(); // 1→0, finish
+        assert!(pool.get(idx).unwrap().finished);
+    }
+
+    #[test]
+    fn and_then_chains() {
+        let mut pool = PromisePool::new();
+        let p1 = pool.alloc(Promise::new(None, Action::Wait(1))).unwrap();
+        pool.start(p1);
+
+        let p2 = pool.and_then(p1, None, Action::Wait(1)).unwrap();
+        assert!(!pool.get(p2).unwrap().started);
+
+        pool.tick(); // p1 finishes → p2 starts
+        assert!(pool.get(p1).unwrap().finished);
+        assert!(pool.get(p2).unwrap().started);
+        assert!(!pool.get(p2).unwrap().finished);
+
+        pool.tick(); // p2 finishes
+        assert!(pool.get(p2).unwrap().finished);
+    }
+
+    #[test]
+    fn and_then_sequence_chains_all() {
+        let mut pool = PromisePool::new();
+        let p1 = pool.alloc(Promise::new(None, Action::Wait(1))).unwrap();
+        pool.start(p1);
+
+        let actions = [Action::Wait(1), Action::Wait(1), Action::Noop];
+        let last = pool.and_then_sequence(p1, None, &actions).unwrap();
+
+        pool.tick(); // p1 done → second starts
+        pool.tick(); // second done → third starts
+        pool.tick(); // third done → noop starts and finishes immediately
+        assert!(pool.get(last).unwrap().finished);
+    }
+
+    #[test]
+    fn cancel_propagates_to_children() {
+        let mut pool = PromisePool::new();
+        let p1 = pool.alloc(Promise::new(None, Action::Wait(10))).unwrap();
+        pool.start(p1);
+        let p2 = pool.and_then(p1, None, Action::Wait(5)).unwrap();
+
+        pool.cancel(p1);
+        assert!(pool.get(p1).unwrap().canceled);
+        assert!(pool.get(p2).unwrap().canceled);
+    }
+
+    #[test]
+    fn cancel_for_entity() {
+        let mut pool = PromisePool::new();
+        let p1 = pool.alloc(Promise::new(Some(5), Action::Wait(10))).unwrap();
+        let p2 = pool.alloc(Promise::new(Some(7), Action::Wait(10))).unwrap();
+        pool.start(p1);
+        pool.start(p2);
+
+        pool.cancel_for_entity(5);
+        assert!(pool.get(p1).unwrap().canceled);
+        assert!(!pool.get(p2).unwrap().canceled);
+    }
+
+    #[test]
+    fn cleanup_removes_finished() {
+        let mut pool = PromisePool::new();
+        let p1 = pool.alloc(Promise::new(None, Action::Noop)).unwrap();
+        pool.start(p1); // finishes immediately
+        assert_eq!(pool.count(), 1);
+        pool.cleanup();
+        assert_eq!(pool.count(), 0);
+    }
+
+    #[test]
+    fn start_promise_convenience() {
+        let mut pool = PromisePool::new();
+        let idx = pool.start_promise(None, Action::Wait(2)).unwrap();
+        assert!(pool.get(idx).unwrap().started);
+        assert!(!pool.get(idx).unwrap().finished);
+        pool.tick();
+        pool.tick();
+        assert!(pool.get(idx).unwrap().finished);
+    }
+
+    #[test]
+    fn set_result_wait() {
+        let mut pool = PromisePool::new();
+        let p = Promise::new(None, Action::SetExpression { entity: 0, expr: 1 });
+        let idx = pool.alloc(p).unwrap();
+        {
+            let pr = pool.get_mut(idx).unwrap();
+            pr.started = true;
+        }
+        pool.set_result(idx, ActionResult::Wait(2));
+        pool.tick();
+        assert!(!pool.get(idx).unwrap().finished);
+        pool.tick();
+        assert!(pool.get(idx).unwrap().finished);
+    }
+}

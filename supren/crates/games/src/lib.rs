@@ -18,6 +18,7 @@ pub mod color;
 pub mod game2048;
 pub mod host;
 pub mod input;
+pub mod just_one_boss;
 pub mod minesweeper;
 pub mod plugin;
 pub mod rng;
@@ -63,10 +64,11 @@ pub enum GameId {
     Celeste2,
     Ardynia,
     Balmung,
+    JustOneBoss,
 }
 
 impl GameId {
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 12;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -82,6 +84,7 @@ impl GameId {
         Self::Celeste2,
         Self::Ardynia,
         Self::Balmung,
+        Self::JustOneBoss,
     ];
 
     pub fn index(self) -> usize {
@@ -97,6 +100,7 @@ impl GameId {
             Self::Celeste2 => 8,
             Self::Ardynia => 9,
             Self::Balmung => 10,
+            Self::JustOneBoss => 11,
         }
     }
 
@@ -158,6 +162,11 @@ impl GameId {
                 sub_unit: "",
                 show_level: false,
             },
+            Self::JustOneBoss => ScoresMeta {
+                header: b"JUST ONE BOSS",
+                sub_unit: "pts",
+                show_level: false,
+            },
         }
     }
 
@@ -176,9 +185,12 @@ impl GameId {
             Self::Minesweeper => &[Start, Options],
             // No start menu — these go straight to their own title screen
             // inside GamePlay (see the Games-list dispatch in renderer.rs).
-            Self::Celeste | Self::Arduventure | Self::Celeste2 | Self::Ardynia | Self::Balmung => {
-                &[]
-            }
+            Self::Celeste
+            | Self::Arduventure
+            | Self::Celeste2
+            | Self::Ardynia
+            | Self::Balmung
+            | Self::JustOneBoss => &[]
         }
     }
 }

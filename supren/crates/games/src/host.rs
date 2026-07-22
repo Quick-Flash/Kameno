@@ -175,6 +175,7 @@ enum ActiveGame {
     Arduventure(crate::arduventure::session::ArduventureLive),
     Ardynia(crate::ardynia::session::ArdyniaLive),
     Balmung(crate::balmung::BalmungLive),
+    JustOneBoss(crate::just_one_boss::session::JustOneBossLive),
 }
 
 #[cfg(feature = "render")]
@@ -194,6 +195,7 @@ impl ActiveGame {
             Self::Arduventure(l) => l.stamp(),
             Self::Ardynia(l) => l.stamp(),
             Self::Balmung(l) => l.stamp(),
+            Self::JustOneBoss(l) => l.stamp(),
             Self::None => 0,
         }
     }
@@ -669,6 +671,9 @@ impl GamesHost {
             GameId::Balmung => {
                 ActiveGame::Balmung(crate::balmung::BalmungLive::new(&self.persisted.balmung))
             }
+            GameId::JustOneBoss => {
+                ActiveGame::JustOneBoss(crate::just_one_boss::session::JustOneBossLive::new(0))
+            }
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -712,6 +717,7 @@ impl GamesHost {
             ActiveGame::Arduventure(live) => live.is_frozen(),
             ActiveGame::Ardynia(live) => live.is_frozen(),
             ActiveGame::Balmung(live) => live.is_frozen(),
+            ActiveGame::JustOneBoss(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -730,6 +736,7 @@ impl GamesHost {
             ActiveGame::Arduventure(live) => live.visual_key(now_ms),
             ActiveGame::Ardynia(live) => live.visual_key(now_ms),
             ActiveGame::Balmung(live) => live.visual_key(now_ms),
+            ActiveGame::JustOneBoss(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -811,6 +818,7 @@ impl GamesHost {
             ActiveGame::Arduventure(live) => live.handle_input(c),
             ActiveGame::Ardynia(live) => live.handle_input(c),
             ActiveGame::Balmung(live) => live.handle_input(c),
+            ActiveGame::JustOneBoss(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -865,6 +873,7 @@ impl GamesHost {
             ActiveGame::Arduventure(live) => live.tick(now_ms),
             ActiveGame::Ardynia(live) => live.tick(now_ms),
             ActiveGame::Balmung(live) => live.tick(now_ms),
+            ActiveGame::JustOneBoss(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         #[cfg(feature = "render")]
@@ -1094,6 +1103,31 @@ impl GamesHost {
                 }
                 Some((geo.origin_y + r0, geo.origin_y + r1))
             }
+            ActiveGame::JustOneBoss(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                };
+                live.draw(target);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
             _ => None,
         }
     }
@@ -1117,6 +1151,8 @@ impl GamesHost {
             ActiveGame::Ardynia(live) => live.draw(),
             // Balmung: compute + cache bg_rows from dirty_state
             ActiveGame::Balmung(live) => live.prepare_draw(0),
+            // JustOneBoss: PICO-8 screen (no-op prepare)
+            ActiveGame::JustOneBoss(live) => live.prepare_draw(),
             _ => {}
         }
     }
@@ -1308,6 +1344,30 @@ impl GamesHost {
                     scale: geo.scale,
                 };
                 live.draw(target, back_idx);
+                true
+            }
+            ActiveGame::JustOneBoss(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
+                );
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                };
+                live.draw(target);
                 true
             }
             _ => false,
