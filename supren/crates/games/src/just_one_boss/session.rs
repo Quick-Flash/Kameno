@@ -12,6 +12,8 @@ use crate::plugin::{GameControls, GamePlugin};
 use crate::scores::{HighScores, ScoreEntry};
 
 use super::JustOneBossGame;
+use super::entity::EntityKind;
+use super::title_menu::{TitleMenuItem, draw_title_menu, title_menu_items};
 
 #[derive(Default)]
 pub struct JustOneBossPersisted {
@@ -34,18 +36,32 @@ pub struct JustOneBossLive {
     pub game: JustOneBossGame,
     paused: bool,
     seeded_from_clock: bool,
+    /// Title menu cursor row. Reused as the pause-time equivalent isn't
+    /// needed — pause has its own fixed resume/quit binding.
+    title_menu_sel: usize,
+    /// Whether "start" plays the tutorial intro (phase 0) or skips
+    /// straight to the boss (phase 1). Only choosable once unlocked
+    /// (`game.best_score > 0`); defaults to skipping once unlocked, since
+    /// that matches the previous automatic behavior.
+    intro_enabled: bool,
+    /// Hard mode selection for the next "start". Only choosable once
+    /// unlocked.
+    want_hard_mode: bool,
+    /// Showing the high-score table instead of the item list.
+    showing_scores: bool,
 }
 
 impl JustOneBossLive {
     pub fn new(now_ms: u64, persisted: &JustOneBossPersisted) -> Self {
         let mut game = JustOneBossGame::new(now_ms as u32);
+        let mut unlocked = false;
         if let Some(best) = persisted
             .scores
             .entries
             .iter()
             .find(|entry| entry.score > 0)
         {
-            game.starting_phase = 1;
+            unlocked = true;
             game.best_score = (best.score / 100) as i32;
             game.best_time_seconds = best.lines as i32;
         }
@@ -54,6 +70,10 @@ impl JustOneBossLive {
             game,
             paused: false,
             seeded_from_clock: now_ms != 0,
+            title_menu_sel: 0,
+            intro_enabled: !unlocked,
+            want_hard_mode: false,
+            showing_scores: false,
         }
     }
 
@@ -73,8 +93,24 @@ impl JustOneBossLive {
 
     // ── Input ────────────────────────────────────────────────────────
 
+    /// Whether the title screen is the currently interactive screen (its
+    /// own `is_active`, same signal the source cart's blink prompt used —
+    /// distinguishes this from the credit/victory/game-over screens, which
+    /// keep their own source-driven "press to continue" flow).
+    fn is_on_title_screen(&self) -> bool {
+        let Some(tsi) = self.game.title_screen else {
+            return false;
+        };
+        matches!(
+            self.game.entities.get(tsi).map(|e| &e.kind),
+            Some(EntityKind::TitleScreen(sd)) if sd.is_active
+        )
+    }
+
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        let (redraw, request) = if self.paused {
+        let (redraw, request) = if self.is_on_title_screen() {
+            (true, self.input_title_menu(c))
+        } else if self.paused {
             (true, self.input_pause(c))
         } else {
             self.input_play(c)
@@ -90,6 +126,86 @@ impl JustOneBossLive {
         }
         let (changed, _) = GamePlugin::handle_input(&mut self.game, c);
         (changed, HostRequest::None)
+    }
+
+    /// Navigate/act on the title menu. Input here never reaches
+    /// `GamePlugin::handle_input`, so the source cart's own btnp(0)/btnp(1)
+    /// title-screen handling (see `supporting_entities::on_activated`)
+    /// never fires while this is active — no double-handling.
+    fn input_title_menu(&mut self, c: &GameControls) -> HostRequest {
+        if c.back == ButtonAction::Pressed {
+            if self.showing_scores {
+                self.showing_scores = false;
+            } else {
+                return HostRequest::Quit;
+            }
+            return HostRequest::None;
+        }
+
+        if self.showing_scores {
+            if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+                self.showing_scores = false;
+            }
+            return HostRequest::None;
+        }
+
+        let unlocked = self.game.best_score > 0;
+        let (items, count) = title_menu_items(unlocked);
+        self.title_menu_sel = self.title_menu_sel.min(count - 1);
+
+        if c.up == ButtonAction::Pressed {
+            self.title_menu_sel = (self.title_menu_sel + count - 1) % count;
+            return HostRequest::None;
+        }
+        if c.down == ButtonAction::Pressed {
+            self.title_menu_sel = (self.title_menu_sel + 1) % count;
+            return HostRequest::None;
+        }
+
+        let item = items[self.title_menu_sel];
+        let toggled = c.left == ButtonAction::Pressed || c.right == ButtonAction::Pressed;
+        match item {
+            TitleMenuItem::Intro if toggled => {
+                self.intro_enabled = !self.intro_enabled;
+                return HostRequest::None;
+            }
+            TitleMenuItem::Mode if toggled => {
+                self.want_hard_mode = !self.want_hard_mode;
+                return HostRequest::None;
+            }
+            _ => {}
+        }
+
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match item {
+                TitleMenuItem::Start => self.activate_title_start(),
+                TitleMenuItem::Scores => self.showing_scores = true,
+                TitleMenuItem::Quit => return HostRequest::Quit,
+                TitleMenuItem::Intro | TitleMenuItem::Mode => {}
+            }
+        }
+        HostRequest::None
+    }
+
+    /// Begin a new run using the menu's current intro/mode selection.
+    /// Matches `supporting_entities::on_activated`'s `TitleScreen` arm
+    /// (score/timer reset + `start_game`), replacing its `starting_phase`
+    /// source (`dget(0)>0`-derived default) with the player's own choice.
+    fn activate_title_start(&mut self) {
+        let phase = if self.intro_enabled { 0 } else { 1 };
+        self.game.starting_phase = phase;
+        self.game.hard_mode = self.want_hard_mode && self.game.best_score > 0;
+        self.game.score = if phase > 0 { 40 } else { 0 };
+        self.game.timer_seconds = 0;
+        if let Some(tsi) = self.game.title_screen {
+            if let Some(e) = self.game.entities.get_mut(tsi)
+                && let EntityKind::TitleScreen(ref mut sd) = e.kind
+            {
+                sd.is_active = false;
+            }
+            super::supporting_entities::slide(&mut self.game, tsi, 1);
+        }
+        self.game.start_game(phase);
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
@@ -155,13 +271,23 @@ mod render_impl {
         }
 
         /// Render the game to a PICO-8 screen target (128×128 → scaled).
-        pub fn draw(&mut self, target: ScreenTarget<'_>) {
+        pub fn draw(&mut self, target: ScreenTarget<'_>, persisted: &JustOneBossPersisted) {
             let mut pico8 = self.game.pico8;
             let mut screen = Pico8Screen::with_target(&mut pico8, target)
                 .with_gfx(crate::just_one_boss::data::GFX_DATA);
             self.game.draw(&mut screen);
             if self.paused {
                 crate::just_one_boss::drawing::draw_pause_overlay(&mut screen);
+            } else if self.is_on_title_screen() {
+                draw_title_menu(
+                    &mut screen,
+                    self.title_menu_sel,
+                    self.game.best_score > 0,
+                    self.intro_enabled,
+                    self.want_hard_mode,
+                    self.showing_scores,
+                    &persisted.scores,
+                );
             }
             self.game.pico8 = pico8;
         }

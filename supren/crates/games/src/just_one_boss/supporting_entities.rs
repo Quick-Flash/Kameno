@@ -138,12 +138,31 @@ pub fn update_entity(
         }
 
         // ── Entity 9: GameOverScreen ─────────────────────────────────
-        EntityKind::GameOverScreen(ref sd) => {
-            let was_active = sd.is_active;
+        EntityKind::GameOverScreen(_) => {
+            // Source: `self:check_for_activation()` runs first, so a
+            // press on the exact activation frame is checked against the
+            // freshly-updated `is_active`, not a pre-update snapshot.
             update_screen(game, idx);
+            let is_active = game
+                .entities
+                .get(idx)
+                .and_then(|e| match &e.kind {
+                    EntityKind::GameOverScreen(sd) => Some(sd.is_active),
+                    _ => None,
+                })
+                .unwrap_or(false);
             // Give up: btnp(left) to return to menu
-            if was_active && game.btnp(0) {
-                // music(37) — menu music
+            if is_active && game.btnp(0) {
+                // Source: `self.is_active=music(37)` — music() returns
+                // nothing, so this doubles as `is_active=false`. Without
+                // it the "press / or" prompt keeps blinking forever since
+                // it's drawn at fixed screen coordinates, not tied to the
+                // entity's (sliding-off) position.
+                if let Some(e) = game.entities.get_mut(idx)
+                    && let EntityKind::GameOverScreen(ref mut sd) = e.kind
+                {
+                    sd.is_active = false;
+                }
                 slide(game, idx, -1);
                 if let Some(ph_idx) = game.player_health {
                     slide(game, ph_idx, -1);

@@ -154,14 +154,13 @@ fn draw_entity(
         }
 
         // ── Entity 6: TitleScreen ───────────────────────────────────
-        EntityKind::TitleScreen(sd) => {
+        // Background art only — the source cart's blinking "press to
+        // start / or for hard mode" prompt is replaced by an explicit,
+        // always-legible menu (see `session::draw_title_menu`) rather
+        // than a hidden, timing-gated blink prompt.
+        EntityKind::TitleScreen(_) => {
             entity_draw_sprite(p8, x, y, dox, doy, 23.0, -29.0, 0, 71, 47, 16, false, false);
             entity_draw_sprite(p8, x, y, dox, doy, 23.0, -47.0, 0, 88, 47, 40, false, false);
-            if draw_prompt(p8, sd.is_active, frames_alive, "start") && best_score > 0 {
-                p8.pal(13, 8);
-                print_centered(p8, "or    for hard mode", 63, 108, 13);
-                p8.sspr(112, 88, 8, 8, 36, 107, true, false);
-            }
         }
 
         // ── Entity 7: CreditScreen ──────────────────────────────────
@@ -449,9 +448,11 @@ fn draw_entity(
                 p8.pal(14, bd.dark_color as i32);
                 p8.pal(15, bd.light_color as i32);
             }
-            // sspr(117,30,11,1, x-4.5, y+4.5, 11, 100) — stretch 1px tall to 100px
-            let dx = (x - 4.0) as i32;
-            let dy = (y + 5.0) as i32;
+            // sspr(117,30,11,1, x-4.5, y+4.5, 11, 100) — stretch 1px tall to 100px.
+            // PICO-8 floors fractional sspr coords; plain `as i32` truncates
+            // toward zero instead, which was off by a pixel here.
+            let dx = libm::floorf(x - 4.5) as i32;
+            let dy = libm::floorf(y + 4.5) as i32;
             for row in 0..100 {
                 p8.sspr(117, 30, 11, 1, dx, dy + row, false, false);
             }
@@ -726,10 +727,12 @@ fn draw_boss(
         if bd.is_wearing_top_hat {
             entity_draw_sprite(p8, x, y, dox, doy, 6.0, 15.0, 102, 0, 13, 9, false, false);
         }
-        // Draw laser charge preview
+        // Draw laser charge preview.
+        // Source: `line(x,y+7,x,60,14)` — no sub-pixel offset on x, +7 not
+        // +7.5 on y.
         if default_counter % 2 > 0 {
-            let xi = (x + 0.5) as i32;
-            let yi = (y + 7.5) as i32;
+            let xi = libm::floorf(x) as i32;
+            let yi = libm::floorf(y + 7.0) as i32;
             p8.line(xi, yi, xi, 60, 14);
         }
     }

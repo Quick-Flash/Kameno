@@ -57,8 +57,12 @@ pub fn draw_sprite(
         sy,
         sw,
         sh,
-        (x + 0.5) as i32,
-        (y + 0.5) as i32,
+        // PICO-8 floors fractional sspr coords; plain `as i32` truncates
+        // toward zero instead, which is only correct for non-negative
+        // values — entities can land at negative screen-space coords
+        // during slides/off-screen animation.
+        libm::floorf(x + 0.5) as i32,
+        libm::floorf(y + 0.5) as i32,
         flip_x,
         flip_y,
     );

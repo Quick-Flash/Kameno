@@ -26,6 +26,7 @@ pub mod plugin;
 pub mod promise;
 pub mod session;
 pub mod supporting_entities;
+pub mod title_menu;
 
 use crate::celeste::math::Pico8Rng;
 use crate::celeste::pico8::Pico8;

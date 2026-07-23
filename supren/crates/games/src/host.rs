@@ -1133,7 +1133,7 @@ impl GamesHost {
                     scale: geo.scale,
                     crop_x: geo.crop_x,
                 };
-                live.draw(target);
+                live.draw(target, &self.persisted.just_one_boss);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             _ => None,
@@ -1375,7 +1375,7 @@ impl GamesHost {
                     scale: geo.scale,
                     crop_x: geo.crop_x,
                 };
-                live.draw(target);
+                live.draw(target, &self.persisted.just_one_boss);
                 true
             }
             _ => false,
