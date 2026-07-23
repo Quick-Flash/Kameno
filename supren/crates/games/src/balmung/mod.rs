@@ -88,13 +88,10 @@ pub struct BalmungLive {
     /// Frame-level strip state. Computed once before strip rendering so
     /// every strip uses identical dirty inputs and only first strip
     /// commits buffer history.
-    #[cfg(feature = "render")]
     prepared_draw: Option<PreparedDraw>,
-    #[cfg(feature = "render")]
     prepared_pending: bool,
     /// Last overview-map reveal step sent to panel GRAM. Panel retains
     /// older rows, so later frames only need newly revealed row.
-    #[cfg(feature = "render")]
     map_rendered_timer: Option<u64>,
     /// Monotonic counter incremented each time physics advances,
     /// used by the renderer to skip strip rendering on idle frames.
@@ -121,7 +118,6 @@ struct DirtyState {
     content_rows: (i32, i32),
 }
 
-#[cfg(feature = "render")]
 #[derive(Clone, Copy, Debug)]
 struct PreparedDraw {
     back_idx: usize,
@@ -173,11 +169,8 @@ impl BalmungLive {
             buttons: 0,
             next_tick_ms: None,
             dirty_state: [None, None],
-            #[cfg(feature = "render")]
             prepared_draw: None,
-            #[cfg(feature = "render")]
             prepared_pending: false,
-            #[cfg(feature = "render")]
             map_rendered_timer: None,
             tick_stamp: 0,
         }
@@ -207,7 +200,6 @@ impl BalmungLive {
     }
 
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
-        #[cfg(feature = "render")]
         if self.session.state == game::GameState::Map {
             return (1u64 << 63) | self.session.state_timer.min(136);
         }
@@ -309,7 +301,6 @@ impl BalmungLive {
         self.tick_stamp
     }
 
-    #[cfg(feature = "render")]
     pub fn strip_dirty_regions(&mut self, display_h: i32) -> [Option<(i32, i32)>; 3] {
         let origin_y = (display_h - renderer::VISIBLE_H) / 2;
         if self.session.state != game::GameState::Map {
@@ -338,7 +329,6 @@ impl BalmungLive {
     }
 }
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::renderer::{ScreenTarget, Tic80Screen, VISIBLE_H};
     use super::{BalmungLive, DirtyState, PreparedDraw};

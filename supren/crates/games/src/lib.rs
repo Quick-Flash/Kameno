@@ -25,7 +25,6 @@ pub mod rng;
 pub mod scores;
 pub mod snake;
 pub mod tetris;
-#[cfg(feature = "render")]
 pub mod ui;
 pub mod uncleworm;
 

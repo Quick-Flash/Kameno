@@ -16,6 +16,7 @@
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::ui::MenuNav;
 use crate::scores::{HighScores, ScoreEntry};
 use crate::snake::Snake;
 use crate::snake::options::SnakeOptions;
@@ -112,10 +113,10 @@ pub struct SnakeLive {
     pub(crate) game: Option<Snake>,
 
     // ── menu / chrome selection state ──
-    menu_sel: usize,
+    menu_nav: MenuNav,
     opt_sel: usize,
     opt_editing: bool,
-    pause_sel: usize,
+    pause_nav: MenuNav,
     hs_your_score: Option<u32>,
     initials: [u8; 3],
     initials_cursor: usize,
@@ -135,10 +136,10 @@ impl SnakeLive {
             page: Page::Menu,
             last_page: [None, None],
             game: None,
-            menu_sel: 0,
+            menu_nav: MenuNav::new(),
             opt_sel: 0,
             opt_editing: false,
-            pause_sel: 0,
+            pause_nav: MenuNav::new(),
             hs_your_score: None,
             initials: *b"AAA",
             initials_cursor: 0,
@@ -226,16 +227,9 @@ impl SnakeLive {
     }
 
     fn input_menu(&mut self, c: &GameControls, p: &SnakePersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.menu_sel = if self.menu_sel == 0 {
-                snake_menu::ITEM_COUNT - 1
-            } else {
-                self.menu_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.menu_sel = (self.menu_sel + 1) % snake_menu::ITEM_COUNT;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.menu_sel {
+        self.menu_nav.step(c, snake_menu::ITEM_COUNT);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.menu_nav.sel {
                 snake_menu::ITEM_START => {
                     self.start_game(c.now_ms, p);
                 }
@@ -320,7 +314,7 @@ impl SnakeLive {
             return HostRequest::None;
         }
         if c.start == ButtonAction::Pressed {
-            self.pause_sel = 0;
+            self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
         }
@@ -331,16 +325,9 @@ impl SnakeLive {
     }
 
     fn input_pause(&mut self, c: &GameControls, p: &SnakePersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 {
-                2
-            } else {
-                self.pause_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.pause_sel = (self.pause_sel + 1) % 3;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.pause_sel {
+        self.pause_nav.step(c, 3);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.pause_nav.sel {
                 0 => self.page = Page::Play,       // Resume
                 1 => self.start_game(c.now_ms, p), // Restart
                 _ => {
@@ -440,7 +427,6 @@ impl SnakeLive {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
     use crate::snake::menu as snake_menu;
@@ -473,13 +459,13 @@ mod render_impl {
             }
             self.last_page[back_idx] = Some(self.page);
             match self.page {
-                Page::Menu => snake_menu::render(target, self.menu_sel),
+                Page::Menu => snake_menu::render(target, self.menu_nav.sel),
                 Page::Options => {
                     snake_options::render(target, &p.options.val, self.opt_sel, self.opt_editing)
                 }
                 Page::Play => self.draw_gameplay(target, needs_full, p),
                 Page::Pause => {
-                    pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
+                    pause_widget::render(target, ACCENT_TITLE, self.pause_nav.sel, false);
                     snake_theme::draw_snake(target, Point::new(0, 296 - DECOR_H));
                 }
                 Page::Scores => {

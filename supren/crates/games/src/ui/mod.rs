@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Shared game rendering infrastructure — display constants, the block-art
-//! kit, and grid-board geometry. Only compiled when the `render` feature is
-//! enabled (the firmware display target); host-only tests skip this entirely.
+//! kit, grid-board geometry, and shared UI helpers.
 
 pub mod board;
+pub mod menu_nav;
 pub mod display;
 pub mod game_theme;
 pub mod initials;
 pub mod pause;
 pub mod scores;
+
+pub use menu_nav::MenuNav;

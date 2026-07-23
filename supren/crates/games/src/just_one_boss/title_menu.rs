@@ -14,7 +14,7 @@
 //! its title/pause menus over that game's own screen.
 
 use crate::celeste::pico8::Pico8;
-use crate::scores::HighScores;
+use crate::scores::{HighScores, ScoreEntry};
 
 use super::movement::print_centered;
 
@@ -31,30 +31,25 @@ pub enum TitleMenuItem {
 
 pub const TITLE_MENU_MAX_ITEMS: usize = 5;
 
-/// Build the current item list. Returns the items and how many are valid.
-pub fn title_menu_items(unlocked: bool) -> ([TitleMenuItem; TITLE_MENU_MAX_ITEMS], usize) {
-    let mut items = [TitleMenuItem::Start; TITLE_MENU_MAX_ITEMS];
-    let mut n = 0;
-    items[n] = TitleMenuItem::Start;
-    n += 1;
-    if unlocked {
-        items[n] = TitleMenuItem::Intro;
-        n += 1;
-        items[n] = TitleMenuItem::Mode;
-        n += 1;
-    }
-    items[n] = TitleMenuItem::Scores;
-    n += 1;
-    items[n] = TitleMenuItem::Quit;
-    n += 1;
-    (items, n)
+/// Build the current item list. Returns the items and the count (always all five).
+pub fn title_menu_items() -> ([TitleMenuItem; TITLE_MENU_MAX_ITEMS], usize) {
+    (
+        [
+            TitleMenuItem::Start,
+            TitleMenuItem::Intro,
+            TitleMenuItem::Mode,
+            TitleMenuItem::Scores,
+            TitleMenuItem::Quit,
+        ],
+        TITLE_MENU_MAX_ITEMS,
+    )
 }
 
 /// Write `prefix` then `label` into `buf`, returning the written slice as a
 /// `str`. No heap, no `heapless` — `drawing.rs` stays usable in host tests
 /// without the `render` feature, so this follows the same manual fixed
 /// buffer pattern as `draw_prompt`.
-fn menu_row<'a>(buf: &'a mut [u8; 24], is_selected: bool) -> &'a mut [u8] {
+fn menu_row(buf: &mut [u8; 24], is_selected: bool) -> &mut [u8] {
     buf[0] = if is_selected { b'>' } else { b' ' };
     buf[1] = b' ';
     buf
@@ -71,19 +66,21 @@ fn write_label(buf: &mut [u8; 24], label: &[u8]) -> usize {
 pub fn draw_title_menu(
     p8: &mut dyn Pico8,
     selected: usize,
-    unlocked: bool,
     intro_enabled: bool,
     hard_mode: bool,
     showing_scores: bool,
     scores: &HighScores,
 ) {
+    p8.camera(0, 0);
+    p8.pal_reset();
+
     if showing_scores {
         draw_high_scores(p8, scores);
         return;
     }
 
-    let (items, count) = title_menu_items(unlocked);
-    let top = 118 - 9 * count as i32;
+    let (items, count) = title_menu_items();
+    let top = 96; // Below title logo (sprite bottom ≈ y=87); native_h extended to 144
     for (i, item) in items[..count].iter().enumerate() {
         let y = top + 9 * i as i32;
         let is_selected = i == selected;
@@ -126,34 +123,67 @@ fn format_number(n: u32, buf: &mut [u8; 6]) -> usize {
     len
 }
 
+fn draw_score_row(p8: &mut dyn Pico8, rank: usize, entry: &ScoreEntry, y: i32) {
+    let mut buf = [0u8; 24];
+    let mut pos = 0;
+    buf[pos] = b'0' + rank as u8;
+    pos += 1;
+    buf[pos] = b'.';
+    pos += 1;
+    buf[pos] = b' ';
+    pos += 1;
+    let mut nbuf = [0u8; 6];
+    let nlen = format_number(entry.score, &mut nbuf);
+    buf[pos..pos + nlen].copy_from_slice(&nbuf[..nlen]);
+    pos += nlen;
+    buf[pos] = b' ';
+    pos += 1;
+    let tlen = format_number(entry.lines as u32, &mut nbuf);
+    buf[pos..pos + tlen].copy_from_slice(&nbuf[..tlen]);
+    pos += tlen;
+    buf[pos] = b's';
+    pos += 1;
+    if let Ok(s) = core::str::from_utf8(&buf[..pos]) {
+        print_centered(p8, s, 64, y, 6);
+    }
+}
+
 fn draw_high_scores(p8: &mut dyn Pico8, scores: &HighScores) {
-    print_centered(p8, "high scores", 64, 60, 7);
-    let mut any = false;
-    for (i, entry) in scores.entries.iter().enumerate() {
-        if entry.score == 0 {
+    p8.rectfill(0, 0, 127, 127, 0);
+    print_centered(p8, "high scores", 64, 4, 7);
+
+    print_centered(p8, "easy", 64, 18, 6);
+    let mut easy_count = 0usize;
+    for entry in &scores.entries {
+        if entry.score == 0 || entry.level >= 2 {
             continue;
         }
-        any = true;
-        let mut buf = [0u8; 24];
-        let mode: &[u8] = if entry.level >= 2 { b"hard" } else { b"easy" };
-        buf[0] = b'0' + (i + 1) as u8;
-        buf[1] = b'.';
-        buf[2] = b' ';
-        let mut nbuf = [0u8; 6];
-        let nlen = format_number(entry.score, &mut nbuf);
-        buf[3..3 + nlen].copy_from_slice(&nbuf[..nlen]);
-        let mut pos = 3 + nlen;
-        buf[pos] = b' ';
-        pos += 1;
-        buf[pos..pos + mode.len()].copy_from_slice(mode);
-        pos += mode.len();
-        if let Ok(s) = core::str::from_utf8(&buf[..pos]) {
-            print_centered(p8, s, 64, 70 + i as i32 * 9, 6);
+        if easy_count >= 3 {
+            break;
         }
+        draw_score_row(p8, easy_count + 1, entry, 27 + easy_count as i32 * 9);
+        easy_count += 1;
     }
-    if !any {
-        print_centered(p8, "no scores yet", 64, 70, 5);
+    if easy_count == 0 {
+        print_centered(p8, "no scores yet", 64, 27, 5);
     }
+
+    print_centered(p8, "hard", 64, 62, 6);
+    let mut hard_count = 0usize;
+    for entry in &scores.entries {
+        if entry.score == 0 || entry.level < 2 {
+            continue;
+        }
+        if hard_count >= 3 {
+            break;
+        }
+        draw_score_row(p8, hard_count + 1, entry, 71 + hard_count as i32 * 9);
+        hard_count += 1;
+    }
+    if hard_count == 0 {
+        print_centered(p8, "no scores yet", 64, 71, 5);
+    }
+
     print_centered(p8, "b: back", 64, 118, 5);
 }
 
@@ -162,20 +192,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn locked_menu_hides_intro_and_mode() {
-        let (items, count) = title_menu_items(false);
-        assert_eq!(count, 3);
-        assert!(items[..count]
-            .iter()
-            .all(|i| *i != TitleMenuItem::Intro && *i != TitleMenuItem::Mode));
-    }
-
-    #[test]
-    fn unlocked_menu_shows_all_items() {
-        let (items, count) = title_menu_items(true);
-        assert_eq!(count, 5);
+    fn menu_always_shows_all_items() {
+        let (items, count) = title_menu_items();
+        assert_eq!(count, TITLE_MENU_MAX_ITEMS);
+        assert!(items[..count].iter().any(|i| *i == TitleMenuItem::Start));
         assert!(items[..count].iter().any(|i| *i == TitleMenuItem::Intro));
         assert!(items[..count].iter().any(|i| *i == TitleMenuItem::Mode));
+        assert!(items[..count].iter().any(|i| *i == TitleMenuItem::Scores));
+        assert!(items[..count].iter().any(|i| *i == TitleMenuItem::Quit));
     }
 
     #[test]

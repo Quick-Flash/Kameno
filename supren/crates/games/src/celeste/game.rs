@@ -747,6 +747,7 @@ mod tests {
                 origin_y: 0,
                 scale: 1,
                 crop_x: 0,
+                native_h: 128,
             },
         );
         game.init(&mut screen);
@@ -1000,6 +1001,7 @@ mod tests {
                 origin_y: 0,
                 scale: 1,
                 crop_x: 0,
+                native_h: 128,
             },
         );
         game.init(&mut screen);

@@ -310,11 +310,13 @@ pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
 pub const ARDYNIA_SAVE_KEY: u16 = 0x400E;
 /// Storage key for Balmung save data (`supren_games::balmung::save::BalmungSaveData`).
 pub const BALMUNG_SAVE_KEY: u16 = 0x400F;
+/// Storage key for the Just One Boss high-score table (`supren_games::HighScores`).
+pub const JOB_SCORES_KEY: u16 = 0x4010;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
 /// a points table, and Celeste/Celeste2/Arduventure/Ardynia/Balmung use
-/// save data.
+/// save data. JustOneBoss uses its own scores key (`JOB_SCORES_KEY`).
 pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
     match game {
         supren_games::GameId::Tetris => Some(GAME_SCORES_KEY),
@@ -327,8 +329,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         | supren_games::GameId::Celeste2
         | supren_games::GameId::Arduventure
         | supren_games::GameId::Ardynia
-        | supren_games::GameId::Balmung
-        | supren_games::GameId::JustOneBoss => None,
+        | supren_games::GameId::Balmung => None,
+        supren_games::GameId::JustOneBoss => Some(JOB_SCORES_KEY),
     }
 }
 

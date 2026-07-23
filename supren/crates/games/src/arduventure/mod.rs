@@ -14,7 +14,6 @@
 pub mod data;
 pub mod draw;
 pub mod plugin;
-#[cfg(feature = "render")]
 pub mod session;
 pub mod text;
 pub mod world;

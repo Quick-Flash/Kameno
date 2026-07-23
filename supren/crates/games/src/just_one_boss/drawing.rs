@@ -1103,6 +1103,7 @@ mod tests {
                 origin_y: 0,
                 scale: 1,
                 crop_x: 0,
+                native_h: 128,
             },
         )
         .with_gfx(data::GFX_DATA);

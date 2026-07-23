@@ -1163,21 +1163,14 @@ fn ternary_hard_mode<T>(game: &JustOneBossGame, hard_val: T, normal_val: T) -> T
 /// Matches PICO-8 `hand:pound()`.
 fn build_hand_pound(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
     // Get mirror ref and hand dir
-    let (mirror_idx, dir) = match game.entities.get(hand) {
-        Some(e) => match &e.kind {
-            EntityKind::MagicMirrorHand { mirror, dir, .. } => (*mirror, *dir),
-            _ => return None,
-        },
-        None => return None,
+    let e = game.entities.get(hand)?;
+    let (mirror_idx, dir) = match &e.kind {
+        EntityKind::MagicMirrorHand { mirror, dir, .. } => (*mirror, *dir),
+        _ => return None,
     };
 
-    let (mx, my) = match mirror_idx {
-        Some(mi) => match game.entities.get(mi) {
-            Some(me) => (me.x, me.y),
-            None => return None,
-        },
-        None => return None,
-    };
+    let me = game.entities.get(mirror_idx?)?;
+    let (mx, my) = (me.x, me.y);
 
     let d = 20.0 * dir as f32;
 
@@ -1209,17 +1202,15 @@ fn build_hand_pound(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
 /// Hand: throw cards across rows.
 /// Matches PICO-8 `hand:throw_cards()`.
 fn build_hand_throw_cards(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
-    let (is_right_hand, is_reflection, dir) = match game.entities.get(hand) {
-        Some(e) => match &e.kind {
-            EntityKind::MagicMirrorHand {
-                is_right_hand,
-                is_reflection,
-                dir,
-                ..
-            } => (*is_right_hand, *is_reflection, *dir),
-            _ => return None,
-        },
-        None => return None,
+    let e = game.entities.get(hand)?;
+    let (is_right_hand, is_reflection, dir) = match &e.kind {
+        EntityKind::MagicMirrorHand {
+            is_right_hand,
+            is_reflection,
+            dir,
+            ..
+        } => (*is_right_hand, *is_reflection, *dir),
+        _ => return None,
     };
 
     let is_first = is_right_hand != is_reflection;
@@ -1296,12 +1287,10 @@ fn build_hand_throw_cards(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
 /// Hand: flourish wand — move to position and cast spell effect.
 /// Matches PICO-8 `hand:flourish_wand()`.
 fn build_hand_flourish_wand(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
-    let dir = match game.entities.get(hand) {
-        Some(e) => match &e.kind {
-            EntityKind::MagicMirrorHand { dir, .. } => *dir,
-            _ => return None,
-        },
-        None => return None,
+    let e = game.entities.get(hand)?;
+    let dir = match &e.kind {
+        EntityKind::MagicMirrorHand { dir, .. } => *dir,
+        _ => return None,
     };
 
     let df = dir as f32;
@@ -1327,21 +1316,14 @@ fn build_hand_flourish_wand(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx 
 /// Hand: move to temple position (beside mirror).
 /// Matches PICO-8 `hand:move_to_temple()`.
 fn build_hand_move_to_temple(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
-    let (mirror_idx, dir) = match game.entities.get(hand) {
-        Some(e) => match &e.kind {
-            EntityKind::MagicMirrorHand { mirror, dir, .. } => (*mirror, *dir),
-            _ => return None,
-        },
-        None => return None,
+    let e = game.entities.get(hand)?;
+    let (mirror_idx, dir) = match &e.kind {
+        EntityKind::MagicMirrorHand { mirror, dir, .. } => (*mirror, *dir),
+        _ => return None,
     };
 
-    let (mx, my) = match mirror_idx {
-        Some(mi) => match game.entities.get(mi) {
-            Some(me) => (me.x, me.y),
-            None => return None,
-        },
-        None => return None,
-    };
+    let me = game.entities.get(mirror_idx?)?;
+    let (mx, my) = (me.x, me.y);
 
     let actions = [
         Action::SetPose {

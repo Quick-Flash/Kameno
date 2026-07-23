@@ -14,6 +14,7 @@ use crate::game2048::Game2048;
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::ui::MenuNav;
 use crate::scores::{HighScores, ScoreEntry};
 
 use super::menu as g2048_menu;
@@ -69,8 +70,8 @@ pub struct Game2048Live {
     /// field of the same name for why this is needed per buffer.
     last_page: [Option<Page>; 2],
     pub(crate) game: Option<Game2048>,
-    menu_sel: usize,
-    pause_sel: usize,
+    menu_nav: MenuNav,
+    pause_nav: MenuNav,
     hs_your_score: Option<u32>,
     initials: [u8; 3],
     initials_cursor: usize,
@@ -89,8 +90,8 @@ impl Game2048Live {
             page: Page::Menu,
             last_page: [None, None],
             game: None,
-            menu_sel: 0,
-            pause_sel: 0,
+            menu_nav: MenuNav::new(),
+            pause_nav: MenuNav::new(),
             hs_your_score: None,
             initials: *b"AAA",
             initials_cursor: 0,
@@ -135,16 +136,9 @@ impl Game2048Live {
     }
 
     fn input_menu(&mut self, c: &GameControls) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.menu_sel = if self.menu_sel == 0 {
-                g2048_menu::ITEM_COUNT - 1
-            } else {
-                self.menu_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.menu_sel = (self.menu_sel + 1) % g2048_menu::ITEM_COUNT;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.menu_sel {
+        self.menu_nav.step(c, g2048_menu::ITEM_COUNT);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.menu_nav.sel {
                 g2048_menu::ITEM_START => {
                     self.start_game(c.now_ms);
                 }
@@ -180,7 +174,7 @@ impl Game2048Live {
             return HostRequest::None;
         }
         if c.start == ButtonAction::Pressed {
-            self.pause_sel = 0;
+            self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
         }
@@ -191,16 +185,9 @@ impl Game2048Live {
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 {
-                2
-            } else {
-                self.pause_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.pause_sel = (self.pause_sel + 1) % 3;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.pause_sel {
+        self.pause_nav.step(c, 3);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms),
                 _ => {
@@ -296,7 +283,6 @@ impl Game2048Live {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
     use crate::game2048::menu as g2048_menu;
@@ -321,7 +307,7 @@ mod render_impl {
             }
             self.last_page[back_idx] = Some(self.page);
             match self.page {
-                Page::Menu => g2048_menu::render(target, self.menu_sel),
+                Page::Menu => g2048_menu::render(target, self.menu_nav.sel),
                 Page::Play => {
                     if let Some(g) = self.game.as_ref() {
                         let best = p.scores.entries[0].score;
@@ -329,7 +315,7 @@ mod render_impl {
                     }
                 }
                 Page::Pause => {
-                    pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
+                    pause_widget::render(target, ACCENT_TITLE, self.pause_nav.sel, false);
                     draw_2048_decor(target, Point::new(0, 296 - DECOR_H));
                 }
                 Page::Scores => {

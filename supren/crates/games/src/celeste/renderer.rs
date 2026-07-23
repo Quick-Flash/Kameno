@@ -140,6 +140,10 @@ pub struct ScreenTarget<'a> {
     pub origin_y: i32,
     pub scale: i32,
     pub crop_x: i32,
+    /// Logical height of the virtual canvas in native pixels. Normally
+    /// [`NATIVE_H`] (128), but can be set larger to draw into the display
+    /// letterbox area (e.g. 144 on a 320-px-tall panel at scale 2).
+    pub native_h: i32,
 }
 
 impl ScreenTarget<'_> {
@@ -160,7 +164,7 @@ impl ScreenTarget<'_> {
         } else {
             ((-self.origin_y) / self.scale).max(0)
         };
-        let max_y = ((buf_h - self.origin_y + self.scale - 1) / self.scale).min(H as i32);
+        let max_y = ((buf_h - self.origin_y + self.scale - 1) / self.scale).min(self.native_h);
         (min_y, max_y)
     }
 }
@@ -233,7 +237,8 @@ impl<'a> Pico8Screen<'a> {
     /// row `y`, scaled and cropped into the destination buffer. Out-of-range
     /// rows/columns are clipped; a no-op if there's no target.
     fn fill_run(&mut self, x0: i32, x1: i32, y: i32, color: u8) {
-        if y < 0 || y >= H as i32 {
+        let native_h = self.target.as_ref().map_or(H as i32, |t| t.native_h);
+        if y < 0 || y >= native_h {
             return;
         }
         let Some(t) = self.target.as_mut() else {
@@ -405,10 +410,11 @@ impl Pico8 for Pico8Screen<'_> {
         if y0 > y1 {
             core::mem::swap(&mut y0, &mut y1);
         }
+        let native_h = self.target.as_ref().map_or(H as i32, |t| t.native_h);
         let cx0 = (x0 - self.state.cam_x).max(0).min(W as i32 - 1);
-        let cy0 = (y0 - self.state.cam_y).max(0).min(H as i32 - 1);
+        let cy0 = (y0 - self.state.cam_y).max(0).min(native_h - 1);
         let cx1 = (x1 - self.state.cam_x).max(0).min(W as i32 - 1);
-        let cy1 = (y1 - self.state.cam_y).max(0).min(H as i32 - 1);
+        let cy1 = (y1 - self.state.cam_y).max(0).min(native_h - 1);
         // Clip row range to visible strip.
         let (vis_min, vis_max) = if let Some(t) = self.target.as_ref() {
             t.visible_native_y_range()
@@ -663,6 +669,7 @@ mod tests {
                 origin_y: 0,
                 scale: 1,
                 crop_x: 0,
+                native_h: H as i32,
             },
         )
     }
@@ -888,6 +895,7 @@ mod tests {
                 origin_y: 0,
                 scale: 2,
                 crop_x: 1,
+                native_h: H as i32,
             },
         );
         s.rectfill(1, 0, 1, 0, 7); // native (1,0), the leftmost visible column

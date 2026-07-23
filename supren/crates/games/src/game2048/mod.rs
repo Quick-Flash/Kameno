@@ -8,13 +8,9 @@
 
 pub mod plugin;
 
-#[cfg(feature = "render")]
 pub mod menu;
-#[cfg(feature = "render")]
 pub mod render;
-#[cfg(feature = "render")]
 pub mod session;
-#[cfg(feature = "render")]
 pub mod theme;
 
 use crate::rng::XorShift64;

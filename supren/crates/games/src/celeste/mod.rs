@@ -33,14 +33,12 @@
 pub mod data;
 mod game;
 pub mod math;
-#[cfg(feature = "render")]
 pub mod menu;
 mod objects;
 pub mod pico8;
 pub mod plugin;
 pub mod renderer;
 pub mod save;
-#[cfg(feature = "render")]
 pub mod session;
 
 pub use math::Pico8Rng;

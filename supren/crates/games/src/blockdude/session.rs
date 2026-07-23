@@ -12,6 +12,7 @@
 use crate::blockdude::plugin::BlockDudeOptions;
 use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
+use crate::ui::MenuNav;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
 
@@ -67,10 +68,10 @@ pub struct BlockDudeLive {
     /// Current level (session-scoped — resets to 0 on game launch).
     level: usize,
 
-    menu_sel: usize,
+    menu_nav: MenuNav,
     /// Selected row in the level-select list.
     level_sel: usize,
-    pause_sel: usize,
+    pause_nav: MenuNav,
     strip_snapshot: Option<(i16, i16, bool, bool, u32, i32, i32)>,
 }
 
@@ -87,9 +88,9 @@ impl BlockDudeLive {
             last_page: [None, None],
             game: None,
             level: 0,
-            menu_sel: 0,
+            menu_nav: MenuNav::new(),
             level_sel: 0,
-            pause_sel: 0,
+            pause_nav: MenuNav::new(),
             strip_snapshot: None,
         }
     }
@@ -172,16 +173,9 @@ impl BlockDudeLive {
     }
 
     fn input_menu(&mut self, c: &GameControls) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.menu_sel = if self.menu_sel == 0 {
-                bd_menu::ITEM_COUNT - 1
-            } else {
-                self.menu_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.menu_sel = (self.menu_sel + 1) % bd_menu::ITEM_COUNT;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.menu_sel {
+        self.menu_nav.step(c, bd_menu::ITEM_COUNT);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.menu_nav.sel {
                 bd_menu::ITEM_START => {
                     self.level = 0;
                     self.start_game(c.now_ms);
@@ -223,7 +217,7 @@ impl BlockDudeLive {
 
     fn input_play(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> HostRequest {
         if c.start == ButtonAction::Pressed {
-            self.pause_sel = 0;
+            self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
         }
@@ -248,16 +242,9 @@ impl BlockDudeLive {
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 {
-                2
-            } else {
-                self.pause_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.pause_sel = (self.pause_sel + 1) % 3;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.pause_sel {
+        self.pause_nav.step(c, 3);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms),
                 _ => {
@@ -295,7 +282,6 @@ impl BlockDudeLive {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
     use crate::blockdude::levels_page as page_levels;
@@ -321,7 +307,7 @@ mod render_impl {
             }
             self.last_page[back_idx] = Some(self.page);
             match self.page {
-                Page::Menu => bd_menu::render(target, self.menu_sel),
+                Page::Menu => bd_menu::render(target, self.menu_nav.sel),
                 Page::Levels => {
                     page_levels::render(
                         target,
@@ -337,7 +323,7 @@ mod render_impl {
                     }
                 }
                 Page::Pause => {
-                    pause_widget::render(target, ACCENT, self.pause_sel, false);
+                    pause_widget::render(target, ACCENT, self.pause_nav.sel, false);
                     draw_pause_controls(target, Point::new(0, 248));
                 }
             }

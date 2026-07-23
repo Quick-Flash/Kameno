@@ -6,7 +6,7 @@ edition.workspace = true
 
 [dependencies]
 task-runtime = { path = "../task-runtime" }
-supren-games = { path = "../games", features = ["render"] }
+supren-games = { path = "../games" }
 supren-protocol = { path = "../supren-protocol" }
 supren-settings-macros = { path = "../supren-settings-macros" }
 supren-render = { path = "../render-engine" }

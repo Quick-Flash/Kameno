@@ -236,7 +236,6 @@ fn init_game(game: &mut CelesteGame) {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
     use crate::celeste::menu as celeste_menu;

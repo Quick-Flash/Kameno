@@ -14,6 +14,7 @@ use crate::input::{ButtonAction, EncoderAction};
 use crate::minesweeper::Minesweeper;
 use crate::minesweeper::options::MinesweeperOptions;
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::ui::MenuNav;
 
 use super::menu as ms_menu;
 use super::options::{ITEM_BACK as OPT_BACK, ITEM_COUNT as OPT_COUNT};
@@ -64,10 +65,10 @@ pub struct MinesweeperLive {
     /// field of the same name for why this is needed per buffer.
     last_page: [Option<Page>; 2],
     pub(crate) game: Option<Minesweeper>,
-    menu_sel: usize,
+    menu_nav: MenuNav,
     opt_sel: usize,
     opt_editing: bool,
-    pause_sel: usize,
+    pause_nav: MenuNav,
     last_now_ms: u64,
 }
 
@@ -83,10 +84,10 @@ impl MinesweeperLive {
             page: Page::Menu,
             last_page: [None, None],
             game: None,
-            menu_sel: 0,
+            menu_nav: MenuNav::new(),
             opt_sel: 0,
             opt_editing: false,
-            pause_sel: 0,
+            pause_nav: MenuNav::new(),
             last_now_ms: 0,
         }
     }
@@ -133,16 +134,9 @@ impl MinesweeperLive {
     }
 
     fn input_menu(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.menu_sel = if self.menu_sel == 0 {
-                ms_menu::ITEM_COUNT - 1
-            } else {
-                self.menu_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.menu_sel = (self.menu_sel + 1) % ms_menu::ITEM_COUNT;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.menu_sel {
+        self.menu_nav.step(c, ms_menu::ITEM_COUNT);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.menu_nav.sel {
                 ms_menu::ITEM_START => {
                     self.start_game(c.now_ms, p);
                 }
@@ -252,7 +246,7 @@ impl MinesweeperLive {
             return HostRequest::None;
         }
         if c.start == ButtonAction::Pressed {
-            self.pause_sel = 0;
+            self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
         }
@@ -263,16 +257,9 @@ impl MinesweeperLive {
     }
 
     fn input_pause(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 {
-                2
-            } else {
-                self.pause_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.pause_sel = (self.pause_sel + 1) % 3;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.pause_sel {
+        self.pause_nav.step(c, 3);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms, p),
                 _ => {
@@ -303,7 +290,6 @@ impl MinesweeperLive {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
     use crate::minesweeper::menu as ms_menu;
@@ -335,13 +321,13 @@ mod render_impl {
             }
             self.last_page[back_idx] = Some(self.page);
             match self.page {
-                Page::Menu => ms_menu::render(target, self.menu_sel),
+                Page::Menu => ms_menu::render(target, self.menu_nav.sel),
                 Page::Options => {
                     ms_options::render(target, &p.options.val, self.opt_sel, self.opt_editing);
                 }
                 Page::Play => self.draw_gameplay(target, needs_full),
                 Page::Pause => {
-                    pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
+                    pause_widget::render(target, ACCENT_TITLE, self.pause_nav.sel, false);
                     draw_ms_decor(target, Point::new(0, 296 - DECOR_H));
                 }
             }

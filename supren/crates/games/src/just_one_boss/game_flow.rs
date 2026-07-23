@@ -56,7 +56,11 @@ impl JustOneBossGame {
         // music(37) — menu music (handled by audio system)
 
         // starting_phase = max(starting_phase, ternary(dget(0) > 0, 1, 0))
-        // For now, no cart data — starting_phase stays as set
+        // dget(0) > 0 means a score was previously saved; best_score > 0 is
+        // the equivalent here (set from persisted scores before game_init()).
+        if self.best_score > 0 {
+            self.starting_phase = self.starting_phase.max(1);
+        }
 
         // Spawn starting entities
         self.spawn_title_screen();

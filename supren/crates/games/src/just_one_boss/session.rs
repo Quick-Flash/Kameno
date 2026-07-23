@@ -13,7 +13,7 @@ use crate::scores::{HighScores, ScoreEntry};
 
 use super::JustOneBossGame;
 use super::entity::EntityKind;
-use super::title_menu::{TitleMenuItem, draw_title_menu, title_menu_items};
+use super::title_menu::{TitleMenuItem, title_menu_items};
 
 #[derive(Default)]
 pub struct JustOneBossPersisted {
@@ -149,8 +149,7 @@ impl JustOneBossLive {
             return HostRequest::None;
         }
 
-        let unlocked = self.game.best_score > 0;
-        let (items, count) = title_menu_items(unlocked);
+        let (items, count) = title_menu_items();
         self.title_menu_sel = self.title_menu_sel.min(count - 1);
 
         if c.up == ButtonAction::Pressed {
@@ -194,7 +193,7 @@ impl JustOneBossLive {
     fn activate_title_start(&mut self) {
         let phase = if self.intro_enabled { 0 } else { 1 };
         self.game.starting_phase = phase;
-        self.game.hard_mode = self.want_hard_mode && self.game.best_score > 0;
+        self.game.hard_mode = self.want_hard_mode;
         self.game.score = if phase > 0 { 40 } else { 0 };
         self.game.timer_seconds = 0;
         if let Some(tsi) = self.game.title_screen {
@@ -258,8 +257,8 @@ impl JustOneBossLive {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
+    use super::super::title_menu::draw_title_menu;
     use super::*;
     use crate::celeste::renderer::{Pico8Screen, ScreenTarget};
 
@@ -282,7 +281,6 @@ mod render_impl {
                 draw_title_menu(
                     &mut screen,
                     self.title_menu_sel,
-                    self.game.best_score > 0,
                     self.intro_enabled,
                     self.want_hard_mode,
                     self.showing_scores,

@@ -13,15 +13,10 @@ pub mod options;
 pub mod plugin;
 pub mod session;
 
-#[cfg(feature = "render")]
 pub mod lifecycle;
-#[cfg(feature = "render")]
 pub mod menu;
-#[cfg(feature = "render")]
 pub mod options_page;
-#[cfg(feature = "render")]
 pub mod render;
-#[cfg(feature = "render")]
 pub mod theme;
 
 pub const BOARD_WIDTH: usize = 10;

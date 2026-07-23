@@ -128,7 +128,6 @@ impl ArduventureLive {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
 

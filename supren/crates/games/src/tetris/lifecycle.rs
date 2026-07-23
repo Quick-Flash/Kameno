@@ -12,6 +12,7 @@
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::ui::MenuNav;
 use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
 use crate::tetris::options::TetrisOptions;
 use crate::tetris::plugin::TetrisSessionOptions;
@@ -114,10 +115,10 @@ pub struct TetrisLive {
     pub(crate) game: Option<TetrisSession>,
 
     // ── chrome state ──
-    menu_sel: usize,
+    menu_nav: MenuNav,
     opt_sel: usize,
     opt_editing: bool,
-    pause_sel: usize,
+    pause_nav: MenuNav,
     /// 0 = marathon view, 1 = sprint view.
     hs_view: u8,
     hs_your_score: Option<u32>,
@@ -158,10 +159,10 @@ impl TetrisLive {
             last_hs_view: [None, None],
             mode: GameMode::Marathon,
             game: None,
-            menu_sel: 0,
+            menu_nav: MenuNav::new(),
             opt_sel: 0,
             opt_editing: false,
-            pause_sel: 0,
+            pause_nav: MenuNav::new(),
             hs_view: 0,
             hs_your_score: None,
             hs_your_time: None,
@@ -280,16 +281,9 @@ impl TetrisLive {
     }
 
     fn input_menu(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.menu_sel = if self.menu_sel == 0 {
-                tetris_menu::ITEM_COUNT - 1
-            } else {
-                self.menu_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.menu_sel = (self.menu_sel + 1) % tetris_menu::ITEM_COUNT;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.menu_sel {
+        self.menu_nav.step(c, tetris_menu::ITEM_COUNT);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.menu_nav.sel {
                 tetris_menu::ITEM_START => {
                     self.mode = GameMode::Marathon;
                     self.start_game(c.now_ms, p);
@@ -374,7 +368,7 @@ impl TetrisLive {
             return HostRequest::None;
         }
         if c.start == ButtonAction::Pressed {
-            self.pause_sel = 0;
+            self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
         }
@@ -385,16 +379,9 @@ impl TetrisLive {
     }
 
     fn input_pause(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.pause_sel = if self.pause_sel == 0 {
-                2
-            } else {
-                self.pause_sel - 1
-            };
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
-            self.pause_sel = (self.pause_sel + 1) % 3;
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
-            match self.pause_sel {
+        self.pause_nav.step(c, 3);
+        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms, p),
                 _ => {
@@ -557,7 +544,6 @@ impl TetrisLive {
 
 // ── Rendering (feature-gated) ────────────────────────────────────────
 
-#[cfg(feature = "render")]
 mod render_impl {
     use super::*;
     use crate::tetris::menu as tetris_menu;
@@ -595,7 +581,7 @@ mod render_impl {
             self.last_page[back_idx] = Some(self.page);
             self.last_hs_view[back_idx] = Some(self.hs_view);
             match self.page {
-                Page::Menu => tetris_menu::render(target, self.menu_sel),
+                Page::Menu => tetris_menu::render(target, self.menu_nav.sel),
                 Page::Options => {
                     tetris_options::render(target, &p.options.val, self.opt_sel, self.opt_editing);
                 }
@@ -615,7 +601,7 @@ mod render_impl {
                     // Tetris uses block-letter "PAUSED" instead of plain text.
                     let logo_x = (DISPLAY_WIDTH - word_width(LOGO_WORD, LOGO_BLOCK)) / 2;
                     draw_block_word(target, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);
-                    pause_widget::render(target, ACCENT_TITLE, self.pause_sel, false);
+                    pause_widget::render(target, ACCENT_TITLE, self.pause_nav.sel, false);
                     // Overwrite the plain-text title with block letters again
                     // (pause_widget draws its own title first).
                     draw_block_word(target, LOGO_WORD, Point::new(logo_x, LOGO_Y), LOGO_BLOCK);

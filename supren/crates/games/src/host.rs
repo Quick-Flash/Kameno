@@ -116,7 +116,6 @@ pub enum PendingGameData {
 
 /// Small, always-resident, per-game persisted values — survive
 /// regardless of which game (if any) is currently active.
-#[cfg(feature = "render")]
 #[derive(Default)]
 struct PersistedGames {
     snake: crate::snake::session::SnakePersisted,
@@ -133,23 +132,6 @@ struct PersistedGames {
     just_one_boss: crate::just_one_boss::session::JustOneBossPersisted,
 }
 
-/// Host-testable fallback (no gameplay/render types, just the persisted
-/// options/scores/saves) when the `render` feature is off.
-#[cfg(not(feature = "render"))]
-#[derive(Default)]
-struct PersistedGames {
-    snake_options: Persisted<SnakeOptions>,
-    uncleworm_options: Persisted<UncleWormOptions>,
-    minesweeper_options: Persisted<MinesweeperOptions>,
-    blockdude_progress: Persisted<BlockDudeProgress>,
-    tetris_options: Persisted<TetrisOptions>,
-    celeste_saves: Persisted<CelesteSaveSlots>,
-    celeste2_saves: Persisted<Celeste2SaveSlots>,
-    arduventure_saves: Persisted<ArduventureSaveSlots>,
-    ardynia_save: Persisted<ArdyniaSaveData>,
-    balmung_save: Persisted<BalmungSaveData>,
-}
-
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
 
 /// Only the currently active game's gameplay + chrome state is ever
@@ -162,7 +144,6 @@ struct PersistedGames {
 // (`GamesHost`'s old always-alive-per-game design) regardless of the
 // size spread between variants.
 #[allow(clippy::large_enum_variant)]
-#[cfg(feature = "render")]
 enum ActiveGame {
     None,
     Snake(crate::snake::session::SnakeLive),
@@ -179,7 +160,6 @@ enum ActiveGame {
     JustOneBoss(crate::just_one_boss::session::JustOneBossLive),
 }
 
-#[cfg(feature = "render")]
 impl ActiveGame {
     /// Read the active game's monotonic frame/change counter.
     /// Returns 0 for `None` (no game active).
@@ -209,12 +189,10 @@ impl ActiveGame {
 pub struct GamesHost {
     active_game: Option<GameId>,
     persisted: PersistedGames,
-    #[cfg(feature = "render")]
     active: ActiveGame,
     /// Monotonic stamp incremented by [`tick`] when game state changes
     /// (physics advanced). The renderer compares against its own cached
     /// copy to decide whether strip rendering is needed this iteration.
-    #[cfg(feature = "render")]
     draw_stamp: u32,
 }
 
@@ -223,9 +201,7 @@ impl Default for GamesHost {
         Self {
             active_game: None,
             persisted: PersistedGames::default(),
-            #[cfg(feature = "render")]
             active: ActiveGame::None,
-            #[cfg(feature = "render")]
             draw_stamp: 0,
         }
     }
@@ -244,7 +220,6 @@ impl GamesHost {
     }
 
     /// Current draw stamp — incremented each time game state changes.
-    #[cfg(feature = "render")]
     pub fn draw_stamp(&self) -> u32 {
         self.draw_stamp
     }
@@ -258,279 +233,129 @@ impl GamesHost {
 
     // -- Snake --
     pub fn set_snake_options(&mut self, opts: SnakeOptions) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.snake.set_options(opts);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.snake_options.val = opts;
-        }
+        self.persisted.snake.set_options(opts);
     }
-    #[cfg(feature = "render")]
     pub fn set_snake_scores(&mut self, scores: HighScores) {
         self.persisted.snake.set_scores(scores);
     }
     pub fn take_pending_snake_options(&mut self) -> Option<SnakeOptions> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.snake.take_pending_options()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.snake_options.take_pending()
-        }
+        self.persisted.snake.take_pending_options()
     }
-    #[cfg(feature = "render")]
     pub fn take_pending_snake_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.persisted.snake.take_pending_score()
     }
 
     // -- Game2048 --
-    #[cfg(feature = "render")]
     pub fn set_game2048_scores(&mut self, scores: HighScores) {
         self.persisted.game2048.set_scores(scores);
     }
-    #[cfg(feature = "render")]
     pub fn take_pending_game2048_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.persisted.game2048.take_pending_score()
     }
 
     // -- UncleWorm --
     pub fn set_uncleworm_options(&mut self, opts: UncleWormOptions) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.uncleworm.set_options(opts);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.uncleworm_options.val = opts;
-        }
+        self.persisted.uncleworm.set_options(opts);
     }
-    #[cfg(feature = "render")]
     pub fn set_uncleworm_scores(&mut self, scores: HighScores) {
         self.persisted.uncleworm.set_scores(scores);
     }
     pub fn take_pending_uncleworm_options(&mut self) -> Option<UncleWormOptions> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.uncleworm.take_pending_options()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.uncleworm_options.take_pending()
-        }
+        self.persisted.uncleworm.take_pending_options()
     }
-    #[cfg(feature = "render")]
     pub fn take_pending_uncleworm_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.persisted.uncleworm.take_pending_score()
     }
 
     // -- Minesweeper --
     pub fn set_minesweeper_options(&mut self, opts: MinesweeperOptions) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.minesweeper.set_options(opts);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.minesweeper_options.val = opts;
-        }
+        self.persisted.minesweeper.set_options(opts);
     }
     pub fn take_pending_minesweeper_options(&mut self) -> Option<MinesweeperOptions> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.minesweeper.take_pending_options()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.minesweeper_options.take_pending()
-        }
+        self.persisted.minesweeper.take_pending_options()
     }
 
     // -- BlockDude --
     pub fn set_blockdude_progress(&mut self, p: BlockDudeProgress) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.blockdude.set_progress(p);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.blockdude_progress.val = p;
-        }
+        self.persisted.blockdude.set_progress(p);
     }
     pub fn take_pending_blockdude_progress(&mut self) -> Option<BlockDudeProgress> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.blockdude.take_pending_progress()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.blockdude_progress.take_pending()
-        }
+        self.persisted.blockdude.take_pending_progress()
     }
 
     // -- Tetris --
     pub fn set_tetris_options(&mut self, opts: TetrisOptions) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.tetris.set_options(opts);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.tetris_options.val = opts;
-        }
+        self.persisted.tetris.set_options(opts);
     }
-    #[cfg(feature = "render")]
     pub fn set_tetris_marathon_scores(&mut self, scores: HighScores) {
         self.persisted.tetris.set_marathon_scores(scores);
     }
-    #[cfg(feature = "render")]
     pub fn set_tetris_sprint_scores(&mut self, scores: SprintScores) {
         self.persisted.tetris.set_sprint_scores(scores);
     }
     pub fn take_pending_tetris_options(&mut self) -> Option<TetrisOptions> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.tetris.take_pending_options()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.tetris_options.take_pending()
-        }
+        self.persisted.tetris.take_pending_options()
     }
-    #[cfg(feature = "render")]
     pub fn take_pending_tetris_marathon_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.persisted.tetris.take_pending_marathon_score()
     }
-    #[cfg(feature = "render")]
     pub fn take_pending_tetris_sprint_score(&mut self) -> Option<(SprintEntry, bool)> {
         self.persisted.tetris.take_pending_sprint_score()
     }
 
     // -- Celeste --
     pub fn set_celeste_saves(&mut self, saves: CelesteSaveSlots) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.celeste.set_saves(saves);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.celeste_saves.val = saves;
-        }
+        self.persisted.celeste.set_saves(saves);
     }
     pub fn take_pending_celeste_saves(&mut self) -> Option<CelesteSaveSlots> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.celeste.take_pending_saves()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.celeste_saves.take_pending()
-        }
+        self.persisted.celeste.take_pending_saves()
     }
 
     // -- Celeste 2 --
     pub fn set_celeste2_saves(&mut self, saves: Celeste2SaveSlots) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.celeste2.set_saves(saves);
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.celeste2_saves.val = saves;
-        }
+        self.persisted.celeste2.set_saves(saves);
     }
     pub fn take_pending_celeste2_saves(&mut self) -> Option<Celeste2SaveSlots> {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.celeste2.take_pending_saves()
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.celeste2_saves.take_pending()
-        }
+        self.persisted.celeste2.take_pending_saves()
     }
 
     // -- Arduventure --
     pub fn set_arduventure_saves(&mut self, saves: ArduventureSaveSlots) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.arduventure = saves;
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.arduventure_saves.val = saves;
-        }
+        self.persisted.arduventure = saves;
     }
     pub fn take_pending_arduventure_saves(&mut self) -> Option<ArduventureSaveSlots> {
-        #[cfg(feature = "render")]
-        {
-            if let ActiveGame::Arduventure(live) = &mut self.active {
-                live.take_pending_saves(&mut self.persisted.arduventure)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.arduventure_saves.take_pending()
+        if let ActiveGame::Arduventure(live) = &mut self.active {
+            live.take_pending_saves(&mut self.persisted.arduventure)
+        } else {
+            None
         }
     }
 
     // -- Ardynia --
     pub fn set_ardynia_save(&mut self, save: ArdyniaSaveData) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.ardynia = save;
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.ardynia_save.val = save;
-        }
+        self.persisted.ardynia = save;
     }
     pub fn take_pending_ardynia_save(&mut self) -> Option<ArdyniaSaveData> {
-        #[cfg(feature = "render")]
-        {
-            if let ActiveGame::Ardynia(live) = &mut self.active {
-                let save = live.take_pending_save()?;
-                self.persisted.ardynia = save;
-                Some(save)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.ardynia_save.take_pending()
+        if let ActiveGame::Ardynia(live) = &mut self.active {
+            let save = live.take_pending_save()?;
+            self.persisted.ardynia = save;
+            Some(save)
+        } else {
+            None
         }
     }
 
     // -- Balmung --
     pub fn set_balmung_save(&mut self, save: BalmungSaveData) {
-        #[cfg(feature = "render")]
-        {
-            self.persisted.balmung = save;
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.balmung_save.val = save;
-        }
+        self.persisted.balmung = save;
     }
     pub fn take_pending_balmung_save(&mut self) -> Option<BalmungSaveData> {
-        #[cfg(feature = "render")]
-        {
-            if let ActiveGame::Balmung(live) = &mut self.active {
-                let save = live.take_pending_save()?;
-                self.persisted.balmung = save;
-                Some(save)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(feature = "render"))]
-        {
-            self.persisted.balmung_save.take_pending()
+        if let ActiveGame::Balmung(live) = &mut self.active {
+            let save = live.take_pending_save()?;
+            self.persisted.balmung = save;
+            Some(save)
+        } else {
+            None
         }
     }
 
@@ -592,7 +417,6 @@ impl GamesHost {
     // ── Unified persistence API (called by renderer's display-task setters) ──
 
     /// Feed high scores for a managed game.
-    #[cfg(feature = "render")]
     pub fn set_high_scores(&mut self, game: GameId, scores: HighScores) {
         match game {
             GameId::Snake => self.persisted.snake.set_scores(scores),
@@ -605,7 +429,6 @@ impl GamesHost {
     }
 
     /// Drain the next pending score submission from any managed game.
-    #[cfg(feature = "render")]
     pub fn take_pending_score(&mut self) -> Option<(GameId, ScoreEntry)> {
         if let Some((entry, _placed)) = self.persisted.snake.take_pending_score() {
             return Some((GameId::Snake, entry));
@@ -626,13 +449,11 @@ impl GamesHost {
     }
 
     /// Feed sprint scores.
-    #[cfg(feature = "render")]
     pub fn set_sprint_scores(&mut self, scores: SprintScores) {
         self.persisted.tetris.set_sprint_scores(scores);
     }
 
     /// Drain the next pending sprint result from any managed game.
-    #[cfg(feature = "render")]
     pub fn take_pending_sprint(&mut self) -> Option<SprintEntry> {
         self.persisted
             .tetris
@@ -646,7 +467,6 @@ impl GamesHost {
     /// already in is a no-op (whatever run was in progress stays as-is);
     /// switching to a different game constructs that game's live state
     /// fresh, discarding the old game's in-progress run.
-    #[cfg(feature = "render")]
     pub fn enter_game(&mut self, game: GameId) {
         if self.active_game == Some(game) {
             return;
@@ -692,24 +512,15 @@ impl GamesHost {
         }
     }
 
-    #[cfg(not(feature = "render"))]
-    pub fn enter_game(&mut self, game: GameId) {
-        self.active_game = Some(game);
-    }
-
     /// Leave the current game (called when renderer navigates away).
     pub fn leave_game(&mut self) {
         self.active_game = None;
-        #[cfg(feature = "render")]
-        {
-            self.active = ActiveGame::None;
-        }
+        self.active = ActiveGame::None;
     }
 }
 
-// ── Per-frame dispatch (feature-gated) ───────────────────────────────
+// ── Per-frame dispatch ───────────────────────────────────────────────
 
-#[cfg(feature = "render")]
 impl GamesHost {
     /// Whether the active gameplay is in a frozen state (game over).
     pub fn is_frozen(&self) -> bool {
@@ -843,7 +654,6 @@ impl GamesHost {
     /// is the exception — its own in-game "confirm exit" is detected at
     /// tick time (see `ArduventureLive::tick`).
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
-        #[cfg(feature = "render")]
         let stamp_before = self.active.game_stamp();
         let request = match &mut self.active {
             ActiveGame::Snake(live) => {
@@ -884,7 +694,6 @@ impl GamesHost {
             ActiveGame::JustOneBoss(live) => live.tick(now_ms, &mut self.persisted.just_one_boss),
             ActiveGame::None => HostRequest::None,
         };
-        #[cfg(feature = "render")]
         if self.active.game_stamp() != stamp_before {
             self.draw_stamp = self.draw_stamp.wrapping_add(1);
         }
@@ -991,6 +800,7 @@ impl GamesHost {
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
@@ -1016,6 +826,7 @@ impl GamesHost {
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste2);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
@@ -1125,6 +936,7 @@ impl GamesHost {
                         geo.scaled_h,
                     );
                 }
+                let job_native_h = (display_h - geo.origin_y) / geo.scale;
                 let target = crate::celeste::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
@@ -1132,6 +944,7 @@ impl GamesHost {
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
+                    native_h: job_native_h,
                 };
                 live.draw(target, &self.persisted.just_one_boss);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
@@ -1147,7 +960,6 @@ impl GamesHost {
     /// (particle positions, internal framebuffer renders, etc.) happen
     /// exactly once. Call before the first [`draw_strip`] /
     /// [`draw_raw_strip`] of a frame.
-    #[cfg(feature = "render")]
     pub fn prepare_draw(&mut self) {
         match &mut self.active {
             // Celeste / Celeste2: advance cloud/particle/snow positions
@@ -1169,7 +981,6 @@ impl GamesHost {
     /// games. Wraps the strip buffer bytes in a [`supren_render::WindowedTarget`]
     /// that translates Y coordinates by `-window_y0` and clips to the strip.
     /// Returns `true` if the active game is one of the six handled here.
-    #[cfg(feature = "render")]
     #[allow(clippy::too_many_arguments)]
     pub fn draw_strip(
         &mut self,
@@ -1220,7 +1031,6 @@ impl GamesHost {
     /// adjusted by `-window_y0` so the game draws into the correct strip
     /// position; writes that fall outside the strip are clipped by the
     /// `fill_rect_windowed` helper's bounds checks.
-    #[cfg(feature = "render")]
     #[allow(clippy::too_many_arguments)]
     pub fn draw_raw_strip(
         &mut self,
@@ -1253,6 +1063,7 @@ impl GamesHost {
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste);
                 true
@@ -1277,6 +1088,7 @@ impl GamesHost {
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste2);
                 true
@@ -1367,6 +1179,7 @@ impl GamesHost {
                     geo.scaled_w,
                     geo.scaled_h,
                 );
+                let job_native_h = (display_h - geo.origin_y) / geo.scale;
                 let target = crate::celeste::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
@@ -1374,6 +1187,7 @@ impl GamesHost {
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
+                    native_h: job_native_h,
                 };
                 live.draw(target, &self.persisted.just_one_boss);
                 true
@@ -1385,16 +1199,13 @@ impl GamesHost {
 
 /// RGB565 White/Black, big-endian, as `blit_to_rgb565` expects — this
 /// crate's own encoding, not derived from any display type.
-#[cfg(feature = "render")]
 const ARDU_FG: [u8; 2] = 0xFFFFu16.to_be_bytes();
-#[cfg(feature = "render")]
 const ARDU_BG: [u8; 2] = 0x0000u16.to_be_bytes();
 
 /// Fills the black letterbox borders around a scaled+cropped game
 /// viewport in `dst`'s raw RGB565 bytes. Shared by Celeste/Celeste2/
 /// Arduventure's `draw_raw` arms above — same 4-rect (top/bottom/left/
 /// right) shape, just different resolved geometry.
-#[cfg(feature = "render")]
 #[allow(clippy::too_many_arguments)]
 fn draw_letterbox_borders(
     dst: &mut [u8],
@@ -1441,7 +1252,6 @@ fn draw_letterbox_borders(
 /// buffer covering rows `[window_y0, window_y0 + strip_height)`. Fills
 /// the same four border rectangles, but coordinates are translated to
 /// strip-local space and clipped to `[0, strip_height)`.
-#[cfg(feature = "render")]
 #[allow(clippy::too_many_arguments)]
 fn draw_letterbox_borders_windowed(
     dst: &mut [u8],
@@ -1488,7 +1298,7 @@ fn draw_letterbox_borders_windowed(
     ); // right
 }
 
-#[cfg(all(test, feature = "render"))]
+#[cfg(test)]
 mod enter_game_tests {
     use super::*;
 
@@ -1529,7 +1339,7 @@ mod enter_game_tests {
     }
 }
 
-#[cfg(all(test, feature = "render"))]
+#[cfg(test)]
 mod size_diag_tests {
     /// `ActiveGame` is a plain (non-`Box`ed) enum, so its size is its
     /// largest variant's size — currently `BalmungLive` (~49 KB,

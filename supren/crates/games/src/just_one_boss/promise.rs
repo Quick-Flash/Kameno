@@ -472,10 +472,7 @@ impl PromisePool {
         let mut current = parent_idx;
         let entity_ctx = ctx;
         for &action in actions {
-            match self.and_then(current, entity_ctx, action) {
-                Some(next) => current = next,
-                None => return None,
-            }
+            current = self.and_then(current, entity_ctx, action)?;
         }
         Some(current)
     }

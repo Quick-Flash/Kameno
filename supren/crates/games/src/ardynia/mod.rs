@@ -30,7 +30,6 @@ pub mod overworld_data;
 pub mod player;
 pub mod render;
 pub mod rng;
-#[cfg(feature = "render")]
 pub mod session;
 pub mod sprites;
 pub mod state;
