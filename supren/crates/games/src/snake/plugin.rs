@@ -18,7 +18,7 @@ impl GamePlugin for Snake {
 
     fn new_session(ctx: SessionContext, opts: &SnakeOptions) -> Self {
         let (w, h) = opts.size.dims();
-        Snake::with_size(ctx.now_ms, w, h, opts.wrap)
+        Snake::with_size(ctx.seed, w, h, opts.wrap)
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {

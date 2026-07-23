@@ -23,7 +23,7 @@ impl GamePlugin for Minesweeper {
     type Options = MinesweeperOptions;
 
     fn new_session(ctx: SessionContext, opts: &MinesweeperOptions) -> Self {
-        Minesweeper::new(ctx.now_ms, *opts)
+        Minesweeper::new(ctx.seed, *opts)
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {

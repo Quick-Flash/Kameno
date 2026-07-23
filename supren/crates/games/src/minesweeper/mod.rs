@@ -432,7 +432,7 @@ impl Minesweeper {
         let mut iters = 0usize;
         while placed < self.mines && iters < total * 200 {
             iters += 1;
-            let idx = self.rng.next_random() % total;
+            let idx = self.rng.bounded(total);
             let nc = idx % self.cols as usize;
             let nr = idx / self.cols as usize;
             let dc = (nc as i16 - safe_col as i16).abs();

@@ -12,9 +12,9 @@
 use crate::blockdude::plugin::BlockDudeOptions;
 use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
-use crate::ui::MenuNav;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::ui::MenuNav;
 
 use super::menu as bd_menu;
 
@@ -267,7 +267,10 @@ impl BlockDudeLive {
     // ── Helpers ──────────────────────────────────────────────────────
 
     fn start_game(&mut self, now_ms: u64) {
-        let ctx = SessionContext { now_ms };
+        let ctx = SessionContext {
+            now_ms,
+            seed: now_ms,
+        };
         let opts = BlockDudeOptions { level: self.level };
         self.game = Some(BlockDude::new_session(ctx, &opts));
         self.page = Page::Play;

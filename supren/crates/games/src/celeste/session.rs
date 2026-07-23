@@ -58,13 +58,13 @@ pub struct CelesteLive {
 
 impl Default for CelesteLive {
     fn default() -> Self {
-        Self::new()
+        Self::new(0)
     }
 }
 
 impl CelesteLive {
-    pub fn new() -> Self {
-        let mut game = CelesteGame::new(0);
+    pub fn new(seed: u32) -> Self {
+        let mut game = CelesteGame::new(seed);
         init_game(&mut game);
         Self {
             game,

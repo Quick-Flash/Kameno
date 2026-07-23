@@ -282,7 +282,10 @@ impl MinesweeperLive {
     // ── Helpers ──────────────────────────────────────────────────────
 
     fn start_game(&mut self, now_ms: u64, p: &MinesweeperPersisted) {
-        let ctx = SessionContext { now_ms };
+        let ctx = SessionContext {
+            now_ms,
+            seed: now_ms,
+        };
         self.game = Some(Minesweeper::new_session(ctx, &p.options.val));
         self.page = Page::Play;
     }

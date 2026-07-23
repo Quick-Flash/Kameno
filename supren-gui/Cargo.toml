@@ -18,6 +18,11 @@ ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Compone
 supren-build = { path = "../supren-build" }
 supren-protocol = { path = "../supren/crates/supren-protocol" }
 
+# supren-core (via supren-build) → supren-games → embassy-time.
+# On the host there's no embedded time driver; activate the std driver here
+# so embassy_time_now / embassy_time_schedule_wake resolve at link time.
+embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
+
 # USB serial communication
 serialport = "4.5"
 

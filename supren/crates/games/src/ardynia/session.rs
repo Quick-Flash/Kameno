@@ -111,9 +111,13 @@ pub struct ArdyniaLive {
 }
 
 impl ArdyniaLive {
-    pub fn new(save: &ArdyniaSaveData) -> Self {
+    pub fn new(save: &ArdyniaSaveData, seed: u64) -> Self {
+        let game = Game {
+            rng: crate::rng::XorShift64::new(seed),
+            ..Game::default()
+        };
         let mut live = ArdyniaLive {
-            game: Game::default(),
+            game,
             save: *save,
             renderer: Renderer::default(),
             state: SessionState::Title,
@@ -1450,13 +1454,13 @@ mod tests {
 
     #[test]
     fn new_session_starts_at_title() {
-        let live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         assert_eq!(live.state, SessionState::Title);
     }
 
     #[test]
     fn load_save_sets_overworld_for_default_save() {
-        let live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         assert_eq!(live.map_kind, MapKind::Overworld);
         assert_eq!(live.game.tile_room.x, 1);
         assert_eq!(live.game.tile_room.y, 2);
@@ -1465,7 +1469,7 @@ mod tests {
 
     #[test]
     fn load_save_sets_dungeons_for_dungeon_save() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.save.current_dungeon = 1;
         live.load_save(true);
         assert_eq!(live.map_kind, MapKind::Dungeons);
@@ -1476,7 +1480,7 @@ mod tests {
 
     #[test]
     fn title_row_navigates() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         assert_eq!(live.title_row, 0);
 
         let mut c = make_controls();
@@ -1492,7 +1496,7 @@ mod tests {
 
     #[test]
     fn play_game_from_title() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         let mut c = make_controls();
         c.a = ButtonAction::Pressed;
         live.handle_input(&c);
@@ -1503,7 +1507,7 @@ mod tests {
 
     #[test]
     fn boss_delay_blocks_update() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::Play;
         live.game.boss_delay_count = 3;
         let c = make_controls();
@@ -1513,7 +1517,7 @@ mod tests {
 
     #[test]
     fn hold_a_opens_menu() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::Play;
         live.save.num_acquired_items = 1;
         live.game.player.b_button_entity_type = entity_types::BOOMERANG;
@@ -1533,7 +1537,7 @@ mod tests {
 
     #[test]
     fn player_death_pushes_game_over() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::Play;
         live.game.player.entity.health = 0;
         let c = make_controls();
@@ -1543,7 +1547,7 @@ mod tests {
 
     #[test]
     fn game_over_continue_returns_to_play() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::GameOver;
         live.title_row = 0; // continue
         let mut c = make_controls();
@@ -1554,13 +1558,13 @@ mod tests {
 
     #[test]
     fn room_is_lit_outside_dungeon_3() {
-        let live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         assert!(live.room_is_lit());
     }
 
     #[test]
     fn menu_selects_item() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::Menu;
         live.save.num_acquired_items = 3;
         live.menu_row = 0;
@@ -1579,7 +1583,7 @@ mod tests {
 
     #[test]
     fn room_clear_spawns_chest() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::Play;
         live.game.room_type = RoomType::LastEnemyHasKey;
         // No enemies in the room — should spawn a chest with KEY.
@@ -1595,7 +1599,7 @@ mod tests {
 
     #[test]
     fn player_death_marks_save_dirty() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         live.state = SessionState::Play;
         live.game.player.entity.health = 0;
         assert!(!live.save_dirty);
@@ -1606,7 +1610,7 @@ mod tests {
 
     #[test]
     fn delete_save_marks_dirty() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         // Need has_user_saved() to return true so DELETE_SAVE row is reachable.
         live.save.room_states[0] = 0xFF;
         live.title_row = DELETE_SAVE;
@@ -1619,7 +1623,7 @@ mod tests {
 
     #[test]
     fn take_pending_save_drains_flag() {
-        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default());
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
         assert!(live.take_pending_save().is_none());
         live.save_dirty = true;
         let s = live.take_pending_save();
@@ -1633,7 +1637,7 @@ mod tests {
         let mut save = ArdyniaSaveData::default();
         save.current_dungeon = 2;
         save.has_sword = 1;
-        let live = ArdyniaLive::new(&save);
+        let live = ArdyniaLive::new(&save, 0);
         assert_eq!(live.save.has_sword, 1);
         // load_save uses current_dungeon to pick the map.
         assert_eq!(live.map_kind, MapKind::Dungeons);

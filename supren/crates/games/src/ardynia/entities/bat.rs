@@ -7,7 +7,6 @@
 use crate::ardynia::entity::{Entity, HEIGHT, MirrorMode, WIDTH, util};
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
-use crate::ardynia::rng::random_range;
 use crate::ardynia::state::ArdyniaSaveData;
 use crate::rng::XorShift64;
 
@@ -23,8 +22,8 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64)
         || util::is_off_screen(me.x, me.y, 8)
         || (me.kind == entity_types::GIANT_BAT && me.y >= 18)
     {
-        me.vx = random_range(rng, -1, 2) as i8;
-        me.vy = random_range(rng, -1, 2) as i8;
+        me.vx = rng.range(-1, 2) as i8;
+        me.vy = rng.range(-1, 2) as i8;
 
         // Did both end up zero? That means the bat will rest, don't
         // want that.

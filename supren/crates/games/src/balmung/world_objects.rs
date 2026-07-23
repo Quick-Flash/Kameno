@@ -48,7 +48,6 @@ use super::camera::Camera;
 use super::effect::Effect;
 use super::mob::{Mob, MobKind};
 use super::player::heart_new;
-use super::rng;
 use super::tic80::Tic80;
 use super::util;
 use crate::rng::XorShift64;
@@ -380,16 +379,16 @@ pub fn checkpoint_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
 pub fn breakable_new(sp: u8, x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     let mut m = Mob::new(
         MobKind::Breakable(sp),
-        x + rng::random_int(rng, -1, 1) as f32,
-        y + rng::random_int(rng, -1, 1) as f32,
+        x + rng.range_inclusive(-1, 1) as f32,
+        y + rng.range_inclusive(-1, 1) as f32,
     );
     m.health = 1;
     m.w = 6;
     m.h = 6;
     m.soul = 0;
-    if rng::random_int1(rng, 5) == 1 {
+    if rng.one_to(5) == 1 {
         m.val = 5;
-        if rng::random_int1(rng, 10) == 1 {
+        if rng.one_to(10) == 1 {
             m.val = 15;
         }
     }

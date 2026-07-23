@@ -27,7 +27,6 @@ use super::camera::Camera;
 use super::effect::{Effect, EffectKind};
 use super::mob::{Mob, MobKind, STATE_ATTACK, STATE_IDLE, STATE_WALK};
 use super::projectile::{Projectile, ProjectileKind, fire_at_player, projectile_dir};
-use super::rng;
 use super::tic80::Tic80;
 use super::util;
 
@@ -40,7 +39,7 @@ pub fn imp_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     m.health = 24;
     m.stun_amt = Some(30);
     m.spd = 0.5;
-    if rng::random_int1(rng, 2) == 1 {
+    if rng.one_to(2) == 1 {
         m.val = 5;
     }
     m.dmg = 7;
@@ -83,11 +82,11 @@ pub fn imp_update(
             if m.sees_player(tic, player_x, player_y) {
                 if m.state == STATE_IDLE {
                     m.state = STATE_WALK;
-                    m.state_timer = rng::random_int(rng, 30, 60);
+                    m.state_timer = rng.range_inclusive(30, 60);
                 }
                 m.target_x = player_x;
                 m.target_y = player_y;
-            } else if m.state == STATE_WALK && rng::random_int(rng, 1, 100) < 10 {
+            } else if m.state == STATE_WALK && rng.range_inclusive(1, 100) < 10 {
                 m.state = STATE_IDLE;
             }
         }
@@ -117,7 +116,7 @@ pub fn imp_update(
             }
             if m.state_timer <= 0 {
                 m.state = STATE_WALK;
-                m.state_timer = rng::random_int(rng, 60, 120);
+                m.state_timer = rng.range_inclusive(60, 120);
                 m.stun = 20;
                 let dir = m.dir as usize;
                 let mut attack = projectile_dir(
@@ -170,7 +169,7 @@ pub fn mino_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     m.dmg = 5;
     m.sp = 352;
     m.asp = 292;
-    if rng::random_int1(rng, 3) == 1 {
+    if rng.one_to(3) == 1 {
         m.val = 10;
     }
     m
@@ -207,11 +206,11 @@ pub fn mino_update(
             if m.sees_player(tic, player_x, player_y) {
                 if m.state == STATE_IDLE {
                     m.state = STATE_WALK;
-                    m.state_timer = rng::random_int(rng, 30, 60);
+                    m.state_timer = rng.range_inclusive(30, 60);
                 }
                 m.target_x = player_x;
                 m.target_y = player_y;
-            } else if m.state == STATE_WALK && rng::random_int(rng, 1, 100) < 10 {
+            } else if m.state == STATE_WALK && rng.range_inclusive(1, 100) < 10 {
                 m.state = STATE_IDLE;
             }
         }
@@ -239,7 +238,7 @@ pub fn mino_update(
             m.face_point(player_x, player_y);
             if m.state_timer <= 0 {
                 m.state = STATE_WALK;
-                m.state_timer = rng::random_int(rng, 30, 60);
+                m.state_timer = rng.range_inclusive(30, 60);
                 if dist < 120.0 {
                     m.stun = 40;
                     let mut attack = fire_at_player(m.x, m.y - 5.0, player_x, player_y, 1.0);
@@ -439,7 +438,7 @@ pub fn sentinel_update(
         m.update_timer();
         if m.state == STATE_IDLE && dist < 60.0 {
             m.state = STATE_WALK;
-            m.dir = rng::random_int(rng, 0, 7) as u8;
+            m.dir = rng.range_inclusive(0, 7) as u8;
             m.state_timer = 60;
         }
         if dist > 120.0 {
@@ -451,7 +450,7 @@ pub fn sentinel_update(
                 m.state = STATE_ATTACK;
                 m.state_timer = 50;
                 tic.sfx(9);
-                let dir = rng::random_float(rng) * 2.0 * PI;
+                let dir = rng.float01() * 2.0 * PI;
                 let cc = util::cos(dir) * 50.0;
                 let ss = util::sin(dir) * 50.0;
                 m.tx1 = player_x + cc;
@@ -470,8 +469,8 @@ pub fn sentinel_update(
                 m.state_timer = 1;
                 m.attackid = 1;
             } else {
-                m.state_timer = rng::random_int(rng, 80, 120);
-                m.dir = rng::random_int(rng, 0, 7) as u8;
+                m.state_timer = rng.range_inclusive(80, 120);
+                m.dir = rng.range_inclusive(0, 7) as u8;
                 m.attackid = 0;
             }
         }

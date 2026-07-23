@@ -81,7 +81,7 @@ impl Game2048 {
         if n == 0 {
             return;
         }
-        let (r, c) = empty[self.rng.next_random() % n];
+        let (r, c) = empty[self.rng.bounded(n)];
         self.board[r][c] = if self.rng.next_random().is_multiple_of(10) {
             4
         } else {

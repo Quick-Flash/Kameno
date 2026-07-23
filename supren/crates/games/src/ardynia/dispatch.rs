@@ -44,7 +44,6 @@ use super::entity::Entity;
 use super::entity_types::{self, EntityType};
 use super::game::{Game, MAX_ENTITIES, ROOM_WIDTH_PX};
 use super::player::{MAX_PLAYER_ENTITIES, Player};
-use super::rng::random_range;
 use super::state::ArdyniaSaveData;
 
 /// ardynia:src/entity.cpp:13 itemDropItems
@@ -59,7 +58,7 @@ const ITEM_DROP_ITEMS: [EntityType; 3] =
 /// ardynia:src/entity.cpp:159-164
 fn resolve_item_drop(game: &mut Game, save: &ArdyniaSaveData) -> EntityType {
     let max_roll: i32 = if save.num_acquired_items > 1 { 3 } else { 2 };
-    let dice_roll = random_range(&mut game.rng, 0, max_roll) as usize;
+    let dice_roll = game.rng.range(0, max_roll) as usize;
     ITEM_DROP_ITEMS[dice_roll]
 }
 

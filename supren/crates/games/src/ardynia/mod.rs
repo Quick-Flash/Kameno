@@ -29,7 +29,6 @@ pub mod map;
 pub mod overworld_data;
 pub mod player;
 pub mod render;
-pub mod rng;
 pub mod session;
 pub mod sprites;
 pub mod state;

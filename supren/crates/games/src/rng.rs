@@ -2,9 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::tetris::RandomGenerator;
+/// Trait for types that produce pseudo-random `usize` values.
+/// Implemented by [`XorShift64`].
+pub trait RandomGenerator {
+    fn next_random(&mut self) -> usize;
 
-/// xorshift64 PRNG — small, no-dep randomness for piece selection.
+    /// Pseudo-random value in `[0, n)`. Equivalent to `next_random() % n`.
+    fn bounded(&mut self, n: usize) -> usize {
+        self.next_random() % n
+    }
+}
+
+/// xorshift64 PRNG — small, no-dep randomness for games.
 /// Not cryptographic; seeded from uptime at game start.
 pub struct XorShift64 {
     state: u64,
@@ -17,6 +26,26 @@ impl XorShift64 {
             state: seed | 1,
         }
     }
+
+    /// Arduino-style `random(min, max)` — `min` inclusive, `max` exclusive.
+    pub fn range(&mut self, min: i32, max: i32) -> i32 {
+        min + self.bounded((max - min) as usize) as i32
+    }
+
+    /// Lua-style `math.random(m, n)` — both ends inclusive.
+    pub fn range_inclusive(&mut self, lo: i32, hi: i32) -> i32 {
+        self.range(lo, hi + 1)
+    }
+
+    /// Lua-style `math.random(n)` — `1..=n` inclusive.
+    pub fn one_to(&mut self, n: i32) -> i32 {
+        self.range_inclusive(1, n)
+    }
+
+    /// Lua-style `math.random()` — float in `[0.0, 1.0)`.
+    pub fn float01(&mut self) -> f32 {
+        self.bounded(1_000_000) as f32 / 1_000_000.0
+    }
 }
 
 impl RandomGenerator for XorShift64 {
@@ -27,5 +56,46 @@ impl RandomGenerator for XorShift64 {
         x ^= x << 17;
         self.state = x;
         x as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_stays_within_min_inclusive_max_exclusive() {
+        let mut rng = XorShift64::new(42);
+        for _ in 0..500 {
+            let v = rng.range(5, 10);
+            assert!((5..10).contains(&v));
+        }
+    }
+
+    #[test]
+    fn range_inclusive_stays_within_both_inclusive_bounds() {
+        let mut rng = XorShift64::new(42);
+        for _ in 0..500 {
+            let v = rng.range_inclusive(30, 60);
+            assert!((30..=60).contains(&v));
+        }
+    }
+
+    #[test]
+    fn one_to_stays_within_one_to_n() {
+        let mut rng = XorShift64::new(7);
+        for _ in 0..500 {
+            let v = rng.one_to(2);
+            assert!((1..=2).contains(&v));
+        }
+    }
+
+    #[test]
+    fn float01_stays_in_zero_one_range() {
+        let mut rng = XorShift64::new(1);
+        for _ in 0..500 {
+            let v = rng.float01();
+            assert!((0.0..1.0).contains(&v));
+        }
     }
 }

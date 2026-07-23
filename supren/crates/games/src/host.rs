@@ -467,7 +467,13 @@ impl GamesHost {
     /// already in is a no-op (whatever run was in progress stays as-is);
     /// switching to a different game constructs that game's live state
     /// fresh, discarding the old game's in-progress run.
-    pub fn enter_game(&mut self, game: GameId) {
+    ///
+    /// `now_ms` is the current wall-clock time, used to seed the RNG for
+    /// self-managed games (Ardynia, Balmung, JustOneBoss, Celeste, Celeste2)
+    /// that construct their full game state at this point. Standard games
+    /// (Tetris, Snake, etc.) are seeded later, when the player presses
+    /// Start in the game's own menu, via `SessionContext::seed`.
+    pub fn enter_game(&mut self, game: GameId, now_ms: u64) {
         if self.active_game == Some(game) {
             return;
         }
@@ -485,20 +491,26 @@ impl GamesHost {
                 ActiveGame::BlockDude(crate::blockdude::session::BlockDudeLive::new())
             }
             GameId::Tetris => ActiveGame::Tetris(crate::tetris::lifecycle::TetrisLive::new()),
-            GameId::Celeste => ActiveGame::Celeste(crate::celeste::session::CelesteLive::new()),
-            GameId::Celeste2 => ActiveGame::Celeste2(crate::celeste2::session::Celeste2Live::new()),
+            GameId::Celeste => {
+                ActiveGame::Celeste(crate::celeste::session::CelesteLive::new(now_ms as u32))
+            }
+            GameId::Celeste2 => {
+                ActiveGame::Celeste2(crate::celeste2::session::Celeste2Live::new(now_ms as u32))
+            }
             GameId::Arduventure => ActiveGame::Arduventure(
                 crate::arduventure::session::ArduventureLive::new(&self.persisted.arduventure),
             ),
             GameId::Ardynia => ActiveGame::Ardynia(crate::ardynia::session::ArdyniaLive::new(
                 &self.persisted.ardynia,
+                now_ms,
             )),
-            GameId::Balmung => {
-                ActiveGame::Balmung(crate::balmung::BalmungLive::new(&self.persisted.balmung))
-            }
+            GameId::Balmung => ActiveGame::Balmung(crate::balmung::BalmungLive::new(
+                &self.persisted.balmung,
+                now_ms,
+            )),
             GameId::JustOneBoss => {
                 ActiveGame::JustOneBoss(crate::just_one_boss::session::JustOneBossLive::new(
-                    0,
+                    now_ms,
                     &self.persisted.just_one_boss,
                 ))
             }
@@ -1317,7 +1329,7 @@ mod enter_game_tests {
     #[test]
     fn entering_balmung_actually_starts_the_session() {
         let mut host = GamesHost::new();
-        host.enter_game(GameId::Balmung);
+        host.enter_game(GameId::Balmung, 0);
         let ActiveGame::Balmung(live) = &host.active else {
             panic!("expected ActiveGame::Balmung after enter_game(Balmung)");
         };
@@ -1331,10 +1343,10 @@ mod enter_game_tests {
     fn raw_game_content_rows_exclude_letterbox_bars() {
         let mut host = GamesHost::new();
 
-        host.enter_game(GameId::Ardynia);
+        host.enter_game(GameId::Ardynia, 0);
         assert_eq!(host.content_rows(240, 320), Some((96, 224)));
 
-        host.enter_game(GameId::Balmung);
+        host.enter_game(GameId::Balmung, 0);
         assert_eq!(host.content_rows(240, 320), Some((72, 248)));
     }
 }

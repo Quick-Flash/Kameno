@@ -16,7 +16,7 @@ impl GamePlugin for UncleWorm {
     type Options = UncleWormOptions;
 
     fn new_session(ctx: SessionContext, opts: &UncleWormOptions) -> Self {
-        UncleWorm::with_speed(ctx.now_ms, opts.speed)
+        UncleWorm::with_speed(ctx.seed, opts.speed)
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {

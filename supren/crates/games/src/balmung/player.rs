@@ -36,7 +36,6 @@ use super::camera::Camera;
 use super::data;
 use super::effect::{Effect, EffectKind};
 use super::mob::{Mob, MobKind};
-use super::rng;
 use super::tic80::Tic80;
 use super::util;
 use crate::rng::XorShift64;
@@ -123,8 +122,8 @@ pub fn player_update(
     m.base_update(tic, frame);
     if m.curse > 0 && frame.is_multiple_of(5) {
         spawn_effect(Effect::curse(
-            m.x + rng::random_int(rng, -2, 2) as f32,
-            m.y + rng::random_int(rng, -8, -4) as f32,
+            m.x + rng.range_inclusive(-2, 2) as f32,
+            m.y + rng.range_inclusive(-8, -4) as f32,
             rng,
         ));
         let tile = m.current_tile(tic) as u8;
@@ -277,7 +276,7 @@ pub fn player_update(
 /// source's own `Drop` base constructor, specialized per-kind only in
 /// `sp`/`v`/`OnPickup`).
 fn drop_new(kind: EffectKind, x: f32, y: f32, rng: &mut XorShift64) -> Effect {
-    Effect::new(kind, x, y, rng::random_int(rng, 30, 120))
+    Effect::new(kind, x, y, rng.range_inclusive(30, 120))
 }
 
 /// balmung.lua:752-761 `Heart(x,y)`.
@@ -302,8 +301,8 @@ pub fn drop_coins(x: f32, y: f32, amt: i32, rng: &mut XorShift64, mut spawn: imp
     while amt > 40 {
         spawn(coin_new(
             EffectKind::CoinLarge,
-            x + rng::random_int(rng, -3, 3) as f32,
-            y + rng::random_int(rng, -3, 3) as f32,
+            x + rng.range_inclusive(-3, 3) as f32,
+            y + rng.range_inclusive(-3, 3) as f32,
             rng,
         ));
         amt -= 25;
@@ -311,8 +310,8 @@ pub fn drop_coins(x: f32, y: f32, amt: i32, rng: &mut XorShift64, mut spawn: imp
     while amt > 7 {
         spawn(coin_new(
             EffectKind::CoinMedium,
-            x + rng::random_int(rng, -3, 3) as f32,
-            y + rng::random_int(rng, -3, 3) as f32,
+            x + rng.range_inclusive(-3, 3) as f32,
+            y + rng.range_inclusive(-3, 3) as f32,
             rng,
         ));
         amt -= 5;
@@ -320,8 +319,8 @@ pub fn drop_coins(x: f32, y: f32, amt: i32, rng: &mut XorShift64, mut spawn: imp
     for _ in 0..amt {
         spawn(coin_new(
             EffectKind::CoinSmall,
-            x + rng::random_int(rng, -3, 3) as f32,
-            y + rng::random_int(rng, -3, 3) as f32,
+            x + rng.range_inclusive(-3, 3) as f32,
+            y + rng.range_inclusive(-3, 3) as f32,
             rng,
         ));
     }
@@ -473,7 +472,7 @@ pub fn player_attack(
             ));
             if m.health <= 0 {
                 drop_coins(m.x, m.y, m.val, rng, &mut spawn_effect);
-                if rng::random_int1(rng, 10) == 1 {
+                if rng.one_to(10) == 1 {
                     spawn_effect(heart_new(m.x, m.y, rng));
                 }
             }

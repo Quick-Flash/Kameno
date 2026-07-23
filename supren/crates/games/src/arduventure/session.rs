@@ -72,7 +72,7 @@ impl ArduventureLive {
     /// Seeded from the persisted save-slot cache — Arduventure applies it
     /// once, at construction (see the module doc for why).
     pub fn new(p: &ArduventureSaveSlots) -> Self {
-        let mut game = ArduventureGame::new_session(SessionContext { now_ms: 0 }, &());
+        let mut game = ArduventureGame::new_session(SessionContext { now_ms: 0, seed: 0 }, &());
         game.set_loaded_saves(*p);
         Self { game }
     }

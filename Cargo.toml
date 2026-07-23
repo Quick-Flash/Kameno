@@ -25,7 +25,7 @@ edition = "2024"
 
 [workspace.dependencies]
 critical-section = "1.2.0"
-defmt = "1.0.1"
+defmt = "1.1.1"
 embassy-time = { version = "0.5.1" }
 embassy-sync = "0.8.0"
 embedded-graphics = "0.8.2"

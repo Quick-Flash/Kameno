@@ -40,7 +40,12 @@ pub struct GameControls {
 /// What a game needs from the framework to create a session.
 #[derive(Copy, Clone)]
 pub struct SessionContext {
+    /// Current wall-clock time, for physics / timing (gravity, lock delay, etc.).
     pub now_ms: u64,
+    /// RNG seed for this run. By default the framework sets this to `now_ms` so
+    /// each new run is unique; a future "pick your seed" feature will override it
+    /// without touching `now_ms` so timing stays correct.
+    pub seed: u64,
 }
 
 /// What the game tells the framework after handling input or a tick.

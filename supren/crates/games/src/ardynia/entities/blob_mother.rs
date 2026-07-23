@@ -6,7 +6,6 @@
 
 use crate::ardynia::entity::{Direction, Entity, HEIGHT, MIRROR_HORIZONTAL, WIDTH};
 use crate::ardynia::entity_types::{self, EntityType};
-use crate::ardynia::rng::random_range;
 use crate::rng::XorShift64;
 
 /// Bounces diagonally around the top portion of the room, spawning a
@@ -76,7 +75,7 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64)
         me.undo_move();
     }
 
-    if random_range(rng, 0, 50) == 0 {
+    if rng.range(0, 50) == 0 {
         entity_types::BLOB
     } else {
         entity_types::UNSET

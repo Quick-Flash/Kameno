@@ -14,8 +14,8 @@ use crate::game2048::Game2048;
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
-use crate::ui::MenuNav;
 use crate::scores::{HighScores, ScoreEntry};
+use crate::ui::MenuNav;
 
 use super::menu as g2048_menu;
 
@@ -273,7 +273,10 @@ impl Game2048Live {
     // ── Helpers ──────────────────────────────────────────────────────
 
     fn start_game(&mut self, now_ms: u64) {
-        let ctx = SessionContext { now_ms };
+        let ctx = SessionContext {
+            now_ms,
+            seed: now_ms,
+        };
         self.game = Some(Game2048::new_session(ctx, &()));
         self.page = Page::Play;
         self.hs_your_score = None;

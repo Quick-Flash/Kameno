@@ -6,7 +6,6 @@
 
 use crate::ardynia::entity::{Entity, HEIGHT, WIDTH, util};
 use crate::ardynia::entity_types::{self, EntityType};
-use crate::ardynia::rng::random_range;
 use crate::ardynia::state::ArdyniaSaveData;
 use crate::rng::XorShift64;
 
@@ -56,7 +55,7 @@ pub fn update(
 
     if me.duration == 0 {
         me.duration = (16 / factor) as u8;
-        let roll = random_range(rng, 0, SKELETON_VEL_COUNT) as usize;
+        let roll = rng.range(0, SKELETON_VEL_COUNT) as usize;
         let (base_vx, base_vy) = SKELETON_VEL_TABLE[roll];
         me.vx = (base_vx as i16 * factor) as i8;
         me.vy = (base_vy as i16 * factor) as i8;

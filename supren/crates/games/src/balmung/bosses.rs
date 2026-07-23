@@ -44,7 +44,6 @@ use super::effect::{Effect, EffectKind};
 use super::enemies::{blast_new, line_blast_new, line_blast2_new};
 use super::mob::{Mob, MobKind, STATE_ATTACK, STATE_DYING, STATE_IDLE, STATE_WALK};
 use super::projectile::{Projectile, fire_at_player, fire_at_point, projectile_dir};
-use super::rng;
 use super::tic80::Tic80;
 use super::util;
 
@@ -145,7 +144,7 @@ pub fn golem_update(
         }
         if m.state == STATE_ATTACK {
             if m.state_timer <= 0 {
-                m.dir = rng::random_int(rng, 0, 7) as u8;
+                m.dir = rng.range_inclusive(0, 7) as u8;
                 m.state = STATE_WALK;
                 m.state_timer = 60;
             }
@@ -154,8 +153,8 @@ pub fn golem_update(
                     if m.state_timer == 110 {
                         tic.sfx(9);
                         let half = (dist / 2.0) as i32;
-                        m.target_x = player_x + rng::random_int(rng, -half, half) as f32;
-                        m.target_y = player_y + rng::random_int(rng, -half, half) as f32;
+                        m.target_x = player_x + rng.range_inclusive(-half, half) as f32;
+                        m.target_y = player_y + rng.range_inclusive(-half, half) as f32;
                         m.face_point(m.target_x, m.target_y);
                     } else if m.state_timer < 80 && (m.state_timer % 6 == 1) {
                         let dx = m.target_x - m.x;
@@ -164,8 +163,8 @@ pub fn golem_update(
                         let (dx, dy) = (dx / d, dy / d);
                         let adist = (90 - m.state_timer) as f32;
                         let mut b = blast_new(
-                            m.x + dx * adist + rng::random_int(rng, -4, 4) as f32,
-                            m.y + dy * adist + rng::random_int(rng, -4, 4) as f32,
+                            m.x + dx * adist + rng.range_inclusive(-4, 4) as f32,
+                            m.y + dy * adist + rng.range_inclusive(-4, 4) as f32,
                         );
                         b.damage = 7;
                         tic.sfx(10);
@@ -210,7 +209,7 @@ pub fn golem_update(
             if m.state_timer <= 0 {
                 m.state = STATE_ATTACK;
                 m.state_timer = 180;
-                m.attackid = rng::random_int(rng, 0, 2);
+                m.attackid = rng.range_inclusive(0, 2);
             }
         }
     } else if m.health <= 0 && m.state != STATE_DYING {
@@ -234,8 +233,8 @@ pub fn golem_update(
         if frame.is_multiple_of(9) {
             spawn_effect(Effect::new(
                 EffectKind::Hit,
-                m.x + rng::random_int(rng, -8, 8) as f32,
-                m.y + rng::random_int(rng, -12, 4) as f32,
+                m.x + rng.range_inclusive(-8, 8) as f32,
+                m.y + rng.range_inclusive(-12, 4) as f32,
                 11,
             ));
         }
@@ -322,8 +321,8 @@ pub fn golem_draw(
 /// balmung.lua:1841-1850 `Leaf(x,y)`.
 pub fn leaf_new(x: f32, y: f32, rng: &mut XorShift64) -> Effect {
     let mut e = Effect::new(EffectKind::Leaf, x, y, 10);
-    e.dx = (rng::random_float(rng) - 0.5) * 0.2;
-    e.dy = (rng::random_float(rng) - 0.8) * 0.2;
+    e.dx = (rng.float01() - 0.5) * 0.2;
+    e.dy = (rng.float01() - 0.8) * 0.2;
     e
 }
 
@@ -444,8 +443,8 @@ pub fn arrow_barrage_update(
 ) {
     if e.life % 12 == 1 {
         spawn(falling_arrow_new(
-            player_x + rng::random_int(rng, -30, 30) as f32,
-            player_y + rng::random_int(rng, -30, 30) as f32,
+            player_x + rng.range_inclusive(-30, 30) as f32,
+            player_y + rng.range_inclusive(-30, 30) as f32,
         ));
     }
     if e.life % 80 == 40 {
@@ -509,12 +508,12 @@ pub fn archer_boss_update(
                 m.move_around_obstacles(tic, frame, 0.25);
             }
             if st == 60 {
-                m.dir = rng::random_int(rng, 0, 7) as u8;
+                m.dir = rng.range_inclusive(0, 7) as u8;
             }
             if st <= 0 {
                 m.state = STATE_ATTACK;
                 m.state_timer = 180;
-                m.attackid = rng::random_int(rng, 0, 1);
+                m.attackid = rng.range_inclusive(0, 1);
             }
             // balmung.lua:2003-2034 `ArcherBoss.Draw`'s grass-camouflage
             // leaf spawn — moved here from `archer_boss_draw` (see that
@@ -524,8 +523,8 @@ pub fn archer_boss_update(
             if super::data::is_grass(m.current_tile(tic) as u8) && frame.is_multiple_of(15) {
                 for _ in 0..4 {
                     spawn_effect(leaf_new(
-                        m.x + rng::random_int(rng, -3, 3) as f32,
-                        m.y + rng::random_int(rng, -3, 3) as f32,
+                        m.x + rng.range_inclusive(-3, 3) as f32,
+                        m.y + rng.range_inclusive(-3, 3) as f32,
                         rng,
                     ));
                 }
@@ -560,7 +559,7 @@ pub fn archer_boss_update(
                 }
             }
             if st <= 0 {
-                m.dir = rng::random_int(rng, 0, 7) as u8;
+                m.dir = rng.range_inclusive(0, 7) as u8;
                 m.state = STATE_WALK;
                 m.state_timer = 90;
             }
@@ -727,7 +726,7 @@ pub fn arcane_boss_update(
         } else if m.state == STATE_ATTACK {
             if m.state_timer <= 0 {
                 m.state = STATE_WALK;
-                m.dir = rng::random_int(rng, 0, 7) as u8;
+                m.dir = rng.range_inclusive(0, 7) as u8;
                 m.state_timer = 80;
             }
             if m.attackid == 0 {
@@ -749,11 +748,11 @@ pub fn arcane_boss_update(
                 && (m.state_timer == 75 || (m.state_timer == 20 && m.health < 200))
             {
                 tic.sfx(14);
-                let dire = rng::random_int1(rng, 2) == 1;
+                let dire = rng.one_to(2) == 1;
                 if dire {
                     spawn_effect(lerp_proj_new(m.x, m.y, player_x, player_y));
                 }
-                let cross = rng::random_int1(rng, 2) == 1;
+                let cross = rng.one_to(2) == 1;
                 let (p1, p2) = if cross {
                     (
                         (player_x - 80.0, player_y, 160.0, 0.0),
@@ -777,7 +776,7 @@ pub fn arcane_boss_update(
             m.move_around_obstacles(tic, frame, 0.25);
             if m.state_timer <= 0 {
                 m.state = STATE_ATTACK;
-                m.attackid = rng::random_int(rng, 0, 1);
+                m.attackid = rng.range_inclusive(0, 1);
                 m.target_x = player_x;
                 m.target_y = player_y;
                 m.state_timer = 120;
@@ -806,8 +805,8 @@ pub fn arcane_boss_update(
     if m.state == STATE_DYING && m.state_timer > 0 && frame.is_multiple_of(9) {
         spawn_effect(Effect::new(
             EffectKind::Hit,
-            m.x + rng::random_int(rng, -8, 8) as f32,
-            m.y + rng::random_int(rng, -12, 4) as f32,
+            m.x + rng.range_inclusive(-8, 8) as f32,
+            m.y + rng.range_inclusive(-12, 4) as f32,
             11,
         ));
     }
@@ -932,7 +931,7 @@ pub fn siegfried_update(
                 tic.sfx(14);
                 m.state = STATE_ATTACK;
                 m.state_timer = 100;
-                m.attackid = rng::random_int(rng, 0, 2);
+                m.attackid = rng.range_inclusive(0, 2);
             }
         } else if m.state == STATE_ATTACK {
             if m.attackid == 0 {
@@ -967,7 +966,7 @@ pub fn siegfried_update(
                 m.move_around_obstacles(tic, frame, spd);
             } else if m.attackid == 1 {
                 if st > 40 && st < 80 && st % 7 == 0 {
-                    let dd = rng::random_float(rng) * 6.29;
+                    let dd = rng.float01() * 6.29;
                     spawn_effect(line_blast_new(
                         m.x,
                         m.y,
@@ -1001,7 +1000,7 @@ pub fn siegfried_update(
                     m.two = true;
                     m.state = STATE_WALK;
                     m.state_timer = 90;
-                    m.dir = rng::random_int(rng, 0, 7) as u8;
+                    m.dir = rng.range_inclusive(0, 7) as u8;
                 }
             }
         }

@@ -91,10 +91,22 @@ impl TetrisSession {
     }
 
     pub fn with_options(now_ms: u64, opts: TetrisOptions, mode: GameMode) -> Self {
+        Self::with_options_seeded(now_ms, now_ms, opts, mode)
+    }
+
+    /// Like `with_options` but allows the RNG seed to differ from the wall-clock
+    /// start time — used by `GamePlugin::new_session` so a future "fixed seed"
+    /// feature can override the seed without affecting timing.
+    pub fn with_options_seeded(
+        now_ms: u64,
+        seed: u64,
+        opts: TetrisOptions,
+        mode: GameMode,
+    ) -> Self {
         let opts = opts.sanitized();
         Self {
             game: Tetris::with_options(
-                XorShift64::new(now_ms),
+                XorShift64::new(seed),
                 opts.start_level,
                 opts.garbage_height,
             ),

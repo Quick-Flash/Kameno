@@ -627,7 +627,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 if idx == alt_games::ITEM_COUNT - 1 {
                     self.menu_system.goto_page(MenuState::Menu);
                 } else {
-                    self.games_host.enter_game(alt_games::DESTINATIONS[idx]);
+                    self.games_host
+                        .enter_game(alt_games::DESTINATIONS[idx], Instant::now().as_millis());
                     self.menu_system.goto_page(MenuState::GamePlay);
                     self.games_focus.clear_focus();
                 }
@@ -2154,7 +2155,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::Games => {
                     if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
                         if let games_menu::Dest::Game(game) = dest {
-                            self.games_host.enter_game(game);
+                            self.games_host.enter_game(game, Instant::now().as_millis());
                             self.menu_system.goto_page(MenuState::GamePlay);
                         } else {
                             self.menu_system.goto_page(MenuState::Menu);

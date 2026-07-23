@@ -17,10 +17,7 @@
 //! whenever it's changed since the last drain, for the display task to
 //! write to flash.
 //!
-//! RNG seeding still uses a fixed constant rather than a wall-clock
-//! timestamp (`BalmungLive::new` has no `now_ms` available at
-//! construction, unlike `tick`) — a minor, bounded gap, not a
-//! fidelity/correctness issue. Also see `game.rs`'s module doc for the
+//! Also see `game.rs`'s module doc for the
 //! font-rendering and other documented gaps.
 
 use crate::host::{HostRequest, UpdateOutput};
@@ -41,7 +38,6 @@ pub mod physics;
 pub mod player;
 pub mod projectile;
 pub mod renderer;
-pub mod rng;
 pub mod save;
 pub mod tic80;
 pub mod util;
@@ -158,14 +154,11 @@ impl BalmungLive {
     /// Balmung(BalmungLive::new(..))` assignment already landed) — never
     /// on a local returned from `new` and then moved again. See
     /// `GamesHost::enter_game`'s `Balmung` arm for the real usage.
-    pub fn new(save: &BalmungSaveData) -> Self {
-        // TODO: seed from a real entropy/wall-clock source once one's
-        // available at construction time (`now_ms` only reaches `tick`,
-        // not `new` — see the module doc).
+    pub fn new(save: &BalmungSaveData, seed: u64) -> Self {
         Self {
             tic_state: renderer::Tic80State::new(),
             last_saved: *save,
-            session: game::GameSession::new(*save, 1),
+            session: game::GameSession::new(*save, seed),
             buttons: 0,
             next_tick_ms: None,
             dirty_state: [None, None],
@@ -543,7 +536,7 @@ mod render_impl {
         #[test]
         fn first_draw_of_each_buffer_is_full_range() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             let mut buf0 = [0u8; BUF_LEN];
             let mut buf1 = [0u8; BUF_LEN];
@@ -558,7 +551,7 @@ mod render_impl {
         #[test]
         fn prepared_frame_commits_dirty_state_once() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
@@ -583,7 +576,7 @@ mod render_impl {
         #[test]
         fn overview_map_dirties_full_once_then_only_new_row() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             live.session.state = crate::balmung::game::GameState::Map;
             live.session.state_timer = 10;
@@ -609,7 +602,7 @@ mod render_impl {
         #[test]
         fn stationary_camera_and_stable_day_night_narrows_range_on_repeat_draw() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
@@ -625,7 +618,7 @@ mod render_impl {
         #[test]
         fn camera_movement_forces_full_range_again() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
@@ -642,7 +635,7 @@ mod render_impl {
         #[test]
         fn rendered_palette_change_forces_full_range_with_stationary_camera() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
@@ -662,7 +655,7 @@ mod render_impl {
         #[test]
         fn animated_tile_in_view_forces_full_range_even_when_stationary() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf = [0u8; BUF_LEN];
@@ -682,7 +675,7 @@ mod render_impl {
         #[test]
         fn unchanged_animated_tile_phase_uses_narrow_strip_damage() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             {
@@ -702,7 +695,7 @@ mod render_impl {
         #[test]
         fn buffers_are_tracked_independently() {
             let save = BalmungSaveData::default();
-            let mut live = BalmungLive::new(&save);
+            let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
             let mut buf0 = [0u8; BUF_LEN];
@@ -737,7 +730,7 @@ mod tests {
     fn new_seeds_session_from_persisted_save() {
         let mut save = BalmungSaveData::default();
         save.money = 42;
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         assert_eq!(live.session.save.money, 42);
     }
@@ -745,7 +738,7 @@ mod tests {
     #[test]
     fn take_pending_save_drains_only_on_change() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         assert!(
             live.take_pending_save().is_none(),
@@ -763,7 +756,7 @@ mod tests {
     #[test]
     fn handle_input_back_requests_quit() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         let mut c = GameControls::default();
         c.back = ButtonAction::Pressed;
@@ -774,7 +767,7 @@ mod tests {
     #[test]
     fn handle_input_maps_dpad_and_buttons_into_tic80_bitmask() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         let mut c = GameControls::default();
         c.raw.right = true;
@@ -786,7 +779,7 @@ mod tests {
     #[test]
     fn input_edge_waits_for_an_actual_game_tick() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         live.tick(0);
 
@@ -804,7 +797,7 @@ mod tests {
     #[test]
     fn tick_runs_without_panicking() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         let mut now_ms = 0u64;
         for _ in 0..120 {
@@ -816,7 +809,7 @@ mod tests {
     #[test]
     fn tick_advances_at_fixed_60hz_rate_independent_of_poll_rate() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         // Polling once at t=0 shouldn't yet advance any simulation frame
         // (the first call only establishes the deadline).
@@ -838,7 +831,7 @@ mod tests {
     #[test]
     fn tick_catches_up_after_a_stall_but_caps_and_resyncs() {
         let save = BalmungSaveData::default();
-        let mut live = BalmungLive::new(&save);
+        let mut live = BalmungLive::new(&save, 1);
         live.start();
         live.tick(0);
         let start_frame = live.session.frame;

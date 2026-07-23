@@ -132,12 +132,7 @@ impl Effect {
     /// balmung.lua:491-493 CurseEffect — base `Effect` with a randomized
     /// `life` in `[40,100]` (unlike `hit`/`wither`'s fixed lifespans).
     pub fn curse(x: f32, y: f32, rng: &mut crate::rng::XorShift64) -> Self {
-        Self::new(
-            EffectKind::Curse,
-            x,
-            y,
-            crate::balmung::rng::random_int(rng, 40, 100),
-        )
+        Self::new(EffectKind::Curse, x, y, rng.range_inclusive(40, 100))
     }
 }
 

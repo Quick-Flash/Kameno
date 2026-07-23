@@ -16,7 +16,7 @@ impl GamePlugin for Game2048 {
     type Options = ();
 
     fn new_session(ctx: SessionContext, _opts: &()) -> Self {
-        Game2048::new(ctx.now_ms)
+        Game2048::new(ctx.seed)
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {

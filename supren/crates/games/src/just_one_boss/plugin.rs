@@ -21,8 +21,7 @@ impl GamePlugin for JustOneBossGame {
     type Options = ();
 
     fn new_session(ctx: SessionContext, _opts: &()) -> Self {
-        // Use wall-clock time as seed for RNG variety.
-        JustOneBossGame::new(ctx.now_ms as u32)
+        JustOneBossGame::new(ctx.seed as u32)
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
@@ -90,7 +89,10 @@ mod tests {
 
     #[test]
     fn new_session_creates_game() {
-        let ctx = SessionContext { now_ms: 12345 };
+        let ctx = SessionContext {
+            now_ms: 12345,
+            seed: 12345,
+        };
         let game = JustOneBossGame::new_session(ctx, &());
         assert_eq!(game.stamp(), 0);
         assert!(!game.is_frozen());
@@ -98,7 +100,7 @@ mod tests {
 
     #[test]
     fn handle_input_maps_buttons() {
-        let ctx = SessionContext { now_ms: 0 };
+        let ctx = SessionContext { now_ms: 0, seed: 0 };
         let mut game = JustOneBossGame::new_session(ctx, &());
         let mut c = GameControls::default();
         c.raw.left = true;

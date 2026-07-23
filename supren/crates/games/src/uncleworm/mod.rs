@@ -205,7 +205,7 @@ impl UncleWorm {
         let mut attempts = 0;
         while count < n && attempts < n * 20 {
             attempts += 1;
-            let size = 3 + (self.rng.next_random() % 5) as i16; // 3..=7
+            let size = 3 + self.rng.bounded(5) as i16; // 3..=7
             let r = size * APPLE_SCALE;
             // Extra top margin: the apple has a stem/leaf above it and the
             // renderer's erase box reaches further up still, so keep all of
@@ -218,8 +218,8 @@ impl UncleWorm {
             if hi_x <= lo_x || hi_y <= lo_y {
                 continue;
             }
-            let cx = lo_x + (self.rng.next_random() % (hi_x - lo_x) as usize) as i16;
-            let cy = lo_y + (self.rng.next_random() % (hi_y - lo_y) as usize) as i16;
+            let cx = lo_x + self.rng.bounded((hi_x - lo_x) as usize) as i16;
+            let cy = lo_y + self.rng.bounded((hi_y - lo_y) as usize) as i16;
             let a = Apple { cx, cy, size };
             // Reject if it crowds an already-placed apple.
             let bad = self.apples[..count].iter().any(|o| {

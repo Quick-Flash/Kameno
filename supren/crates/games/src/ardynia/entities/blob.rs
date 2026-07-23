@@ -6,7 +6,6 @@
 
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
-use crate::ardynia::rng::random_range;
 use crate::rng::XorShift64;
 
 /// Rests most frames; roughly 1-in-61 frames, hops one step towards the
@@ -14,7 +13,7 @@ use crate::rng::XorShift64;
 ///
 /// ardynia:src/entities/blob.cpp:5 Blob::update
 pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64) -> EntityType {
-    if frame as i32 == random_range(rng, 0, 61) {
+    if frame as i32 == rng.range(0, 61) {
         me.move_towards_other_entity(player, 1);
         me.current_frame = 1;
         me.duration = 10;

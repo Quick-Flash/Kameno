@@ -117,16 +117,14 @@ pub struct Tetris<R: RandomGenerator> {
     rng: R,
 }
 
-pub trait RandomGenerator {
-    fn next_random(&mut self) -> usize;
-}
+pub use crate::rng::RandomGenerator;
 
 use crate::color::color_from_index;
 
 impl<R: RandomGenerator> Tetris<R> {
     pub fn new(mut rng: R) -> Self {
-        let first = TETROMINOS[rng.next_random() % 7];
-        let next = TETROMINOS[rng.next_random() % 7];
+        let first = TETROMINOS[rng.bounded(7)];
+        let next = TETROMINOS[rng.bounded(7)];
         let mut game = Tetris {
             board: [[None; BOARD_WIDTH]; BOARD_HEIGHT],
             current_piece: first,
@@ -156,7 +154,7 @@ impl<R: RandomGenerator> Tetris<R> {
         game.start_level = start_level.min(29);
         let rows = garbage_rows.min(BOARD_HEIGHT as u8 / 2) as usize;
         for y in (BOARD_HEIGHT - rows)..BOARD_HEIGHT {
-            let gap = game.rng.next_random() % BOARD_WIDTH;
+            let gap = game.rng.bounded(BOARD_WIDTH);
             for x in 0..BOARD_WIDTH {
                 if x != gap && game.rng.next_random().is_multiple_of(2) {
                     game.board[y][x] = Some(color_from_index(game.rng.next_random()));
@@ -357,7 +355,7 @@ impl<R: RandomGenerator> Tetris<R> {
             return;
         }
         self.current_piece = self.next_piece;
-        self.next_piece = TETROMINOS[self.rng.next_random() % 7];
+        self.next_piece = TETROMINOS[self.rng.bounded(7)];
         self.piece_pos = (3, 0);
         self.rot_flipped = false;
 

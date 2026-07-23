@@ -19,7 +19,6 @@
 use crate::ardynia::entity::{Direction, Entity, MIRROR_HORIZONTAL};
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
-use crate::ardynia::rng::random_range;
 use crate::rng::XorShift64;
 
 /// ardynia:src/entities/nemesis.h:9 NemesisMode — same variant order as
@@ -92,10 +91,10 @@ pub fn update(
             *mode = NemesisMode::Attacking;
         }
         NemesisMode::Teleport => {
-            let nx = random_range(rng, 0, 101) as i16;
-            let ny = random_range(rng, 0, 51) as i8;
+            let nx = rng.range(0, 101) as i16;
+            let ny = rng.range(0, 51) as i8;
             me.move_to(nx, ny, false);
-            me.stun_count = random_range(rng, 20, 61) as u8;
+            me.stun_count = rng.range(20, 61) as u8;
             me.took_damage_count = me.stun_count;
             *mode = NemesisMode::Pursue;
         }

@@ -10,6 +10,7 @@ use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::plugin::{GameControls, GamePlugin};
 use crate::scores::{HighScores, ScoreEntry};
+use crate::ui::MenuNav;
 
 use super::JustOneBossGame;
 use super::entity::EntityKind;
@@ -35,10 +36,9 @@ impl JustOneBossPersisted {
 pub struct JustOneBossLive {
     pub game: JustOneBossGame,
     paused: bool,
-    seeded_from_clock: bool,
-    /// Title menu cursor row. Reused as the pause-time equivalent isn't
+    /// Title menu cursor. Reused as the pause-time equivalent isn't
     /// needed — pause has its own fixed resume/quit binding.
-    title_menu_sel: usize,
+    title_nav: MenuNav,
     /// Whether "start" plays the tutorial intro (phase 0) or skips
     /// straight to the boss (phase 1). Only choosable once unlocked
     /// (`game.best_score > 0`); defaults to skipping once unlocked, since
@@ -69,8 +69,7 @@ impl JustOneBossLive {
         Self {
             game,
             paused: false,
-            seeded_from_clock: now_ms != 0,
-            title_menu_sel: 0,
+            title_nav: MenuNav::new(),
             intro_enabled: !unlocked,
             want_hard_mode: false,
             showing_scores: false,
@@ -150,18 +149,11 @@ impl JustOneBossLive {
         }
 
         let (items, count) = title_menu_items();
-        self.title_menu_sel = self.title_menu_sel.min(count - 1);
-
-        if c.up == ButtonAction::Pressed {
-            self.title_menu_sel = (self.title_menu_sel + count - 1) % count;
-            return HostRequest::None;
-        }
-        if c.down == ButtonAction::Pressed {
-            self.title_menu_sel = (self.title_menu_sel + 1) % count;
+        if self.title_nav.step(c, count) {
             return HostRequest::None;
         }
 
-        let item = items[self.title_menu_sel];
+        let item = items[self.title_nav.sel];
         let toggled = c.left == ButtonAction::Pressed || c.right == ButtonAction::Pressed;
         match item {
             TitleMenuItem::Intro if toggled => {
@@ -226,10 +218,6 @@ impl JustOneBossLive {
         if self.paused {
             return HostRequest::None;
         }
-        if !self.seeded_from_clock {
-            self.game.rng.srand(now_ms as u32);
-            self.seeded_from_clock = true;
-        }
         let mut pico8 = self.game.pico8;
         {
             let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut pico8);
@@ -280,7 +268,7 @@ mod render_impl {
             } else if self.is_on_title_screen() {
                 draw_title_menu(
                     &mut screen,
-                    self.title_menu_sel,
+                    self.title_nav.sel,
                     self.intro_enabled,
                     self.want_hard_mode,
                     self.showing_scores,

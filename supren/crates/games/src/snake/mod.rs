@@ -160,8 +160,8 @@ impl Snake {
         // the game isn't already won.
         loop {
             let cell = (
-                (self.rng.next_random() % self.width as usize) as i8,
-                (self.rng.next_random() % self.height as usize) as i8,
+                (self.rng.bounded(self.width as usize)) as i8,
+                (self.rng.bounded(self.height as usize)) as i8,
             );
             if !self.occupies(cell, self.len) {
                 self.food = cell;

@@ -37,7 +37,7 @@ impl GamePlugin for TetrisSession {
     type Options = TetrisSessionOptions;
 
     fn new_session(ctx: SessionContext, opts: &TetrisSessionOptions) -> Self {
-        TetrisSession::with_options(ctx.now_ms, opts.opts, opts.mode)
+        TetrisSession::with_options_seeded(ctx.now_ms, ctx.seed, opts.opts, opts.mode)
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {

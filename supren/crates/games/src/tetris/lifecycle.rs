@@ -12,11 +12,11 @@
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
-use crate::ui::MenuNav;
 use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
 use crate::tetris::options::TetrisOptions;
 use crate::tetris::plugin::TetrisSessionOptions;
 use crate::tetris::session::{GameMode, TetrisSession};
+use crate::ui::MenuNav;
 
 use super::menu as tetris_menu;
 use super::options::{ITEM_BACK as OPT_BACK, ITEM_COUNT as OPT_COUNT};
@@ -516,7 +516,10 @@ impl TetrisLive {
     // ── Helpers ──────────────────────────────────────────────────────
 
     fn start_game(&mut self, now_ms: u64, p: &TetrisPersisted) {
-        let ctx = SessionContext { now_ms };
+        let ctx = SessionContext {
+            now_ms,
+            seed: now_ms,
+        };
         let opts = TetrisSessionOptions {
             opts: p.options.val,
             mode: self.mode,

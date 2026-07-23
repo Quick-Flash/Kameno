@@ -2756,8 +2756,8 @@ mod tests {
         let other_idxs: [usize; 10] = core::array::from_fn(|_| {
             session
                 .spawn_mob(super::super::enemies::imp_new(
-                    crate::balmung::rng::random_int(&mut rng, 0, 300) as f32,
-                    crate::balmung::rng::random_int(&mut rng, 0, 300) as f32,
+                    rng.range_inclusive(0, 300) as f32,
+                    rng.range_inclusive(0, 300) as f32,
                     &mut rng,
                 ))
                 .expect("a free mob slot must exist")
@@ -2769,8 +2769,8 @@ mod tests {
 
         for _ in 0..20 {
             for &idx in &other_idxs {
-                session.mobs[idx].x = crate::balmung::rng::random_int(&mut rng, 0, 300) as f32;
-                session.mobs[idx].y = crate::balmung::rng::random_int(&mut rng, 0, 300) as f32;
+                session.mobs[idx].x = rng.range_inclusive(0, 300) as f32;
+                session.mobs[idx].y = rng.range_inclusive(0, 300) as f32;
             }
             let mut tic = Tic80Screen::with_target(
                 &mut state,

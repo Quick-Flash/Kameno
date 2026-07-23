@@ -16,10 +16,10 @@
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{GameControls, GamePlugin, SessionContext};
-use crate::ui::MenuNav;
 use crate::scores::{HighScores, ScoreEntry};
 use crate::snake::Snake;
 use crate::snake::options::SnakeOptions;
+use crate::ui::MenuNav;
 
 use super::menu as snake_menu;
 use super::options::{ITEM_BACK as OPT_BACK, ITEM_COUNT as OPT_COUNT};
@@ -417,7 +417,10 @@ impl SnakeLive {
     // ── Helpers ──────────────────────────────────────────────────────
 
     fn start_game(&mut self, now_ms: u64, p: &SnakePersisted) {
-        let ctx = SessionContext { now_ms };
+        let ctx = SessionContext {
+            now_ms,
+            seed: now_ms,
+        };
         self.game = Some(Snake::new_session(ctx, &p.options.val));
         self.page = Page::Play;
         self.hs_your_score = None;

@@ -33,7 +33,11 @@ impl MenuNav {
     /// Returns `true` if the cursor moved.
     pub fn step(&mut self, c: &GameControls, count: usize) -> bool {
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
-            self.sel = if self.sel == 0 { count - 1 } else { self.sel - 1 };
+            self.sel = if self.sel == 0 {
+                count - 1
+            } else {
+                self.sel - 1
+            };
             true
         } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
             self.sel = (self.sel + 1) % count;
