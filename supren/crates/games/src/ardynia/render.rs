@@ -1,18 +1,18 @@
-﻿/* This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Ardynia 128├ù64 monochrome framebuffer and rendering primitives ΓÇö
+//! Ardynia 128×64 monochrome framebuffer and rendering primitives —
 //! verbatim port of `src/drawBitmap.cpp`, `src/renderer.cpp`,
 //! `src/renderer.h`, plus `blit_to_rgb565` for output to the display.
 //!
-//! The Arduboy display is 128├ù64 monochrome, page-addressed (8 vertical
+//! The Arduboy display is 128×64 monochrome, page-addressed (8 vertical
 //! pixels per byte, LSB = top pixel). This framebuffer mirrors that
 //! layout exactly. All drawing goes through `Renderer`, which tracks a
 //! `translate_x`/`translate_y` offset applied to every call (for room
 //! transitions and HUD placement).
 //!
-//! The core workhorse is `draw_bitmap` ΓÇö a faithful port of the
+//! The core workhorse is `draw_bitmap` — a faithful port of the
 //! original's combined Sprites/Ardbitmap rendering function with support
 //! for plus-mask (interlaced image+mask), separate external mask, invert
 //! and xor draw modes, and horizontal/vertical mirroring.
@@ -22,7 +22,7 @@
 use super::entity::{MIRROR_HORIZONTAL, MIRROR_VERTICAL, MirrorMode};
 use super::strings::{FONT_TILES, FONT_TILES_LOWER_MASK, FONT_TILES_UPPER_MASK};
 
-// ΓöÇΓöÇ Constants ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── Constants ────────────────────────────────────────────────────────
 
 /// Native Arduboy display dimensions.
 pub const FB_W: usize = 128;
@@ -30,7 +30,7 @@ pub const FB_H: usize = 64;
 const FB_PAGES: usize = FB_H / 8;
 pub const FB_SIZE: usize = FB_W * FB_PAGES;
 
-// ΓöÇΓöÇ DrawMode ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── DrawMode ─────────────────────────────────────────────────────────
 
 /// ardynia:src/drawBitmap.h:7 enum DrawMode
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,9 +41,9 @@ pub enum DrawMode {
     Xor = 2,
 }
 
-// ΓöÇΓöÇ Framebuffer ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── Framebuffer ──────────────────────────────────────────────────────
 
-/// 128├ù64 monochrome framebuffer in Arduboy page-addressed format.
+/// 128×64 monochrome framebuffer in Arduboy page-addressed format.
 /// `buf[x + page * 128]`, page = y / 8, LSB = top pixel of the page.
 pub struct Framebuffer {
     pub buf: [u8; FB_SIZE],
@@ -98,7 +98,7 @@ impl Framebuffer {
     }
 
     /// ardynia:src/renderer.cpp:4 Renderer::fillRect
-    /// Arduboy's fillRect ΓÇö sets all pixels in the given rect.
+    /// Arduboy's fillRect — sets all pixels in the given rect.
     pub fn fill_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         for dy in 0..h as i16 {
             for dx in 0..w as i16 {
@@ -108,7 +108,7 @@ impl Framebuffer {
     }
 
     /// ardynia:src/renderer.cpp:8 Renderer::drawRect
-    /// Arduboy's drawRect ΓÇö draws the outline of a rect.
+    /// Arduboy's drawRect — draws the outline of a rect.
     pub fn draw_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         let w = w as i16;
         let h = h as i16;
@@ -122,7 +122,7 @@ impl Framebuffer {
         }
     }
 
-    /// The core bitmap drawing function ΓÇö a faithful port of
+    /// The core bitmap drawing function — a faithful port of
     /// `drawBitmap.cpp`'s `drawBitmap()`.
     ///
     /// Supports:
@@ -336,7 +336,7 @@ impl Framebuffer {
     }
 
     /// ardynia:src/renderer.cpp:20 Renderer::drawString
-    /// Custom font drawing ΓÇö each byte in the string selects a glyph via
+    /// Custom font drawing — each byte in the string selects a glyph via
     /// `ch >> 1` as the frame index, with `ch & 1` choosing upper/lower
     /// mask (half-height glyphs, 4px offset). Terminated by 0xFF.
     pub fn draw_string(&mut self, mut x: i16, y: i16, str_data: &[u8]) {
@@ -379,7 +379,7 @@ fn reverse_bits(mut b: u8) -> u8 {
     b
 }
 
-// ΓöÇΓöÇ Renderer (with translate) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── Renderer (with translate) ────────────────────────────────────────
 
 /// Thin wrapper around `Framebuffer` that adds `translate_x`/`translate_y`
 /// offset, matching the original's `Renderer` class.
@@ -519,7 +519,7 @@ impl Renderer {
     }
 }
 
-/// Resolved geometry for fitting the 128├ù64 canvas into the display.
+/// Resolved geometry for fitting the 128×64 canvas into the display.
 #[derive(Clone, Copy)]
 pub struct FitGeometry {
     pub origin_x: i32,
@@ -530,8 +530,8 @@ pub struct FitGeometry {
     pub scaled_h: i32,
 }
 
-/// Compute the geometry for fitting 128├ù64 into the given display size.
-/// Uses 2├ù scale (256├ù128), cropping horizontally if needed.
+/// Compute the geometry for fitting 128×64 into the given display size.
+/// Uses 2× scale (256×128), cropping horizontally if needed.
 pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
     let native_w = FB_W as i32;
     let native_h = FB_H as i32;
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn draw_bitmap_overwrite_basic() {
         let mut fb = Framebuffer::default();
-        // 2├ù2 pixel bitmap: 0b11 in column 0, 0b10 in column 1.
+        // 2×2 pixel bitmap: 0b11 in column 0, 0b10 in column 1.
         let bmp: [u8; 4] = [2, 2, 0b11, 0b10];
         fb.draw_bitmap(0, 0, &bmp, None, false, 0, 0, DrawMode::Normal, 255);
         assert_eq!(fb.get_pixel(0, 0), 1);
@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn draw_bitmap_horizontal_mirror() {
         let mut fb = Framebuffer::default();
-        // 2├ù2 bitmap: col0 = 0b01, col1 = 0b10
+        // 2×2 bitmap: col0 = 0b01, col1 = 0b10
         let bmp: [u8; 4] = [2, 2, 0b01, 0b10];
         fb.draw_bitmap(
             0,
@@ -650,7 +650,7 @@ mod tests {
     fn draw_bitmap_invert_mode() {
         let mut fb = Framebuffer::default();
         fb.fill(1); // all white
-        // 2├ù8 bitmap, all 0xFF (white), no mask ΓåÆ invert turns it to
+        // 2×8 bitmap, all 0xFF (white), no mask → invert turns it to
         // ~0xFF & 0xFF = 0.
         let bmp: [u8; 4] = [2, 8, 0xFF, 0xFF];
         fb.draw_bitmap(0, 0, &bmp, None, false, 0, 0, DrawMode::Invert, 255);
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn fit_geometry_240x320() {
         let geo = fit_geometry(240, 320);
-        // 128├ù2 = 256 > 240, so crop_x = (256-240)/(2*2) = 4
+        // 128×2 = 256 > 240, so crop_x = (256-240)/(2*2) = 4
         // scaled_w = (128-8)*2 = 240
         assert_eq!(geo.scaled_w, 240);
         assert_eq!(geo.scaled_h, 128);
@@ -691,7 +691,7 @@ mod tests {
     fn blit_to_rgb565_basic() {
         let mut r = Renderer::default();
         r.fb.set_pixel(0, 0, 1);
-        // Scale 1, origin (0,0), 4├ù4 dst
+        // Scale 1, origin (0,0), 4×4 dst
         let mut dst = [0u8; 4 * 4 * 2]; // 4x4 pixels, 2 bytes each
         let fg = [0xFF, 0xFF];
         let bg = [0x00, 0x00];

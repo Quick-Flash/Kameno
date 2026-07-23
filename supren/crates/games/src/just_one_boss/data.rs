@@ -187,7 +187,10 @@ mod tests {
         // Entity class 23 = magic_mirror_reflection. sid = 132.
         // extends entity class 22 (magic_mirror).
         let props = entity_class_props(23);
-        assert_eq!(props.extends, 22, "mirror_reflection should extend magic_mirror");
+        assert_eq!(
+            props.extends, 22,
+            "mirror_reflection should extend magic_mirror"
+        );
     }
 
     #[test]

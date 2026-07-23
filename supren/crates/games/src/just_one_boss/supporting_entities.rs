@@ -8,35 +8,30 @@
 //! and optionally `on_hurt(self, attacker)` / `on_death(self)` / `get_bumped()`.
 //! This module dispatches those per-kind behaviors during the update loop.
 
-use crate::celeste::math::{p8_cos, p8_sin};
-use super::entity::{
-    CurtainAnim, Easing, Entity, EntityKind, PlayerHealthAnim, ScreenData,
-};
-use super::movement::get_tile_occupant;
-use super::{decrement_counter_prop, ease_out_in, JustOneBossGame};
 #[cfg(test)]
 use super::MAX_ENTITIES;
+use super::entity::{CurtainAnim, Easing, Entity, EntityKind, PlayerHealthAnim, ScreenData};
+use super::movement::get_tile_occupant;
+use super::{JustOneBossGame, decrement_counter_prop, ease_out_in};
+use crate::celeste::math::{p8_cos, p8_sin};
 
 // ── Entity update dispatch ──────────────────────────────────────────────
 
 /// Result of an entity's per-frame update.
+#[derive(Default)]
 pub struct UpdateResult {
     /// If true, skip `apply_velocity()` for this entity (PICO-8 `return true`).
     pub skip_velocity: bool,
 }
 
-impl Default for UpdateResult {
-    fn default() -> Self {
-        Self {
-            skip_velocity: false,
-        }
-    }
-}
-
 /// Dispatch per-kind update logic for entity at index `idx`.
 /// Returns whether to skip apply_velocity.
 /// `counter_reached_zero` is true if `default_counter` just hit 0 this frame.
-pub fn update_entity(game: &mut JustOneBossGame, idx: u8, counter_reached_zero: bool) -> UpdateResult {
+pub fn update_entity(
+    game: &mut JustOneBossGame,
+    idx: u8,
+    counter_reached_zero: bool,
+) -> UpdateResult {
     let mut result = UpdateResult::default();
 
     let kind = match game.entities.get(idx) {
@@ -122,10 +117,10 @@ pub fn update_entity(game: &mut JustOneBossGame, idx: u8, counter_reached_zero: 
                     game.time_data_index = 3;
                     // Slide off and activate
                     slide(game, idx, -1);
-                    if let Some(e) = game.entities.get_mut(idx) {
-                        if let EntityKind::TitleScreen(ref mut sd) = e.kind {
-                            sd.is_active = false;
-                        }
+                    if let Some(e) = game.entities.get_mut(idx)
+                        && let EntityKind::TitleScreen(ref mut sd) = e.kind
+                    {
+                        sd.is_active = false;
                     }
                     on_activated(game, idx, EntityKind::TitleScreen(ScreenData::default()));
                 }
@@ -156,6 +151,9 @@ pub fn update_entity(game: &mut JustOneBossGame, idx: u8, counter_reached_zero: 
                 if let Some(pf_idx) = game.player_figment {
                     slide(game, pf_idx, -1);
                 }
+                game.game_over = false;
+                game.game_over_score_taken = false;
+                game.is_paused = true;
                 game.show_title_screen(-1);
             }
         }
@@ -302,13 +300,8 @@ pub fn update_entity(game: &mut JustOneBossGame, idx: u8, counter_reached_zero: 
                 let e = game.entities.get_mut(idx).unwrap();
                 e.x = parent_x;
             }
-            // Activate hitbox after 2 frames
-            let e = game.entities.get(idx).unwrap();
-            let frames_alive = e.frames_alive;
-            if frames_alive > 2 {
-                let e = game.entities.get_mut(idx).unwrap();
-                e.hitbox_channel = 1;
-            }
+            // Laser hitbox comes from entity class flags at spawn. Source
+            // does not delay activation.
         }
 
         // ── Entity 26: Heart ─────────────────────────────────────────
@@ -407,22 +400,11 @@ fn on_activated(game: &mut JustOneBossGame, _idx: u8, kind: EntityKind) {
         }
         // CreditScreen: show title screen
         EntityKind::CreditScreen(_) => {
-            game.show_title_screen(1);
+            super::game_flow::on_activated_credit(game);
         }
         // VictoryScreen: spawn credit screen and slide in
         EntityKind::VictoryScreen(_) => {
-            let cs = Entity::new(
-                7,
-                192.0,
-                0.0,
-                EntityKind::CreditScreen(ScreenData {
-                    is_active: false,
-                    frames_until_active: 130,
-                }),
-            );
-            if let Some(cs_idx) = game.entities.spawn(cs) {
-                slide(game, cs_idx, 1);
-            }
+            super::game_flow::on_activated_victory(game);
         }
         // GameOverScreen: retry — same as title screen on_activated
         EntityKind::GameOverScreen(_) => {
@@ -456,33 +438,42 @@ fn update_player_reflection(game: &mut JustOneBossGame, idx: u8) {
     };
 
     // Read player data
-    let (px, py, facing, step_frames, stun_frames, teeter_frames, bump_frames, inv_frames, frames_alive) =
-        match game.entities.get(player_idx) {
-            Some(pe) => (
-                pe.x,
-                pe.y,
-                match &pe.kind {
-                    EntityKind::Player(pd) => pd.facing,
-                    _ => 0,
-                },
-                match &pe.kind {
-                    EntityKind::Player(pd) => pd.step_frames,
-                    _ => 0,
-                },
-                match &pe.kind {
-                    EntityKind::Player(pd) => pd.stun_frames,
-                    _ => 0,
-                },
-                match &pe.kind {
-                    EntityKind::Player(pd) => pd.teeter_frames,
-                    _ => 0,
-                },
-                pe.default_counter,
-                pe.invincibility_frames,
-                pe.frames_alive,
-            ),
-            None => return,
-        };
+    let (
+        px,
+        py,
+        facing,
+        step_frames,
+        stun_frames,
+        teeter_frames,
+        bump_frames,
+        inv_frames,
+        frames_alive,
+    ) = match game.entities.get(player_idx) {
+        Some(pe) => (
+            pe.x,
+            pe.y,
+            match &pe.kind {
+                EntityKind::Player(pd) => pd.facing,
+                _ => 0,
+            },
+            match &pe.kind {
+                EntityKind::Player(pd) => pd.step_frames,
+                _ => 0,
+            },
+            match &pe.kind {
+                EntityKind::Player(pd) => pd.stun_frames,
+                _ => 0,
+            },
+            match &pe.kind {
+                EntityKind::Player(pd) => pd.teeter_frames,
+                _ => 0,
+            },
+            pe.default_counter,
+            pe.invincibility_frames,
+            pe.frames_alive,
+        ),
+        None => return,
+    };
 
     // Mirror x: reflection.x = 80 - player.x
     // Mirror facing: left<->right, up/down stay same
@@ -541,34 +532,34 @@ fn update_player_reflection(game: &mut JustOneBossGame, idx: u8) {
             refl_row = re.row();
         }
         let occupant = get_tile_occupant(&game.entities, refl_col, refl_row);
-        if let Some(occ_idx) = occupant {
-            if occ_idx != idx {
-                // Bump the occupant
-                entity_get_bumped(game, occ_idx);
-                // Also check player's occupant
-                if let Some(pe) = game.entities.get(player_idx) {
-                    let pc = pe.col();
-                    let pr = pe.row();
-                    let player_occ = get_tile_occupant(&game.entities, pc, pr);
-                    if let Some(po_idx) = player_occ {
-                        if po_idx != player_idx {
-                            entity_get_bumped(game, po_idx);
-                        }
-                    }
+        if let Some(occ_idx) = occupant
+            && occ_idx != idx
+        {
+            // Bump the occupant
+            entity_get_bumped(game, occ_idx);
+            // Also check player's occupant
+            if let Some(pe) = game.entities.get(player_idx) {
+                let pc = pe.col();
+                let pr = pe.row();
+                let player_occ = get_tile_occupant(&game.entities, pc, pr);
+                if let Some(po_idx) = player_occ
+                    && po_idx != player_idx
+                {
+                    entity_get_bumped(game, po_idx);
                 }
-                // Bump the player
-                if let Some(pe) = game.entities.get_mut(player_idx) {
-                    let (freeze, shake) = super::player::player_bump(pe);
-                    game.freeze_and_shake_screen(freeze, shake);
-                }
-                // Re-copy player
-                if let Some(pe) = game.entities.get(player_idx) {
-                    let new_px = pe.x;
-                    let new_py = pe.y;
-                    if let Some(re) = game.entities.get_mut(idx) {
-                        re.x = 80.0 - new_px;
-                        re.y = new_py;
-                    }
+            }
+            // Bump the player
+            if let Some(pe) = game.entities.get_mut(player_idx) {
+                let (freeze, shake) = super::player::player_bump(pe);
+                game.freeze_and_shake_screen(freeze, shake);
+            }
+            // Re-copy player
+            if let Some(pe) = game.entities.get(player_idx) {
+                let new_px = pe.x;
+                let new_py = pe.y;
+                if let Some(re) = game.entities.get_mut(idx) {
+                    re.x = 80.0 - new_px;
+                    re.y = new_py;
                 }
             }
         }
@@ -587,16 +578,14 @@ fn update_boss(game: &mut JustOneBossGame, idx: u8) {
     calc_idle_mult(e, frames_alive, 2);
 
     // Rainbow shake effect
-    if let Some(bh_idx) = game.boss_health {
-        if let Some(bh) = game.entities.get(bh_idx) {
-            if let EntityKind::BossHealth { rainbow_frames, .. } = &bh.kind {
-                if *rainbow_frames > 12 {
-                    let sf = game.scene_frame;
-                    let e = game.entities.get_mut(idx).unwrap();
-                    e.draw_offset_x += (sf % 2 * 2 - 1) as f32;
-                }
-            }
-        }
+    if let Some(bh_idx) = game.boss_health
+        && let Some(bh) = game.entities.get(bh_idx)
+        && let EntityKind::BossHealth { rainbow_frames, .. } = &bh.kind
+        && *rainbow_frames > 12
+    {
+        let sf = game.scene_frame;
+        let e = game.entities.get_mut(idx).unwrap();
+        e.draw_offset_x += (sf % 2 * 2 - 1) as f32;
     }
 }
 
@@ -692,16 +681,18 @@ pub fn get_bumped(game: &mut JustOneBossGame, idx: u8) {
 
     if let EntityKind::Coin { health, .. } = kind {
         let new_health = health - 1;
+        let mut died = false;
         if let Some(e) = game.entities.get_mut(idx) {
-            if let EntityKind::Coin {
-                ref mut health, ..
-            } = e.kind
-            {
+            if let EntityKind::Coin { ref mut health, .. } = e.kind {
                 *health = new_health;
             }
             if new_health <= 0 {
                 e.die();
+                died = true;
             }
+        }
+        if died {
+            game.cancel_entity_promises(idx);
         }
     }
 }
@@ -723,29 +714,30 @@ pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
             let x = e.x;
             let y = e.y;
             game.freeze_and_shake_screen(0, 1);
-            let tile = Entity::new(
+            let mut tile = Entity::new(
                 15,
                 x,
                 y,
                 EntityKind::MagicTile {
-                    occupies_tile: true,
+                    occupies_tile: false,
                 },
             );
+            tile.hurtbox_channel = 2;
             game.entities.spawn(tile);
             game.spawn_particle_burst(x, y, 0.0, 4, 16, 4.0);
         }
 
         // MagicMirror → kill hands
         EntityKind::MagicMirror(bd) | EntityKind::MagicMirrorReflection(bd) => {
-            if let Some(lh) = bd.left_hand {
-                if let Some(e) = game.entities.get_mut(lh) {
-                    e.die();
-                }
+            if let Some(lh) = bd.left_hand
+                && let Some(e) = game.entities.get_mut(lh)
+            {
+                e.die();
             }
-            if let Some(rh) = bd.right_hand {
-                if let Some(e) = game.entities.get_mut(rh) {
-                    e.die();
-                }
+            if let Some(rh) = bd.right_hand
+                && let Some(e) = game.entities.get_mut(rh)
+            {
+                e.die();
             }
         }
 
@@ -772,21 +764,20 @@ pub fn entity_get_bumped(game: &mut JustOneBossGame, idx: u8) {
         None => return,
     };
 
-    match kind {
-        // Coin loses health when bumped
-        EntityKind::Coin { .. } => {
-            let e = game.entities.get_mut(idx).unwrap();
-            if let EntityKind::Coin {
-                ref mut health, ..
-            } = e.kind
-            {
-                *health -= 1;
-                if *health <= 0 {
-                    e.die();
-                }
+    // Coin loses health when bumped
+    if let EntityKind::Coin { .. } = kind {
+        let mut died = false;
+        let e = game.entities.get_mut(idx).unwrap();
+        if let EntityKind::Coin { ref mut health, .. } = e.kind {
+            *health -= 1;
+            if *health <= 0 {
+                e.die();
+                died = true;
             }
         }
-        _ => {}
+        if died {
+            game.cancel_entity_promises(idx);
+        }
     }
 }
 
@@ -826,15 +817,15 @@ fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
     // Spawn particles that fly to boss health bar
     let health_change = if game.boss_phase == 0 { 12 } else { 6 };
     let color = if game.boss_phase >= 5 { 15 } else { 25 };
-    let burst = game.spawn_particle_burst(x, y, 0.0, color as i32, 16, 10.0);
+    let burst = game.spawn_particle_burst(x, y, 0.0, color, 16, 10.0);
 
     // Create promise sequences for particles flying to health bar
     let current_health = game.get_boss_health();
     for pi in 0..burst.len.min(health_change as usize) {
         let particle_idx = match burst.get(pi) {
-        Some(idx) => idx,
-        None => continue,
-    };
+            Some(idx) => idx,
+            None => continue,
+        };
         if let Some(pe) = game.entities.get_mut(particle_idx) {
             pe.frames_to_death = 300;
         }
@@ -852,7 +843,10 @@ fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
                 relative: false,
             },
             super::promise::Action::Wait(1),
-            super::promise::Action::Die { entity: particle_idx },
+            super::promise::Action::AddBossHealth,
+            super::promise::Action::Die {
+                entity: particle_idx,
+            },
         ];
         game.entity_promise_sequence(particle_idx, &actions);
     }
@@ -869,28 +863,25 @@ fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
 /// Matches PICO-8 heart `on_hurt` (player heals).
 fn on_hurt_heart(game: &mut JustOneBossGame, idx: u8) {
     // sfx(18,0) — player heal
-    game.freeze_and_shake_screen(2, 2);
-
-    // Kill the heart
+    // PICO-8: spawn_particle_burst(self, 0, 6, 8, 4), then self:die().
+    let (x, y) = game.entities.get(idx).map_or((0.0, 0.0), |e| (e.x, e.y));
+    game.spawn_particle_burst(x, y, 0.0, 6, 8, 4.0);
     if let Some(e) = game.entities.get_mut(idx) {
-        e.hurtbox_channel = 0;
-        e.frames_to_death = 6;
+        e.die();
     }
 
     // Heal player
-    if let Some(phi) = game.player_health {
-        if let Some(e) = game.entities.get_mut(phi) {
-            if let EntityKind::PlayerHealth {
-                ref mut hearts,
-                ref mut anim,
-                ..
-            } = e.kind
-            {
-                *hearts = (*hearts + 1).min(4);
-                *anim = PlayerHealthAnim::Gain;
-                e.default_counter = 10;
-            }
-        }
+    if let Some(phi) = game.player_health
+        && let Some(e) = game.entities.get_mut(phi)
+        && let EntityKind::PlayerHealth {
+            ref mut hearts,
+            ref mut anim,
+            ..
+        } = e.kind
+    {
+        *hearts = (*hearts + 1).min(4);
+        *anim = PlayerHealthAnim::Gain;
+        e.default_counter = 10;
     }
 }
 
@@ -899,36 +890,30 @@ fn on_hurt_heart(game: &mut JustOneBossGame, idx: u8) {
 /// Bloom a flower patch entity.
 /// Matches PICO-8 `flower_patch:bloom()`.
 pub fn flower_bloom(game: &mut JustOneBossGame, idx: u8) {
-    let (x, y, parent_is_reflection, _dark_color, light_color) =
-        match game.entities.get_mut(idx) {
-            Some(e) => {
-                e.frames_to_death = 15;
-                e.default_counter = 4;
-                e.hitbox_channel = 1;
-                let x = e.x;
-                let y = e.y;
-                if let EntityKind::FlowerPatch { parent } = &e.kind {
-                    if let Some(pi) = *parent {
-                        if let Some(pe) = game.entities.get(pi) {
-                            match &pe.kind {
-                                EntityKind::MagicMirror(bd)
-                                | EntityKind::MagicMirrorReflection(bd) => {
-                                    (x, y, bd.is_reflection, 14, 15)
-                                }
-                                _ => (x, y, false, 14, 15),
-                            }
-                        } else {
-                            (x, y, false, 14, 15)
-                        }
-                    } else {
-                        (x, y, false, 14, 15)
+    let (x, y, parent_is_reflection, _dark_color, light_color) = match game.entities.get_mut(idx) {
+        Some(e) => {
+            e.frames_to_death = 15;
+            e.default_counter = 4;
+            e.hitbox_channel = 1;
+            let x = e.x;
+            let y = e.y;
+            let parent = match e.kind {
+                EntityKind::FlowerPatch { parent } => parent,
+                _ => None,
+            };
+            if let Some(pe) = parent.and_then(|pi| game.entities.get(pi)) {
+                match &pe.kind {
+                    EntityKind::MagicMirror(bd) | EntityKind::MagicMirrorReflection(bd) => {
+                        (x, y, bd.is_reflection, bd.dark_color, bd.light_color)
                     }
-                } else {
-                    (x, y, false, 14, 15)
+                    _ => (x, y, false, 14, 15),
                 }
+            } else {
+                (x, y, false, 14, 15)
             }
-            None => return,
-        };
+        }
+        None => return,
+    };
 
     // Spawn 2 particles
     let color = if parent_is_reflection && game.hard_mode {
@@ -981,17 +966,15 @@ pub fn slide(game: &mut JustOneBossGame, idx: u8, dir: i32) {
 /// Get boss health value.
 impl JustOneBossGame {
     pub fn get_boss_health(&self) -> i32 {
-        if let Some(bh_idx) = self.boss_health {
-            if let Some(bh) = self.entities.get(bh_idx) {
-                if let EntityKind::BossHealth { health, .. } = &bh.kind {
-                    return *health;
-                }
-            }
+        if let Some(bh_idx) = self.boss_health
+            && let Some(bh) = self.entities.get(bh_idx)
+            && let EntityKind::BossHealth { health, .. } = &bh.kind
+        {
+            return *health;
         }
         0
     }
 }
-
 
 // ── Tests ───────────────────────────────────────────────────────────────
 
@@ -1019,12 +1002,7 @@ mod tests {
     #[test]
     fn spinning_top_hat_oscillates() {
         let mut g = make_game();
-        let e = Entity::new(
-            2,
-            50.0,
-            10.0,
-            EntityKind::SpinningTopHat { parent: None },
-        );
+        let e = Entity::new(2, 50.0, 10.0, EntityKind::SpinningTopHat { parent: None });
         let idx = g.entities.spawn(e).unwrap();
         let x0 = g.entities.get(idx).unwrap().x;
         update_entity(&mut g, idx, false);
@@ -1069,12 +1047,7 @@ mod tests {
     #[test]
     fn coin_slam_disables_hitbox_after_frame_1() {
         let mut g = make_game();
-        let mut e = Entity::new(
-            20,
-            30.0,
-            20.0,
-            EntityKind::CoinSlam { dir: 1 },
-        );
+        let mut e = Entity::new(20, 30.0, 20.0, EntityKind::CoinSlam { dir: 1 });
         e.hitbox_channel = 1;
         let idx = g.entities.spawn(e).unwrap();
         g.entities.get_mut(idx).unwrap().frames_to_death = 0;
@@ -1093,12 +1066,7 @@ mod tests {
     #[test]
     fn flower_counter_zero_disables_hitbox() {
         let mut g = make_game();
-        let mut e = Entity::new(
-            18,
-            30.0,
-            20.0,
-            EntityKind::FlowerPatch { parent: None },
-        );
+        let mut e = Entity::new(18, 30.0, 20.0, EntityKind::FlowerPatch { parent: None });
         e.hitbox_channel = 1;
         let idx = g.entities.spawn(e).unwrap();
         g.entities.get_mut(idx).unwrap().frames_to_death = 0;
@@ -1147,6 +1115,8 @@ mod tests {
         for i in 0..MAX_ENTITIES as u8 {
             if let Some(e) = g.entities.get(i) {
                 if let EntityKind::MagicTile { .. } = e.kind {
+                    assert!(!e.occupies_tile);
+                    assert_eq!(e.hurtbox_channel, 2);
                     found_tile = true;
                 }
             }
@@ -1164,7 +1134,7 @@ mod tests {
             25.0,
             12.0,
             EntityKind::MagicTile {
-                occupies_tile: true,
+                occupies_tile: false,
             },
         );
         let idx = g.entities.spawn(e).unwrap();
@@ -1195,10 +1165,7 @@ mod tests {
         // Reduce hearts to 2
         if let Some(phi) = g.player_health {
             if let Some(e) = g.entities.get_mut(phi) {
-                if let EntityKind::PlayerHealth {
-                    ref mut hearts, ..
-                } = e.kind
-                {
+                if let EntityKind::PlayerHealth { ref mut hearts, .. } = e.kind {
                     *hearts = 2;
                 }
             }
@@ -1217,6 +1184,16 @@ mod tests {
 
         on_hurt_heart(&mut g, idx);
 
+        assert!(g.entities.get(idx).unwrap().finished);
+        let particle_count = (0..MAX_ENTITIES as u8)
+            .filter(|&i| {
+                g.entities
+                    .get(i)
+                    .is_some_and(|e| matches!(e.kind, EntityKind::Particle { color: 8, .. }))
+            })
+            .count();
+        assert_eq!(particle_count, 6);
+
         if let Some(phi) = g.player_health {
             if let Some(e) = g.entities.get(phi) {
                 if let EntityKind::PlayerHealth { hearts, anim, .. } = &e.kind {
@@ -1234,10 +1211,7 @@ mod tests {
         let bhi = g.boss_health.unwrap();
         // Set health and counter
         if let Some(e) = g.entities.get_mut(bhi) {
-            if let EntityKind::BossHealth {
-                ref mut health, ..
-            } = e.kind
-            {
+            if let EntityKind::BossHealth { ref mut health, .. } = e.kind {
                 *health = 30;
             }
             e.default_counter = 5;
@@ -1300,12 +1274,7 @@ mod tests {
     #[test]
     fn flower_bloom_spawns_particles() {
         let mut g = make_game();
-        let e = Entity::new(
-            18,
-            30.0,
-            20.0,
-            EntityKind::FlowerPatch { parent: None },
-        );
+        let e = Entity::new(18, 30.0, 20.0, EntityKind::FlowerPatch { parent: None });
         let idx = g.entities.spawn(e).unwrap();
 
         flower_bloom(&mut g, idx);

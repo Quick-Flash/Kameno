@@ -1,5 +1,9 @@
 # Just One Boss — Port Plan
 
+> Historical implementation plan. Completion marks below do not establish
+> source parity. Current audit and repair order:
+> `SOURCE_PARITY_PLAN.md`.
+
 ## Source
 - **PICO-8 Lua**: `FOSS-games-source/just-one-boss-master/just_one_boss.p8` (~2,430 lines of Lua)
 - **Author**: Ayla~Nonsense (formerly Bridgs)
@@ -315,6 +319,35 @@ supren/crates/games/src/just_one_boss/
 
 ## Remaining Work
 
+### Playable-loop blockers
+- [x] **Boss-health particle completion** — Particle arrival increments visible
+  boss health and starts rainbow feedback.
+- [x] **Boss-health threshold/phase transition wiring** — Health milestones
+  drive tutorial reveal, phase choreography, bar drain, and phases 1-5.
+- [x] **Victory transition** — Final phase creates victory screen, then credits
+  and title continuation.
+- [x] **Game-over retry progression** — Combat pauses while pause-immune screen
+  entities and promises continue accepting retry/give-up input.
+- [x] **Frame-pacing epoch** — Session-relative deadline uses bounded catch-up
+  and resynchronizes after stalls.
+- [x] **Scene cleanup/reset** — Restart retains title/curtains, clears stale
+  entities/promises, named references, and terminal flags.
+
+### Integration correctness
+- [x] **End-to-end scripted test** — Drive title activation, phase 0 pickup,
+  phases 1-5, victory, credits, title return, player death, retry, and give-up.
+  Existing 159 tests validate pieces but never prove complete playable loop.
+- [x] **Promise-pool exhaustion behavior** — Long choreography ignores many
+  returned promise/entity indices. Verify full fight stays below 64 promises and
+  128 entities; failed spawns must not silently stall progression.
+- [x] **Real entry timestamp/RNG seed** — `GamesHost` constructs
+  `JustOneBossLive::new(0)`. Pass current time so pacing epoch and RNG do not
+  always start at zero.
+- [x] **Pause/game-over state ownership** — `session.paused`,
+  `game.is_paused`, `game.game_over`, and plugin `is_frozen()` overlap. Define
+  which states stop combat, which keep screen entities moving, and which report
+  score once.
+
 ### Gameplay Bugs
 - [x] **MirrorLaser `is_hitting` override** — Fixed: column-only check for vertical beam.
 
@@ -324,7 +357,7 @@ supren/crates/games/src/just_one_boss/
 ### Polish / Edge Cases
 - [x] **CoinSlam spawn on hard mode** — Fixed: `CoinLand` now spawns 4 directional slams on hard mode, clamped to grid bounds.
 - [x] **Flower `bloom()` activation** — Fixed: added `BloomFlowers` action, wired into conjure_flowers sequence after delay.
-- [ ] **High score persistence** — Victory screen references `dget(score_data_index)` for best scores. No save/load integration yet.
+- [x] **High score persistence** — Victory results use shared flash-backed score pipeline; stored best score/time unlock hard mode and render on victory screen.
 - [ ] **On-device testing** — Phase 11 calls for hardware testing and performance tuning.
 
 ## Estimated Effort

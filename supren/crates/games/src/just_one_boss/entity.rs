@@ -295,6 +295,8 @@ pub struct BossData {
     pub light_color: u8,
     pub home_x: f32,
     pub home_y: f32,
+    /// Mutable local captured by source `shoot_lasers` promise callbacks.
+    pub laser_column: i32,
     /// Fixed-capacity buffer of spawned coin entity indices.
     pub coins: [EntityIdx; 8],
     pub coin_count: u8,
@@ -317,6 +319,7 @@ impl Default for BossData {
             light_color: 15,
             home_x: 40.0,
             home_y: -28.0,
+            laser_column: 0,
             coins: [None; 8],
             coin_count: 0,
         }
@@ -353,6 +356,7 @@ pub struct Entity {
     pub is_boss_generated: bool,
     pub is_pause_immune: bool,
     pub finished: bool,
+    pub death_handled: bool,
     pub occupies_tile: bool,
 
     // ── Idle bobbing ─────────────────────────────────────────────────
@@ -388,6 +392,7 @@ impl Entity {
             is_boss_generated: props.is_boss_generated,
             is_pause_immune: props.is_pause_immune,
             finished: false,
+            death_handled: false,
             occupies_tile: false,
             is_idle: false,
             idle_mult: 0.0,
@@ -485,9 +490,9 @@ impl Entity {
             let mut new_y = 0.0f32;
             let t1 = 1.0 - t;
             let coeffs = [t1 * t1 * t1, 3.0 * t * t1 * t1, 3.0 * t * t * t1, t * t * t];
-            for i in 0..4 {
-                new_x += coeffs[i] * mv.bezier[2 * i];
-                new_y += coeffs[i] * mv.bezier[2 * i + 1];
+            for (i, coeff) in coeffs.iter().enumerate() {
+                new_x += coeff * mv.bezier[2 * i];
+                new_y += coeff * mv.bezier[2 * i + 1];
             }
 
             self.vx = new_x - self.x;
@@ -534,6 +539,12 @@ pub struct EntityPool {
     count: usize,
 }
 
+impl Default for EntityPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EntityPool {
     pub const fn new() -> Self {
         Self {
@@ -578,11 +589,11 @@ impl EntityPool {
     /// Remove finished entities from the pool.
     pub fn filter_finished(&mut self) {
         for slot in self.slots.iter_mut() {
-            if let Some(e) = slot {
-                if e.finished {
-                    *slot = None;
-                    self.count -= 1;
-                }
+            if let Some(e) = slot
+                && e.finished
+            {
+                *slot = None;
+                self.count -= 1;
             }
         }
         self.rebuild_order();
@@ -634,11 +645,9 @@ impl EntityPool {
     /// Iterate over live entities in render order.
     pub fn iter_render_order(&self) -> impl Iterator<Item = (u8, &Entity)> {
         let n = self.count;
-        self.order[..n].iter().filter_map(move |&idx| {
-            self.slots[idx as usize]
-                .as_ref()
-                .map(|e| (idx, e))
-        })
+        self.order[..n]
+            .iter()
+            .filter_map(move |&idx| self.slots[idx as usize].as_ref().map(|e| (idx, e)))
     }
 
     /// Run hit detection: for every pair (i, j), if i's hitbox overlaps j's
@@ -647,6 +656,10 @@ impl EntityPool {
     ///
     /// Returns a fixed-size buffer of hit pairs (attacker_idx, victim_idx).
     pub fn detect_hits(&self) -> HitBuffer {
+        self.detect_hits_in(&[true; super::MAX_ENTITIES])
+    }
+
+    pub fn detect_hits_in(&self, frame_entities: &[bool; super::MAX_ENTITIES]) -> HitBuffer {
         let mut buf = HitBuffer::new();
         let n = self.count;
         for ii in 0..n {
@@ -656,6 +669,9 @@ impl EntityPool {
                 }
                 let ai = self.order[ii] as usize;
                 let bi = self.order[jj] as usize;
+                if !frame_entities[ai] || !frame_entities[bi] {
+                    continue;
+                }
                 let a = self.slots[ai].as_ref().unwrap();
                 let b = self.slots[bi].as_ref().unwrap();
                 if (a.hitbox_channel & b.hurtbox_channel) != 0
@@ -672,11 +688,21 @@ impl EntityPool {
     /// Remove all entities, optionally only boss-generated ones.
     pub fn clear(&mut self, boss_generated_only: bool) {
         for slot in self.slots.iter_mut() {
-            if let Some(e) = slot {
-                if !boss_generated_only || e.is_boss_generated {
-                    *slot = None;
-                    self.count -= 1;
-                }
+            if let Some(e) = slot
+                && (!boss_generated_only || e.is_boss_generated)
+            {
+                *slot = None;
+                self.count -= 1;
+            }
+        }
+        self.rebuild_order();
+    }
+
+    /// Remove every entity except two persistent scene entities.
+    pub fn retain_two(&mut self, first: u8, second: u8) {
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            if idx as u8 != first && idx as u8 != second && slot.take().is_some() {
+                self.count -= 1;
             }
         }
         self.rebuild_order();

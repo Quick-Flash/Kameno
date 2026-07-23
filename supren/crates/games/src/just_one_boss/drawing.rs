@@ -12,7 +12,7 @@ use crate::celeste::pico8::Pico8;
 
 use super::entity::{BossData, EntityKind, EntityPool, PlayerData, PlayerHealthAnim};
 use super::movement::{color_wash, draw_sprite, print_centered};
-use super::{data, format_timer, JustOneBossGame};
+use super::{JustOneBossGame, data, format_timer};
 
 // ── Entity draw_sprite helper ──────────────────────────────────────────
 
@@ -36,7 +36,17 @@ fn entity_draw_sprite(
     flip_x: bool,
     flip_y: bool,
 ) {
-    draw_sprite(p8, ex + dox - dx, ey + doy - dy, sx, sy, sw, sh, flip_x, flip_y);
+    draw_sprite(
+        p8,
+        ex + dox - dx,
+        ey + doy - dy,
+        sx,
+        sy,
+        sw,
+        sh,
+        flip_x,
+        flip_y,
+    );
 }
 
 // ── Background map ─────────────────────────────────────────────────────
@@ -53,7 +63,16 @@ fn draw_map(p8: &mut dyn Pico8, tx: i32, ty: i32) {
             // spr(tile, tx + cx*8, ty + cy*8)
             let sprite_x = (tile % 16) * 8;
             let sprite_y = (tile / 16) * 8;
-            p8.sspr(sprite_x, sprite_y, 8, 8, tx + cx * 8, ty + cy * 8, false, false);
+            p8.sspr(
+                sprite_x,
+                sprite_y,
+                8,
+                8,
+                tx + cx * 8,
+                ty + cy * 8,
+                false,
+                false,
+            );
         }
     }
 }
@@ -80,6 +99,10 @@ fn draw_entity(
     hard_mode: bool,
     boss_phase: i32,
     boss_health_rainbow: i32,
+    score: i32,
+    timer_seconds: i32,
+    best_score: i32,
+    best_time_seconds: i32,
 ) {
     match kind {
         // ── Entity 1: TopHat ────────────────────────────────────────
@@ -102,7 +125,21 @@ fn draw_entity(
 
         // ── Entity 3: Bunny ─────────────────────────────────────────
         EntityKind::Bunny => {
-            entity_draw_sprite(p8, x, y, dox, doy, 7.0, 7.0, 91, 45, 14, 12, vx > 0.0, false);
+            entity_draw_sprite(
+                p8,
+                x,
+                y,
+                dox,
+                doy,
+                7.0,
+                7.0,
+                91,
+                45,
+                14,
+                12,
+                vx > 0.0,
+                false,
+            );
         }
 
         // ── Entity 4: Curtains ──────────────────────────────────────
@@ -120,9 +157,10 @@ fn draw_entity(
         EntityKind::TitleScreen(sd) => {
             entity_draw_sprite(p8, x, y, dox, doy, 23.0, -29.0, 0, 71, 47, 16, false, false);
             entity_draw_sprite(p8, x, y, dox, doy, 23.0, -47.0, 0, 88, 47, 40, false, false);
-            if draw_prompt(p8, sd.is_active, frames_alive, "start") {
-                // hard mode prompt (show if high score exists)
-                // dget(0) > 0 check would need save data — skip for now
+            if draw_prompt(p8, sd.is_active, frames_alive, "start") && best_score > 0 {
+                p8.pal(13, 8);
+                print_centered(p8, "or    for hard mode", 63, 108, 13);
+                p8.sspr(112, 88, 8, 8, 36, 107, true, false);
             }
         }
 
@@ -133,13 +171,17 @@ fn draw_entity(
             print_centered(p8, "created (with love) by bridgs", xi, 66, 6);
             p8.print("https://aylanonsen.se", xi - 41, 75, 12);
             let ssy = if hard_mode { 47 } else { 69 };
-            entity_draw_sprite(p8, x, y, dox, doy, 11.0, -41.0, ssy, 79, 22, 16, false, false);
+            entity_draw_sprite(
+                p8, x, y, dox, doy, 11.0, -41.0, ssy, 79, 22, 16, false, false,
+            );
             draw_prompt(p8, sd.is_active, frames_alive, "continue");
         }
 
         // ── Entity 8: VictoryScreen ─────────────────────────────────
         EntityKind::VictoryScreen(sd) => {
-            entity_draw_sprite(p8, x, y, dox, doy, 39.0, -15.0, 48, 95, 79, 25, false, false);
+            entity_draw_sprite(
+                p8, x, y, dox, doy, 39.0, -15.0, 48, 95, 79, 25, false, false,
+            );
             let xi = (x + 0.5) as i32;
             if frames_alive >= 25 {
                 let msg = if hard_mode {
@@ -150,7 +192,10 @@ fn draw_entity(
                 print_centered(p8, msg, xi, 51, 15);
             }
             if frames_alive >= 135 {
-                // score display would need score/timer values
+                draw_victory_score(p8, xi, 71, "score:", score, timer_seconds);
+            }
+            if frames_alive >= 170 {
+                draw_victory_score(p8, xi, 79, "best:", best_score, best_time_seconds);
             }
             if frames_alive >= 215 {
                 draw_prompt(p8, sd.is_active, frames_alive, "continue");
@@ -162,7 +207,8 @@ fn draw_entity(
             if draw_prompt(p8, sd.is_active, frames_alive, "retry") {
                 p8.pal(13, 5);
                 print_centered(p8, "or    to return to menu", 63, 108, 13);
-                p8.sspr(88, 80, 8, 8, 28, 107, true, false);
+                // sprite 190: sx = (190 % 16) * 8 = 112, sy = (190 / 16) * 8 = 88
+                p8.sspr(112, 88, 8, 8, 28, 107, true, false);
             }
         }
 
@@ -174,7 +220,16 @@ fn draw_entity(
 
         // ── Entity 11: Player ───────────────────────────────────────
         EntityKind::Player(pd) => {
-            draw_player(p8, x, y, dox, doy, pd, invincibility_frames);
+            draw_player(
+                p8,
+                x,
+                y,
+                dox,
+                doy,
+                pd,
+                invincibility_frames,
+                default_counter,
+            );
         }
 
         // ── Entity 12: PlayerHealth ─────────────────────────────────
@@ -229,7 +284,16 @@ fn draw_entity(
 
         // ── Entity 16: PlayerReflection ─────────────────────────────
         EntityKind::PlayerReflection(pd) => {
-            draw_player(p8, x, y, dox, doy, pd, invincibility_frames);
+            draw_player(
+                p8,
+                x,
+                y,
+                dox,
+                doy,
+                pd,
+                invincibility_frames,
+                default_counter,
+            );
         }
 
         // ── Entity 17: PlayingCard ──────────────────────────────────
@@ -243,7 +307,19 @@ fn draw_entity(
                 p8.pal(6, 15);
             }
             entity_draw_sprite(
-                p8, x, y, dox, doy, 5.0, 7.0, 10 * spr + 77, 21, 10, 10, false, false,
+                p8,
+                x,
+                y,
+                dox,
+                doy,
+                5.0,
+                7.0,
+                10 * spr + 77,
+                21,
+                10,
+                10,
+                false,
+                false,
             );
         }
 
@@ -276,12 +352,7 @@ fn draw_entity(
             ..
         } => {
             let r = (frames_alive / 7).min(4);
-            p8.circfill(
-                (*target_x + 0.5) as i32,
-                (*target_y - 0.5) as i32,
-                r,
-                2,
-            );
+            p8.circfill((*target_x + 0.5) as i32, (*target_y - 0.5) as i32, r, 2);
             let sx = if frames_alive >= 26 {
                 9 * if *health < 3 { 5 } else { 4 }
             } else {
@@ -402,7 +473,9 @@ fn draw_entity(
 
         // ── Entity 28: Pain ─────────────────────────────────────────
         EntityKind::Pain { .. } => {
-            entity_draw_sprite(p8, x, y, dox, doy, 11.0, 16.0, 105, 45, 23, 26, false, false);
+            entity_draw_sprite(
+                p8, x, y, dox, doy, 11.0, 16.0, 105, 45, 23, 26, false, false,
+            );
         }
 
         // ── Entity 29: Points ───────────────────────────────────────
@@ -431,7 +504,6 @@ fn draw_prompt(p8: &mut dyn Pico8, is_active: bool, frames_alive: i32, text: &st
             print_centered(p8, s, 63, 99, 13);
         }
         // Draw the O button sprite at appropriate position
-        let text_len = total;
         p8.sspr(
             // sprite 190 = column 190%16*8=48, row 190/16*8=88+48 .. actually
             // sprite index 190: sx = (190 % 16) * 8 = 14*8 = 112, sy = (190/16)*8 = 11*8 = 88
@@ -439,7 +511,7 @@ fn draw_prompt(p8: &mut dyn Pico8, is_active: bool, frames_alive: i32, text: &st
             88,
             8,
             8,
-            63 - 2 * text_len as i32,
+            63 - 2 * text.len() as i32,
             98,
             false,
             false,
@@ -466,6 +538,7 @@ fn draw_curtain(p8: &mut dyn Pico8, x: i32, dir: i32, amount_closed: f32) {
 }
 
 /// Draw the player or player reflection sprite.
+#[allow(clippy::too_many_arguments)]
 fn draw_player(
     p8: &mut dyn Pico8,
     x: f32,
@@ -474,6 +547,7 @@ fn draw_player(
     doy: f32,
     pd: &PlayerData,
     invincibility_frames: i32,
+    default_counter: i32,
 ) {
     // Invisible during invincibility blink
     if invincibility_frames % 4 >= 2 && pd.stun_frames <= 0 {
@@ -483,7 +557,7 @@ fn draw_player(
     let facing = pd.facing;
     let (mut sx, mut sy, mut sh, mut dx, mut dy, mut flipped): (i32, i32, i32, f32, f32, bool) =
         match facing {
-            2 => (0, 8, 11, 5.0, 6.0, false),     // up
+            2 => (0, 8, 11, 5.0, 6.0, false),      // up
             3 => (0, 19, 11, 5.0, 9.0, false),     // down
             0 => (0, 0, 8, 3.0, 6.0, true),        // left (flipped)
             _ => (0, 0, 8, 3.0 + 4.0, 6.0, false), // right
@@ -494,13 +568,23 @@ fn draw_player(
         sx = 44 - 11 * pd.step_frames;
     }
 
-    // Teetering or bumping
-    if pd.teeter_frames > 0 || pd.stun_frames > 0 {
-        // stun takes priority over teeter for sprite selection
+    if pd.teeter_frames > 0 || default_counter > 0 {
+        sx = 66;
+        if default_counter <= 0 {
+            let mask_color = if pd.teeter_frames % 4 < 2 { 8 } else { 9 };
+            p8.palt(mask_color, true);
+            p8.pal(17 - mask_color, pd.secondary_color as i32);
+            sx = 44;
+        }
+        if facing > 1 {
+            dy += (13 - 5 * facing as i32) as f32;
+        } else {
+            dx += (4 - facing as i32 * 8) as f32;
+        }
+        if pd.teeter_frames < 3 && default_counter < 3 {
+            sx = 55;
+        }
     }
-
-    // Bumping into a wall (default_counter > 0 in PICO-8 is bump frames)
-    // We approximate: teeter and bump share the same visual
 
     // Getting hurt
     if pd.stun_frames > 0 {
@@ -702,12 +786,36 @@ fn draw_hand(
         if pose == 1 {
             let wdx = if is_right_hand { 10.0 } else { -4.0 };
             entity_draw_sprite(
-                p8, x, y, dox, doy, wdx, 8.0, 91, 57, 7, 13, is_right_hand, false,
+                p8,
+                x,
+                y,
+                dox,
+                doy,
+                wdx,
+                8.0,
+                91,
+                57,
+                7,
+                13,
+                is_right_hand,
+                false,
             );
         } else {
             let wdx = if is_right_hand { 3.0 } else { 2.0 };
             entity_draw_sprite(
-                p8, x, y, dox, doy, wdx, 16.0, 98, 57, 7, 13, is_right_hand, false,
+                p8,
+                x,
+                y,
+                dox,
+                doy,
+                wdx,
+                16.0,
+                98,
+                57,
+                7,
+                13,
+                is_right_hand,
+                false,
             );
         }
     }
@@ -829,10 +937,56 @@ impl JustOneBossGame {
                 self.hard_mode,
                 self.boss_phase,
                 boss_health_rainbow,
+                self.score,
+                self.timer_seconds,
+                self.best_score,
+                self.best_time_seconds,
             );
             p8.pal_reset();
         }
     }
+}
+
+/// Pause overlay — Supren's own addition (not part of the source cart, which
+/// has no pause menu). Without this, pressing start freezes the game with no
+/// visible feedback and no discoverable way back to the games list.
+/// Mirrors Celeste's `render_pause_overlay` box styling.
+pub fn draw_pause_overlay(p8: &mut dyn Pico8) {
+    p8.camera(0, 0);
+    p8.pal_reset();
+
+    const X0: i32 = 20;
+    const Y0: i32 = 48;
+    const X1: i32 = 108;
+    const Y1: i32 = 84;
+    p8.rectfill(X0, Y0, X1, Y1, 7); // white border
+    p8.rectfill(X0 + 1, Y0 + 1, X1 - 1, Y1 - 1, 0); // black interior
+
+    print_centered(p8, "paused", 64, Y0 + 6, 7);
+    print_centered(p8, "start: resume", 64, Y0 + 16, 6);
+    print_centered(p8, "b: quit to menu", 64, Y0 + 24, 6);
+}
+
+fn draw_victory_score(
+    p8: &mut dyn Pico8,
+    center_x: i32,
+    y: i32,
+    label: &str,
+    score: i32,
+    timer_seconds: i32,
+) {
+    p8.print(label, center_x - 43, y, 7);
+    let mut score_buf = [0u8; 12];
+    let score_len = format_score(score, &mut score_buf);
+    if let Ok(text) = core::str::from_utf8(&score_buf[..score_len]) {
+        p8.print(text, center_x + 10 - 4 * score_len as i32, y, 7);
+    }
+    let mut time_buf = [0u8; 8];
+    let time_len = format_timer(timer_seconds, &mut time_buf);
+    if let Ok(text) = core::str::from_utf8(&time_buf[..time_len]) {
+        p8.print(text, center_x + 46 - 4 * time_len as i32, y, 7);
+    }
+    p8.sspr(104, 80, 8, 8, center_x + 19, y, false, false);
 }
 
 // ── Formatting helpers ─────────────────────────────────────────────────
@@ -929,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_frame_does_not_panic() {
+    fn title_screen_covers_board_and_draws_title_art() {
         use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         let mut game = JustOneBossGame::new(42);
@@ -950,38 +1104,17 @@ mod tests {
         )
         .with_gfx(data::GFX_DATA);
         game.draw_frame(&mut screen);
-    }
 
-    #[test]
-    fn draw_frame_after_ticks_does_not_panic() {
-        use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-
-        let mut game = JustOneBossGame::new(99);
-        game.game_init();
-
-        // Advance a few frames
-        let mut pico8 = game.pico8;
-        for frame in 1..=10 {
-            let mut screen = Pico8Screen::state_only(&mut pico8);
-            game.advance(&mut screen, frame * 34);
-        }
-        game.pico8 = pico8;
-
-        let mut state = Pico8State::new();
-        const STRIDE: usize = 128;
-        let mut buf = [0u8; STRIDE * 128 * 2];
-        let mut screen = Pico8Screen::with_target(
-            &mut state,
-            ScreenTarget {
-                buf: &mut buf,
-                stride_px: STRIDE,
-                origin_x: 0,
-                origin_y: 0,
-                scale: 1,
-                crop_x: 0,
-            },
-        )
-        .with_gfx(data::GFX_DATA);
-        game.draw_frame(&mut screen);
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * STRIDE + x) * 2;
+            [buf[offset], buf[offset + 1]]
+        };
+        assert_eq!(pixel(120, 120), [0, 0]);
+        assert_eq!(pixel(100, 10), [0, 0]);
+        let title_pixels = (25..100)
+            .flat_map(|y| (35..92).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel(x, y) != [0, 0])
+            .count();
+        assert!(title_pixels > 200, "title pixel count: {title_pixels}");
     }
 }

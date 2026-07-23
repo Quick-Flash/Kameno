@@ -6,25 +6,54 @@
 //! pause handling, input routing, and the `Live` type the `GamesHost`
 //! `ActiveGame` enum stores while this game is active.
 
+use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::plugin::{GameControls, GamePlugin};
-use crate::host::{HostRequest, UpdateOutput};
+use crate::scores::{HighScores, ScoreEntry};
 
 use super::JustOneBossGame;
+
+#[derive(Default)]
+pub struct JustOneBossPersisted {
+    pub(crate) scores: HighScores,
+    pub(crate) pending_score: Option<(ScoreEntry, bool)>,
+}
+
+impl JustOneBossPersisted {
+    pub fn set_scores(&mut self, scores: HighScores) {
+        self.scores = scores;
+    }
+
+    pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
+        self.pending_score.take()
+    }
+}
 
 /// Only resident while Just One Boss is the active game.
 pub struct JustOneBossLive {
     pub game: JustOneBossGame,
     paused: bool,
+    seeded_from_clock: bool,
 }
 
 impl JustOneBossLive {
-    pub fn new(now_ms: u64) -> Self {
+    pub fn new(now_ms: u64, persisted: &JustOneBossPersisted) -> Self {
         let mut game = JustOneBossGame::new(now_ms as u32);
+        if let Some(best) = persisted
+            .scores
+            .entries
+            .iter()
+            .find(|entry| entry.score > 0)
+        {
+            game.starting_phase = 1;
+            game.best_score = (best.score / 100) as i32;
+            game.best_time_seconds = best.lines as i32;
+        }
         game.game_init();
         Self {
             game,
             paused: false,
+            seeded_from_clock: now_ms != 0,
         }
     }
 
@@ -78,17 +107,35 @@ impl JustOneBossLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
-    pub fn tick(&mut self, now_ms: u64) -> HostRequest {
-        if self.paused || self.game.game_over {
+    pub fn tick(&mut self, now_ms: u64, persisted: &mut JustOneBossPersisted) -> HostRequest {
+        if self.paused {
             return HostRequest::None;
+        }
+        if !self.seeded_from_clock {
+            self.game.rng.srand(now_ms as u32);
+            self.seeded_from_clock = true;
         }
         let mut pico8 = self.game.pico8;
         {
-            let mut screen =
-                crate::celeste::renderer::Pico8Screen::state_only(&mut pico8);
+            let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut pico8);
             self.game.advance(&mut screen, now_ms);
         }
         self.game.pico8 = pico8;
+        if self.game.boss_phase == 5 && !self.game.victory_score_taken {
+            self.game.victory_score_taken = true;
+            let entry = ScoreEntry {
+                score: self.game.score.max(0) as u32 * 100,
+                lines: self.game.timer_seconds.max(0) as u16,
+                level: if self.game.hard_mode { 2 } else { 1 },
+                initials: *b"   ",
+            };
+            let placed = persisted.scores.submit(entry);
+            persisted.pending_score = Some((entry, placed));
+            if placed {
+                self.game.best_score = self.game.score;
+                self.game.best_time_seconds = self.game.timer_seconds;
+            }
+        }
         HostRequest::None
     }
 }
@@ -113,6 +160,9 @@ mod render_impl {
             let mut screen = Pico8Screen::with_target(&mut pico8, target)
                 .with_gfx(crate::just_one_boss::data::GFX_DATA);
             self.game.draw(&mut screen);
+            if self.paused {
+                crate::just_one_boss::drawing::draw_pause_overlay(&mut screen);
+            }
             self.game.pico8 = pico8;
         }
     }
@@ -124,7 +174,7 @@ mod tests {
 
     #[test]
     fn new_session_initializes() {
-        let live = JustOneBossLive::new(12345);
+        let live = JustOneBossLive::new(12345, &JustOneBossPersisted::default());
         assert!(!live.is_frozen());
         assert!(live.game.title_screen.is_some());
         assert!(live.game.curtains.is_some());
@@ -132,7 +182,7 @@ mod tests {
 
     #[test]
     fn pause_toggle() {
-        let mut live = JustOneBossLive::new(0);
+        let mut live = JustOneBossLive::new(0, &JustOneBossPersisted::default());
         assert!(!live.paused);
 
         let mut c = GameControls::default();
@@ -146,5 +196,40 @@ mod tests {
         let _out = live.handle_input(&c);
         assert!(!live.paused);
         assert!(!live.game.is_paused);
+    }
+
+    #[test]
+    fn game_over_does_not_stop_scene_updates() {
+        let mut live = JustOneBossLive::new(0, &JustOneBossPersisted::default());
+        live.game.game_over = true;
+
+        let mut persisted = JustOneBossPersisted::default();
+        live.tick(1_000, &mut persisted);
+        live.tick(1_000 + super::super::FRAME_MS, &mut persisted);
+
+        assert_eq!(live.stamp(), 1);
+    }
+
+    #[test]
+    fn victory_queues_score_once_and_unlocks_hard_mode() {
+        let mut persisted = JustOneBossPersisted::default();
+        let mut live = JustOneBossLive::new(1, &persisted);
+        live.game.boss_phase = 5;
+        live.game.score = 123;
+        live.game.timer_seconds = 45;
+
+        live.tick(1_000, &mut persisted);
+        live.tick(1_100, &mut persisted);
+
+        let (entry, placed) = persisted.take_pending_score().unwrap();
+        assert_eq!(entry.score, 12_300);
+        assert_eq!(entry.lines, 45);
+        assert!(placed);
+        assert!(persisted.take_pending_score().is_none());
+
+        let next = JustOneBossLive::new(2, &persisted);
+        assert_eq!(next.game.starting_phase, 1);
+        assert_eq!(next.game.best_score, 123);
+        assert_eq!(next.game.best_time_seconds, 45);
     }
 }

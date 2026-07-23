@@ -8,12 +8,10 @@
 //! Matches PICO-8 `_init()`, `start_game(phase)`, `show_title_screen()`,
 //! `spawn_reflection()`, and screen entity `on_activated` callbacks.
 
-use super::entity::{
-    CurtainAnim, Easing, Entity, EntityIdx, EntityKind, ScreenData,
-};
-use super::promise::{Action, ActionResult};
-use super::supporting_entities::slide;
 use super::JustOneBossGame;
+use super::entity::{CurtainAnim, Easing, Entity, EntityIdx, EntityKind, ScreenData};
+use super::promise::Action;
+use super::supporting_entities::slide;
 
 // ── Init ────────────────────────────────────────────────────────────────
 
@@ -26,7 +24,7 @@ impl JustOneBossGame {
             0.0,
             0.0,
             EntityKind::Curtains {
-                amount_closed: 0.0,
+                amount_closed: 62.0,
                 anim: CurtainAnim::None,
             },
         );
@@ -36,11 +34,11 @@ impl JustOneBossGame {
     }
 
     /// Spawn the title screen entity.
-    /// Matches PICO-8 `spawn_entity(6)` with x=192.
+    /// Matches PICO-8 `spawn_entity(6)`, inheriting screen x=63.
     pub fn spawn_title_screen(&mut self) -> EntityIdx {
         let e = Entity::new(
             6,
-            192.0,
+            63.0,
             0.0,
             EntityKind::TitleScreen(ScreenData {
                 is_active: false,
@@ -63,15 +61,33 @@ impl JustOneBossGame {
         // Spawn starting entities
         self.spawn_title_screen();
         self.spawn_curtains();
+        self.entities.sort_for_render();
     }
 
     /// Start the game at the given boss phase.
     /// Matches PICO-8 `start_game(phase)`.
     pub fn start_game(&mut self, phase: i32) {
+        self.game_over = false;
+        self.game_over_score_taken = false;
+        self.victory_score_taken = false;
         let curtain_idx = match self.curtains {
             Some(idx) => idx,
             None => return,
         };
+        let title_idx = match self.title_screen {
+            Some(idx) => idx,
+            None => return,
+        };
+
+        self.promises = super::promise::PromisePool::new();
+        self.entities.retain_two(curtain_idx, title_idx);
+        self.player = None;
+        self.player_health = None;
+        self.player_reflection = None;
+        self.player_figment = None;
+        self.boss = None;
+        self.boss_health = None;
+        self.boss_reflection = None;
 
         // Build curtain promise sequence:
         //   wait(35), set_anim("open"), then spawn entities
@@ -84,10 +100,12 @@ impl JustOneBossGame {
                 entity: curtain_idx,
                 anim: 1, // 1 = Open
             },
+            Action::SpawnGameEntities { phase },
         ];
-        let _curtain_promise = self.entity_promise_sequence(curtain_idx, &actions);
+        self.entity_promise_sequence(curtain_idx, &actions);
+    }
 
-        // The inline function after set_anim("open") spawns entities:
+    pub(crate) fn spawn_game_entities(&mut self, phase: i32) {
         self.score_mult = 0;
         self.boss_phase = (phase - 1).max(0);
         self.is_paused = false;
@@ -97,29 +115,24 @@ impl JustOneBossGame {
         self.spawn_player_health();
         self.spawn_boss_health();
 
-        // Clear named entity refs that get reset
-        self.player_reflection = None;
-        self.player_figment = None;
-        self.boss = None;
-        self.boss_reflection = None;
-
         if phase > 0 {
             // Spawn boss
             self.spawn_boss();
-            if let Some(bi) = self.boss {
-                if let Some(be) = self.entities.get_mut(bi) {
-                    be.is_idle = false;
-                    if let EntityKind::MagicMirror(ref mut bd) = be.kind {
-                        bd.visible = true;
-                    }
+            if let Some(bi) = self.boss
+                && let Some(be) = self.entities.get_mut(bi)
+            {
+                be.is_idle = false;
+                if let EntityKind::MagicMirror(ref mut bd) = be.kind {
+                    bd.visible = true;
                 }
             }
-            if let Some(bhi) = self.boss_health {
-                if let Some(bhe) = self.entities.get_mut(bhi) {
-                    if let EntityKind::BossHealth { ref mut visible, .. } = bhe.kind {
-                        *visible = true;
-                    }
-                }
+            if let Some(bhi) = self.boss_health
+                && let Some(bhe) = self.entities.get_mut(bhi)
+                && let EntityKind::BossHealth {
+                    ref mut visible, ..
+                } = bhe.kind
+            {
+                *visible = true;
             }
 
             // boss:promise_sequence(n, "intro")
@@ -135,14 +148,12 @@ impl JustOneBossGame {
             }
 
             // Phase-specific setup
-            if let Some(bi) = self.boss {
-                if phase > 1 {
-                    if let Some(be) = self.entities.get_mut(bi) {
-                        if let EntityKind::MagicMirror(ref mut bd) = be.kind {
-                            bd.is_wearing_top_hat = true;
-                        }
-                    }
-                }
+            if let Some(bi) = self.boss
+                && phase > 1
+                && let Some(be) = self.entities.get_mut(bi)
+                && let EntityKind::MagicMirror(ref mut bd) = be.kind
+            {
+                bd.is_wearing_top_hat = true;
             }
             if phase > 3 {
                 self.spawn_player_reflection();
@@ -175,49 +186,43 @@ impl JustOneBossGame {
     /// Matches PICO-8 `spawn_reflection(dx, ...)`.
     /// Returns the reflection entity index.
     pub fn spawn_reflection_at(&mut self, dx: Option<f32>) -> EntityIdx {
+        self.spawn_reflection_sequence(dx, &[])
+    }
+
+    pub(crate) fn spawn_reflection_sequence(
+        &mut self,
+        dx: Option<f32>,
+        trailing_actions: &[Action],
+    ) -> EntityIdx {
         let actual_dx = dx.unwrap_or_else(|| 20.0 * self.rnd_dir() as f32);
 
         let refl_idx = self.spawn_boss_reflection();
-        let ri = match refl_idx {
-            Some(idx) => idx,
-            None => return None,
-        };
+        let ri = refl_idx?;
 
         // Move reflection and its hands into position
         // PICO-8: reflection.left_hand:move(params), reflection.right_hand:move(params)
         // reflection:promise_sequence({"move", dx, 0, 15, ease_in, nil, true}, 1, ...)
-        if let Some(re) = self.entities.get(ri) {
-            if let EntityKind::MagicMirrorReflection(bd) = &re.kind {
-                let lh = bd.left_hand;
-                let rh = bd.right_hand;
-                // Move hands
-                if let Some(lhi) = lh {
-                    if let Some(lhe) = self.entities.get_mut(lhi) {
-                        lhe.start_move_relative(
-                            actual_dx,
-                            0.0,
-                            15,
-                            Easing::EaseIn,
-                            None,
-                        );
-                    }
-                }
-                if let Some(rhi) = rh {
-                    if let Some(rhe) = self.entities.get_mut(rhi) {
-                        rhe.start_move_relative(
-                            actual_dx,
-                            0.0,
-                            15,
-                            Easing::EaseIn,
-                            None,
-                        );
-                    }
-                }
+        if let Some(re) = self.entities.get(ri)
+            && let EntityKind::MagicMirrorReflection(bd) = &re.kind
+        {
+            let lh = bd.left_hand;
+            let rh = bd.right_hand;
+            // Move hands
+            if let Some(lhi) = lh
+                && let Some(lhe) = self.entities.get_mut(lhi)
+            {
+                lhe.start_move_relative(actual_dx, 0.0, 15, Easing::EaseIn, None);
+            }
+            if let Some(rhi) = rh
+                && let Some(rhe) = self.entities.get_mut(rhi)
+            {
+                rhe.start_move_relative(actual_dx, 0.0, 15, Easing::EaseIn, None);
             }
         }
 
         // Move reflection body with promise sequence
-        let move_action = Action::MoveTo {
+        let mut actions = [Action::Noop; 12];
+        actions[0] = Action::MoveTo {
             entity: ri,
             x: actual_dx,
             y: 0.0,
@@ -226,7 +231,24 @@ impl JustOneBossGame {
             anchors: None,
             relative: true,
         };
-        self.entity_promise_sequence(ri, &[move_action, Action::Wait(1)]);
+        actions[1] = Action::Wait(1);
+        let count = trailing_actions.len().min(actions.len() - 2);
+        for (target, source) in actions[2..2 + count]
+            .iter_mut()
+            .zip(&trailing_actions[..count])
+        {
+            *target = match *source {
+                Action::EntityMethod { entity: 0, method } => {
+                    Action::EntityMethod { entity: ri, method }
+                }
+                Action::SetExpression { entity: 0, expr } => {
+                    Action::SetExpression { entity: ri, expr }
+                }
+                Action::Die { entity: 0 } => Action::Die { entity: ri },
+                action => action,
+            };
+        }
+        self.entity_promise_sequence(ri, &actions[..2 + count]);
 
         // sfx(30,2) — reflection spawn
         refl_idx
@@ -235,38 +257,23 @@ impl JustOneBossGame {
     /// Dispatch all pending promise actions for this frame.
     /// Called from the update loop after promises.tick().
     pub fn dispatch_pending_actions(&mut self) {
-        let pending = self.promises.pending_actions();
-        // Copy indices to avoid borrow issues
-        let mut indices = [0u8; super::MAX_PROMISES];
-        let mut count = 0;
-        for &pi in pending.iter() {
-            indices[count] = pi;
-            count += 1;
-        }
-
-        for i in 0..count {
-            let promise_idx = indices[i];
+        // PICO-8 promise.finish() starts immediate children synchronously.
+        // Continue dispatching until chain reaches real wait/move/child block.
+        let mut dispatch_budget = super::MAX_PROMISES * 2;
+        while dispatch_budget > 0 {
+            let pending = self.promises.pending_actions();
+            let promise_idx = match pending.iter().next() {
+                Some(&idx) => idx,
+                None => break,
+            };
             let action = match self.promises.get(promise_idx) {
                 Some(p) => p.action,
-                None => continue,
+                None => break,
             };
 
             let result = super::boss_patterns::dispatch_action(self, action);
-
-            match result {
-                ActionResult::Done => {
-                    self.promises.finish(promise_idx);
-                }
-                ActionResult::Wait(frames) => {
-                    if let Some(p) = self.promises.get_mut(promise_idx) {
-                        p.waiting = true;
-                        p.frames_to_finish = frames;
-                    }
-                }
-                ActionResult::Chain(_next_entity) => {
-                    self.promises.finish(promise_idx);
-                }
-            }
+            self.promises.set_result(promise_idx, result);
+            dispatch_budget -= 1;
         }
     }
 }
@@ -302,15 +309,15 @@ pub fn on_activated_game_over(game: &mut JustOneBossGame) {
     game.score = if bp <= 1 { 40 } else { 0 };
 
     // Set frames_to_death on existing entities being kept
-    if let Some(phi) = game.player_health {
-        if let Some(e) = game.entities.get_mut(phi) {
-            e.frames_to_death = 100;
-        }
+    if let Some(phi) = game.player_health
+        && let Some(e) = game.entities.get_mut(phi)
+    {
+        e.frames_to_death = 100;
     }
-    if let Some(pfi) = game.player_figment {
-        if let Some(e) = game.entities.get_mut(pfi) {
-            e.frames_to_death = 100;
-        }
+    if let Some(pfi) = game.player_figment
+        && let Some(e) = game.entities.get_mut(pfi)
+    {
+        e.frames_to_death = 100;
     }
 
     if bp <= 1 {
@@ -359,16 +366,19 @@ pub fn on_game_over_give_up(game: &mut JustOneBossGame) {
     if let Some(pfi) = game.player_figment {
         slide(game, pfi, -1);
     }
+    game.game_over = false;
+    game.game_over_score_taken = false;
+    game.is_paused = true;
     game.show_title_screen(-1);
 }
 
 /// Find game over screen entity index.
 fn find_game_over_screen(game: &JustOneBossGame) -> EntityIdx {
     for i in 0..super::MAX_ENTITIES as u8 {
-        if let Some(e) = game.entities.get(i) {
-            if let EntityKind::GameOverScreen(_) = e.kind {
-                return Some(i);
-            }
+        if let Some(e) = game.entities.get(i)
+            && let EntityKind::GameOverScreen(_) = e.kind
+        {
+            return Some(i);
         }
     }
     None
@@ -379,16 +389,16 @@ fn find_game_over_screen(game: &JustOneBossGame) -> EntityIdx {
 /// Set curtain animation.
 /// Matches PICO-8 `curtains:set_anim(anim)`.
 pub fn curtain_set_anim(game: &mut JustOneBossGame, anim: CurtainAnim) {
-    if let Some(ci) = game.curtains {
-        if let Some(e) = game.entities.get_mut(ci) {
-            if let EntityKind::Curtains {
-                anim: ref mut a, ..
-            } = e.kind
-            {
-                *a = anim;
-            }
-            e.default_counter = 100;
+    if let Some(ci) = game.curtains
+        && let Some(e) = game.entities.get_mut(ci)
+    {
+        if let EntityKind::Curtains {
+            anim: ref mut a, ..
+        } = e.kind
+        {
+            *a = anim;
         }
+        e.default_counter = 100;
     }
 }
 
@@ -403,13 +413,25 @@ mod tests {
         JustOneBossGame::new(42)
     }
 
+    fn finish_start_transition(game: &mut JustOneBossGame) {
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        for _ in 0..36 {
+            game.update(&mut screen);
+        }
+    }
+
     #[test]
     fn spawn_curtains_creates_entity() {
         let mut g = make_game();
         let idx = g.spawn_curtains().unwrap();
         let e = g.entities.get(idx).unwrap();
-        if let EntityKind::Curtains { amount_closed, anim } = &e.kind {
-            assert_eq!(*amount_closed, 0.0);
+        if let EntityKind::Curtains {
+            amount_closed,
+            anim,
+        } = &e.kind
+        {
+            assert_eq!(*amount_closed, 62.0);
             assert_eq!(*anim, CurtainAnim::None);
         } else {
             panic!("wrong kind");
@@ -422,7 +444,7 @@ mod tests {
         let mut g = make_game();
         let idx = g.spawn_title_screen().unwrap();
         let e = g.entities.get(idx).unwrap();
-        assert_eq!(e.x, 192.0);
+        assert_eq!(e.x, 63.0);
         if let EntityKind::TitleScreen(sd) = &e.kind {
             assert!(!sd.is_active);
             assert_eq!(sd.frames_until_active, 5);
@@ -447,6 +469,8 @@ mod tests {
         g.game_init();
         g.start_game(0);
 
+        assert!(g.player.is_none());
+        finish_start_transition(&mut g);
         assert!(g.player.is_some());
         assert!(g.player_health.is_some());
         assert!(g.boss_health.is_some());
@@ -456,10 +480,31 @@ mod tests {
     }
 
     #[test]
+    fn start_game_removes_previous_scene_and_resets_game_over() {
+        let mut g = make_game();
+        g.game_init();
+        g.start_game(1);
+        finish_start_transition(&mut g);
+        let first_player = g.player.unwrap();
+        g.entities.get_mut(first_player).unwrap().frames_alive = 99;
+        g.game_over = true;
+        g.game_over_score_taken = true;
+
+        g.start_game(1);
+        finish_start_transition(&mut g);
+
+        assert!(!g.game_over);
+        assert!(!g.game_over_score_taken);
+        assert_eq!(g.entities.get(g.player.unwrap()).unwrap().frames_alive, 2);
+        assert_eq!(g.entities.count(), 8);
+    }
+
+    #[test]
     fn start_game_phase_1_spawns_boss() {
         let mut g = make_game();
         g.game_init();
         g.start_game(1);
+        finish_start_transition(&mut g);
 
         assert!(g.player.is_some());
         assert!(g.boss.is_some());
@@ -471,6 +516,7 @@ mod tests {
         let mut g = make_game();
         g.game_init();
         g.start_game(4);
+        finish_start_transition(&mut g);
 
         assert!(g.player.is_some());
         assert!(g.boss.is_some());
@@ -511,6 +557,8 @@ mod tests {
 
         on_activated_title_screen(&mut g);
 
+        assert!(g.player.is_none());
+        finish_start_transition(&mut g);
         assert!(g.player.is_some());
         assert_eq!(g.score, 0);
         assert_eq!(g.timer_seconds, 0);

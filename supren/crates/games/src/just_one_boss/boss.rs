@@ -7,8 +7,8 @@
 //!
 //! Attack patterns (throw_cards, shoot_lasers, etc.) belong in Phase 7.
 
-use super::entity::{BossData, Entity, EntityIdx, EntityKind};
 use super::JustOneBossGame;
+use super::entity::{BossData, Entity, EntityIdx, EntityKind};
 
 // ── Boss data helpers ───────────────────────────────────────────────────
 
@@ -52,10 +52,10 @@ pub fn hand_set_pose(entity: &mut Entity, pose: Option<i32>) {
 /// Matches PICO-8 `self:set_all_idle(idle)`.
 pub fn boss_set_all_idle(game: &mut JustOneBossGame, boss_idx: u8, idle: bool) {
     // Set idle on boss
-    if let Some(e) = game.entities.get_mut(boss_idx) {
-        if let Some(bd) = bd_mut(e) {
-            bd.is_idle = idle;
-        }
+    if let Some(e) = game.entities.get_mut(boss_idx)
+        && let Some(bd) = bd_mut(e)
+    {
+        bd.is_idle = idle;
     }
 
     // Get hand indices
@@ -100,10 +100,10 @@ pub struct BossColorInfo {
 /// Make the boss and both hands visible (with poof).
 /// Matches PICO-8 `self:appear()`.
 pub fn boss_appear(game: &mut JustOneBossGame, boss_idx: u8) {
-    if let Some(e) = game.entities.get_mut(boss_idx) {
-        if let Some(bd) = bd_mut(e) {
-            bd.really_visible = true;
-        }
+    if let Some(e) = game.entities.get_mut(boss_idx)
+        && let Some(bd) = bd_mut(e)
+    {
+        bd.really_visible = true;
     }
 
     let (lh, rh) = boss_hand_indices(game, boss_idx);
@@ -118,10 +118,10 @@ pub fn boss_appear(game: &mut JustOneBossGame, boss_idx: u8) {
 /// Make the boss and both hands invisible (with poof).
 /// Matches PICO-8 `self:disappear()`.
 pub fn boss_disappear(game: &mut JustOneBossGame, boss_idx: u8) {
-    if let Some(e) = game.entities.get_mut(boss_idx) {
-        if let Some(bd) = bd_mut(e) {
-            bd.really_visible = false;
-        }
+    if let Some(e) = game.entities.get_mut(boss_idx)
+        && let Some(bd) = bd_mut(e)
+    {
+        bd.really_visible = false;
     }
 
     let (lh, rh) = boss_hand_indices(game, boss_idx);
@@ -136,15 +136,14 @@ pub fn boss_disappear(game: &mut JustOneBossGame, boss_idx: u8) {
 /// Make a hand visible (with poof if not already visible).
 /// Matches PICO-8 `hand:appear()`.
 pub fn hand_appear(game: &mut JustOneBossGame, hand_idx: u8) -> i32 {
-    if let Some(e) = game.entities.get_mut(hand_idx) {
-        if let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind {
-            if !*visible {
-                *visible = true;
-                let x = e.x;
-                let y = e.y;
-                return game.spawn_poof(x, y, 0.0, 0.0);
-            }
-        }
+    if let Some(e) = game.entities.get_mut(hand_idx)
+        && let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind
+        && !*visible
+    {
+        *visible = true;
+        let x = e.x;
+        let y = e.y;
+        return game.spawn_poof(x, y, 0.0, 0.0);
     }
     0
 }
@@ -152,15 +151,14 @@ pub fn hand_appear(game: &mut JustOneBossGame, hand_idx: u8) -> i32 {
 /// Make a hand invisible (with poof).
 /// Matches PICO-8 `hand:disappear()`.
 pub fn hand_disappear(game: &mut JustOneBossGame, hand_idx: u8) {
-    if let Some(e) = game.entities.get_mut(hand_idx) {
-        if let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind {
-            if *visible {
-                *visible = false;
-                let x = e.x;
-                let y = e.y;
-                game.spawn_poof(x, y, 0.0, 0.0);
-            }
-        }
+    if let Some(e) = game.entities.get_mut(hand_idx)
+        && let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind
+        && *visible
+    {
+        *visible = false;
+        let x = e.x;
+        let y = e.y;
+        game.spawn_poof(x, y, 0.0, 0.0);
     }
 }
 
@@ -178,7 +176,10 @@ pub fn boss_cancel_everything(game: &mut JustOneBossGame, boss_idx: u8) {
             if let Some(e) = game.entities.get_mut(idx) {
                 e.cancel_move();
                 // Reset wand holding for hands
-                if let EntityKind::MagicMirrorHand { is_holding_wand, .. } = &mut e.kind {
+                if let EntityKind::MagicMirrorHand {
+                    is_holding_wand, ..
+                } = &mut e.kind
+                {
                     *is_holding_wand = false;
                 }
             }
@@ -191,9 +192,9 @@ pub fn boss_cancel_everything(game: &mut JustOneBossGame, boss_idx: u8) {
     }
 
     // Despawn all boss-generated entities
-    let mut to_finish = [false; 64];
+    let mut to_finish = [false; super::MAX_ENTITIES];
     for (idx, e) in game.entities.iter_render_order() {
-        if e.is_boss_generated && (idx as usize) < 64 {
+        if e.is_boss_generated {
             to_finish[idx as usize] = true;
         }
     }
@@ -236,21 +237,22 @@ pub fn boss_return_to_ready_position(
 
     // Reset wand holding
     for &hand_idx_opt in &[lh, rh] {
-        if let Some(hi) = hand_idx_opt {
-            if let Some(he) = game.entities.get_mut(hi) {
-                if let EntityKind::MagicMirrorHand { is_holding_wand, .. } = &mut he.kind {
-                    *is_holding_wand = false;
-                }
-            }
+        if let Some(hi) = hand_idx_opt
+            && let Some(he) = game.entities.get_mut(hi)
+            && let EntityKind::MagicMirrorHand {
+                is_holding_wand, ..
+            } = &mut he.kind
+        {
+            *is_holding_wand = false;
         }
     }
 
     // Set pose on both hands (default=3)
     for &hand_idx_opt in &[lh, rh] {
-        if let Some(hi) = hand_idx_opt {
-            if let Some(he) = game.entities.get_mut(hi) {
-                hand_set_pose(he, None);
-            }
+        if let Some(hi) = hand_idx_opt
+            && let Some(he) = game.entities.get_mut(hi)
+        {
+            hand_set_pose(he, None);
         }
     }
 
@@ -327,19 +329,19 @@ pub fn boss_despawn_coins(game: &mut JustOneBossGame, boss_idx: u8) -> i32 {
 
     // Die each coin
     for i in 0..coins.1 {
-        if let Some(coin_idx) = coins.0[i] {
-            if let Some(ce) = game.entities.get_mut(coin_idx) {
-                ce.finished = true;
-            }
+        if let Some(coin_idx) = coins.0[i]
+            && let Some(ce) = game.entities.get_mut(coin_idx)
+        {
+            ce.finished = true;
         }
     }
 
     // Clear buffer
-    if let Some(e) = game.entities.get_mut(boss_idx) {
-        if let Some(bd) = bd_mut(e) {
-            bd.coins = [None; 8];
-            bd.coin_count = 0;
-        }
+    if let Some(e) = game.entities.get_mut(boss_idx)
+        && let Some(bd) = bd_mut(e)
+    {
+        bd.coins = [None; 8];
+        bd.coin_count = 0;
     }
 
     10
@@ -367,11 +369,7 @@ pub fn boss_for_each_indices(
     skip_self: bool,
 ) -> [EntityIdx; 3] {
     let (lh, rh) = boss_hand_indices(game, boss_idx);
-    [
-        lh,
-        rh,
-        if skip_self { None } else { Some(boss_idx) },
-    ]
+    [lh, rh, if skip_self { None } else { Some(boss_idx) }]
 }
 
 // ── Spawning ────────────────────────────────────────────────────────────
@@ -383,10 +381,7 @@ impl JustOneBossGame {
         let bd = BossData::default();
         let mut e = Entity::new(22, 40.0, -28.0, EntityKind::MagicMirror(bd));
         e.idle_mult = 0.0;
-        let boss_idx = match self.entities.spawn(e) {
-            Some(idx) => idx,
-            None => return None,
-        };
+        let boss_idx = self.entities.spawn(e)?;
         self.boss = Some(boss_idx);
 
         // Spawn hands via init
@@ -409,14 +404,16 @@ impl JustOneBossGame {
         let light_colors: [u8; 5] = [13, 12, 11, 10, 14];
         let ci = (color_index - 1) as usize;
 
-        let mut bd = BossData::default();
-        bd.visible = true;
-        bd.expression = 1;
-        bd.is_wearing_top_hat = true;
-        bd.home_x = 20.0;
-        bd.is_reflection = true;
-        bd.dark_color = dark_colors[ci.min(4)];
-        bd.light_color = light_colors[ci.min(4)];
+        let mut bd = BossData {
+            visible: true,
+            expression: 1,
+            is_wearing_top_hat: true,
+            home_x: 20.0,
+            is_reflection: true,
+            dark_color: dark_colors[ci.min(4)],
+            light_color: light_colors[ci.min(4)],
+            ..Default::default()
+        };
 
         // Copy position from main boss
         let (bx, by, bexpr) = if let Some(bi) = self.boss {
@@ -433,10 +430,7 @@ impl JustOneBossGame {
         bd.expression = bexpr;
         let mut e = Entity::new(23, bx, by, EntityKind::MagicMirrorReflection(bd));
         e.idle_mult = 0.0;
-        let refl_idx = match self.entities.spawn(e) {
-            Some(idx) => idx,
-            None => return None,
-        };
+        let refl_idx = self.entities.spawn(e)?;
         self.boss_reflection = Some(refl_idx);
 
         // Init hands (copies from boss entity 22's init)
@@ -512,7 +506,14 @@ fn boss_init(game: &mut JustOneBossGame, boss_idx: u8) {
             Some(bd) => bd,
             None => return,
         };
-        (e.x, e.y, bd.is_reflection, e.is_boss_generated, bd.dark_color, bd.light_color)
+        (
+            e.x,
+            e.y,
+            bd.is_reflection,
+            e.is_boss_generated,
+            bd.dark_color,
+            bd.light_color,
+        )
     };
 
     let hand_y = by + 5.0;
@@ -562,11 +563,11 @@ fn boss_init(game: &mut JustOneBossGame, boss_idx: u8) {
     let rh_idx = game.entities.spawn(rh);
 
     // Store hand refs in boss data
-    if let Some(e) = game.entities.get_mut(boss_idx) {
-        if let Some(bd) = bd_mut(e) {
-            bd.left_hand = lh_idx;
-            bd.right_hand = rh_idx;
-        }
+    if let Some(e) = game.entities.get_mut(boss_idx)
+        && let Some(bd) = bd_mut(e)
+    {
+        bd.left_hand = lh_idx;
+        bd.right_hand = rh_idx;
     }
 }
 
@@ -616,7 +617,10 @@ mod tests {
         let (lh, rh) = boss_hand_indices(&g, boss_idx);
 
         let lh_e = g.entities.get(lh.unwrap()).unwrap();
-        if let EntityKind::MagicMirrorHand { dir, is_right_hand, .. } = &lh_e.kind {
+        if let EntityKind::MagicMirrorHand {
+            dir, is_right_hand, ..
+        } = &lh_e.kind
+        {
             assert_eq!(*dir, -1);
             assert!(!*is_right_hand);
         } else {
@@ -624,7 +628,10 @@ mod tests {
         }
 
         let rh_e = g.entities.get(rh.unwrap()).unwrap();
-        if let EntityKind::MagicMirrorHand { dir, is_right_hand, .. } = &rh_e.kind {
+        if let EntityKind::MagicMirrorHand {
+            dir, is_right_hand, ..
+        } = &rh_e.kind
+        {
             assert_eq!(*dir, 1);
             assert!(*is_right_hand);
         } else {
@@ -789,7 +796,10 @@ mod tests {
         let mut g = JustOneBossGame::new(1);
         let idx = g.spawn_boss_health().unwrap();
         let e = g.entities.get(idx).unwrap();
-        if let EntityKind::BossHealth { health, visible, .. } = e.kind {
+        if let EntityKind::BossHealth {
+            health, visible, ..
+        } = e.kind
+        {
             assert_eq!(health, 0);
             assert!(!visible);
         } else {

@@ -45,6 +45,12 @@ pub enum Action {
     SetPose { entity: u8, pose: i32 },
     /// Kill an entity.
     Die { entity: u8 },
+    /// Add one point when magic-tile particle reaches boss health bar.
+    AddBossHealth,
+    /// Complete phase setup after phase-change animation.
+    AdvanceBossPhase,
+    /// Spawn gameplay entities after curtains begin opening.
+    SpawnGameEntities { phase: i32 },
     /// Set curtain animation.
     SetCurtainAnim { entity: u8, anim: u8 },
     /// Entity poof effect (spawn poof + return 12 frames).
@@ -94,12 +100,65 @@ pub enum Action {
     FreezeShake { freeze: i32, shake: i32 },
     /// Spawn mirror_laser from boss/reflection.
     SpawnMirrorLaser { boss: u8, long_duration: bool },
-    /// Spawn flower patches for conjure_flowers pattern.
-    SpawnFlowerPatches { boss: u8 },
+    /// Start one runtime-selected pass of boss `shoot_lasers`.
+    BeginLaserPass {
+        boss: u8,
+        sweep: bool,
+        reflection_count: i32,
+    },
+    /// Apply optional non-blocking sweep after boss reaches firing column.
+    ApplyLaserSweep { boss: u8, sweep: bool },
+    /// Spawn hard-mode reflection volley after one main laser.
+    SpawnLaserReflectionVolley { shots: i32 },
+    /// Spawn flower patches for conjure_flowers pattern. `post_wait` is the
+    /// `(extra_delay or 0)+ternary_hard_mode(50,65)` wait source runs *after*
+    /// all flowers finish spawning — folded in here since source staggers
+    /// one flower spawn per frame (`and_then_sequence(1, spawn)` per flower)
+    /// before that wait even starts, so the total delay before bloom depends
+    /// on how many flowers there are.
+    SpawnFlowerPatches { boss: u8, post_wait: i32 },
     /// Spawn a coin towards the target entity's current position.
     SpawnCoin { boss: u8, target: EntityIdx },
     /// Bloom all flower patches owned by a boss.
     BloomFlowers { boss: u8 },
+    /// Start next boss decision without returning its promise.
+    RestartBossDecision { boss: u8 },
+    /// Spawn hard-mode reflection that casts flowers, then dies.
+    SpawnFlowerAttackReflection,
+    /// Spawn hard-mode reflection that throws cards, then dies.
+    SpawnCardAttackReflection,
+    /// Spawn hard-mode reflection that throws its hat, then dies.
+    SpawnHatAttackReflection { dx: f32 },
+    /// Spawn one reflection in hard phase 4's staggered hat barrage.
+    SpawnHardHatReflection {
+        dx: f32,
+        initial_wait: i32,
+        post_wait: i32,
+    },
+    /// Spawn one three-reflection laser wave in hard phase 4.
+    SpawnHardLaserWave { boss: u8, long_duration: bool },
+    /// Spawn hard phase 4's final card reflection.
+    SpawnHardCardReflection,
+    /// Launch phase-0 left-hand tap pose and movement promises.
+    QueuePhaseZeroTap { boss: u8 },
+    /// Launch phase-1 bouquet hide sequence on left hand.
+    QueueBouquetHide { boss: u8 },
+    /// Spawn hard phase-1's five orbiting reflections.
+    SpawnPhaseOneReflections,
+    /// Return persistent boss reflection to ready position.
+    ReadyBossReflection,
+    /// Launch upgraded cast's right-hand wand flourish in parallel.
+    QueueRightWandFlourish { boss: u8 },
+    /// Start coordinated phase-4 sequence on persistent boss reflection.
+    QueueBossReflectionAttack { attack: ReflectionAttack },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ReflectionAttack {
+    Flowers,
+    Cards,
+    Lasers,
+    Coins,
 }
 
 /// Named entity methods callable from promises.
@@ -108,12 +167,23 @@ pub enum EntityMethod {
     Appear,
     Disappear,
     CancelEverything,
-    ReturnToReadyPosition { expression: i32 },
+    ReturnToReadyPosition {
+        expression: i32,
+    },
     ThrowCards,
-    ThrowCoins { target_entity: EntityIdx, num_coins: i32 },
-    ShootLasers { sweep: bool },
-    ShootLaser { long_duration: bool },
-    ConjureFlowers { extra_delay: i32 },
+    ThrowCoins {
+        target_entity: EntityIdx,
+        num_coins: i32,
+    },
+    ShootLasers {
+        sweep: bool,
+    },
+    ShootLaser {
+        long_duration: bool,
+    },
+    ConjureFlowers {
+        extra_delay: i32,
+    },
     DespawnCoins,
     Intro,
     DecideNextAction,
@@ -122,8 +192,12 @@ pub enum EntityMethod {
     MoveToTemple,
     Pound,
     ThrowHat,
-    CastReflection { upgraded: bool },
-    Reel { times: i32 },
+    CastReflection {
+        upgraded: bool,
+    },
+    Reel {
+        times: i32,
+    },
     CheckForActivation,
     Reform,
 }
@@ -157,6 +231,13 @@ pub struct Promise {
     pub and_then_count: u8,
     /// Parent promise (for cancel propagation).
     pub parent: PromiseIdx,
+    /// Promise to finish after this promise completes.
+    ///
+    /// PICO-8 callbacks may return a promise. Caller remains pending until
+    /// returned promise finishes.
+    pub completion_target: PromiseIdx,
+    /// Returned child promise currently blocking this promise.
+    pub waiting_child: PromiseIdx,
 
     pub started: bool,
     pub finished: bool,
@@ -174,6 +255,8 @@ impl Promise {
             and_thens: [None; MAX_AND_THENS],
             and_then_count: 0,
             parent: None,
+            completion_target: None,
+            waiting_child: None,
             started: false,
             finished: false,
             canceled: false,
@@ -191,6 +274,12 @@ pub struct PromisePool {
     /// Indices of promises that are actively counting down frames.
     waiting: [PromiseIdx; POOL_SIZE],
     waiting_count: usize,
+}
+
+impl Default for PromisePool {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PromisePool {
@@ -272,15 +361,27 @@ impl PromisePool {
                 }
             }
             ActionResult::Chain(child) => {
-                // When child finishes, finish this promise
-                self.add_and_then(child, idx);
+                let child_finished = self
+                    .get(child)
+                    .is_none_or(|promise| promise.finished || promise.canceled);
+                if child_finished {
+                    self.finish(idx);
+                } else {
+                    if let Some(parent) = self.get_mut(idx) {
+                        parent.waiting = true;
+                        parent.waiting_child = Some(child);
+                    }
+                    if let Some(promise) = self.get_mut(child) {
+                        promise.completion_target = Some(idx);
+                    }
+                }
             }
         }
     }
 
     /// Finish a promise: mark finished, start all and_then children.
     pub fn finish(&mut self, idx: u8) {
-        let children = {
+        let (children, completion_target) = {
             let p = match self.get_mut(idx) {
                 Some(p) if !p.finished => p,
                 _ => return,
@@ -289,18 +390,21 @@ impl PromisePool {
             let mut children = [None; MAX_AND_THENS];
             let count = p.and_then_count as usize;
             children[..count].copy_from_slice(&p.and_thens[..count]);
-            (children, count)
+            ((children, count), p.completion_target)
         };
         for i in 0..children.1 {
             if let Some(child_idx) = children.0[i] {
                 self.start(child_idx);
             }
         }
+        if let Some(target) = completion_target {
+            self.finish(target);
+        }
     }
 
     /// Cancel a promise and propagate to parent and children.
     pub fn cancel(&mut self, idx: u8) {
-        let (parent, children, count) = {
+        let (parent, children, count, waiting_child, completion_target) = {
             let p = match self.get_mut(idx) {
                 Some(p) if !p.canceled => p,
                 _ => return,
@@ -311,15 +415,25 @@ impl PromisePool {
             let mut children = [None; MAX_AND_THENS];
             let count = p.and_then_count as usize;
             children[..count].copy_from_slice(&p.and_thens[..count]);
-            (parent, children, count)
+            (
+                parent,
+                children,
+                count,
+                p.waiting_child,
+                p.completion_target,
+            )
         };
         if let Some(pi) = parent {
             self.cancel(pi);
         }
-        for i in 0..count {
-            if let Some(ci) = children[i] {
-                self.cancel(ci);
-            }
+        for ci in children[..count].iter().flatten() {
+            self.cancel(*ci);
+        }
+        if let Some(child) = waiting_child {
+            self.cancel(child);
+        }
+        if let Some(target) = completion_target {
+            self.cancel(target);
         }
     }
 
@@ -330,10 +444,7 @@ impl PromisePool {
         let mut child = Promise::new(ctx, action);
         child.parent = Some(parent_idx);
 
-        let child_idx = match self.alloc(child) {
-            Some(i) => i,
-            None => return None,
-        };
+        let child_idx = self.alloc(child)?;
 
         let parent = match self.get_mut(parent_idx) {
             Some(p) => p,
@@ -372,6 +483,9 @@ impl PromisePool {
     /// Tick all waiting promises. Decrement frames, finish when reaching 0.
     /// Mirrors PICO-8: `num_promises=#promises` snapshots count before loop
     /// so promises started mid-tick aren't processed this frame.
+    // Loops below index several parallel arrays (self.waiting, to_remove,
+    // to_finish) by the same counter — not a single-collection iteration.
+    #[allow(clippy::needless_range_loop)]
     pub fn tick(&mut self) {
         // Snapshot: only process promises that were waiting at start of tick
         let snapshot_count = self.waiting_count;
@@ -425,10 +539,11 @@ impl PromisePool {
         // Now finish the promises (may add new entries to waiting list)
         for i in 0..finish_count {
             let idx = to_finish[i];
-            if let Some(p) = self.get(idx) {
-                if !p.finished && !p.canceled {
-                    self.finish(idx);
-                }
+            if let Some(p) = self.get(idx)
+                && !p.finished
+                && !p.canceled
+            {
+                self.finish(idx);
             }
         }
     }
@@ -436,10 +551,10 @@ impl PromisePool {
     /// Remove finished/canceled promises from the pool.
     pub fn cleanup(&mut self) {
         for slot in self.slots.iter_mut() {
-            if let Some(p) = slot {
-                if p.finished || p.canceled {
-                    *slot = None;
-                }
+            if let Some(p) = slot
+                && (p.finished || p.canceled)
+            {
+                *slot = None;
             }
         }
     }
@@ -450,15 +565,16 @@ impl PromisePool {
         let mut to_cancel = [0u8; POOL_SIZE];
         let mut count = 0;
         for (i, slot) in self.slots.iter().enumerate() {
-            if let Some(p) = slot {
-                if p.ctx == Some(entity_idx) && !p.canceled {
-                    to_cancel[count] = i as u8;
-                    count += 1;
-                }
+            if let Some(p) = slot
+                && p.ctx == Some(entity_idx)
+                && !p.canceled
+            {
+                to_cancel[count] = i as u8;
+                count += 1;
             }
         }
-        for i in 0..count {
-            self.cancel(to_cancel[i]);
+        for &idx in &to_cancel[..count] {
+            self.cancel(idx);
         }
     }
 
@@ -509,12 +625,15 @@ impl PromisePool {
     pub fn pending_actions(&self) -> PendingActions {
         let mut buf = PendingActions::new();
         for (i, slot) in self.slots.iter().enumerate() {
-            if let Some(p) = slot {
-                if p.started && !p.finished && !p.canceled && !p.waiting {
-                    match p.action {
-                        Action::Noop | Action::Wait(_) => {}
-                        _ => buf.push(i as u8),
-                    }
+            if let Some(p) = slot
+                && p.started
+                && !p.finished
+                && !p.canceled
+                && !p.waiting
+            {
+                match p.action {
+                    Action::Noop | Action::Wait(_) => {}
+                    _ => buf.push(i as u8),
                 }
             }
         }
@@ -670,5 +789,73 @@ mod tests {
         assert!(!pool.get(idx).unwrap().finished);
         pool.tick();
         assert!(pool.get(idx).unwrap().finished);
+    }
+
+    #[test]
+    fn source_returned_child_blocks_parent_sequence() {
+        // PICO-8 make_promise lines 2182-2185: returned promise appends
+        // caller:finish, so caller's and_then cannot start early.
+        let mut pool = PromisePool::new();
+        let outer = pool
+            .start_promise(None, Action::SetExpression { entity: 0, expr: 1 })
+            .unwrap();
+        let after_outer = pool.and_then(outer, None, Action::Wait(1)).unwrap();
+        let child = pool.start_promise(None, Action::Wait(2)).unwrap();
+
+        pool.set_result(outer, ActionResult::Chain(child));
+        assert!(!pool.get(outer).unwrap().finished);
+        assert!(!pool.get(after_outer).unwrap().started);
+
+        pool.tick();
+        assert!(!pool.get(outer).unwrap().finished);
+        assert!(!pool.get(after_outer).unwrap().started);
+
+        pool.tick();
+        assert!(pool.get(child).unwrap().finished);
+        assert!(pool.get(outer).unwrap().finished);
+        assert!(pool.get(after_outer).unwrap().started);
+    }
+
+    #[test]
+    fn source_already_finished_child_finishes_waiting_parent() {
+        let mut pool = PromisePool::new();
+        let outer = pool
+            .start_promise(None, Action::SetExpression { entity: 0, expr: 1 })
+            .unwrap();
+        let child = pool.start_promise(None, Action::Noop).unwrap();
+
+        pool.set_result(outer, ActionResult::Chain(child));
+
+        assert!(pool.get(outer).unwrap().finished);
+    }
+
+    #[test]
+    fn canceling_returned_child_cancels_waiting_parent() {
+        let mut pool = PromisePool::new();
+        let outer = pool
+            .start_promise(None, Action::SetExpression { entity: 0, expr: 1 })
+            .unwrap();
+        let child = pool.start_promise(None, Action::Wait(10)).unwrap();
+        pool.set_result(outer, ActionResult::Chain(child));
+
+        pool.cancel(child);
+
+        assert!(pool.get(child).unwrap().canceled);
+        assert!(pool.get(outer).unwrap().canceled);
+    }
+
+    #[test]
+    fn canceling_waiting_parent_cancels_returned_child() {
+        let mut pool = PromisePool::new();
+        let outer = pool
+            .start_promise(None, Action::SetExpression { entity: 0, expr: 1 })
+            .unwrap();
+        let child = pool.start_promise(None, Action::Wait(10)).unwrap();
+        pool.set_result(outer, ActionResult::Chain(child));
+
+        pool.cancel(outer);
+
+        assert!(pool.get(outer).unwrap().canceled);
+        assert!(pool.get(child).unwrap().canceled);
     }
 }

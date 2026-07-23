@@ -129,7 +129,8 @@ pub async fn mcp23017_task(
         // Small delay for debounce
         Timer::after_micros(250).await;
 
-        if timer_fired { // TODO revert to the logic before we changed this code, this is just for testing
+        if timer_fired {
+            // TODO revert to the logic before we changed this code, this is just for testing
             next_poll += poll_interval;
             let now = Instant::now();
             while next_poll <= now {

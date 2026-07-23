@@ -14,7 +14,7 @@ use super::entity::{
 };
 use super::movement::get_tile_occupant;
 use super::promise::Action;
-use super::{decrement_counter, decrement_counter_prop, JustOneBossGame};
+use super::{JustOneBossGame, decrement_counter, decrement_counter_prop};
 
 // ── Direction constants ─────────────────────────────────────────────────
 
@@ -56,11 +56,7 @@ fn pd_ref(entity: &Entity) -> &PlayerData {
 pub fn player_step(entity: &mut Entity, dir: u8) -> bool {
     let dc = entity.default_counter;
     let pd = pd_mut(entity);
-    if pd.step_dir.is_none()
-        && pd.teeter_frames <= 0
-        && dc <= 0
-        && pd.stun_frames <= 0
-    {
+    if pd.step_dir.is_none() && pd.teeter_frames <= 0 && dc <= 0 && pd.stun_frames <= 0 {
         pd.facing = dir;
         pd.step_dir = Some(dir);
         pd.step_frames = 4;
@@ -105,10 +101,10 @@ pub fn player_apply_step(entity: &mut Entity) {
         pd.step_dir = None;
         let next = pd.next_step_dir;
         // Chain to queued next step
-        if let Some(next_dir) = next {
-            if player_step(entity, next_dir) {
-                player_apply_step(entity);
-            }
+        if let Some(next_dir) = next
+            && player_step(entity, next_dir)
+        {
+            player_apply_step(entity);
         }
     }
 }
@@ -210,8 +206,10 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
         let e = game.entities.get_mut(player_idx).unwrap();
         let next = pd_ref(e).next_step_dir;
         let has_step = pd_ref(e).step_dir.is_some();
-        if next.is_some() && !has_step {
-            player_step(e, next.unwrap());
+        if let Some(dir) = next
+            && !has_step
+        {
+            player_step(e, dir);
         }
     }
 
@@ -234,7 +232,7 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
 
             if pc != col || pr != row {
                 // Teeter off edge
-                if col < 1 || col > 8 || row < 1 || row > 5 {
+                if !(1..=8).contains(&col) || !(1..=5).contains(&row) {
                     // sfx(19,3) -- player teeter
                     player_undo_step(e);
                     pd_mut(e).teeter_frames = 11;
@@ -295,7 +293,17 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
 /// Matches PICO-8 `player_reflection:copy_player()`.
 pub fn copy_player_to_reflection(game: &mut JustOneBossGame, player_idx: u8, refl_idx: u8) {
     // Read player state
-    let (px, py, facing, step_frames, stun_frames, teeter_frames, default_counter, inv_frames, frames_alive) = {
+    let (
+        px,
+        py,
+        facing,
+        step_frames,
+        stun_frames,
+        teeter_frames,
+        default_counter,
+        inv_frames,
+        frames_alive,
+    ) = {
         let pe = match game.entities.get(player_idx) {
             Some(e) => e,
             None => return,
@@ -414,7 +422,7 @@ pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
     let already_invincible = game
         .entities
         .get(player_idx)
-        .map_or(true, |e| e.invincibility_frames > 0);
+        .is_none_or(|e| e.invincibility_frames > 0);
 
     if already_invincible {
         return false;
@@ -544,6 +552,7 @@ pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
 
         // Signal game over to the UI layer
         game.game_over = true;
+        game.is_paused = true;
     }
 
     true
@@ -555,8 +564,10 @@ impl JustOneBossGame {
     /// Spawn the player entity at the default grid position.
     /// Matches PICO-8 `spawn_entity(11)` with default x=45, y=20.
     pub fn spawn_player(&mut self) -> EntityIdx {
-        let mut pd = PlayerData::default();
-        pd.tertiary_color = 0; // PICO-8 sets it to 0, not 1
+        let pd = PlayerData {
+            tertiary_color: 0, // PICO-8 sets it to 0, not 1
+            ..Default::default()
+        };
         let mut e = Entity::new(11, 45.0, 20.0, EntityKind::Player(pd));
         e.hurtbox_channel = 1; // player hurtbox
         let idx = self.entities.spawn(e);
@@ -567,15 +578,14 @@ impl JustOneBossGame {
     /// Spawn the player reflection entity.
     /// Matches PICO-8 `spawn_entity(16)`.
     pub fn spawn_player_reflection(&mut self) -> EntityIdx {
-        let player_idx = match self.player {
-            Some(idx) => idx,
-            None => return None,
-        };
+        let player_idx = self.player?;
 
-        let mut pd = PlayerData::default();
-        pd.primary_color = 12;
-        pd.secondary_color = 3;
-        pd.tertiary_color = 3;
+        let pd = PlayerData {
+            primary_color: 11, // green — distinguishes the reflection from the player
+            secondary_color: 3,
+            tertiary_color: 3,
+            ..Default::default()
+        };
 
         let mut e = Entity::new(16, 0.0, 0.0, EntityKind::PlayerReflection(pd));
         e.hurtbox_channel = 1; // same as player
@@ -751,6 +761,132 @@ mod tests {
             assert_eq!(hearts, 4);
         } else {
             panic!("wrong kind");
+        }
+    }
+
+    fn assert_edge_teeter(x: f32, y: f32, dir: usize) {
+        let mut g = JustOneBossGame::new(1);
+        let idx = g.spawn_player().unwrap();
+        let e = g.entities.get_mut(idx).unwrap();
+        e.x = x;
+        e.y = y;
+
+        let mut input = PlayerInput::default();
+        input.btnp[dir] = true;
+        let mut teetered = false;
+        for _ in 0..4 {
+            player_update(&mut g, &input);
+            input.btnp[dir] = false;
+            if pd_ref(g.entities.get(idx).unwrap()).teeter_frames > 0 {
+                teetered = true;
+                break;
+            }
+        }
+        assert!(teetered);
+        assert_eq!(g.entities.get(idx).unwrap().x, x);
+        assert_eq!(g.entities.get(idx).unwrap().y, y);
+    }
+
+    #[test]
+    fn right_edge_starts_teeter_animation() {
+        assert_edge_teeter(75.0, 20.0, 1);
+    }
+
+    #[test]
+    fn bottom_edge_starts_teeter_animation() {
+        assert_edge_teeter(45.0, 36.0, 3);
+    }
+
+    #[test]
+    fn game_over_screen_can_retry() {
+        let mut g = JustOneBossGame::new(1);
+        g.game_init();
+        g.spawn_game_entities(1);
+        let player = g.player.unwrap();
+        let health = g.player_health.unwrap();
+        if let EntityKind::PlayerHealth { hearts, .. } =
+            &mut g.entities.get_mut(health).unwrap().kind
+        {
+            *hearts = 1;
+        }
+        assert!(player_get_hurt(&mut g));
+        assert!(g.game_over);
+        assert!(g.is_paused);
+
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        for _ in 0..220 {
+            g.update(&mut screen);
+        }
+        g.buttons = 1 << 1;
+        g.update(&mut screen);
+        g.buttons = 0;
+        for _ in 0..36 {
+            g.update(&mut screen);
+        }
+
+        assert!(!g.game_over);
+        assert!(!g.is_paused);
+        assert!(g.player.is_some());
+        assert!(g.entities.get(player).is_some());
+    }
+
+    #[test]
+    fn retry_while_boss_mid_attack_does_not_panic() {
+        let mut g = JustOneBossGame::new(1);
+        g.game_init();
+        g.spawn_game_entities(4);
+
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        // Run a while to let boss attacks / promises / coins / tiles spin up.
+        for i in 0..400 {
+            if i % 37 == 0 {
+                g.buttons = 1 << (i % 4);
+            } else {
+                g.buttons = 0;
+            }
+            g.update(&mut screen);
+        }
+
+        // Kill the player mid-attack.
+        let health = g.player_health.unwrap();
+        if let EntityKind::PlayerHealth { hearts, .. } =
+            &mut g.entities.get_mut(health).unwrap().kind
+        {
+            *hearts = 1;
+        }
+        assert!(player_get_hurt(&mut g));
+        assert!(g.game_over);
+
+        for i in 0..260 {
+            g.buttons = if i == 220 { 1 << 1 } else { 0 };
+            g.update(&mut screen);
+        }
+
+        // Retry a few times in a row to also catch entity/promise pool
+        // exhaustion from leaked state across repeated retries.
+        for _ in 0..3 {
+            for i in 0..400 {
+                if i % 37 == 0 {
+                    g.buttons = 1 << (i % 4);
+                } else {
+                    g.buttons = 0;
+                }
+                g.update(&mut screen);
+            }
+            let health = g.player_health.unwrap();
+            if let EntityKind::PlayerHealth { hearts, .. } =
+                &mut g.entities.get_mut(health).unwrap().kind
+            {
+                *hearts = 1;
+            }
+            player_get_hurt(&mut g);
+            for i in 0..260 {
+                g.buttons = if i == 220 { 1 << 1 } else { 0 };
+                g.update(&mut screen);
+            }
         }
     }
 

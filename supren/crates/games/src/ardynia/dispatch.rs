@@ -1,8 +1,8 @@
-﻿/* This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Match-based entity dispatch ΓÇö the Rust equivalent of the original's
+//! Match-based entity dispatch — the Rust equivalent of the original's
 //! `entityTemplates.h`'s `entityPointers[]` function-pointer table, plus
 //! the generic `Entity::update`/`Entity::onCollide` wrapper logic
 //! (stun-count gating, death-poof triggering, the `ITEM_DROP` dice roll).
@@ -10,24 +10,24 @@
 //! The original routes through function pointers stored per-entity;
 //! Rust's enum/match replaces that with a single dispatch site per
 //! lifecycle method.  Each match arm calls into the existing per-entity
-//! module (`entities::blob`, `entities::bat`, ΓÇª) ΓÇö the type-specific
+//! module (`entities::blob`, `entities::bat`, …) — the type-specific
 //! behavior code is unchanged.
 //!
-//! Aliasing notes (see `┬º6` of the port plan):
+//! Aliasing notes (see `§6` of the port plan):
 //!
 //! Several `on_collide`/`update` handlers need `&mut Game` alongside
 //! `me`, which lives inside `game.entities[]`.  Rust forbids simultaneous
 //! `&mut Game` + `&mut game.entities[i]`.  Three solutions are used,
 //! depending on what the handler actually touches:
 //!
-//! 1. **Copy-out / copy-back** ΓÇö copy the entity to the stack, call the
+//! 1. **Copy-out / copy-back** — copy the entity to the stack, call the
 //!    handler with the copy + `&mut Game`, copy back.  Used for bat,
 //!    common_enemy, nemesis, lock, secret_wall (they mutate both `me`
 //!    and `Game`).
-//! 2. **Index-based dispatch** ΓÇö handler receives `&mut Game` + the
+//! 2. **Index-based dispatch** — handler receives `&mut Game` + the
 //!    entity's index and accesses it through the array.  Used for switch
 //!    and boomerang's `on_collide` (which already have this signature).
-//! 3. **Disjoint borrows** ΓÇö when the handler only needs non-`entities`
+//! 3. **Disjoint borrows** — when the handler only needs non-`entities`
 //!    fields of `Game`, borrow those fields individually.  Not currently
 //!    used, but `nemesis::update`'s existing signature (taking separate
 //!    `mode`/`sword`/`rng` params) is a preview.
@@ -51,7 +51,7 @@ use super::state::ArdyniaSaveData;
 const ITEM_DROP_ITEMS: [EntityType; 3] =
     [entity_types::UNSET, entity_types::HEART, entity_types::BOMB];
 
-// ΓöÇΓöÇ Generic wrappers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── Generic wrappers ────────────────────────────────────────────────
 
 /// Resolve an `ITEM_DROP` result into the actual entity to spawn (or
 /// `UNSET` if the dice say "nothing").
@@ -63,7 +63,7 @@ fn resolve_item_drop(game: &mut Game, save: &ArdyniaSaveData) -> EntityType {
     ITEM_DROP_ITEMS[dice_roll]
 }
 
-// ΓöÇΓöÇ Update dispatch ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── Update dispatch ─────────────────────────────────────────────────
 
 /// Generic `Entity::update` wrapper for entities in `game.entities[]`.
 /// Handles the UNSET / stun-count gating, dispatches to the type-specific
@@ -167,7 +167,7 @@ pub fn update_game_entity(
             r
         }
         // HEART, KEY, TELEPORTER, LOCK, BOSS_LOCK, SECRET_WALL, SWITCH,
-        // POT, SUNKEN_BRIDGE ΓÇö no update function (NULL updatePtr).
+        // POT, SUNKEN_BRIDGE — no update function (NULL updatePtr).
         _ => entity_types::UNSET,
     }
 }
@@ -176,7 +176,7 @@ pub fn update_game_entity(
 /// `game.player.entities[]` (sword slot 0, B-button item slot 1).
 ///
 /// The original's `updatePlay` iterates these separately from
-/// `game.entities[]`, calling `entity.update(player, frame)` ΓÇö then, if
+/// `game.entities[]`, calling `entity.update(player, frame)` — then, if
 /// a new entity spawned, repositions it (the original's `-4` offsets).
 ///
 /// ardynia:src/entity.cpp:130 (same generic wrapper)
@@ -215,7 +215,7 @@ pub fn update_player_entity(game: &mut Game, pe_index: usize, frame: u8) -> Enti
     }
 }
 
-// ΓöÇΓöÇ On-collide dispatch ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── On-collide dispatch ─────────────────────────────────────────────
 
 /// Generic `Entity::onCollide` wrapper for entities in
 /// `game.entities[]`.  `other` is a snapshot of the colliding entity
@@ -224,7 +224,7 @@ pub fn update_player_entity(game: &mut Game, pe_index: usize, frame: u8) -> Enti
 /// must write-back any changes it cares about.
 ///
 /// Returns the entity type to spawn at the entity's position (after the
-/// ITEM_DROP dice roll, if applicable) ΓÇö or `UNSET` for "nothing".
+/// ITEM_DROP dice roll, if applicable) — or `UNSET` for "nothing".
 ///
 /// ardynia:src/entity.cpp:147 Entity::onCollide
 pub fn on_collide_game_entity(
@@ -294,7 +294,7 @@ pub fn on_collide_game_entity(
             r
         }
         // SWORD, BOOMERANG, BOMB, CHEST, HEART, KEY, TELEPORTER,
-        // PROJECTILE, EXPLOSION, SUNKEN_BRIDGE ΓÇö no onCollide (NULL ptr).
+        // PROJECTILE, EXPLOSION, SUNKEN_BRIDGE — no onCollide (NULL ptr).
         _ => entity_types::UNSET,
     };
 
@@ -331,7 +331,7 @@ pub fn on_collide_player_entity(
 
     let result = match kind {
         entity_types::BOOMERANG => boomerang::on_collide(game, pe_index, other_index, save),
-        // SWORD, BOMB, EXPLOSION, PROJECTILE ΓÇö no on_collide handler.
+        // SWORD, BOMB, EXPLOSION, PROJECTILE — no on_collide handler.
         _ => return entity_types::UNSET,
     };
 
@@ -347,7 +347,7 @@ pub fn on_collide_player_entity(
     }
 }
 
-// ΓöÇΓöÇ detectEntityCollisions ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// ── detectEntityCollisions ──────────────────────────────────────────
 
 /// ardynia:src/game.cpp:182 Game::detectEntityCollisions
 ///
@@ -361,7 +361,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
             continue;
         }
 
-        // ΓöÇΓöÇ Game entity vs player ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+        // ── Game entity vs player ───────────────────────────────
         let entity_snap = game.entities[ge];
         let player_snap = game.player.entity;
         if entity_snap.overlaps(&player_snap) {
@@ -398,7 +398,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
             }
         }
 
-        // ΓöÇΓöÇ Game entity vs player entities (sword/boomerang/ΓÇª) ΓöÇΓöÇ
+        // ── Game entity vs player entities (sword/boomerang/…) ──
         for pe in 0..MAX_PLAYER_ENTITIES {
             if game.player.entities[pe].kind == entity_types::UNSET {
                 continue;
@@ -427,7 +427,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
             }
         }
 
-        // ΓöÇΓöÇ Spike vs spike ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+        // ── Spike vs spike ──────────────────────────────────────
         if game.entities[ge].kind == entity_types::SPIKE {
             for e in 0..MAX_ENTITIES {
                 if ge == e || game.entities[e].kind != entity_types::SPIKE {
@@ -443,7 +443,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
         }
     }
 
-    // ΓöÇΓöÇ HACK: player's own explosion damages the player ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+    // ── HACK: player's own explosion damages the player ─────────
     if game.player.entities[1].kind == entity_types::EXPLOSION {
         let explosion = game.player.entities[1];
         if game.player.entity.overlaps(&explosion) {
@@ -456,7 +456,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
         }
     }
 
-    // ΓöÇΓöÇ HACK: Nemesis's sword damages the player ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+    // ── HACK: Nemesis's sword damages the player ────────────────
     if game.nemesis_sword.kind == entity_types::SWORD {
         let nem_sword = game.nemesis_sword;
         if nem_sword.overlaps(&game.player.entity) {
@@ -467,7 +467,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
     // Track whether a teleporter was hit this frame.
     let teleport_triggered = game.teleport_transition_count > 0;
 
-    // ΓöÇΓöÇ Keep the player on-screen / off solid tiles ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+    // ── Keep the player on-screen / off solid tiles ─────────────
     let px = game.player.entity.x;
     let py = game.player.entity.y;
 
@@ -514,7 +514,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
 }
 
 /// Inline equivalent of `player.onCollide(damager, player)` for the two
-/// HACK cases at the end of `detectEntityCollisions` ΓÇö the player's own
+/// HACK cases at the end of `detectEntityCollisions` — the player's own
 /// explosion and the Nemesis sword.  These "other" entities don't live
 /// in `game.entities[]`, so we can't use `Player::on_collide`'s
 /// index-based API.

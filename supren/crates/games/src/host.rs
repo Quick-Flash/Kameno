@@ -130,6 +130,7 @@ struct PersistedGames {
     arduventure: ArduventureSaveSlots,
     ardynia: ArdyniaSaveData,
     balmung: BalmungSaveData,
+    just_one_boss: crate::just_one_boss::session::JustOneBossPersisted,
 }
 
 /// Host-testable fallback (no gameplay/render types, just the persisted
@@ -598,6 +599,7 @@ impl GamesHost {
             GameId::Game2048 => self.persisted.game2048.set_scores(scores),
             GameId::UncleWorm => self.persisted.uncleworm.set_scores(scores),
             GameId::Tetris => self.persisted.tetris.set_marathon_scores(scores),
+            GameId::JustOneBoss => self.persisted.just_one_boss.set_scores(scores),
             _ => {} // Minesweeper/BlockDude have no high scores
         }
     }
@@ -616,6 +618,9 @@ impl GamesHost {
         }
         if let Some((entry, _placed)) = self.persisted.tetris.take_pending_marathon_score() {
             return Some((GameId::Tetris, entry));
+        }
+        if let Some((entry, _placed)) = self.persisted.just_one_boss.take_pending_score() {
+            return Some((GameId::JustOneBoss, entry));
         }
         None
     }
@@ -672,7 +677,10 @@ impl GamesHost {
                 ActiveGame::Balmung(crate::balmung::BalmungLive::new(&self.persisted.balmung))
             }
             GameId::JustOneBoss => {
-                ActiveGame::JustOneBoss(crate::just_one_boss::session::JustOneBossLive::new(0))
+                ActiveGame::JustOneBoss(crate::just_one_boss::session::JustOneBossLive::new(
+                    0,
+                    &self.persisted.just_one_boss,
+                ))
             }
         };
         // `BalmungLive::start` must run through a `&mut` reference into
@@ -873,7 +881,7 @@ impl GamesHost {
             ActiveGame::Arduventure(live) => live.tick(now_ms),
             ActiveGame::Ardynia(live) => live.tick(now_ms),
             ActiveGame::Balmung(live) => live.tick(now_ms),
-            ActiveGame::JustOneBoss(live) => live.tick(now_ms),
+            ActiveGame::JustOneBoss(live) => live.tick(now_ms, &mut self.persisted.just_one_boss),
             ActiveGame::None => HostRequest::None,
         };
         #[cfg(feature = "render")]

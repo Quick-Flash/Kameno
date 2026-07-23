@@ -11,8 +11,8 @@
 use crate::celeste::math::{p8_cos, p8_rnd, p8_sin};
 use crate::celeste::pico8::Pico8;
 
-use super::entity::{Easing, Entity, EntityIdx, EntityKind, EntityPool};
 use super::JustOneBossGame;
+use super::entity::{Easing, Entity, EntityIdx, EntityKind, EntityPool};
 
 // ── Idle bobbing ────────────────────────────────────────────────────────
 
@@ -40,6 +40,7 @@ pub fn calc_idle_mult(entity: &mut Entity, f: i32, n: f32, is_idle: bool) {
 
 /// Draw a sprite region with 0.5 offset (sub-pixel alignment).
 /// Matches PICO-8 `draw_sprite(x, y, sx, sy, sw, sh, ...)`.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_sprite(
     p8: &mut dyn Pico8,
     x: f32,
@@ -177,14 +178,12 @@ impl JustOneBossGame {
     /// Matches PICO-8 `spawn_magic_tile(frames_to_death)`.
     pub fn spawn_magic_tile(&mut self, frames_to_death: i32) {
         // Check boss health capacity
-        if let Some(bh_idx) = self.boss_health {
-            if let Some(bh) = self.entities.get_mut(bh_idx) {
-                if let EntityKind::BossHealth { health, .. } = &bh.kind {
-                    if *health >= 60 {
-                        bh.default_counter = 61;
-                    }
-                }
-            }
+        if let Some(bh_idx) = self.boss_health
+            && let Some(bh) = self.entities.get_mut(bh_idx)
+            && let EntityKind::BossHealth { health, .. } = &bh.kind
+            && *health >= 60
+        {
+            bh.default_counter = 61;
         }
 
         let col = self.rnd_int(1, 8);
@@ -274,8 +273,12 @@ mod tests {
         for _ in 0..100 {
             let d = g.rnd_dir();
             assert!(d == -1 || d == 1, "rnd_dir invalid: {d}");
-            if d == -1 { seen_neg = true; }
-            if d == 1 { seen_pos = true; }
+            if d == -1 {
+                seen_neg = true;
+            }
+            if d == 1 {
+                seen_pos = true;
+            }
         }
         assert!(seen_neg && seen_pos, "rnd_dir should produce both -1 and 1");
     }
@@ -353,7 +356,14 @@ mod tests {
     #[test]
     fn get_tile_occupant_finds_entity() {
         let mut pool = EntityPool::new();
-        let mut e = Entity::new(15, 15.0, 12.0, EntityKind::MagicTile { occupies_tile: true });
+        let mut e = Entity::new(
+            15,
+            15.0,
+            12.0,
+            EntityKind::MagicTile {
+                occupies_tile: true,
+            },
+        );
         e.occupies_tile = true;
         e.frames_to_death = 0;
         let idx = pool.spawn(e).unwrap();

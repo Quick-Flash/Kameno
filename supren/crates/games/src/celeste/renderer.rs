@@ -76,6 +76,8 @@ pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
 pub struct Pico8State {
     /// Palette swap table: when drawing color `c`, actually store `palette[c]`.
     palette: [u8; 16],
+    /// Sprite transparency table. PICO-8 defaults color 0 to transparent.
+    transparent: [bool; 16],
     /// Camera offset (subtracted from all draw coordinates).
     cam_x: i32,
     cam_y: i32,
@@ -87,6 +89,10 @@ impl Pico8State {
     pub const fn new() -> Self {
         Self {
             palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+            transparent: [
+                true, false, false, false, false, false, false, false, false, false, false, false,
+                false, false, false, false,
+            ],
             cam_x: 0,
             cam_y: 0,
             buttons: 0,
@@ -343,7 +349,7 @@ impl Pico8 for Pico8Screen<'_> {
             let mut px = 0;
             while px < 8 {
                 let color = row[px as usize];
-                if color == 0 {
+                if self.state.transparent[color as usize] {
                     px += 1;
                     continue;
                 }
@@ -385,14 +391,20 @@ impl Pico8 for Pico8Screen<'_> {
             for px in 0..sw {
                 let src_x = if flip_x { sw - 1 - px } else { px };
                 let color = self.gfx_pixel((sx + src_x) as usize, (sy + src_y) as usize);
-                if color != 0 {
+                if !self.state.transparent[color as usize] {
                     self.set_pixel(dx + px, dy + py, color);
                 }
             }
         }
     }
 
-    fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
+    fn rectfill(&mut self, mut x0: i32, mut y0: i32, mut x1: i32, mut y1: i32, col: i32) {
+        if x0 > x1 {
+            core::mem::swap(&mut x0, &mut x1);
+        }
+        if y0 > y1 {
+            core::mem::swap(&mut y0, &mut y1);
+        }
         let cx0 = (x0 - self.state.cam_x).max(0).min(W as i32 - 1);
         let cy0 = (y0 - self.state.cam_y).max(0).min(H as i32 - 1);
         let cx1 = (x1 - self.state.cam_x).max(0).min(W as i32 - 1);
@@ -576,10 +588,22 @@ impl Pico8 for Pico8Screen<'_> {
         }
     }
 
+    fn palt(&mut self, color: i32, transparent: bool) {
+        if (0..16).contains(&color) {
+            self.state.transparent[color as usize] = transparent;
+        }
+    }
+
     fn pal_reset(&mut self) {
         for i in 0..16 {
             self.state.palette[i] = i as u8;
         }
+        // Real PICO-8's bare `pal()` resets transparency to system defaults
+        // too (only color 0 transparent), not just color remapping.
+        self.state.transparent = [
+            true, false, false, false, false, false, false, false, false, false, false, false,
+            false, false, false, false,
+        ];
     }
 
     // ── Camera ──────────────────────────────────────────────────────────
@@ -671,6 +695,16 @@ mod tests {
         s.pal(7, 8); // white → red
         s.rectfill(0, 0, 0, 0, 7);
         assert_eq!(pixel_color(&buf, 0, 0), 8); // stored as red
+    }
+
+    #[test]
+    fn rectfill_accepts_reversed_corners() {
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
+        s.rectfill(100, 20, 60, 10, 8);
+        assert_eq!(pixel_color(&buf, 60, 10), 8);
+        assert_eq!(pixel_color(&buf, 100, 20), 8);
     }
 
     #[test]

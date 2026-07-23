@@ -98,10 +98,7 @@ where
     if ui.add(Button::new(BTN_BALMUNG, "Balmung")).is_clicked() {
         return Some(Dest::Game(GameId::Balmung));
     }
-    if ui
-        .add(Button::new(BTN_JOB, "Just One Boss"))
-        .is_clicked()
-    {
+    if ui.add(Button::new(BTN_JOB, "Just One Boss")).is_clicked() {
         return Some(Dest::Game(GameId::JustOneBoss));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {

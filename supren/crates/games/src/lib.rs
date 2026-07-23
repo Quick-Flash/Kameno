@@ -190,7 +190,7 @@ impl GameId {
             | Self::Celeste2
             | Self::Ardynia
             | Self::Balmung
-            | Self::JustOneBoss => &[]
+            | Self::JustOneBoss => &[],
         }
     }
 }

@@ -44,7 +44,7 @@ pub const SCREEN_H: i32 = 128;
 pub const MAX_ENTITIES: usize = 128;
 
 /// Maximum number of active promises.
-pub const MAX_PROMISES: usize = 64;
+pub const MAX_PROMISES: usize = 128;
 
 /// Game runs at 30 fps (standard PICO-8).
 pub const TARGET_FPS: u32 = 30;
@@ -78,6 +78,7 @@ pub struct JustOneBossGame {
     // ── Timing ──────────────────────────────────────────────────────
     /// Total frames elapsed (for advance() pacing).
     total_frames: u64,
+    next_frame_ms: Option<u64>,
 
     // ── Scene state ─────────────────────────────────────────────────
     pub scene_frame: i32,
@@ -102,6 +103,9 @@ pub struct JustOneBossGame {
     // ── Game over ────────────────────────────────────────────────────
     pub game_over: bool,
     pub game_over_score_taken: bool,
+    pub victory_score_taken: bool,
+    pub best_score: i32,
+    pub best_time_seconds: i32,
 
     // ── Debug / startup ─────────────────────────────────────────────
     pub starting_phase: i32,
@@ -129,6 +133,7 @@ impl JustOneBossGame {
             curtains: None,
             title_screen: None,
             total_frames: 0,
+            next_frame_ms: None,
             scene_frame: 0,
             freeze_frames: 0,
             screen_shake_frames: 0,
@@ -145,6 +150,9 @@ impl JustOneBossGame {
             prev_buttons: 0,
             game_over: false,
             game_over_score_taken: false,
+            victory_score_taken: false,
+            best_score: 0,
+            best_time_seconds: 0,
             starting_phase: 0,
             conjure_flowers_counter: 1,
             next_reflection_color: 1,
@@ -177,14 +185,22 @@ impl JustOneBossGame {
 
     /// Advance game state by one frame if enough time has passed.
     /// Returns `true` if a tick was consumed.
-    pub fn advance(&mut self, _p8: &mut dyn Pico8, now_ms: u64) -> bool {
-        let target = (self.total_frames + 1) * FRAME_MS;
-        if now_ms < target {
-            return false;
+    pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
+        const MAX_CATCHUP_FRAMES: u8 = 4;
+
+        let mut deadline = *self.next_frame_ms.get_or_insert(now_ms + FRAME_MS);
+        let mut advanced = 0;
+        while now_ms >= deadline && advanced < MAX_CATCHUP_FRAMES {
+            self.total_frames += 1;
+            self.update(p8);
+            deadline += FRAME_MS;
+            advanced += 1;
         }
-        self.total_frames += 1;
-        self.update(_p8);
-        true
+        if now_ms >= deadline {
+            deadline = now_ms + FRAME_MS;
+        }
+        self.next_frame_ms = Some(deadline);
+        advanced > 0
     }
 
     /// One frame of game logic (equivalent to PICO-8 `_update()`).
@@ -229,21 +245,28 @@ impl JustOneBossGame {
         self.dispatch_pending_actions();
         self.promises.cleanup();
 
+        let mut frame_entities = [false; MAX_ENTITIES];
+        for (idx, _) in self.entities.iter_render_order() {
+            frame_entities[idx as usize] = true;
+        }
+
         // Player update (handles input, movement, collision)
         if self.player.is_some() && !self.is_paused {
             player::player_update(self, &player_input);
         }
 
         // Update entities
-        self.update_entities();
+        self.update_entities(&frame_entities);
 
         // Hit detection
         if !self.is_paused {
-            let hits = self.entities.detect_hits();
+            let hits = self.entities.detect_hits_in(&frame_entities);
             for &(attacker, victim) in hits.iter() {
                 supporting_entities::on_hurt(self, victim, attacker);
             }
         }
+
+        self.dispatch_entity_deaths();
 
         // Remove finished entities
         self.entities.filter_finished();
@@ -258,8 +281,11 @@ impl JustOneBossGame {
     /// Per-frame entity update loop.
     /// Mirrors PICO-8: for each entity, call update, apply_velocity,
     /// decrement counters, check frames_to_death.
-    fn update_entities(&mut self) {
+    fn update_entities(&mut self, frame_entities: &[bool; MAX_ENTITIES]) {
         for i in 0..MAX_ENTITIES as u8 {
+            if !frame_entities[i as usize] {
+                continue;
+            }
             let should_update = self
                 .entities
                 .get(i)
@@ -280,8 +306,10 @@ impl JustOneBossGame {
             let ur = supporting_entities::update_entity(self, i, counter_reached_zero);
             let skip_velocity = ur.skip_velocity;
 
-            {
-                let e = self.entities.get_mut(i).unwrap();
+            // `update_entity` may have torn down the entity pool (e.g. a
+            // game-over/title screen retry resets entities down to just
+            // curtains+title), removing entity `i` itself mid-update.
+            if let Some(e) = self.entities.get_mut(i) {
                 if !skip_velocity {
                     e.apply_velocity();
                 }
@@ -291,6 +319,28 @@ impl JustOneBossGame {
                     e.die();
                 }
             }
+        }
+    }
+
+    /// Run each entity's `on_death` callback once before removing it.
+    fn dispatch_entity_deaths(&mut self) {
+        loop {
+            let mut death = None;
+            for i in 0..MAX_ENTITIES as u8 {
+                if self
+                    .entities
+                    .get(i)
+                    .is_some_and(|e| e.finished && !e.death_handled)
+                {
+                    self.entities.get_mut(i).unwrap().death_handled = true;
+                    death = Some(i);
+                    break;
+                }
+            }
+            let Some(idx) = death else {
+                break;
+            };
+            supporting_entities::on_death(self, idx);
         }
     }
 
@@ -304,11 +354,7 @@ impl JustOneBossGame {
 
     /// Equivalent to PICO-8 `entity:promise(fn, args)`.
     /// Creates and starts a promise with the given entity as context.
-    pub fn entity_promise(
-        &mut self,
-        entity_idx: u8,
-        action: promise::Action,
-    ) -> PromiseIdx {
+    pub fn entity_promise(&mut self, entity_idx: u8, action: promise::Action) -> PromiseIdx {
         self.promises.start_promise(Some(entity_idx), action)
     }
 
@@ -319,10 +365,9 @@ impl JustOneBossGame {
         entity_idx: u8,
         actions: &[promise::Action],
     ) -> PromiseIdx {
-        let root = match self.promises.start_promise(Some(entity_idx), promise::Action::Noop) {
-            Some(idx) => idx,
-            None => return None,
-        };
+        let root = self
+            .promises
+            .start_promise(Some(entity_idx), promise::Action::Noop)?;
         self.promises
             .and_then_sequence(root, Some(entity_idx), actions)
     }
@@ -494,6 +539,30 @@ mod tests {
     }
 
     #[test]
+    fn advance_uses_first_call_as_timing_epoch() {
+        let mut g = JustOneBossGame::new(42);
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        assert!(!g.advance(&mut screen, 50_000));
+        assert_eq!(g.stamp(), 0);
+        assert!(g.advance(&mut screen, 50_000 + FRAME_MS));
+        assert_eq!(g.stamp(), 1);
+    }
+
+    #[test]
+    fn advance_caps_backlog_and_resynchronizes() {
+        let mut g = JustOneBossGame::new(42);
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        assert!(!g.advance(&mut screen, 1_000));
+        assert!(g.advance(&mut screen, 10_000));
+        assert_eq!(g.stamp(), 4);
+        assert!(!g.advance(&mut screen, 10_000));
+    }
+
+    #[test]
     fn decrement_counter_prop_fires_once() {
         let mut v = 3;
         assert!(!decrement_counter_prop(&mut v)); // 3→2
@@ -538,6 +607,119 @@ mod tests {
     }
 
     #[test]
+    fn timed_magic_tile_spawn_runs_on_death() {
+        use entity::{Entity, EntityKind};
+
+        let mut g = JustOneBossGame::new(1);
+        let mut spawn = Entity::new(14, 25.0, 12.0, EntityKind::MagicTileSpawn);
+        spawn.frames_to_death = 1;
+        g.entities.spawn(spawn).unwrap();
+
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        g.update(&mut screen);
+
+        assert!(
+            g.entities
+                .iter_render_order()
+                .any(|(_, e)| matches!(e.kind, EntityKind::MagicTile { .. }))
+        );
+    }
+
+    #[test]
+    fn spawned_magic_tile_can_be_collected() {
+        use entity::{Entity, EntityKind};
+
+        let mut g = JustOneBossGame::new(1);
+        g.spawn_player();
+        g.spawn_boss_health();
+        let mut spawn = Entity::new(14, 45.0, 20.0, EntityKind::MagicTileSpawn);
+        spawn.frames_to_death = 1;
+        g.entities.spawn(spawn).unwrap();
+
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        g.update(&mut screen);
+        g.update(&mut screen);
+
+        assert_eq!(g.score_mult, 1);
+        assert_eq!(g.score, 1);
+    }
+
+    #[test]
+    fn tutorial_collectibles_reveal_and_start_boss() {
+        use entity::{Entity, EntityKind};
+
+        let mut g = JustOneBossGame::new(1);
+        g.game_init();
+        g.spawn_game_entities(0);
+        let mut state = crate::celeste::renderer::Pico8State::new();
+        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+
+        for _ in 0..5 {
+            let player = g.entities.get(g.player.unwrap()).unwrap();
+            let mut spawn = Entity::new(14, player.x, player.y, EntityKind::MagicTileSpawn);
+            spawn.frames_to_death = 1;
+            g.entities.spawn(spawn).unwrap();
+            for _ in 0..70 {
+                g.update(&mut screen);
+            }
+        }
+
+        assert_eq!(g.get_boss_health(), 60);
+        let boss = g.entities.get(g.boss.unwrap()).unwrap();
+        assert!(matches!(
+            boss.kind,
+            EntityKind::MagicMirror(data) if data.visible
+        ));
+
+        g.entities
+            .get_mut(g.player.unwrap())
+            .unwrap()
+            .invincibility_frames = 5_000;
+        let mut saw_attack = false;
+        for _ in 0..600 {
+            g.update(&mut screen);
+            saw_attack |= g.entities.iter_render_order().any(|(_, e)| {
+                matches!(
+                    e.kind,
+                    EntityKind::PlayingCard { .. }
+                        | EntityKind::MirrorLaser { .. }
+                        | EntityKind::FlowerPatch { .. }
+                        | EntityKind::Coin { .. }
+                        | EntityKind::CoinSlam { .. }
+                )
+            });
+        }
+        assert_eq!(g.boss_phase, 1);
+        assert!(matches!(
+            g.entities.get(g.player_health.unwrap()).unwrap().kind,
+            EntityKind::PlayerHealth { visible: true, .. }
+        ));
+
+        for _ in 0..1_500 {
+            g.update(&mut screen);
+            saw_attack |= g.entities.iter_render_order().any(|(_, e)| {
+                matches!(
+                    e.kind,
+                    EntityKind::PlayingCard { .. }
+                        | EntityKind::MirrorLaser { .. }
+                        | EntityKind::FlowerPatch { .. }
+                        | EntityKind::Coin { .. }
+                        | EntityKind::CoinSlam { .. }
+                )
+            });
+        }
+        assert!(
+            saw_attack,
+            "phase={}, game_over={}, promises={}",
+            g.boss_phase,
+            g.game_over,
+            g.promises.count()
+        );
+    }
+
+    #[test]
     fn update_loop_increments_frames_alive() {
         use entity::{Entity, EntityKind};
 
@@ -566,10 +748,7 @@ mod tests {
         let idx = g.entities.spawn(e).unwrap();
         g.entities.get_mut(idx).unwrap().frames_to_death = 0;
 
-        let last = g.entity_promise_sequence(idx, &[
-            Action::Wait(2),
-            Action::Wait(1),
-        ]);
+        let last = g.entity_promise_sequence(idx, &[Action::Wait(2), Action::Wait(1)]);
         assert!(last.is_some());
 
         // Tick 2 for first Wait(2), then 1 for Wait(1)

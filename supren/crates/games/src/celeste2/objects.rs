@@ -228,7 +228,16 @@ impl Celeste2Game {
             let time = self.time();
             for i in 1..=7 {
                 let wave = p8_sin(-time * 2.0 + i as f32 * 0.25) * (i - 1) as f32 * 0.2;
-                p8.sspr(104 + i, 0, 1, 8, o.x as i32 + i, (o.y + wave) as i32, false, false);
+                p8.sspr(
+                    104 + i,
+                    0,
+                    1,
+                    8,
+                    o.x as i32 + i,
+                    (o.y + wave) as i32,
+                    false,
+                    false,
+                );
             }
             p8.pal_reset();
         } else {

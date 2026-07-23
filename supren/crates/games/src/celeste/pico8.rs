@@ -99,6 +99,9 @@ pub trait Pico8 {
     /// Swap palette entry `a` to display as color `b`.
     fn pal(&mut self, a: i32, b: i32);
 
+    /// Set sprite-sheet color transparency.
+    fn palt(&mut self, _color: i32, _transparent: bool) {}
+
     /// Reset the palette to the default 16 PICO-8 colors.
     fn pal_reset(&mut self);
 
