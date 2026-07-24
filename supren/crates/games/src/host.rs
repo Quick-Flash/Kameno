@@ -110,6 +110,7 @@ pub enum PendingGameData {
     ArduventureSaves(ArduventureSaveSlots),
     ArdyniaSave(ArdyniaSaveData),
     BalmungSave(BalmungSaveData),
+    PicoZeldaSave(crate::picozelda::game::PicoZeldaSaveData),
 }
 
 // ── PersistedGames ───────────────────────────────────────────────────
@@ -130,6 +131,7 @@ struct PersistedGames {
     ardynia: ArdyniaSaveData,
     balmung: BalmungSaveData,
     just_one_boss: crate::just_one_boss::session::JustOneBossPersisted,
+    picozelda: crate::picozelda::game::PicoZeldaSaveData,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -361,6 +363,22 @@ impl GamesHost {
         }
     }
 
+    // -- PicoZelda --
+    pub fn set_picozelda_save(&mut self, save: crate::picozelda::game::PicoZeldaSaveData) {
+        self.persisted.picozelda = save;
+    }
+    pub fn take_pending_picozelda_save(
+        &mut self,
+    ) -> Option<crate::picozelda::game::PicoZeldaSaveData> {
+        if let ActiveGame::PicoZelda(live) = &mut self.active {
+            let save = live.take_pending_save()?;
+            self.persisted.picozelda = save;
+            Some(save)
+        } else {
+            None
+        }
+    }
+
     /// Feed one game's persisted data (loaded from flash at startup, or
     /// after a profile switch) into the matching slot. The one entry
     /// point the display task needs, regardless of which game the data
@@ -377,6 +395,7 @@ impl GamesHost {
             PendingGameData::ArduventureSaves(v) => self.set_arduventure_saves(v),
             PendingGameData::ArdyniaSave(v) => self.set_ardynia_save(v),
             PendingGameData::BalmungSave(v) => self.set_balmung_save(v),
+            PendingGameData::PicoZeldaSave(v) => self.set_picozelda_save(v),
         }
     }
 
@@ -412,6 +431,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_balmung_save() {
             return Some(PendingGameData::BalmungSave(v));
+        }
+        if let Some(v) = self.take_pending_picozelda_save() {
+            return Some(PendingGameData::PicoZeldaSave(v));
         }
         None
     }
@@ -516,7 +538,9 @@ impl GamesHost {
                     &self.persisted.just_one_boss,
                 ))
             }
-            GameId::PicoZelda => ActiveGame::PicoZelda(crate::picozelda::PicoZeldaLive::new()),
+            GameId::PicoZelda => ActiveGame::PicoZelda(
+                crate::picozelda::PicoZeldaLive::new(&self.persisted.picozelda),
+            ),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local

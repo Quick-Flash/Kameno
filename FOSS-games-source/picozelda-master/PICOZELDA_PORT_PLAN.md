@@ -61,72 +61,36 @@ later phases are outlined for continuity but not attempted now.
   `thumbv8m.main-none-eabihf` (`board-feather-rp2350,defmt-rtt-transport`)
   `cargo check` clean. Not yet run on-device (placeholder draw only, no
   real gameplay to see yet).
-- 🔶 **Phase 3 (platform wiring) — IN PROGRESS, not yet landed.** While
-  starting this phase, found and fixed a real bug in Phase 2's own output
-  before any drawing code shipped:
-
-  **The bug**: `picozelda::data::gfx_pixel`'s nibble order was backwards.
-  This codebase's three other real PICO-8-cart extractions
-  (`celeste::data`, `celeste2::data`, `just_one_boss::data`) all agree on
-  **high nibble = left (even-x) pixel** — confirmed by reading
-  `just_one_boss.p8`'s actual text `__gfx__` hex section directly
-  (`FOSS-games-source/just-one-boss-master/just_one_boss.p8:2432`): each
-  hex digit is one pixel read left-to-right, so packing two digits into a
-  byte naturally puts the first (leftmost) digit in the high nibble. My
-  initial PNG-cart decode assumed the opposite (low nibble = left) based
-  only on a quick visual check of the rendered sprite sheet — which
-  turned out to be an unreliable test: a byte-for-byte diff between the
-  two nibble orderings showed **51% of pixels differ**, yet both renders
-  independently looked like plausible, coherent tile art at a glance (see
-  `sword_a.png`/`sword_b.png` crops of sprites 162-164 made during
-  investigation, in the scratchpad, not committed). Deferred to the
-  established 3-for-3 codebase precedent instead of trusting the eyeball
-  check.
-
-  **The fix** (already applied, tests passing): only
-  `crates/games/src/picozelda/data.rs`'s `gfx_pixel` accessor changed
-  (now `byte >> 4` for even `x`, matching `celeste::data::gfx_pixel`'s
-  exact shape) — **`gfx.bin`'s raw bytes did NOT need to change**, only
-  which nibble is read as which pixel. Added a regression test
-  (`gfx_pixel_uses_high_nibble_for_even_x`) that pins this against a
-  direct decode of the raw bytes, so an accidental flip back fails
-  loudly. `extract_cart.py`'s `render_gfx_preview` (the visual reference
-  only, not the raw extraction) updated to match; `gfx_preview.png`
-  regenerated. Re-verified: `cargo test -p supren-games picozelda` (9
-  passed, was 8).
-  **Also fixed in passing**: `extract_cart.py`'s `SRC`/`OUT_DIR`
-  constants had gotten corrupted to `/Supren/...` (missing the
-  `/home/quickflash/dev` prefix) at some point after the Phase 2 write —
-  restored to the correct absolute paths; script re-run and confirmed
-  byte-identical output to what's already embedded in
-  `crates/games/src/picozelda/data/` (diffed all three `.bin` files).
-
-  **Where Phase 3 actually stopped, mid-investigation** (session ended
-  here at the user's request — pick up exactly at this point): about to
-  port `mapdrawex(x,y)` (`picozelda.p8:340-352`) as a real
-  `picozelda::data`/new-render-module function, using the `Pico8` trait's
-  `sspr()` (NOT `spr()` — the source uses `sspr(vec.x,vec.y,8,8,i*16,j*16,16,16,hflip,false)`,
-  a **2x-zoomed stretch-blit**: each 8×8 source tile draws as 16×16 on
-  screen, an 8×8 grid of tiles filling the 128×128 native canvas) plus
-  `getsco(sp)` (`picozelda.p8:422-428`, trivial: `sx=sp%16*8,
-  sy=flr(sp/16)*8` — same sprite-sheet indexing math already inlined in
-  `Pico8Screen::spr()`/`sspr()` internally, just needed as a small
-  standalone helper here since `mapdrawex` calls `sspr` directly with
-  precomputed source coords rather than an id). Still need to port
-  `mapdrawex`'s one special case: sprite ids 146-152 (enemy/spawn
-  markers) substitute the tile from **one column to the right**
-  (`mget(i+x+1, j+y)`) instead of drawing the marker sprite itself — an
-  actual gameplay/world-editing quirk (draws the "real terrain" under a
-  spawn marker), not a platform-layer concern, but it lives inside this
-  same function in the source so it's simplest to port together with the
-  draw loop rather than artificially splitting it into a later phase.
-  No code has been written for this draw function yet — `PicoZeldaLive`'s
-  `draw()` is still the flat-color placeholder from Phase 1.
-- **Next up**: finish Phase 3 (the `mapdrawex`-equivalent draw function
-  above, using `celeste::pico8::Pico8::sspr` + `picozelda::data::{mget,
-  fget}`, wired into `PicoZeldaLive::draw` in place of the placeholder
-  `rectfill`), then Phase 4 (core structs) through Phase 10, per the
-  phase list below.
+- ✅ **Phase 3 (platform wiring)** — `draw_map` (`mapdrawex` equivalent)
+  ported using `screen.sspr(sx, sy, 8, 8, i*8, j*8, hflip, false)` at
+  native 8×8 size; the display pipeline's FIT_SCALE=2 handles physical
+  doubling, matching every other PICO-8 game in this codebase. Spawn-
+  marker substitution (sprite ids 146–152 → `mget(i+x+1, j+y)`) included.
+  `getsco(sp)` helper (`sx=sp%16*8, sy=sp/16*8`) used throughout.
+  Phase 2 nibble-order bug found and fixed here (see Phase 2 entry above).
+- ✅ **Phase 4 (core structs)** — `Entity`/`EntityKind` enum (Balmung's
+  `Mob`/`MobKind` pattern), `Player` 7-state enum, `EntityPool` (fixed-
+  size array, no alloc), `PicoZeldaSaveData` with all persistent fields.
+- ✅ **Phase 5 (entity behaviors)** — enemies (octorock/keese/moblin/
+  spike/boss1/boss2/laser), pickups (7 kinds), interactables (door/block/
+  npc/text/sword/held/proj/debris), triggers (noenemies/blocktrigger).
+- ✅ **Phase 6 (player state machine)** — all 7 states (move/attack/jump/
+  carry/damage/swim/fall), `get_4way_spr`, `hurtpal`, `outline_sprite`.
+- ✅ **Phase 7 (world/room scripts)** — `loaddoorsnpcs` (~40-branch `mloc`
+  `match`), `enemyloc` spawn-marker scan, room-scroll transition, room-
+  state persistence (`last_add`/`last_put`).
+- ✅ **Phase 8 (game state machine)** — title/newcut/startgame/newgame/
+  loadgame/gameover/wingame wired into `PicoZeldaLive`/`host.rs draw_raw`.
+- ✅ **Phase 9 (save/flash integration)** — `PendingGameData::PicoZeldaSave`,
+  `PICOZELDA_SAVE_KEY = 0x4011`, storage array bump (10→11), dirty-flag
+  via save-snapshot comparison each tick, `take_pending_save()`.
+- ✅ **Phase 10 (tests + clippy clean)** — 949 tests pass. Clippy clean.
+  `sspr_scaled` removed from `celeste::renderer` (the Lua source draws
+  sprites at 2× in a 128×128 canvas; this port draws at 1× in the same
+  canvas and lets FIT_SCALE=2 double physically — no stretch-blit needed).
+  The one non-zoom use of `sspr_scaled` (state-6 fall-into-hole shrink
+  animation) was approximated with a center-crop `sspr` instead.
+- **Pending**: on-device verification only.
 
 ## Full phase list (for the plan doc)
 

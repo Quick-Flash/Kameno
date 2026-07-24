@@ -303,6 +303,7 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const 
 /// without the `CommandSink` detour.  If a miss can't be resolved
 /// (glyph too complex for `MAX_INK` — not expected in practice), that
 /// character is silently skipped.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_str_cached_direct<D, const SLOTS: usize, const MAX_INK: usize>(
     display: &mut D,
     window_y0: i32,

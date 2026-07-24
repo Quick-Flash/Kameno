@@ -312,6 +312,8 @@ pub const ARDYNIA_SAVE_KEY: u16 = 0x400E;
 pub const BALMUNG_SAVE_KEY: u16 = 0x400F;
 /// Storage key for the Just One Boss high-score table (`supren_games::HighScores`).
 pub const JOB_SCORES_KEY: u16 = 0x4010;
+/// Storage key for PicoZelda save data (`supren_games::picozelda::game::PicoZeldaSaveData`).
+pub const PICOZELDA_SAVE_KEY: u16 = 0x4011;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
@@ -353,7 +355,7 @@ pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::
 /// The one place that needs to know the key ↔ type mapping for each of
 /// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
 /// downstream (the renderer, the games themselves) just consumes the enum.
-pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 10] {
+pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 11] {
     use supren_core::ui::renderer::PendingGameData;
     [
         PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
@@ -376,6 +378,9 @@ pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::Pending
         ),
         PendingGameData::ArdyniaSave(load_value(ARDYNIA_SAVE_KEY).await.unwrap_or_default()),
         PendingGameData::BalmungSave(load_value(BALMUNG_SAVE_KEY).await.unwrap_or_default()),
+        PendingGameData::PicoZeldaSave(
+            load_value(PICOZELDA_SAVE_KEY).await.unwrap_or_default(),
+        ),
     ]
 }
 
@@ -397,6 +402,7 @@ pub fn write_pending_game_data(
         PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
         PendingGameData::ArdyniaSave(v) => try_queue_flash_write(ARDYNIA_SAVE_KEY, v),
         PendingGameData::BalmungSave(v) => try_queue_flash_write(BALMUNG_SAVE_KEY, v),
+        PendingGameData::PicoZeldaSave(v) => try_queue_flash_write(PICOZELDA_SAVE_KEY, v),
     }
 }
 
