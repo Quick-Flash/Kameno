@@ -158,6 +158,7 @@ enum ActiveGame {
     Ardynia(crate::ardynia::session::ArdyniaLive),
     Balmung(crate::balmung::BalmungLive),
     JustOneBoss(crate::just_one_boss::session::JustOneBossLive),
+    PicoZelda(crate::picozelda::PicoZeldaLive),
 }
 
 impl ActiveGame {
@@ -177,6 +178,7 @@ impl ActiveGame {
             Self::Ardynia(l) => l.stamp(),
             Self::Balmung(l) => l.stamp(),
             Self::JustOneBoss(l) => l.stamp(),
+            Self::PicoZelda(l) => l.stamp(),
             Self::None => 0,
         }
     }
@@ -514,6 +516,7 @@ impl GamesHost {
                     &self.persisted.just_one_boss,
                 ))
             }
+            GameId::PicoZelda => ActiveGame::PicoZelda(crate::picozelda::PicoZeldaLive::new()),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -549,6 +552,7 @@ impl GamesHost {
             ActiveGame::Ardynia(live) => live.is_frozen(),
             ActiveGame::Balmung(live) => live.is_frozen(),
             ActiveGame::JustOneBoss(live) => live.is_frozen(),
+            ActiveGame::PicoZelda(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -568,6 +572,7 @@ impl GamesHost {
             ActiveGame::Ardynia(live) => live.visual_key(now_ms),
             ActiveGame::Balmung(live) => live.visual_key(now_ms),
             ActiveGame::JustOneBoss(live) => live.visual_key(now_ms),
+            ActiveGame::PicoZelda(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -587,7 +592,7 @@ impl GamesHost {
     /// games whose renderer does not expose one fixed viewport.
     pub fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let rows = match &self.active {
-            ActiveGame::Celeste(_) | ActiveGame::Celeste2(_) => {
+            ActiveGame::Celeste(_) | ActiveGame::Celeste2(_) | ActiveGame::PicoZelda(_) => {
                 let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
                 (geo.origin_y, geo.origin_y + geo.scaled_h)
             }
@@ -650,6 +655,7 @@ impl GamesHost {
             ActiveGame::Ardynia(live) => live.handle_input(c),
             ActiveGame::Balmung(live) => live.handle_input(c),
             ActiveGame::JustOneBoss(live) => live.handle_input(c),
+            ActiveGame::PicoZelda(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -704,6 +710,7 @@ impl GamesHost {
             ActiveGame::Ardynia(live) => live.tick(now_ms),
             ActiveGame::Balmung(live) => live.tick(now_ms),
             ActiveGame::JustOneBoss(live) => live.tick(now_ms, &mut self.persisted.just_one_boss),
+            ActiveGame::PicoZelda(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         if self.active.game_stamp() != stamp_before {
@@ -959,6 +966,32 @@ impl GamesHost {
                     native_h: job_native_h,
                 };
                 live.draw(target, &self.persisted.just_one_boss);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
+            ActiveGame::PicoZelda(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
+                };
+                live.draw(target);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             _ => None,

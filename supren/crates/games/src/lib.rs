@@ -20,6 +20,7 @@ pub mod host;
 pub mod input;
 pub mod just_one_boss;
 pub mod minesweeper;
+pub mod picozelda;
 pub mod plugin;
 pub mod rng;
 pub mod scores;
@@ -64,10 +65,11 @@ pub enum GameId {
     Ardynia,
     Balmung,
     JustOneBoss,
+    PicoZelda,
 }
 
 impl GameId {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 13;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -84,6 +86,7 @@ impl GameId {
         Self::Ardynia,
         Self::Balmung,
         Self::JustOneBoss,
+        Self::PicoZelda,
     ];
 
     pub fn index(self) -> usize {
@@ -100,6 +103,7 @@ impl GameId {
             Self::Ardynia => 9,
             Self::Balmung => 10,
             Self::JustOneBoss => 11,
+            Self::PicoZelda => 12,
         }
     }
 
@@ -166,6 +170,11 @@ impl GameId {
                 sub_unit: "pts",
                 show_level: false,
             },
+            Self::PicoZelda => ScoresMeta {
+                header: b"PICOZELDA",
+                sub_unit: "",
+                show_level: false,
+            },
         }
     }
 
@@ -189,7 +198,8 @@ impl GameId {
             | Self::Celeste2
             | Self::Ardynia
             | Self::Balmung
-            | Self::JustOneBoss => &[],
+            | Self::JustOneBoss
+            | Self::PicoZelda => &[],
         }
     }
 }

@@ -329,7 +329,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         | supren_games::GameId::Celeste2
         | supren_games::GameId::Arduventure
         | supren_games::GameId::Ardynia
-        | supren_games::GameId::Balmung => None,
+        | supren_games::GameId::Balmung
+        | supren_games::GameId::PicoZelda => None,
         supren_games::GameId::JustOneBoss => Some(JOB_SCORES_KEY),
     }
 }

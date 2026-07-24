@@ -10,23 +10,24 @@ use supren_games::GameId;
 
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 
-// 13 rows (12 games + Back) need tighter spacing to fit above HINT.
+// 14 rows (13 games + Back) need tighter spacing to fit above HINT.
 matrix_gui::free_form_region!(
     RegionId,
     (TITLE, 0, 2, 240, 24),
-    (BTN_TETRIS, 20, 28, 200, 20),
-    (BTN_SNAKE, 20, 48, 200, 20),
-    (BTN_2048, 20, 68, 200, 20),
-    (BTN_WORM, 20, 88, 200, 20),
-    (BTN_BLOCKDUDE, 20, 108, 200, 20),
-    (BTN_CELESTE, 20, 128, 200, 20),
-    (BTN_CELESTE2, 20, 148, 200, 20),
-    (BTN_MINESWEEPER, 20, 168, 200, 20),
-    (BTN_ARDUVENTURE, 20, 188, 200, 20),
-    (BTN_ARDYNIA, 20, 208, 200, 20),
-    (BTN_BALMUNG, 20, 228, 200, 20),
-    (BTN_JOB, 20, 248, 200, 20),
-    (BTN_BACK, 20, 270, 200, 14),
+    (BTN_TETRIS, 20, 28, 200, 18),
+    (BTN_SNAKE, 20, 46, 200, 18),
+    (BTN_2048, 20, 64, 200, 18),
+    (BTN_WORM, 20, 82, 200, 18),
+    (BTN_BLOCKDUDE, 20, 100, 200, 18),
+    (BTN_CELESTE, 20, 118, 200, 18),
+    (BTN_CELESTE2, 20, 136, 200, 18),
+    (BTN_MINESWEEPER, 20, 154, 200, 18),
+    (BTN_ARDUVENTURE, 20, 172, 200, 18),
+    (BTN_ARDYNIA, 20, 190, 200, 18),
+    (BTN_BALMUNG, 20, 208, 200, 18),
+    (BTN_JOB, 20, 226, 200, 18),
+    (BTN_PICOZELDA, 20, 244, 200, 18),
+    (BTN_BACK, 20, 264, 200, 14),
     (HINT, 0, 300, 240, 20),
 );
 
@@ -40,7 +41,7 @@ pub enum Dest {
 /// `None` if nothing was selected this frame.
 pub fn render<'a, D>(
     ui: &mut Ui<'a, D, Rgb565>,
-    focus_state: &'a mut FocusState<13>,
+    focus_state: &'a mut FocusState<14>,
 ) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
@@ -100,6 +101,9 @@ where
     }
     if ui.add(Button::new(BTN_JOB, "Just One Boss")).is_clicked() {
         return Some(Dest::Game(GameId::JustOneBoss));
+    }
+    if ui.add(Button::new(BTN_PICOZELDA, "PicoZelda")).is_clicked() {
+        return Some(Dest::Game(GameId::PicoZelda));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);
