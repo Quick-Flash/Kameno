@@ -21,21 +21,45 @@
 
 // ── Raw binary data (embedded at compile time) ─────────────────────────
 
-/// Full 128×128 sprite sheet, 4-bit packed (2px/byte). Raw cart bytes
-/// `0x0000..0x2000` verbatim — **high nibble = left (even-x) pixel, low
-/// nibble = right (odd-x) pixel**, matching `celeste::data`/`celeste2::data`/
-/// `just_one_boss::data`'s identical convention (all three independently
-/// extracted from real `.p8` carts' text `__gfx__` hex section, where the
-/// first — leftmost — hex digit of a pair naturally packs into the high
-/// nibble). An initial extraction pass here assumed the opposite order
-/// from a cursory visual check of the decoded PNG bytes (plausible-looking
-/// tile art doesn't actually distinguish the two orderings — a
-/// same-byte-pairing diff against the correct order showed 51% of pixels
-/// differed, yet both renders looked like coherent sprite sheets at a
-/// glance); this was caught and corrected before any drawing code shipped,
-/// by deferring to this codebase's own 3-for-3 precedent instead. The raw
-/// bytes in `gfx.bin` did not need to change, only this accessor's nibble
-/// selection.
+/// Full 128×128 sprite sheet, 4-bit packed (2px/byte). Derived from raw
+/// cart bytes `0x0000..0x2000`, but **nibble-swapped from the cart's own
+/// packing**: on disk here, **high nibble = left (even-x) pixel, low
+/// nibble = right (odd-x) pixel**.
+///
+/// The raw PNG cart itself packs the *opposite* way (low-nibble-left —
+/// confirmed against `picotool`, <https://github.com/dansanderson/picotool>,
+/// whose `pico8/gfx/gfx.py` module doc states "the RAM representation
+/// uses the most significant nibble for the right pixel of each pixel
+/// pair"). But this data is consumed by
+/// `celeste::renderer::Pico8Screen`'s `sspr`/`spr`, which is **shared,
+/// unmodified** by Celeste/Celeste2/JustOneBoss/PicoZelda and hardcodes
+/// high-nibble-left — because those other three games' own `GFX_DATA`
+/// came from a `.p8` cart's *text* `__gfx__` hex section, a genuinely
+/// different serialization that really is nibble-swapped relative to
+/// raw cart memory/PNG bytes. Shipping this data in the raw cart's own
+/// (low-nibble-left) order, as an earlier pass here did — reasoning
+/// correctly about the *cart's* format but not checking what the
+/// *shared renderer* expects — silently swapped every horizontally
+/// adjacent pixel pair on screen for every sprite in the game (reported
+/// as "the 8x8 texture is shifted 1 to the left and it overflows to the
+/// right"). `extract_cart.py` now nibble-swaps during extraction (see
+/// its own `main()` comment) specifically so this file matches the
+/// renderer, not the cart. Caught by rendering a room through the real
+/// `Pico8Screen`/`sspr` path and diffing against an independent
+/// from-scratch Python renderer built directly off the (pre-swap) source
+/// bytes — visual inspection alone missed it twice (rounds 4 and 6),
+/// same lesson as the R/B channel swap and the original nibble-order
+/// bug: a wrong byte-packing convention still renders a *plausible*
+/// picture at a glance.
+///
+/// Separately: the PNG channel-to-byte decode itself (in
+/// `extract_cart.py`, not this file) also had a real bug fixed in an
+/// earlier investigation — an R/B channel swap that corrupted the actual
+/// byte *values*, not just their interpretation. `gfx.bin`/`map.bin`/
+/// `tile_flags.bin` were all regenerated and verified byte-for-byte
+/// identical to `picotool`'s independently-parsed output (before the
+/// nibble-swap step above, which is a pure repacking of already-correct
+/// byte values, not a re-decode).
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 
 /// 128×64 tilemap, one byte per tile, row-major. Rows 0-31 are cart
@@ -68,7 +92,9 @@ pub const MAP_H: usize = 64;
 // ── Pixel / tile accessors ──────────────────────────────────────────────
 
 /// Read a single pixel from the sprite sheet. Returns a color index 0–15.
-/// `x` must be in 0..128, `y` in 0..128.
+/// `x` must be in 0..128, `y` in 0..128. Matches `GFX_DATA`'s on-disk
+/// convention (high nibble = left/even-x) — see `GFX_DATA`'s own doc
+/// comment for why this is the opposite of the raw cart's packing.
 #[inline]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
@@ -131,18 +157,57 @@ mod tests {
     }
 
     /// Pins the nibble convention against a direct decode of the raw
-    /// bytes, matching `celeste::data::gfx_pixel`'s exact shape (high
-    /// nibble = even x). This is the fact that was initially gotten
-    /// backwards (see `GFX_DATA`'s doc comment) — this test exists so a
-    /// future accidental flip back to `byte & 0x0F` for even `x` fails
-    /// loudly instead of silently reintroducing the bug.
+    /// bytes, matching `celeste::renderer::Pico8Screen`'s hardcoded
+    /// unpacking (high nibble = even x) — the convention `GFX_DATA` is
+    /// stored in on disk (post nibble-swap, see its own doc comment),
+    /// NOT the raw cart's native packing. This test exists so a future
+    /// accidental flip back to `byte & 0x0F` for even `x` fails loudly
+    /// instead of silently reintroducing the "shifted texture" bug.
     #[test]
     fn gfx_pixel_uses_high_nibble_for_even_x() {
-        let byte = GFX_DATA[0];
-        let expect_even = byte >> 4;
-        let expect_odd = byte & 0x0F;
-        assert_eq!(gfx_pixel(0, 0), expect_even);
-        assert_eq!(gfx_pixel(1, 0), expect_odd);
+        // GFX_DATA[11] = 0xba (hi=0xb, lo=0xa) -- a byte with distinct
+        // nibbles, so this actually discriminates the two orderings
+        // (byte 0 is 0x00, which can't: both nibbles are equal, so a test
+        // built from it can't tell low-nibble-left from high-nibble-left
+        // apart). Pixel (22,0)/(23,0) is byte index 11 (11 = row*64 +
+        // col_pair, row=0, col_pair=11 -> x=22,23).
+        assert_eq!(GFX_DATA[11], 0xba);
+        assert_eq!(gfx_pixel(22, 0), 0xb, "even x reads the high nibble");
+        assert_eq!(gfx_pixel(23, 0), 0xa, "odd x reads the low nibble");
+    }
+
+    /// Regression test for a real bug: an earlier extraction pass had
+    /// the PNG cart's R/B color channels swapped in
+    /// `extract_cart.py`'s decode formula, which corrupted the actual
+    /// byte *values* of every extracted section (not just their
+    /// interpretation) in a scrambled, non-constant way — some byte
+    /// values happened to survive unchanged (when a pixel's R and B
+    /// values were equal), others silently became a different tile id
+    /// entirely. This produced a map that still *rendered* (so the bug
+    /// wasn't a crash or an obviously-blank screen) but was structurally
+    /// wrong. Caught by diffing against `picotool`
+    /// (<https://github.com/dansanderson/picotool>), an independently-
+    /// written PICO-8 cart parser — this pins the starting room's actual
+    /// tile ids (map coords x=0..8, y=24..32) against that ground truth.
+    #[test]
+    fn starting_room_tiles_match_independently_parsed_ground_truth() {
+        #[rustfmt::skip]
+        const EXPECTED: [[i32; 8]; 8] = [
+            [68, 14, 14, 14, 14, 14, 14, 68],
+            [71, 14, 14, 64, 44, 14, 14, 68],
+            [64, 65, 65, 78, 14, 14, 14, 68],
+            [67, 73, 73, 76, 14, 14, 14, 77],
+            [67, 14, 14, 14, 14, 14, 14, 72],
+            [67, 14, 14, 14, 14, 14, 14, 72],
+            [60, 14, 14, 14, 14, 14, 14, 75],
+            [25, 25, 25, 25, 25, 25, 25, 25],
+        ];
+        for (dy, row) in EXPECTED.iter().enumerate() {
+            for (dx, &expected) in row.iter().enumerate() {
+                let (x, y) = (dx as i32, 24 + dy as i32);
+                assert_eq!(mget(x, y), expected, "tile at ({x},{y})");
+            }
+        }
     }
 
     /// Tile 21 (a specific hazard/deep-water tile per `movestate`'s own

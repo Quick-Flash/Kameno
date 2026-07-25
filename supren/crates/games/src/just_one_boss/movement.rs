@@ -63,6 +63,8 @@ pub fn draw_sprite(
         // during slides/off-screen animation.
         libm::floorf(x + 0.5) as i32,
         libm::floorf(y + 0.5) as i32,
+        sw,
+        sh,
         flip_x,
         flip_y,
     );

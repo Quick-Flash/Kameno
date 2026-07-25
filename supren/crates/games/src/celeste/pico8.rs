@@ -58,10 +58,12 @@ pub trait Pico8 {
     /// Reset the clipping rectangle to the full screen.
     fn clip_reset(&mut self) {}
 
-    /// Draw a sub-region of the sprite sheet to screen.
-    /// `sx,sy`: source pixel coords in sheet. `sw,sh`: source size.
-    /// `dx,dy`: destination pixel coords on screen.
-    /// `flip_x,flip_y`: mirror horizontally/vertically.
+    /// Draw a sub-region of the sprite sheet to screen, optionally
+    /// stretched. `sx,sy`: source pixel coords in sheet. `sw,sh`: source
+    /// size. `dx,dy`: destination pixel coords on screen. `dw,dh`:
+    /// destination size — pass `sw,sh` again for an unstretched 1:1 blit.
+    /// `flip_x,flip_y`: mirror horizontally/vertically. Mirrors PICO-8's
+    /// own `sspr()` signature exactly.
     #[allow(clippy::too_many_arguments)]
     fn sspr(
         &mut self,
@@ -71,6 +73,8 @@ pub trait Pico8 {
         _sh: i32,
         _dx: i32,
         _dy: i32,
+        _dw: i32,
+        _dh: i32,
         _flip_x: bool,
         _flip_y: bool,
     ) {

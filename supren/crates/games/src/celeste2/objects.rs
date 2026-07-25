@@ -223,7 +223,7 @@ impl Celeste2Game {
             // strip, offset by a per-column sine wave) — both `sspr` and
             // `time()` exist and work (see their own tests/impl), this
             // just never called them.
-            p8.sspr(104, 0, 1, 8, o.x as i32, o.y as i32, false, false);
+            p8.sspr(104, 0, 1, 8, o.x as i32, o.y as i32, 1, 8, false, false);
             p8.pal(2, 11);
             let time = self.time();
             for i in 1..=7 {
@@ -235,6 +235,8 @@ impl Celeste2Game {
                     8,
                     o.x as i32 + i,
                     (o.y + wave) as i32,
+                    1,
+                    8,
                     false,
                     false,
                 );

@@ -378,9 +378,7 @@ pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::Pending
         ),
         PendingGameData::ArdyniaSave(load_value(ARDYNIA_SAVE_KEY).await.unwrap_or_default()),
         PendingGameData::BalmungSave(load_value(BALMUNG_SAVE_KEY).await.unwrap_or_default()),
-        PendingGameData::PicoZeldaSave(
-            load_value(PICOZELDA_SAVE_KEY).await.unwrap_or_default(),
-        ),
+        PendingGameData::PicoZeldaSave(load_value(PICOZELDA_SAVE_KEY).await.unwrap_or_default()),
     ]
 }
 

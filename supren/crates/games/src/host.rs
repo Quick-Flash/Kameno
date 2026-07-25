@@ -538,9 +538,9 @@ impl GamesHost {
                     &self.persisted.just_one_boss,
                 ))
             }
-            GameId::PicoZelda => ActiveGame::PicoZelda(
-                crate::picozelda::PicoZeldaLive::new(&self.persisted.picozelda),
-            ),
+            GameId::PicoZelda => ActiveGame::PicoZelda(crate::picozelda::PicoZeldaLive::new(
+                &self.persisted.picozelda,
+            )),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -1259,6 +1259,31 @@ impl GamesHost {
                     native_h: job_native_h,
                 };
                 live.draw(target, &self.persisted.just_one_boss);
+                true
+            }
+            ActiveGame::PicoZelda(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
+                );
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
+                };
+                live.draw(target);
                 true
             }
             _ => false,

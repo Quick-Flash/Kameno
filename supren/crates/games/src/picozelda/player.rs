@@ -5,9 +5,9 @@
 //! Player state machine — port of the Lua addplayer / movestate / attackstate
 //! / jumpstate / carrystate / damagestate / swimstate / fallstate functions.
 
-use super::game::{
-    Entity, EntityKind, EntityName, PicoZeldaGame, PlayerData,
-};
+use core::fmt::Write;
+
+use super::game::{Entity, EntityKind, EntityName, PicoZeldaGame, PlayerData};
 use crate::celeste::pico8::Pico8;
 use crate::celeste::renderer::Pico8Screen;
 
@@ -46,7 +46,9 @@ impl PicoZeldaGame {
 
     /// Called each frame for entity 0. Returns false only to signal game-over.
     pub fn update_player(&mut self) {
-        let Some(mut e) = self.entities.slots[0].clone() else { return; };
+        let Some(mut e) = self.entities.slots[0].clone() else {
+            return;
+        };
         if e.state != 4 {
             e.hsp = 0.0;
             e.vsp = 0.0;
@@ -64,6 +66,20 @@ impl PicoZeldaGame {
         self.entities.slots[0] = Some(e);
     }
 
+    /// `movestate(this)` (`picozelda.p8:576-597`). One subtlety an
+    /// earlier pass here got wrong: the hazard-tile branch (falling into
+    /// a pit) does **not** return early in the source — it sets
+    /// `state=6`/`timer=8` and then unconditionally falls through to
+    /// `getinput`/`getuse`/`applycol`/`checkinteract`/`check_bounds` for
+    /// the *same* frame (only the *next* frame actually dispatches to
+    /// `fallstate` instead, since the state machine already committed to
+    /// `movestate` for this frame before `this.state` changed). An
+    /// earlier pass here `return`ed immediately after setting the fall
+    /// state, skipping that whole tail — mostly unobservable, but it
+    /// does mean e.g. `getuse` (sword/roc-jump) can still fire on the
+    /// exact same frame a pit is triggered in the source, silently
+    /// overwriting the fall state back to attack/jump. Matching exactly
+    /// rather than guessing which divergence is "safe".
     fn move_state(&mut self, e: &mut Entity) {
         let curs = self.spcheck(e.x + 4.0, e.y + 4.0);
         if self.fget(curs, 3) {
@@ -72,7 +88,6 @@ impl PicoZeldaGame {
                 e.hp -= 1;
                 e.state = 6;
                 e.timer = 8.0;
-                return;
             }
         }
         e.sp = 112;
@@ -234,20 +249,32 @@ impl PicoZeldaGame {
         }
     }
 
+    /// Matches `check_bounds(this)` (`picozelda.p8:554-571`) exactly —
+    /// **exact equality**, not `>=`/`<=`. This is load-bearing, not a
+    /// simplification: each branch pushes `e.x`/`e.y` further past the
+    /// threshold (never back under it), so a `>=`/`<=` version stays true
+    /// on every subsequent frame once crossed, re-firing forever — an
+    /// infinite `tmapx`/`tmapy` runaway (room-reload every frame, map
+    /// coordinates spiraling out of the valid range) that reproduces
+    /// exactly as "walk off any edge, then the game gets stuck and the
+    /// map looks wrong." Safe to rely on exact equality here because
+    /// `hsp`/`vsp` are always whole-number steps (see `get_input_inner`),
+    /// so `e.x`/`e.y` reliably lands on the boundary value precisely,
+    /// same assumption the original Lua itself makes.
     fn check_bounds_inner(e: &mut Entity, tmapx: &mut i32, tmapy: &mut i32) {
-        if e.x >= 60.0 {
+        if e.x == 60.0 {
             e.x += 4.0;
             *tmapx += 8;
         }
-        if e.x <= -4.0 {
+        if e.x == -4.0 {
             e.x -= 4.0;
             *tmapx -= 8;
         }
-        if e.y >= 60.0 {
+        if e.y == 60.0 {
             e.y += 4.0;
             *tmapy += 8;
         }
-        if e.y <= -4.0 {
+        if e.y == -4.0 {
             e.y -= 4.0;
             *tmapy -= 8;
         }
@@ -262,30 +289,62 @@ impl PicoZeldaGame {
             self.spawn_held(sp, px, py);
         }
         if val == 169 {
-            let npc_action = self.entities.iter().find_map(|(_, en)| {
+            // `interaction()` (`picozelda.p8:704-710`): `newtext(obj.text)`
+            // then `obj.action(obj)` — the dialogue box was never spawned
+            // here at all, only the NPC's side-effect (`action`) applied,
+            // so talking to an NPC silently gave/did whatever the NPC's
+            // `action` was with no text ever appearing on screen.
+            let npc = self.entities.iter().find_map(|(_, en)| {
                 if en.name == EntityName::Npc
-                    && let EntityKind::Npc { action, .. } = en.kind
+                    && let EntityKind::Npc { text, action } = en.kind
                 {
-                    return Some(action);
+                    return Some((text, action));
                 }
                 None
             });
-            if let Some(act) = npc_action {
+            if let Some((text, act)) = npc {
+                self.spawn_text(text);
                 self.apply_npc_action(act, e);
             }
         }
         if val == 101 {
+            // `dungeonkeys` (`picozelda.p8:59-98`) is really indexed by
+            // dungeon number 1..3 (Lua table keys 1,2,3 — index 0/mapnum
+            // 0 is the overworld and never used). This port's array is
+            // sized `[i32;3]` for the 3 real dungeons, so the correct
+            // index is `mapnum - 1`, not `mapnum` directly — an earlier
+            // pass here indexed by `mapnum` with a `mapnum < 3` guard,
+            // which used slot 0 (meant to be unreachable) for dungeon 1
+            // and silently dropped dungeon 3 entirely (its keys could
+            // never be collected or spent — `mapnum==3` always failed
+            // the guard). Also restores the source's `else` branch,
+            // entirely missing before: with no keys, source shows "you
+            // need a small key" — this port just did nothing at all.
             let mn = self.save.mapnum as usize;
             let eff = self.mapeffect;
-            if mn < 3 && self.save.dungeonkeys[mn] > 0 {
+            if (1..=3).contains(&mn) && self.save.dungeonkeys[mn - 1] > 0 {
                 self.setat(gx, gy, 12);
-                self.save.dungeonkeys[mn] -= 1;
+                self.save.dungeonkeys[mn - 1] -= 1;
                 self.save.dungeonsave[eff] = 0;
+            } else {
+                self.spawn_text("you need a small key");
             }
         }
         if val == 28 {
-            let tx = if dir == 0 { px + 17.0 } else if dir == 2 { px - 9.0 } else { px + 4.0 };
-            let ty = if dir == 1 { py + 17.0 } else if dir == 3 { py - 9.0 } else { py + 4.0 };
+            let tx = if dir == 0 {
+                px + 17.0
+            } else if dir == 2 {
+                px - 9.0
+            } else {
+                px + 4.0
+            };
+            let ty = if dir == 1 {
+                py + 17.0
+            } else if dir == 3 {
+                py - 9.0
+            } else {
+                py + 4.0
+            };
             let fl = self.spcheck(tx, ty);
             if !self.fget(fl, 0) && !self.fget(fl, 2) && !self.fget(fl, 3) {
                 self.setat(gx, gy, 15);
@@ -310,30 +369,42 @@ impl PicoZeldaGame {
 
     /// Draw the player entity.
     ///
-    /// Most states use `get_4way_spr` (directional sprite). State 6 is the
-    /// fall-into-hole animation: the Lua source scaled 8×8 → shrinking dw×dw
-    /// via `sspr`; this port approximates it by center-cropping the source
-    /// instead (show the inner dw×dw region at 1:1), avoiding any stretch
-    /// blit while producing the same visible-area-shrinks effect.
+    /// Most states use `get_4way_spr` (directional sprite, 2× zoom — see
+    /// `PicoZeldaGame::draw_map`'s doc comment). State 6 is the
+    /// fall-into-hole animation: a fixed 8×8 source (`16,55`) stretched
+    /// into a shrinking `dw×dw` destination square via real `sspr`
+    /// scaling, matching the Lua source
+    /// (`sspr(16,55,8,8,x*2+off,y*2+off,16-off*2,16-off*2,...)`) exactly
+    /// — `off = 8 - timer` grows from 0 to 8 as `timer` counts down,
+    /// shrinking the destination to nothing.
     pub fn draw_player(&self, e: &Entity, screen: &mut Pico8Screen<'_>) {
         if e.z != 0.0 {
-            screen.circfill(e.x as i32 + 4, e.y as i32 + 4, 2, 0);
+            let cx = ((e.x + 4.0) * 2.0) as i32;
+            let cy = ((e.y + 4.0) * 2.0) as i32;
+            screen.circfill(cx, cy, 4, 0);
         }
         if e.state != 6 {
             let y_draw = e.y - e.z;
-            Self::get_4way_spr(e.x, y_draw, e.sp, e.direction, e.hsp, e.vsp, self.anim, screen);
+            Self::get_4way_spr(
+                e.x,
+                y_draw,
+                e.sp,
+                e.direction,
+                e.hsp,
+                e.vsp,
+                self.anim,
+                screen,
+            );
             if e.state == 4 && (e.timer as i32) % 2 == 0 {
                 Self::hurtpal(e, screen);
             }
         } else {
-            let off = (8.0 - e.timer) as i32 / 2;
-            let dw = 8 - off * 2;
+            let off = 8.0 - e.timer;
+            let dw = (16.0 - off * 2.0) as i32;
             if dw > 0 {
-                screen.sspr(
-                    16 + off, 55 + off, dw, dw,
-                    e.x as i32 + off, e.y as i32 + off,
-                    false, false,
-                );
+                let dx = (e.x * 2.0 + off) as i32;
+                let dy = (e.y * 2.0 + off) as i32;
+                screen.sspr(16, 55, 8, 8, dx, dy, dw, dw, false, false);
             }
         }
         let (gx, gy, interact) = if let EntityKind::Player(ref p) = e.kind {
@@ -342,21 +413,42 @@ impl PicoZeldaGame {
             (0.0, 0.0, false)
         };
         if interact {
-            let nx = (gx - gx % 8.0) as i32;
-            let ny = (gy - gy % 8.0) as i32;
+            let nx = ((gx - gx % 8.0) * 2.0) as i32;
+            let ny = ((gy - gy % 8.0) * 2.0) as i32;
             let (sx, sy) = PicoZeldaGame::getsco(153);
-            screen.sspr(sx, sy, 8, 8, nx, ny, false, false);
+            screen.sspr(sx, sy, 8, 8, nx, ny, 8, 8, false, false);
         }
-        let hpmax = if let EntityKind::Player(ref p) = e.kind { p.hpmax } else { 3 };
+        let hpmax = if let EntityKind::Player(ref p) = e.kind {
+            p.hpmax
+        } else {
+            3
+        };
         for i in 1..=hpmax {
             let sp = if e.hp >= i { 176 } else { 177 };
             screen.spr(sp, (i - 1) * 8, 0, 1, 1, false, false);
         }
+        // `player.draw`'s HUD dungeon-key counter (`picozelda.p8:539-
+        // 547`): a key icon plus "x{count}" outlined in black then
+        // overlaid in white — same technique `newtext`'s box uses. Was
+        // entirely unimplemented (a documented, never-fixed gap since
+        // round 6): only the key icon sprite was drawn, the count text
+        // itself never appeared at all.
         if self.save.mapnum != 0 {
+            screen.spr(161, 110, 0, 1, 1, false, false);
             let mn = self.save.mapnum as usize;
-            if mn < 3 {
-                screen.spr(161, 110, 0, 1, 1, false, false);
+            let count = if (1..=3).contains(&mn) {
+                self.save.dungeonkeys[mn - 1]
+            } else {
+                0
+            };
+            let mut s: heapless::String<8> = heapless::String::new();
+            let _ = write!(s, "x{count}");
+            for xx in -1i32..=1 {
+                for yy in -1i32..=1 {
+                    screen.print(&s, 118 + xx, yy, 0);
+                }
             }
+            screen.print(&s, 118, 0, 7);
         }
     }
 
@@ -364,8 +456,13 @@ impl PicoZeldaGame {
 
     #[allow(clippy::too_many_arguments)]
     pub fn get_4way_spr(
-        x: f32, y: f32, spos: i32, direction: i32,
-        hsp: f32, vsp: f32, anim: bool,
+        x: f32,
+        y: f32,
+        spos: i32,
+        direction: i32,
+        hsp: f32,
+        vsp: f32,
+        anim: bool,
         screen: &mut Pico8Screen<'_>,
     ) {
         let mut hflip = false;
@@ -387,5 +484,144 @@ impl PicoZeldaGame {
             }
         }
         Self::outline_sprite(sp, 0, x, y, hflip, false, screen);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_player_entity(x: f32, y: f32) -> Entity {
+        Entity {
+            alive: true,
+            x,
+            y,
+            hsp: 0.0,
+            vsp: 0.0,
+            z: 0.0,
+            bl: 1.0,
+            bt: 4.0,
+            br: 7.0,
+            bb: 7.0,
+            sp: 112,
+            hp: 3,
+            state: 0,
+            timer: 0.0,
+            direction: 0,
+            hflip: false,
+            vflip: false,
+            name: EntityName::Player,
+            kind: EntityKind::Player(super::super::game::PlayerData::new(x, y)),
+        }
+    }
+
+    /// Regression test for a real bug: `check_bounds_inner` must fire
+    /// exactly once per boundary crossing (matching the Lua source's
+    /// exact-equality `this.x == 60`), not every frame the entity
+    /// remains past the threshold. A `>=`/`<=` version re-fires forever
+    /// (each firing pushes `e.x` further past 60, never back under it),
+    /// causing an infinite `tmapx` runaway — this is what previously
+    /// made the game get stuck and show a wrong map after walking off
+    /// any edge.
+    #[test]
+    fn check_bounds_fires_once_not_every_frame_past_threshold() {
+        let mut e = make_player_entity(60.0, 30.0);
+        let mut tmapx = 0i32;
+        let mut tmapy = 24i32;
+        PicoZeldaGame::check_bounds_inner(&mut e, &mut tmapx, &mut tmapy);
+        assert_eq!(tmapx, 8, "first frame at exactly x=60 must trigger once");
+        assert_eq!(e.x, 64.0);
+
+        // Subsequent frames: e.x is now 64.0 (past 60, never landing on it
+        // again) — must NOT re-trigger.
+        PicoZeldaGame::check_bounds_inner(&mut e, &mut tmapx, &mut tmapy);
+        assert_eq!(tmapx, 8, "must not re-fire once past the threshold");
+        assert_eq!(e.x, 64.0);
+    }
+
+    /// Regression test for "the NPCs aren't appearing" / "text didn't
+    /// show up when talking to NPC": `interaction()`'s `val == 169`
+    /// branch (`picozelda.p8:704-710`) must spawn a `Text` entity with
+    /// the NPC's own dialogue *and* apply its `action` — an earlier pass
+    /// here only applied the action, so talking to an NPC silently did
+    /// whatever the NPC's side effect was (e.g. handing over the sword)
+    /// with no dialogue box ever appearing.
+    #[test]
+    fn interacting_with_an_npc_spawns_its_dialogue_text() {
+        let mut g = PicoZeldaGame::new();
+        g.startgame(false);
+        g.spawn_npc(
+            112,
+            40.0,
+            40.0,
+            "hello there!",
+            super::super::game::NpcAction::None,
+        );
+        g.setat(40.0, 40.0, 169);
+        let mut e = make_player_entity(40.0, 40.0);
+        g.interaction(40.0, 40.0, 1, 40.0, 40.0, &mut e);
+        let has_text = g
+            .entities
+            .iter()
+            .any(|(_, en)| matches!(en.kind, EntityKind::Text { st } if st == "hello there!"));
+        assert!(has_text, "expected a Text entity with the NPC's dialogue");
+    }
+
+    /// Regression test: `dungeonkeys` is indexed by dungeon number 1..3
+    /// (Lua table keys), so this port's `[i32;3]` array must be indexed
+    /// `mapnum - 1` — an earlier pass here indexed by `mapnum` directly
+    /// with a `mapnum < 3` guard, which silently dropped dungeon 3
+    /// entirely (its keydoors could never be unlocked with a key).
+    #[test]
+    fn dungeon_3_keydoor_unlocks_with_a_key() {
+        let mut g = PicoZeldaGame::new();
+        g.startgame(false);
+        g.save.mapnum = 3;
+        g.save.dungeonkeys[2] = 1; // dungeon 3 -> index 3-1=2
+        g.setat(40.0, 40.0, 101);
+        let mut e = make_player_entity(40.0, 40.0);
+        g.interaction(40.0, 40.0, 1, 40.0, 40.0, &mut e);
+        assert_eq!(g.save.dungeonkeys[2], 0, "the key must be spent");
+        assert_eq!(g.mget(5, g.mapy + 5), 12, "the keydoor tile must unlock");
+    }
+
+    /// Regression test: source's `interaction()` val==101 branch has an
+    /// `else` showing "you need a small key" when the player has none —
+    /// an earlier pass here had no `else` at all, so trying a keydoor
+    /// with no keys silently did nothing.
+    #[test]
+    fn interaction_shows_need_a_key_text_when_out_of_keys() {
+        let mut g = PicoZeldaGame::new();
+        g.startgame(false);
+        g.save.mapnum = 1;
+        g.save.dungeonkeys[0] = 0;
+        g.setat(40.0, 40.0, 101);
+        let mut e = make_player_entity(40.0, 40.0);
+        g.interaction(40.0, 40.0, 1, 40.0, 40.0, &mut e);
+        let has_text = g.entities.iter().any(
+            |(_, en)| matches!(en.kind, EntityKind::Text { st } if st == "you need a small key"),
+        );
+        assert!(has_text, "expected the 'need a small key' message");
+        assert_eq!(g.mget(5, g.mapy + 5), 101, "the keydoor must stay locked");
+    }
+
+    #[test]
+    fn check_bounds_fires_for_each_of_the_four_edges_independently() {
+        let mut tmapx = 0i32;
+        let mut tmapy = 0i32;
+
+        let mut left = make_player_entity(-4.0, 30.0);
+        PicoZeldaGame::check_bounds_inner(&mut left, &mut tmapx, &mut tmapy);
+        assert_eq!(tmapx, -8);
+
+        let mut top = make_player_entity(30.0, -4.0);
+        tmapx = 0;
+        PicoZeldaGame::check_bounds_inner(&mut top, &mut tmapx, &mut tmapy);
+        assert_eq!(tmapy, -8);
+
+        let mut bottom = make_player_entity(30.0, 60.0);
+        tmapy = 0;
+        PicoZeldaGame::check_bounds_inner(&mut bottom, &mut tmapx, &mut tmapy);
+        assert_eq!(tmapy, 8);
     }
 }

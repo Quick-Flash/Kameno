@@ -70,6 +70,8 @@ fn draw_map(p8: &mut dyn Pico8, tx: i32, ty: i32) {
                 8,
                 tx + cx * 8,
                 ty + cy * 8,
+                8,
+                8,
                 false,
                 false,
             );
@@ -207,7 +209,7 @@ fn draw_entity(
                 p8.pal(13, 5);
                 print_centered(p8, "or    to return to menu", 63, 108, 13);
                 // sprite 190: sx = (190 % 16) * 8 = 112, sy = (190 / 16) * 8 = 88
-                p8.sspr(112, 88, 8, 8, 28, 107, true, false);
+                p8.sspr(112, 88, 8, 8, 28, 107, 8, 8, true, false);
             }
         }
 
@@ -454,7 +456,7 @@ fn draw_entity(
             let dx = libm::floorf(x - 4.5) as i32;
             let dy = libm::floorf(y + 4.5) as i32;
             for row in 0..100 {
-                p8.sspr(117, 30, 11, 1, dx, dy + row, false, false);
+                p8.sspr(117, 30, 11, 1, dx, dy + row, 11, 1, false, false);
             }
         }
 
@@ -514,6 +516,8 @@ fn draw_prompt(p8: &mut dyn Pico8, is_active: bool, frames_alive: i32, text: &st
             8,
             63 - 2 * text.len() as i32,
             98,
+            8,
+            8,
             false,
             false,
         );
@@ -989,7 +993,7 @@ fn draw_victory_score(
     if let Ok(text) = core::str::from_utf8(&time_buf[..time_len]) {
         p8.print(text, center_x + 46 - 4 * time_len as i32, y, 7);
     }
-    p8.sspr(104, 80, 8, 8, center_x + 19, y, false, false);
+    p8.sspr(104, 80, 8, 8, center_x + 19, y, 8, 8, false, false);
 }
 
 // ── Formatting helpers ─────────────────────────────────────────────────

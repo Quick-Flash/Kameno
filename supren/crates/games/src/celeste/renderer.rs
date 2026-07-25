@@ -259,7 +259,16 @@ impl<'a> Pico8Screen<'a> {
             return;
         }
         let idx = self.state.palette[color as usize & 15];
-        let rgb = data::PALETTE_RGB565[idx as usize & 15];
+        // `idx` is normally 0-15 (the standard draw palette), but a
+        // *screen*-palette darken effect (`pal(c0, c1+16, ..)`, see
+        // `PALETTE_RGB565_DARK`'s doc comment) can point it at 16-31 —
+        // PICO-8's real secondary/hidden colors, a genuinely different
+        // 16-color set, not further standard-palette indices.
+        let rgb = if idx < 16 {
+            data::PALETTE_RGB565[idx as usize]
+        } else {
+            data::PALETTE_RGB565_DARK[idx as usize & 15]
+        };
         let hi = (rgb >> 8) as u8;
         let lo = (rgb & 0xFF) as u8;
         let dst_x0 = t.origin_x + (x0 - t.crop_x) * t.scale;
@@ -380,24 +389,64 @@ impl Pico8 for Pico8Screen<'_> {
         sh: i32,
         dx: i32,
         dy: i32,
+        dw: i32,
+        dh: i32,
         flip_x: bool,
         flip_y: bool,
     ) {
+        if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+            return;
+        }
         let dx = dx - self.state.cam_x;
         let dy = dy - self.state.cam_y;
-        if let Some(t) = self.target.as_ref() {
+
+        // Strip row clipping: skip whole rows outside the visible strip,
+        // same as `spr`'s own clip (see its doc comment) — this used to
+        // be a single "does this sprite touch the visible range at all"
+        // early-return, relying on `set_pixel`/`fill_run`'s own per-pixel
+        // check to skip the rest; pre-clipping the row range instead
+        // avoids paying that per-pixel cost for every row that's
+        // entirely off-strip.
+        let (py_start, py_end) = if let Some(t) = self.target.as_ref() {
             let (vis_min, vis_max) = t.visible_native_y_range();
-            if dy + sh <= vis_min || dy >= vis_max {
+            if dy + dh <= vis_min || dy >= vis_max {
                 return;
             }
-        }
-        for py in 0..sh {
-            let src_y = if flip_y { sh - 1 - py } else { py };
-            for px in 0..sw {
-                let src_x = if flip_x { sw - 1 - px } else { px };
-                let color = self.gfx_pixel((sx + src_x) as usize, (sy + src_y) as usize);
+            ((vis_min - dy).max(0), (vis_max - dy).min(dh))
+        } else {
+            (0, dh)
+        };
+
+        // Nearest-neighbor sampling: when dw==sw/dh==sh (the overwhelmingly
+        // common unstretched case), `px * sw / dw == px` exactly, so this
+        // is identical to the old 1:1-only loop it replaced. Emits
+        // horizontal same-color runs (merging both same-source-pixel
+        // destination columns from upscaling, and adjacent source pixels
+        // that just happen to share a color) through a single `fill_run`
+        // instead of sending every destination pixel through `set_pixel`
+        // independently — same technique already applied to `spr` (see
+        // its own doc comment), now extended to the general-scale case
+        // `outline_sprite`/`draw_map` rely on for every sprite drawn.
+        for py in py_start..py_end {
+            let sample_y = py * sh / dh;
+            let src_y = if flip_y { sh - 1 - sample_y } else { sample_y };
+            let sample_src_x = |px: i32| -> i32 {
+                let sample_x = px * sw / dw;
+                if flip_x { sw - 1 - sample_x } else { sample_x }
+            };
+            let mut px = 0;
+            while px < dw {
+                let color = self.gfx_pixel((sx + sample_src_x(px)) as usize, (sy + src_y) as usize);
+                let run_start = px;
+                px += 1;
+                while px < dw
+                    && self.gfx_pixel((sx + sample_src_x(px)) as usize, (sy + src_y) as usize)
+                        == color
+                {
+                    px += 1;
+                }
                 if !self.state.transparent[color as usize] {
-                    self.set_pixel(dx + px, dy + py, color);
+                    self.fill_run(dx + run_start, dx + px - 1, dy + py, color);
                 }
             }
         }
@@ -524,9 +573,14 @@ impl Pico8 for Pico8Screen<'_> {
 
     fn print(&mut self, text: &str, x: i32, y: i32, col: i32) {
         let c = col as u8 & 15;
-        let mut cx = x - self.state.cam_x;
-        let cy = y - self.state.cam_y;
+        let start_x = x - self.state.cam_x;
+        let mut cx = start_x;
+        let mut cy = y - self.state.cam_y;
         // Strip clipping: text is 8px tall; skip if entirely outside.
+        // Approximate for multi-line text (based on the first line only) —
+        // cheap to compute and multi-line print calls in this codebase are
+        // always small on-screen text boxes, never split across a strip
+        // boundary in practice.
         if let Some(t) = self.target.as_ref() {
             let (vis_min, vis_max) = t.visible_native_y_range();
             if cy + 8 <= vis_min || cy >= vis_max {
@@ -534,6 +588,17 @@ impl Pico8 for Pico8Screen<'_> {
             }
         }
         for &ch in text.as_bytes() {
+            // PICO-8's real `print()` treats `\n` as a line break (reset
+            // x, advance y by one character row), not a printable glyph —
+            // multi-line text (NPC dialogue, item pickup messages) all
+            // uses literal `\n` in this codebase, so drawing it as a
+            // garbage glyph lookup (as an earlier version here did, with
+            // no `\n` handling at all) corrupted every multi-line string.
+            if ch == b'\n' {
+                cx = start_x;
+                cy += 8;
+                continue;
+            }
             let ch = ch & 0x7F;
             let font_x = (ch % 16) as usize * 8;
             let font_y = (ch / 16) as usize * 8;
@@ -589,7 +654,11 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Palette ─────────────────────────────────────────────────────────
 
     fn pal(&mut self, a: i32, b: i32) {
-        if (0..16).contains(&a) && (0..16).contains(&b) {
+        // `a` (the color being drawn) is always a standard 0-15 index;
+        // `b` (the remap target) can additionally be 16-31 to reach
+        // PICO-8's secondary/hidden screen palette — see
+        // `data::PALETTE_RGB565_DARK`'s doc comment.
+        if (0..16).contains(&a) && (0..32).contains(&b) {
             self.state.palette[a as usize] = b as u8;
         }
     }
@@ -823,6 +892,26 @@ mod tests {
     }
 
     #[test]
+    fn print_newline_starts_a_new_line_instead_of_drawing_a_glyph() {
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
+        s.print("A\nB", 0, 0, 7);
+        // 'A' should land on row 0 (font rows 0..8), 'B' on row 1 (8..16) —
+        // an earlier version had no `\n` handling at all, drawing a
+        // garbage glyph for the byte instead and never advancing to a
+        // second line, so every multi-line string (all NPC dialogue and
+        // item pickup messages in PicoZelda) rendered corrupted.
+        let row0_drawn = (0..8).any(|y| (0..16).any(|x| pixel_color(&buf, x, y) == 7));
+        let row1_drawn = (8..16).any(|y| (0..16).any(|x| pixel_color(&buf, x, y) == 7));
+        assert!(row0_drawn, "'A' should draw on the first line");
+        assert!(
+            row1_drawn,
+            "'B' should draw on the second line, not overlap 'A'"
+        );
+    }
+
+    #[test]
     fn map_draws_tiles() {
         let mut state = Pico8State::new();
         let mut buf = [0u8; NATIVE_BYTES];
@@ -857,7 +946,7 @@ mod tests {
 
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, false, false);
+        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, 8, 8, false, false);
 
         assert_eq!(&buf1[..], &buf2[..]);
     }
@@ -868,13 +957,44 @@ mod tests {
         let mut buf = [0u8; NATIVE_BYTES];
         let mut s = native_screen(&mut state, &mut buf);
         s.camera(5, 5);
-        s.sspr(0, 0, 8, 8, 5, 5, false, false); // should draw at native (0,0)
+        s.sspr(0, 0, 8, 8, 5, 5, 8, 8, false, false); // should draw at native (0,0)
 
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, false, false);
+        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, 8, 8, false, false);
 
         assert_eq!(&buf[..], &buf2[..]);
+    }
+
+    #[test]
+    fn sspr_stretches_source_into_a_larger_destination() {
+        // An 8x8 source stretched to 16x16 must nearest-neighbor-sample:
+        // each source pixel becomes a 2x2 block at the destination.
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
+        s.sspr(0, 0, 8, 8, 0, 0, 16, 16, false, false);
+        // sprite 0's top-left source pixel and its 2x2 destination block
+        // must all match spr(0,...)'s single top-left pixel color.
+        let mut state2 = Pico8State::new();
+        let mut buf2 = [0u8; NATIVE_BYTES];
+        native_screen(&mut state2, &mut buf2).spr(0, 0, 0, 1, 1, false, false);
+        let px = |buf: &[u8], x: usize, y: usize| {
+            let i = (y * W as usize + x) * 2;
+            (buf[i], buf[i + 1])
+        };
+        assert_eq!(px(&buf, 0, 0), px(&buf2, 0, 0));
+        assert_eq!(px(&buf, 1, 0), px(&buf2, 0, 0));
+        assert_eq!(px(&buf, 0, 1), px(&buf2, 0, 0));
+        assert_eq!(px(&buf, 1, 1), px(&buf2, 0, 0));
+    }
+
+    #[test]
+    fn sspr_shrinks_source_into_a_smaller_destination() {
+        // A downscale must not panic and must stay within bounds.
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        native_screen(&mut state, &mut buf).sspr(0, 0, 16, 16, 0, 0, 8, 8, false, false);
     }
 
     #[test]

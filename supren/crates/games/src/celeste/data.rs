@@ -73,6 +73,37 @@ pub const PALETTE_RGB565: [u16; 16] = [
     0xFE75, // 15 peach       (255, 204, 170)
 ];
 
+/// PICO-8's built-in *secondary/hidden* palette (system palette indices
+/// 128-143, accessed via `pal(c0, c1+128, 1)` — the *screen*-palette
+/// remap mode, which applies to the whole already-drawn frame rather
+/// than remapping at draw time). Used by games for whole-screen dimming
+/// effects (e.g. PicoZelda's dungeon `darken()`) without needing 16
+/// separate `poke()` calls. Not simple uniform darkening — PICO-8's
+/// actual secondary palette is a hand-designed alternate 16-color set,
+/// so some entries shift hue as well as brightness. Cross-checked
+/// against two independently-sourced references (lospec.com's
+/// "PICO-8 Secret Palette" and a Wikimedia Commons palette chart) that
+/// agree on all 16 values, since this isn't derivable or documented in
+/// PICO-8's own official manual.
+pub const PALETTE_RGB565_DARK: [u16; 16] = [
+    0x28C2, // 0  (41, 24, 20)    darker black/brown
+    0x10E6, // 1  (17, 29, 53)    darker dark_blue
+    0x4106, // 2  (66, 33, 54)    darker dark_purple
+    0x128B, // 3  (18, 83, 89)    darker dark_green (teal-shifted)
+    0x7165, // 4  (116, 47, 41)   darker brown
+    0x4987, // 5  (73, 51, 59)    darker dark_grey
+    0xA44F, // 6  (162, 136, 121) darker light_grey
+    0xF76F, // 7  (243, 239, 125) darker white (yellow-shifted)
+    0xB88A, // 8  (190, 18, 80)   darker red
+    0xFB64, // 9  (255, 108, 36)  darker orange
+    0xAF25, // 10 (168, 231, 46)  darker yellow (green-shifted)
+    0x05A8, // 11 (0, 181, 67)    darker green
+    0x02D6, // 12 (6, 90, 181)    darker blue
+    0x722C, // 13 (117, 70, 101)  darker lavender
+    0xFB6B, // 14 (255, 110, 89)  darker pink
+    0xFCF0, // 15 (255, 157, 129) darker peach
+];
+
 /// PICO-8 palette in RGB888 (r, g, b) for reference / host-side rendering.
 pub const PALETTE_RGB888: [(u8, u8, u8); 16] = [
     (0, 0, 0),

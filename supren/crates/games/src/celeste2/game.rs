@@ -841,7 +841,7 @@ impl Celeste2Game {
         }
 
         // title screen art
-        p8.sspr(64, 32, 64, 32, 36, 24, false, false);
+        p8.sspr(64, 32, 64, 32, 36, 24, 64, 32, false, false);
 
         self.print_center("lANI'S tREK", 64, 60, 14, p8);
         self.print_center("a game by", 64, 72, 1, p8);
