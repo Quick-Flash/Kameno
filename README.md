@@ -86,7 +86,10 @@ Supren comes from Esperanto meaning upwards.
   - [x] USB CDC support
   - [x] Serial Protocol
   - [ ] UI for updating/changing settings
+    - [ ] Make the GUI more pretty/useful
+- [ ] Remove clone from embedded code (ensure it can't compile if it is ever used again)
 - [ ] Games
+  - [ ] Count games persistent memory size in our persistent flash storage size
   - [ ] multiplayer via bluetooth
   - [ ] tetris
     - [x] base implementation

@@ -111,6 +111,7 @@ pub enum PendingGameData {
     ArdyniaSave(ArdyniaSaveData),
     BalmungSave(BalmungSaveData),
     PicoZeldaSave(crate::picozelda::game::PicoZeldaSaveData),
+    BloodMoonSave(crate::blood_moon::game::BloodMoonSaveSlots),
 }
 
 // ── PersistedGames ───────────────────────────────────────────────────
@@ -132,6 +133,7 @@ struct PersistedGames {
     balmung: BalmungSaveData,
     just_one_boss: crate::just_one_boss::session::JustOneBossPersisted,
     picozelda: crate::picozelda::game::PicoZeldaSaveData,
+    blood_moon: crate::blood_moon::game::BloodMoonSaveSlots,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -161,6 +163,7 @@ enum ActiveGame {
     Balmung(crate::balmung::BalmungLive),
     JustOneBoss(crate::just_one_boss::session::JustOneBossLive),
     PicoZelda(crate::picozelda::PicoZeldaLive),
+    BloodMoon(crate::blood_moon::BloodMoonLive),
 }
 
 impl ActiveGame {
@@ -181,6 +184,7 @@ impl ActiveGame {
             Self::Balmung(l) => l.stamp(),
             Self::JustOneBoss(l) => l.stamp(),
             Self::PicoZelda(l) => l.stamp(),
+            Self::BloodMoon(l) => l.stamp(),
             Self::None => 0,
         }
     }
@@ -379,6 +383,22 @@ impl GamesHost {
         }
     }
 
+    // -- Blood Moon --
+    pub fn set_blood_moon_save(&mut self, save: crate::blood_moon::game::BloodMoonSaveSlots) {
+        self.persisted.blood_moon = save;
+    }
+    pub fn take_pending_blood_moon_save(
+        &mut self,
+    ) -> Option<crate::blood_moon::game::BloodMoonSaveSlots> {
+        if let ActiveGame::BloodMoon(live) = &mut self.active {
+            let save = live.take_pending_save()?;
+            self.persisted.blood_moon = save;
+            Some(save)
+        } else {
+            None
+        }
+    }
+
     /// Feed one game's persisted data (loaded from flash at startup, or
     /// after a profile switch) into the matching slot. The one entry
     /// point the display task needs, regardless of which game the data
@@ -396,6 +416,7 @@ impl GamesHost {
             PendingGameData::ArdyniaSave(v) => self.set_ardynia_save(v),
             PendingGameData::BalmungSave(v) => self.set_balmung_save(v),
             PendingGameData::PicoZeldaSave(v) => self.set_picozelda_save(v),
+            PendingGameData::BloodMoonSave(v) => self.set_blood_moon_save(v),
         }
     }
 
@@ -434,6 +455,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_picozelda_save() {
             return Some(PendingGameData::PicoZeldaSave(v));
+        }
+        if let Some(v) = self.take_pending_blood_moon_save() {
+            return Some(PendingGameData::BloodMoonSave(v));
         }
         None
     }
@@ -541,6 +565,9 @@ impl GamesHost {
             GameId::PicoZelda => ActiveGame::PicoZelda(crate::picozelda::PicoZeldaLive::new(
                 &self.persisted.picozelda,
             )),
+            GameId::BloodMoon => ActiveGame::BloodMoon(crate::blood_moon::BloodMoonLive::new(
+                &self.persisted.blood_moon,
+            )),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -577,6 +604,7 @@ impl GamesHost {
             ActiveGame::Balmung(live) => live.is_frozen(),
             ActiveGame::JustOneBoss(live) => live.is_frozen(),
             ActiveGame::PicoZelda(live) => live.is_frozen(),
+            ActiveGame::BloodMoon(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -597,6 +625,7 @@ impl GamesHost {
             ActiveGame::Balmung(live) => live.visual_key(now_ms),
             ActiveGame::JustOneBoss(live) => live.visual_key(now_ms),
             ActiveGame::PicoZelda(live) => live.visual_key(now_ms),
+            ActiveGame::BloodMoon(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -616,7 +645,10 @@ impl GamesHost {
     /// games whose renderer does not expose one fixed viewport.
     pub fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let rows = match &self.active {
-            ActiveGame::Celeste(_) | ActiveGame::Celeste2(_) | ActiveGame::PicoZelda(_) => {
+            ActiveGame::Celeste(_)
+            | ActiveGame::Celeste2(_)
+            | ActiveGame::PicoZelda(_)
+            | ActiveGame::BloodMoon(_) => {
                 let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
                 (geo.origin_y, geo.origin_y + geo.scaled_h)
             }
@@ -680,6 +712,7 @@ impl GamesHost {
             ActiveGame::Balmung(live) => live.handle_input(c),
             ActiveGame::JustOneBoss(live) => live.handle_input(c),
             ActiveGame::PicoZelda(live) => live.handle_input(c),
+            ActiveGame::BloodMoon(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -735,6 +768,7 @@ impl GamesHost {
             ActiveGame::Balmung(live) => live.tick(now_ms),
             ActiveGame::JustOneBoss(live) => live.tick(now_ms, &mut self.persisted.just_one_boss),
             ActiveGame::PicoZelda(live) => live.tick(now_ms),
+            ActiveGame::BloodMoon(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         if self.active.game_stamp() != stamp_before {
@@ -1018,6 +1052,32 @@ impl GamesHost {
                 live.draw(target);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
+            ActiveGame::BloodMoon(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
             _ => None,
         }
     }
@@ -1262,6 +1322,31 @@ impl GamesHost {
                 true
             }
             ActiveGame::PicoZelda(live) => {
+                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
+                );
+                let target = crate::celeste::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::celeste::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                true
+            }
+            ActiveGame::BloodMoon(live) => {
                 let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,

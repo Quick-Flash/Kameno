@@ -10,24 +10,27 @@ use supren_games::GameId;
 
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 
-// 14 rows (13 games + Back) need tighter spacing to fit above HINT.
+// 15 rows (14 games + Back) need tighter spacing to fit above HINT
+// (17px rows instead of 18px — one more than fits at the old spacing
+// within DISPLAY_HEIGHT=320).
 matrix_gui::free_form_region!(
     RegionId,
     (TITLE, 0, 2, 240, 24),
-    (BTN_TETRIS, 20, 28, 200, 18),
-    (BTN_SNAKE, 20, 46, 200, 18),
-    (BTN_2048, 20, 64, 200, 18),
-    (BTN_WORM, 20, 82, 200, 18),
-    (BTN_BLOCKDUDE, 20, 100, 200, 18),
-    (BTN_CELESTE, 20, 118, 200, 18),
-    (BTN_CELESTE2, 20, 136, 200, 18),
-    (BTN_MINESWEEPER, 20, 154, 200, 18),
-    (BTN_ARDUVENTURE, 20, 172, 200, 18),
-    (BTN_ARDYNIA, 20, 190, 200, 18),
-    (BTN_BALMUNG, 20, 208, 200, 18),
-    (BTN_JOB, 20, 226, 200, 18),
-    (BTN_PICOZELDA, 20, 244, 200, 18),
-    (BTN_BACK, 20, 264, 200, 14),
+    (BTN_TETRIS, 20, 28, 200, 17),
+    (BTN_SNAKE, 20, 45, 200, 17),
+    (BTN_2048, 20, 62, 200, 17),
+    (BTN_WORM, 20, 79, 200, 17),
+    (BTN_BLOCKDUDE, 20, 96, 200, 17),
+    (BTN_CELESTE, 20, 113, 200, 17),
+    (BTN_CELESTE2, 20, 130, 200, 17),
+    (BTN_MINESWEEPER, 20, 147, 200, 17),
+    (BTN_ARDUVENTURE, 20, 164, 200, 17),
+    (BTN_ARDYNIA, 20, 181, 200, 17),
+    (BTN_BALMUNG, 20, 198, 200, 17),
+    (BTN_JOB, 20, 215, 200, 17),
+    (BTN_PICOZELDA, 20, 232, 200, 17),
+    (BTN_BLOODMOON, 20, 249, 200, 17),
+    (BTN_BACK, 20, 268, 200, 14),
     (HINT, 0, 300, 240, 20),
 );
 
@@ -41,7 +44,7 @@ pub enum Dest {
 /// `None` if nothing was selected this frame.
 pub fn render<'a, D>(
     ui: &mut Ui<'a, D, Rgb565>,
-    focus_state: &'a mut FocusState<14>,
+    focus_state: &'a mut FocusState<15>,
 ) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
@@ -104,6 +107,12 @@ where
     }
     if ui.add(Button::new(BTN_PICOZELDA, "PicoZelda")).is_clicked() {
         return Some(Dest::Game(GameId::PicoZelda));
+    }
+    if ui
+        .add(Button::new(BTN_BLOODMOON, "Blood Moon"))
+        .is_clicked()
+    {
+        return Some(Dest::Game(GameId::BloodMoon));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

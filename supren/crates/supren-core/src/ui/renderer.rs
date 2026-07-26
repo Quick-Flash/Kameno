@@ -204,7 +204,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     sgrp_strip_cache: alt_settings_group::SgrpStripCache,
     menu_focus: FocusState<8>,
     settings_focus: FocusState<8>,
-    games_focus: FocusState<14>,
+    games_focus: FocusState<15>,
     last_status: Option<u16>,
     buffer_page_kind: [Option<u16>; 2],
     focus_force: [bool; 2],

@@ -12,6 +12,7 @@ pub mod arduventure;
 pub mod ardynia;
 pub mod balmung;
 pub mod blockdude;
+pub mod blood_moon;
 pub mod celeste;
 pub mod celeste2;
 pub mod color;
@@ -66,10 +67,11 @@ pub enum GameId {
     Balmung,
     JustOneBoss,
     PicoZelda,
+    BloodMoon,
 }
 
 impl GameId {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 14;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -87,6 +89,7 @@ impl GameId {
         Self::Balmung,
         Self::JustOneBoss,
         Self::PicoZelda,
+        Self::BloodMoon,
     ];
 
     pub fn index(self) -> usize {
@@ -104,6 +107,7 @@ impl GameId {
             Self::Balmung => 10,
             Self::JustOneBoss => 11,
             Self::PicoZelda => 12,
+            Self::BloodMoon => 13,
         }
     }
 
@@ -175,6 +179,11 @@ impl GameId {
                 sub_unit: "",
                 show_level: false,
             },
+            Self::BloodMoon => ScoresMeta {
+                header: b"BLOOD MOON",
+                sub_unit: "",
+                show_level: false,
+            },
         }
     }
 
@@ -199,7 +208,8 @@ impl GameId {
             | Self::Ardynia
             | Self::Balmung
             | Self::JustOneBoss
-            | Self::PicoZelda => &[],
+            | Self::PicoZelda
+            | Self::BloodMoon => &[],
         }
     }
 }
