@@ -19,7 +19,8 @@ use super::data;
 use super::draw;
 use super::entities;
 use super::game::{
-    BloodMoonGame, BossCutResume, CutsceneKind, GameState, TransitionInNext, TransitionOutNext,
+    BloodMoonGame, BossCutResume, CutsceneKind, GameState, ItemFanfareResume, TransitionInNext,
+    TransitionOutNext,
 };
 use super::game::{EntityKind, EntityTyp};
 use super::player::{self, TileEffect};
@@ -28,6 +29,11 @@ use super::world::{self, SecretEffect};
 const TRANSITION_STEPS: i32 = 16;
 /// `boss_cut()`'s `for i=0,12 do` (`blood_moon.p8:1559`) — 13 iterations.
 const BOSS_CUT_STEPS: i32 = 13;
+/// [`GameState::ItemFanfare`]'s own doc comment explains why this is a
+/// fixed substitute rather than derived from anything — chosen to read
+/// as a deliberate "hold the item up" beat (about 3/4 of a second at
+/// this port's 60Hz tick), not measured from any real audio length.
+const ITEM_FANFARE_FRAMES: i32 = 45;
 
 /// `_update60()` (`blood_moon.p8:84-126`), generalized to dispatch on
 /// [`GameState`] first — the source's own `_update60` body *is*
@@ -60,6 +66,11 @@ pub fn game_update(game: &mut BloodMoonGame) {
         GameState::DungeonBanner { text_idx, resume } => {
             dungeon_banner_update(game, text_idx, resume)
         }
+        GameState::ItemFanfare {
+            step,
+            pickup_idx,
+            resume,
+        } => item_fanfare_update(game, step, pickup_idx, resume),
     }
 
     if game.save_exit {
@@ -515,6 +526,57 @@ fn dungeon_banner_update(game: &mut BloodMoonGame, text_idx: usize, resume: Boss
     }
 }
 
+// ── Item pickup fanfare (`item_cut`, `blood_moon.p8:1896-1912`) ─────────
+
+/// `item_cut(this)`'s own blocking wait — see [`GameState::ItemFanfare`]'s
+/// doc comment for why [`ITEM_FANFARE_FRAMES`] substitutes for the
+/// source's real "wait for the jingle to finish" condition. No entity
+/// updates run while this is active (same as `Pause`/`BossCut`/
+/// `DungeonBanner`) — the pickup's own bob animation is correspondingly
+/// frozen too, matching the source exactly (its `.update` doesn't run
+/// again until `_update60` itself resumes, which only happens once this
+/// wait ends).
+fn item_fanfare_update(
+    game: &mut BloodMoonGame,
+    step: i32,
+    pickup_idx: usize,
+    resume: ItemFanfareResume,
+) {
+    let advanced = step + 1;
+    if advanced < ITEM_FANFARE_FRAMES {
+        game.game_state = GameState::ItemFanfare {
+            step: advanced,
+            pickup_idx,
+            resume,
+        };
+        return;
+    }
+    // `pl().sp = 128` (`blood_moon.p8:1910`) + the collision handler's
+    // own trailing `del(earr,this)` (`blood_moon.p8:1508`) — the latter
+    // only actually runs once `item_cut` returns, matching this timing
+    // exactly rather than removing the pickup at collection time.
+    if let Some(p) = game.pl_mut() {
+        p.sp = 128;
+    }
+    game.entities.remove(pickup_idx);
+    match resume {
+        ItemFanfareResume::Playing => game.game_state = GameState::Playing,
+        ItemFanfareResume::Outro => {
+            game.game_state = GameState::Cutscene {
+                kind: CutsceneKind::Outro,
+                word_idx: 0,
+            };
+        }
+        ItemFanfareResume::DoorTeleportAndSave => {
+            // `flag_tab[2](pl())` + `save_exit = true`
+            // (`blood_moon.p8:1493-1494`), run *after* `item_cut`
+            // returns, not before/during it.
+            apply_tile_effect(game, TileEffect::DoorTeleport);
+            game.save_exit = true;
+        }
+    }
+}
+
 /// `sec_table[12..15]` (`blood_moon.p8:1306-1335`)'s own boss-spawn
 /// bodies, minus the `boss_cut()` call itself (already run by
 /// [`boss_cut_update`]'s steps).
@@ -716,34 +778,51 @@ fn update_all_entities(game: &mut BloodMoonGame) -> bool {
             }
             EntityKind::Pickup { .. } => {
                 let (alive, result) = entities::update_pickup(game, idx);
-                if !alive {
-                    game.entities.remove(idx);
-                }
-                if result.door_teleport {
-                    apply_tile_effect(game, TileEffect::DoorTeleport);
-                }
-                if result.request_save {
-                    game.save_exit = true;
-                }
-                if result.win {
-                    game.game_state = GameState::Cutscene {
-                        kind: CutsceneKind::Outro,
-                        word_idx: 0,
+                if result.item_fanfare {
+                    // `item_cut(this)`: reposition the collected pickup
+                    // over the player's head and freeze -- see
+                    // `GameState::ItemFanfare`'s own doc comment for why
+                    // it must stay alive (not removed) through the whole
+                    // wait. `door_teleport`/`request_save`/`win` are
+                    // deferred to the fanfare's own resume (matching the
+                    // source's real order: `item_cut(this)` blocks
+                    // *before* `flag_tab[2](pl())`/`outro()` ever runs),
+                    // not applied immediately here.
+                    if let Some(p) = game.pl() {
+                        let (px, py, pz) = (p.x, p.y, p.z);
+                        if let Some(pickup_e) = game.entities.get_mut(idx) {
+                            pickup_e.x = px;
+                            pickup_e.y = py - 8.0;
+                            pickup_e.z = pz;
+                        }
+                    }
+                    if let Some(p) = game.pl_mut() {
+                        p.sp = 133;
+                        p.a_time = 0;
+                        p.hsp = 0.0;
+                        p.vsp = 0.0;
+                        p.dir = 0;
+                    }
+                    let resume = if result.win {
+                        ItemFanfareResume::Outro
+                    } else if result.door_teleport {
+                        ItemFanfareResume::DoorTeleportAndSave
+                    } else {
+                        ItemFanfareResume::Playing
+                    };
+                    game.game_state = GameState::ItemFanfare {
+                        step: 0,
+                        pickup_idx: idx,
+                        resume,
                     };
                     return false;
+                }
+                if !alive {
+                    game.entities.remove(idx);
                 }
                 if !matches!(game.game_state, GameState::Playing) {
                     return false;
                 }
-                // `item_fanfare`: the source's `item_cut` blocks on
-                // `while not silent() do ... end` -- since this port's
-                // audio is a no-op stub everywhere (no `sfx`/`music`
-                // implementation), no channel is ever active, so
-                // `silent()` is already true *before* the loop's first
-                // check and its body (the frozen fanfare pose) never
-                // runs even once. Under this port's real constraints
-                // that's not a corner cut, it's the literal consequence
-                // of the source's own condition -- nothing to do here.
             }
             EntityKind::Interactable { .. } => {
                 if world::update_interactable(game, idx) {
@@ -1110,16 +1189,32 @@ mod tests {
     }
 
     #[test]
-    fn winning_item_pickup_starts_the_outro_cutscene() {
+    fn winning_item_pickup_plays_the_fanfare_before_the_outro_cutscene() {
         let mut game = BloodMoonGame::new(BloodMoonSaveSlots::default());
         game.active_slot = Some(0);
         game.game_state = GameState::Playing;
         let idx = game.entities.add(entities::player(50.0, 50.0)).unwrap();
         game.entities.get_mut(idx).unwrap().hp = 3;
-        let _ = game.entities.add(entities::pickup(50.0, 50.0, 10));
+        let pickup_idx = game.entities.add(entities::pickup(50.0, 50.0, 10)).unwrap();
         game.mx2 = game.mx;
         game.my2 = game.my;
         game_update(&mut game);
+        assert!(matches!(
+            game.game_state,
+            GameState::ItemFanfare {
+                resume: ItemFanfareResume::Outro,
+                ..
+            }
+        ));
+        // The collected pickup stays alive (hovering over the player),
+        // not removed on collection -- `del(earr,this)` only runs once
+        // `item_cut` returns, matching `blood_moon.p8:1508`.
+        assert!(game.entities.get(pickup_idx).is_some());
+        assert_eq!(game.pl().unwrap().sp, 133, "held-up item pose");
+
+        for _ in 0..ITEM_FANFARE_FRAMES {
+            game_update(&mut game);
+        }
         assert!(matches!(
             game.game_state,
             GameState::Cutscene {
@@ -1127,6 +1222,71 @@ mod tests {
                 ..
             }
         ));
+        assert!(
+            game.entities.get(pickup_idx).is_none(),
+            "the fanfare pickup is removed once it ends"
+        );
+        assert_eq!(game.pl().unwrap().sp, 128, "restored to the base sprite");
+    }
+
+    #[test]
+    fn ordinary_item_pickup_plays_the_fanfare_then_resumes_play() {
+        let mut game = BloodMoonGame::new(BloodMoonSaveSlots::default());
+        game.active_slot = Some(0);
+        game.game_state = GameState::Playing;
+        let idx = game.entities.add(entities::player(50.0, 50.0)).unwrap();
+        game.entities.get_mut(idx).unwrap().hp = 3;
+        // n=2 -- an ordinary key item (sword etc.), not blood/win/stat.
+        let _ = game.entities.add(entities::pickup(50.0, 50.0, 2));
+        game.mx2 = game.mx;
+        game.my2 = game.my;
+        game_update(&mut game);
+        assert!(matches!(
+            game.game_state,
+            GameState::ItemFanfare {
+                resume: ItemFanfareResume::Playing,
+                ..
+            }
+        ));
+
+        for _ in 0..ITEM_FANFARE_FRAMES {
+            game_update(&mut game);
+        }
+        assert!(matches!(game.game_state, GameState::Playing));
+        assert_eq!(game.items[0], 1, "n=2 pickup still grants item[0]");
+    }
+
+    #[test]
+    fn blood_pickup_plays_the_fanfare_then_door_teleports_and_saves() {
+        let mut game = BloodMoonGame::new(BloodMoonSaveSlots::default());
+        game.active_slot = Some(0);
+        game.game_state = GameState::Playing;
+        let idx = game.entities.add(entities::player(50.0, 50.0)).unwrap();
+        game.entities.get_mut(idx).unwrap().hp = 3;
+        game.mhp = 3;
+        let _ = game.entities.add(entities::pickup(50.0, 50.0, 15));
+        game.mx2 = game.mx;
+        game.my2 = game.my;
+        game_update(&mut game);
+        assert!(matches!(
+            game.game_state,
+            GameState::ItemFanfare {
+                resume: ItemFanfareResume::DoorTeleportAndSave,
+                ..
+            }
+        ));
+
+        for _ in 0..ITEM_FANFARE_FRAMES {
+            game_update(&mut game);
+        }
+        assert!(matches!(
+            game.game_state,
+            GameState::TransitionOut {
+                next: TransitionOutNext::DoorTeleport,
+                ..
+            }
+        ));
+        assert_eq!(game.blood, 1);
     }
 
     #[test]

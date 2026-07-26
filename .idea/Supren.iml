@@ -15,6 +15,8 @@
       <sourceFolder url="file://$MODULE_DIR$/supren-gui/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/vendor/mathjax-svg-rs/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/games/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/games/examples" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/render-engine/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

@@ -21,7 +21,7 @@ use crate::celeste::pico8::Pico8;
 use crate::celeste::renderer::Pico8Screen;
 
 use super::data;
-use super::game::{BloodMoonGame, CutsceneKind, Entity, EntityKind, GameState};
+use super::game::{BloodMoonGame, CutsceneKind, Entity, EntityKind, GameState, MAX_ENTITIES};
 use super::player;
 use super::world;
 
@@ -262,11 +262,59 @@ fn draw_entity(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, e: &Entity) {
 /// per-room-load animation toggle, distinct from `load_map`'s own
 /// substitution-table animation).
 fn d_map(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, x: i32, y: i32, sx: i32, sy: i32) {
+    // Strip mode calls this once per real-display strip (up to 4x/frame,
+    // `host.rs`'s `draw_raw_strip` — see [`d_loop`]'s own doc comment for
+    // the fuller explanation), and `screen.spr()` already no-ops cheaply
+    // for a tile row entirely outside the current strip — but that still
+    // pays a `mget`/`fget` lookup and a call per tile first. Skipping the
+    // whole tile *row* up front is safe here (unlike `d_loop`'s entities):
+    // a tile's screen position is purely `(i,j)` geometry, never a live
+    // or frozen field that could disagree with where it actually draws.
+    let (vis_min, vis_max) = screen.visible_y_range();
     for j in 0..14i32 {
+        let row_y = j * 8 + sy;
+        if row_y + 8 <= vis_min || row_y >= vis_max {
+            continue;
+        }
         for i in 0..16i32 {
             let sp = game.mget(i + x, j + y);
             let fl = game.an > 10 && data::fget(sp, 3);
             screen.spr(sp, i * 8 + sx, j * 8 + sy, 1, 1, fl, false);
+        }
+    }
+}
+
+/// Per-entity, current-state-aware vertical slack (`(top, bottom)`)
+/// beyond this entity's own `floor(e.y)` bucket row that its actual
+/// drawn pixels could still reach — used by [`d_loop`] to widen its
+/// row-scan range only as far as each *individual* entity actually
+/// needs, rather than one flat worst-case margin for every entity
+/// regardless of whether it's even jumping right now. Always rounds up
+/// generously (a few px of headroom past the real ceiling, not an exact
+/// bound) — over-including a row costs a little wasted work, but
+/// under-including one silently drops a real pixel, so this only ever
+/// errs toward "wider than strictly needed."
+///
+/// `boss_1`/`boss_3` bounds come from their own fixed custom draws
+/// (`draw_boss1`/`draw_boss3`); everything else falls through to the
+/// base `object.draw`'s (`draw_object_generic`) footprint — silhouette
+/// (±1px) + 8px sprite + shadow/tile-overlay, lifted by however high
+/// this entity's *real, current* jump arc (`e.z`) has it right now, not
+/// a hypothetical max. `e.z` only ever lifts a sprite *up* (draw_y =
+/// floor(e.y - e.z) <= floor(e.y)), so the bottom bound is the same
+/// fixed worst case (`e.z == 0`) regardless of how high this entity
+/// happens to be jumping.
+fn entity_row_slack(e: &Entity) -> (i32, i32) {
+    match e.kind {
+        EntityKind::Boss3 => (6, 14), // 16x16 blit at a -4px offset
+        EntityKind::Boss1 => (2, 10), // two plain 8px sprites at (x,y)
+        _ => {
+            let top = if e.z > 0.0 {
+                libm::ceilf(e.z) as i32 + 3
+            } else {
+                2
+            };
+            (top, 10)
         }
     }
 }
@@ -277,10 +325,65 @@ fn d_map(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, x: i32, y: i32, sx:
 /// rather than a stable sort, so entities sharing an exact row still
 /// draw in pool order among themselves, same as the source's `earr`
 /// iteration order.
+///
+/// `e.y`'s row is computed once per entity up front (`rows`, indexed by
+/// pool slot) rather than inside the 137-iteration row scan below —
+/// `libm::floorf` is a software float-floor (no hardware instruction
+/// backs it on this no_std target), so the naive per-row recompute cost
+/// 137x more floor calls than necessary for the same draw order.
+///
+/// This whole function runs once per real-display strip (`host.rs`'s
+/// `draw_raw_strip`, up to 4x/frame at `STRIP_HEIGHT=80`), so every
+/// entity otherwise pays its full draw dispatch (anim lookup, 3 more
+/// `floorf`s, ~10 `spr`/`pal` calls) on every strip, even the 3 out of 4
+/// where it can't possibly be visible — `screen.spr()`'s own per-call
+/// clipping makes that cheap-ish but not free. The row-scan range below
+/// is narrowed to the current strip's visible native rows (widened per
+/// entity by [`entity_row_slack`]) so entities entirely outside it are
+/// skipped before any of that dispatch runs.
+///
+/// **Why this is safe despite entities' actual drawn pixels not always
+/// matching their own `e.y`**: `boss_1`/`boss_3`'s custom draws and the
+/// base `object.draw`'s z-lift (jump arc) all still draw *near* their
+/// own `e.y` — [`entity_row_slack`] computes each entity's own real
+/// footprint (using its *current* `e.z`, not a hypothetical worst case)
+/// generously rounded up, so narrowing by the visible range plus that
+/// entity's own slack can never exclude a row it could still paint
+/// into. `a_obj`/`explosion` (frozen spawn position) and `txt` (fixed
+/// screen position) are different in kind, not degree — their real
+/// drawn position has **no bound at all** relative to `e.y` (see
+/// [`draw_a_obj`]/[`draw_txt`]'s own doc comments), so instead of
+/// guessing a slack for them, the scan range is widened to explicitly
+/// include their own bucket row whenever one is alive — falls back to
+/// scanning as wide as needed, never silently drops one.
 fn d_loop(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
-    for row in -8..=128i32 {
-        for (_, e) in game.entities.iter() {
-            if libm::floorf(e.y) as i32 == row {
+    let mut rows = [0i32; MAX_ENTITIES];
+    for (idx, e) in game.entities.iter() {
+        rows[idx] = libm::floorf(e.y) as i32;
+    }
+
+    let (vis_min, vis_max) = screen.visible_y_range();
+    let mut row_lo = vis_min;
+    let mut row_hi = vis_max - 1;
+    for (idx, e) in game.entities.iter() {
+        match &e.kind {
+            EntityKind::Anim { .. } | EntityKind::Explosion { .. } | EntityKind::Text { .. } => {
+                row_lo = row_lo.min(rows[idx]);
+                row_hi = row_hi.max(rows[idx]);
+            }
+            _ => {
+                let (top, bottom) = entity_row_slack(e);
+                row_lo = row_lo.min(rows[idx] - top);
+                row_hi = row_hi.max(rows[idx] + bottom);
+            }
+        }
+    }
+    row_lo = row_lo.max(-8);
+    row_hi = row_hi.min(128);
+
+    for row in row_lo..=row_hi {
+        for (idx, e) in game.entities.iter() {
+            if rows[idx] == row {
                 draw_entity(screen, game, e);
             }
         }
@@ -473,7 +576,7 @@ fn draw_game_over(screen: &mut Pico8Screen<'_>) {
 /// lines are shifted 1px from the last, and the *accumulation* (16
 /// frames × 1px shift = the full 16px band spacing) is what makes the
 /// bands solid by the end. This port redraws fresh every call, so it
-/// reconstructs that accumulation explicitly (draw every `i` up to and
+/// reconstructs that accumulation explicitly (every `i` up to and
 /// including the current step, not just this step's own).
 ///
 /// The background underneath is drawn as plain black here rather than
@@ -483,11 +586,58 @@ fn draw_game_over(screen: &mut Pico8Screen<'_>) {
 /// it has no persisted "previous frame" to overlay onto; deliberately
 /// simplified, not a silent gap, and visually minor since the wipe
 /// covers the screen solid well before its last step regardless.
+///
+/// Drawn as one `rectfill` per visible row per band, not as
+/// `(step+1)*17` separate 45°-diagonal `line()` calls the way the
+/// source's own per-frame loop reads (still what [`transition_out_direct`]
+/// below does, kept only as this function's own correctness baseline).
+/// Every one of those lines spans the *entire* native height, so they
+/// all partially intersect *every* strip — unlike entities/tiles, a
+/// whole-line strip skip is never possible here, and this function runs
+/// once per real-display strip (`host.rs`'s `draw_raw_strip`, several
+/// times/frame), so re-walking (up to) 272 full-length Bresenham lines
+/// on every one showed up as a real, measured on-device CPU spike
+/// specifically during this wipe (and `transition_in`'s below).
+///
+/// The row-based rewrite exploits that every one of those lines is
+/// *exactly* 45° (`dx==dy==128` for all of them) — for a fixed
+/// screen row `y`, sweeping `i` over a contiguous range at a fixed `j`
+/// traces a *contiguous* run of x-columns (not a scattered set), because
+/// each unit step in `i` shifts the diagonal by exactly one column at
+/// every row. So "accumulate `step+1` diagonals `1px` apart" and "fill
+/// one `(step+1)`-wide horizontal run per row" are the same set of
+/// pixels — just computed directly instead of walked into existence one
+/// line at a time. `x = x0 + (128 - y)` for a `dx=dy=128` line rewrites
+/// `line(-128+j*16+i, 128, j*16+i, 0, 11)`'s own `x(y)` as `j*16+i-y`;
+/// sweeping `i` over `0..=step` at fixed `j`/`y` gives the contiguous
+/// interval `[j*16-y, j*16+step-y]`. This also makes the strip-row skip
+/// (via `screen.visible_y_range()`) actually effective, unlike
+/// `line()`'s own per-step clipping — entire off-strip *rows* are now
+/// skipped up front, not just individual off-strip pixels within an
+/// otherwise-still-fully-invoked call.
+///
+/// `rectfill` clamps out-of-range coordinates *into* the visible edge
+/// (it means "this rectangle's edge is off-screen," not "this whole
+/// span is off-screen") — correct for a run that's only *partially*
+/// off one side, but would wrongly paint a stray pixel at column 0 or
+/// 127 for a run that's *entirely* off-screen (both ends past the same
+/// edge, common here since these bands sweep across the full width).
+/// The explicit `x_hi < 0 || x_lo > 127` check below exists for exactly
+/// that case — matches what the old per-pixel `line()` walk did
+/// naturally (every off-screen pixel is simply never plotted).
 fn draw_transition_out(screen: &mut Pico8Screen<'_>, step: i32) {
     cls(screen);
-    for i in 0..=step {
+    let (vis_min, vis_max) = screen.visible_y_range();
+    let y_lo = vis_min.max(0);
+    let y_hi = (vis_max - 1).min(127);
+    for y in y_lo..=y_hi {
         for j in 0..=16i32 {
-            screen.line(-128 + j * 16 + i, 128, j * 16 + i, 0, 11);
+            let x_lo = j * 16 - y;
+            let x_hi = x_lo + step;
+            if x_hi < 0 || x_lo > 127 {
+                continue;
+            }
+            screen.rectfill(x_lo.max(0), y, x_hi.min(127), y, 11);
         }
     }
 }
@@ -496,12 +646,56 @@ fn draw_transition_out(screen: &mut Pico8Screen<'_>, step: i32) {
 /// `transition_out`, the source calls `_draw()` fresh every step here,
 /// so no manual accumulation is needed; `i` (source) counts down from
 /// 15 as `step` counts up from 0.
+///
+/// Same row-based rewrite as [`draw_transition_out`] (see its own doc
+/// comment for the full derivation/reasoning) — `line(-128+j*16-k, 128,
+/// j*16-k, 0, 11)`'s `x(y) = j*16-k-y`; sweeping `k` over `0..=i` at
+/// fixed `j`/`y` gives the contiguous interval `[j*16-i-y, j*16-y]`.
+/// [`transition_in_direct`] is the verbatim per-line original, kept only
+/// as this function's own correctness baseline.
 fn draw_transition_in(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, step: i32) {
     draw_playing_view(screen, game);
     let i = 15 - step;
-    for j in 1..=16i32 {
-        for k in 0..=i {
-            screen.line(-128 + j * 16 - k, 128, j * 16 - k, 0, 11);
+    let (vis_min, vis_max) = screen.visible_y_range();
+    let y_lo = vis_min.max(0);
+    let y_hi = (vis_max - 1).min(127);
+    for y in y_lo..=y_hi {
+        for j in 1..=16i32 {
+            let x_hi = j * 16 - y;
+            let x_lo = x_hi - i;
+            if x_hi < 0 || x_lo > 127 {
+                continue;
+            }
+            screen.rectfill(x_lo.max(0), y, x_hi.min(127), y, 11);
+        }
+    }
+}
+
+/// Verbatim pre-rewrite bodies of [`draw_transition_out`]/
+/// [`draw_transition_in`] — one `line()` call per diagonal, not one
+/// `rectfill` per row. Kept only as the ground truth a regression test
+/// compares the real (rewritten) functions against; never called from
+/// production code.
+#[cfg(test)]
+mod direct {
+    use super::*;
+
+    pub fn transition_out_direct(screen: &mut Pico8Screen<'_>, step: i32) {
+        cls(screen);
+        for i in 0..=step {
+            for j in 0..=16i32 {
+                screen.line(-128 + j * 16 + i, 128, j * 16 + i, 0, 11);
+            }
+        }
+    }
+
+    pub fn transition_in_direct(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, step: i32) {
+        draw_playing_view(screen, game);
+        let i = 15 - step;
+        for j in 1..=16i32 {
+            for k in 0..=i {
+                screen.line(-128 + j * 16 - k, 128, j * 16 - k, 0, 11);
+            }
         }
     }
 }
@@ -623,9 +817,10 @@ pub fn draw(screen: &mut Pico8Screen<'_>, game: &mut BloodMoonGame) {
         GameState::Cutscene { kind, word_idx } => draw_cutscene(screen, kind, word_idx),
         GameState::TransitionOut { step, .. } => draw_transition_out(screen, step),
         GameState::TransitionIn { step, .. } => draw_transition_in(screen, game, step),
-        GameState::Playing | GameState::BossCut { .. } | GameState::DungeonBanner { .. } => {
-            draw_playing_view(screen, game)
-        }
+        GameState::Playing
+        | GameState::BossCut { .. }
+        | GameState::DungeonBanner { .. }
+        | GameState::ItemFanfare { .. } => draw_playing_view(screen, game),
         GameState::Scrolling { ox, oy, ox2, oy2 } => draw_scrolling(screen, game, ox, oy, ox2, oy2),
         GameState::Pause => draw_pause(screen, game),
         GameState::GameOver => draw_game_over(screen),
@@ -635,6 +830,7 @@ pub fn draw(screen: &mut Pico8Screen<'_>, game: &mut BloodMoonGame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blood_moon::bosses;
     use crate::blood_moon::entities;
     use crate::blood_moon::game::{BloodMoonGame, BloodMoonSaveSlots, EntityTyp};
     use crate::celeste::renderer::{Pico8State, ScreenTarget};
@@ -837,6 +1033,211 @@ mod tests {
         let _ = &mut game; // silence unused-mut if entity add above is the only mutation
     }
 
+    /// Load-bearing correctness test for [`d_loop`]/[`d_map`]'s strip-range
+    /// pruning: proves that rendering the same frame as several narrow
+    /// windows (mirroring `host.rs`'s real per-strip `draw_raw_strip`
+    /// calls — a shared `Pico8State`, a fresh `ScreenTarget` per window,
+    /// `origin_y` shifted so each window's native row 0 lands at its own
+    /// buffer row 0) and stitching the results together byte-for-byte
+    /// matches one full-height render. If this ever fails, the pruning
+    /// above is dropping (or double-drawing) something a real strip
+    /// render would too — not just a test artifact.
+    ///
+    /// Deliberately stresses every case the pruning's own doc comment
+    /// reasons about: an enemy at `y=-6` (inside the original `-8` margin,
+    /// near the very top), an enemy at `y=120` (near the bottom), a
+    /// `boss_3` (the widest sprite footprint — 16×16 at a -4px offset,
+    /// the case [`ROW_MARGIN`] is sized against), and a `Text` entity
+    /// whose own `e.y` is relocated far from its fixed `(8,8)` draw
+    /// position (simulating drift after a room-scroll shift) — the "must
+    /// widen the scan, a margin can't cover this" case.
+    #[test]
+    fn strip_windows_stitched_together_match_a_full_height_render() {
+        let mut game = game_for_draw();
+        game.entities
+            .add(entities::enemy(20.0, -6.0, 1, 0))
+            .unwrap();
+        game.entities
+            .add(entities::enemy(90.0, 120.0, 2, 0))
+            .unwrap();
+        let boss = bosses::boss3(&mut game, 60.0, 40.0);
+        game.entities.add(boss).unwrap();
+        let txt_idx = game.entities.add(world::txt("hi")).unwrap();
+        game.entities.get_mut(txt_idx).unwrap().y = 110.0;
+        // Mid-jump, right at a strip boundary (30 is `WINDOW_H` below) --
+        // exercises `entity_row_slack`'s `e.z`-lifted top bound specifically.
+        let jumper = game
+            .entities
+            .add(entities::enemy(70.0, 31.0, 1, 0))
+            .unwrap();
+        game.entities.get_mut(jumper).unwrap().z = 18.0;
+
+        const STRIDE: usize = 128;
+        let mut full_buf = [0u8; STRIDE * 128 * 2];
+        {
+            let mut state = Pico8State::new();
+            let target = native_target(&mut full_buf);
+            let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+            draw_playing_view(&mut screen, &game);
+        }
+
+        // Deliberately not the real STRIP_HEIGHT (80) or an even divisor of
+        // 128 -- an irregular window size (and a real remainder window) is
+        // a stronger test of the range math than a tidy one would be.
+        const WINDOW_H: i32 = 30;
+        let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+        {
+            let mut state = Pico8State::new();
+            let mut y0 = 0;
+            while y0 < 128 {
+                let h = WINDOW_H.min(128 - y0);
+                let window_bytes = STRIDE * h as usize * 2;
+                let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
+                {
+                    let target = ScreenTarget {
+                        buf: &mut window_buf[..window_bytes],
+                        stride_px: STRIDE,
+                        origin_x: 0,
+                        origin_y: -y0,
+                        scale: 1,
+                        crop_x: 0,
+                        native_h: 128,
+                    };
+                    let mut screen =
+                        Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                    draw_playing_view(&mut screen, &game);
+                }
+                let dst_start = y0 as usize * STRIDE * 2;
+                let dst_end = dst_start + window_bytes;
+                stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
+                y0 += h;
+            }
+        }
+
+        assert_eq!(
+            full_buf.as_slice(),
+            stitched_buf.as_slice(),
+            "stitched per-window render must exactly match one full-height render"
+        );
+        assert!(non_black_pixels(&full_buf) > 0);
+    }
+
+    /// Load-bearing correctness test for [`draw_transition_out`]'s
+    /// row-based rewrite: for every step of the wipe, a full-height
+    /// render of the verbatim per-line original ([`direct::
+    /// transition_out_direct`]) must exactly match the *stitched*
+    /// output of the rewritten, strip-row-skipping version rendered as
+    /// several irregular windows — proving both "the rewrite is the same
+    /// pixels as the original" and "the strip-row skip doesn't drop
+    /// anything a real strip render would show" in one comparison.
+    #[test]
+    fn transition_out_row_rewrite_matches_the_original_line_based_version_when_stitched() {
+        const STRIDE: usize = 128;
+        const WINDOW_H: i32 = 30;
+
+        for step in [0, 1, 8, 15] {
+            let mut direct_buf = [0u8; STRIDE * 128 * 2];
+            {
+                let mut state = Pico8State::new();
+                let target = native_target(&mut direct_buf);
+                let mut screen =
+                    Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                direct::transition_out_direct(&mut screen, step);
+            }
+
+            let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+            {
+                let mut state = Pico8State::new();
+                let mut y0 = 0;
+                while y0 < 128 {
+                    let h = WINDOW_H.min(128 - y0);
+                    let window_bytes = STRIDE * h as usize * 2;
+                    let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
+                    {
+                        let target = ScreenTarget {
+                            buf: &mut window_buf[..window_bytes],
+                            stride_px: STRIDE,
+                            origin_x: 0,
+                            origin_y: -y0,
+                            scale: 1,
+                            crop_x: 0,
+                            native_h: 128,
+                        };
+                        let mut screen =
+                            Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                        draw_transition_out(&mut screen, step);
+                    }
+                    let dst_start = y0 as usize * STRIDE * 2;
+                    let dst_end = dst_start + window_bytes;
+                    stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
+                    y0 += h;
+                }
+            }
+
+            assert_eq!(
+                direct_buf.as_slice(),
+                stitched_buf.as_slice(),
+                "step {step}: stitched row-based render must match the original per-line render"
+            );
+        }
+    }
+
+    /// Same property as the `transition_out` test above, for
+    /// [`draw_transition_in`] (see [`direct::transition_in_direct`]).
+    #[test]
+    fn transition_in_row_rewrite_matches_the_original_line_based_version_when_stitched() {
+        const STRIDE: usize = 128;
+        const WINDOW_H: i32 = 30;
+
+        for step in [0, 1, 8, 15] {
+            let game = game_for_draw();
+
+            let mut direct_buf = [0u8; STRIDE * 128 * 2];
+            {
+                let mut state = Pico8State::new();
+                let target = native_target(&mut direct_buf);
+                let mut screen =
+                    Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                direct::transition_in_direct(&mut screen, &game, step);
+            }
+
+            let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+            {
+                let mut state = Pico8State::new();
+                let mut y0 = 0;
+                while y0 < 128 {
+                    let h = WINDOW_H.min(128 - y0);
+                    let window_bytes = STRIDE * h as usize * 2;
+                    let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
+                    {
+                        let target = ScreenTarget {
+                            buf: &mut window_buf[..window_bytes],
+                            stride_px: STRIDE,
+                            origin_x: 0,
+                            origin_y: -y0,
+                            scale: 1,
+                            crop_x: 0,
+                            native_h: 128,
+                        };
+                        let mut screen =
+                            Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                        draw_transition_in(&mut screen, &game, step);
+                    }
+                    let dst_start = y0 as usize * STRIDE * 2;
+                    let dst_end = dst_start + window_bytes;
+                    stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
+                    y0 += h;
+                }
+            }
+
+            assert_eq!(
+                direct_buf.as_slice(),
+                stitched_buf.as_slice(),
+                "step {step}: stitched row-based render must match the original per-line render"
+            );
+        }
+    }
+
     #[test]
     fn every_top_level_game_state_draws_without_panicking() {
         let states = [
@@ -871,6 +1272,11 @@ mod tests {
             GameState::DungeonBanner {
                 text_idx: 0,
                 resume: super::super::game::BossCutResume::ScrollArrivalRemainder,
+            },
+            GameState::ItemFanfare {
+                step: 10,
+                pickup_idx: 0,
+                resume: super::super::game::ItemFanfareResume::Playing,
             },
         ];
         for state in states {

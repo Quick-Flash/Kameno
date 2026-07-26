@@ -535,13 +535,19 @@ impl Pico8 for Pico8Screen<'_> {
         let c = col as u8;
 
         // Strip clipping: skip if both endpoints are outside strip range.
-        if let Some(t) = self.target.as_ref() {
-            let (vis_min, vis_max) = t.visible_native_y_range();
-            let min_y = y0.min(y1);
-            let max_y = y0.max(y1);
-            if max_y < vis_min || min_y >= vis_max {
-                return;
-            }
+        // Full-height diagonals (Celeste's/BloodMoon's wipe transitions —
+        // a straight line from native row 0 to 127) always overlap *some*
+        // part of every strip, so this whole-line check alone can't skip
+        // them; see the per-step clipping below for the part that does.
+        let (vis_min, vis_max) = if let Some(t) = self.target.as_ref() {
+            t.visible_native_y_range()
+        } else {
+            (0, H as i32)
+        };
+        let min_y = y0.min(y1);
+        let max_y = y0.max(y1);
+        if max_y < vis_min || min_y >= vis_max {
+            return;
         }
 
         let dx = (x1 - x0).abs();
@@ -555,7 +561,21 @@ impl Pico8 for Pico8Screen<'_> {
         let mut err = dx - dy;
 
         loop {
-            self.set_pixel(x0, y0, c);
+            if y0 >= vis_min && y0 < vis_max {
+                self.set_pixel(x0, y0, c);
+            } else if (sy > 0 && y0 >= vis_max) || (sy < 0 && y0 < vis_min) {
+                // `y0` moves monotonically in the `sy` direction every
+                // step (never reverses), so once it's past the visible
+                // range on the *far* side, it can never re-enter — the
+                // rest of this line (e.g. a wipe diagonal spanning the
+                // whole native height) can't produce anything visible in
+                // the current strip. Skips both the draw *and* every
+                // remaining step, not just the draw — the earlier
+                // whole-line check only rules out lines that never touch
+                // the range at all, not the part of one that already has
+                // and is now past it.
+                break;
+            }
             if x0 == x1 && y0 == y1 {
                 break;
             }

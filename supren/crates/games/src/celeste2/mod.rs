@@ -840,7 +840,7 @@ impl Celeste2Game {
 mod save_tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{Pico8Screen, Pico8State};
+    use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
     use crate::celeste::{PAUSE_ITEM_QUIT, TITLE_ITEM_LOAD};
 
     fn make_game(seed: u32) -> (Celeste2Game, Pico8Screen<'static>) {
@@ -931,6 +931,77 @@ mod save_tests {
                  ({MAX_OBJECTS}) — some were silently dropped"
             );
         }
+    }
+
+    /// Load-bearing correctness test for the "screen wipes"/"fade-in wipe"
+    /// row-skip added to `Celeste2Game::draw` (and, more broadly, for
+    /// `Pico8Screen::line`'s new per-step strip clipping, shared by every
+    /// PICO-8 game including BloodMoon's own diagonal wipe transitions) —
+    /// proves that rendering the same frame as several narrow strip
+    /// windows (mirroring `host.rs`'s real per-strip `draw_raw_strip`
+    /// calls) and stitching the results together byte-for-byte matches one
+    /// full-height render, mid-wipe. If this ever fails, the row-skip is
+    /// dropping (or double-drawing) pixels a real strip render would too.
+    #[test]
+    fn strip_windows_stitched_together_match_a_full_height_render_mid_wipe() {
+        let (mut game, mut screen) = make_game(4);
+        game.goto_level(2, &mut screen);
+        game.player.wipe_timer = 10; // mid-wipe (>5, well under the >20 clear)
+
+        const STRIDE: usize = 128;
+        let mut full_buf = [0u8; STRIDE * 128 * 2];
+        {
+            let mut state = Pico8State::new();
+            let target = ScreenTarget {
+                buf: &mut full_buf,
+                stride_px: STRIDE,
+                origin_x: 0,
+                origin_y: 0,
+                scale: 1,
+                crop_x: 0,
+                native_h: 128,
+            };
+            let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+            game.draw(&mut screen);
+        }
+
+        // Deliberately irregular, non-`STRIP_HEIGHT`-aligned window size,
+        // same discipline as BloodMoon's own stitching test.
+        const WINDOW_H: i32 = 30;
+        let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+        {
+            let mut state = Pico8State::new();
+            let mut y0 = 0;
+            while y0 < 128 {
+                let h = WINDOW_H.min(128 - y0);
+                let window_bytes = STRIDE * h as usize * 2;
+                let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
+                {
+                    let target = ScreenTarget {
+                        buf: &mut window_buf[..window_bytes],
+                        stride_px: STRIDE,
+                        origin_x: 0,
+                        origin_y: -y0,
+                        scale: 1,
+                        crop_x: 0,
+                        native_h: 128,
+                    };
+                    let mut screen =
+                        Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                    game.draw(&mut screen);
+                }
+                let dst_start = y0 as usize * STRIDE * 2;
+                let dst_end = dst_start + window_bytes;
+                stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
+                y0 += h;
+            }
+        }
+
+        assert_eq!(
+            full_buf.as_slice(),
+            stitched_buf.as_slice(),
+            "stitched per-window render must exactly match one full-height render, mid-wipe"
+        );
     }
 
     #[test]

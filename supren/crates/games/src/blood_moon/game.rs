@@ -321,6 +321,41 @@ pub enum GameState {
         text_idx: usize,
         resume: BossCutResume,
     },
+    /// `item_cut(this)`'s blocking fanfare wait (`blood_moon.p8:1896-
+    /// 1912`) — the source blocks on `while not silent() do _draw();
+    /// flip() end`, waiting for the "got item" jingle to finish; this
+    /// port's audio is a stubbed no-op (no channel is ever busy), so
+    /// that condition can't be replicated literally — [`state::
+    /// ITEM_FANFARE_FRAMES`] is a fixed, chosen substitute duration
+    /// instead (there's no real jingle length left to derive one from).
+    ///
+    /// `pickup_idx` is the collected pickup's own pool slot — `item_cut`
+    /// repositions `this` to hover over the player's head
+    /// (`this.x=pl().x, this.y=pl().y-8, this.z=pl().z`) and leaves it
+    /// alive (still drawn, still bobbing via its own unconditional
+    /// `s_time`/`z` update) for the whole freeze; `del(earr,this)` only
+    /// runs once the source's blocking wait *returns*, not before it —
+    /// so this state must keep the pickup alive too, not remove it on
+    /// collection the way the non-fanfare pickups do.
+    ItemFanfare {
+        step: i32,
+        pickup_idx: usize,
+        resume: ItemFanfareResume,
+    },
+}
+
+/// What [`GameState::ItemFanfare`] does once its frozen wait ends —
+/// mirrors `item_cut(this)`'s own three real call sites inside
+/// `pickup(x,y,n).s_table[1]` (`blood_moon.p8:1472-1508`): `n==10`
+/// continues into `outro()` (`blood_moon.p8:1481`); `n==15` continues
+/// into `flag_tab[2](pl())`'s door teleport plus the deferred autosave
+/// (`blood_moon.p8:1489-1494`, `save_exit=true`); every other
+/// fanfare-eligible `n` (1, and 2..=9) just resumes normal play.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ItemFanfareResume {
+    Playing,
+    Outro,
+    DoorTeleportAndSave,
 }
 
 /// Top-level game state — direct analog of the source's globals

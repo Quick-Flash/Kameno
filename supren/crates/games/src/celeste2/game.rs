@@ -660,7 +660,22 @@ impl Celeste2Game {
         // screen wipes
         if player_idx.is_some() && self.player.wipe_timer > 5 {
             let e = (self.player.wipe_timer - 5) as f32 / 12.0;
+            let (vis_min, vis_max) = p8.visible_y_range();
             for i in 0..128 {
+                // Each row is an independent `rectfill` (unlike a diagonal
+                // line, rows don't span the whole screen height), so a row
+                // entirely outside the current strip can be skipped before
+                // computing `s` (a `p8_sin` call — real per-row cost, not
+                // free) or calling `rectfill` at all, rather than relying
+                // solely on `rectfill`'s own per-call row clipping. `row`
+                // mirrors `rectfill`'s own `y0 - cam_y` subtraction (the
+                // *active* shake-perturbed camera, not this frame's
+                // not-yet-applied `self.camera_y`) so this is the exact
+                // same row `rectfill` would itself end up clipping against.
+                let row = cam_y as i32 + i - self.shake_cam_y;
+                if row < vis_min || row >= vis_max {
+                    continue;
+                }
                 let s = (127.0 + 64.0) * e - 32.0
                     + p8_sin(i as f32 * 0.2) * 16.0
                     + (127 - i) as f32 * 0.25;
@@ -677,7 +692,14 @@ impl Celeste2Game {
         // fade-in wipe
         if self.infade < 15 {
             let e = self.infade as f32 / 12.0;
+            let (vis_min, vis_max) = p8.visible_y_range();
             for i in 0..128 {
+                // See the "screen wipes" block above for why this check
+                // exists and how `row` is derived.
+                let row = cam_y as i32 + i - self.shake_cam_y;
+                if row < vis_min || row >= vis_max {
+                    continue;
+                }
                 let s = (127.0 + 64.0) * e - 32.0
                     + p8_sin(i as f32 * 0.2) * 16.0
                     + (127 - i) as f32 * 0.25;

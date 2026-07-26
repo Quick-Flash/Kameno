@@ -698,12 +698,15 @@ pub fn pickup(x: f32, y: f32, n: i32) -> Entity {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct PickupResult {
     /// `item_cut(this)` — every branch except the plain stat pickups
-    /// (11/12/13/14) freezes the player for a fanfare (Phase 5).
+    /// (11/12/13/14) freezes the player for a fanfare
+    /// (`GameState::ItemFanfare`, `state.rs`'s `item_fanfare_update`).
     pub item_fanfare: bool,
-    /// `n==10` — `outro()`, the win cutscene (Phase 9).
+    /// `n==10` — `outro()`, the win cutscene, run once the fanfare above
+    /// ends (`ItemFanfareResume::Outro`).
     pub win: bool,
-    /// `n==15` (blood) — `flag_tab[2](pl())`, an *immediate* door
-    /// teleport as part of collecting it (the manual's "blood clears a
+    /// `n==15` (blood) — `flag_tab[2](pl())`, a door teleport run once
+    /// the fanfare above ends (`ItemFanfareResume::DoorTeleportAndSave`),
+    /// not immediately on collection (the manual's "blood clears a
     /// dark path" hint) — the caller must run the same door-teleport
     /// orchestration `flag_effect`'s `DoorTeleport` triggers.
     pub door_teleport: bool,

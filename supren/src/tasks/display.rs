@@ -51,7 +51,7 @@ fn yield_now() -> impl core::future::Future<Output = ()> {
 // 320 % STRIP_HEIGHT must equal 0 for even division. 80 rows = 4 strips
 // per frame, balancing render-per-strip cost (especially for games that
 // redraw every strip) against buffer RAM (2 × 240 × 80 × 2 = 75 KB).
-const STRIP_HEIGHT: usize = 80;
+const STRIP_HEIGHT: usize = 32;
 const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },
