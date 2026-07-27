@@ -5,6 +5,7 @@
 //! Tetris player-chosen options, persisted by the firmware under their own
 //! flash key.
 
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 /// Highest selectable starting level.
@@ -18,7 +19,7 @@ pub const ITEM_LEVEL: usize = 0;
 pub const ITEM_HEIGHT: usize = 1;
 pub const ITEM_BACK: usize = 2;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct TetrisOptions {
     /// Level the game starts at — speed, scoring multiplier and palette all
     /// follow it, classic style.

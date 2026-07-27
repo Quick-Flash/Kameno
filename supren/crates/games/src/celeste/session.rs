@@ -17,8 +17,11 @@ use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SaveUiMode};
 
+use crate::pico8::renderer::{Pico8Screen, Pico8State};
+
+use super::CelesteGame;
+use super::data;
 use super::save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
-use super::{CelesteGame, renderer::Pico8State};
 
 // ── CelestePersisted ─────────────────────────────────────────────────
 
@@ -115,7 +118,12 @@ impl CelesteLive {
     fn input_title(&mut self, c: &GameControls) -> HostRequest {
         let mut pico8 = self.game.pico8;
         let (_changed, req) = {
-            let mut screen = super::renderer::Pico8Screen::state_only(&mut pico8);
+            let mut screen = Pico8Screen::state_only(&mut pico8).with_map(
+                data::TILEMAP_DATA,
+                data::TILE_FLAGS,
+                data::MAP_W as i32,
+                data::MAP_H as i32,
+            );
             self.game.title_input(c, &mut screen)
         };
         self.game.pico8 = pico8;
@@ -196,7 +204,12 @@ impl CelesteLive {
         {
             let mut pico8 = game.pico8;
             {
-                let mut screen = super::renderer::Pico8Screen::state_only(&mut pico8);
+                let mut screen = Pico8Screen::state_only(&mut pico8).with_map(
+                    data::TILEMAP_DATA,
+                    data::TILE_FLAGS,
+                    data::MAP_W as i32,
+                    data::MAP_H as i32,
+                );
                 game.init(&mut screen);
                 game.load_checkpoint(&cp, &mut screen);
             }
@@ -228,7 +241,12 @@ impl CelesteLive {
 fn init_game(game: &mut CelesteGame) {
     let mut pico8 = game.pico8;
     {
-        let mut screen = super::renderer::Pico8Screen::state_only(&mut pico8);
+        let mut screen = Pico8Screen::state_only(&mut pico8).with_map(
+            data::TILEMAP_DATA,
+            data::TILE_FLAGS,
+            data::MAP_W as i32,
+            data::MAP_H as i32,
+        );
         game.init(&mut screen);
     }
     game.pico8 = pico8;
@@ -239,7 +257,7 @@ fn init_game(game: &mut CelesteGame) {
 mod render_impl {
     use super::*;
     use crate::celeste::menu as celeste_menu;
-    use crate::celeste::renderer::{Pico8Screen, ScreenTarget};
+    use crate::pico8::renderer::ScreenTarget;
 
     impl CelesteLive {
         pub fn draw(&mut self, target: ScreenTarget<'_>, p: &CelestePersisted) {
@@ -255,10 +273,17 @@ mod render_impl {
                 return;
             }
             let mut pico8 = self.game.pico8;
-            let mut screen = Pico8Screen::with_target(&mut pico8, target);
+            let mut screen = Pico8Screen::with_target(&mut pico8, target)
+                .with_gfx(data::GFX_DATA)
+                .with_map(
+                    data::TILEMAP_DATA,
+                    data::TILE_FLAGS,
+                    data::MAP_W as i32,
+                    data::MAP_H as i32,
+                );
             self.game.draw(&mut screen);
             if self.paused {
-                celeste_menu::render_pause_overlay(&mut screen, self.game.pause_sel);
+                crate::pico8::menu::render_pause_overlay(&mut screen, self.game.pause_sel);
             } else if self.game.is_title() {
                 celeste_menu::render_title_menu(&mut screen, self.game.title_sel);
             }

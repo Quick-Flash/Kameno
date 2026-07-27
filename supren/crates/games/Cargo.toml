@@ -12,6 +12,12 @@ embedded-graphics = { workspace = true }
 multi-mono-font = { version = "0.5" }
 heapless = { workspace = true }
 enum-iterator = { version = "2.3" }
+# `postcard::experimental::max_size::MaxSize` + its derive: computes each
+# persisted game-data type's worst-case serialized size purely from its
+# field types, at compile time (see storage_size.rs) — no `alloc`/`std`
+# needed (it's pure const arithmetic), so this is a real dependency of
+# the embedded build too, not just tests.
+postcard = { workspace = true }
 # Rendering overhaul Phase 4: the DrawCommand/CommandSink pipeline, for
 # the six DrawTarget games opting into it. No dependency on supren-core
 # (which depends on this crate) — supren-render sits below both, see its
@@ -23,3 +29,7 @@ supren-render = { path = "../render-engine" }
 # override for the same crate, so `Instant::now()` works in plain
 # `cargo test` builds without a real embedded executor.
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
+# Host-only: cross-checking storage_size.rs's compile-time MaxSize
+# figures against a real `postcard::to_allocvec` serialization, needs
+# `alloc`.
+postcard = { workspace = true, features = ["alloc"] }

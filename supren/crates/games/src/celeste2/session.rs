@@ -4,12 +4,12 @@
 
 //! Self-contained Celeste 2 lifecycle — same shape as Celeste 1's
 //! `CelesteLive`/`CelestePersisted`, using the same shared PICO-8
-//! platform (`celeste::renderer`) with Celeste 2's own sprite-sheet
+//! platform (`crate::pico8::renderer`) with Celeste 2's own sprite-sheet
 //! reader and save types.
 
-use crate::celeste::renderer::Pico8Screen;
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::ButtonAction;
+use crate::pico8::renderer::Pico8Screen;
 use crate::plugin::{GameControls, GamePlugin, GameRequest, SaveUiMode};
 
 use super::Celeste2Game;
@@ -19,7 +19,7 @@ use super::save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 /// sheet, for calls that only need button-state/camera side effects
 /// (`title_input`, `init`, `load_checkpoint`) — see `Pico8Screen::
 /// state_only`'s doc comment for why no destination buffer is needed there.
-fn state_only_screen(state: &mut crate::celeste::renderer::Pico8State) -> Pico8Screen<'_> {
+fn state_only_screen(state: &mut crate::pico8::renderer::Pico8State) -> Pico8Screen<'_> {
     Pico8Screen::state_only(state).with_gfx(crate::celeste2::data::GFX_DATA)
 }
 
@@ -235,9 +235,8 @@ fn init_game(game: &mut Celeste2Game) {
 
 mod render_impl {
     use super::*;
-    use crate::celeste::menu as celeste_menu;
-    use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
     use crate::celeste2::menu as celeste2_menu;
+    use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
     impl Celeste2Live {
         pub fn draw(&mut self, target: ScreenTarget<'_>, p: &Celeste2Persisted) {
@@ -258,7 +257,7 @@ mod render_impl {
                 .with_gfx(crate::celeste2::data::GFX_DATA);
             self.game.draw(&mut screen);
             if self.paused {
-                celeste_menu::render_pause_overlay(&mut screen, self.game.pause_sel);
+                crate::pico8::menu::render_pause_overlay(&mut screen, self.game.pause_sel);
             } else if self.game.is_title() {
                 celeste2_menu::render_title_menu_c2(&mut screen, self.game.title_sel);
             }

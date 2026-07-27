@@ -14,7 +14,7 @@
 // ── Raw binary data (embedded at compile time) ──────────────────────────
 
 /// Full 128×128 sprite sheet, 4-bit packed (2px/byte), high-nibble-left
-/// (matches `celeste::renderer::Pico8Screen`'s convention — same
+/// (matches `crate::pico8::renderer::Pico8Screen`'s convention — same
 /// nibble-swap-during-extraction requirement documented in picozelda's
 /// `data.rs`/`extract_cart.py`, reused verbatim by this cart's own
 /// `extract_cart.py`).

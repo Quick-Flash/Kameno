@@ -4,7 +4,7 @@
 
 //! TIC-80 platform implementation that draws straight into a
 //! caller-owned RGB565 destination buffer — same "no intermediate
-//! indexed framebuffer" design as `celeste::renderer`, adapted for
+//! indexed framebuffer" design as `crate::pico8::renderer`, adapted for
 //! TIC-80's per-sprite-block packing (see `data`'s module doc) and
 //! mutable map.
 //!
@@ -53,7 +53,7 @@ const FIT_SCALE: i32 = 1;
 /// a `display_w`×`display_h` panel. No display-resolution fact is
 /// baked into this crate — `display_w`/`display_h` are always
 /// caller-supplied plain numbers, same convention as
-/// `celeste::renderer::fit_geometry`.
+/// `crate::pico8::renderer::fit_geometry`.
 #[derive(Clone, Copy)]
 pub struct FitGeometry {
     pub origin_x: i32,
@@ -153,7 +153,7 @@ impl Default for Tic80State {
 }
 
 /// Where and how [`Tic80Screen`] writes pixels for one draw pass — same
-/// shape/semantics as `celeste::renderer::ScreenTarget` (`crop_x` is
+/// shape/semantics as `crate::pico8::renderer::ScreenTarget` (`crop_x` is
 /// always 0 here since `NATIVE_W` already matches the display exactly,
 /// kept only so the two renderers' blit math stays structurally
 /// parallel).

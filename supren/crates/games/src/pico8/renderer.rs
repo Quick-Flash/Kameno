@@ -21,16 +21,28 @@
 //! - [`ScreenTarget`] (the destination bytes) only exists for the duration
 //!   of an actual draw pass — `_update` never calls a drawing primitive (see
 //!   [`Pico8Screen::state_only`]), so no destination buffer is needed then.
+//!
+//! Sprite sheet and map data are per-game, injected by the caller
+//! ([`Pico8Screen::with_gfx`]/[`Pico8Screen::with_map`]) rather than baked
+//! in here — this module has no knowledge of any one game's cart assets.
+//! A missing `with_map()` before `map()`/`mget()`/`fget()` is a caller bug,
+//! not a silently-degraded map — it panics rather than reading back "empty"
+//! forever, the same way a real out-of-bounds slice index would.
 
+use super::Pico8;
 use super::data;
-use super::pico8::Pico8;
 
 /// Native PICO-8 framebuffer dimensions.
 const W: usize = 128;
 const H: usize = 128;
+/// Sprite sheet row stride — PICO-8's sheet is always 128px wide, 4-bit
+/// packed (2 pixels/byte), a fixed platform convention, not any one
+/// game's own choice (each game's sheet differs in *height*/content,
+/// injected via [`Pico8Screen::with_gfx`], never in this row width).
+const GFX_ROW_BYTES: usize = W / 2;
 
-/// Native PICO-8 canvas size — both Celeste and Celeste 2 render at this
-/// resolution.
+/// Native PICO-8 canvas size — every game on this platform renders at
+/// this resolution.
 pub const NATIVE_W: i32 = W as i32;
 pub const NATIVE_H: i32 = H as i32;
 /// Nearest-neighbor upscale factor — an aesthetic choice (clean pixel
@@ -70,8 +82,8 @@ pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
 
 /// Persistent PICO-8 platform state — palette swaps, camera offset, and
 /// button state all outlive any single `update()`/`draw()` call, so this is
-/// owned by the caller (alongside the `CelesteGame` itself) rather than by
-/// the transient [`Pico8Screen`].
+/// owned by the caller (alongside the game itself) rather than by the
+/// transient [`Pico8Screen`].
 #[derive(Clone, Copy)]
 pub struct Pico8State {
     /// Palette swap table: when drawing color `c`, actually store `palette[c]`.
@@ -169,6 +181,36 @@ impl ScreenTarget<'_> {
     }
 }
 
+/// A game's tile map + per-tile flags, injected via
+/// [`Pico8Screen::with_map`] — see that method's own doc comment for why
+/// this isn't baked into the platform the way it used to be.
+#[derive(Clone, Copy)]
+struct MapData {
+    cells: &'static [u8],
+    flags: &'static [u8],
+    map_w: i32,
+    map_h: i32,
+}
+
+impl MapData {
+    /// `mget(x, y)` — the sprite index at map cell `(x, y)`. Out-of-bounds
+    /// reads return 0, matching real PICO-8.
+    fn tile_at(&self, x: i32, y: i32) -> i32 {
+        if x < 0 || y < 0 || x >= self.map_w || y >= self.map_h {
+            return 0;
+        }
+        self.cells[y as usize * self.map_w as usize + x as usize] as i32
+    }
+
+    /// `fget(tile)`'s raw 8-bit flag byte. Out-of-range tiles return 0.
+    fn flags_raw(&self, tile: i32) -> u8 {
+        if tile < 0 || tile >= self.flags.len() as i32 {
+            return 0;
+        }
+        self.flags[tile as usize]
+    }
+}
+
 /// PICO-8 platform implementation for one `update()` or `draw()` call.
 /// Binds a persistent [`Pico8State`] to an optional [`ScreenTarget`] — see
 /// the module docs for why the target is optional.
@@ -176,39 +218,70 @@ pub struct Pico8Screen<'a> {
     state: &'a mut Pico8State,
     target: Option<ScreenTarget<'a>>,
     gfx_data: &'static [u8],
+    map_data: Option<MapData>,
 }
 
 impl<'a> Pico8Screen<'a> {
-    /// For a physics-only tick (`CelesteGame::update()` never calls a
-    /// drawing primitive — only `draw()` does), so no destination buffer is
-    /// needed. Any drawing primitive called against this is a silent no-op.
+    /// For a physics-only tick (`update()` never calls a drawing
+    /// primitive — only `draw()` does), so no destination buffer is
+    /// needed. Any drawing primitive called against this is a silent
+    /// no-op. Collision code that reads the map (`mget`/`fget`) still
+    /// needs [`with_map`](Self::with_map) even here — physics doesn't
+    /// draw, but it does read the map.
     pub fn state_only(state: &'a mut Pico8State) -> Self {
         Self {
             state,
             target: None,
-            gfx_data: data::GFX_DATA,
+            gfx_data: &[],
+            map_data: None,
         }
     }
 
-    /// For an actual draw pass (`CelesteGame::draw()`), writing into `target`.
+    /// For an actual draw pass (`draw()`), writing into `target`.
     pub fn with_target(state: &'a mut Pico8State, target: ScreenTarget<'a>) -> Self {
         Self {
             state,
             target: Some(target),
-            gfx_data: data::GFX_DATA,
+            gfx_data: &[],
+            map_data: None,
         }
     }
 
-    /// Override sprite-sheet data. Celeste 2 uses its own cartridge sheet;
-    /// Just One Boss uses a full 128×128 sheet (8192 bytes).
+    /// Configure this game's own sprite sheet — 128px wide, 4-bit packed,
+    /// 8×8 sprites, 16 per row (see [`GFX_ROW_BYTES`]'s own doc comment).
+    /// Every game on this platform has its own sheet; there's no default.
     pub fn with_gfx(mut self, gfx_data: &'static [u8]) -> Self {
         self.gfx_data = gfx_data;
         self
     }
 
+    /// Configure this game's own tile map + per-tile flag bytes for
+    /// `map()`/`mget()`/`fget()` (`map_w`/`map_h` in *tiles*, not pixels).
+    /// Only needed by games that actually call one of those three trait
+    /// methods — most games on this platform draw their own tile loop
+    /// directly instead (reading their own map data as plain functions),
+    /// bypassing this entirely. Calling `map()`/`mget()`/`fget()` without
+    /// configuring this first panics rather than silently reading back an
+    /// "empty" map forever — see this module's own doc comment for why.
+    pub fn with_map(
+        mut self,
+        cells: &'static [u8],
+        flags: &'static [u8],
+        map_w: i32,
+        map_h: i32,
+    ) -> Self {
+        self.map_data = Some(MapData {
+            cells,
+            flags,
+            map_w,
+            map_h,
+        });
+        self
+    }
+
     #[inline]
     fn gfx_pixel(&self, x: usize, y: usize) -> u8 {
-        let idx = y * data::GFX_ROW_BYTES + x / 2;
+        let idx = y * GFX_ROW_BYTES + x / 2;
         if idx >= self.gfx_data.len() {
             return 0;
         }
@@ -321,7 +394,7 @@ impl Pico8 for Pico8Screen<'_> {
         flip_x: bool,
         flip_y: bool,
     ) {
-        let _ = (cols, rows); // always 1×1 in Celeste
+        let _ = (cols, rows); // always 1×1 on this platform
         if sprite < 0 {
             return;
         }
@@ -348,7 +421,7 @@ impl Pico8 for Pico8Screen<'_> {
         for py in py_start..py_end {
             let src_y = if flip_y { 7 - py } else { py } as usize;
             let mut row = [0u8; 8];
-            let row_start = (sy + src_y) * data::GFX_ROW_BYTES + sx / 2;
+            let row_start = (sy + src_y) * GFX_ROW_BYTES + sx / 2;
             if row_start + 3 >= self.gfx_data.len() {
                 continue;
             }
@@ -637,6 +710,9 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32) {
+        let m = self
+            .map_data
+            .expect("map() called without with_map() configured");
         // Compute which tile rows are visible in this strip so we can
         // skip entire rows of tiles whose 8-pixel height falls outside
         // the visible native-Y range.
@@ -653,11 +729,11 @@ impl Pico8 for Pico8Screen<'_> {
                 continue;
             }
             for cx in 0..mw {
-                let tile = data::mget(mx + cx, my + cy);
+                let tile = m.tile_at(mx + cx, my + cy);
                 if tile <= 0 {
                     continue;
                 }
-                let flags = data::fget_raw(tile);
+                let flags = m.flags_raw(tile);
                 if mask == 0 || (flags as i32 & mask) != 0 {
                     self.spr(tile, tx + cx * 8, ty + cy * 8, 1, 1, false, false);
                 }
@@ -711,11 +787,16 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Data ────────────────────────────────────────────────────────────
 
     fn mget(&self, x: i32, y: i32) -> i32 {
-        data::mget(x, y)
+        self.map_data
+            .expect("mget() called without with_map() configured")
+            .tile_at(x, y)
     }
 
     fn fget(&self, tile: i32, flag: i32) -> bool {
-        data::fget(tile, flag)
+        let m = self
+            .map_data
+            .expect("fget() called without with_map() configured");
+        m.flags_raw(tile) & (1 << flag) != 0
     }
 
     // ── Input ───────────────────────────────────────────────────────────
@@ -744,6 +825,40 @@ mod tests {
     /// Number of RGB565 bytes for a native (unscaled, uncropped) 128×128
     /// test buffer.
     const NATIVE_BYTES: usize = W * H * 2;
+
+    /// A tiny synthetic sprite sheet (one row of sprites, 128×8px) used by
+    /// every sprite-drawing test — deliberately *not* any real game's
+    /// asset, since this module has no game-specific data of its own to
+    /// depend on. Sprite 0 and sprite 2 are solid blocks of color 7;
+    /// sprite 1 (and everything else) is color 0 (transparent by
+    /// default). Two solid sprites, not one, because `map()`/`mget()`'s
+    /// map tests need a *nonzero* tile id that's still visible — `map()`
+    /// always treats tile id 0 as empty regardless of what sprite 0
+    /// actually contains, so sprite 0 alone can't be used as that tile's
+    /// sprite.
+    const TEST_GFX: [u8; GFX_ROW_BYTES * 8] = {
+        let mut data = [0u8; GFX_ROW_BYTES * 8];
+        let mut row = 0;
+        while row < 8 {
+            // Sprite 0 (sx=0, sx/2=0 bytes into the row).
+            data[row * GFX_ROW_BYTES] = 0x77;
+            data[row * GFX_ROW_BYTES + 1] = 0x77;
+            data[row * GFX_ROW_BYTES + 2] = 0x77;
+            data[row * GFX_ROW_BYTES + 3] = 0x77;
+            // Sprite 2 (sx=16, sx/2=8 bytes into the row).
+            data[row * GFX_ROW_BYTES + 8] = 0x77;
+            data[row * GFX_ROW_BYTES + 9] = 0x77;
+            data[row * GFX_ROW_BYTES + 10] = 0x77;
+            data[row * GFX_ROW_BYTES + 11] = 0x77;
+            row += 1;
+        }
+        data
+    };
+
+    /// A tiny synthetic 2×2 tile map (tile 2 solid, tile 0 empty) used by
+    /// the `map`/`mget`/`fget` tests.
+    const TEST_MAP_CELLS: [u8; 4] = [2, 0, 0, 2];
+    const TEST_MAP_FLAGS: [u8; 3] = [0, 0, 0b1]; // tile 2: bit 0 set, others clear
 
     /// Build a `Pico8State` + native (scale=1, crop=0) `ScreenTarget` over
     /// `buf`, and a `Pico8Screen` wrapping both — the test-friendly setup
@@ -840,12 +955,19 @@ mod tests {
     fn spr_draws_with_transparency() {
         let mut state = Pico8State::new();
         let mut buf = [0u8; NATIVE_BYTES];
-        let mut s = native_screen(&mut state, &mut buf);
-        s.rectfill(0, 0, 7, 7, 5); // fill background
-        s.spr(0, 0, 0, 1, 1, false, false); // sprite 0
-        // Sprite 0 is usually all-transparent, so background should remain
-        // (unless the sprite data has non-zero pixels). Just verify no panic.
-        let _ = pixel_color(&buf, 0, 0);
+        {
+            let mut s = native_screen(&mut state, &mut buf).with_gfx(&TEST_GFX);
+            s.rectfill(0, 0, 7, 7, 5); // fill background
+            s.spr(1, 0, 0, 1, 1, false, false); // sprite 1: all-zero, i.e. transparent
+        }
+        // Sprite 1 is fully transparent in TEST_GFX, so the background fill
+        // must remain untouched.
+        assert_eq!(pixel_color(&buf, 0, 0), 5);
+        {
+            let mut s = native_screen(&mut state, &mut buf).with_gfx(&TEST_GFX);
+            s.spr(0, 0, 0, 1, 1, false, false); // sprite 0: solid color 7
+        }
+        assert_eq!(pixel_color(&buf, 0, 0), 7);
     }
 
     #[test]
@@ -932,16 +1054,38 @@ mod tests {
     }
 
     #[test]
-    fn map_draws_tiles() {
+    fn map_draws_tiles_from_injected_map_data() {
         let mut state = Pico8State::new();
         let mut buf = [0u8; NATIVE_BYTES];
-        let mut s = native_screen(&mut state, &mut buf);
-        // Draw title screen room (7,3) background layer
-        s.map(7 * 16, 3 * 16, 0, 0, 16, 16, 0);
-        // Some pixels should be drawn
-        let drawn = buf.chunks_exact(2).filter(|px| px != &[0, 0]).count();
-        // Title screen has visible tiles, so expect some non-zero pixels
-        assert!(drawn > 0, "Expected map to draw some pixels");
+        let mut s = native_screen(&mut state, &mut buf)
+            .with_gfx(&TEST_GFX)
+            .with_map(&TEST_MAP_CELLS, &TEST_MAP_FLAGS, 2, 2);
+        // TEST_MAP_CELLS is [2,0 / 0,2] -- tile 2 (solid color-7 sprite) at
+        // (0,0) and (1,1), tile 0 (empty) elsewhere.
+        s.map(0, 0, 0, 0, 2, 2, 0);
+        assert_eq!(pixel_color(&buf, 0, 0), 7, "tile (0,0) is sprite 2");
+        assert_eq!(pixel_color(&buf, 8, 8), 7, "tile (1,1) is sprite 2");
+        assert_eq!(pixel_color(&buf, 8, 0), 0, "tile (1,0) is empty");
+    }
+
+    #[test]
+    fn mget_fget_read_injected_map_data() {
+        let mut state = Pico8State::new();
+        let s =
+            Pico8Screen::state_only(&mut state).with_map(&TEST_MAP_CELLS, &TEST_MAP_FLAGS, 2, 2);
+        assert_eq!(s.mget(0, 0), 2);
+        assert_eq!(s.mget(1, 0), 0);
+        assert_eq!(s.mget(5, 5), 0, "out of bounds reads 0");
+        assert!(s.fget(2, 0), "tile 2 has flag 0 set");
+        assert!(!s.fget(0, 0), "tile 0 has no flags set");
+    }
+
+    #[test]
+    #[should_panic(expected = "with_map()")]
+    fn mget_without_with_map_panics_instead_of_silently_reading_empty() {
+        let mut state = Pico8State::new();
+        let s = Pico8Screen::state_only(&mut state);
+        let _ = s.mget(0, 0);
     }
 
     #[test]
@@ -962,11 +1106,15 @@ mod tests {
         // sspr(0, 0, 8, 8, dx, dy) should produce the same result as spr(0, dx, dy, ...)
         let mut state1 = Pico8State::new();
         let mut buf1 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state1, &mut buf1).spr(0, 0, 0, 1, 1, false, false);
+        native_screen(&mut state1, &mut buf1)
+            .with_gfx(&TEST_GFX)
+            .spr(0, 0, 0, 1, 1, false, false);
 
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, 8, 8, false, false);
+        native_screen(&mut state2, &mut buf2)
+            .with_gfx(&TEST_GFX)
+            .sspr(0, 0, 8, 8, 0, 0, 8, 8, false, false);
 
         assert_eq!(&buf1[..], &buf2[..]);
     }
@@ -975,13 +1123,15 @@ mod tests {
     fn sspr_respects_camera() {
         let mut state = Pico8State::new();
         let mut buf = [0u8; NATIVE_BYTES];
-        let mut s = native_screen(&mut state, &mut buf);
+        let mut s = native_screen(&mut state, &mut buf).with_gfx(&TEST_GFX);
         s.camera(5, 5);
         s.sspr(0, 0, 8, 8, 5, 5, 8, 8, false, false); // should draw at native (0,0)
 
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).sspr(0, 0, 8, 8, 0, 0, 8, 8, false, false);
+        native_screen(&mut state2, &mut buf2)
+            .with_gfx(&TEST_GFX)
+            .sspr(0, 0, 8, 8, 0, 0, 8, 8, false, false);
 
         assert_eq!(&buf[..], &buf2[..]);
     }
@@ -992,15 +1142,17 @@ mod tests {
         // each source pixel becomes a 2x2 block at the destination.
         let mut state = Pico8State::new();
         let mut buf = [0u8; NATIVE_BYTES];
-        let mut s = native_screen(&mut state, &mut buf);
+        let mut s = native_screen(&mut state, &mut buf).with_gfx(&TEST_GFX);
         s.sspr(0, 0, 8, 8, 0, 0, 16, 16, false, false);
         // sprite 0's top-left source pixel and its 2x2 destination block
         // must all match spr(0,...)'s single top-left pixel color.
         let mut state2 = Pico8State::new();
         let mut buf2 = [0u8; NATIVE_BYTES];
-        native_screen(&mut state2, &mut buf2).spr(0, 0, 0, 1, 1, false, false);
+        native_screen(&mut state2, &mut buf2)
+            .with_gfx(&TEST_GFX)
+            .spr(0, 0, 0, 1, 1, false, false);
         let px = |buf: &[u8], x: usize, y: usize| {
-            let i = (y * W as usize + x) * 2;
+            let i = (y * W + x) * 2;
             (buf[i], buf[i + 1])
         };
         assert_eq!(px(&buf, 0, 0), px(&buf2, 0, 0));
@@ -1014,7 +1166,9 @@ mod tests {
         // A downscale must not panic and must stay within bounds.
         let mut state = Pico8State::new();
         let mut buf = [0u8; NATIVE_BYTES];
-        native_screen(&mut state, &mut buf).sspr(0, 0, 16, 16, 0, 0, 8, 8, false, false);
+        native_screen(&mut state, &mut buf)
+            .with_gfx(&TEST_GFX)
+            .sspr(0, 0, 16, 16, 0, 0, 8, 8, false, false);
     }
 
     #[test]

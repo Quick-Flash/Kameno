@@ -8,25 +8,30 @@
 //! fixed-capacity pools.
 
 use super::data;
-use crate::celeste::pico8::Pico8;
-use crate::celeste::renderer::Pico8Screen;
+use crate::pico8::Pico8;
+use crate::pico8::renderer::Pico8Screen;
 
 /// Serde helper for `[u8; 33]` — serde's const-generic array impl requires
 /// the `alloc` feature which this `no_std` crate does not enable, so arrays
 /// larger than 32 elements need a manual helper.
+// Uses `serialize_tuple`/`deserialize_tuple` (fixed, statically-known
+// length), not `serialize_seq` — postcard writes a varint length prefix
+// for `seq` but not for `tuple`, and `[u8; 33]`'s `MaxSize` derive (see
+// `storage_size.rs`) assumes the no-prefix tuple encoding to match plain
+// fixed-size arrays.
 mod serde_u8_33 {
     use serde::{
         Deserializer, Serializer,
         de::{SeqAccess, Visitor},
-        ser::SerializeSeq,
+        ser::SerializeTuple,
     };
 
     pub fn serialize<S: Serializer>(arr: &[u8; 33], s: S) -> Result<S::Ok, S::Error> {
-        let mut seq = s.serialize_seq(Some(33))?;
+        let mut tup = s.serialize_tuple(33)?;
         for &b in arr.iter() {
-            seq.serialize_element(&b)?;
+            tup.serialize_element(&b)?;
         }
-        seq.end()
+        tup.end()
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 33], D::Error> {
@@ -46,7 +51,7 @@ mod serde_u8_33 {
                 Ok(arr)
             }
         }
-        d.deserialize_seq(V)
+        d.deserialize_tuple(33, V)
     }
 }
 
@@ -432,7 +437,15 @@ impl EntityPool {
 // ── Save data ────────────────────────────────────────────────────────────────
 
 /// Persisted state — what `dset`/`dget` in the Lua source stores.
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct PicoZeldaSaveData {
     /// dget(0): whether a save exists (0 = fresh, 1 = has save).
     pub has_save: u8,
@@ -1263,7 +1276,7 @@ mod tests {
     /// change the rendered result.
     #[test]
     fn outline_sprite_regression() {
-        use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
+        use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         fn checksum(n: i32, col_outline: i32, x: f32, y: f32, flip_x: bool, flip_y: bool) -> u64 {
             let mut buf = [0u8; 128 * 128 * 2];

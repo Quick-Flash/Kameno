@@ -418,8 +418,8 @@ mod tests {
     }
 
     fn finish_start_transition(game: &mut JustOneBossGame) {
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         for _ in 0..36 {
             game.update(&mut screen);
         }

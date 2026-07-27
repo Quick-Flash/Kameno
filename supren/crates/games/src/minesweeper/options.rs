@@ -5,10 +5,11 @@
 //! Minesweeper player-chosen options, persisted by the firmware under their own
 //! flash key.
 
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 /// Minesweeper difficulty preset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 pub enum MinesweeperPreset {
     #[default]
     Beginner,
@@ -65,7 +66,7 @@ pub const ITEM_MINES: usize = 3;
 pub const ITEM_BACK: usize = 4;
 
 /// Minesweeper board configuration and cell zoom.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct MinesweeperOptions {
     pub preset: MinesweeperPreset,
     /// Custom board width (MIN_DIM..=MAX_DIM). Used only when `preset == Custom`.

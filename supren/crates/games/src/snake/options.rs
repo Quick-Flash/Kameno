@@ -5,11 +5,12 @@
 //! Snake player-chosen options, persisted by the firmware under their own
 //! flash key.
 
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 /// Snake board-size presets. Each maps to a `width × height` that fits the
 /// board region legibly; bigger = more room but smaller cells.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 pub enum SnakeSize {
     #[default]
     Small,
@@ -71,7 +72,7 @@ pub const ITEM_SIZE: usize = 0;
 pub const ITEM_EDGES: usize = 1;
 pub const ITEM_BACK: usize = 2;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct SnakeOptions {
     pub size: SnakeSize,
     /// Edge behavior: `false` = deadly walls, `true` = wrap around.

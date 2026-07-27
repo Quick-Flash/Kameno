@@ -101,5 +101,5 @@ pub fn tile_at(x: i32, y: i32, width: i32, height: i32, map: &[u8]) -> i32 {
 
 // ── Palette ─────────────────────────────────────────────────────────────
 
-/// Re-export the standard PICO-8 16-color palette from the celeste module.
-pub use crate::celeste::data::PALETTE_RGB565;
+/// Re-export the standard PICO-8 16-color palette from the shared platform.
+pub use crate::pico8::data::PALETTE_RGB565;

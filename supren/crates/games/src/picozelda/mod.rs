@@ -7,7 +7,7 @@
 //! scrolling, sword combat, items, 2 bosses, save system).
 //!
 //! Same fantasy console as Celeste (PICO-8), so this reuses
-//! `celeste::pico8::Pico8` and `celeste::renderer` directly rather than
+//! `crate::pico8::Pico8` and `crate::pico8::renderer` directly rather than
 //! writing a new platform layer (contrast with Balmung, a genuinely
 //! different console, TIC-80). See
 //! `FOSS-games-source/picozelda-master/PICOZELDA_PORT_PLAN.md` for the
@@ -24,9 +24,9 @@ pub mod game;
 mod player;
 mod world;
 
-use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
+use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::plugin::GameControls;
 use game::{PicoZeldaGame, PicoZeldaSaveData};
 

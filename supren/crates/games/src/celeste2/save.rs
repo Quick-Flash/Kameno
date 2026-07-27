@@ -8,6 +8,8 @@
 //! checkpoint re-enters its level fresh at the last checkpoint marker,
 //! exactly as a restart would — see `Celeste2Game::load_checkpoint`.
 
+use postcard::experimental::max_size::MaxSize;
+
 use super::MAX_BERRIES;
 
 /// Number of save slots.
@@ -16,7 +18,7 @@ pub const SAVE_SLOTS: usize = 3;
 /// A checkpoint of progress: enough to resume play, not a full physics
 /// snapshot. Level index and collected berry IDs are persisted so the
 /// player can resume from where they left off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 pub struct Celeste2Checkpoint {
     pub level_index: i32,
     pub level_checkpoint: i32,
@@ -44,7 +46,7 @@ impl Celeste2Checkpoint {
 
 /// The full set of save slots. Saved to flash by the firmware as a single
 /// entity — same pattern as Celeste 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 pub struct Celeste2SaveSlots {
     pub slots: [Option<Celeste2Checkpoint>; SAVE_SLOTS],
 }

@@ -1,0 +1,2 @@
+1. Make assignments one-liners to save an equals sign token each time
+2. Get rid of default collision function and instead just make the default nil, and check if nil when applying collision functions

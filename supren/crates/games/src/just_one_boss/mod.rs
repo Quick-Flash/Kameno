@@ -28,9 +28,9 @@ pub mod session;
 pub mod supporting_entities;
 pub mod title_menu;
 
-use crate::celeste::math::Pico8Rng;
-use crate::celeste::pico8::Pico8;
-use crate::celeste::renderer::Pico8State;
+use crate::pico8::Pico8;
+use crate::pico8::math::Pico8Rng;
+use crate::pico8::renderer::Pico8State;
 
 use entity::{EntityIdx, EntityPool};
 use promise::{PromiseIdx, PromisePool};
@@ -112,6 +112,19 @@ pub struct JustOneBossGame {
     pub starting_phase: i32,
     pub conjure_flowers_counter: i32,
     pub next_reflection_color: i32,
+
+    /// A magic-tile (re)spawn that failed because the fixed-size entity
+    /// pool was full at that instant — real PICO-8's Lua table has no
+    /// such cap, so the original game has no equivalent failure mode and
+    /// no recovery for it either. Without a retry, this is a permanent
+    /// dead end: `spawn_magic_tile`'s only caller for the normal 1-4
+    /// phase progression is the *previous* tile's own `on_hurt`, so if a
+    /// (re)spawn is ever silently dropped, nothing else in the game ever
+    /// requeues one — the boss fight soft-locks with no way to damage the
+    /// boss again. Retried once per frame (`update()`, after
+    /// `filter_finished` frees up any newly-dead slots) until it
+    /// succeeds; `None` means no retry is pending.
+    pub pending_magic_tile: Option<i32>,
 }
 
 impl JustOneBossGame {
@@ -157,6 +170,7 @@ impl JustOneBossGame {
             starting_phase: 0,
             conjure_flowers_counter: 1,
             next_reflection_color: 1,
+            pending_magic_tile: None,
         }
     }
 
@@ -271,6 +285,16 @@ impl JustOneBossGame {
 
         // Remove finished entities
         self.entities.filter_finished();
+
+        // Retry a magic-tile (re)spawn that previously failed because the
+        // entity pool was full — see `pending_magic_tile`'s own doc
+        // comment. `filter_finished` just ran, so this is the best chance
+        // this frame has of finding a free slot; `spawn_magic_tile` sets
+        // the flag again itself if it fails again, so this naturally
+        // keeps retrying every frame until it succeeds.
+        if let Some(frames) = self.pending_magic_tile.take() {
+            self.spawn_magic_tile(frames);
+        }
 
         // Sort entities for rendering
         self.entities.sort_for_render();
@@ -542,8 +566,8 @@ mod tests {
     #[test]
     fn advance_uses_first_call_as_timing_epoch() {
         let mut g = JustOneBossGame::new(42);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         assert!(!g.advance(&mut screen, 50_000));
         assert_eq!(g.stamp(), 0);
@@ -554,8 +578,8 @@ mod tests {
     #[test]
     fn advance_caps_backlog_and_resynchronizes() {
         let mut g = JustOneBossGame::new(42);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         assert!(!g.advance(&mut screen, 1_000));
         assert!(g.advance(&mut screen, 10_000));
@@ -596,8 +620,8 @@ mod tests {
         let idx = g.entities.spawn(e).unwrap();
 
         // Tick 3 update frames (using a dummy Pico8)
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..3 {
             g.update(&mut screen);
@@ -605,6 +629,61 @@ mod tests {
 
         // Entity should be gone after filter_finished
         assert!(g.entities.get(idx).is_none());
+    }
+
+    #[test]
+    fn magic_tile_spawn_retries_instead_of_permanently_dropping_when_pool_is_full() {
+        // Regression test: `spawn_magic_tile`'s only caller for the normal
+        // 1-4 phase progression is the *previous* tile's own `on_hurt` —
+        // if a (re)spawn is ever silently lost because the fixed-size
+        // entity pool happened to be full at that instant (a failure mode
+        // the original game's unbounded Lua table has no equivalent of),
+        // nothing else ever requeues one and the boss fight soft-locks
+        // forever. `pending_magic_tile` must catch that and retry once a
+        // slot frees up, instead of the game just going silent.
+        use entity::{Entity, EntityKind};
+
+        let mut g = JustOneBossGame::new(1);
+        // Saturate the pool.
+        let mut filler_idxs = heapless::Vec::<u8, { MAX_ENTITIES }>::new();
+        for _ in 0..MAX_ENTITIES {
+            let idx = g
+                .entities
+                .spawn(Entity::new(3, 10.0, 10.0, EntityKind::Bunny))
+                .expect("pool has room while filling it");
+            let _ = filler_idxs.push(idx);
+        }
+        assert_eq!(g.entities.count(), MAX_ENTITIES);
+
+        // A magic-tile spawn attempt now has nowhere to go.
+        g.spawn_magic_tile(1);
+        assert!(
+            !g.entities
+                .iter_render_order()
+                .any(|(_, e)| matches!(e.kind, EntityKind::MagicTileSpawn)),
+            "pool was full -- nothing should have actually spawned"
+        );
+        assert_eq!(
+            g.pending_magic_tile,
+            Some(1),
+            "the failed spawn must be queued for retry, not silently dropped"
+        );
+
+        // Free exactly one slot, then let a normal update tick run --
+        // filter_finished frees the slot, and the retry (right after it
+        // in update()) should claim it.
+        g.entities.get_mut(filler_idxs[0]).unwrap().die();
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
+        g.update(&mut screen);
+
+        assert_eq!(g.pending_magic_tile, None, "the retry must have run");
+        assert!(
+            g.entities
+                .iter_render_order()
+                .any(|(_, e)| matches!(e.kind, EntityKind::MagicTileSpawn)),
+            "the magic tile spawn must actually land once a slot is free"
+        );
     }
 
     #[test]
@@ -616,8 +695,8 @@ mod tests {
         spawn.frames_to_death = 1;
         g.entities.spawn(spawn).unwrap();
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         g.update(&mut screen);
 
         assert!(
@@ -638,8 +717,8 @@ mod tests {
         spawn.frames_to_death = 1;
         g.entities.spawn(spawn).unwrap();
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         g.update(&mut screen);
         g.update(&mut screen);
 
@@ -654,8 +733,8 @@ mod tests {
         let mut g = JustOneBossGame::new(1);
         g.game_init();
         g.spawn_game_entities(0);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..5 {
             let player = g.entities.get(g.player.unwrap()).unwrap();
@@ -730,8 +809,8 @@ mod tests {
         // Override frames_to_death to 0 so entity lives forever
         g.entities.get_mut(idx).unwrap().frames_to_death = 0;
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         g.update(&mut screen);
         g.update(&mut screen);
@@ -793,8 +872,8 @@ mod tests {
         let p = g.entity_promise(idx, Action::Wait(2));
         assert!(p.is_some());
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         g.update(&mut screen);
         g.update(&mut screen);

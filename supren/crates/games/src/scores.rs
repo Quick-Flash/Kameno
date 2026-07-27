@@ -6,12 +6,13 @@
 //! stores this under its own flash key (postcard-serialized), outside the
 //! settings/protocol registry.
 
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 pub const NUM_SCORES: usize = 5;
 
 /// One finished game's result. `score == 0` marks an empty slot.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct ScoreEntry {
     pub score: u32,
     pub level: u8,
@@ -32,13 +33,13 @@ impl Default for ScoreEntry {
 }
 
 /// Top-N table for one game, kept sorted descending by score.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct HighScores {
     pub entries: [ScoreEntry; NUM_SCORES],
 }
 
 /// One finished sprint. `time_ms == 0` marks an empty slot.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct SprintEntry {
     pub time_ms: u32,
     pub level: u8,
@@ -58,7 +59,7 @@ impl Default for SprintEntry {
 
 /// Top-N sprint table for one game — sorted ascending by time (lower is
 /// better), empty slots (0) last.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct SprintScores {
     pub entries: [SprintEntry; NUM_SCORES],
 }

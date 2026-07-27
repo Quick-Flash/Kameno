@@ -5,11 +5,12 @@
 //! Uncle Worm player-chosen options, persisted by the firmware under their own
 //! flash key.
 
+use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 /// Uncle Worm speed presets (the original's Slow/Medium/Fast), mapped to the
 /// worm's forward-step interval in milliseconds — smaller is faster.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 pub enum WormSpeed {
     Slow,
     #[default]
@@ -69,7 +70,7 @@ pub const ITEM_COUNT: usize = 2;
 pub const ITEM_SPEED: usize = 0;
 pub const ITEM_BACK: usize = 1;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct UncleWormOptions {
     pub speed: WormSpeed,
 }

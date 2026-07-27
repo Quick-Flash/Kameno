@@ -13,7 +13,7 @@ use super::MAX_ENTITIES;
 use super::entity::{CurtainAnim, Easing, Entity, EntityKind, PlayerHealthAnim, ScreenData};
 use super::movement::get_tile_occupant;
 use super::{JustOneBossGame, decrement_counter_prop, ease_out_in};
-use crate::celeste::math::{p8_cos, p8_sin};
+use crate::pico8::math::{p8_cos, p8_sin};
 
 // ── Entity update dispatch ──────────────────────────────────────────────
 
@@ -742,7 +742,15 @@ pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
                 },
             );
             tile.hurtbox_channel = 2;
-            game.entities.spawn(tile);
+            // See `pending_magic_tile`'s own doc comment: if the pool is
+            // full right here, this windup entity is about to be removed
+            // (its own death is already what triggered this dispatch) and
+            // no real `MagicTile` ever appeared — queue a short retry
+            // (restart the windup) rather than silently losing the whole
+            // pickup chain for the rest of the fight.
+            if game.entities.spawn(tile).is_none() {
+                game.pending_magic_tile = Some(10);
+            }
             game.spawn_particle_burst(x, y, 0.0, 4, 16, 4.0);
         }
 

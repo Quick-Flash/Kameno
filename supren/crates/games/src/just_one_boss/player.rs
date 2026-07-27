@@ -813,8 +813,8 @@ mod tests {
         assert!(g.game_over);
         assert!(g.is_paused);
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         for _ in 0..220 {
             g.update(&mut screen);
         }
@@ -837,8 +837,8 @@ mod tests {
         g.game_init();
         g.spawn_game_entities(4);
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         // Run a while to let boss attacks / promises / coins / tiles spin up.
         for i in 0..400 {

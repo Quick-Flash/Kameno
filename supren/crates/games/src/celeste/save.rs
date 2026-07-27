@@ -9,6 +9,8 @@
 //! re-enters its room fresh, at the room's normal spawn point, exactly as a
 //! new room load would (not resuming mid-air) — see `CelesteGame::load_checkpoint`.
 
+use postcard::experimental::max_size::MaxSize;
+
 use super::FRUIT_COUNT;
 
 /// Number of save slots.
@@ -17,7 +19,7 @@ pub const SAVE_SLOTS: usize = 3;
 /// A checkpoint of progress: enough to resume play, not a full physics
 /// snapshot. Room coordinates and `got_fruit` bits index the same way as
 /// `CelesteGame::room` / `CelesteGame::got_fruit`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 pub struct CelesteCheckpoint {
     pub room_x: i32,
     pub room_y: i32,
@@ -44,7 +46,7 @@ impl CelesteCheckpoint {
 /// The full set of save slots. Saved to flash by the firmware as a single
 /// entity (all `SAVE_SLOTS` at once) — simpler than per-slot flash keys, and
 /// tiny either way (a handful of small integers per slot).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 pub struct CelesteSaveSlots {
     pub slots: [Option<CelesteCheckpoint>; SAVE_SLOTS],
 }

@@ -13,7 +13,7 @@
 //! since both are the same PICO-8 built-ins, not game-specific assets.
 //!
 //! This module's `mget`/`fget` are intentionally separate from (not
-//! routed through) `celeste::pico8::Pico8`'s trait methods of the same
+//! routed through) `crate::pico8::Pico8`'s trait methods of the same
 //! name — those are hardwired to Celeste 1's own tilemap/flags, per
 //! `PICOZELDA_PORT_PLAN.md`'s platform-reuse research. PicoZelda reads
 //! its own map/flags through the free functions below and draws tiles
@@ -31,7 +31,7 @@
 /// whose `pico8/gfx/gfx.py` module doc states "the RAM representation
 /// uses the most significant nibble for the right pixel of each pixel
 /// pair"). But this data is consumed by
-/// `celeste::renderer::Pico8Screen`'s `sspr`/`spr`, which is **shared,
+/// `crate::pico8::renderer::Pico8Screen`'s `sspr`/`spr`, which is **shared,
 /// unmodified** by Celeste/Celeste2/JustOneBoss/PicoZelda and hardcodes
 /// high-nibble-left — because those other three games' own `GFX_DATA`
 /// came from a `.p8` cart's *text* `__gfx__` hex section, a genuinely
@@ -157,7 +157,7 @@ mod tests {
     }
 
     /// Pins the nibble convention against a direct decode of the raw
-    /// bytes, matching `celeste::renderer::Pico8Screen`'s hardcoded
+    /// bytes, matching `crate::pico8::renderer::Pico8Screen`'s hardcoded
     /// unpacking (high nibble = even x) — the convention `GFX_DATA` is
     /// stored in on disk (post nibble-swap, see its own doc comment),
     /// NOT the raw cart's native packing. This test exists so a future

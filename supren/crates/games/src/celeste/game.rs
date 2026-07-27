@@ -723,8 +723,8 @@ impl Pico8 for DummyP8 {
 mod tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
     use crate::celeste::{MAX_OBJECTS, ObjType, Vec2i};
+    use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
     /// Native (scale=1, crop=0) RGB565 test buffer size: 128×128×2 bytes.
     const NATIVE_BYTES: usize = 128 * 128 * 2;
@@ -749,6 +749,13 @@ mod tests {
                 crop_x: 0,
                 native_h: 128,
             },
+        )
+        .with_gfx(crate::celeste::data::GFX_DATA)
+        .with_map(
+            crate::celeste::data::TILEMAP_DATA,
+            crate::celeste::data::TILE_FLAGS,
+            crate::celeste::data::MAP_W as i32,
+            crate::celeste::data::MAP_H as i32,
         );
         game.init(&mut screen);
         (game, screen)
@@ -1003,6 +1010,13 @@ mod tests {
                 crop_x: 0,
                 native_h: 128,
             },
+        )
+        .with_gfx(crate::celeste::data::GFX_DATA)
+        .with_map(
+            crate::celeste::data::TILEMAP_DATA,
+            crate::celeste::data::TILE_FLAGS,
+            crate::celeste::data::MAP_W as i32,
+            crate::celeste::data::MAP_H as i32,
         );
         game.init(&mut screen);
         game.load_room(0, 0, &mut screen);

@@ -6,7 +6,7 @@
 //! data / input / palette methods instead of touching hardware
 //! directly. A concrete implementation (writing straight into an
 //! RGB565 destination) is plugged in by the caller. Modeled directly on
-//! `celeste::pico8::Pico8` — same "just what the game actually calls"
+//! `crate::pico8::Pico8` — same "just what the game actually calls"
 //! philosophy, adapted to TIC-80's (different) real API shapes.
 //!
 //! Deliberately excluded, with reasons (see the port plan's Fidelity

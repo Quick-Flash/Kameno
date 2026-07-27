@@ -13,7 +13,7 @@
 //! JOB's own pixel font/palette, mirroring how Celeste's `menu.rs` layers
 //! its title/pause menus over that game's own screen.
 
-use crate::celeste::pico8::Pico8;
+use crate::pico8::Pico8;
 use crate::scores::{HighScores, ScoreEntry};
 
 use super::movement::print_centered;

@@ -8,8 +8,8 @@
 //! plus game-state methods (RNG wrappers, entity spawning helpers like
 //! `spawn_particle_burst`, `spawn_magic_tile`, `slide`, `poof`).
 
-use crate::celeste::math::{p8_cos, p8_rnd, p8_sin};
-use crate::celeste::pico8::Pico8;
+use crate::pico8::Pico8;
+use crate::pico8::math::{p8_cos, p8_rnd, p8_sin};
 
 use super::JustOneBossGame;
 use super::entity::{Easing, Entity, EntityIdx, EntityKind, EntityPool};
@@ -199,7 +199,12 @@ impl JustOneBossGame {
 
         let mut tile = Entity::new(14, x, y, EntityKind::MagicTileSpawn);
         tile.frames_to_death = frames_to_death;
-        self.entities.spawn(tile);
+        // See `pending_magic_tile`'s own doc comment: a `None` here (pool
+        // full) must not be a silent, permanent drop — queue a retry
+        // instead of discarding it.
+        if self.entities.spawn(tile).is_none() {
+            self.pending_magic_tile = Some(frames_to_death);
+        }
     }
 
     /// Slide an entity off-screen with a linear movement.

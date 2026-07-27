@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use supren_core::boot_config::ESTIMATED_BOOT_CONFIG_USAGE;
-use supren_core::settings::ESTIMATED_STORAGE_USAGE;
+use supren_core::settings::{ESTIMATED_GAME_DATA_FLASH_USAGE, ESTIMATED_STORAGE_USAGE};
 
 use crate::build::DynError;
 
@@ -43,7 +43,7 @@ pub fn read_memory_summary(project_root: &Path) -> Result<Vec<MemoryInfo>, DynEr
         })
         .map(|r| {
             let used = if r.name == "PERSISTENT_FLASH" {
-                ESTIMATED_STORAGE_USAGE as u64
+                (ESTIMATED_STORAGE_USAGE + ESTIMATED_GAME_DATA_FLASH_USAGE) as u64
             } else if r.name == "BOOT_CONFIG" {
                 ESTIMATED_BOOT_CONFIG_USAGE as u64
             } else {
@@ -237,9 +237,9 @@ fn parse_address(s: &str) -> Result<u64, std::num::ParseIntError> {
 
 fn format_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{} MB", bytes / (1024 * 1024))
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {
-        format!("{} KB", bytes / 1024)
+        format!("{:.2} KB", bytes as f64 / 1024.0)
     } else {
         format!("{} B", bytes)
     }
@@ -253,7 +253,7 @@ fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<
 
     for region in &mut regions {
         if region.name == "PERSISTENT_FLASH" {
-            region.used = ESTIMATED_STORAGE_USAGE as u64;
+            region.used = (ESTIMATED_STORAGE_USAGE + ESTIMATED_GAME_DATA_FLASH_USAGE) as u64;
         } else if region.name == "BOOT_CONFIG" {
             region.used = ESTIMATED_BOOT_CONFIG_USAGE as u64;
         }
@@ -290,10 +290,15 @@ mod tests {
     #[test]
     fn test_format_size() {
         assert_eq!(format_size(512), "512 B");
-        assert_eq!(format_size(1024), "1 KB");
-        assert_eq!(format_size(2048), "2 KB");
-        assert_eq!(format_size(1024 * 1024), "1 MB");
-        assert_eq!(format_size(5 * 1024 * 1024), "5 MB");
+        assert_eq!(format_size(1024), "1.00 KB");
+        assert_eq!(format_size(2048), "2.00 KB");
+        assert_eq!(format_size(1024 * 1024), "1.00 MB");
+        assert_eq!(format_size(5 * 1024 * 1024), "5.00 MB");
+        // Fractional sizes -- the whole point of this format: small
+        // build-size changes should stay visible instead of rounding
+        // away to the same whole-unit string every time.
+        assert_eq!(format_size((1.2 * 1024.0 * 1024.0) as u64), "1.20 MB");
+        assert_eq!(format_size((1.05 * 1024.0 * 1024.0) as u64), "1.05 MB");
     }
 
     #[test]

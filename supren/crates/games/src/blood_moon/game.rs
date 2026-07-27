@@ -35,7 +35,16 @@ use super::data;
 /// for `!= 0` to show "bram N" vs "new game"). Ported the same way via
 /// `has_save()` rather than inventing a stored field the source doesn't
 /// have.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct BloodMoonSaveData {
     #[serde(with = "serde_u8_32")]
     pub sv_dat: [u8; 32],
@@ -51,20 +60,25 @@ pub struct BloodMoonSaveData {
 }
 
 /// Serde helper for `[u8; 32]` — serde's const-generic array impl requires
-/// the `alloc` feature, which this `no_std` crate does not enable.
+/// the `alloc` feature, which this `no_std` crate does not enable. Uses
+/// `serialize_tuple`/`deserialize_tuple` (fixed, statically-known length),
+/// not `serialize_seq` — postcard writes a varint length prefix for `seq`
+/// but not for `tuple`, and `[u8; 32]`'s `MaxSize` derive (see
+/// `storage_size.rs`) assumes the no-prefix tuple encoding to match plain
+/// fixed-size arrays.
 mod serde_u8_32 {
     use serde::{
         Deserializer, Serializer,
         de::{SeqAccess, Visitor},
-        ser::SerializeSeq,
+        ser::SerializeTuple,
     };
 
     pub fn serialize<S: Serializer>(arr: &[u8; 32], s: S) -> Result<S::Ok, S::Error> {
-        let mut seq = s.serialize_seq(Some(32))?;
+        let mut tup = s.serialize_tuple(32)?;
         for &b in arr.iter() {
-            seq.serialize_element(&b)?;
+            tup.serialize_element(&b)?;
         }
-        seq.end()
+        tup.end()
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
@@ -84,7 +98,7 @@ mod serde_u8_32 {
                 Ok(arr)
             }
         }
-        d.deserialize_seq(V)
+        d.deserialize_tuple(32, V)
     }
 }
 
@@ -145,7 +159,16 @@ impl Default for BloodMoonSaveData {
 /// `BloodMoonLive` is constructed with all 3 slots, not one.
 pub const BLOOD_MOON_SAVE_SLOTS: usize = 3;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct BloodMoonSaveSlots {
     pub slots: [Option<BloodMoonSaveData>; BLOOD_MOON_SAVE_SLOTS],
 }

@@ -5,21 +5,23 @@
 //! Celeste Classic — a faithful 1:1 Rust port of the PICO-8 game by
 //! Maddy Thorson & Noel Berry, via the ccleste C source port.
 //!
-//! The game logic lives in [`game`] / [`objects`] and calls the [`Pico8`]
-//! trait for rendering, input, and audio. The math helpers in [`math`]
-//! reproduce PICO-8's RNG and trig exactly. Data (tilemap, sprites, font,
-//! palette) will live in [`data`] once Phase 2 lands.
+//! The game logic lives in [`game`] / [`objects`] and calls the
+//! [`crate::pico8::Pico8`] trait for rendering, input, and audio — the
+//! shared PICO-8 platform (rendering, math, system font/palette) lives in
+//! [`crate::pico8`], not here; only Celeste's own game logic and cart
+//! data ([`data`]) live in this module.
 //!
 //! # Usage
 //!
 //! `advance()` and `draw()` are split because they need different platform
 //! state: `advance()` only ticks physics (`update()`, gated to a fixed
 //! 30 Hz — see its docs) and never draws, so it only needs a
-//! [`renderer::Pico8Screen::state_only`] screen; `draw()` needs an actual
-//! destination buffer ([`renderer::Pico8Screen::with_target`]), and should
-//! be called separately whenever the caller actually has one to draw into.
-//! Both share the same persistent [`renderer::Pico8State`] (palette, camera,
-//! buttons), which must outlive both calls.
+//! [`crate::pico8::renderer::Pico8Screen::state_only`] screen; `draw()`
+//! needs an actual destination buffer
+//! ([`crate::pico8::renderer::Pico8Screen::with_target`]), and should be
+//! called separately whenever the caller actually has one to draw into.
+//! Both share the same persistent [`crate::pico8::renderer::Pico8State`]
+//! (palette, camera, buttons), which must outlive both calls.
 //!
 //! ```ignore
 //! let mut celeste = CelesteGame::new(seed);
@@ -32,25 +34,23 @@
 
 pub mod data;
 mod game;
-pub mod math;
 pub mod menu;
 mod objects;
-pub mod pico8;
 pub mod plugin;
-pub mod renderer;
 pub mod save;
 pub mod session;
 
-pub use math::Pico8Rng;
-pub use pico8::Pico8;
+pub use crate::pico8::Pico8;
+pub use crate::pico8::math::Pico8Rng;
 pub use save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
 
 use crate::input::ButtonAction;
-use crate::plugin::{GameControls, GameRequest, SaveUiMode};
-use math::{
+use crate::pico8::math::{
     appr, clamp, maybe, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd,
     p8_sin, sign,
 };
+use crate::pico8::renderer;
+use crate::plugin::{GameControls, GameRequest, SaveUiMode};
 
 // ── Constants ───────────────────────────────────────────────────────────
 
@@ -64,7 +64,7 @@ pub const TITLE_ITEM_QUIT: usize = 2;
 pub const TITLE_ITEM_COUNT: usize = 3;
 
 /// Row indices into the pause menu's RESUME/SAVE/QUIT (see
-/// `menu::render_pause_overlay` and `CelesteGame::pause_input`).
+/// `crate::pico8::menu::render_pause_overlay` and `CelesteGame::pause_input`).
 pub const PAUSE_ITEM_RESUME: usize = 0;
 pub const PAUSE_ITEM_SAVE: usize = 1;
 pub const PAUSE_ITEM_QUIT: usize = 2;
@@ -864,7 +864,12 @@ impl CelesteGame {
     pub fn tick(&mut self, now_ms: u64) {
         self.pico8.set_buttons_raw(self.buttons);
         let mut pico8 = self.pico8;
-        let mut screen = renderer::Pico8Screen::state_only(&mut pico8);
+        let mut screen = renderer::Pico8Screen::state_only(&mut pico8).with_map(
+            data::TILEMAP_DATA,
+            data::TILE_FLAGS,
+            data::MAP_W as i32,
+            data::MAP_H as i32,
+        );
         self.advance(&mut screen, now_ms);
         self.pico8 = pico8;
     }
@@ -928,7 +933,7 @@ impl CelesteGame {
 mod advance_tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{Pico8Screen, Pico8State};
+    use crate::pico8::renderer::{Pico8Screen, Pico8State};
 
     /// Player-only fields live on `CelesteGame::player` (one instance),
     /// not per-slot on `Object` (30 slots) — see celeste2's identical
@@ -953,7 +958,12 @@ mod advance_tests {
         let state: &'static mut Pico8State =
             alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
         let mut game = CelesteGame::new(seed);
-        let mut screen = Pico8Screen::state_only(state);
+        let mut screen = Pico8Screen::state_only(state).with_map(
+            data::TILEMAP_DATA,
+            data::TILE_FLAGS,
+            data::MAP_W as i32,
+            data::MAP_H as i32,
+        );
         game.init(&mut screen);
         (game, screen)
     }
@@ -1008,13 +1018,18 @@ mod advance_tests {
 mod save_tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{Pico8Screen, Pico8State};
+    use crate::pico8::renderer::{Pico8Screen, Pico8State};
 
     fn make_game(seed: u32) -> (CelesteGame, Pico8Screen<'static>) {
         let state: &'static mut Pico8State =
             alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
         let mut game = CelesteGame::new(seed);
-        let mut screen = Pico8Screen::state_only(state);
+        let mut screen = Pico8Screen::state_only(state).with_map(
+            data::TILEMAP_DATA,
+            data::TILE_FLAGS,
+            data::MAP_W as i32,
+            data::MAP_H as i32,
+        );
         game.init(&mut screen);
         (game, screen)
     }

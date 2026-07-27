@@ -3,16 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Celeste 2's own title/save-slot menus. The pause menu is shared
-//! verbatim with Celeste 1 (`celeste::menu::render_pause_overlay`) — same
-//! layout, same three items.
+//! verbatim with Celeste 1 (`crate::pico8::menu::render_pause_overlay`) —
+//! same layout, same three items.
 
 use core::fmt::Write;
 
 use heapless::String;
 
 use super::Celeste2SaveSlots;
-use crate::celeste::renderer::Pico8Screen;
-use crate::celeste::{Pico8, TITLE_ITEM_COUNT};
+use crate::celeste::TITLE_ITEM_COUNT;
+use crate::pico8::Pico8;
+use crate::pico8::renderer::Pico8Screen;
 use crate::plugin::SaveUiMode;
 
 /// Same as `celeste::menu::render_title_menu` but positioned below

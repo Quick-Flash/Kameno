@@ -1,0 +1,115 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! PICO-8 *system* data — the fixed built-in font every cart's `print()`
+//! uses, and the standard/secondary 16-color palettes. Not any one game's
+//! own cart assets (sprite sheet, tilemap, save format) — those stay in
+//! each game's own `data.rs`.
+
+// ── Raw binary data (embedded at compile time) ─────────────────────────
+
+/// PICO-8's built-in font bitmap — 128×85 pixels, 1-bit packed (MSB =
+/// leftmost pixel). 16 characters per row, each 8×8 px. Indexed by ASCII
+/// value. This is the fixed *system* font every cart's `print()` uses —
+/// not any one game's own asset — extracted from the ccleste source
+/// assets (font.bmp) since that's where this port first needed it.
+pub static FONT_DATA: &[u8; 1360] = include_bytes!("data/font.bin");
+
+pub const FONT_W: usize = 128;
+pub const FONT_H: usize = 85;
+pub const FONT_ROW_BYTES: usize = FONT_W / 8; // 16
+
+// ── PICO-8 palette (RGB565) ────────────────────────────────────────────
+
+/// PICO-8 16-color palette in RGB565 format. Index matches PICO-8 color
+/// number. Computed from the canonical PICO-8 palette RGB888 values.
+///
+/// ```text
+///  0: #000000  black        8: #FF004D  red
+///  1: #1D2B53  dark_blue    9: #FFA300  orange
+///  2: #7E2553  dark_purple 10: #FFEC27  yellow
+///  3: #008751  dark_green  11: #00E436  green
+///  4: #AB5236  brown       12: #29ADFF  blue
+///  5: #5F574F  dark_grey   13: #83769C  lavender
+///  6: #C2C3C7  light_grey  14: #FF77A8  pink
+///  7: #FFF1E8  white       15: #FFCCAA  peach
+/// ```
+pub const PALETTE_RGB565: [u16; 16] = [
+    0x0000, // 0  black       (0, 0, 0)
+    0x194A, // 1  dark_blue   (29, 43, 83)
+    0x792A, // 2  dark_purple (126, 37, 83)
+    0x042A, // 3  dark_green  (0, 135, 81)
+    0xAA86, // 4  brown       (171, 82, 54)
+    0x5AA9, // 5  dark_grey   (95, 87, 79)
+    0xC618, // 6  light_grey  (194, 195, 199)
+    0xFF9D, // 7  white       (255, 241, 232)
+    0xF809, // 8  red         (255, 0, 77)
+    0xFD00, // 9  orange      (255, 163, 0)
+    0xFF64, // 10 yellow      (255, 236, 39)
+    0x0726, // 11 green       (0, 228, 54)
+    0x2D7F, // 12 blue        (41, 173, 255)
+    0x83B3, // 13 lavender    (131, 118, 156)
+    0xFBB5, // 14 pink        (255, 119, 168)
+    0xFE75, // 15 peach       (255, 204, 170)
+];
+
+/// PICO-8's built-in *secondary/hidden* palette (system palette indices
+/// 128-143, accessed via `pal(c0, c1+128, 1)` — the *screen*-palette
+/// remap mode, which applies to the whole already-drawn frame rather
+/// than remapping at draw time). Used by games for whole-screen dimming
+/// effects (e.g. PicoZelda's dungeon `darken()`) without needing 16
+/// separate `poke()` calls. Not simple uniform darkening — PICO-8's
+/// actual secondary palette is a hand-designed alternate 16-color set,
+/// so some entries shift hue as well as brightness. Cross-checked
+/// against two independently-sourced references (lospec.com's
+/// "PICO-8 Secret Palette" and a Wikimedia Commons palette chart) that
+/// agree on all 16 values, since this isn't derivable or documented in
+/// PICO-8's own official manual.
+pub const PALETTE_RGB565_DARK: [u16; 16] = [
+    0x28C2, // 0  (41, 24, 20)    darker black/brown
+    0x10E6, // 1  (17, 29, 53)    darker dark_blue
+    0x4106, // 2  (66, 33, 54)    darker dark_purple
+    0x128B, // 3  (18, 83, 89)    darker dark_green (teal-shifted)
+    0x7165, // 4  (116, 47, 41)   darker brown
+    0x4987, // 5  (73, 51, 59)    darker dark_grey
+    0xA44F, // 6  (162, 136, 121) darker light_grey
+    0xF76F, // 7  (243, 239, 125) darker white (yellow-shifted)
+    0xB88A, // 8  (190, 18, 80)   darker red
+    0xFB64, // 9  (255, 108, 36)  darker orange
+    0xAF25, // 10 (168, 231, 46)  darker yellow (green-shifted)
+    0x05A8, // 11 (0, 181, 67)    darker green
+    0x02D6, // 12 (6, 90, 181)    darker blue
+    0x722C, // 13 (117, 70, 101)  darker lavender
+    0xFB6B, // 14 (255, 110, 89)  darker pink
+    0xFCF0, // 15 (255, 157, 129) darker peach
+];
+
+// ── Pixel accessor ─────────────────────────────────────────────────────
+
+/// Read a single pixel from the font bitmap. Returns `true` if the pixel
+/// is foreground (should be drawn). `x` must be in 0..128, `y` in 0..85.
+#[inline]
+pub fn font_pixel(x: usize, y: usize) -> bool {
+    let byte = FONT_DATA[y * FONT_ROW_BYTES + x / 8];
+    (byte >> (7 - (x & 7))) & 1 != 0
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_data_size() {
+        assert_eq!(FONT_DATA.len(), 1360);
+    }
+
+    #[test]
+    fn palette_rgb565_black_and_white() {
+        assert_eq!(PALETTE_RGB565[0], 0x0000); // black
+        // White should have high bits set
+        assert!(PALETTE_RGB565[7] > 0xF000);
+    }
+}

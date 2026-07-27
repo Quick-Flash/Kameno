@@ -649,7 +649,7 @@ impl GamesHost {
             | ActiveGame::Celeste2(_)
             | ActiveGame::PicoZelda(_)
             | ActiveGame::BloodMoon(_) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 (geo.origin_y, geo.origin_y + geo.scaled_h)
             }
             ActiveGame::Arduventure(_) => {
@@ -857,7 +857,7 @@ impl GamesHost {
     ) -> Option<(i32, i32)> {
         match &mut self.active {
             ActiveGame::Celeste(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
                     draw_letterbox_borders(
                         dst,
@@ -870,20 +870,20 @@ impl GamesHost {
                         geo.scaled_h,
                     );
                 }
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             ActiveGame::Celeste2(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
                     draw_letterbox_borders(
                         dst,
@@ -896,14 +896,14 @@ impl GamesHost {
                         geo.scaled_h,
                     );
                 }
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste2);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
@@ -1000,7 +1000,7 @@ impl GamesHost {
                 Some((geo.origin_y + r0, geo.origin_y + r1))
             }
             ActiveGame::JustOneBoss(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
                     draw_letterbox_borders(
                         dst,
@@ -1014,7 +1014,7 @@ impl GamesHost {
                     );
                 }
                 let job_native_h = (display_h - geo.origin_y) / geo.scale;
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
@@ -1027,7 +1027,7 @@ impl GamesHost {
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             ActiveGame::PicoZelda(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
                     draw_letterbox_borders(
                         dst,
@@ -1040,20 +1040,20 @@ impl GamesHost {
                         geo.scaled_h,
                     );
                 }
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             ActiveGame::BloodMoon(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
                     draw_letterbox_borders(
                         dst,
@@ -1066,14 +1066,14 @@ impl GamesHost {
                         geo.scaled_h,
                     );
                 }
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
@@ -1173,7 +1173,7 @@ impl GamesHost {
     ) -> bool {
         match &mut self.active {
             ActiveGame::Celeste(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,
                     stride_px,
@@ -1185,20 +1185,20 @@ impl GamesHost {
                     geo.scaled_w,
                     geo.scaled_h,
                 );
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste);
                 true
             }
             ActiveGame::Celeste2(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,
                     stride_px,
@@ -1210,14 +1210,14 @@ impl GamesHost {
                     geo.scaled_w,
                     geo.scaled_h,
                 );
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste2);
                 true
@@ -1296,7 +1296,7 @@ impl GamesHost {
                 true
             }
             ActiveGame::JustOneBoss(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,
                     stride_px,
@@ -1309,7 +1309,7 @@ impl GamesHost {
                     geo.scaled_h,
                 );
                 let job_native_h = (display_h - geo.origin_y) / geo.scale;
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
@@ -1322,7 +1322,7 @@ impl GamesHost {
                 true
             }
             ActiveGame::PicoZelda(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,
                     stride_px,
@@ -1334,20 +1334,20 @@ impl GamesHost {
                     geo.scaled_w,
                     geo.scaled_h,
                 );
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target);
                 true
             }
             ActiveGame::BloodMoon(live) => {
-                let geo = crate::celeste::renderer::fit_geometry(display_w, display_h);
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,
                     stride_px,
@@ -1359,14 +1359,14 @@ impl GamesHost {
                     geo.scaled_w,
                     geo.scaled_h,
                 );
-                let target = crate::celeste::renderer::ScreenTarget {
+                let target = crate::pico8::renderer::ScreenTarget {
                     buf: dst,
                     stride_px,
                     origin_x: geo.origin_x,
                     origin_y: geo.origin_y - window_y0,
                     scale: geo.scale,
                     crop_x: geo.crop_x,
-                    native_h: crate::celeste::renderer::NATIVE_H,
+                    native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target);
                 true

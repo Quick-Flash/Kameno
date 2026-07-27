@@ -4,7 +4,7 @@
 
 //! Input handling — grapple button buffering, axis turn detection.
 
-use crate::celeste::pico8::Pico8;
+use crate::pico8::Pico8;
 
 /// Persistent input state across frames — tracks buffered presses and
 /// axis turn detection exactly as the PICO-8 original does.

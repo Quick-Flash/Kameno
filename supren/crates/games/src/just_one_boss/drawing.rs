@@ -8,7 +8,7 @@
 //! clear, camera shake, background map, then iterate entities in render order
 //! calling each entity's draw function followed by a palette reset.
 
-use crate::celeste::pico8::Pico8;
+use crate::pico8::Pico8;
 
 use super::entity::{BossData, EntityKind, EntityPool, PlayerData, PlayerHealthAnim};
 use super::movement::{color_wash, draw_sprite, print_centered};
@@ -536,7 +536,7 @@ fn draw_curtain(p8: &mut dyn Pico8, x: i32, dir: i32, amount_closed: f32) {
         let factor = 1.0 + amount_closed / 62.0;
         let x3 = x as f32 + 0.5 + dir as f32 * x2 as f32 * factor / 2.0;
         let x3i = (x3 + 0.5) as i32;
-        let bottom = 60.0 + 40.0 * crate::celeste::math::p8_cos(x2 as f32 / 90.0 - 0.02);
+        let bottom = 60.0 + 40.0 * crate::pico8::math::p8_cos(x2 as f32 / 90.0 - 0.02);
         p8.line(x3i, 11, x3i, bottom as i32, 2);
         x2 += 14;
     }
@@ -1091,7 +1091,7 @@ mod tests {
 
     #[test]
     fn title_screen_covers_board_and_draws_title_art() {
-        use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
+        use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         let mut game = JustOneBossGame::new(42);
         game.game_init();

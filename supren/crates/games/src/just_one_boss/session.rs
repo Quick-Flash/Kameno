@@ -220,7 +220,7 @@ impl JustOneBossLive {
         }
         let mut pico8 = self.game.pico8;
         {
-            let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut pico8);
+            let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut pico8);
             self.game.advance(&mut screen, now_ms);
         }
         self.game.pico8 = pico8;
@@ -248,7 +248,7 @@ impl JustOneBossLive {
 mod render_impl {
     use super::super::title_menu::draw_title_menu;
     use super::*;
-    use crate::celeste::renderer::{Pico8Screen, ScreenTarget};
+    use crate::pico8::renderer::{Pico8Screen, ScreenTarget};
 
     impl JustOneBossLive {
         /// Run once-per-frame draw preparation before strip rendering.

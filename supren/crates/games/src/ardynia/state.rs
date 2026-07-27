@@ -28,7 +28,16 @@ pub const DUNGEON_ROOM_OFFSET: u8 = 7 * 6;
 pub const MAX_KEYS: u8 = 6;
 
 /// ardynia:src/state.h:17 GameState
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct ArdyniaSaveData {
     pub total_health: i8,
     pub has_sword: i8,

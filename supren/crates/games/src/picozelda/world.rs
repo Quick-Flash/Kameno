@@ -9,8 +9,8 @@ use super::game::{
     BlockTriggerAction, GameState, NoEnemiesAction, NpcAction, PicoZeldaGame, PicoZeldaSaveData,
     Wipe, WipeAction,
 };
-use crate::celeste::pico8::Pico8;
-use crate::celeste::renderer::Pico8Screen;
+use crate::pico8::Pico8;
+use crate::pico8::renderer::Pico8Screen;
 
 /// Title screen vector logo data — verbatim from
 /// `readvectorst`'s call site (`picozelda.p8:107`). See
@@ -503,8 +503,8 @@ impl PicoZeldaGame {
     /// backdrop, the "the legend of ... pico!" wordmark, the vector-line
     /// logo, and the continue/new-game prompt. Source uses the actual
     /// `❎`/`🅾️` PICO-8 button glyphs in the prompt text; this port's
-    /// `print()` is 7-bit-ASCII only (see `celeste::renderer::Pico8Screen
-    /// ::print`), so plain "X"/"O" letters are used instead — same
+    /// `print()` is 7-bit-ASCII only (see `crate::pico8::renderer::
+    /// Pico8Screen::print`), so plain "X"/"O" letters are used instead — same
     /// substitution already used for in-game button-prompt text
     /// elsewhere in this port.
     fn draw_title(&self, screen: &mut Pico8Screen<'_>) {
@@ -1027,7 +1027,7 @@ mod tests {
     /// rendered pixels actually differ (not just that no panic occurs).
     #[test]
     fn dungeon_rooms_render_visibly_darker_than_the_overworld() {
-        use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
+        use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         fn render(dark: bool) -> [u8; 128 * 128 * 2] {
             let mut g = PicoZeldaGame::new();
@@ -1093,7 +1093,7 @@ mod tests {
     /// not panic — sweeps every reachable `game_state`.
     #[test]
     fn title_and_intro_draw_without_panicking() {
-        use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
+        use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
         let mut buf = [0u8; 128 * 128 * 2];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
@@ -1510,7 +1510,7 @@ mod tests {
     /// complete -- matching `fancycls()`'s own 68 `flip()` calls.
     #[test]
     fn door_teleport_plays_a_wipe_animation_instead_of_cutting_instantly() {
-        use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
+        use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         let mut g = PicoZeldaGame::new();
         g.startgame(false);

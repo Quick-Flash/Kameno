@@ -15,6 +15,8 @@
 //! (see `data.rs`'s `SAVELOCS` doc comment for the same reasoning
 //! applied to bit-index assignment).
 
+use postcard::experimental::max_size::MaxSize;
+
 use super::data;
 
 /// Number of bytes needed for one bit per `data::SAVELOCS` entry.
@@ -22,7 +24,7 @@ pub const SAVELOCS_BYTES: usize = data::NUM_SAVELOCS.div_ceil(8);
 
 /// balmung.lua:2810-2821 pmem layout, as plain fields; `keys`/`savelocs`
 /// as packed bitsets (`PMEM_KEYS`/`PMEM_SPAWNS`, :2820-2821).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 pub struct BalmungSaveData {
     /// Tile coordinates (not pixels) — `RespawnPlayer` positions the
     /// player at `spawn_x*8+4, spawn_y*8+4` (balmung.lua:2624-2625).

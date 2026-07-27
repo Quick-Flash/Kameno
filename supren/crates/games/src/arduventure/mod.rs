@@ -496,7 +496,16 @@ impl Default for Enemy {
 // ── Core game state ─────────────────────────────────────────────────────
 
 /// Serializable save data — mirrors the original EEPROM save (just the Player struct).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct ArduventureSaveData {
     pub x: i16,
     pub y: i16,
@@ -594,7 +603,16 @@ pub const ARDUVENTURE_SAVE_SLOTS: usize = 3;
 
 /// All save slots, persisted as a single flash entity (mirrors
 /// `celeste::CelesteSaveSlots`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct ArduventureSaveSlots {
     pub slots: [Option<ArduventureSaveData>; ARDUVENTURE_SAVE_SLOTS],
 }

@@ -8,8 +8,8 @@
 use core::fmt::Write;
 
 use super::game::{Entity, EntityKind, EntityName, PicoZeldaGame, PlayerData};
-use crate::celeste::pico8::Pico8;
-use crate::celeste::renderer::Pico8Screen;
+use crate::pico8::Pico8;
+use crate::pico8::renderer::Pico8Screen;
 
 impl PicoZeldaGame {
     // ── addplayer ────────────────────────────────────────────────────────

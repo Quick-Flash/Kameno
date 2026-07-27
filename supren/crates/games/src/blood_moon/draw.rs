@@ -5,7 +5,7 @@
 //! The pixel draw path — `_draw()`/`d_map`/`d_loop`/`hud`/the base
 //! `object.draw`/every entity's own custom `draw` override, plus every
 //! non-gameplay screen's own draw body (title, pause, game over,
-//! cutscene, transition wipes). Reuses `celeste::renderer::Pico8Screen`
+//! cutscene, transition wipes). Reuses `crate::pico8::renderer::Pico8Screen`
 //! directly (same PICO-8 platform as Celeste/PicoZelda).
 //!
 //! `Pico8Screen`'s own `map()` trait method is hardcoded to Celeste's
@@ -17,8 +17,8 @@
 
 use core::fmt::Write as _;
 
-use crate::celeste::pico8::Pico8;
-use crate::celeste::renderer::Pico8Screen;
+use crate::pico8::Pico8;
+use crate::pico8::renderer::Pico8Screen;
 
 use super::data;
 use super::game::{BloodMoonGame, CutsceneKind, Entity, EntityKind, GameState, MAX_ENTITIES};
@@ -521,7 +521,23 @@ fn draw_title(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, aty: i32, x_ho
     let atat = aty * 16 + 68;
     screen.spr(163, 16, atat, 1, 1, false, false);
     if x_hold != 0 {
+        // `rectfill(...,8)` (`blood_moon.p8:52`) — real PICO-8 shows this
+        // as dark blue here, not red: `_init()`'s `npal()` ambient remap
+        // (this screen's active palette the whole time) maps color 8 to
+        // palette index 1 (`screen_pal_of(8) == 1`, verified against the
+        // real cart's memory dump by `title_screen_draws_with_the_
+        // ambient_dark_palette_not_the_raw_identity_one`), same as
+        // `city_back`'s own color-8 strip. **Deliberate deviation from
+        // the source here, at the user's explicit request**: a hold-to-
+        // delete-save bar reads more clearly as "destructive" in actual
+        // red than in the source's real (verified, not a porting bug)
+        // dark-blue tone — bypass the ambient remap for just this one
+        // fill by pointing palette entry 8 at itself (identity) first,
+        // then restore the normal ambient mapping right after so nothing
+        // else drawn this call (or next) is affected.
+        screen.pal(8, 8);
         screen.rectfill(24, atat - 3, 24 + (80 * x_hold / 60), atat + 11, 8);
+        screen.pal(8, screen_pal_of(8));
     }
 }
 
@@ -833,7 +849,7 @@ mod tests {
     use crate::blood_moon::bosses;
     use crate::blood_moon::entities;
     use crate::blood_moon::game::{BloodMoonGame, BloodMoonSaveSlots, EntityTyp};
-    use crate::celeste::renderer::{Pico8State, ScreenTarget};
+    use crate::pico8::renderer::{Pico8State, ScreenTarget};
 
     fn native_target(buf: &mut [u8]) -> ScreenTarget<'_> {
         ScreenTarget {
@@ -885,8 +901,8 @@ mod tests {
             screen.rectfill(0, 0, 0, 0, 1);
         }
         let pixel = ((buf[0] as u16) << 8) | buf[1] as u16;
-        let composed = crate::celeste::data::PALETTE_RGB565[3];
-        let raw_accent = crate::celeste::data::PALETTE_RGB565[5];
+        let composed = crate::pico8::data::PALETTE_RGB565[3];
+        let raw_accent = crate::pico8::data::PALETTE_RGB565[5];
         assert_eq!(
             pixel, composed,
             "must show the ambient-darkened composed color"
@@ -925,10 +941,46 @@ mod tests {
         }
         let idx = (120 * 128 + 10) * 2;
         let pixel = ((buf[idx] as u16) << 8) | buf[idx + 1] as u16;
-        let composed = crate::celeste::data::PALETTE_RGB565[1]; // screen_pal_of(8) == 1
-        let raw = crate::celeste::data::PALETTE_RGB565[8];
+        let composed = crate::pico8::data::PALETTE_RGB565[1]; // screen_pal_of(8) == 1
+        let raw = crate::pico8::data::PALETTE_RGB565[8];
         assert_eq!(pixel, composed, "must use the ambient-darkened color");
         assert_ne!(pixel, raw, "must not use the raw, un-tinted identity color");
+    }
+
+    #[test]
+    fn hold_to_reset_bar_is_actual_red_not_the_ambient_dark_tone() {
+        // Deliberate deviation from the source (user-requested, see
+        // `draw_title`'s own comment at this bar's `rectfill` call) — the
+        // hold-❎-to-reset bar must show real red (`PALETTE_RGB565[8]`),
+        // not `screen_pal_of(8)`'s ambient dark-blue tone every *other*
+        // color-8 fill on this screen uses (proven by the test just
+        // above). Also confirms the palette override doesn't leak: a
+        // pixel in `city_back`'s own color-8 strip must still show the
+        // ambient tone.
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; 128 * 128 * 2];
+        {
+            let target = native_target(&mut buf);
+            let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+            draw_title(
+                &mut screen,
+                &BloodMoonGame::new(BloodMoonSaveSlots::default()),
+                0,
+                60,
+            );
+        }
+        let bar_idx = (70 * 128 + 30) * 2;
+        let bar_pixel = ((buf[bar_idx] as u16) << 8) | buf[bar_idx + 1] as u16;
+        let red = crate::pico8::data::PALETTE_RGB565[8];
+        assert_eq!(bar_pixel, red, "hold-to-reset bar must be real red");
+
+        let strip_idx = (120 * 128 + 10) * 2;
+        let strip_pixel = ((buf[strip_idx] as u16) << 8) | buf[strip_idx + 1] as u16;
+        let ambient = crate::pico8::data::PALETTE_RGB565[1];
+        assert_eq!(
+            strip_pixel, ambient,
+            "the palette override must not leak into city_back's own color-8 strip"
+        );
     }
 
     #[test]

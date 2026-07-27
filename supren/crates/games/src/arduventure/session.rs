@@ -28,7 +28,7 @@ const FIT_SCALE: i32 = 2;
 
 /// Resolved geometry for fitting the native Arduboy canvas into a
 /// `display_w`×`display_h` panel — same fitting approach as Celeste (see
-/// `celeste::renderer::fit_geometry`), except cropping is achieved by
+/// `crate::pico8::renderer::fit_geometry`), except cropping is achieved by
 /// shifting the blit origin off-screen rather than a separate crop
 /// parameter: `blit_to_rgb565` has no crop argument, so `blit_origin_x` is
 /// pre-shifted left by `crop_x * scale` so the cropped-off native columns

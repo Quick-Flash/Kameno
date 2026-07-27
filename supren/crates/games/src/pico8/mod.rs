@@ -2,16 +2,38 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! PICO-8 platform abstraction — the game logic calls these drawing / data /
-//! input / audio methods instead of touching hardware directly. A concrete
-//! implementation (software framebuffer, or direct-to-display) is plugged in
-//! by the caller.
+//! Shared PICO-8 platform abstraction — the rendering primitives, math
+//! helpers, system font, and standard palette every PICO-8-style game in
+//! this crate (Celeste Classic, Celeste Classic 2, PicoZelda, Just One
+//! Boss, Bram Blood Moon) is built on. Used to live inside `celeste/`
+//! (as if celeste were a platform, not just one of five games using it) —
+//! moved here so the five games' relationship to the platform is obvious
+//! from the module layout rather than needing to be remembered.
+//!
+//! Each game's own cart data (sprite sheet, tilemap, save format, game
+//! logic) stays in that game's own module — only the genuinely
+//! game-agnostic platform pieces live here: the [`Pico8`] trait, the
+//! [`renderer`] (`Pico8Screen`/`Pico8State`/`ScreenTarget`), [`math`]
+//! (PICO-8's RNG/trig/scalar helpers), and [`data`] (the PICO-8 *system*
+//! font and standard/secondary palettes — not any one game's cart
+//! assets).
+//!
+//! The game logic calls these drawing / data / input / audio methods
+//! instead of touching hardware directly. A concrete implementation
+//! (software framebuffer, or direct-to-display) is plugged in by the
+//! caller.
 
-/// The set of PICO-8 platform calls the game logic needs.
+pub mod data;
+pub mod math;
+pub mod menu;
+pub mod renderer;
+
+/// The set of PICO-8 platform calls a game's logic needs.
 ///
-/// Every method here maps to one of the `CELESTE_P8_CALLBACK_TYPE` values
-/// from the original C port. The game calls these during `update()` and
-/// `draw()` — the implementation decides *how* they become pixels / sounds.
+/// Every method here maps to one of the `CELESTE_P8_CALLBACK_TYPE`
+/// values from the original ccleste C port (the first game built on this
+/// platform) — the implementation decides *how* they become pixels /
+/// sounds, the game just calls them during `update()`/`draw()`.
 pub trait Pico8 {
     // ── Rendering ───────────────────────────────────────────────────────
 

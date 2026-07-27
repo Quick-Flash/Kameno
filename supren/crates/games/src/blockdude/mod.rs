@@ -42,7 +42,16 @@ pub struct LevelDef {
 
 /// Persisted progress: the best (fewest) move count achieved on each level,
 /// `0` meaning not yet solved. Saved to flash by the firmware.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct BlockDudeProgress {
     pub best_moves: [u16; NUM_LEVELS],
 }

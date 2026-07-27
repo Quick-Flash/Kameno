@@ -19,13 +19,19 @@ use serde::{Deserialize, Serialize};
 use task_runtime::task_handle::TaskHandle;
 
 use crate::boards::{AppCache, ESTIMATED_STORAGE_USAGE, MAX_ENTITY_SIZE};
+use supren_games::storage_size::{ESTIMATED_GAME_DATA_FLASH_USAGE, LARGEST_GAME_DATA_ENTITY_SIZE};
 
 // --- STORAGE CONFIGURATION ---
 // Auto-generated from memory.x by build.rs
 include!(concat!(env!("OUT_DIR"), "/storage_config.rs"));
 
+// `ESTIMATED_STORAGE_USAGE` only covers the settings registry —
+// `ESTIMATED_GAME_DATA_FLASH_USAGE` (supren_games::storage_size) is every
+// game's own high-score/save-slot data, stored under its own flash keys
+// (GAME_SCORES_KEY and friends, below) but sharing this same region. Both
+// must fit together, not just the registry alone.
 const _: () = assert!(
-    ESTIMATED_STORAGE_USAGE <= STORAGE_SIZE,
+    ESTIMATED_STORAGE_USAGE + ESTIMATED_GAME_DATA_FLASH_USAGE <= STORAGE_SIZE,
     "Persistent storage overflow! Reduce persistent storage usage!"
 );
 
@@ -34,14 +40,11 @@ const _: () = assert!(
 // friends below) are stored outside the settings registry, so
 // `MAX_ENTITY_SIZE` (computed only from registered settings) doesn't
 // account for them, even though they share this same flash-write buffer.
-// Keep this >= the largest serialized size among them; postcard
-// varint-encodes integers, so worst case can exceed a struct's raw byte
-// size (e.g. a 30-bit fruit-collected bitmask can need up to 5 bytes once
-// high bits are set). ArduventureSaveSlots (3 slots, all fields maxed) is
-// the current largest at 159 bytes, measured with postcard::to_allocvec —
-// verify empirically rather than re-deriving by hand if this ever needs
-// to grow again.
-const GAME_DATA_MAX_SIZE: usize = 192;
+// `LARGEST_GAME_DATA_ENTITY_SIZE` is an automatic max across every game-data
+// type's `postcard::MaxSize`-derived size (`supren_games::storage_size`),
+// so it can never go stale the way a hand-picked "currently largest type"
+// constant previously did.
+const GAME_DATA_MAX_SIZE: usize = LARGEST_GAME_DATA_ENTITY_SIZE;
 const MAX_DATA_SIZE: usize = if MAX_ENTITY_SIZE > GAME_DATA_MAX_SIZE {
     MAX_ENTITY_SIZE
 } else {

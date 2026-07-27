@@ -738,7 +738,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
         }
 
         Action::SpawnPhaseOneReflections => {
-            use crate::celeste::math::{p8_cos, p8_sin};
+            use crate::pico8::math::{p8_cos, p8_sin};
 
             let persistent_reflection = game.boss_reflection;
             for i in 1..=5 {
@@ -2853,8 +2853,8 @@ mod tests {
             *health = 59;
         }
         dispatch_action(&mut g, Action::AddBossHealth);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         for _ in 0..500 {
             g.update(&mut screen);
         }
@@ -2875,8 +2875,8 @@ mod tests {
         }
 
         dispatch_action(&mut g, Action::AddBossHealth);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         for _ in 0..500 {
             g.update(&mut screen);
         }
@@ -2920,8 +2920,8 @@ mod tests {
                 .is_pause_immune
         );
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         for _ in 0..215 {
             g.update(&mut screen);
         }
@@ -3058,8 +3058,8 @@ mod tests {
                 expr: 8,
             },
         );
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..20 {
             g.update(&mut screen);
@@ -3097,8 +3097,8 @@ mod tests {
                 expr: 8,
             },
         );
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..30 {
             g.update(&mut screen);
@@ -3133,8 +3133,8 @@ mod tests {
                 expr: 8,
             },
         );
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..45 {
             g.update(&mut screen);
@@ -3184,8 +3184,8 @@ mod tests {
         g.hard_mode = true;
         g.boss_phase = 2;
         dispatch_action(&mut g, Action::SpawnLaserReflectionVolley { shots: 2 });
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         let mut volleys = 0;
         let mut laser_visible_last_frame = false;
 
@@ -3240,8 +3240,8 @@ mod tests {
         assert_eq!(flying.hurtbox_channel, 0);
         assert!(!flying.occupies_tile);
 
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         let mut landed_frame = None;
         let mut active_frame = None;
         for frame in 0..60 {
@@ -3305,8 +3305,8 @@ mod tests {
             let boss = g.spawn_boss().unwrap();
             g.boss_phase = phase;
             build_boss_decide_next_action(&mut g, boss);
-            let mut state = crate::celeste::renderer::Pico8State::new();
-            let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+            let mut state = crate::pico8::renderer::Pico8State::new();
+            let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
             for _ in 0..60 {
                 g.update(&mut screen);
@@ -3328,8 +3328,8 @@ mod tests {
         g.boss_phase = 2;
         g.hard_mode = true;
         build_boss_decide_next_action(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         g.update(&mut screen);
         g.update(&mut screen);
@@ -3350,8 +3350,8 @@ mod tests {
         let reflection = g.spawn_boss_reflection().unwrap();
         g.boss_phase = 4;
         build_boss_decide_next_action(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..70 {
             g.update(&mut screen);
@@ -3383,8 +3383,8 @@ mod tests {
         g.boss_phase = 4;
         g.hard_mode = true;
         build_boss_decide_next_action(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         let mut max_reflections = 0;
         for _ in 0..120 {
@@ -3452,8 +3452,8 @@ mod tests {
         super::super::boss::hand_disappear(&mut g, right);
         g.boss_phase = 0;
         build_boss_phase_change(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         let mut left_frame = None;
         let mut right_frame = None;
 
@@ -3489,8 +3489,8 @@ mod tests {
         let left = boss_hand_indices(&g, boss).0.unwrap();
         g.boss_phase = 1;
         build_boss_phase_change(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         let mut bouquet_seen = false;
 
         for _ in 0..500 {
@@ -3523,8 +3523,8 @@ mod tests {
         g.boss_phase = 1;
         g.hard_mode = true;
         build_boss_phase_change(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
         let mut max_reflections = 0;
 
         for _ in 0..400 {
@@ -3553,8 +3553,8 @@ mod tests {
         super::super::boss::hand_disappear(&mut g, left);
         g.boss_phase = 0;
         build_boss_intro(&mut g, boss);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..100 {
             g.update(&mut screen);
@@ -3574,8 +3574,8 @@ mod tests {
         let mut g = JustOneBossGame::new(1);
         let boss = g.spawn_boss().unwrap();
         build_boss_cast_reflection(&mut g, boss, true);
-        let mut state = crate::celeste::renderer::Pico8State::new();
-        let mut screen = crate::celeste::renderer::Pico8Screen::state_only(&mut state);
+        let mut state = crate::pico8::renderer::Pico8State::new();
+        let mut screen = crate::pico8::renderer::Pico8Screen::state_only(&mut state);
 
         for _ in 0..190 {
             g.update(&mut screen);

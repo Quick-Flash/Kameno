@@ -8,7 +8,7 @@
 //! combat, secrets, 4 bosses, 3-slot save system).
 //!
 //! Same fantasy console as Celeste/PicoZelda (PICO-8), so this reuses
-//! `celeste::pico8::Pico8` and `celeste::renderer` directly. See
+//! `crate::pico8::Pico8` and `crate::pico8::renderer` directly. See
 //! `FOSS-games-source/blood-moon-master/BLOODMOON_PORT_PLAN.md` for the
 //! full phased plan and the verified memory-map this port is built from.
 //!
@@ -28,9 +28,9 @@ pub mod player;
 pub mod state;
 pub mod world;
 
-use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
+use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::plugin::GameControls;
 use game::{BloodMoonGame, BloodMoonSaveSlots};
 
@@ -83,6 +83,24 @@ impl BloodMoonLive {
     /// dedicated pause/menu button `poke(0x5f30,1)` remaps `btn(6)` to
     /// (`pause()`'s own entry/exit condition) — this codebase's `start`
     /// control fills that same role.
+    ///
+    /// Every bit here reads `c.raw.*` (the "physically down this instant"
+    /// snapshot), never `c.start`/`ButtonAction` directly — `ButtonAction`
+    /// is *edge*-triggered (its own doc comment: "edge-triggered button
+    /// state fed to games each frame"), so `None` is its ordinary value on
+    /// most polls of an *ongoing* hold, not "released". Reading `c.start`
+    /// as if it were a level (`!= None && != Released` ⇒ "down") made
+    /// `btn_held`'s bit 6 flicker to 0 the instant a ButtonAction poll
+    /// happened to report `None` mid-hold (routinely, since `Held`/
+    /// `HeldRepeating` only fire at fixed timing thresholds, not every
+    /// poll) — this port's own `btnp(6)` edge detection (`game.rs`'s
+    /// `btn_prev`/`btn_held`) then saw that spurious 0→1 transition as a
+    /// second genuine press, re-triggering pause/unpause on what was a
+    /// single continuous physical hold. Using `c.raw.start` (a real level
+    /// signal, matching every other button here) fixes it at the source —
+    /// this port's own edge detection is the only edge detector now,
+    /// instead of layering one edge detector's *lossy* output on top of
+    /// another and hoping they stay in sync.
     fn controls_to_bits(c: &GameControls) -> u8 {
         let mut b = 0u8;
         if c.raw.left {
@@ -103,7 +121,7 @@ impl BloodMoonLive {
         if c.raw.b {
             b |= 1 << 5;
         }
-        if c.start != ButtonAction::None && c.start != ButtonAction::Released {
+        if c.raw.start {
             b |= 1 << 6;
         }
         b
@@ -222,6 +240,83 @@ mod tests {
     fn no_pending_save_initially() {
         let mut live = BloodMoonLive::new(&BloodMoonSaveSlots::default());
         assert!(live.take_pending_save().is_none());
+    }
+
+    #[test]
+    fn start_held_across_multiple_polls_does_not_reopen_pause_from_a_single_press() {
+        // Regression test: `ButtonAction` is *edge*-triggered (its own doc
+        // comment) -- `None` is its ordinary value on most polls of an
+        // *ongoing* hold (`Held`/`HeldRepeating` only fire at fixed timing
+        // thresholds, not every poll), not "released". `controls_to_bits`
+        // used to read `c.start` as if it were a level, flickering
+        // `btn_held`'s bit 6 to 0 mid-hold and letting this port's own
+        // `btnp(6)` edge detection see a second spurious press -- closing
+        // pause would immediately reopen it from what was one continuous
+        // physical hold.
+        let mut slots = BloodMoonSaveSlots::default();
+        slots.slots[0] = Some(game::BloodMoonSaveData::new_game());
+        let mut live = BloodMoonLive::new(&slots);
+        live.game.active_slot = Some(0);
+        live.game.game_state = game::GameState::Playing;
+        let _ = live.game.entities.add(entities::player(50.0, 50.0));
+        live.game.mx2 = live.game.mx;
+        live.game.my2 = live.game.my;
+
+        let mut now: u64 = 0;
+        live.tick(now); // arm the deadline
+
+        // Real press: raw.start goes true; ButtonAction reports Pressed once.
+        let mut c = GameControls::default();
+        c.raw.start = true;
+        c.start = ButtonAction::Pressed;
+        live.handle_input(&c);
+        now += 17;
+        live.tick(now);
+        assert!(
+            matches!(live.game.game_state, game::GameState::Pause),
+            "start opens pause"
+        );
+
+        // Still physically held (raw.start unchanged) across several more
+        // polls, each reporting a *different* ButtonAction as the button
+        // sits there — None (the common case pre-Held), then eventually
+        // Held/HeldRepeating — none of which may be read as a fresh edge.
+        for action in [
+            ButtonAction::None,
+            ButtonAction::None,
+            ButtonAction::Held,
+            ButtonAction::HeldRepeating,
+        ] {
+            c.start = action;
+            live.handle_input(&c);
+            now += 17;
+            live.tick(now);
+            assert!(
+                matches!(live.game.game_state, game::GameState::Pause),
+                "must stay paused through a ButtonAction::{action:?} poll mid-hold, still one continuous press"
+            );
+        }
+
+        // Genuine release, then a second real press closes it.
+        c.raw.start = false;
+        c.start = ButtonAction::Released;
+        live.handle_input(&c);
+        now += 17;
+        live.tick(now);
+        assert!(
+            matches!(live.game.game_state, game::GameState::Pause),
+            "releasing alone must not close it"
+        );
+
+        c.raw.start = true;
+        c.start = ButtonAction::Pressed;
+        live.handle_input(&c);
+        now += 17;
+        live.tick(now);
+        assert!(
+            matches!(live.game.game_state, game::GameState::Playing),
+            "a genuine second press closes pause"
+        );
     }
 
     #[test]

@@ -35,16 +35,16 @@ pub mod session;
 
 pub use save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 
-use crate::celeste::math::Pico8Rng;
-use crate::celeste::math::{
-    appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd, p8_sin, sign,
-};
-use crate::celeste::pico8::Pico8;
 use crate::celeste::{
     PAUSE_ITEM_COUNT, PAUSE_ITEM_RESUME, PAUSE_ITEM_SAVE, TITLE_ITEM_COUNT, TITLE_ITEM_QUIT,
     TITLE_ITEM_START,
 };
 use crate::input::ButtonAction;
+use crate::pico8::Pico8;
+use crate::pico8::math::Pico8Rng;
+use crate::pico8::math::{
+    appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd, p8_sin, sign,
+};
 use crate::plugin::{GameControls, GameRequest, SaveUiMode};
 use input::InputState;
 
@@ -493,7 +493,7 @@ pub struct Celeste2Game {
     /// `celeste::CelesteGame::buttons`.
     pub buttons: u8,
     /// The PICO-8 platform's own state — see `celeste::CelesteGame::pico8`.
-    pub pico8: crate::celeste::renderer::Pico8State,
+    pub pico8: crate::pico8::renderer::Pico8State,
 
     // effects
     pub snow: [Snow; MAX_SNOW],
@@ -560,7 +560,7 @@ impl Celeste2Game {
             level_intro: 0,
             input: InputState::new(),
             buttons: 0,
-            pico8: crate::celeste::renderer::Pico8State::new(),
+            pico8: crate::pico8::renderer::Pico8State::new(),
             snow: [Snow::const_default(); MAX_SNOW],
             clouds: [Cloud::const_default(); MAX_CLOUDS],
             objects: const { [Object::const_default(); MAX_OBJECTS] },
@@ -606,7 +606,7 @@ impl Celeste2Game {
         self.level_intro = 0;
         self.input = InputState::new();
         self.buttons = 0;
-        self.pico8 = crate::celeste::renderer::Pico8State::new();
+        self.pico8 = crate::pico8::renderer::Pico8State::new();
         for s in &mut self.snow {
             *s = Snow::const_default();
         }
@@ -665,7 +665,7 @@ impl Celeste2Game {
         self.pico8.set_buttons_raw(self.buttons);
         let mut pico8 = self.pico8;
         let mut screen =
-            crate::celeste::renderer::Pico8Screen::state_only(&mut pico8).with_gfx(data::GFX_DATA);
+            crate::pico8::renderer::Pico8Screen::state_only(&mut pico8).with_gfx(data::GFX_DATA);
         self.advance(&mut screen, now_ms);
         self.pico8 = pico8;
     }
@@ -840,8 +840,8 @@ impl Celeste2Game {
 mod save_tests {
     use super::*;
     extern crate alloc;
-    use crate::celeste::renderer::{Pico8Screen, Pico8State, ScreenTarget};
     use crate::celeste::{PAUSE_ITEM_QUIT, TITLE_ITEM_LOAD};
+    use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
     fn make_game(seed: u32) -> (Celeste2Game, Pico8Screen<'static>) {
         let state: &'static mut Pico8State =

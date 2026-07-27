@@ -10,8 +10,9 @@ use core::fmt::Write;
 
 use heapless::String;
 
-use super::renderer::Pico8Screen;
-use super::{CelesteSaveSlots, PAUSE_ITEM_COUNT, Pico8, SAVE_SLOTS, TITLE_ITEM_COUNT};
+use super::{CelesteSaveSlots, SAVE_SLOTS, TITLE_ITEM_COUNT};
+use crate::pico8::Pico8;
+use crate::pico8::renderer::Pico8Screen;
 use crate::plugin::SaveUiMode;
 
 /// Title-screen START/LOAD/QUIT menu, drawn over Celeste's own title
@@ -33,39 +34,6 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
         let _ = write!(line, "{prefix}{label}");
         // Fixed-width prefix keeps the centered x stable across selection
         // changes — only the label text differs per row.
-        screen.print(&line, 64 - (line.len() as i32) * 2, y, color);
-    }
-}
-
-/// Celeste's pause menu — a small bordered box over the still-visible
-/// (frozen) game, in the game's own PICO-8 font/palette, rather than the
-/// generic full-screen Tokyo-themed widgets every other game uses. Shared
-/// verbatim by Celeste 2 (same layout, same three items). The caller draws
-/// the current game frame first and this only paints the box on top — no
-/// full-canvas clear — so the room stays visible around it.
-pub fn render_pause_overlay(screen: &mut Pico8Screen<'_>, selected: usize) {
-    const ITEMS: [&str; PAUSE_ITEM_COUNT] = ["RESUME", "SAVE", "QUIT"];
-    const X0: i32 = 20;
-    const Y0: i32 = 38;
-    const X1: i32 = 108;
-    const Y1: i32 = 100;
-
-    // Reset camera so the overlay draws at absolute screen coordinates
-    // (Celeste 2's scrolling levels leave a non-zero camera offset).
-    screen.camera(0, 0);
-    screen.pal_reset();
-    screen.rectfill(X0, Y0, X1, Y1, 7); // white border
-    screen.rectfill(X0 + 1, Y0 + 1, X1 - 1, Y1 - 1, 0); // black interior
-
-    let title = "PAUSED";
-    screen.print(title, 64 - (title.len() as i32) * 2, Y0 + 4, 7);
-
-    for (i, label) in ITEMS.into_iter().enumerate() {
-        let y = Y0 + 16 + i as i32 * 10;
-        let color = if i == selected { 7 } else { 6 };
-        let prefix = if i == selected { "> " } else { "  " };
-        let mut line: String<12> = String::new();
-        let _ = write!(line, "{prefix}{label}");
         screen.print(&line, 64 - (line.len() as i32) * 2, y, color);
     }
 }
