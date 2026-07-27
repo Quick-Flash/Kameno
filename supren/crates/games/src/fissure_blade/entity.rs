@@ -23,22 +23,20 @@
 //! `match` on `entity.kind` and react to, once those kinds exist.
 
 use crate::pico8::Pico8;
-use crate::pico8::math::{p8_flr_i, sign};
+use crate::pico8::math::{p8_cos, p8_flr_i, p8_sin, sign};
 
 /// The source's own pool sizes (`create_enemy_attack_pools`: 20
 /// explosions + 20 warnings + 30 projectiles + 10 swords + 10 arena
-/// lasers × 9 sub-entities each = 90; plus a 50-entry trail pool,
-/// player+slash+boss+body_block, a handful of room decorations/
-/// checkpoints/NPCs, and the sword boss's own 4 projectile spawners)
-/// add up to roughly 240-250 simultaneously-live entities per room —
-/// tight against a smaller cap. Measured `Entity` at 116 bytes (`cargo
-/// test print_entity_size`), so even a generous 384-slot pool is only
-/// ~45 KB — affordable — so this port keeps the source's own pool sizes
-/// faithfully (see `bosses/mod.rs`) rather than shrinking them, unlike
-/// the `is_top_layer` bug in `world.rs` (that one had no way to avoid
-/// literally *hundreds* of extra per-room entities every single room
-/// load; this is a one-time fixed budget, a very different situation).
-pub const MAX_ENTITIES: usize = 384;
+/// lasers × 9 sub-entities each = 90) give 170 attack-pool slots; plus
+/// player, slash obj, boss, body block, sword spawners (4), boss finish
+/// line, and a handful of decorations/checkpoints/NPCs adds ~30 more —
+/// ~200 entities in the busiest room. The source also held 50 trail
+/// objects in its pool, but this port moves those to a separate
+/// `TrailPool`, so they don't count here. 240 slots (20% headroom over
+/// 200) keeps `EntityPool` at ~15 KB (Entity = ~64 bytes after removing
+/// `PlayerData` from `EntityKind`; previously 116 B = 28 KB),
+/// fitting comfortably within the PICO-8's 64 KB budget.
+pub const MAX_ENTITIES: usize = 240;
 pub type EntityIdx = u16;
 
 /// Collision layers this game actually uses (`add_circle_collider`'s
@@ -123,8 +121,16 @@ pub enum DrawMode {
 /// Draws one entity at its own world position, offset by camera shake —
 /// `new_gameobject`'s default `draw()`, minus its own camera-juggling
 /// (`camera(-gm.x+shake,...)` then restore): computed directly as screen
-/// coordinates instead, same visual result.
-pub fn draw_entity(screen: &mut impl Pico8, e: &Entity, cam_shake_x: f32, cam_shake_y: f32) {
+/// coordinates instead, same visual result. `game_time` mirrors the source's
+/// global `game_time` counter and is needed for the animated Sword and
+/// ArenaLaser shapes.
+pub fn draw_entity(
+    screen: &mut impl Pico8,
+    e: &Entity,
+    cam_shake_x: f32,
+    cam_shake_y: f32,
+    game_time: f32,
+) {
     if !e.active {
         return;
     }
@@ -150,6 +156,65 @@ pub fn draw_entity(screen: &mut impl Pico8, e: &Entity, cam_shake_x: f32, cam_sh
             }
         }
     }
+    // Kind-specific shape drawing — entities whose source `draw()` overrides
+    // the default sprite path with direct geometry calls (circ, circfill,
+    // line, rectfill). All coordinates are in screen space (cam already
+    // folded into sx/sy, or -10..138 span values that are screen-relative).
+    match &e.kind {
+        EntityKind::CircleWarning { r, .. } => {
+            // `circ(warning.x, warning.y, warning.r, 8)` — orange ring.
+            screen.circ(sx, sy, (*r).max(0.0) as i32, 8);
+        }
+        EntityKind::Explosion => {
+            // `circfill(explosion.x, explosion.y, explosion.r, 8)`.
+            // The source sets col_radius == r at spawn, so collider.radius == r.
+            let r = e.collider.map_or(0.0, |c| c.radius) as i32;
+            screen.circfill(sx, sy, r, 8);
+        }
+        EntityKind::Projectile(pd) => {
+            // `circfill(projectile.x, projectile.y, projectile.r, plr?11:8)`.
+            let r = e.collider.map_or(0.0, |c| c.radius) as i32;
+            let col = if pd.is_player_owned { 11 } else { 8 };
+            screen.circfill(sx, sy, r, col);
+        }
+        EntityKind::BossFinishLine => {
+            // `for k=0,1: line(x-32,y-16+k,x+32,y+16+k,11)` — two diagonal
+            // lines forming an X telegraph at a boss death/phase point.
+            for k in 0..2i32 {
+                screen.line(sx - 32, sy - 16 + k, sx + 32, sy + 16 + k, 11);
+            }
+        }
+        EntityKind::Sword(sd) => {
+            // `for k=1,6: circfill(compute_pos(20-(k-3)*5), 4+sin(t/8)*2, 8)`.
+            // Six filled circles along the sword's orbit arc.
+            let r = (4.0 + p8_sin(game_time / 8.0) * 2.0) as i32;
+            for k in 1..=6i32 {
+                let radius = (20 - (k - 3) * 5) as f32; // 30,25,20,15,10,5
+                let tx = p8_flr_i(sd.cx + p8_cos(sd.time) * radius - cam_shake_x);
+                let ty = p8_flr_i(sd.cy + p8_sin(sd.time) * radius - cam_shake_y);
+                screen.circfill(tx, ty, r, 8);
+            }
+        }
+        EntityKind::ArenaLaser(_) => {
+            // Source checks `hitboxes[1].vy ~= 0` to pick axis; in the port
+            // the main laser entity itself has the same vy as its hitboxes
+            // (set together in `shoot_arena_laser`), so checking `e.vy` gives
+            // the identical result without needing a hitbox pool lookup.
+            // `8+sin(game_time/5)*2` is the half-width, oscillating 6..10.
+            let half = (8.0 + p8_sin(game_time / 5.0) * 2.0) as i32;
+            if e.vy != 0.0 {
+                // Horizontal band: laser travels in Y → beam spans full width.
+                // Source: `rectfill(-10, gm.y-r, 138, gm.y+r, 8)` with camera
+                // at (shake_x, shake_y) → screen rect (-10-sx, sy-r)..(138-sx, sy+r).
+                // Shake on x is ≤2 px; use sy (already shake-corrected).
+                screen.rectfill(-10, sy - half, 138, sy + half, 8);
+            } else {
+                // Vertical band: laser travels in X → beam spans full height.
+                screen.rectfill(sx - half, -10, sx + half, 138, 8);
+            }
+        }
+        _ => {}
+    }
 }
 
 // ── Kind ─────────────────────────────────────────────────────────────
@@ -162,8 +227,9 @@ pub enum EntityKind {
     /// `map_map` entry: `local gm = new_gameobject(gx, gy, map_spr)`).
     #[default]
     Deco,
-    /// `create_player` — see `player.rs`.
-    Player(super::player::PlayerData),
+    /// `create_player` — see `player.rs`. `PlayerData` is held separately
+    /// by `FissureBladeGame`, not embedded here, to reduce `Entity` size.
+    Player,
     /// `create_slash_obj` — see `player.rs`.
     SlashObj(super::player::SlashObjData),
     /// `checkpoint(x, y)` — see `player.rs`. No extra data: the source's
@@ -668,9 +734,15 @@ impl EntityPool {
     }
 
     /// `draw_all_gameobjects`.
-    pub fn draw_all(&self, screen: &mut impl Pico8, cam_shake_x: f32, cam_shake_y: f32) {
+    pub fn draw_all(
+        &self,
+        screen: &mut impl Pico8,
+        cam_shake_x: f32,
+        cam_shake_y: f32,
+        game_time: f32,
+    ) {
         for (_, e) in self.iter_active() {
-            draw_entity(screen, e, cam_shake_x, cam_shake_y);
+            draw_entity(screen, e, cam_shake_x, cam_shake_y, game_time);
         }
     }
 }

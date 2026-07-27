@@ -71,10 +71,11 @@ pub enum GameId {
     JustOneBoss,
     PicoZelda,
     BloodMoon,
+    FissureBlade,
 }
 
 impl GameId {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -93,6 +94,7 @@ impl GameId {
         Self::JustOneBoss,
         Self::PicoZelda,
         Self::BloodMoon,
+        Self::FissureBlade,
     ];
 
     pub fn index(self) -> usize {
@@ -111,6 +113,7 @@ impl GameId {
             Self::JustOneBoss => 11,
             Self::PicoZelda => 12,
             Self::BloodMoon => 13,
+            Self::FissureBlade => 14,
         }
     }
 
@@ -187,6 +190,11 @@ impl GameId {
                 sub_unit: "",
                 show_level: false,
             },
+            Self::FissureBlade => ScoresMeta {
+                header: b"FISSURE BLADE",
+                sub_unit: "",
+                show_level: false,
+            },
         }
     }
 
@@ -212,7 +220,8 @@ impl GameId {
             | Self::Balmung
             | Self::JustOneBoss
             | Self::PicoZelda
-            | Self::BloodMoon => &[],
+            | Self::BloodMoon
+            | Self::FissureBlade => &[],
         }
     }
 }

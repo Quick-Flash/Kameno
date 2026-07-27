@@ -193,18 +193,24 @@ pub struct PlayerFrameEvents {
     /// `load_level = true`.
     pub load_level: bool,
     pub room_transition: Option<RoomTransition>,
+    /// `flash_camera(color, time)` — screen-fill flash overlay.
+    pub camera_flash: Option<(u8, i32)>,
 }
 
 // ── Construction ────────────────────────────────────────────────────────
 
 /// `create_player(x, y)`.
-pub fn create_player(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityIdx> {
+pub fn create_player(pool: &mut EntityPool, x: f32, y: f32) -> Option<(EntityIdx, PlayerData)> {
     let mut e = Entity::new(x, y, 1);
     e.collider = Some(
         Collider::new(3.0, layer::PLAYER).colliding_with(&[layer::ENEMY_ATTACK, layer::BODY_BLOCK]),
     );
     e.collide_with_map = true;
-    e.kind = EntityKind::Player(PlayerData {
+    e.kind = EntityKind::Player;
+    let player_idx = pool.spawn(e)?;
+    // `post_create`: `plr.slash_obj = create_slash_obj(plr)`.
+    let slash_idx = create_slash_obj(pool)?;
+    let pd = PlayerData {
         anim_state: PlayerAnim::Idle,
         anim_frame: 1,
         anim_tic: 0,
@@ -231,15 +237,9 @@ pub fn create_player(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityIdx>
         death_sequence_active: false,
         death_step: 0,
         death_wait: 0,
-        slash_obj: 0,
-    });
-    let player_idx = pool.spawn(e)?;
-    // `post_create`: `plr.slash_obj = create_slash_obj(plr)`.
-    let slash_idx = create_slash_obj(pool)?;
-    if let Some(EntityKind::Player(pd)) = pool.get_mut(player_idx).map(|e| &mut e.kind) {
-        pd.slash_obj = slash_idx;
-    }
-    Some(player_idx)
+        slash_obj: slash_idx,
+    };
+    Some((player_idx, pd))
 }
 
 /// `create_slash_obj(parent)`.
@@ -281,6 +281,7 @@ pub fn spawn_checkpoint(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityI
 pub fn update_player(
     pool: &mut EntityPool,
     player_idx: EntityIdx,
+    pd: &mut PlayerData,
     save: &mut FissureBladeSaveData,
     buttons: Buttons,
     live_map: &entity::LiveMap,
@@ -293,20 +294,16 @@ pub fn update_player(
         return PlayerFrameEvents::default();
     };
     let mut e = *entity;
-    let EntityKind::Player(mut pd) = e.kind else {
-        return PlayerFrameEvents::default();
-    };
 
     if pd.dying {
         // `if plr.dying then return end` -- frozen either way; only run
         // the respawn coroutine if a real death actually started it (see
         // `dying`'s own doc comment for why these aren't the same thing).
         let ev = if pd.death_sequence_active {
-            tick_death_sequence(&mut pd, save)
+            tick_death_sequence(pd, save)
         } else {
             PlayerFrameEvents::default()
         };
-        e.kind = EntityKind::Player(pd);
         if let Some(slot) = pool.get_mut(player_idx) {
             *slot = e;
         }
@@ -338,7 +335,7 @@ pub fn update_player(
                 } else {
                     PlayerAnim::RunSide
                 };
-                change_animation(&mut pd, anim, false);
+                change_animation(pd, anim, false);
             }
             let speed = if pd.atk_time > 0 {
                 PLR_SPEED / 4.0
@@ -347,7 +344,7 @@ pub fn update_player(
             };
             (vx, vy) = clamp_vec_to_length(dx, dy, speed);
         } else if pd.atk_time <= 0 {
-            change_animation(&mut pd, PlayerAnim::Idle, false);
+            change_animation(pd, PlayerAnim::Idle, false);
         }
         e.vx = vx;
         e.vy = vy;
@@ -358,7 +355,7 @@ pub fn update_player(
             } else {
                 PlayerAnim::Slash2
             };
-            change_animation(&mut pd, slash_anim, false);
+            change_animation(pd, slash_anim, false);
             ev.sfx = Some(43 + pd.slash_index);
             let down_slash = dy > 0.0 || (dy == 0.0 && pd.slash_index == 1);
             let ox = if dx != 0.0 {
@@ -401,7 +398,7 @@ pub fn update_player(
                     ev.shot_fired = Some((e.x, e.y, tx, ty));
                 }
                 change_animation(
-                    &mut pd,
+                    pd,
                     if save.ammo.is_multiple_of(2) {
                         PlayerAnim::Slash1
                     } else {
@@ -455,7 +452,7 @@ pub fn update_player(
         } else {
             PlayerAnim::DashSide
         };
-        change_animation(&mut pd, anim, true);
+        change_animation(pd, anim, true);
         pd.dash_cooldown = DASH_COOLDOWN;
         pd.dash_time = DASH_TIME;
         pd.dash_x = dx;
@@ -491,6 +488,7 @@ pub fn update_player(
     e.in_water = curr_map_flag == 3;
     if e.in_water && pd.dash_time <= 0 {
         ev.sfx = Some(49);
+        ev.camera_flash = Some((8, 3));
         save.current_hp = (save.current_hp - 4).clamp(1, 1000);
         e.x = pd.last_safe_x;
         e.y = pd.last_safe_y;
@@ -509,10 +507,9 @@ pub fn update_player(
         entity::animate_tick(frames, speed, &mut pd.anim_frame, &mut pd.anim_tic);
     e.spr = spr;
     if completed && let Some(next_state) = next {
-        change_animation(&mut pd, next_state, true);
+        change_animation(pd, next_state, true);
     }
 
-    e.kind = EntityKind::Player(pd);
     if let Some(slot) = pool.get_mut(player_idx) {
         *slot = e;
     }
@@ -624,17 +621,17 @@ fn tick_death_sequence(pd: &mut PlayerData, save: &mut FissureBladeSaveData) -> 
     }
     match pd.death_step {
         0 => {
-            ev.sfx = None; // flash_camera has no sfx of its own here.
+            ev.camera_flash = Some((7, 5));
             pd.death_wait = 4;
             pd.death_step = 1;
-            // `flash_camera(7,5)` — caller applies via its own `CameraFx`;
-            // see note below on why this isn't threaded through directly.
         }
         1 => {
+            ev.camera_flash = Some((0, 30));
             pd.death_wait = 29;
             pd.death_step = 2;
         }
         2 => {
+            ev.camera_flash = Some((7, 5));
             ev.respawn = Some(RespawnTarget {
                 map_x: save.checkpoint_map_x,
                 map_y: save.checkpoint_map_y,
@@ -698,6 +695,7 @@ pub fn player_hit(
         4
     };
     ev.sfx = Some(49);
+    ev.camera_flash = Some((8, 2));
     pd.iframes = MAX_IFRAMES;
     pd.hurt_time = HURT_TIME;
     change_animation(pd, PlayerAnim::Hurt, false);
@@ -750,10 +748,8 @@ mod tests {
     #[test]
     fn create_player_wires_slash_obj() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
-        let EntityKind::Player(pd) = pool.get(idx).unwrap().kind else {
-            panic!("expected Player kind");
-        };
+        let (idx, pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
+        assert!(matches!(pool.get(idx).unwrap().kind, EntityKind::Player));
         let slash = pool.get(pd.slash_obj).unwrap();
         assert!(matches!(slash.kind, EntityKind::SlashObj(_)));
         assert!(!slash.active, "slash obj starts inactive");
@@ -762,13 +758,14 @@ mod tests {
     #[test]
     fn holding_right_moves_player_right_and_unflips() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         let mut camera = CameraFx::new();
         let b = buttons(1 << 1, 0);
         update_player(
             &mut pool,
             idx,
+            &mut pd,
             &mut save,
             b,
             &blank_map(),
@@ -785,13 +782,14 @@ mod tests {
     #[test]
     fn holding_left_flips_and_moves_left() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         let mut camera = CameraFx::new();
         let b = buttons(1, 0);
         update_player(
             &mut pool,
             idx,
+            &mut pd,
             &mut save,
             b,
             &blank_map(),
@@ -808,7 +806,7 @@ mod tests {
     #[test]
     fn slash_release_activates_slash_obj_and_sets_cooldown() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         let mut camera = CameraFx::new();
         // Held last frame, released this frame -> `get_btn_released(5)`.
@@ -816,6 +814,7 @@ mod tests {
         let ev = update_player(
             &mut pool,
             idx,
+            &mut pd,
             &mut save,
             b,
             &blank_map(),
@@ -825,9 +824,6 @@ mod tests {
             &mut camera,
         );
         assert_eq!(ev.sfx, Some(44)); // 43 + slash_index(1)
-        let EntityKind::Player(pd) = pool.get(idx).unwrap().kind else {
-            panic!()
-        };
         // `decrement_timer(plr, "atk_cooldown")` runs later in this same
         // update, unconditionally -- so the cooldown set this frame is
         // already one lower by the time the frame ends. Matches the source.
@@ -840,7 +836,7 @@ mod tests {
     #[test]
     fn charged_shot_consumes_ammo_and_reports_shot_fired() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         save.ammo = 4;
         let mut camera = CameraFx::new();
@@ -853,6 +849,7 @@ mod tests {
             ev = update_player(
                 &mut pool,
                 idx,
+                &mut pd,
                 &mut save,
                 b,
                 &blank_map(),
@@ -869,7 +866,7 @@ mod tests {
     #[test]
     fn charged_shot_does_nothing_without_ammo() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         save.ammo = 0;
         let mut camera = CameraFx::new();
@@ -877,6 +874,7 @@ mod tests {
         let ev = update_player(
             &mut pool,
             idx,
+            &mut pd,
             &mut save,
             b,
             &blank_map(),
@@ -891,7 +889,7 @@ mod tests {
     #[test]
     fn dash_release_sets_dash_state_and_ivelocity() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         let mut camera = CameraFx::new();
         // Move right + release button 4 (dash trigger needs dx/dy set this frame).
@@ -899,6 +897,7 @@ mod tests {
         let ev = update_player(
             &mut pool,
             idx,
+            &mut pd,
             &mut save,
             b,
             &blank_map(),
@@ -908,9 +907,6 @@ mod tests {
             &mut camera,
         );
         assert_eq!(ev.sfx, Some(46));
-        let EntityKind::Player(pd) = pool.get(idx).unwrap().kind else {
-            panic!()
-        };
         // Both timers get set this frame, then unconditionally decremented
         // once more later in this same update (`decrement_timer` /
         // the dash-countdown block) -- matches the source.
@@ -922,7 +918,7 @@ mod tests {
     #[test]
     fn heal_hold_charges_and_completes_after_threshold() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         save.current_hp = 10;
         save.num_heals = 3;
@@ -939,6 +935,7 @@ mod tests {
             last_ev = update_player(
                 &mut pool,
                 idx,
+                &mut pd,
                 &mut save,
                 b,
                 &blank_map(),
@@ -958,7 +955,7 @@ mod tests {
     #[test]
     fn heal_does_nothing_with_no_charges() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         save.num_heals = 0;
         save.current_hp = 10;
@@ -968,6 +965,7 @@ mod tests {
             update_player(
                 &mut pool,
                 idx,
+                &mut pd,
                 &mut save,
                 b,
                 &blank_map(),
@@ -983,11 +981,8 @@ mod tests {
     #[test]
     fn player_hit_applies_normal_difficulty_damage() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (_idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
-        let EntityKind::Player(mut pd) = pool.get(idx).unwrap().kind else {
-            panic!()
-        };
         let ev = player_hit(&mut pd, &mut save, Difficulty::Normal);
         assert_eq!(save.current_hp, 25 - 7);
         assert_eq!(pd.iframes, MAX_IFRAMES);
@@ -999,11 +994,8 @@ mod tests {
     #[test]
     fn player_hit_easy_difficulty_deals_less_damage() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (_idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
-        let EntityKind::Player(mut pd) = pool.get(idx).unwrap().kind else {
-            panic!()
-        };
         player_hit(&mut pd, &mut save, Difficulty::Easy);
         assert_eq!(save.current_hp, 25 - 4);
     }
@@ -1011,12 +1003,9 @@ mod tests {
     #[test]
     fn lethal_hit_starts_death_sequence() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (_idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         save.current_hp = 5;
-        let EntityKind::Player(mut pd) = pool.get(idx).unwrap().kind else {
-            panic!()
-        };
         let ev = player_hit(&mut pd, &mut save, Difficulty::Normal);
         assert!(pd.dying);
         assert!(ev.stop_music);
@@ -1033,18 +1022,17 @@ mod tests {
         // firing fake respawn/load_level events during an ordinary
         // cutscene freeze.
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         let checkpoint_map_x_before = save.checkpoint_map_x;
-        if let EntityKind::Player(pd) = &mut pool.get_mut(idx).unwrap().kind {
-            pd.dying = true; // matches `plr.dying = colors ~= "3"`, no death coroutine started
-        }
+        pd.dying = true; // matches `plr.dying = colors ~= "3"`, no death coroutine started
         let mut camera = CameraFx::new();
         let mut saw_any_event = false;
         for _ in 0..200 {
             let ev = update_player(
                 &mut pool,
                 idx,
+                &mut pd,
                 &mut save,
                 Buttons::default(),
                 &blank_map(),
@@ -1151,7 +1139,7 @@ mod tests {
     #[test]
     fn no_leave_room_clamps_instead_of_transitioning() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 64.0, 64.0).unwrap();
+        let (idx, mut pd) = create_player(&mut pool, 64.0, 64.0).unwrap();
         let mut save = FissureBladeSaveData::new_game();
         save.can_leave_room = false;
         pool.get_mut(idx).unwrap().x = 200.0;
@@ -1162,6 +1150,7 @@ mod tests {
         let ev = update_player(
             &mut pool,
             idx,
+            &mut pd,
             &mut save,
             Buttons::default(),
             &blank_map(),
@@ -1177,7 +1166,7 @@ mod tests {
     #[test]
     fn body_block_push_respects_dash() {
         let mut pool = EntityPool::new();
-        let idx = create_player(&mut pool, 10.0, 10.0).unwrap();
+        let (idx, _pd) = create_player(&mut pool, 10.0, 10.0).unwrap();
         let mut e = *pool.get(idx).unwrap();
         resolve_body_block_push(&mut e, 5, 12.0, 10.0, 4.0, 3.0);
         assert_eq!(

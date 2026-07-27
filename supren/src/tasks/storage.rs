@@ -319,6 +319,8 @@ pub const JOB_SCORES_KEY: u16 = 0x4010;
 pub const PICOZELDA_SAVE_KEY: u16 = 0x4011;
 /// Storage key for Blood Moon's save slots (`supren_games::blood_moon::game::BloodMoonSaveSlots`).
 pub const BLOOD_MOON_SAVE_KEY: u16 = 0x4012;
+/// Storage key for Fissure Blade save data (`supren_games::fissure_blade::save::FissureBladeSaveData`).
+pub const FISSURE_BLADE_SAVE_KEY: u16 = 0x4013;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
@@ -338,7 +340,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         | supren_games::GameId::Ardynia
         | supren_games::GameId::Balmung
         | supren_games::GameId::PicoZelda
-        | supren_games::GameId::BloodMoon => None,
+        | supren_games::GameId::BloodMoon
+        | supren_games::GameId::FissureBlade => None,
         supren_games::GameId::JustOneBoss => Some(JOB_SCORES_KEY),
     }
 }
@@ -361,7 +364,7 @@ pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::
 /// The one place that needs to know the key ↔ type mapping for each of
 /// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
 /// downstream (the renderer, the games themselves) just consumes the enum.
-pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 12] {
+pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 13] {
     use supren_core::ui::renderer::PendingGameData;
     [
         PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
@@ -386,6 +389,9 @@ pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::Pending
         PendingGameData::BalmungSave(load_value(BALMUNG_SAVE_KEY).await.unwrap_or_default()),
         PendingGameData::PicoZeldaSave(load_value(PICOZELDA_SAVE_KEY).await.unwrap_or_default()),
         PendingGameData::BloodMoonSave(load_value(BLOOD_MOON_SAVE_KEY).await.unwrap_or_default()),
+        PendingGameData::FissureBladeSave(
+            load_value(FISSURE_BLADE_SAVE_KEY).await.unwrap_or_default(),
+        ),
     ]
 }
 
@@ -409,6 +415,7 @@ pub fn write_pending_game_data(
         PendingGameData::BalmungSave(v) => try_queue_flash_write(BALMUNG_SAVE_KEY, v),
         PendingGameData::PicoZeldaSave(v) => try_queue_flash_write(PICOZELDA_SAVE_KEY, v),
         PendingGameData::BloodMoonSave(v) => try_queue_flash_write(BLOOD_MOON_SAVE_KEY, v),
+        PendingGameData::FissureBladeSave(v) => try_queue_flash_write(FISSURE_BLADE_SAVE_KEY, v),
     }
 }
 

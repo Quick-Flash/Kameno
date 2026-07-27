@@ -109,8 +109,9 @@ pub struct World {
     /// `false`.
     special_sprite: [u8; MAP_LEN],
     /// Whether a position was cached by `precompute_special_tiles`
-    /// (`get_from_cache`'s `-1` sentinel, as a bitmap instead).
-    special_present: [bool; MAP_LEN],
+    /// (`get_from_cache`'s `-1` sentinel). Packed as a bitset (1 bit per
+    /// tile) instead of `[bool; 8192]` to save 7 KB.
+    special_present: [u8; MAP_LEN / 8],
     /// Current room origin, in absolute map tiles (`map_x, map_y`).
     pub room_tile_x: i32,
     pub room_tile_y: i32,
@@ -125,7 +126,7 @@ impl World {
         let mut w = Self {
             live_map: *data::TILEMAP_DATA,
             special_sprite: [0; MAP_LEN],
-            special_present: [false; MAP_LEN],
+            special_present: [0; MAP_LEN / 8],
             // `maps.lua`'s own top-level `map_x, map_y = 0, 48`.
             room_tile_x: 0,
             room_tile_y: 48,
@@ -153,7 +154,7 @@ impl World {
                     || data::is_top_layer(spr)
                 {
                     self.special_sprite[i] = spr;
-                    self.special_present[i] = true;
+                    self.special_present[i / 8] |= 1 << (i % 8);
                     self.live_map[i] = data::background_fill_tile(x);
                 }
             }
@@ -167,7 +168,7 @@ impl World {
             return -1;
         }
         let i = Self::idx(x as usize, y as usize);
-        if self.special_present[i] {
+        if (self.special_present[i / 8] >> (i % 8)) & 1 != 0 {
             self.special_sprite[i] as i32
         } else {
             -1
@@ -201,7 +202,7 @@ impl World {
         room_tile_y: i32,
         entry_x: f32,
         entry_y: f32,
-    ) -> (Option<EntityIdx>, RoomLoadEvents) {
+    ) -> (Option<(EntityIdx, super::player::PlayerData)>, RoomLoadEvents) {
         pool.reset(); // `reset()`: `all_game_objects, num_game_objects = {}, 0`.
         // `reset()` also calls `create_enemy_attack_pools()` again on
         // every room load (not just once at cart boot) -- see
@@ -272,7 +273,7 @@ pub fn apply_room_transition(
     world: &mut World,
     pool: &mut EntityPool,
     transition: player::RoomTransition,
-) -> (Option<EntityIdx>, RoomLoadEvents) {
+) -> (Option<(EntityIdx, player::PlayerData)>, RoomLoadEvents) {
     world.load_room(
         pool,
         world.room_tile_x + transition.dx,
@@ -288,7 +289,7 @@ pub fn apply_respawn(
     world: &mut World,
     pool: &mut EntityPool,
     respawn: player::RespawnTarget,
-) -> (Option<EntityIdx>, RoomLoadEvents) {
+) -> (Option<(EntityIdx, player::PlayerData)>, RoomLoadEvents) {
     world.load_room(
         pool,
         respawn.map_x as i32,
@@ -358,8 +359,8 @@ mod tests {
         let mut world = World::new();
         let mut pool = EntityPool::new();
         pool.spawn(Entity::new(0.0, 0.0, 0)).unwrap();
-        let (player_idx, events) = world.load_room(&mut pool, 0, 48, 64.0, 64.0);
-        let player_idx = player_idx.expect("player must spawn");
+        let (player, events) = world.load_room(&mut pool, 0, 48, 64.0, 64.0);
+        let (player_idx, _pd) = player.expect("player must spawn");
         assert_eq!(pool.iter_active().count() >= 1, true);
         let e = pool.get(player_idx).unwrap();
         assert_eq!((e.x, e.y), (64.0, 64.0));
@@ -436,10 +437,10 @@ mod tests {
             entry_x: 6.0,
             entry_y: 64.0,
         };
-        let (player_idx, _) = apply_room_transition(&mut world, &mut pool, transition);
+        let (player, _) = apply_room_transition(&mut world, &mut pool, transition);
         assert_eq!(world.room_tile_x, 16);
         assert_eq!(world.room_tile_y, 48);
-        let e = pool.get(player_idx.unwrap()).unwrap();
+        let e = pool.get(player.unwrap().0).unwrap();
         assert_eq!((e.x, e.y), (6.0, 64.0));
     }
 
@@ -453,10 +454,10 @@ mod tests {
             entry_x: 12.0,
             entry_y: 34.0,
         };
-        let (player_idx, _) = apply_respawn(&mut world, &mut pool, respawn);
+        let (player, _) = apply_respawn(&mut world, &mut pool, respawn);
         assert_eq!(world.room_tile_x, 32);
         assert_eq!(world.room_tile_y, 16);
-        let e = pool.get(player_idx.unwrap()).unwrap();
+        let e = pool.get(player.unwrap().0).unwrap();
         assert_eq!((e.x, e.y), (12.0, 34.0));
     }
 }

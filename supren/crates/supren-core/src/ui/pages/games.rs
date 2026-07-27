@@ -10,7 +10,7 @@ use supren_games::GameId;
 
 use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
 
-// 15 rows (14 games + Back) need tighter spacing to fit above HINT
+// 16 rows (15 games + Back) need tighter spacing to fit above HINT
 // (17px rows instead of 18px — one more than fits at the old spacing
 // within DISPLAY_HEIGHT=320).
 matrix_gui::free_form_region!(
@@ -30,7 +30,8 @@ matrix_gui::free_form_region!(
     (BTN_JOB, 20, 215, 200, 17),
     (BTN_PICOZELDA, 20, 232, 200, 17),
     (BTN_BLOODMOON, 20, 249, 200, 17),
-    (BTN_BACK, 20, 268, 200, 14),
+    (BTN_FISSURE_BLADE, 20, 266, 200, 17),
+    (BTN_BACK, 20, 283, 200, 14),
     (HINT, 0, 300, 240, 20),
 );
 
@@ -44,7 +45,7 @@ pub enum Dest {
 /// `None` if nothing was selected this frame.
 pub fn render<'a, D>(
     ui: &mut Ui<'a, D, Rgb565>,
-    focus_state: &'a mut FocusState<15>,
+    focus_state: &'a mut FocusState<16>,
 ) -> Option<Dest>
 where
     D: DrawTarget<Color = Rgb565>,
@@ -113,6 +114,12 @@ where
         .is_clicked()
     {
         return Some(Dest::Game(GameId::BloodMoon));
+    }
+    if ui
+        .add(Button::new(BTN_FISSURE_BLADE, "Fissure Blade"))
+        .is_clicked()
+    {
+        return Some(Dest::Game(GameId::FissureBlade));
     }
     if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
         return Some(Dest::Back);

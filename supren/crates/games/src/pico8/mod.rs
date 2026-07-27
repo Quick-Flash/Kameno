@@ -61,6 +61,46 @@ pub trait Pico8 {
     /// Draw a filled circle.
     fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32);
 
+    /// Draw a filled ellipse defined by its bounding box. PICO-8's `ovalfill()`.
+    fn ovalfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
+        let _ = (x0, y0, x1, y1, col);
+    }
+
+    /// Draw an outlined circle. PICO-8's `circ()`. Default implementation
+    /// uses Bresenham's midpoint algorithm via `pset` (which itself delegates
+    /// to `rectfill(x,y,x,y,col)`), so any impl that provides `rectfill`
+    /// gets a working `circ` for free; `Pico8Screen` overrides this with a
+    /// faster cam-offset-aware version.
+    fn circ(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
+        if r < 0 {
+            return;
+        }
+        if r == 0 {
+            self.pset(cx, cy, col);
+            return;
+        }
+        let mut x = r;
+        let mut y = 0i32;
+        let mut d = 1 - r;
+        while x >= y {
+            self.pset(cx + x, cy + y, col);
+            self.pset(cx - x, cy + y, col);
+            self.pset(cx + x, cy - y, col);
+            self.pset(cx - x, cy - y, col);
+            self.pset(cx + y, cy + x, col);
+            self.pset(cx - y, cy + x, col);
+            self.pset(cx + y, cy - x, col);
+            self.pset(cx - y, cy - x, col);
+            y += 1;
+            if d <= 0 {
+                d += 2 * y + 1;
+            } else {
+                x -= 1;
+                d += 2 * (y - x) + 1;
+            }
+        }
+    }
+
     /// Draw a single pixel.
     fn pset(&mut self, x: i32, y: i32, col: i32) {
         self.rectfill(x, y, x, y, col);

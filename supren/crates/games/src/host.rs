@@ -112,6 +112,7 @@ pub enum PendingGameData {
     BalmungSave(BalmungSaveData),
     PicoZeldaSave(crate::picozelda::game::PicoZeldaSaveData),
     BloodMoonSave(crate::blood_moon::game::BloodMoonSaveSlots),
+    FissureBladeSave(crate::fissure_blade::save::FissureBladeSaveData),
 }
 
 // ── PersistedGames ───────────────────────────────────────────────────
@@ -134,6 +135,7 @@ struct PersistedGames {
     just_one_boss: crate::just_one_boss::session::JustOneBossPersisted,
     picozelda: crate::picozelda::game::PicoZeldaSaveData,
     blood_moon: crate::blood_moon::game::BloodMoonSaveSlots,
+    fissure_blade: crate::fissure_blade::save::FissureBladeSaveData,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -164,6 +166,7 @@ enum ActiveGame {
     JustOneBoss(crate::just_one_boss::session::JustOneBossLive),
     PicoZelda(crate::picozelda::PicoZeldaLive),
     BloodMoon(crate::blood_moon::BloodMoonLive),
+    FissureBlade(crate::fissure_blade::FissureBladeLive),
 }
 
 impl ActiveGame {
@@ -185,6 +188,7 @@ impl ActiveGame {
             Self::JustOneBoss(l) => l.stamp(),
             Self::PicoZelda(l) => l.stamp(),
             Self::BloodMoon(l) => l.stamp(),
+            Self::FissureBlade(l) => l.stamp(),
             Self::None => 0,
         }
     }
@@ -399,6 +403,25 @@ impl GamesHost {
         }
     }
 
+    // -- Fissure Blade --
+    pub fn set_fissure_blade_save(
+        &mut self,
+        save: crate::fissure_blade::save::FissureBladeSaveData,
+    ) {
+        self.persisted.fissure_blade = save;
+    }
+    pub fn take_pending_fissure_blade_save(
+        &mut self,
+    ) -> Option<crate::fissure_blade::save::FissureBladeSaveData> {
+        if let ActiveGame::FissureBlade(live) = &mut self.active {
+            let save = live.take_pending_save()?;
+            self.persisted.fissure_blade = save;
+            Some(save)
+        } else {
+            None
+        }
+    }
+
     /// Feed one game's persisted data (loaded from flash at startup, or
     /// after a profile switch) into the matching slot. The one entry
     /// point the display task needs, regardless of which game the data
@@ -417,6 +440,7 @@ impl GamesHost {
             PendingGameData::BalmungSave(v) => self.set_balmung_save(v),
             PendingGameData::PicoZeldaSave(v) => self.set_picozelda_save(v),
             PendingGameData::BloodMoonSave(v) => self.set_blood_moon_save(v),
+            PendingGameData::FissureBladeSave(v) => self.set_fissure_blade_save(v),
         }
     }
 
@@ -458,6 +482,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_blood_moon_save() {
             return Some(PendingGameData::BloodMoonSave(v));
+        }
+        if let Some(v) = self.take_pending_fissure_blade_save() {
+            return Some(PendingGameData::FissureBladeSave(v));
         }
         None
     }
@@ -568,6 +595,9 @@ impl GamesHost {
             GameId::BloodMoon => ActiveGame::BloodMoon(crate::blood_moon::BloodMoonLive::new(
                 &self.persisted.blood_moon,
             )),
+            GameId::FissureBlade => ActiveGame::FissureBlade(
+                crate::fissure_blade::FissureBladeLive::new(&self.persisted.fissure_blade),
+            ),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -605,6 +635,7 @@ impl GamesHost {
             ActiveGame::JustOneBoss(live) => live.is_frozen(),
             ActiveGame::PicoZelda(live) => live.is_frozen(),
             ActiveGame::BloodMoon(live) => live.is_frozen(),
+            ActiveGame::FissureBlade(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -626,6 +657,7 @@ impl GamesHost {
             ActiveGame::JustOneBoss(live) => live.visual_key(now_ms),
             ActiveGame::PicoZelda(live) => live.visual_key(now_ms),
             ActiveGame::BloodMoon(live) => live.visual_key(now_ms),
+            ActiveGame::FissureBlade(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -648,7 +680,8 @@ impl GamesHost {
             ActiveGame::Celeste(_)
             | ActiveGame::Celeste2(_)
             | ActiveGame::PicoZelda(_)
-            | ActiveGame::BloodMoon(_) => {
+            | ActiveGame::BloodMoon(_)
+            | ActiveGame::FissureBlade(_) => {
                 let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 (geo.origin_y, geo.origin_y + geo.scaled_h)
             }
@@ -713,6 +746,7 @@ impl GamesHost {
             ActiveGame::JustOneBoss(live) => live.handle_input(c),
             ActiveGame::PicoZelda(live) => live.handle_input(c),
             ActiveGame::BloodMoon(live) => live.handle_input(c),
+            ActiveGame::FissureBlade(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -769,6 +803,7 @@ impl GamesHost {
             ActiveGame::JustOneBoss(live) => live.tick(now_ms, &mut self.persisted.just_one_boss),
             ActiveGame::PicoZelda(live) => live.tick(now_ms),
             ActiveGame::BloodMoon(live) => live.tick(now_ms),
+            ActiveGame::FissureBlade(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         if self.active.game_stamp() != stamp_before {
@@ -1053,6 +1088,32 @@ impl GamesHost {
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
             ActiveGame::BloodMoon(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
+            ActiveGame::FissureBlade(live) => {
                 let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
                     draw_letterbox_borders(
@@ -1371,6 +1432,31 @@ impl GamesHost {
                 live.draw(target);
                 true
             }
+            ActiveGame::FissureBlade(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
+                );
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                true
+            }
             _ => false,
         }
     }
@@ -1521,14 +1607,22 @@ mod enter_game_tests {
 #[cfg(test)]
 mod size_diag_tests {
     /// `ActiveGame` is a plain (non-`Box`ed) enum, so its size is its
-    /// largest variant's size — currently `BalmungLive` (~49 KB,
-    /// dominated by `Tic80State`'s owned, mutable copy of the world map,
-    /// ~32 KB — necessarily owned since it's mutated at runtime, can't
-    /// just borrow the static source). For comparison, `ArdyniaLive` is
-    /// ~1.8 KB. This matters because `ActiveGame` is embedded directly
-    /// (not boxed) in `GamesHost`, itself a field of `UiRenderer` — a
-    /// local held across `.await` points in `display_task`, so this
-    /// size is baked into that task's statically-sized future. A crash
+    /// largest variant's size — currently `FissureBladeGame` (~49 KB:
+    /// EntityPool 240 × 64 B = 15 KB, World maps 17 KB, ParticlePool
+    /// 11 KB, PlayerData ~76 B, misc). `BalmungLive` (~49 KB) is
+    /// similar. For comparison, `ArdyniaLive` is ~1.8 KB.
+    ///
+    /// `PlayerData` is held by `FissureBladeGame` directly (not in
+    /// `EntityKind`) to keep `Entity` small; `BossData` stays in the
+    /// pool (removing it saves negligible space vs. the refactor cost).
+    ///
+    /// TODO: investigate BalmungLive's ~49 KB footprint — it may have
+    /// similar opportunities to reduce its largest data structures.
+    ///
+    /// This matters because `ActiveGame` is embedded directly (not
+    /// boxed) in `GamesHost`, itself a field of `UiRenderer` — a local
+    /// held across `.await` points in `display_task`, so this size is
+    /// baked into that task's statically-sized future. A crash
     /// investigation (see `project-balmung-draw-side-effects` memory)
     /// found that constructing this value through a named local (rather
     /// than directly into its final resting place) causes a silent
@@ -1538,8 +1632,8 @@ mod size_diag_tests {
     fn active_game_size_is_known_and_bounded() {
         let size = core::mem::size_of::<super::ActiveGame>();
         assert!(
-            size < 60_000,
-            "ActiveGame grew to {size} bytes (was ~50,136, dominated by BalmungLive) — see this test's own doc comment"
+            size < 54_000,
+            "ActiveGame grew to {size} bytes (was ~50 KB, FissureBladeGame and BalmungLive are similar in size) — see this test's own doc comment"
         );
     }
 }

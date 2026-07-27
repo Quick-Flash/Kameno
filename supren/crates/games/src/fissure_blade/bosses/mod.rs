@@ -45,6 +45,8 @@
 //! halves on its own explicit timeline instead (none currently do).
 
 pub mod ape;
+pub mod sword;
+pub mod wizard;
 
 use super::Difficulty;
 use super::entity::{
@@ -66,6 +68,8 @@ pub struct BossData {
     pub state: u8,
     /// `go(boss)`'s one-shot startup delay. `-1` once it has fired.
     go_wait: i32,
+    /// `name` argument to `create_boss` — shown in the boss healthbar.
+    pub name: &'static str,
 }
 
 impl BossData {
@@ -123,6 +127,7 @@ pub fn create_boss(
     hp: f32,
     bodyblock_size: f32,
     collider_size: f32,
+    name: &'static str,
 ) -> Option<(EntityIdx, BossSpawnEvents)> {
     save.can_leave_room = false;
     let mut e = Entity::new(x, y, spr).with_draw_mode(draw_mode);
@@ -135,6 +140,7 @@ pub fn create_boss(
         dying: false,
         state: 0,
         go_wait: 60,
+        name,
     });
     let boss_idx = pool.spawn(e)?;
     let body_block = super::entity::create_enemy_bodyblock(pool, boss_idx, bodyblock_size, 4.0)?;
@@ -974,6 +980,7 @@ mod tests {
             600.0,
             8.0,
             9.0,
+            "",
         )
         .unwrap();
         assert!(!save.can_leave_room);
@@ -1000,6 +1007,7 @@ mod tests {
             600.0,
             8.0,
             9.0,
+            "",
         )
         .unwrap();
         let mut slash = Entity::new(64.0, 64.0, 104);
@@ -1029,6 +1037,7 @@ mod tests {
             600.0,
             8.0,
             9.0,
+            "",
         )
         .unwrap();
         let mut proj = Entity::new(64.0, 64.0, 0);
@@ -1063,6 +1072,7 @@ mod tests {
             15.0,
             8.0,
             9.0,
+            "",
         )
         .unwrap();
         let mut slash = Entity::new(64.0, 64.0, 104);
@@ -1096,6 +1106,7 @@ mod tests {
             5.0,
             8.0,
             9.0,
+            "",
         )
         .unwrap();
         let mut slash = Entity::new(64.0, 64.0, 104);
@@ -1133,6 +1144,7 @@ mod tests {
             10.0,
             8.0,
             9.0,
+            "",
         )
         .unwrap();
         if let EntityKind::Boss(bd) = &mut pool.get_mut(boss_idx).unwrap().kind {
@@ -1161,6 +1173,7 @@ mod tests {
             dying: false,
             state: 0,
             go_wait: 60,
+            name: "",
         };
         let mut fires = 0;
         for _ in 0..65 {

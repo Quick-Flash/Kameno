@@ -41,6 +41,7 @@ use postcard::experimental::max_size::MaxSize;
 use crate::ardynia::state::ArdyniaSaveData;
 use crate::balmung::save::BalmungSaveData;
 use crate::blood_moon::game::BloodMoonSaveSlots;
+use crate::fissure_blade::save::FissureBladeSaveData;
 use crate::picozelda::game::PicoZeldaSaveData;
 use crate::{
     ArduventureSaveSlots, BlockDudeProgress, Celeste2SaveSlots, CelesteSaveSlots, HighScores,
@@ -77,6 +78,8 @@ pub const BALMUNG_SAVE_SIZE: usize = BalmungSaveData::POSTCARD_MAX_SIZE;
 pub const PICOZELDA_SAVE_SIZE: usize = PicoZeldaSaveData::POSTCARD_MAX_SIZE;
 /// `blood_moon::game::BloodMoonSaveSlots` (`BLOOD_MOON_SAVE_KEY`).
 pub const BLOOD_MOON_SAVE_SIZE: usize = BloodMoonSaveSlots::POSTCARD_MAX_SIZE;
+/// `fissure_blade::save::FissureBladeSaveData` (`FISSURE_BLADE_SAVE_KEY`).
+pub const FISSURE_BLADE_SAVE_SIZE: usize = FissureBladeSaveData::POSTCARD_MAX_SIZE;
 
 /// Sum of every game-data key's `aligned()` worst-case flash footprint —
 /// add this to `supren_core::settings::ESTIMATED_STORAGE_USAGE` for the
@@ -96,7 +99,8 @@ pub const ESTIMATED_GAME_DATA_FLASH_USAGE: usize = aligned(HIGH_SCORES_SIZE) * 6
     + aligned(ARDYNIA_SAVE_SIZE)
     + aligned(BALMUNG_SAVE_SIZE)
     + aligned(PICOZELDA_SAVE_SIZE)
-    + aligned(BLOOD_MOON_SAVE_SIZE);
+    + aligned(BLOOD_MOON_SAVE_SIZE)
+    + aligned(FISSURE_BLADE_SAVE_SIZE);
 
 /// Largest single serialized size among all game-data entities — used by
 /// `supren`'s `tasks/storage.rs` to size its flash write scratch buffer
@@ -120,7 +124,7 @@ pub const LARGEST_GAME_DATA_ENTITY_SIZE: usize = max(
             max(ARDUVENTURE_SAVE_SIZE, CELESTE2_SAVES_SIZE),
             max(ARDYNIA_SAVE_SIZE, BALMUNG_SAVE_SIZE),
         ),
-        max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE),
+        max(max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE), FISSURE_BLADE_SAVE_SIZE),
     ),
 );
 
@@ -355,5 +359,27 @@ mod tests {
             slots: [Some(save); BLOOD_MOON_SAVE_SLOTS],
         };
         assert!(postcard_len(&val) <= BLOOD_MOON_SAVE_SIZE);
+    }
+
+    #[test]
+    fn fissure_blade_save_fits_max_size() {
+        use crate::fissure_blade::save::FissureBladeSaveData;
+        let val = FissureBladeSaveData {
+            current_hp: i16::MAX,
+            max_hp: i16::MAX,
+            ammo: u8::MAX,
+            max_num_heals: u8::MAX,
+            num_heals: u8::MAX,
+            beat_boss_1: true,
+            beat_boss_2: true,
+            beat_boss_3: true,
+            beat_boss_3_phase2: true,
+            checkpoint_x: i16::MAX,
+            checkpoint_y: i16::MAX,
+            checkpoint_map_x: i16::MAX,
+            checkpoint_map_y: i16::MAX,
+            can_leave_room: true,
+        };
+        assert!(postcard_len(&val) <= FISSURE_BLADE_SAVE_SIZE);
     }
 }

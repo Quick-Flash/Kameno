@@ -221,6 +221,7 @@ pub fn create_ape_boss(
         800.0,
         8.0,
         9.0,
+        "dhriti, mechanical ape",
     )?;
     let mut ape = ApeBoss {
         boss_idx,

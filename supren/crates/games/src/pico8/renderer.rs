@@ -600,6 +600,66 @@ impl Pico8 for Pico8Screen<'_> {
         }
     }
 
+    fn ovalfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
+        let x0 = x0 - self.state.cam_x;
+        let y0 = y0 - self.state.cam_y;
+        let x1 = x1 - self.state.cam_x;
+        let y1 = y1 - self.state.cam_y;
+        let c = col as u8;
+        let (xl, xr) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        let (yt, yb) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        if xl == xr || yt == yb {
+            self.hline(xl, xr, (yt + yb) / 2, c);
+            return;
+        }
+        let cx = (xl + xr) as f32 * 0.5;
+        let cy = (yt + yb) as f32 * 0.5;
+        let rx = (xr - xl) as f32 * 0.5;
+        let ry = (yb - yt) as f32 * 0.5;
+        for y in yt..=yb {
+            let dy = y as f32 - cy;
+            let t = 1.0 - (dy * dy) / (ry * ry);
+            if t <= 0.0 {
+                continue;
+            }
+            let xw = (rx * libm::sqrtf(t)) as i32;
+            self.hline(cx as i32 - xw, cx as i32 + xw, y, c);
+        }
+    }
+
+    fn circ(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
+        let cx = cx - self.state.cam_x;
+        let cy = cy - self.state.cam_y;
+        let c = col as u8;
+        if r < 0 {
+            return;
+        }
+        if r == 0 {
+            self.set_pixel(cx, cy, c);
+            return;
+        }
+        let mut x = r;
+        let mut y = 0i32;
+        let mut d = 1 - r;
+        while x >= y {
+            self.set_pixel(cx + x, cy + y, c);
+            self.set_pixel(cx - x, cy + y, c);
+            self.set_pixel(cx + x, cy - y, c);
+            self.set_pixel(cx - x, cy - y, c);
+            self.set_pixel(cx + y, cy + x, c);
+            self.set_pixel(cx - y, cy + x, c);
+            self.set_pixel(cx + y, cy - x, c);
+            self.set_pixel(cx - y, cy - x, c);
+            y += 1;
+            if d <= 0 {
+                d += 2 * y + 1;
+            } else {
+                x -= 1;
+                d += 2 * (y - x) + 1;
+            }
+        }
+    }
+
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         let mut x0 = x0 - self.state.cam_x;
         let mut y0 = y0 - self.state.cam_y;
