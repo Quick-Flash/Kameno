@@ -502,14 +502,6 @@ pub fn update_player(
         e.y = e.y.clamp(0.0, 128.0);
     }
 
-    let (frames, speed, next) = anim_table(pd.anim_state);
-    let (spr, completed) =
-        entity::animate_tick(frames, speed, &mut pd.anim_frame, &mut pd.anim_tic);
-    e.spr = spr;
-    if completed && let Some(next_state) = next {
-        change_animation(pd, next_state, true);
-    }
-
     if let Some(slot) = pool.get_mut(player_idx) {
         *slot = e;
     }
@@ -527,11 +519,44 @@ fn update_slash_obj(pool: &mut EntityPool, slash_idx: EntityIdx, parent_x: f32, 
     if !slot.active {
         return;
     }
-    let EntityKind::SlashObj(mut sd) = slot.kind else {
+    let EntityKind::SlashObj(sd) = slot.kind else {
         return;
     };
     slot.x = parent_x + sd.offset_x;
     slot.y = parent_y + sd.offset_y;
+}
+
+/// `animate_all()`'s player and slash-object entries run after collisions.
+pub fn animate_player_objects(
+    pool: &mut EntityPool,
+    player_idx: Option<EntityIdx>,
+    player_data: &mut Option<PlayerData>,
+) {
+    if let (Some(idx), Some(pd)) = (player_idx, player_data.as_mut())
+        && let Some(e) = pool.get_mut(idx)
+    {
+        let (frames, speed, next) = anim_table(pd.anim_state);
+        let (spr, completed) =
+            entity::animate_tick(frames, speed, &mut pd.anim_frame, &mut pd.anim_tic);
+        e.spr = spr;
+        if completed && let Some(next_state) = next {
+            change_animation(pd, next_state, true);
+            e.spr = anim_table(next_state).0[0];
+        }
+        animate_slash(pool, pd.slash_obj);
+    }
+}
+
+fn animate_slash(pool: &mut EntityPool, slash_idx: EntityIdx) {
+    let Some(slot) = pool.get_mut(slash_idx) else {
+        return;
+    };
+    if !slot.active {
+        return;
+    }
+    let EntityKind::SlashObj(mut sd) = slot.kind else {
+        return;
+    };
     let (spr, _) = entity::animate_tick(
         &SLASH_OBJ_FRAMES,
         SLASH_ANIM_SPEED,
@@ -632,11 +657,38 @@ fn tick_death_sequence(pd: &mut PlayerData, save: &mut FissureBladeSaveData) -> 
         }
         2 => {
             ev.camera_flash = Some((7, 5));
-            ev.respawn = Some(RespawnTarget {
-                map_x: save.checkpoint_map_x,
-                map_y: save.checkpoint_map_y,
-                entry_x: save.checkpoint_x as f32,
-                entry_y: save.checkpoint_y as f32,
+            // `map_x,map_y = plr_stats.checkpoint_map_x, plr_stats.
+            // checkpoint_map_y` in the source, unconditionally — safe
+            // there only because the starting room's own checkpoint tile
+            // sits right at the spawn point, so `checkpoint_x/y` (the
+            // "never checkpointed" `(0,0)` sentinel from `reset_plr_
+            // stats`) gets overwritten with a real value within the
+            // first few frames of real play, before death is reachable.
+            // This port can't rely on that same timing (the title screen
+            // alone delays real gameplay by several frames), so dying
+            // before ever touching a real checkpoint falls back to the
+            // same true starting room `FissureBladeGame::new()` uses,
+            // instead of respawning into room (0,0) -- a room with no
+            // checkpoint in it at all.
+            let never_checkpointed = save.checkpoint_x == 0 && save.checkpoint_y == 0;
+            // Source `deal(..., "entry_x,entry_y,can_leave_room", ... true)`
+            // unlocks room exits when death respawn starts. Without this,
+            // dying during a boss fight leaves checkpoint room locked.
+            save.can_leave_room = true;
+            ev.respawn = Some(if never_checkpointed {
+                RespawnTarget {
+                    map_x: 0,
+                    map_y: 48,
+                    entry_x: 64.0,
+                    entry_y: 64.0,
+                }
+            } else {
+                RespawnTarget {
+                    map_x: save.checkpoint_map_x,
+                    map_y: save.checkpoint_map_y,
+                    entry_x: save.checkpoint_x as f32,
+                    entry_y: save.checkpoint_y as f32,
+                }
             });
             pd.death_wait = 3;
             pd.death_step = 3;
@@ -1055,6 +1107,7 @@ mod tests {
     #[test]
     fn death_sequence_reaches_respawn_then_load_level() {
         let mut save = FissureBladeSaveData::new_game();
+        save.can_leave_room = false;
         save.checkpoint_map_x = 32;
         save.checkpoint_map_y = 16;
         save.checkpoint_x = 12;
@@ -1106,6 +1159,51 @@ mod tests {
         }
         assert!(saw_respawn, "must reach the respawn step");
         assert!(saw_load, "must reach load_level");
+        assert!(save.can_leave_room, "death respawn must unlock room exits");
+    }
+
+    #[test]
+    fn death_before_any_checkpoint_respawns_at_the_real_starting_room() {
+        // `checkpoint_x/y` still at their fresh-save sentinel (0, 0) --
+        // dying here must not respawn into room (0,0), which has no
+        // checkpoint tile in it at all.
+        let mut save = FissureBladeSaveData::new_game();
+        let mut pd = PlayerData {
+            anim_state: PlayerAnim::Idle,
+            anim_frame: 1,
+            anim_tic: 0,
+            heal_charge_time: 0,
+            hurt_time: 0,
+            iframes: 0,
+            trail_interval: 0,
+            slash_index: 1,
+            atk_cooldown: 0,
+            atk_time: 0,
+            dash_time: 0,
+            dash_cooldown: 0,
+            dash_x: 0.0,
+            dash_y: 0.0,
+            last_safe_x: 64.0,
+            last_safe_y: 64.0,
+            just_healed: false,
+            just_shot: false,
+            shoot_charge_time: 0,
+            dying: true,
+            death_sequence_active: true,
+            death_step: 0,
+            death_wait: 90,
+            slash_obj: 0,
+        };
+        let mut saw_respawn = false;
+        for _ in 0..130 {
+            let ev = tick_death_sequence(&mut pd, &mut save);
+            if let Some(r) = ev.respawn {
+                saw_respawn = true;
+                assert_eq!((r.map_x, r.map_y), (0, 48));
+                assert_eq!((r.entry_x, r.entry_y), (64.0, 64.0));
+            }
+        }
+        assert!(saw_respawn, "must reach the respawn step");
     }
 
     #[test]

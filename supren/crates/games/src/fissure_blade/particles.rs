@@ -10,8 +10,8 @@
 //! silently reuses the last entry rather than returning `nil`).
 
 use super::entity;
-use crate::pico8::math::{Pico8Rng, p8_cos, p8_rnd, p8_sin};
 use crate::pico8::Pico8;
+use crate::pico8::math::{Pico8Rng, p8_cos, p8_rnd, p8_sin};
 
 pub const PARTICLE_POOL_SIZE: usize = 300;
 pub const TRAIL_POOL_SIZE: usize = 50;
@@ -219,7 +219,7 @@ struct Trail {
     flip: bool,
     /// Remaining frames — decremented each tick; deactivated when `lt < 0`
     /// (matches `new_gameobject`'s own `update_lt`: `lt < 0` not `<= 0`).
-    lt: i32,
+    lt: f32,
     active: bool,
 }
 
@@ -250,8 +250,8 @@ impl TrailPool {
     pub fn update(&mut self) {
         for t in &mut self.pool {
             if t.active {
-                t.lt -= 1;
-                if t.lt < 0 {
+                t.lt -= 1.0;
+                if t.lt < 0.0 {
                     t.active = false;
                 }
             }
@@ -270,7 +270,7 @@ impl TrailPool {
     }
 
     /// `trail:spawn(obj, x, y, lt)`.
-    fn spawn(&mut self, spr: i32, flip: bool, x: f32, y: f32, lt: i32) {
+    fn spawn(&mut self, spr: i32, flip: bool, x: f32, y: f32, lt: f32) {
         let t = self.get_slot();
         *t = Trail {
             x,
@@ -285,6 +285,7 @@ impl TrailPool {
     /// `trail_from_to(obj, x1, y1, x2, y2, num, lt)` — `lt` defaults to `10`
     /// when omitted; trails are placed at evenly-spaced positions between
     /// `(x1,y1)` and `(x2,y2)` with lifetimes proportional to their position.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_to(
         &mut self,
         spr: i32,
@@ -301,7 +302,7 @@ impl TrailPool {
             let kf = k as f32;
             let x = x1 + kf / n * (x2 - x1);
             let y = y1 + kf / n * (y2 - y1);
-            let trail_lt = libm::roundf(lt as f32 * (0.5 + kf / n)) as i32;
+            let trail_lt = lt as f32 * (0.5 + kf / n);
             self.spawn(spr, flip, x, y, trail_lt);
         }
     }
@@ -311,7 +312,7 @@ impl TrailPool {
     /// the 6 pre-computed arm positions from `tick_sword`.
     pub fn sword_trail(&mut self, spr: i32, flip: bool, positions: [(f32, f32); 6], lt: i32) {
         for (x, y) in positions {
-            self.spawn(spr, flip, x, y, lt);
+            self.spawn(spr, flip, x, y, lt as f32);
         }
     }
 }
@@ -364,7 +365,10 @@ mod tests {
         pool.update(); // lt 2→1
         assert!(pool.pool[0].active);
         pool.update(); // lt 1→0 → deactivate
-        assert!(!pool.pool[0].active, "particle must deactivate when lt reaches 0");
+        assert!(
+            !pool.pool[0].active,
+            "particle must deactivate when lt reaches 0"
+        );
     }
 
     #[test]
@@ -393,7 +397,7 @@ mod tests {
     fn trail_update_deactivates_expired() {
         let mut pool = TrailPool::new();
         pool.pool[0] = Trail {
-            lt: 0,
+            lt: 0.0,
             active: true,
             ..Trail::default()
         };

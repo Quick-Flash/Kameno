@@ -202,7 +202,10 @@ impl World {
         room_tile_y: i32,
         entry_x: f32,
         entry_y: f32,
-    ) -> (Option<(EntityIdx, super::player::PlayerData)>, RoomLoadEvents) {
+    ) -> (
+        Option<(EntityIdx, super::player::PlayerData)>,
+        RoomLoadEvents,
+    ) {
         pool.reset(); // `reset()`: `all_game_objects, num_game_objects = {}, 0`.
         // `reset()` also calls `create_enemy_attack_pools()` again on
         // every room load (not just once at cart boot) -- see
@@ -219,8 +222,9 @@ impl World {
 
         let player_idx = player::create_player(pool, entry_x, entry_y);
 
-        for y in 0..data::ROOM_TILES {
-            for x in 0..data::ROOM_TILES {
+        // Preserve source `read_map()` insertion order: x outer, y inner.
+        for x in 0..data::ROOM_TILES {
+            for y in 0..data::ROOM_TILES {
                 let tx = room_tile_x + x as i32;
                 let ty = room_tile_y + y as i32;
                 let cached = self.get_from_cache(tx, ty);

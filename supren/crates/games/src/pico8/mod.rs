@@ -148,6 +148,19 @@ pub trait Pico8 {
     /// Print a string in the PICO-8 font (4-px character advance).
     fn print(&mut self, text: &str, x: i32, y: i32, col: i32);
 
+    /// Print text with an 8-neighbor outline. Default implementation keeps
+    /// compatibility for renderers without a fused text path.
+    fn print_outlined(&mut self, text: &str, x: i32, y: i32, col: i32, outline_col: i32) {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if dx != 0 || dy != 0 {
+                    self.print(text, x + dx, y + dy, outline_col);
+                }
+            }
+        }
+        self.print(text, x, y, col);
+    }
+
     /// Draw a region of the tile map.
     /// `mx,my`: map cell origin. `tx,ty`: screen pixel origin.
     /// `mw,mh`: region size in cells. `mask`: flag filter.

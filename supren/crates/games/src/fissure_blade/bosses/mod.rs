@@ -48,6 +48,20 @@ pub mod ape;
 pub mod sword;
 pub mod wizard;
 
+#[derive(Clone, Copy, Debug)]
+pub struct ParticleBurstSpec {
+    pub x: f32,
+    pub y: f32,
+    pub num: u8,
+    pub min_speed: f32,
+    pub max_speed: f32,
+    pub drag: f32,
+    pub radius: f32,
+    pub radius_fade: f32,
+    pub color: u8,
+    pub lifetime: i32,
+}
+
 use super::Difficulty;
 use super::entity::{
     Collider, DrawMode, Entity, EntityIdx, EntityKind, EntityPool, clamp_vec_to_length, layer,
@@ -255,6 +269,7 @@ pub struct BossFinishEvents {
     pub camera_flash: Option<(u8, i32)>,
     pub camera_shake: Option<f32>,
     pub stop_music: bool,
+    pub bg_color: Option<i32>,
 }
 
 /// `show_boss_finish_on_death(boss)` — called every frame for a dying
@@ -287,6 +302,7 @@ pub fn show_boss_finish_on_death(
         camera_flash: Some((7, 5)),
         camera_shake: Some(0.4),
         stop_music: true,
+        bg_color: Some(-1),
     })
 }
 
@@ -910,7 +926,7 @@ pub fn create_fake_boss(
 ) -> (Option<EntityIdx>, bool) {
     let mut e = Entity::new(x, y, 60);
     e.flip = true;
-    e.kind = EntityKind::Deco;
+    e.kind = EntityKind::FakeBoss { frame: 0, tic: 0 };
     let idx = pool.spawn(e);
     (idx, !noflash)
 }

@@ -18,14 +18,14 @@
 //! instead of 6 orbiting projectiles.
 
 use super::super::Difficulty;
-use super::super::entity::{self, layer, DrawMode, EntityIdx, EntityKind, EntityPool};
+use super::super::entity::{self, DrawMode, EntityIdx, EntityKind, EntityPool, layer};
 use super::super::save::FissureBladeSaveData;
 use super::{
-    AttackPools, Axis, BossData, BossDeathEvents, BossFinishEvents, BossHitEvents,
-    BossSpawnEvents, ExplosionEvents, MAX_PENDING_EXPLOSIONS, PendingExplosions, ProjectileData,
-    RadialMotion, shoot_arena_laser, shoot_projectile, warn_and_explode_circle,
+    AttackPools, Axis, BossData, BossDeathEvents, BossFinishEvents, BossHitEvents, BossSpawnEvents,
+    ExplosionEvents, MAX_PENDING_EXPLOSIONS, PendingExplosions, ProjectileData, RadialMotion,
+    shoot_arena_laser, shoot_projectile, warn_and_explode_circle,
 };
-use crate::pico8::math::{p8_flr_i, p8_rnd, Pico8Rng};
+use crate::pico8::math::{Pico8Rng, p8_flr_i, p8_rnd};
 
 const MAX_CHAINED_STEPS: u8 = 32;
 
@@ -42,20 +42,16 @@ enum WizAnim {
 /// `speed` = frames per sprite tick; `next_state` = `Some` if this
 /// animation auto-transitions to another on completion.
 fn wiz_anim_table(a: WizAnim) -> (&'static [i32], u8, Option<WizAnim>) {
+    // `add_animation`'s own default `max_tic` (speed) is 3, not 6, when
+    // omitted -- only "tp" passes an explicit speed in the source.
     match a {
-        WizAnim::Idle => (&[44, 45, 46, 47, 48, 49, 50, 51], 6, None),
+        WizAnim::Idle => (&[44, 45, 46, 47, 48, 49, 50, 51], 3, None),
         WizAnim::Tp => (&[52, 53, 54], 3, Some(WizAnim::Flame)),
-        WizAnim::Flame => (&[55, 56, 57, 58, 59], 6, None),
+        WizAnim::Flame => (&[55, 56, 57, 58, 59], 3, None),
     }
 }
 
-fn change_anim(
-    state: &mut WizAnim,
-    frame: &mut u8,
-    tic: &mut u8,
-    new: WizAnim,
-    reset: bool,
-) {
+fn change_anim(state: &mut WizAnim, frame: &mut u8, tic: &mut u8, new: WizAnim, reset: bool) {
     *state = new;
     if reset {
         *frame = 0;
@@ -172,6 +168,7 @@ pub struct WizardBoss {
 pub struct WizardBossEvents {
     pub particle_charge: Option<(f32, f32, u8)>,
     pub particle_burst: Option<(f32, f32, u8)>,
+    pub particle_burst_ex: Option<super::ParticleBurstSpec>,
     pub sfx: Option<u8>,
     pub camera_shake: Option<(f32, bool)>,
     pub explosions: heapless::Vec<ExplosionEvents, MAX_PENDING_EXPLOSIONS>,
@@ -193,7 +190,21 @@ pub fn create_wizard_boss(
     if save.beat_boss_2 {
         return None;
     }
-    let (boss_idx, ev) = super::create_boss(pool, save, x, y, 44, DrawMode::Big8Scaled2x, 825.0, 7.0, 7.0, "shriv, the living weapon")?;
+    // `create_boss(x, y, 44, 2, 825, "shriv, the living weapon", 7)` --
+    // `collider_size` is omitted, defaulting to 9 in the source, not a
+    // copy of `bodyblock_size` (7).
+    let (boss_idx, ev) = super::create_boss(
+        pool,
+        save,
+        x,
+        y,
+        44,
+        DrawMode::Big8Scaled2x,
+        825.0,
+        7.0,
+        9.0,
+        "shriv, the living weapon",
+    )?;
     Some((
         WizardBoss {
             boss_idx,
@@ -211,11 +222,7 @@ pub fn create_wizard_boss(
 // ── Hit / die ─────────────────────────────────────────────────────────
 
 /// `boss:die()`: `beat_boss_2 = true; boss_death(boss)`.
-pub fn wizard_die(
-    save: &mut FissureBladeSaveData,
-    boss_x: f32,
-    boss_y: f32,
-) -> BossDeathEvents {
+pub fn wizard_die(save: &mut FissureBladeSaveData, boss_x: f32, boss_y: f32) -> BossDeathEvents {
     save.beat_boss_2 = true;
     super::boss_death(save, boss_x, boss_y)
 }
@@ -302,7 +309,16 @@ pub fn tick_wizard_boss(
             wiz.attack.wait -= 1;
             break;
         }
-        let finished = tick_attack_step(pool, pools, wiz, &boss_entity, boss_data, player_pos, rng, &mut ev);
+        let finished = tick_attack_step(
+            pool,
+            pools,
+            wiz,
+            &boss_entity,
+            boss_data,
+            player_pos,
+            rng,
+            &mut ev,
+        );
         if finished {
             start_next_attack(pool, wiz, boss_data);
         }
@@ -319,7 +335,16 @@ pub fn tick_wizard_boss(
         e.spr = spr;
     }
     if completed && let Some(next_state) = next {
-        change_anim(&mut wiz.anim_state, &mut wiz.anim_frame, &mut wiz.anim_tic, next_state, true);
+        change_anim(
+            &mut wiz.anim_state,
+            &mut wiz.anim_frame,
+            &mut wiz.anim_tic,
+            next_state,
+            true,
+        );
+        if let Some(e) = pool.get_mut(wiz.boss_idx) {
+            e.spr = wiz_anim_table(next_state).0[0];
+        }
     }
 
     ev.explosions = super::tick_pending_explosions(pool, pools, &mut wiz.pending_explosions);
@@ -347,17 +372,22 @@ fn tick_attack_step(
     ev: &mut WizardBossEvents,
 ) -> bool {
     match wiz.attack.attack {
-        WizAttack::TeleportToEdge
-        | WizAttack::TeleportToEdge2
-        | WizAttack::TeleportToEdge3 => {
+        WizAttack::TeleportToEdge | WizAttack::TeleportToEdge2 | WizAttack::TeleportToEdge3 => {
             tick_teleport_to_edge(pool, wiz, boss_entity, rng, ev)
         }
         WizAttack::ProjectileVolley | WizAttack::ProjectileVolley2 => {
             tick_projectile_volley(pool, pools, wiz, boss_entity, boss_data, player_pos, ev)
         }
-        WizAttack::ExplosionVolley => {
-            tick_explosion_volley(pool, pools, wiz, boss_entity, boss_data, player_pos, rng, ev)
-        }
+        WizAttack::ExplosionVolley => tick_explosion_volley(
+            pool,
+            pools,
+            wiz,
+            boss_entity,
+            boss_data,
+            player_pos,
+            rng,
+            ev,
+        ),
         WizAttack::TeleportToCenter => tick_teleport_to_center(pool, wiz, boss_entity, ev),
         WizAttack::RadialProjectiles => {
             tick_radial_projectiles(pool, pools, wiz, boss_entity, boss_data, rng, ev)
@@ -392,7 +422,13 @@ fn run_teleport_seq(
         }
         1 => {
             ev.particle_charge = Some((bx, by, 1));
-            change_anim(&mut wiz.anim_state, &mut wiz.anim_frame, &mut wiz.anim_tic, WizAnim::Tp, true);
+            change_anim(
+                &mut wiz.anim_state,
+                &mut wiz.anim_frame,
+                &mut wiz.anim_tic,
+                WizAnim::Tp,
+                true,
+            );
             wiz.attack.step = 2;
             wiz.attack.wait = 30;
             false
@@ -412,8 +448,25 @@ fn run_teleport_seq(
             // step 3: arrive
             ev.camera_shake = Some((0.3, false));
             ev.sfx = Some(52);
-            ev.particle_burst = Some((tx, ty, 1));
-            change_anim(&mut wiz.anim_state, &mut wiz.anim_frame, &mut wiz.anim_tic, WizAnim::Idle, true);
+            ev.particle_burst_ex = Some(super::ParticleBurstSpec {
+                x: tx,
+                y: ty,
+                num: 10,
+                min_speed: 8.0,
+                max_speed: 12.0,
+                drag: 0.75,
+                radius: 3.0,
+                radius_fade: 0.9,
+                color: 1,
+                lifetime: 10,
+            });
+            change_anim(
+                &mut wiz.anim_state,
+                &mut wiz.anim_frame,
+                &mut wiz.anim_tic,
+                WizAnim::Idle,
+                true,
+            );
             wiz.attack.step = 4;
             wiz.attack.wait = 10;
             // Return true here to signal the outer attack is done — but we need
@@ -475,7 +528,8 @@ fn tick_teleport_to_center(
 //
 // step 0: init locals (num_projs, speed, inter); charge; sfx 53; wait 20
 // step 1: charge; sfx 53; wait 20
-// step 2: shoot k=1..num_projs: shake(0.07); burst; shoot_projectile; wait inter
+// step 2: shoot k=1..num_projs: shake(0.07); burst; shoot_projectile; wait
+//         inter (every shot, including the last one)
 // step 3: wait 45; done
 
 fn tick_projectile_volley(
@@ -513,7 +567,18 @@ fn tick_projectile_volley(
             // Fire one projectile per step-2 pass; loop until pv_k == pv_num
             if wiz.attack.pv_k < wiz.attack.pv_num {
                 ev.camera_shake = Some((0.07, false));
-                ev.particle_burst = Some((bx, by, 8));
+                ev.particle_burst_ex = Some(super::ParticleBurstSpec {
+                    x: bx,
+                    y: by,
+                    num: 10,
+                    min_speed: 8.0,
+                    max_speed: 12.0,
+                    drag: 0.6,
+                    radius: 3.0,
+                    radius_fade: 0.9,
+                    color: 8,
+                    lifetime: 10,
+                });
                 shoot_projectile(
                     pool,
                     pools,
@@ -526,17 +591,26 @@ fn tick_projectile_volley(
                     false,
                 );
                 wiz.attack.pv_k += 1;
-                if wiz.attack.pv_k < wiz.attack.pv_num {
-                    wiz.attack.wait = wiz.attack.pv_inter;
-                    // Stay on step 2 for next projectile
-                } else {
+                // `for k=1,num_projectiles do ...; yield(inter_shot_time)
+                // end; yield(45)` -- the source's own `for` loop yields
+                // `inter_shot_time` after *every* iteration, including the
+                // last one; the closing `yield(45)` is a separate wait on
+                // top of that, not a replacement for it. This used to jump
+                // straight to `wait = 45` on the final shot, silently
+                // dropping the last `inter_shot_time` frames of pause.
+                wiz.attack.wait = wiz.attack.pv_inter;
+                if wiz.attack.pv_k >= wiz.attack.pv_num {
                     wiz.attack.step = 3;
-                    wiz.attack.wait = 45;
                 }
             } else {
                 wiz.attack.step = 3;
                 wiz.attack.wait = 45;
             }
+            false
+        }
+        3 => {
+            wiz.attack.step = 4;
+            wiz.attack.wait = 45;
             false
         }
         _ => true,
@@ -645,8 +719,9 @@ fn tick_explosion_volley(
 // step 1: sfx(45 or 56); charge; wait 30
 // step 2: burst; spawn projectiles or lasers
 //         if normal: sfx 48; wait 30; step 3
-//         if phase2: wait 210; done
-// step 3: wait 210; done
+//         if phase2: wait 210; step 4 (skips step 3 entirely)
+// step 3: wait 210; step 4
+// step 4: done
 
 fn tick_radial_projectiles(
     pool: &mut EntityPool,
@@ -675,13 +750,33 @@ fn tick_radial_projectiles(
             false
         }
         2 => {
-            ev.particle_burst = Some((bx, by, 8));
+            ev.particle_burst_ex = Some(super::ParticleBurstSpec {
+                x: bx,
+                y: by,
+                num: 10,
+                min_speed: 8.0,
+                max_speed: 12.0,
+                drag: 0.75,
+                radius: 3.0,
+                radius_fade: 0.9,
+                color: 8,
+                lifetime: 10,
+            });
             if boss_data.phase2 {
-                let dir = if p8_rnd(rng, 1.0) > 0.5 { Axis::X } else { Axis::Y };
+                let dir = if p8_rnd(rng, 1.0) > 0.5 {
+                    Axis::X
+                } else {
+                    Axis::Y
+                };
                 wiz.attack.rp_laser_dir = dir;
                 shoot_arena_laser(pool, pools, dir, -0.75);
                 shoot_arena_laser(pool, pools, dir, 0.75);
-                wiz.attack.step = 3;
+                // Lands directly on the shared closing `yield(210)`'s
+                // *destination* step (4), not step 3 -- step 3 belongs
+                // only to the non-phase2 branch's own extra `yield(30)`.
+                // See this function's own note below on why step 3 must
+                // not re-check `phase2` once reached.
+                wiz.attack.step = 4;
                 wiz.attack.wait = 210;
             } else {
                 // Spawn 6 radial projectiles at evenly-spaced offsets
@@ -698,13 +793,20 @@ fn tick_radial_projectiles(
                             c.radius = 3.0;
                             c.layer = layer::ENEMY_ATTACK;
                         }
+                        // The source's own `deal(...)` list here omits
+                        // `cx,cy` entirely, so they keep `create_projectile`'s
+                        // pool-default (64,64) -- never (64,56), even though
+                        // the projectile's own spawn position (x,y) is
+                        // (64,56). A genuine source quirk (causes a small
+                        // 1-frame snap once radial motion kicks in),
+                        // preserved rather than "corrected".
                         e.kind = EntityKind::Projectile(ProjectileData {
                             is_player_owned: false,
                             radial: Some(RadialMotion {
                                 radial_dist: 1.0,
                                 d_rad: 0.5,
                                 cx: 64.0,
-                                cy: 56.0,
+                                cy: 64.0,
                                 radial_offset: k as f32 / num_projs as f32,
                             }),
                         });
@@ -717,15 +819,17 @@ fn tick_radial_projectiles(
             false
         }
         3 => {
-            if boss_data.phase2 {
-                // Already at step 3 after the laser wait — done
-                true
-            } else {
-                // After sfx+30 wait, final long wait
-                wiz.attack.step = 4;
-                wiz.attack.wait = 210;
-                false
-            }
+            // Only the non-phase2 path ever reaches this step (the phase2
+            // laser branch jumps straight to step 4's wait from step 2) --
+            // `yield(210)` is unconditional after the `if boss.phase2 ...
+            // else ... end` in the source, so this must NOT re-read
+            // `boss_data.phase2` here: doing so used to let a mid-attack
+            // phase-2 transition (a hit landing during this step's own
+            // 30-frame wait) skip the closing 210-frame wait entirely,
+            // ending the attack ~210 frames early.
+            wiz.attack.step = 4;
+            wiz.attack.wait = 210;
+            false
         }
         _ => true,
     }

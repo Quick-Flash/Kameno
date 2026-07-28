@@ -31,7 +31,9 @@
 
 // ── Raw binary data (embedded at compile time) ─────────────────────────
 
-/// Sprite sheet — 128×64 pixels, 4-bit packed (high nibble = left pixel).
+/// Sprite sheet — 128×64 pixels, raw PICO-8 PNG/cart packing (low nibble =
+/// left pixel). `Pico8Screen::with_raw_cart_gfx` converts this convention at
+/// draw time because shared renderer assets use high-nibble-left packing.
 /// Sprites 0-127 (16 per row, 8 rows).
 pub static GFX_DATA: &[u8; 4096] = include_bytes!("data/gfx.bin");
 
@@ -108,7 +110,7 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
         return 0;
     }
     let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
-    if x & 1 == 0 { byte >> 4 } else { byte & 0x0F }
+    if x & 1 == 0 { byte & 0x0F } else { byte >> 4 }
 }
 
 // ── Flag accessors ─────────────────────────────────────────────────────

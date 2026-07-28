@@ -93,6 +93,12 @@ impl CameraFx {
         }
     }
 
+    /// `camera_fx()` runs after `_draw()` in the source.
+    pub fn tick_frame_end(&mut self, rng: &mut Pico8Rng) {
+        self.tick_shake(rng);
+        self.tick_flash();
+    }
+
     pub fn is_flashing(&self) -> bool {
         self.flashing
     }
@@ -130,15 +136,17 @@ mod tests {
     }
 
     #[test]
-    fn flash_countdown_ends_after_exactly_time_frames() {
+    fn flash_countdown_matches_source_draw_frames() {
         let mut cam = CameraFx::new();
         cam.flash(7, 2);
         assert!(cam.is_flashing());
-        cam.tick_flash(); // countdown 2 -> 1
+        cam.tick_flash(); // source draw rendered countdown 2
         assert!(cam.is_flashing());
-        cam.tick_flash(); // countdown 1 -> 0
+        cam.tick_flash(); // source draw rendered countdown 1
         assert!(cam.is_flashing());
-        cam.tick_flash(); // countdown == 0 -> stop
+        cam.tick_flash(); // source draw rendered countdown 0
+        assert!(!cam.is_flashing());
+        cam.tick_flash();
         assert!(!cam.is_flashing());
     }
 

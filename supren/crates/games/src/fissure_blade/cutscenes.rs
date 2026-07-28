@@ -99,6 +99,15 @@ pub struct CutsceneState {
     /// here since every real line ends in padding/whitespace) falls out
     /// naturally instead of needing special-casing.
     k2: usize,
+    /// The source's `for k2=1,#line,3` loop calls `yield(1)` after
+    /// *every* body execution, including the last — the loop-exit check
+    /// only happens on the following resume. This flags that the reveal
+    /// body has already run for the last time and the next [`tick`] is
+    /// that follow-up resume (no further `txt` change, just the
+    /// loop-exit branch into `yield(#line*1.5)`). Without this, the port
+    /// would fold the final reveal step and the pause-transition into
+    /// one tick, dropping that mandatory trailing `yield(1)` frame.
+    loop_exited: bool,
     wait: i32,
     phase: Phase,
     pub x: f32,
@@ -135,6 +144,7 @@ impl CutsceneState {
             line_idx: 0,
             speaker: 1,
             k2: 1,
+            loop_exited: false,
             wait: 0,
             phase: Phase::Revealing,
             x: 0.0,
@@ -159,6 +169,7 @@ impl CutsceneState {
         (self.x, self.y) = self.locations[si];
         self.color = self.colors[si];
         self.k2 = 1;
+        self.loop_exited = false;
         self.txt_end = 0;
         self.wait = 0;
         self.phase = Phase::Revealing;
@@ -193,15 +204,24 @@ impl CutsceneState {
             return ev;
         };
         match self.phase {
-            Phase::Revealing => {
+            Phase::Revealing if !self.loop_exited => {
+                // `cutscene.txt = sub(line,1,k2+1); yield(1)` — runs for
+                // every iteration, including the last; whether the loop
+                // continues or not is only decided on the *next* resume.
                 self.txt_end = (self.k2 + 1).min(line.text.len());
+                self.wait = 1;
                 if self.k2 + 3 <= line.full_len() {
                     self.k2 += 3;
-                    self.wait = 1;
                 } else {
-                    self.phase = Phase::Pausing;
-                    self.wait = libm::ceilf(line.full_len() as f32 * 1.5) as i32;
+                    self.loop_exited = true;
                 }
+            }
+            Phase::Revealing => {
+                // The resume after the final `yield(1)`: the `for` loop's
+                // condition just failed, so it falls straight through to
+                // `yield(#line*1.5)` with no further `txt` change.
+                self.phase = Phase::Pausing;
+                self.wait = libm::ceilf(line.full_len() as f32 * 1.5) as i32;
             }
             Phase::Pausing => {
                 let next = self.line_idx + 1;
@@ -225,8 +245,9 @@ impl CutsceneState {
 /// this platform's other 5 games use doesn't parse P8SCII control codes
 /// (none of them need to), so rather than teaching the shared renderer
 /// game-specific escape sequences, this draws the same visual result
-/// directly: the text once per neighbor offset in `outline_col`, then
-/// once more centered in `col`.
+/// directly: the text once per neighbor offset in `outline_col`, then once
+/// more centered in `col`. PICO-8 advances newline rows by 6 pixels; calling
+/// `print` once per line preserves that spacing on this renderer.
 pub fn print_outlined(
     screen: &mut impl Pico8,
     text: &str,
@@ -235,14 +256,9 @@ pub fn print_outlined(
     col: i32,
     outline_col: i32,
 ) {
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            if dx != 0 || dy != 0 {
-                screen.print(text, x + dx, y + dy, outline_col);
-            }
-        }
+    for (line, line_y) in text.split('\n').zip((0..).map(|n| y + n * 6)) {
+        screen.print_outlined(line, x, line_y, col, outline_col);
     }
-    screen.print(text, x, y, col);
 }
 
 #[cfg(test)]

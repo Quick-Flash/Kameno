@@ -95,6 +95,18 @@ pub fn font_pixel(x: usize, y: usize) -> bool {
     (byte >> (7 - (x & 7))) & 1 != 0
 }
 
+/// Read one glyph row as a destination bit mask. Bit `x` represents glyph
+/// column `x`, matching `font_pixel` without repeating eight bit tests.
+#[inline]
+pub fn font_row(ch: u8, row: usize) -> u8 {
+    let font_y = (ch / 16) as usize * 8 + row;
+    if font_y >= FONT_H {
+        return 0;
+    }
+    let byte = FONT_DATA[font_y * FONT_ROW_BYTES + (ch as usize % 16)];
+    byte.reverse_bits()
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]

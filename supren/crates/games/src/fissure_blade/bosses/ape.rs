@@ -108,6 +108,13 @@ struct AttackState {
     attack: ApeAttack,
     step: u8,
     wait: i32,
+    // `standing_slam`'s own local: `local s_slam_radius = boss.phase2 and
+    // 48 or 32` is read *before* the 30-frame charge-up `yield(30)` --
+    // captured here at step 0 so step 1's `warn_and_explode_circle` uses
+    // the pre-charge value even if a hit crosses the phase-2 threshold
+    // during those 30 frames (unlike `extra_time`, which the source
+    // deliberately reads live, *after* the same `yield(30)`).
+    ss_radius: f32,
     // `directed_slam`'s own locals.
     ds_phase2_snapshot: bool,
     ds_volley: u8,
@@ -126,6 +133,7 @@ impl AttackState {
             attack,
             step: 0,
             wait: 0,
+            ss_radius: 0.0,
             ds_phase2_snapshot: false,
             ds_volley: 0,
             ds_inner: 0,
@@ -406,6 +414,9 @@ pub fn tick_ape_boss(
             next_state,
             true,
         );
+        if let Some(e) = pool.get_mut(ape.boss_idx) {
+            e.spr = ape_anim_table(next_state).0[0];
+        }
     }
 
     ev.explosions = super::tick_pending_explosions(pool, pools, &mut ape.pending_explosions);
@@ -463,13 +474,17 @@ fn tick_standing_slam(
     match ape.attack.step {
         0 => {
             set_anim(ape, ApeAnim::PreSlam, false);
+            // `local s_slam_radius = boss.phase2 and 48 or 32` -- read here,
+            // before the charge-up wait, not re-derived from a possibly
+            // newer `phase2` once the wait expires (see `ss_radius`'s own
+            // doc comment on `AttackState`).
+            ape.attack.ss_radius = if boss_data.phase2 { 48.0 } else { 32.0 };
             ev.particle_charge = Some((tx, ty, 8));
             ape.attack.wait = 30;
             ape.attack.step = 1;
         }
         1 => {
             set_anim(ape, ApeAnim::PreSlam2, false);
-            let s_slam_radius = if boss_data.phase2 { 48.0 } else { 32.0 };
             let extra_time = if boss_data.phase2 { 10 } else { 0 };
             super::warn_and_explode_circle(
                 pool,
@@ -477,7 +492,7 @@ fn tick_standing_slam(
                 &mut ape.pending_explosions,
                 tx,
                 ty,
-                s_slam_radius,
+                ape.attack.ss_radius,
                 30 + extra_time,
                 0.3,
             );

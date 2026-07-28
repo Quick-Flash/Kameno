@@ -218,6 +218,7 @@ pub struct Pico8Screen<'a> {
     state: &'a mut Pico8State,
     target: Option<ScreenTarget<'a>>,
     gfx_data: &'static [u8],
+    low_nibble_left: bool,
     map_data: Option<MapData>,
 }
 
@@ -233,6 +234,7 @@ impl<'a> Pico8Screen<'a> {
             state,
             target: None,
             gfx_data: &[],
+            low_nibble_left: false,
             map_data: None,
         }
     }
@@ -243,6 +245,7 @@ impl<'a> Pico8Screen<'a> {
             state,
             target: Some(target),
             gfx_data: &[],
+            low_nibble_left: false,
             map_data: None,
         }
     }
@@ -252,6 +255,14 @@ impl<'a> Pico8Screen<'a> {
     /// Every game on this platform has its own sheet; there's no default.
     pub fn with_gfx(mut self, gfx_data: &'static [u8]) -> Self {
         self.gfx_data = gfx_data;
+        self
+    }
+
+    /// Configure raw PICO-8 PNG/cart packing: low nibble is left pixel.
+    /// Text-cart `__gfx__` data and existing game assets use the renderer's
+    /// high-nibble-left convention, so this stays opt-in.
+    pub fn with_raw_cart_gfx(mut self) -> Self {
+        self.low_nibble_left = true;
         self
     }
 
@@ -286,7 +297,79 @@ impl<'a> Pico8Screen<'a> {
             return 0;
         }
         let byte = self.gfx_data[idx];
-        if x & 1 == 0 { byte >> 4 } else { byte & 0x0f }
+        if (x & 1 == 0) != self.low_nibble_left {
+            byte >> 4
+        } else {
+            byte & 0x0f
+        }
+    }
+
+    /// One 8×8 sprite-sheet cell — `spr()`'s own body before it grew
+    /// `cols`/`rows` support, factored out so its multi-cell loop can call
+    /// this once per cell without duplicating the clipping/run logic.
+    fn spr_cell(&mut self, sprite: i32, x: i32, y: i32, flip_x: bool, flip_y: bool) {
+        if sprite < 0 {
+            return;
+        }
+        let sx = (sprite % 16) as usize * 8;
+        let sy = (sprite / 16) as usize * 8;
+        let dx = x - self.state.cam_x;
+        let dy = y - self.state.cam_y;
+
+        // Strip row clipping: skip the entire sprite if none of its
+        // 8 native rows fall within the visible strip range.
+        let (py_start, py_end) = if let Some(t) = self.target.as_ref() {
+            let (vis_min, vis_max) = t.visible_native_y_range();
+            if dy + 8 <= vis_min || dy >= vis_max {
+                return;
+            }
+            ((vis_min - dy).max(0), (vis_max - dy).min(8))
+        } else {
+            (0, 8)
+        };
+
+        // Emit horizontal same-color runs. Tile-heavy scenes previously sent
+        // every opaque sprite pixel through fill_run independently, repeating
+        // clipping, palette lookup, RGB conversion, and destination math.
+        for py in py_start..py_end {
+            let src_y = if flip_y { 7 - py } else { py } as usize;
+            let mut row = [0u8; 8];
+            let row_start = (sy + src_y) * GFX_ROW_BYTES + sx / 2;
+            if row_start + 3 >= self.gfx_data.len() {
+                continue;
+            }
+            for byte_x in 0..4 {
+                let packed = self.gfx_data[row_start + byte_x];
+                if self.low_nibble_left {
+                    row[byte_x * 2] = packed & 0x0f;
+                    row[byte_x * 2 + 1] = packed >> 4;
+                } else {
+                    row[byte_x * 2] = packed >> 4;
+                    row[byte_x * 2 + 1] = packed & 0x0f;
+                }
+            }
+            if flip_x {
+                row.reverse();
+            }
+            let mut px = 0;
+            while px < 8 {
+                let color = row[px as usize];
+                if self.state.transparent[color as usize] {
+                    px += 1;
+                    continue;
+                }
+
+                let run_start = px;
+                px += 1;
+                while px < 8 {
+                    if row[px as usize] != color {
+                        break;
+                    }
+                    px += 1;
+                }
+                self.fill_run(dx + run_start, dx + px - 1, dy + py, color);
+            }
+        }
     }
 
     /// Convenience passthrough — see [`Pico8State::set_buttons_raw`].
@@ -381,6 +464,27 @@ impl<'a> Pico8Screen<'a> {
     }
 }
 
+impl Pico8Screen<'_> {
+    fn draw_glyph_rows(&mut self, rows: &[u8; 8], x: i32, y: i32, color: u8) {
+        for (py, &row) in rows.iter().enumerate() {
+            let mut px = 0;
+            while px < 8 {
+                while px < 8 && row & (1 << px) == 0 {
+                    px += 1;
+                }
+                if px == 8 {
+                    break;
+                }
+                let start = px;
+                while px < 8 && row & (1 << px) != 0 {
+                    px += 1;
+                }
+                self.fill_run(x + start, x + px - 1, y + py as i32, color);
+            }
+        }
+    }
+}
+
 impl Pico8 for Pico8Screen<'_> {
     // ── Rendering ───────────────────────────────────────────────────────
 
@@ -394,62 +498,23 @@ impl Pico8 for Pico8Screen<'_> {
         flip_x: bool,
         flip_y: bool,
     ) {
-        let _ = (cols, rows); // always 1×1 on this platform
-        if sprite < 0 {
+        if sprite < 0 || cols <= 0 || rows <= 0 {
             return;
         }
-        let sx = (sprite % 16) as usize * 8;
-        let sy = (sprite / 16) as usize * 8;
-        let dx = x - self.state.cam_x;
-        let dy = y - self.state.cam_y;
-
-        // Strip row clipping: skip the entire sprite if none of its
-        // 8 native rows fall within the visible strip range.
-        let (py_start, py_end) = if let Some(t) = self.target.as_ref() {
-            let (vis_min, vis_max) = t.visible_native_y_range();
-            if dy + 8 <= vis_min || dy >= vis_max {
-                return;
-            }
-            ((vis_min - dy).max(0), (vis_max - dy).min(8))
-        } else {
-            (0, 8)
-        };
-
-        // Emit horizontal same-color runs. Tile-heavy scenes previously sent
-        // every opaque sprite pixel through fill_run independently, repeating
-        // clipping, palette lookup, RGB conversion, and destination math.
-        for py in py_start..py_end {
-            let src_y = if flip_y { 7 - py } else { py } as usize;
-            let mut row = [0u8; 8];
-            let row_start = (sy + src_y) * GFX_ROW_BYTES + sx / 2;
-            if row_start + 3 >= self.gfx_data.len() {
-                continue;
-            }
-            for byte_x in 0..4 {
-                let packed = self.gfx_data[row_start + byte_x];
-                row[byte_x * 2] = packed >> 4;
-                row[byte_x * 2 + 1] = packed & 0x0f;
-            }
-            if flip_x {
-                row.reverse();
-            }
-            let mut px = 0;
-            while px < 8 {
-                let color = row[px as usize];
-                if self.state.transparent[color as usize] {
-                    px += 1;
-                    continue;
-                }
-
-                let run_start = px;
-                px += 1;
-                while px < 8 {
-                    if row[px as usize] != color {
-                        break;
-                    }
-                    px += 1;
-                }
-                self.fill_run(dx + run_start, dx + px - 1, dy + py, color);
+        // Real PICO-8's `spr(n, x, y, w, h)`: `w`×`h` is a block of
+        // *sprite-sheet cells* (each still 8×8), addressed as `n + col +
+        // row*16` — flipping mirrors the whole `w`×`h` block, so the cell
+        // grid order reverses along with each cell's own pixels, not just
+        // each cell drawn in its original slot. `cols`/`rows` used to be
+        // silently ignored here ("always 1×1 on this platform" — true
+        // until fissure_blade became the first game on this shared
+        // renderer to actually pass anything but 1×1).
+        for row in 0..rows {
+            for col in 0..cols {
+                let cell_col = if flip_x { cols - 1 - col } else { col };
+                let cell_row = if flip_y { rows - 1 - row } else { row };
+                let cell_sprite = sprite + cell_col + cell_row * 16;
+                self.spr_cell(cell_sprite, x + col * 8, y + row * 8, flip_x, flip_y);
             }
         }
     }
@@ -753,18 +818,66 @@ impl Pico8 for Pico8Screen<'_> {
                 continue;
             }
             let ch = ch & 0x7F;
-            let font_x = (ch % 16) as usize * 8;
             let font_y = (ch / 16) as usize * 8;
             // Bounds-check font_y against font bitmap height
             if font_y + 8 <= data::FONT_H {
-                for py in 0..8i32 {
-                    for px in 0..8i32 {
-                        if data::font_pixel(font_x + px as usize, font_y + py as usize) {
-                            self.set_pixel(cx + px, cy + py, c);
-                        }
+                for py in 0..8 {
+                    let mut row = data::font_row(ch, py);
+                    while row != 0 {
+                        let px = row.trailing_zeros() as i32;
+                        self.set_pixel(cx + px, cy + py as i32, c);
+                        row &= row - 1;
                     }
                 }
             }
+            cx += 4;
+        }
+    }
+
+    fn print_outlined(&mut self, text: &str, x: i32, y: i32, col: i32, outline_col: i32) {
+        let start_x = x - self.state.cam_x;
+        let mut cx = start_x;
+        let mut cy = y - self.state.cam_y;
+        let fg = col as u8 & 15;
+        let outline = outline_col as u8 & 15;
+        let visible = self
+            .target
+            .as_ref()
+            .map(ScreenTarget::visible_native_y_range);
+
+        for &ch in text.as_bytes() {
+            if ch == b'\n' {
+                cx = start_x;
+                cy += 8;
+                continue;
+            }
+            let ch = ch & 0x7f;
+            if let Some((visible_y0, visible_y1)) = visible
+                && (cy + 8 <= visible_y0 || cy >= visible_y1)
+            {
+                cx += 4;
+                continue;
+            }
+            let font_y = (ch / 16) as usize * 8;
+            if font_y + 8 > data::FONT_H {
+                cx += 4;
+                continue;
+            }
+
+            let glyph = core::array::from_fn(|py| data::font_row(ch, py));
+            let mut outline_rows = [0u8; 8];
+            for (py, &row) in glyph.iter().enumerate() {
+                let expanded = row | row << 1 | row >> 1;
+                outline_rows[py] |= expanded;
+                if py > 0 {
+                    outline_rows[py - 1] |= expanded;
+                }
+                if py < 7 {
+                    outline_rows[py + 1] |= expanded;
+                }
+            }
+            self.draw_glyph_rows(&outline_rows, cx, cy, outline);
+            self.draw_glyph_rows(&glyph, cx, cy, fg);
             cx += 4;
         }
     }
@@ -920,6 +1033,16 @@ mod tests {
     const TEST_MAP_CELLS: [u8; 4] = [2, 0, 0, 2];
     const TEST_MAP_FLAGS: [u8; 3] = [0, 0, 0b1]; // tile 2: bit 0 set, others clear
 
+    const RAW_CART_GFX: [u8; GFX_ROW_BYTES * 8] = {
+        let mut data = [0u8; GFX_ROW_BYTES * 8];
+        let mut row = 0;
+        while row < 8 {
+            data[row * GFX_ROW_BYTES] = 0x12;
+            row += 1;
+        }
+        data
+    };
+
     /// Build a `Pico8State` + native (scale=1, crop=0) `ScreenTarget` over
     /// `buf`, and a `Pico8Screen` wrapping both — the test-friendly setup
     /// where native pixel `(x, y)` maps 1:1 to `buf[(y*W+x)*2..+2]`.
@@ -966,6 +1089,18 @@ mod tests {
         s.pal(7, 8); // white → red
         s.rectfill(0, 0, 0, 0, 7);
         assert_eq!(pixel_color(&buf, 0, 0), 8); // stored as red
+    }
+
+    #[test]
+    fn raw_cart_gfx_reads_low_nibble_as_left_pixel() {
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        native_screen(&mut state, &mut buf)
+            .with_gfx(&RAW_CART_GFX)
+            .with_raw_cart_gfx()
+            .spr(0, 0, 0, 1, 1, false, false);
+        assert_eq!(pixel_color(&buf, 0, 0), 2);
+        assert_eq!(pixel_color(&buf, 1, 0), 1);
     }
 
     #[test]

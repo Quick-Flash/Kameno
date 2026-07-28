@@ -45,8 +45,10 @@ use bosses::sword::SwordBoss;
 use bosses::wizard::WizardBoss;
 use camera::CameraFx;
 use cutscenes::CutsceneState;
-use entity::{Buttons, CollisionEvent, CollisionEventKind, CollisionState, EntityIdx, EntityKind,
-             EntityPool, layer, update_colliders, update_physics};
+use entity::{
+    Buttons, CollisionEvent, CollisionEventKind, CollisionState, EntityIdx, EntityKind, EntityPool,
+    layer, update_colliders, update_physics,
+};
 use particles::{ParticlePool, TrailPool};
 use player::{PlayerData, PlayerFrameEvents};
 use save::FissureBladeSaveData;
@@ -66,6 +68,12 @@ enum ActiveBoss {
     Ape(ApeBoss),
     Wizard(WizardBoss),
     Sword(SwordBoss),
+}
+
+#[derive(Clone, Copy)]
+struct EndingMontage {
+    stage: usize,
+    wait: i32,
 }
 
 impl ActiveBoss {
@@ -103,44 +111,124 @@ pub struct FissureBladeGame {
     game_time: i32,
     /// Lag HP for the boss healthbar green underlay: lerps toward current HP each frame.
     boss_lag_hp: f32,
+    /// Source `current_boss` remains pointed at last real boss after room
+    /// reset; fake bosses do not replace it.
+    current_boss_pos: (f32, f32),
+    /// Same green-underlay lag, for the player's own healthbar --
+    /// `healthbar()` is the exact same shared function for both (`plr.lua`'s
+    /// `healthbar(plr_stats,4,4,2*plr_stats.max_hp,1)` inside `create_player`,
+    /// vs. `bosses.lua`'s `healthbar(boss,4,120,120,4,name)` inside
+    /// `create_boss`), so the player bar shows the same fading "recent
+    /// damage" trail the boss bar does. Reset wherever the player entity is
+    /// (re)created (matches `healthbar`'s own `local lag_hp = obj.current_hp`
+    /// running again every time `create_player` runs, i.e. every room load).
+    player_lag_hp: f32,
     bg_color: i32,
     load_level: bool,
     next_room: Option<(i32, i32)>,
 
     boss: ActiveBoss,
     cutscene: Option<CutsceneState>,
+    cutscene_action: Option<CutsceneAction>,
+    next_entry: Option<(f32, f32)>,
+    ending_montage: Option<EndingMontage>,
+
+    /// `title_screen` — the source *always* boots to this (`main.lua`'s
+    /// `title_screen = true`, dismissed by pressing the "shoot/heal"
+    /// button (`get_btn_pressed(5)`), showing "fissure blade / by abhi
+    /// sundu / press x to begin" over the (0,48) room's background). This
+    /// The source calls `reset_plr_stats()` on every launch and has no
+    /// `cartdata`/`dget`/`dset` persistence. Launches always start from the
+    /// source's real entry room and title screen.
+    title_screen: bool,
 }
 
-impl FissureBladeGame {
-    pub fn new(save: FissureBladeSaveData) -> Self {
-        let mut world = World::new();
-        let mut pool = EntityPool::new();
-        let rx = save.checkpoint_map_x as i32;
-        let ry = save.checkpoint_map_y as i32;
-        let ex = if save.checkpoint_x == 0 && save.checkpoint_y == 0 {
-            64.0
-        } else {
-            save.checkpoint_x as f32
-        };
-        let ey = if save.checkpoint_x == 0 && save.checkpoint_y == 0 {
-            64.0
-        } else {
-            save.checkpoint_y as f32
-        };
-        let (player, room_events) = world.load_room(&mut pool, rx, ry, ex, ey);
-        let player_idx = player.map(|(idx, _)| idx);
-        let player_data = player.map(|(_, pd)| pd);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CutsceneAction {
+    LoadFinalBossPhase2,
+    LoadFinalBossReentry,
+}
 
-        let mut game = Self {
+const FINAL_BOSS_TRANSITION_LINES: [cutscenes::CutsceneLine; 11] = [
+    cutscenes::CutsceneLine::new("      "),
+    cutscenes::CutsceneLine::new("why bring the machines\nto the fissure?  "),
+    cutscenes::CutsceneLine::new("this fissure is a stain\non this land.").with_speaker(2),
+    cutscenes::CutsceneLine::new("brought about by a\ncataclysm, of my own\nweakness...     "),
+    cutscenes::CutsceneLine::new("it is a symbol of\nfailure.     "),
+    cutscenes::CutsceneLine::new("my machines work to\nseal this fissure.     "),
+    cutscenes::CutsceneLine::new("but life has returned\nto this fissure!   ").with_speaker(1),
+    cutscenes::CutsceneLine::new("impossible.       ").with_speaker(2),
+    cutscenes::CutsceneLine::new("only two lives remain\nin this fissure."),
+    cutscenes::CutsceneLine::new("and when i finish with\nyou... "),
+    cutscenes::CutsceneLine::new("only one shall remain.         "),
+];
+
+const FINAL_BOSS_REENTRY_LINES: [cutscenes::CutsceneLine; 2] = [
+    cutscenes::CutsceneLine::new("        "),
+    cutscenes::CutsceneLine::new("let us finish this.         "),
+];
+
+const FINAL_BOSS_REENTRY_LINES_FULL: [cutscenes::CutsceneLine; 7] = [
+    cutscenes::CutsceneLine::new("                         ").with_speaker(2),
+    cutscenes::CutsceneLine::new("of course...     "),
+    cutscenes::CutsceneLine::new(
+        "you have come to\npunish me for my\nfailure...for\nthis fissure.",
+    ),
+    cutscenes::CutsceneLine::new("fine.       \nfinish me off.    "),
+    cutscenes::CutsceneLine::new("no...       ").with_speaker(1),
+    cutscenes::CutsceneLine::new("i'm here to show you...       "),
+    cutscenes::CutsceneLine::new("that beauty has bloomed\nwithin this fissure.           "),
+];
+
+const ENDING_LINES: [cutscenes::CutsceneLine; 8] = [
+    cutscenes::CutsceneLine::new(
+        "you show vishwa the bold\nsapling...                               ",
+    ),
+    cutscenes::CutsceneLine::new(
+        "you show him the noble \nmushroom and the frog....                 ",
+    ),
+    cutscenes::CutsceneLine::new(
+        "you show him the resilience\nof this new life.                     ",
+    ),
+    cutscenes::CutsceneLine::new(
+        "                                                                  ",
+    ),
+    cutscenes::CutsceneLine::new(
+        "vishwa understands.                                              ",
+    ),
+    cutscenes::CutsceneLine::new(
+        "he looks up, through the\ngreat ravine, at the sun.                ",
+    ),
+    cutscenes::CutsceneLine::new(
+        "indeed, life has returned\nto the fissure.                         ",
+    )
+    .with_speaker(2),
+    cutscenes::CutsceneLine::new("           the end                                           ")
+        .with_speaker(1),
+];
+
+impl FissureBladeGame {
+    pub fn new(_save: FissureBladeSaveData) -> Self {
+        // `main.lua` calls `reset_plr_stats()` from `_init()` every launch.
+        // Ignore host persistence: this cart has no persistent save system.
+        let save = FissureBladeSaveData::new_game();
+        let world = World::new();
+        let pool = EntityPool::new();
+        let player_lag_hp = save.current_hp as f32;
+
+        Self {
             save,
             stamp: 0,
             difficulty: Difficulty::Normal,
-            rng: Pico8Rng { lo: 0x3141, hi: 0x5926 },
+            rng: Pico8Rng {
+                lo: 0x3141,
+                hi: 0x5926,
+            },
             world,
             pool,
             col_state: CollisionState::new(),
-            player_idx,
-            player_data,
+            player_idx: None,
+            player_data: None,
             held_bits: 0,
             prev_held: 0,
             camera: CameraFx::new(),
@@ -149,22 +237,27 @@ impl FissureBladeGame {
             freeze_time: 0,
             game_time: 0,
             boss_lag_hp: 0.0,
+            current_boss_pos: (64.0, 0.0),
+            player_lag_hp,
             bg_color: -1,
-            load_level: false,
+            // `_init` leaves source `load_level = true`; first update loads
+            // room before title branch runs.
+            load_level: true,
             next_room: None,
             boss: ActiveBoss::None,
             cutscene: None,
-        };
-        game.process_room_events(room_events);
-        game
+            cutscene_action: None,
+            next_entry: None,
+            ending_montage: None,
+            title_screen: true,
+        }
     }
 
     fn process_room_events(&mut self, events: world::RoomLoadEvents) {
         for trigger in events.triggers {
             self.spawn_boss_from_trigger(trigger.kind, trigger.x, trigger.y);
         }
-        if events.stop_music {
-        }
+        if events.stop_music {}
     }
 
     fn spawn_boss_from_trigger(&mut self, kind: world::TriggerKind, x: f32, y: f32) {
@@ -175,6 +268,8 @@ impl FissureBladeGame {
                     bosses::ape::create_ape_boss(&mut self.pool, &mut self.save, x, y)
                 {
                     self.boss = ActiveBoss::Ape(boss);
+                    self.current_boss_pos = (x, y);
+                    self.reset_boss_lag_hp();
                     self.apply_boss_spawn_events(ev);
                 }
             }
@@ -183,15 +278,31 @@ impl FissureBladeGame {
                     bosses::wizard::create_wizard_boss(&mut self.pool, &mut self.save, x, y)
                 {
                     self.boss = ActiveBoss::Wizard(boss);
+                    self.current_boss_pos = (x, y);
+                    self.reset_boss_lag_hp();
                     self.apply_boss_spawn_events(ev);
                 }
             }
             TriggerKind::SwordBossPhase1 => {
                 let phase2 = false;
-                if let Some((boss, ev)) =
+                if self.save.beat_boss_3 {
+                    let (_, flashes) = bosses::create_fake_boss(&mut self.pool, x, y, false);
+                    if flashes {
+                        self.camera.flash(7, 5);
+                    }
+                    self.start_cutscene(
+                        [(32.0, 36.0), (0.0, 0.0)],
+                        [14, 0],
+                        &FINAL_BOSS_REENTRY_LINES,
+                        true,
+                        Some(CutsceneAction::LoadFinalBossPhase2),
+                    );
+                } else if let Some((boss, ev)) =
                     bosses::sword::create_sword_boss(&mut self.pool, &mut self.save, x, y, phase2)
                 {
                     self.boss = ActiveBoss::Sword(boss);
+                    self.current_boss_pos = (x, y);
+                    self.reset_boss_lag_hp();
                     self.apply_boss_spawn_events(ev);
                 }
             }
@@ -201,11 +312,108 @@ impl FissureBladeGame {
                     bosses::sword::create_sword_boss(&mut self.pool, &mut self.save, x, y, phase2)
                 {
                     self.boss = ActiveBoss::Sword(boss);
+                    self.current_boss_pos = (x, y);
+                    self.reset_boss_lag_hp();
                     self.apply_boss_spawn_events(ev);
                 }
             }
-            TriggerKind::FinalBossTransition | TriggerKind::EndingCutscene => {}
+            TriggerKind::FinalBossTransition => {
+                if let Some(player_idx) = self.player_idx
+                    && let Some(player) = self.pool.get_mut(player_idx)
+                {
+                    player.x = 24.0;
+                    player.y = y;
+                }
+                let (_, flashes) = bosses::create_fake_boss(&mut self.pool, x, y, false);
+                if flashes {
+                    self.camera.flash(7, 5);
+                }
+                let (lines, action) = if self.save.beat_boss_3_phase2 {
+                    (
+                        &FINAL_BOSS_REENTRY_LINES_FULL[..],
+                        CutsceneAction::LoadFinalBossReentry,
+                    )
+                } else {
+                    (
+                        &FINAL_BOSS_TRANSITION_LINES[..],
+                        CutsceneAction::LoadFinalBossPhase2,
+                    )
+                };
+                self.start_cutscene(
+                    [(6.0, 40.0), (32.0, 40.0)],
+                    [4, 14],
+                    lines,
+                    true,
+                    Some(action),
+                );
+            }
+            TriggerKind::EndingCutscene => {
+                self.start_cutscene(
+                    [(6.0, 40.0), (6.0, 40.0)],
+                    [7, 14],
+                    &ENDING_LINES,
+                    true,
+                    None,
+                );
+                self.ending_montage = Some(EndingMontage { stage: 0, wait: 0 });
+                self.tick_ending_montage();
+            }
         }
+    }
+
+    /// Source `ending_cutscene`'s independent `cool_cutscene` coroutine.
+    fn tick_ending_montage(&mut self) {
+        let Some(mut montage) = self.ending_montage else {
+            return;
+        };
+        if montage.wait > 0 {
+            montage.wait -= 1;
+            self.ending_montage = Some(montage);
+            return;
+        }
+        const ROOMS: [(i32, i32); 7] = [
+            (0, 32),
+            (64, 16),
+            (16, 16),
+            (16, 0),
+            (16, 32),
+            (16, 48),
+            (96, 0),
+        ];
+        if montage.stage >= ROOMS.len() {
+            self.ending_montage = None;
+            return;
+        }
+        let (player, events) = self.world.load_room(
+            &mut self.pool,
+            ROOMS[montage.stage].0,
+            ROOMS[montage.stage].1,
+            52.0,
+            96.0,
+        );
+        self.player_idx = player.map(|(idx, _)| idx);
+        self.player_data = player.map(|(_, pd)| pd);
+        if let Some(pd) = self.player_data.as_mut() {
+            pd.dying = true;
+        }
+        bosses::create_fake_boss(&mut self.pool, 76.0, 96.0, true);
+        self.boss = ActiveBoss::None;
+        self.process_room_events(events);
+        montage.stage += 1;
+        montage.wait = if montage.stage <= 3 { 144 } else { 142 };
+        self.ending_montage = Some(montage);
+    }
+
+    fn start_cutscene(
+        &mut self,
+        locations: [(f32, f32); cutscenes::MAX_SPEAKERS],
+        colors: [u8; cutscenes::MAX_SPEAKERS],
+        lines: &[cutscenes::CutsceneLine],
+        freezes_player: bool,
+        action: Option<CutsceneAction>,
+    ) {
+        self.cutscene = Some(CutsceneState::new(locations, colors, lines, freezes_player));
+        self.cutscene_action = action;
     }
 
     fn apply_boss_spawn_events(&mut self, ev: bosses::BossSpawnEvents) {
@@ -223,22 +431,15 @@ impl FissureBladeGame {
             return;
         }
         self.game_time = self.game_time.wrapping_add(1);
-        // Lerp lag HP toward current boss HP (matches source `lag_hp = lerp(lag_hp, hp, 0.2)`).
-        if let Some((hp, max_hp, _)) = self.boss_hp_fraction() {
-            if self.boss_lag_hp > max_hp || self.boss_lag_hp < 0.0 {
-                self.boss_lag_hp = hp;
-            }
-            self.boss_lag_hp += (hp - self.boss_lag_hp) * 0.2;
-        }
 
         if self.load_level {
             self.load_level = false;
-            let (rx, ry) = self.next_room.take().unwrap_or((
-                self.world.room_tile_x,
-                self.world.room_tile_y,
-            ));
-            let ex = self.save.checkpoint_x as f32;
-            let ey = self.save.checkpoint_y as f32;
+            self.game_time = 0;
+            let (rx, ry) = self
+                .next_room
+                .take()
+                .unwrap_or((self.world.room_tile_x, self.world.room_tile_y));
+            let (ex, ey) = self.next_entry.take().unwrap_or((64.0, 64.0));
             self.bg_color = -1;
             self.boss = ActiveBoss::None;
             self.cutscene = None;
@@ -248,7 +449,26 @@ impl FissureBladeGame {
             let (player, room_events) = self.world.load_room(&mut self.pool, rx, ry, ex, ey);
             self.player_idx = player.map(|(idx, _)| idx);
             self.player_data = player.map(|(_, pd)| pd);
+            self.player_lag_hp = self.save.current_hp as f32;
             self.process_room_events(room_events);
+            // Source increments game_time after load branch completes.
+            self.game_time = 1;
+            self.stamp = self.stamp.wrapping_add(1);
+            return;
+        }
+
+        if self.title_screen {
+            // `if title_screen then if get_btn_pressed(5) then title_screen
+            // = false end end` — button 5 is this port's own "shoot/heal"
+            // button (`FissureBladeLive::controls_to_bits`'s own mapping).
+            let pressed5 = self.held_bits & (1 << 5) != 0 && self.prev_held & (1 << 5) == 0;
+            if pressed5 {
+                self.title_screen = false;
+                self.load_level = true;
+                self.next_room = Some((0, 48));
+                self.next_entry = Some((64.0, 64.0));
+            }
+            self.prev_held = self.held_bits;
             self.stamp = self.stamp.wrapping_add(1);
             return;
         }
@@ -258,43 +478,84 @@ impl FissureBladeGame {
             let ev = cs.tick();
             if ev.finished {
                 self.cutscene = None;
+                if let Some(action) = self.cutscene_action.take() {
+                    match action {
+                        CutsceneAction::LoadFinalBossPhase2 => {
+                            self.save.current_hp = self.save.max_hp;
+                            self.save.num_heals = self.save.max_num_heals;
+                            self.load_level = true;
+                            self.next_room = Some((96, 48));
+                            self.next_entry = Some((64.0, 64.0));
+                        }
+                        CutsceneAction::LoadFinalBossReentry => {
+                            self.load_level = true;
+                            self.next_room = Some((112, 0));
+                            self.next_entry = Some((64.0, 64.0));
+                        }
+                    }
+                }
             }
         }
 
-        let buttons = Buttons { held: self.held_bits, prev: self.prev_held };
+        self.tick_ending_montage();
+
+        // Trail objects belong to source gameobject pool, which is updated
+        // before player/boss code can spawn new trails.
+        self.trail_pool.update();
+
+        // Attack-pool entities are created before player/boss objects in
+        // source pool order, so existing warnings/projectiles update before
+        // this frame's boss logic. Newly spawned attacks wait until next
+        // frame, matching `update_all_gameobjects()`.
+        self.tick_attack_entities();
+        self.tick_dynamic_attack_entities();
+
+        let buttons = Buttons {
+            held: self.held_bits,
+            prev: self.prev_held,
+        };
 
         // Player update
-        let cutscene_freezes = self.cutscene.as_ref().map_or(false, |cs| cs.freezes_player);
+        let cutscene_freezes = self.cutscene.as_ref().is_some_and(|cs| cs.freezes_player);
         if !cutscene_freezes {
             let player_ev = self.tick_player(buttons);
             self.apply_player_events(player_ev);
         }
 
-        // Boss tick (takes boss out temporarily to avoid borrow conflict)
-        self.tick_boss();
+        // Boss gameobject update runs before collisions/physics. Boss attack
+        // coroutines run later, after physics, like source `update_coroutines`.
+        self.tick_boss_update();
 
-        // Body blocks track their parent
+        // Healthbar objects are created after player/boss objects in source
+        // pool order, so their lag lerps run after those updates.
+        if let Some((hp, _, _)) = self.boss_hp_fraction() {
+            self.boss_lag_hp += (hp - self.boss_lag_hp) * 0.2;
+        }
+        if self.player_idx.is_some() {
+            self.player_lag_hp += (self.save.current_hp as f32 - self.player_lag_hp) * 0.2;
+        }
+
+        // Body blocks track their parent before collision scan.
         self.tick_body_blocks();
 
-        // Physics
-        self.tick_physics();
-
-        // Entity lifetimes
+        // `update_lt` runs immediately after each gameobject update, before
+        // collision scanning. A single pass is equivalent for these inert
+        // lifetime-bearing entities.
         self.pool.tick_lifetimes();
 
         // Collisions
         let col_events = update_colliders(&self.pool, &mut self.col_state);
         self.process_collisions(&col_events);
 
+        // Source resolves map physics after collision callbacks.
+        self.tick_physics();
+
+        // Boss attack coroutines and animation run after physics.
+        self.tick_boss_attacks();
+        player::animate_player_objects(&mut self.pool, self.player_idx, &mut self.player_data);
+
         // Particles & trails
         self.particle_pool.update();
-        self.trail_pool.update();
-
-        // Camera
-        let mut rng = self.rng;
-        self.camera.tick_shake(&mut rng);
-        self.camera.tick_flash();
-        self.rng = rng;
 
         // Consume input edges — same pattern as Blood Moon: set prev = held
         // after the frame, so catchup frames don't re-see the same edge.
@@ -303,11 +564,20 @@ impl FissureBladeGame {
         self.stamp = self.stamp.wrapping_add(1);
     }
 
+    /// Source `_draw()` calls `camera_fx()` after all visible content.
+    fn tick_camera_fx_after_draw(&mut self) {
+        let mut rng = self.rng;
+        self.camera.tick_frame_end(&mut rng);
+        self.rng = rng;
+    }
+
     fn tick_player(&mut self, buttons: Buttons) -> PlayerFrameEvents {
         let Some(player_idx) = self.player_idx else {
             return PlayerFrameEvents::default();
         };
-        let boss_target = self.boss_pos();
+        // Source `current_boss` starts at (64,0) and remains valid even in
+        // rooms without a boss. Charged shots always use that target.
+        let boss_target = Some(self.current_boss_pos);
         let rtx = self.world.room_tile_x;
         let rty = self.world.room_tile_y;
         let live_map = self.world.live_map();
@@ -345,27 +615,24 @@ impl FissureBladeGame {
             self.particle_pool.charge(&mut rng, x, y, c);
             self.rng = rng;
         }
-        if let Some((x, y)) = ev.trail_spawn_at {
-            if let Some(player_idx) = self.player_idx {
-                if let Some(e) = self.pool.get(player_idx) {
-                    self.trail_pool.from_to(e.spr, e.flip, x, y, x, y, 1, 3);
-                }
-            }
+        if let Some((x, y)) = ev.trail_spawn_at
+            && let Some(player_idx) = self.player_idx
+            && let Some(e) = self.pool.get(player_idx)
+        {
+            self.trail_pool.from_to(e.spr, e.flip, x, y, x, y, 1, 3);
         }
-        if let Some((fx, fy, tx, ty)) = ev.shot_fired {
-            if let Some(pools) = self.world.attack_pools {
-                bosses::shoot_projectile(
-                    &mut self.pool,
-                    &pools,
-                    fx,
-                    fy,
-                    tx,
-                    ty,
-                    4.0,
-                    3.0,
-                    true,
-                );
-            }
+        if let Some((fx, fy, tx, ty)) = ev.shot_fired
+            && let Some(pools) = self.world.attack_pools
+        {
+            // `shoot_projectile(plr.x, plr.y, tx, ty, 8, 2, true)` --
+            // speed 8, radius 2 (was hardcoded 4.0/3.0, matching neither).
+            bosses::shoot_projectile(&mut self.pool, &pools, fx, fy, tx, ty, 8.0, 2.0, true);
+            // `shoot_projectile` also emits its own five-particle launch
+            // burst, overriding the helper's default color with 11.
+            let mut rng = self.rng;
+            self.particle_pool
+                .burst_ex(&mut rng, fx, fy, 5, 7.0, 12.0, 0.6, 3.0, 0.9, 11, 25);
+            self.rng = rng;
         }
         if let Some((color, time)) = ev.camera_flash {
             self.camera.flash(color as i32, time);
@@ -374,36 +641,107 @@ impl FissureBladeGame {
             self.load_level = true;
         }
         if let Some(transition) = ev.room_transition {
-            let (player, room_events) = world::apply_room_transition(
-                &mut self.world,
-                &mut self.pool,
-                transition,
-            );
-            self.player_idx = player.map(|(idx, _)| idx);
-            self.player_data = player.map(|(_, pd)| pd);
-            self.col_state = CollisionState::new();
-            self.boss = ActiveBoss::None;
-            self.particle_pool = ParticlePool::new();
-            self.trail_pool = TrailPool::new();
-            self.process_room_events(room_events);
+            self.next_room = Some((
+                self.world.room_tile_x + transition.dx,
+                self.world.room_tile_y + transition.dy,
+            ));
+            self.next_entry = Some((transition.entry_x, transition.entry_y));
+            self.load_level = true;
         }
         if let Some(respawn) = ev.respawn {
-            let (player, room_events) = world::apply_respawn(
-                &mut self.world,
-                &mut self.pool,
-                respawn,
-            );
-            self.player_idx = player.map(|(idx, _)| idx);
-            self.player_data = player.map(|(_, pd)| pd);
-            self.col_state = CollisionState::new();
-            self.boss = ActiveBoss::None;
-            self.particle_pool = ParticlePool::new();
-            self.trail_pool = TrailPool::new();
-            self.process_room_events(room_events);
+            self.next_room = Some((respawn.map_x as i32, respawn.map_y as i32));
+            self.next_entry = Some((respawn.entry_x, respawn.entry_y));
+            self.load_level = true;
         }
     }
 
-    fn tick_boss(&mut self) {
+    fn tick_attack_entities(&mut self) {
+        let count = self.pool.next_index();
+        for idx in 0..count {
+            let kind = self.pool.get(idx).filter(|e| e.active).map(|e| e.kind);
+            match kind {
+                Some(EntityKind::CircleWarning { .. }) => {
+                    bosses::tick_circle_warning(&mut self.pool, idx);
+                }
+                Some(EntityKind::FakeBoss { .. }) => {
+                    if let Some(e) = self.pool.get_mut(idx) {
+                        entity::tick_fake_boss(e);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn tick_dynamic_attack_entities(&mut self) {
+        let count = self.pool.next_index();
+        for idx in 0..count {
+            let kind = self.pool.get(idx).filter(|e| e.active).map(|e| e.kind);
+            match kind {
+                Some(EntityKind::Projectile(_)) => {
+                    if let Some((x, y)) =
+                        bosses::tick_projectile(&mut self.pool, idx, self.game_time as f32)
+                    {
+                        // Non-radial `projectile:die()` calls
+                        // `standard_particle_burst` on screen exit.
+                        let mut rng = self.rng;
+                        self.particle_pool.burst(&mut rng, x, y, 8);
+                        self.rng = rng;
+                    }
+                }
+                Some(EntityKind::ArenaLaser(_)) => {
+                    bosses::tick_arena_laser(&mut self.pool, idx);
+                }
+                Some(EntityKind::Sword(_)) => {
+                    if let Some(positions) = bosses::tick_sword(&mut self.pool, idx) {
+                        let mut rng = self.rng;
+                        for (x, y) in positions {
+                            self.particle_pool
+                                .burst_ex(&mut rng, x, y, 1, 5.0, 7.0, 0.5, 2.0, 0.9, 8, 5);
+                        }
+                        self.rng = rng;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn tick_boss_update(&mut self) {
+        let mut boss = core::mem::replace(&mut self.boss, ActiveBoss::None);
+        match &mut boss {
+            ActiveBoss::Ape(ape) => {
+                if let Some(ev) =
+                    bosses::ape::tick_ape_position(&mut self.pool, ape, self.freeze_time)
+                {
+                    self.apply_boss_finish_events(ev);
+                }
+            }
+            ActiveBoss::Wizard(wiz) => {
+                if let Some(ev) =
+                    bosses::wizard::wizard_finish(&mut self.pool, wiz, self.freeze_time)
+                {
+                    self.apply_boss_finish_events(ev);
+                }
+            }
+            ActiveBoss::Sword(sb) => {
+                if self.freeze_time <= 0
+                    && self
+                        .pool
+                        .get(sb.boss_idx)
+                        .is_some_and(|e| matches!(e.kind, EntityKind::Boss(bd) if bd.dying))
+                {
+                    self.load_level = true;
+                    self.next_room = Some((112, 48));
+                }
+            }
+            ActiveBoss::None => {}
+        }
+        self.boss = boss;
+        self.sync_current_boss_pos();
+    }
+
+    fn tick_boss_attacks(&mut self) {
         let player_pos = self.player_pos().unwrap_or((64.0, 64.0));
         let Some(pools) = self.world.attack_pools else {
             return;
@@ -415,30 +753,10 @@ impl FissureBladeGame {
         match &mut boss {
             ActiveBoss::None => {}
             ActiveBoss::Ape(ape) => {
-                // Per-frame position lerp + finish check
-                let finish_ev = bosses::ape::tick_ape_position(
-                    &mut self.pool,
-                    ape,
-                    self.freeze_time,
-                );
-                if let Some(fev) = finish_ev {
-                    self.apply_boss_finish_events(fev);
-                }
-                // Attack step machine
-                let ev = bosses::ape::tick_ape_boss(
-                    &mut self.pool,
-                    &pools,
-                    ape,
-                    player_pos,
-                );
+                let ev = bosses::ape::tick_ape_boss(&mut self.pool, &pools, ape, player_pos);
                 self.apply_ape_events(ev);
             }
             ActiveBoss::Wizard(wiz) => {
-                let finish_ev =
-                    bosses::wizard::wizard_finish(&mut self.pool, wiz, self.freeze_time);
-                if let Some(fev) = finish_ev {
-                    self.apply_boss_finish_events(fev);
-                }
                 let mut rng = self.rng;
                 let ev = bosses::wizard::tick_wizard_boss(
                     &mut self.pool,
@@ -451,11 +769,10 @@ impl FissureBladeGame {
                 self.apply_wizard_events(ev);
             }
             ActiveBoss::Sword(sb) => {
-                let finish_ev =
-                    bosses::sword::sword_finish(&mut self.pool, sb, self.freeze_time);
-                if let Some(fev) = finish_ev {
-                    self.apply_boss_finish_events(fev);
-                }
+                // Unlike ape/wizard, the source's sword_boss never calls
+                // `show_boss_finish_on_death` -- it transitions via a map
+                // load instead, gated on `freeze_time` inside
+                // `tick_sword_boss` itself.
                 let mut rng = self.rng;
                 let ev = bosses::sword::tick_sword_boss(
                     &mut self.pool,
@@ -463,12 +780,9 @@ impl FissureBladeGame {
                     sb,
                     player_pos,
                     &mut rng,
+                    self.freeze_time,
                 );
                 self.rng = rng;
-                // Sword trail
-                if let Some(positions) = ev.sword_trail {
-                    self.trail_pool.sword_trail(60, false, positions, 8);
-                }
                 if ev.load_next_level {
                     self.load_level = true;
                     self.next_room = Some((112, 48));
@@ -478,6 +792,15 @@ impl FissureBladeGame {
         }
 
         self.boss = boss;
+        self.sync_current_boss_pos();
+    }
+
+    fn sync_current_boss_pos(&mut self) {
+        if let Some(idx) = self.boss.boss_idx()
+            && let Some(e) = self.pool.get(idx)
+        {
+            self.current_boss_pos = (e.x, e.y);
+        }
     }
 
     fn apply_ape_events(&mut self, ev: bosses::ape::ApeBossEvents) {
@@ -494,6 +817,9 @@ impl FissureBladeGame {
     }
 
     fn apply_wizard_events(&mut self, ev: bosses::wizard::WizardBossEvents) {
+        if let Some(spec) = ev.particle_burst_ex {
+            self.emit_particle_burst(spec);
+        }
         self.apply_common_boss_events(
             ev.particle_burst,
             ev.particle_charge,
@@ -504,12 +830,22 @@ impl FissureBladeGame {
     }
 
     fn apply_sword_events(&mut self, ev: bosses::sword::SwordBossEvents) {
-        if let Some((bx, by, tx, ty, num)) = ev.trail {
-            if let ActiveBoss::Sword(sb) = &self.boss {
-                let spr = self.pool.get(sb.boss_idx).map(|e| e.spr).unwrap_or(60);
-                let flip = self.pool.get(sb.boss_idx).map(|e| e.flip).unwrap_or(false);
-                self.trail_pool.from_to(spr, flip, bx, by, tx, ty, num, 10);
+        if let Some(spec) = ev.particle_burst_ex {
+            self.emit_particle_burst(spec);
+        }
+        if let Some((bx, by, tx, ty, num)) = ev.trail
+            && let ActiveBoss::Sword(sb) = &self.boss
+        {
+            let spr = self.pool.get(sb.boss_idx).map(|e| e.spr).unwrap_or(60);
+            let flip = self.pool.get(sb.boss_idx).map(|e| e.flip).unwrap_or(false);
+            self.trail_pool.from_to(spr, flip, bx, by, tx, ty, num, 10);
+        }
+        if !ev.particle_charges.is_empty() {
+            let mut rng = self.rng;
+            for (x, y, c) in ev.particle_charges {
+                self.particle_pool.charge(&mut rng, x, y, c);
             }
+            self.rng = rng;
         }
         self.apply_common_boss_events(
             ev.particle_burst,
@@ -518,6 +854,24 @@ impl FissureBladeGame {
             ev.camera_shake,
             ev.explosions,
         );
+    }
+
+    fn emit_particle_burst(&mut self, spec: bosses::ParticleBurstSpec) {
+        let mut rng = self.rng;
+        self.particle_pool.burst_ex(
+            &mut rng,
+            spec.x,
+            spec.y,
+            spec.num,
+            spec.min_speed,
+            spec.max_speed,
+            spec.drag,
+            spec.radius,
+            spec.radius_fade,
+            spec.color,
+            spec.lifetime,
+        );
+        self.rng = rng;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -543,7 +897,9 @@ impl FissureBladeGame {
         let mut rng = self.rng;
         for exp_ev in explosions {
             let (x, y, c) = exp_ev.particle_burst;
-            self.particle_pool.burst(&mut rng, x, y, c);
+            let _ = c;
+            self.particle_pool
+                .burst_ex(&mut rng, x, y, 10, 15.0, 20.0, 0.6, 3.0, 0.9, 8, 20);
             self.camera.shake(exp_ev.camera_shake, false, false);
         }
         self.rng = rng;
@@ -556,6 +912,9 @@ impl FissureBladeGame {
         if let Some(mag) = ev.camera_shake {
             self.camera.shake(mag, false, false);
         }
+        if let Some(bg_color) = ev.bg_color {
+            self.bg_color = bg_color;
+        }
     }
 
     fn apply_boss_hit_and_death(
@@ -565,7 +924,9 @@ impl FissureBladeGame {
     ) {
         let mut rng = self.rng;
         if let Some((x, y, c)) = hit_ev.particle_burst {
-            self.particle_pool.burst(&mut rng, x, y, c);
+            let _ = c;
+            self.particle_pool
+                .burst_ex(&mut rng, x, y, 5, 8.0, 10.0, 0.6, 3.0, 0.9, 11, 10);
         }
         self.rng = rng;
         if let Some((mag, zx)) = hit_ev.camera_shake {
@@ -589,10 +950,10 @@ impl FissureBladeGame {
             }
         }
         // Grant player i-frames on boss death
-        if hit_ev.died {
-            if let Some(ref mut pd) = self.player_data {
-                pd.iframes = 120;
-            }
+        if hit_ev.died
+            && let Some(ref mut pd) = self.player_data
+        {
+            pd.iframes = 120;
         }
     }
 
@@ -602,7 +963,7 @@ impl FissureBladeGame {
             let is_bb = self
                 .pool
                 .get(idx)
-                .map_or(false, |e| e.active && matches!(e.kind, EntityKind::BodyBlock { .. }));
+                .is_some_and(|e| e.active && matches!(e.kind, EntityKind::BodyBlock { .. }));
             if is_bb {
                 entity::update_body_block(&mut self.pool, idx);
             }
@@ -615,45 +976,54 @@ impl FissureBladeGame {
         let rty = self.world.room_tile_y;
         let count = self.pool.next_index();
         for idx in 0..count {
-            if let Some(e) = self.pool.get_mut(idx) {
-                if e.active {
-                    update_physics(&live_map, rtx, rty, e);
-                }
+            if let Some(e) = self.pool.get_mut(idx)
+                && e.active
+            {
+                update_physics(&live_map, rtx, rty, e);
             }
         }
     }
 
-    fn process_collisions(&mut self, events: &heapless::Vec<CollisionEvent, { entity::MAX_COLLISION_EVENTS }>) {
+    fn process_collisions(
+        &mut self,
+        events: &heapless::Vec<CollisionEvent, { entity::MAX_COLLISION_EVENTS }>,
+    ) {
         for &ev in events {
             // Only react on Enter or Overlapping (not Exit)
             if ev.kind == CollisionEventKind::Exit {
                 continue;
             }
-            let tester_layer = self.pool.get(ev.tester).and_then(|e| e.collider).map(|c| c.layer);
-            let other_layer = self.pool.get(ev.other).and_then(|e| e.collider).map(|c| c.layer);
+            let tester_layer = self
+                .pool
+                .get(ev.tester)
+                .and_then(|e| e.collider)
+                .map(|c| c.layer);
+            let other_layer = self
+                .pool
+                .get(ev.other)
+                .and_then(|e| e.collider)
+                .map(|c| c.layer);
 
             match (tester_layer, other_layer) {
                 // Boss hit by slash/projectile
-                (Some(layer::BOSS), Some(layer::SLASH)) => {
-                    if ev.kind == CollisionEventKind::Enter {
-                        self.handle_boss_hit(ev.tester, ev.other);
-                    }
+                (Some(layer::BOSS), Some(layer::SLASH)) if ev.kind == CollisionEventKind::Enter => {
+                    self.handle_boss_hit(ev.tester, ev.other);
                 }
                 // Player hit by enemy attack (Enter only: one damage event per touch)
-                (Some(layer::PLAYER), Some(layer::ENEMY_ATTACK)) => {
-                    if ev.kind == CollisionEventKind::Enter {
-                        self.handle_player_hit(ev.tester, ev.other);
-                    }
+                (Some(layer::PLAYER), Some(layer::ENEMY_ATTACK))
+                    if ev.kind == CollisionEventKind::Enter =>
+                {
+                    self.handle_player_hit(ev.tester, ev.other);
                 }
                 // Player pushed by body block (every overlapping frame)
                 (Some(layer::PLAYER), Some(layer::BODY_BLOCK)) => {
                     self.handle_body_block_push(ev.tester, ev.other);
                 }
                 // Checkpoint or NPC touched by player (Enter only)
-                (Some(layer::SLASH), Some(layer::PLAYER)) => {
-                    if ev.kind == CollisionEventKind::Enter {
-                        self.handle_slash_layer_enter(ev.tester, ev.other);
-                    }
+                (Some(layer::SLASH), Some(layer::PLAYER))
+                    if ev.kind == CollisionEventKind::Enter =>
+                {
+                    self.handle_slash_layer_enter(ev.tester, ev.other);
                 }
                 _ => {}
             }
@@ -715,8 +1085,12 @@ impl FissureBladeGame {
 
     fn handle_player_hit(&mut self, _player_idx: EntityIdx, _other_idx: EntityIdx) {
         let ev = {
-            let Some(ref mut pd) = self.player_data else { return };
-            if pd.dying || pd.dash_time > 0 || pd.iframes > 0 { return }
+            let Some(ref mut pd) = self.player_data else {
+                return;
+            };
+            if pd.dying || pd.dash_time > 0 || pd.iframes > 0 {
+                return;
+            }
             player::player_hit(pd, &mut self.save, self.difficulty)
         };
         self.apply_player_events(ev);
@@ -727,9 +1101,13 @@ impl FissureBladeGame {
             let r = e.collider.map(|c| c.radius).unwrap_or(4.0);
             (e.x, e.y, r)
         });
-        let Some((block_x, block_y, block_r)) = block_info else { return };
+        let Some((block_x, block_y, block_r)) = block_info else {
+            return;
+        };
         let dash_time = self.player_data.as_ref().map_or(0, |pd| pd.dash_time);
-        let player_r = self.pool.get(player_idx)
+        let player_r = self
+            .pool
+            .get(player_idx)
             .and_then(|e| e.collider.map(|c| c.radius))
             .unwrap_or(3.0);
         if let Some(e) = self.pool.get_mut(player_idx) {
@@ -741,21 +1119,23 @@ impl FissureBladeGame {
         let kind = self.pool.get(tester_idx).map(|e| e.kind);
         match kind {
             Some(EntityKind::Checkpoint) => {
-                let (x, y) = self.pool.get(tester_idx).map(|e| (e.x, e.y)).unwrap_or((64.0, 64.0));
+                let (x, y) = self
+                    .pool
+                    .get(tester_idx)
+                    .map(|e| (e.x, e.y))
+                    .unwrap_or((64.0, 64.0));
                 let rtx = self.world.room_tile_x as i16;
                 let rty = self.world.room_tile_y as i16;
-                let ev = player::checkpoint_touched(
-                    &mut self.save,
-                    &mut self.camera,
-                    rtx,
-                    rty,
-                    x,
-                    y,
-                );
+                let ev =
+                    player::checkpoint_touched(&mut self.save, &mut self.camera, rtx, rty, x, y);
                 self.apply_player_events(ev);
             }
             Some(EntityKind::Npc { saw_text: false }) => {
-                let (x, y) = self.pool.get(tester_idx).map(|e| (e.x, e.y)).unwrap_or((0.0, 0.0));
+                let (x, y) = self
+                    .pool
+                    .get(tester_idx)
+                    .map(|e| (e.x, e.y))
+                    .unwrap_or((0.0, 0.0));
                 if let Some(cs) = npcs::touch_npc(x, y) {
                     self.cutscene = Some(cs);
                 }
@@ -769,26 +1149,48 @@ impl FissureBladeGame {
 
     // ── Helpers ─────────────────────────────────────────────────────
 
-    fn boss_pos(&self) -> Option<(f32, f32)> {
-        let idx = self.boss.boss_idx()?;
-        self.pool.get(idx).map(|e| (e.x, e.y))
-    }
-
     fn player_pos(&self) -> Option<(f32, f32)> {
         let idx = self.player_idx?;
         self.pool.get(idx).map(|e| (e.x, e.y))
     }
 
+    /// `local lag_hp = obj.current_hp` — `healthbar()`'s own local, set
+    /// once at creation time (`create_boss` calls `healthbar(boss, ...)`
+    /// right after setting `boss.current_hp`), so the green underlay
+    /// always starts exactly at the boss's current HP with no fill-up
+    /// animation. Must be called right after `self.boss` is assigned a
+    /// freshly spawned boss.
+    fn reset_boss_lag_hp(&mut self) {
+        if let Some((hp, _, _)) = self.boss_hp_fraction() {
+            self.boss_lag_hp = hp;
+        }
+    }
+
     fn boss_hp_fraction(&self) -> Option<(f32, f32, &'static str)> {
         let idx = self.boss.boss_idx()?;
         let e = self.pool.get(idx)?;
-        let EntityKind::Boss(bd) = e.kind else { return None; };
+        let EntityKind::Boss(bd) = e.kind else {
+            return None;
+        };
         Some((bd.current_hp, bd.max_hp, bd.name))
     }
 
     // ── Draw ────────────────────────────────────────────────────────
 
     pub fn draw_game(&self, screen: &mut impl Pico8) {
+        // `main.lua`'s top-level `palt(15, true); palt(0, false)` --
+        // color 15 (the tan/peach every sprite in this cart is drawn
+        // against) is the *real* transparent color here, not PICO-8's
+        // default color 0 -- and color 0 (black, used for outlines/
+        // details) is explicitly made opaque, overriding that default.
+        // Never wired in before; every sprite drew its color-15
+        // background solid and dropped its black outline pixels as a
+        // result. Set every frame (matching this platform's own
+        // `blood_moon`/`just_one_boss` precedent for `palt()`) rather
+        // than assuming it "sticks" from a one-time init call.
+        screen.palt(15, true);
+        screen.palt(0, false);
+
         let cx = self.camera.shake_x as i32;
         let cy = self.camera.shake_y as i32;
         let sx = self.camera.shake_x;
@@ -797,9 +1199,24 @@ impl FissureBladeGame {
         // Clear to black
         screen.rectfill(0, 0, 127, 127, 0);
 
-        // Draw map with camera shake applied via camera()
+        // Draw mutated live map. Source removes trigger/decor tiles during
+        // room setup; raw cart map would leave those pixels behind.
         screen.camera(cx, cy);
-        screen.map(self.world.room_tile_x, self.world.room_tile_y, 0, 0, 16, 16, 0);
+        let map_x = self.world.room_tile_x;
+        let map_y = self.world.room_tile_y;
+        let (visible_y0, visible_y1) = screen.visible_y_range();
+        for y in 0..16 {
+            let tile_y = y * 8 - cy;
+            if tile_y + 8 <= visible_y0 || tile_y >= visible_y1 {
+                continue;
+            }
+            for x in 0..16 {
+                let tile = self.world.mget(map_x + x, map_y + y);
+                if tile != 0 {
+                    screen.spr(tile as i32, x * 8, y * 8, 1, 1, false, false);
+                }
+            }
+        }
         screen.camera(0, 0);
 
         // Solid bg override (boss death fade)
@@ -810,26 +1227,61 @@ impl FissureBladeGame {
         // Shadows (drawn before entities so they appear underneath)
         self.draw_all_shadows(screen, sx, sy);
 
+        // Trail objects are created before room gameobjects in the source,
+        // so they render behind entities.
+        self.trail_pool.draw(screen, sx, sy);
+
         // Entities
         self.pool.draw_all(screen, sx, sy, self.game_time as f32);
-
-        // Trails (behind particles)
-        self.trail_pool.draw(screen, sx, sy);
+        self.pool
+            .draw_slashes(screen, sx, sy, self.game_time as f32);
 
         // Particles
         self.particle_pool.draw(screen, sx, sy);
 
-        // Boss healthbar (camera-independent UI)
-        if let Some((hp, max_hp, name)) = self.boss_hp_fraction() {
-            self.draw_boss_healthbar(screen, hp, max_hp, name);
+        // Boss/player healthbars -- `healthbar()`'s own draw condition
+        // includes `not title_screen`, so both are suppressed here too.
+        if !self.title_screen {
+            let player_dying = self.player_data.as_ref().is_some_and(|pd| pd.dying)
+                || self.cutscene.as_ref().is_some_and(|cs| cs.freezes_player);
+            if !player_dying
+                && self.bg_color == -1
+                && let Some((hp, max_hp, name)) = self.boss_hp_fraction()
+                && hp > 0.0
+            {
+                self.draw_boss_healthbar(screen, hp, max_hp, name);
+            }
+            self.draw_player_healthbar(screen);
         }
 
-        // Player healthbar
-        self.draw_player_healthbar(screen);
+        // Tutorial instructions in the starting room (map_x==0, map_y==48,
+        // and not title_screen -- matches `_draw()`'s own condition).
+        // Source prefixes with `\^o0ff` (outlined) same as every other text
+        // draw here -- see `cutscenes::print_outlined`'s own doc comment.
+        if self.world.room_tile_x == 0 && self.world.room_tile_y == 48 && !self.title_screen {
+            cutscenes::print_outlined(
+                screen,
+                "                 tap x-slash\n                 hold x-shoot\n                 requires ammo\ntap z-dash\nhold z-heal",
+                4,
+                24,
+                7,
+                0,
+            );
+        }
 
-        // Tutorial instructions in the starting room (map_x==0, map_y==48).
-        if self.world.room_tile_x == 0 && self.world.room_tile_y == 48 {
-            screen.print("                 tap x-slash\n                 hold x-shoot\n                 requires ammo\ntap z-dash\nhold z-heal", 4, 24, 7);
+        // Title screen text ("fissure blade / by abhi sundu / press x to
+        // begin"), drawn over the (0,48) room's background -- matches
+        // `main_draw()`'s own `if title_screen then print(...) end`
+        // (also `\^o0ff`-outlined in source).
+        if self.title_screen {
+            cutscenes::print_outlined(
+                screen,
+                "\n\n         fissure blade         \n\n\n\n\n\n\n         by abhi sundu         \n        press x to begin        ",
+                0,
+                34,
+                7,
+                0,
+            );
         }
 
         // Cutscene text
@@ -852,10 +1304,10 @@ impl FissureBladeGame {
 
     fn draw_boss_healthbar(&self, screen: &mut impl Pico8, hp: f32, max_hp: f32, name: &str) {
         // `healthbar(boss, 4, 120, 120, 4, name)` — matches source exactly.
-        const X: i32 = 4;   // left edge of bar (source x=4)
+        const X: i32 = 4; // left edge of bar (source x=4)
         const Y: i32 = 120; // vertical centre of bar (source y=120)
         const W: i32 = 120; // bar width
-        const H: i32 = 4;   // bar height (±2 from centre)
+        const H: i32 = 4; // bar height (±2 from centre)
         // Black border
         screen.rectfill(X - 1, Y - H / 2 - 1, X + W + 1, Y + H / 2 + 1, 0);
         // Green lag underlay: `rectfill(0,-H/2, W*(lag_hp/max),H/2, 10)`
@@ -868,9 +1320,10 @@ impl FissureBladeGame {
         if hw > 0 {
             screen.rectfill(X, Y - H / 2, X + hw, Y + H / 2, 8);
         }
-        // Boss name: `print("\^o0ff "..name, -4, -9)` → screen (0, 111).
+        // Boss name: `print("\^o0ff "..name, -4, -9)` → screen (0, 111),
+        // outlined same as every other text draw here.
         if !name.is_empty() {
-            screen.print(name, 0, 111, 7);
+            cutscenes::print_outlined(screen, name, 0, 111, 7, 0);
         }
     }
 
@@ -878,53 +1331,82 @@ impl FissureBladeGame {
         use crate::pico8::math::p8_flr_i;
         // Player shadow: `create_shadow(plr, 5, 2, 0, 4)` →
         // `ovalfill(x-2.5, y+3, x+2.5, y+5, 0)`.
-        if let Some(idx) = self.player_idx {
-            if let Some(e) = self.pool.get(idx) {
-                if e.active {
-                    let px = p8_flr_i(e.x - cam_shake_x);
-                    let py = p8_flr_i(e.y - cam_shake_y);
-                    screen.ovalfill(px - 2, py + 3, px + 2, py + 5, 0);
+        if let Some(idx) = self.player_idx
+            && let Some(e) = self.pool.get(idx)
+            && e.active
+        {
+            let px = p8_flr_i(e.x - cam_shake_x);
+            let py = p8_flr_i(e.y - cam_shake_y);
+            screen.ovalfill(px - 2, py + 3, px + 2, py + 5, 0);
+        }
+        // Boss shadows. Mechanist uses same shadow in both sword-boss forms.
+        if let Some(idx) = self.boss.boss_idx()
+            && let Some(e) = self.pool.get(idx)
+            && e.active
+        {
+            let bx = p8_flr_i(e.x - cam_shake_x);
+            let by = p8_flr_i(e.y - cam_shake_y);
+            match &self.boss {
+                // `create_shadow(boss, 14, 5, 0, 6)` →
+                // `ovalfill(bx-7, by+3, bx+7, by+8, 0)`
+                ActiveBoss::Ape(_) => {
+                    screen.ovalfill(bx - 7, by + 3, bx + 7, by + 8, 0);
                 }
+                // `create_shadow(boss, 13, 4, 0, 7)` →
+                // `ovalfill(bx-6, by+5, bx+6, by+9, 0)`
+                ActiveBoss::Wizard(_) => {
+                    screen.ovalfill(bx - 6, by + 5, bx + 6, by + 9, 0);
+                }
+                // `create_shadow(boss, 6, 3, 0, 4)` — both final forms.
+                ActiveBoss::Sword(_) => {
+                    screen.ovalfill(bx - 3, by + 3, bx + 3, by + 6, 0);
+                }
+                ActiveBoss::None => {}
             }
         }
-        // Boss shadows (ape and wizard only — sword boss has no shadow in source).
-        if let Some(idx) = self.boss.boss_idx() {
-            if let Some(e) = self.pool.get(idx) {
-                if e.active {
-                    let bx = p8_flr_i(e.x - cam_shake_x);
-                    let by = p8_flr_i(e.y - cam_shake_y);
-                    match &self.boss {
-                        // `create_shadow(boss, 14, 5, 0, 6)` →
-                        // `ovalfill(bx-7, by+3, bx+7, by+8, 0)`
-                        ActiveBoss::Ape(_) => {
-                            screen.ovalfill(bx - 7, by + 3, bx + 7, by + 8, 0);
-                        }
-                        // `create_shadow(boss, 13, 4, 0, 7)` →
-                        // `ovalfill(bx-6, by+5, bx+6, by+9, 0)`
-                        ActiveBoss::Wizard(_) => {
-                            screen.ovalfill(bx - 6, by + 5, bx + 6, by + 9, 0);
-                        }
-                        _ => {}
-                    }
-                }
+        for (_, e) in self.pool.iter_active() {
+            if matches!(e.kind, EntityKind::FakeBoss { .. }) {
+                let bx = p8_flr_i(e.x - cam_shake_x);
+                let by = p8_flr_i(e.y - cam_shake_y);
+                screen.ovalfill(bx - 3, by + 3, bx + 3, by + 6, 0);
             }
         }
     }
 
     fn draw_player_healthbar(&self, screen: &mut impl Pico8) {
-        let Some(player_idx) = self.player_idx else { return };
-        let Some(ref pd) = self.player_data else { return };
-        let Some(_e) = self.pool.get(player_idx) else { return };
+        let Some(player_idx) = self.player_idx else {
+            return;
+        };
+        let Some(ref pd) = self.player_data else {
+            return;
+        };
+        let Some(_e) = self.pool.get(player_idx) else {
+            return;
+        };
         // `healthbar(plr_stats, 4, 4, 2*max_hp, 1)` — not drawn while dying
         // or during a bg_color override (death fade / boss death).
-        if pd.dying || self.bg_color >= 0 { return; }
+        if pd.dying
+            || self.bg_color >= 0
+            || self.cutscene.as_ref().is_some_and(|cs| cs.freezes_player)
+        {
+            return;
+        }
         let hp = self.save.current_hp.max(0) as i32;
         let max_hp = self.save.max_hp as i32;
         const X: i32 = 4;
         const Y: i32 = 4;
         let width = 2 * max_hp;
-        // Black border, then hp fill (`rectfill(0,-h/2,w*(hp/max),h/2,8)`).
+        // Black border, then the green lag underlay
+        // (`rectfill(0,-h/2,w*(lag_hp/max),h/2,10)`), then the red hp fill
+        // on top (`rectfill(0,-h/2,w*(hp/max),h/2,8)`) — same shared
+        // `healthbar()` the boss bar uses, see `player_lag_hp`'s own doc
+        // comment.
         screen.rectfill(X - 1, Y - 1, X + width + 1, Y + 1, 0);
+        let lag_w =
+            ((self.player_lag_hp / max_hp as f32 * width as f32).max(0.0) as i32).min(width);
+        if lag_w > 0 {
+            screen.rectfill(X, Y, X + lag_w, Y, 10);
+        }
         let hw = ((hp as f32 / max_hp as f32 * width as f32).max(0.0) as i32).min(width);
         if hw > 0 {
             screen.rectfill(X, Y, X + hw, Y, 8);
@@ -936,7 +1418,11 @@ impl FissureBladeGame {
         }
         // Heal icons: `spr(k<=num_heals and 42 or 43, (k-1)*8, 6)` for k=1..max.
         for k in 0..self.save.max_num_heals as i32 {
-            let spr = if (k as u8) < self.save.num_heals { 42 } else { 43 };
+            let spr = if (k as u8) < self.save.num_heals {
+                42
+            } else {
+                43
+            };
             screen.spr(spr, X + k * 8, Y + 6, 1, 1, false, false);
         }
     }
@@ -958,10 +1444,14 @@ pub struct FissureBladeLive {
 
 impl FissureBladeLive {
     pub fn new(save: &FissureBladeSaveData) -> Self {
+        let game = FissureBladeGame::new(*save);
         Self {
             pico8: Pico8State::new(),
-            game: FissureBladeGame::new(*save),
-            last_saved: *save,
+            // Source has no cartdata/dget/dset persistence. Start dirty
+            // tracking from fresh runtime state so launch does not write
+            // reset defaults back into host storage.
+            last_saved: game.save,
+            game,
             next_tick_ms: None,
         }
     }
@@ -981,22 +1471,43 @@ impl FissureBladeLive {
     }
 
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
-        self.game.stamp as u64
+        // Title screen has no animation. Keep render gate closed while it
+        // waits for input; input handler still forces repaint on dismissal.
+        if self.game.title_screen {
+            0
+        } else {
+            self.game.stamp as u64
+        }
     }
 
     pub fn stamp(&self) -> u32 {
         self.game.stamp
     }
 
-    /// PICO-8 layout: 0=left, 1=right, 2=up, 3=down, 4=❎(slash/dash), 5=🅾️(shoot/heal).
+    /// PICO-8 layout: 0=left, 1=right, 2=up, 3=down, 4=❎/"Z" (dash/heal),
+    /// 5=🅾️/"X" (slash/shoot) — matches the in-game tutorial text
+    /// ("tap x-slash", "tap z-dash") and `player.lua`'s own
+    /// `get_btn_pressed(4)`/`get_btn_pressed(5)` usage exactly.
     fn controls_to_bits(c: &GameControls) -> u8 {
         let mut b = 0u8;
-        if c.raw.left  { b |= 1 << 0; }
-        if c.raw.right { b |= 1 << 1; }
-        if c.raw.up    { b |= 1 << 2; }
-        if c.raw.down  { b |= 1 << 3; }
-        if c.raw.a     { b |= 1 << 4; }
-        if c.raw.b     { b |= 1 << 5; }
+        if c.raw.left {
+            b |= 1 << 0;
+        }
+        if c.raw.right {
+            b |= 1 << 1;
+        }
+        if c.raw.up {
+            b |= 1 << 2;
+        }
+        if c.raw.down {
+            b |= 1 << 3;
+        }
+        if c.raw.a {
+            b |= 1 << 4;
+        }
+        if c.raw.b {
+            b |= 1 << 5;
+        }
         b
     }
 
@@ -1039,15 +1550,19 @@ impl FissureBladeLive {
     }
 
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
-        let mut screen = Pico8Screen::with_target(&mut self.pico8, target)
-            .with_gfx(data::GFX_DATA)
-            .with_map(
-                data::TILEMAP_DATA,
-                data::TILE_FLAGS,
-                data::MAP_W as i32,
-                data::MAP_H as i32,
-            );
-        self.game.draw_game(&mut screen);
+        {
+            let mut screen = Pico8Screen::with_target(&mut self.pico8, target)
+                .with_gfx(data::GFX_DATA)
+                .with_raw_cart_gfx()
+                .with_map(
+                    data::TILEMAP_DATA,
+                    data::TILE_FLAGS,
+                    data::MAP_W as i32,
+                    data::MAP_H as i32,
+                );
+            self.game.draw_game(&mut screen);
+        }
+        self.game.tick_camera_fx_after_draw();
     }
 }
 
@@ -1106,5 +1621,68 @@ mod tests {
         live.game.save.current_hp -= 5;
         assert!(live.take_pending_save().is_some());
         assert!(live.take_pending_save().is_none());
+    }
+
+    #[test]
+    fn fresh_save_starts_on_title_screen_in_the_real_starting_room() {
+        // `checkpoint_map_x/y` defaulting to (0, 0) is a "never
+        // checkpointed" sentinel, not a real room -- room (0,0) has no
+        // checkpoint tile in it at all. The source's own `maps.lua`
+        // unconditionally sets `map_x, map_y = 0, 48`; that's the real
+        // starting room, independent of any checkpoint state.
+        let game = FissureBladeGame::new(FissureBladeSaveData::new_game());
+        assert!(game.title_screen);
+        assert_eq!((game.world.room_tile_x, game.world.room_tile_y), (0, 48));
+    }
+
+    #[test]
+    fn persisted_save_still_starts_a_new_source_run() {
+        let mut save = FissureBladeSaveData::new_game();
+        save.checkpoint_x = 40;
+        save.checkpoint_y = 40;
+        save.checkpoint_map_x = 32;
+        save.checkpoint_map_y = 16;
+        let game = FissureBladeGame::new(save);
+        assert!(game.title_screen);
+        assert_eq!((game.world.room_tile_x, game.world.room_tile_y), (0, 48));
+    }
+
+    #[test]
+    fn title_screen_blocks_gameplay_ticking_until_dismissed() {
+        let mut live = FissureBladeLive::default();
+        assert!(live.game.title_screen);
+        live.game.tick_frame(); // initial source load_level branch
+        let before = live.game.player_pos();
+
+        // Hold "left" -- must not move the player while still on the title screen.
+        live.game.held_bits = 1 << 0;
+        for _ in 0..9 {
+            live.game.tick_frame();
+        }
+        assert!(live.game.title_screen, "must still be on the title screen");
+        assert_eq!(
+            live.game.player_pos(),
+            before,
+            "player must not move pre-dismiss"
+        );
+
+        // Press "b" (bit 5, shoot/heal) -- dismisses the title screen,
+        // matching the source's `get_btn_pressed(5)`.
+        live.game.held_bits = 1 << 5;
+        live.game.tick_frame();
+        assert!(!live.game.title_screen, "must dismiss on button 5");
+    }
+
+    #[test]
+    fn active_warning_entities_grow_during_game_tick() {
+        let mut game = FissureBladeGame::new(FissureBladeSaveData::new_game());
+        game.tick_frame(); // source's initial load_level branch
+        let pools = game.world.attack_pools.unwrap();
+        let idx = bosses::activate_circle_warning(&mut game.pool, &pools, 40.0, 40.0, 32.0, 30);
+        game.tick_attack_entities();
+        let EntityKind::CircleWarning { r, .. } = game.pool.get(idx).unwrap().kind else {
+            panic!("warning pool slot changed kind");
+        };
+        assert_eq!(r, 5.0);
     }
 }

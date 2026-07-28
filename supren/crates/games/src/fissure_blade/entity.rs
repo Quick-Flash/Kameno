@@ -136,20 +136,47 @@ pub fn draw_entity(
     }
     let sx = p8_flr_i(e.x - cam_shake_x);
     let sy = p8_flr_i(e.y - cam_shake_y);
+    if matches!(
+        e.kind,
+        EntityKind::Deco
+            | EntityKind::Player
+            | EntityKind::SlashObj(_)
+            | EntityKind::Checkpoint
+            | EntityKind::BodyBlock { .. }
+            | EntityKind::Npc { .. }
+            | EntityKind::Boss(_)
+            | EntityKind::FakeBoss { .. }
+    ) {
+        let sprite_half_height = match e.draw_mode {
+            DrawMode::Big16 | DrawMode::Big8Scaled2x => 8,
+            DrawMode::Normal => 4,
+        };
+        let (visible_y0, visible_y1) = screen.visible_y_range();
+        if sy + sprite_half_height <= visible_y0 || sy - sprite_half_height >= visible_y1 {
+            return;
+        }
+    }
     match e.draw_mode {
         DrawMode::Big16 => screen.spr(e.spr, sx - 8, sy - 8, 2, 2, e.flip, e.flipy),
-        DrawMode::Big8Scaled2x => screen.sspr(
-            (e.spr % 16) * 8,
-            (e.spr / 16) * 8,
-            8,
-            8,
-            sx - 8,
-            sy - 8,
-            16,
-            16,
-            e.flip,
-            e.flipy,
-        ),
+        DrawMode::Big8Scaled2x => {
+            // Ape/wizard use spr=-1 while underground/hidden. Source
+            // treats that state as invisible; never feed negative sheet
+            // coordinates into sspr (renderer would sample black).
+            if e.spr >= 0 {
+                screen.sspr(
+                    (e.spr % 16) * 8,
+                    (e.spr / 16) * 8,
+                    8,
+                    8,
+                    sx - 8,
+                    sy - 8,
+                    16,
+                    16,
+                    e.flip,
+                    e.flipy,
+                );
+            }
+        }
         DrawMode::Normal => {
             if e.spr != -1 {
                 screen.spr(e.spr, sx - 4, sy - 4, 1, 1, e.flip, e.flipy);
@@ -217,6 +244,20 @@ pub fn draw_entity(
     }
 }
 
+/// `animate(fake_boss)`: source animation uses default max_tic 3 and loops
+/// `60,60,61,62,61,62,61,60,60,60,61,60,60,60`.
+pub fn tick_fake_boss(e: &mut Entity) {
+    let EntityKind::FakeBoss { frame, tic } = &mut e.kind else {
+        return;
+    };
+    *tic += 1;
+    if *tic > 3 {
+        *tic = 0;
+        *frame = (*frame + 1) % 14;
+    }
+    e.spr = [60, 60, 61, 62, 61, 62, 61, 60, 60, 60, 61, 60, 60, 60][*frame as usize];
+}
+
 // ── Kind ─────────────────────────────────────────────────────────────
 
 /// Per-kind tag — grows as later phases add real gameplay entities.
@@ -264,6 +305,8 @@ pub enum EntityKind {
     /// `boss_finish_obj` — a fading double-line X telegraph at a boss's
     /// death/phase-transition point; position is the entity's own `x, y`.
     BossFinishLine,
+    /// `create_fake_boss` — animated finale cutscene stand-in.
+    FakeBoss { frame: u8, tic: u8 },
 }
 
 // ── Collision ────────────────────────────────────────────────────────
@@ -742,7 +785,25 @@ impl EntityPool {
         game_time: f32,
     ) {
         for (_, e) in self.iter_active() {
-            draw_entity(screen, e, cam_shake_x, cam_shake_y, game_time);
+            if !matches!(e.kind, EntityKind::SlashObj(_)) {
+                draw_entity(screen, e, cam_shake_x, cam_shake_y, game_time);
+            }
+        }
+    }
+
+    /// Source `plr:post_create()` appends slash object after room objects,
+    /// so render active slash objects after normal entity pass.
+    pub fn draw_slashes(
+        &self,
+        screen: &mut impl Pico8,
+        cam_shake_x: f32,
+        cam_shake_y: f32,
+        game_time: f32,
+    ) {
+        for (_, e) in self.iter_active() {
+            if matches!(e.kind, EntityKind::SlashObj(_)) {
+                draw_entity(screen, e, cam_shake_x, cam_shake_y, game_time);
+            }
         }
     }
 }

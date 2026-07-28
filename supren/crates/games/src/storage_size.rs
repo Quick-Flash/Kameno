@@ -124,7 +124,10 @@ pub const LARGEST_GAME_DATA_ENTITY_SIZE: usize = max(
             max(ARDUVENTURE_SAVE_SIZE, CELESTE2_SAVES_SIZE),
             max(ARDYNIA_SAVE_SIZE, BALMUNG_SAVE_SIZE),
         ),
-        max(max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE), FISSURE_BLADE_SAVE_SIZE),
+        max(
+            max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE),
+            FISSURE_BLADE_SAVE_SIZE,
+        ),
     ),
 );
 

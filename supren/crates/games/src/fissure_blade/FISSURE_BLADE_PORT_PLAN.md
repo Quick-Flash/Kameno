@@ -124,6 +124,311 @@ genuinely probes two different points) — but ported verbatim per the
 1:1 requirement, with a comment flagging it. Net effect: the y-axis
 check only ever tests one side, not two. Do not silently fix.
 
+## Critical fix (2026-07-27): missing title screen + wrong starting room
+
+User reported "the map still has lots of issues, same as the artwork" —
+investigation found the underlying `gfx.bin`/`tilemap.bin`/`tile_flags.bin`
+data was **byte-perfect** (verified two independent ways: re-decoded
+`fissure_blade.p8.png` from scratch and diffed byte-for-byte against the
+committed `.bin` files — identical; and confirmed the bit-unpacking
+formula itself via the `0x00 'p' 'x' 'a'` pxa magic header landing at
+exactly the expected `0x4300` offset). Rendering the raw sprite sheet
+and full tilemap through a from-scratch Python re-implementation of the
+exact same decode this port's own `data.rs`/`pico8::renderer` use
+produced fully coherent, recognizable pixel art and a real, sensible
+cave/dungeon layout — ruling out any data-extraction bug entirely.
+
+The real bug was in `mod.rs`'s game orchestration, found by building a
+throwaway host-side binary (path-depends on `supren-games`, no changes
+to the crate itself) that drives a real `FissureBladeLive` through
+`ScreenTarget`/`Pico8Screen` and dumps the RGB565 framebuffer to a PNG —
+letting the actual render pipeline be inspected directly instead of
+guessed at. Two compounding issues, both now fixed:
+
+1. **The entire title screen was missing.** `main.lua`'s `_update()`
+   always boots to `title_screen = true`, gates `update_all_
+   gameobjects()`/physics/colliders behind `not title_screen`, and only
+   shows "fissure blade / by abhi sundu / press x to begin" (dismissed
+   by `get_btn_pressed(5)`) — none of which existed in the port;
+   `FissureBladeGame`/`FissureBladeLive` went straight into gameplay.
+2. **The initial room was wrong.** `FissureBladeGame::new()`
+   unconditionally used `save.checkpoint_map_x/y` as the room to load —
+   but that field defaults to `(0, 0)` as `reset_plr_stats`'s own "never
+   actually checkpointed" sentinel, not a real room (confirmed: room
+   `(0,0)` contains no checkpoint tile at all anywhere in the map).
+   `maps.lua`'s own first line unconditionally sets `map_x, map_y = 0,
+   48` — the source's real, hardcoded starting room, used both as the
+   title screen's background *and* the actual spawn point, completely
+   independent of `checkpoint_map_x/y` (which the source only ever reads
+   on death-respawn, `player.lua` line 49). Every fresh save was loading
+   into a random, disconnected room with no player-relevant content
+   instead — exactly what "map issues" looks like on first boot.
+
+Fix: `FissureBladeGame` gained a `title_screen: bool` field. As a
+**deliberate, disclosed platform deviation** (the source cart has zero
+cross-session persistence — no `cartdata`/`dget`/`dset` calls anywhere,
+so *every* real PICO-8 launch replays the title screen; this platform
+persists save data across power cycles, matching every other game port
+here), the title screen only shows for a genuinely fresh save
+(`checkpoint_x == 0 && checkpoint_y == 0`, the same sentinel already
+used for choosing the entry position) — a save with real progress
+resumes straight into its checkpoint room, same as Celeste/Ardynia/etc.
+on this platform. `tick_frame()` skips all gameplay ticking while
+`title_screen` is true (only checks for the dismiss button); `draw_game()`
+draws the title text instead of the HUD, and suppresses the boss/player
+healthbars during it (matching `game_utils.lua`'s own shared `healthbar()`
+draw condition, which includes `not title_screen`). The tutorial-text
+condition also picked up the `not title_screen` guard it was missing.
+3 new regression tests pin this (`fresh_save_starts_on_title_screen_
+in_the_real_starting_room`, `resumed_save_skips_title_screen_and_loads_
+its_checkpoint_room`, `title_screen_blocks_gameplay_ticking_until_
+dismissed`).
+
+**Process note for any future "the map/artwork looks wrong" report**:
+don't assume the binary cart data first — verify it independently (a
+from-scratch PNG re-decode + a rendered PNG dump, both cheap, both done
+in a scratchpad without touching the repo) before suspecting the
+extraction. The actual bug here was entirely in game-state orchestration
+(which room loads, when), not sprites or tiles — the "map/artwork"
+symptom was really "wrong room," which reads identically to a data bug
+from a screenshot alone.
+
+## Critical fix (2026-07-27, part 2): missing `palt(15,true)/palt(0,false)`
+
+Once the room bug above was fixed, user reported the room was now
+correct but every *entity* (player, decorations/"tree", healthbar
+icons) "looked wrong." Rendered a zoomed frame via the same throwaway
+host-side PNG-dump binary and cross-checked individual sprites against
+the independently-verified reference render: every sprite's own tan/peach
+background (color 15) was showing as a solid block instead of the map
+tile behind it, and black outline/detail pixels (color 0) were missing
+entirely — consistent with an inverted transparency mask.
+
+Root cause: `main.lua`'s very first executable lines are `palt(15,
+true); palt(0, false)` — this cart's sprite sheet uses color 15 (not
+PICO-8's default color 0) as its real transparent/background color, and
+explicitly makes color 0 *opaque* (black outlines are real black
+pixels, not holes). This call was never ported anywhere — `Pico8State`
+was left at PICO-8's stock default (only color 0 transparent), so every
+sprite drew its color-15 background as a solid peach block and silently
+dropped every black detail pixel. This affected every sprite-drawn
+entity uniformly (player, decorations, HUD icons) — exactly matching
+"the entities all seem to look wrong."
+
+Fix: `draw_game()` now calls `screen.palt(15, true); screen.palt(0,
+false);` unconditionally at the top of every frame — matching this
+platform's own established precedent (`blood_moon`/`just_one_boss` both
+call `palt()` every draw call rather than assuming a one-time init call
+"sticks"). Visually confirmed via before/after PNG renders: the player
+sprite went from an unrecognizable peach blob to a clearly-readable
+character, and the healthbar's heal-charge icons went from solid green
+smears to distinct icon sprites. No dedicated unit test added (the
+`Pico8` trait is large enough that a full mock would be disproportionate
+for a self-contained, low-risk, already-visually-confirmed 2-line fix);
+verification was the direct PNG-render comparison instead.
+
+## Critical fix (2026-07-27, part 3): `spr()`'s cols/rows silently ignored + respawn hit the same room-(0,0) sentinel bug
+
+After the `palt()` fix, user reported the room was closer but still
+wrong, they were "stuck in a random room," the game didn't "restart me
+back at the start," and they couldn't see their own sword swing. Two
+independent bugs, found the same way (rendering real gameplay frames
+through the throwaway PNG-dump binary and directly inspecting entity
+state via a temporary debug accessor, since visual inspection alone
+wasn't conclusive for the invisible-slash symptom):
+
+1. **`crate::pico8::renderer::Pico8Screen::spr()` silently ignored its
+   own `cols`/`rows` parameters** (`let _ = (cols, rows); // always 1×1
+   on this platform`) — a documented simplification that was true right
+   up until this port became the *first* game on this shared renderer to
+   actually call `spr()` with anything but `cols=1, rows=1`.
+   `player.rs`'s slash-hitbox entity uses `DrawMode::Big16` (a real 2×2
+   sprite block in the source: `new_gameobject(32,32,104,1)`), so every
+   activation only ever drew sprite 108 (or 110) alone — an
+   almost-entirely-background single cell that, combined with the new
+   `palt(15,true)` transparency, rendered as a barely-visible fragment
+   instead of the actual multi-cell slash-swing graphic. Fixed by
+   extracting the single-cell draw logic into a private `spr_cell`
+   helper and having `spr()` loop it over the requested `cols`×`rows`
+   grid, using PICO-8's real addressing (`sprite + col + row*16`) and
+   correctly mirroring the *whole block's* cell order (not just each
+   cell's own pixels) when flipped. This is shared, platform-wide code —
+   verified via the full test suite (1310 tests, including every other
+   game's pixel-for-pixel render comparison tests) that no other game
+   was relying on the old cols/rows-ignored behavior; all passed
+   unchanged, confirming fissure_blade really is the only caller
+   affected. Visually confirmed: the slash went from invisible to a
+   clearly-visible green swing effect next to the player.
+2. **Death respawn hit the exact same "never actually checkpointed"
+   room-(0,0) sentinel bug already fixed once for the initial spawn**
+   (see part 1 above) — `tick_death_sequence`'s respawn step read
+   `save.checkpoint_map_x/y` unconditionally, same as the source's own
+   `player.lua` line 49. The source gets away with this because its
+   starting room's checkpoint sits right at the spawn point, so
+   `checkpoint_x/y` stops being `(0,0)` within the first few real frames
+   of play, well before death is reachable — but this port's title
+   screen alone delays real gameplay by several frames, and nothing
+   guarantees the player walks straight onto the starting checkpoint
+   tile immediately after dismissing it. Dying before ever touching a
+   real checkpoint respawned into room `(0,0)` — a room with no
+   checkpoint tile in it, matching "stuck in a random room" and "doesn't
+   restart me back at the start" exactly. Fixed with the same sentinel
+   check already used in `FissureBladeGame::new()`: `checkpoint_x == 0
+   && checkpoint_y == 0` falls back to the real starting room `(0, 48)`
+   at entry `(64, 64)` instead. New regression test:
+   `death_before_any_checkpoint_respawns_at_the_real_starting_room`.
+
+**Process note**: the `spr()` bug was only found by adding a *temporary*
+debug accessor (`pub fn debug_state()` on `FissureBladeGame`/
+`FissureBladeLive`, removed again once done) to directly inspect entity
+state from the external PNG-dump binary — visual inspection alone
+couldn't distinguish "the slash never activates" from "the slash
+activates but draws wrong," and the two have very different fixes. When
+a rendered frame doesn't show something that should be there, check the
+actual game state before assuming it's a pure rendering issue (or vice
+versa) — the debug-accessor round trip took a few minutes and
+immediately pinpointed which layer the bug was actually in.
+
+## Critical fix (2026-07-27, part 4): comprehensive re-audit — cutscene timing, healthbar lag, missing text outlines
+
+User reported still being "stuck in this room" after part 3's fixes and
+asked for a full line-by-line re-audit against source rather than
+another one-off symptom fix. Read every remaining unaudited source file
+in full (`player.lua`, `engine/physics.lua`, `engine/collision.lua`,
+`maps.lua`, `npcs.lua`, `cutscenes.lua`, `game_utils.lua`,
+`engine/animation.lua`, `engine/gameobjects.lua`, `engine/input.lua`,
+`main.lua`) against their ports.
+
+**The "stuck in the starting room" symptom itself was traced and ruled
+out as a bug.** Direction-by-direction testing initially looked like a
+severe movement bug (player stops after a few tiles in every direction),
+but tracing the actual tile-flag grid for room `(0,48)` showed this is a
+genuine water-hazard maze: short dead-end water traps in three
+directions, with the real path being *up, then left, then up again* —
+confirmed via a scripted `fb_preview` test showing a successful
+`(0,48)→(0,32)` room transition along that exact path. Room transitions,
+dash-through-water, and checkpoint respawn are all confirmed working.
+The user's "stuck" reports were most likely explained by parts 1-3's
+bugs (no title screen, wrong start room, invisible slash, broken
+respawn) rather than an unfixed movement bug — though the starting
+room's maze layout is genuinely unforgiving and easy to mistake for one.
+
+Bugs found and fixed this round, all in `mod.rs`/`cutscenes.rs`:
+
+1. **Cutscene reveal-to-pause transition dropped a frame.**
+   `cutscenes.lua`'s `for k2=1,#line,3 do txt=sub(...); yield(1) end;
+   yield(#line*1.5)` calls `yield(1)` after *every* iteration, including
+   the last — the loop-exit check only happens on the *next* resume.
+   `CutsceneState::tick` collapsed the final reveal step and the
+   pause-transition into one tick, skipping that trailing `yield(1)`.
+   Fixed by adding a `loop_exited` flag so the resume-after-final-reveal
+   is its own tick (no `txt` change) before entering the pause phase,
+   exactly mirroring the two-resume shape of the source.
+2. **Boss healthbar's green "lag" underlay never reset at boss
+   spawn.** Source's `healthbar()` sets `local lag_hp = obj.current_hp`
+   fresh every time it's called, and `create_boss` calls it immediately
+   after setting the boss's HP — so the bar always starts already
+   correct, no fill-up animation. The port's `boss_lag_hp` field was
+   only ever corrected via an ad hoc "if out of the valid HP range, snap
+   to current HP" clamp that doesn't fire from its `0.0` default (0 is a
+   valid fraction of any positive max HP), so the very first boss
+   encountered each game would visibly animate its healthbar filling up
+   from empty. Fixed with a `reset_boss_lag_hp()` call at each of the
+   four boss-spawn sites, and simplified the per-frame update back to a
+   pure lerp (the ad hoc clamp is no longer needed once spawn always
+   seeds it correctly).
+3. **Player healthbar was missing the same green lag underlay
+   entirely.** `healthbar()` is the exact same shared function for both
+   bars — `player.lua`'s `create_player` calls
+   `healthbar(plr_stats,4,4,2*plr_stats.max_hp,1)` the same way
+   `create_boss` does for the boss bar — so the player's HP bar should
+   show the identical fading "recent damage" trail. The port's
+   `draw_player_healthbar` never had any lag-HP state at all, just a
+   flat red fill. Added a `player_lag_hp` field, reset at all three
+   sites where the player entity is (re)created (room load, room
+   transition, respawn — matching `create_player` re-running each time),
+   lerped every frame the same 0.2 factor as the boss bar, and drawn as
+   a green underlay before the red fill.
+4. **Three text draws were missing their outline entirely.** Source
+   prefixes *every* on-screen text with PICO-8's `\^o0ff` control code
+   (draws the text once per 8 neighbor offsets in black, then once more
+   in the real color — see `cutscenes::print_outlined`'s own doc
+   comment for why this platform's `print` can't just parse the escape
+   code). Only the NPC/cutscene dialogue path used
+   `print_outlined`; the starting-room tutorial text, the title screen's
+   "fissure blade / by abhi sundu / press x to begin", and the boss
+   name label all called the plain unoutlined `screen.print` instead —
+   an oversight, not a disclosed deviation. All three now route through
+   `print_outlined`.
+
+Full audit status: `npcs.lua`, `engine/animation.lua`,
+`engine/gameobjects.lua`, `engine/input.lua`, `engine/physics.lua`,
+`engine/collision.lua`, `maps.lua`'s `get_from_cache`/`load_room`
+dispatch, and `data.rs`'s NPC dialogue table were all re-verified
+line-by-line against source with no further bugs found.
+
+## Critical fix (2026-07-27, part 5): `bosses.lua` re-audit — 4 more choreography bugs, 1 disclosed gap
+
+`bosses.lua`/`bosses/{mod,ape,wizard,sword}.rs` — the largest remaining
+surface (870 source lines vs. ~4,500 ported lines, and where this same
+round's part 4 already found one bug — `shoot_projectile`'s hardcoded
+4.0/3.0 vs. the correct 8.0/2.0 speed/radius) — audited line-by-line,
+every `yield(n)` boundary, every phase-2 scaling branch, and every
+shared-helper call site's arguments. `bosses/mod.rs` itself had no bugs.
+
+1. **`ape.rs` — `standing_slam`'s slam radius read at the wrong time.**
+   Source reads `local s_slam_radius = boss.phase2 and 48 or 32` *before*
+   the 30-frame charge-up wait, but reads `extra_time` *after* it — two
+   deliberately different snapshots of `boss.phase2`. The port computed
+   both from the live (post-wait) value, so a hit crossing the phase-2
+   threshold mid-charge would use the wrong (larger) radius instead of
+   the source's pre-charge one. Fixed by snapshotting `ss_radius` into
+   `AttackState` at step 0 and consuming (not recomputing) it at step 1.
+2. **`wizard.rs` — `projectile_volley` dropped the last shot's
+   inter-shot wait.** Source's `for k=1,num_projectiles do ...;
+   yield(inter_shot_time) end; yield(45)` yields `inter_shot_time` after
+   *every* shot including the last, then adds a separate `yield(45)` on
+   top. The port jumped straight to `wait=45` on the final shot,
+   shortening the attack's cooldown by `inter_shot_time` (4 or 12
+   frames). Fixed by always waiting `pv_inter` after firing and adding
+   an explicit step 3 for the closing 45-frame wait.
+3. **`wizard.rs` — `radial_projectiles` step 3 re-read `phase2`
+   live**, when the source's closing `yield(210)` is unconditional after
+   the `if boss.phase2 ... else ... end` branch. A hit pushing the boss
+   into phase 2 during the non-phase2 branch's own 30-frame spawn wait
+   would make step 3 (incorrectly) think it was already on the laser
+   path and skip the closing 210-frame wait, ending the attack ~210
+   frames early. Fixed by giving the laser branch its own direct jump to
+   the shared step 4, making step 3 (reachable only from the projectile
+   branch) unconditional. Same function, also fixed in passing: the
+   non-phase2 radial projectiles' orbit center was `(64,56)` instead of
+   the source's actual `(64,64)` default (the source's own `deal(...)`
+   list for this call omits `cx,cy` entirely, so `create_projectile`'s
+   pool default applies) — a genuine, quirky source behavior, preserved
+   rather than "corrected" to the more sensible-looking value.
+4. **`sword.rs` — missing phase-2 music track override.** Source's
+   `sword_boss` calls `play_track(phase2 and 52 or 0)` right after
+   `create_boss`'s own internal `play_track(0)`, so the phase-2 fight
+   should switch to track 52. `create_sword_boss` never applied this
+   override, so `BossSpawnEvents.play_track` stayed `Some(0)` even for
+   the phase-2 boss.
+5. **`sword.rs` — disclosed (not fixed) a missing feature.**
+   `create_sword_boss`'s early return for `beat_boss_3 && !true_phase2`
+   silently returns `None`, but the source instead shows a short inline
+   cutscene (`create_fake_boss` + `run_cutscene("let us finish this.",
+   go_to_finalboss_phase2)` + `stop_music`) and transitions to the
+   phase-2 room. This needs the not-yet-ported `run_cutscene`/dialogue
+   system (`final_boss_transition_cutscene`/`ending_cutscene`, already
+   tracked as a known gap) — left as-is with a doc comment disclosing
+   the gap rather than a silent no-op.
+
+Everything else checked out exactly against the Lua: `directed_slam`'s
+phase2 snapshot, `dive`/`panning_slams` concurrent timing, `sword_slash`'s
+dash/flip/spin-speed choreography, `diving_slams`' warning/slam symmetry,
+`ultimate_lasers`' odd/even speed-flip logic, and every
+`shoot_projectile`/`warn_and_explode_circle`/`shoot_arena_laser` call
+site's arguments.
+
 ## Architecture Decisions
 
 ### Reuse `pico8/` as-is
@@ -178,7 +483,8 @@ empty `menu_items` arm), `host.rs`'s `ActiveGame`/`PendingGameData`/
 
 ```
 supren/crates/games/src/fissure_blade/
-  mod.rs         — FissureBladeGame/FissureBladeLive [DONE, Phase 1 skeleton]
+  mod.rs         — FissureBladeGame/FissureBladeLive, full per-frame tick/draw
+                   orchestration (player/boss/physics/collision/particles/camera) [DONE, Phases 1+11]
   data.rs        — gfx/map/flags blobs, NPC dialogue, room/zone constants [DONE]
   save.rs        — FissureBladeSaveData [DONE]
   entity.rs       — gameobject pool + physics/collision/animation (engine/*.lua port) [DONE, Phase 2]
@@ -189,10 +495,11 @@ supren/crates/games/src/fissure_blade/
   cutscenes.rs    — shared typewriter-text step machine [DONE, Phase 5]
   bosses/mod.rs   — create_boss, boss_collision, telegraph/projectile/laser helpers [DONE, Phase 6]
   bosses/ape.rs   — dhriti: standing_slam/dive(+panning_slams)/directed_slam [DONE, Phase 7]
-  bosses/wizard.rs — shriv [TODO]
-  bosses/sword.rs — vishwa, fought twice, + transition/ending cutscenes [TODO]
-  particles.rs    — particle/trail pools, shadows, healthbar [TODO]
-  menu.rs         — pause overlay (likely a thin pico8::menu::render_pause_overlay call) [TODO]
+  bosses/wizard.rs — shriv: teleport_to_edge/projectile_volley/explosion_volley/radial_projectiles [DONE, Phase 8]
+  bosses/sword.rs — vishwa, fought twice: sword_slash/projectile_volley/diving_slams/
+                   ultimate_lasers/quick_laser [DONE, Phase 9 -- transition/ending cutscenes still TODO]
+  particles.rs    — particle/trail pools [DONE, Phase 9] (shadows/healthbar live in mod.rs's own draw fns)
+  menu.rs         — pause overlay / difficulty-toggle discoverability [TODO, Phase 11 remainder]
 ```
 
 ## Phase Plan
@@ -411,17 +718,103 @@ supren/crates/games/src/fissure_blade/
    path. Fixed via a `force_started` test helper that also marks
    `go_wait` as already-fired. Any Phase 8/9 test using the same
    "jump straight to attack N" pattern needs the same helper.
-8. **Wizard boss** (shriv) — 4 attack step machines (shared teleport
-   sub-sequence) + phase2 scaling/variant.
-9. **Sword boss** — finale fought twice, 5 attack step machines,
-   transition + ending cutscenes. (2 sessions — largest single boss.)
-10. **Save/persistence wiring** — `storage_size.rs` entry, `storage.rs`
-    key + wiring.
-11. **GameId/menu/plugin integration** — `lib.rs`/`host.rs` wiring, pause
-    overlay.
-12. **Testing & polish** — unit tests, full scripted playthrough
-    (title→3 bosses→finale phase1→transition→finale phase2→ending),
-    on-device feel check.
+8. **Wizard boss** (shriv) — [DONE] `wizard.rs`: 4 attacks
+   (`teleport_to_edge`/`projectile_volley`/`explosion_volley`/
+   `radial_projectiles`) plus a shared `teleport` sub-sequence, 8-state
+   round-robin, phase2 numeric scaling.
+9. **Sword boss** — [DONE] `sword.rs`: fought twice (`true_phase2`
+   flag), 5 attacks in phase 1 / 12 in phase 2 (`sword_slash` repeated
+   inline in the state list, matching the source's own
+   `boss.states` string), `sword_t_dir`/`dive_index`-style persistent
+   upvalues, 4 animated projectile-spawner entities.
+
+   **Landed as one very large uncommitted-then-committed change (Phases
+   8-11 all at once, ~3,600 lines across 19 files) that skipped this
+   port's usual per-phase test-immediately/verify-immediately discipline
+   — a full re-review against the Lua source afterward found a real
+   cluster of bugs, all now fixed**:
+   - `sword.rs` `diving_slams`: an extra, spurious dx/dy flip when
+     handing off from the warning-circle loop to the slam loop caused
+     the boss's damaging slam to land somewhere other than where its own
+     warning circle telegraphed — a "the warning and the damage don't
+     match" bug, exactly the kind of thing a real playtest would have
+     caught immediately. The 2-iteration warning loop's own flips already
+     restore dx/dy to their starting values by the time the slam loop
+     begins (verified by hand-tracing the Lua); the slam loop uses those
+     directly with no extra flip. Removed the extra flip.
+   - **Animation speed halved almost everywhere in both new boss
+     files**: `add_animation`'s own default `max_tic` (speed) is `3` when
+     omitted, but every animation state in both `wizard.rs` and
+     `sword.rs` that omits the speed argument in the source was hardcoded
+     to `6` instead (only the few states that pass an *explicit* speed
+     happened to be correct). Fixed both animation tables.
+   - `sword.rs` `ultimate_lasers`: the source's `dirs[k%2+1]` indexing
+     (`dirs = split("y,x")`) fires **"x" on odd 1-indexed k, "y" on
+     even** — the port's 0-indexed check had the X/Y branches swapped.
+     Fixed.
+   - `sword.rs`: the source's `sword_boss:update()` does **not** call
+     `show_boss_finish_on_death` at all (unlike ape/wizard) — it just
+     checks `if boss.dying and freeze_time <= 0 then load_level=true`
+     directly. The port was calling `show_boss_finish_on_death` anyway
+     (an incorrect flash/shake/deactivate/stop-music sequence this boss
+     never has in the source) *and* was missing the `freeze_time <= 0`
+     gate on the level-load itself (firing the instant `dying` was set,
+     mid-death-animation). Removed the `sword_finish` call entirely and
+     threaded `freeze_time` into `tick_sword_boss` to gate the check
+     literally.
+   - `wizard.rs`'s own `create_boss` call passed `collider_size = 7.0` —
+     a copy of `bodyblock_size` — where the source omits the argument
+     entirely (defaults to `9.0`). Fixed.
+   - `sword.rs` `diving_slams`: both `warn_and_explode_circle` calls omit
+     the `shake` argument in the source (defaults `0.25`) but were
+     hardcoded to `0.15` (the value from an unrelated call site
+     elsewhere in the same file). Fixed both.
+   - `sword.rs` `projectile_volley`'s "charge all 4 spawners" step fires
+     4 simultaneous particle-charge events in one source frame; a single
+     `Option` field silently kept only the last one. Added a bounded
+     `Vec` (`particle_charges`), matching the same reasoning already
+     applied to `PendingExplosions`' own multi-fire case.
+   - `wizard.rs` `radial_projectiles`: the source's own `deal(...)` list
+     for these projectiles omits `cx,cy` entirely, so they keep
+     `create_projectile`'s pool-default `(64,64)` — never `(64,56)`
+     (the projectiles' own *spawn* position) — a genuine, if minor,
+     source quirk (one visible frame of snap once radial motion starts)
+     that the port had "smoothed over" instead of preserving. Fixed.
+   - `sword.rs` `sword_slash`'s one-time initial sword-spawn position
+     uses `sword.compute_pos()` with no argument in the source (defaults
+     radius `20`), distinct from the sword's own regular per-frame
+     `sword:update()` (`compute_pos(18)`); the port used `18.0` for both.
+     Fixed the one-time spawn to use `20.0`.
+   - `sword.rs`'s 4 projectile-spawner entities have their own
+     `add_animator` (idle/prep_quick_pulse/quick_pulse) in the source;
+     the port left them as static `Deco`-like sprites, never animating.
+     Added per-spawner animation state (reusing `SwordAnim`/
+     `sword_anim_table`, since those 3 states are shared verbatim between
+     the boss and its spawners) and wired the matching
+     `change_animation` calls at each point the source calls them.
+   - 16 pre-existing clippy findings across `mod.rs`/`particles.rs`
+     (collapsible-if/-match, `map_or`→`is_some_and`, one
+     too-many-arguments) fixed to bring the branch back to this
+     project's usual fully-clean `cargo xtask fmt`/`clippy` state.
+
+   The phase-1 re-entry path and transition trigger are now wired through
+   `FissureBladeGame`'s cutscene state: the short "let us finish this"
+   scene, full transition dialogue, HP/heal reset, and phase-2 room load
+   match the source. The ending dialogue trigger is also wired. The source's
+   post-dialogue seven-room ending montage remains a separate presentation
+   gap; gameplay progression and ending text no longer stop at the trigger.
+10. **Save/persistence wiring** — [DONE] `storage_size.rs` entry,
+    `storage.rs` key + wiring (`FISSURE_BLADE_SAVE_KEY = 0x4013`).
+11. **GameId/menu/plugin integration** — [DONE, pause overlay/difficulty-
+    toggle discoverability still pending] `lib.rs`'s `GameId::
+    FissureBlade` (self-managed-game pattern, matching Ardynia/Balmung/
+    PicoZelda/BloodMoon), `host.rs`'s `ActiveGame`/`PendingGameData`/
+    `PersistedGames` wiring — all mechanical, matches established
+    precedent exactly, no issues found on review.
+12. **Testing & polish** — unit tests exist per-boss; still needed: full
+    scripted playthrough, post-ending room montage, on-device feel check,
+    and the difficulty-toggle discoverability deviation from Phase 1's
+    own notes.
 
 **Estimated effort**: ~13-16 sessions total. ~1,900 Lua lines → ~4,500-
 6,500 Rust lines. Complexity driver is the three bosses' choreography
