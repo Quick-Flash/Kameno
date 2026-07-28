@@ -137,6 +137,7 @@ struct PersistedGames {
     picozelda: crate::picozelda::game::PicoZeldaSaveData,
     blood_moon: crate::blood_moon::game::BloodMoonSaveSlots,
     fissure_blade: crate::fissure_blade::save::FissureBladeSaveData,
+    mario: crate::mario::session::MarioPersisted,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -168,6 +169,7 @@ enum ActiveGame {
     PicoZelda(crate::picozelda::PicoZeldaLive),
     BloodMoon(crate::blood_moon::BloodMoonLive),
     FissureBlade(crate::fissure_blade::FissureBladeLive),
+    Mario(crate::mario::session::MarioLive),
 }
 
 impl ActiveGame {
@@ -190,6 +192,7 @@ impl ActiveGame {
             Self::PicoZelda(l) => l.stamp(),
             Self::BloodMoon(l) => l.stamp(),
             Self::FissureBlade(l) => l.stamp(),
+            Self::Mario(l) => l.stamp(),
             Self::None => 0,
         }
     }
@@ -615,6 +618,10 @@ impl GamesHost {
             GameId::FissureBlade => ActiveGame::FissureBlade(
                 crate::fissure_blade::FissureBladeLive::new(&self.persisted.fissure_blade),
             ),
+            GameId::Mario => ActiveGame::Mario(crate::mario::session::MarioLive::new(
+                now_ms,
+                &self.persisted.mario,
+            )),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -653,6 +660,7 @@ impl GamesHost {
             ActiveGame::PicoZelda(live) => live.is_frozen(),
             ActiveGame::BloodMoon(live) => live.is_frozen(),
             ActiveGame::FissureBlade(live) => live.is_frozen(),
+            ActiveGame::Mario(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -675,6 +683,7 @@ impl GamesHost {
             ActiveGame::PicoZelda(live) => live.visual_key(now_ms),
             ActiveGame::BloodMoon(live) => live.visual_key(now_ms),
             ActiveGame::FissureBlade(live) => live.visual_key(now_ms),
+            ActiveGame::Mario(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -699,7 +708,8 @@ impl GamesHost {
             | ActiveGame::Pico2048(_)
             | ActiveGame::PicoZelda(_)
             | ActiveGame::BloodMoon(_)
-            | ActiveGame::FissureBlade(_) => {
+            | ActiveGame::FissureBlade(_)
+            | ActiveGame::Mario(_) => {
                 let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 (geo.origin_y, geo.origin_y + geo.scaled_h)
             }
@@ -765,6 +775,7 @@ impl GamesHost {
             ActiveGame::PicoZelda(live) => live.handle_input(c),
             ActiveGame::BloodMoon(live) => live.handle_input(c),
             ActiveGame::FissureBlade(live) => live.handle_input(c),
+            ActiveGame::Mario(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -819,6 +830,7 @@ impl GamesHost {
             ActiveGame::PicoZelda(live) => live.tick(now_ms),
             ActiveGame::BloodMoon(live) => live.tick(now_ms),
             ActiveGame::FissureBlade(live) => live.tick(now_ms),
+            ActiveGame::Mario(live) => live.tick(now_ms),
             ActiveGame::None => HostRequest::None,
         };
         if self.active.game_stamp() != stamp_before {
@@ -1176,6 +1188,32 @@ impl GamesHost {
                 live.draw(target);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
+            ActiveGame::Mario(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
             _ => None,
         }
     }
@@ -1491,6 +1529,31 @@ impl GamesHost {
                 true
             }
             ActiveGame::FissureBlade(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
+                );
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                true
+            }
+            ActiveGame::Mario(live) => {
                 let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 draw_letterbox_borders_windowed(
                     dst,

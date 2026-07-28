@@ -21,6 +21,7 @@ pub mod game2048;
 pub mod host;
 pub mod input;
 pub mod just_one_boss;
+pub mod mario;
 pub mod minesweeper;
 pub mod pico2048;
 pub mod pico8;
@@ -73,10 +74,11 @@ pub enum GameId {
     PicoZelda,
     BloodMoon,
     FissureBlade,
+    Mario,
 }
 
 impl GameId {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 16;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -96,6 +98,7 @@ impl GameId {
         Self::PicoZelda,
         Self::BloodMoon,
         Self::FissureBlade,
+        Self::Mario,
     ];
 
     pub fn index(self) -> usize {
@@ -115,6 +118,7 @@ impl GameId {
             Self::PicoZelda => 12,
             Self::BloodMoon => 13,
             Self::FissureBlade => 14,
+            Self::Mario => 15,
         }
     }
 
@@ -196,6 +200,11 @@ impl GameId {
                 sub_unit: "",
                 show_level: false,
             },
+            Self::Mario => ScoresMeta {
+                header: b"SUPER MARIO BROS",
+                sub_unit: "pts",
+                show_level: false,
+            },
         }
     }
 
@@ -222,7 +231,8 @@ impl GameId {
             | Self::JustOneBoss
             | Self::PicoZelda
             | Self::BloodMoon
-            | Self::FissureBlade => &[],
+            | Self::FissureBlade
+            | Self::Mario => &[],
         }
     }
 }

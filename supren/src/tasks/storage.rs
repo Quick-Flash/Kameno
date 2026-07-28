@@ -343,7 +343,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         | supren_games::GameId::Balmung
         | supren_games::GameId::PicoZelda
         | supren_games::GameId::BloodMoon
-        | supren_games::GameId::FissureBlade => None,
+        | supren_games::GameId::FissureBlade
+        | supren_games::GameId::Mario => None,
         supren_games::GameId::JustOneBoss => Some(JOB_SCORES_KEY),
     }
 }
