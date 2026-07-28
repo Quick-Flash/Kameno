@@ -8,7 +8,7 @@
 //! `pipeline.rs` module doc for the full reasoning, including the
 //! `MAX_COMMANDS` sizing lessons from Phases 2-3). Re-exported here so
 //! every existing `crate::ui::command_pipeline::*` reference in this
-//! crate's alt-UI pages keeps working unchanged.
+//! crate's UI pages keeps working unchanged.
 
 pub use supren_render::{command_count_for, render_via_commands, render_via_commands_windowed};
 

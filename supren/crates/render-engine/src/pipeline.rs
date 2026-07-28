@@ -8,13 +8,13 @@
 //! dependency on `supren-core` (which already depends on
 //! `supren-games` — a dependency the other way would cycle).
 //! `supren-core` re-exports everything here from its own
-//! `ui::command_pipeline` module so existing call sites (the alt-UI
+//! `ui::command_pipeline` module so existing call sites (the UI
 //! pages) don't need to change.
 //!
 //! See `raw_pixels.rs`'s module doc for why `RawPixelBytes` lives next
 //! to this rather than in either consuming crate.
 //!
-//! `MAX_COMMANDS` sizing note: measuring "ABOUT" (Phase 2, the alt-UI's
+//! `MAX_COMMANDS` sizing note: measuring "ABOUT" (Phase 2, the UI's
 //! About page) against the *original* Phase 0 `DrawCommand` shape (a
 //! `Blit` variant that owned its pixel data inline as `[u16; 64]`)
 //! found it alone produces ~250 individual `DrawCommand::Pixel`s (one
@@ -25,7 +25,7 @@
 //! range that crashed real hardware twice before
 //! (`rendering_overhaul_design.md` Section 3). Fixed at the source
 //! (`command.rs`): `Blit` now borrows `&[u16]` instead of owning it,
-//! shrinking `DrawCommand` to 32 bytes. Phase 3 (alt-UI's remaining
+//! shrinking `DrawCommand` to 32 bytes. Phase 3 (UI's remaining
 //! pages) found the same danger reappears at the *call-site* level even
 //! with the small `DrawCommand`: batching a whole page/frame's draws
 //! into one `CommandSink` multiplies cost by item count, not just

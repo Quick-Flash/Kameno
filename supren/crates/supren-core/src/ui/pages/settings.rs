@@ -2,79 +2,135 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+//! UI version of `settings` (the top-level settings list) — see
+//! `common`'s module doc for the shared mechanics this delegates to.
+//!
+//! The real `settings` page shows "Profile Settings #N" plus the active
+//! profile name as a two-line button, and lets you switch profiles via a
+//! hold-right shortcut (`MenuAction::OpenProfileSelect`) that has no
+//! on-screen indication at all. This version shows the profile name
+//! directly in the list (single line — there's no room for the two-line
+//! "#N" + name layout at this font size) and adds a real, visible
+//! "Switch Profile" item instead of relying on the hidden gesture.
+//!
+//! The name item is prefixed `"Profile: "` rather than shown
+//! bare — a bare name floating in the list read as an unlabeled mystery
+//! item, easy to miss as *the* thing "Switch Profile" (right below it)
+//! acts on.
+
 use core::fmt::Write as _;
 
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use embedded_graphics::draw_target::DrawTarget;
+use embedded_graphics::pixelcolor::Rgb565;
 use heapless::String;
-use matrix_gui::prelude::*;
 
-use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_COMMENT};
+use crate::ui::display::RawPixelBytes;
 use crate::ui::menu::MenuState;
-use crate::ui::widgets::two_line_button::TwoLineButton;
+use crate::ui::pages::common;
 
-matrix_gui::free_form_region!(
-    RegionId,
-    (TITLE, 0, 4, 240, 28),
-    (BTN_GLOBAL, 20, 44, 200, 28),
-    (BTN_PROFILE, 20, 80, 200, 42),
-    (BTN_HARDWARE, 20, 130, 200, 28),
-    (BTN_BACK, 20, 166, 200, 28),
-    (HINT, 0, 302, 240, 14),
-);
+pub const ITEM_COUNT: usize = 5;
 
-pub fn render<'a, D>(
-    ui: &mut Ui<'a, D, Rgb565>,
-    focus_state: &'a mut FocusState<8>,
+/// Index of the "Switch Profile" item — special-cased in input handling
+/// (needs the full `ProfileSelect` entry setup `OpenProfileSelect`'s
+/// handler does elsewhere: `psel_selected`/`psel_scroll`/
+/// `request_profile_names`), not a plain `MenuState` destination like
+/// the others in `DESTINATIONS`.
+pub const SWITCH_PROFILE_INDEX: usize = 2;
+
+/// Which `MenuState` each item navigates to. `SWITCH_PROFILE_INDEX`'s
+/// entry is an unused placeholder (see its own doc comment). Unlike
+/// `nav_menu`, `Back` here has a fixed destination
+/// (`MenuState::Menu`) — matches `settings::render`'s own `Back` button,
+/// which doesn't use `MenuSystem::from_page()` either.
+pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
+    MenuState::SettingsGroup(0),
+    MenuState::SettingsGroup(1),
+    MenuState::Menu, // placeholder — see SWITCH_PROFILE_INDEX
+    MenuState::SettingsGroup(3),
+    MenuState::Menu,
+];
+
+#[allow(clippy::too_many_arguments)]
+pub fn render<D>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
     active_profile_idx: u8,
     active_profile_name: &str,
-) -> Option<MenuState>
+    force_full: bool,
+) -> (i32, i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
-    ui.lazy_draw(TITLE.id(), |ui| {
-        ui.add(
-            Label::new(TITLE, "SETTINGS")
-                .with_font(TITLE_FONT)
-                .with_align(HorizontalAlign::Center)
-                .with_color(ACCENT_TITLE),
-        )
-    });
-
-    ui.set_focus_state(focus_state);
-
-    if ui
-        .add(Button::new(BTN_GLOBAL, "Global Settings"))
-        .is_clicked()
-    {
-        return Some(MenuState::SettingsGroup(0));
-    }
-    let mut profile_label: String<32> = String::new();
-    let _ = write!(profile_label, "Profile Settings #{}", active_profile_idx);
-    if ui
-        .add(TwoLineButton::new(
-            BTN_PROFILE,
-            &profile_label,
-            active_profile_name,
-        ))
-        .is_clicked()
-    {
-        return Some(MenuState::SettingsGroup(1));
-    }
-    if ui.add(Button::new(BTN_HARDWARE, "Hardware")).is_clicked() {
-        return Some(MenuState::SettingsGroup(3));
-    }
-    if ui.add(Button::new(BTN_BACK, "Back")).is_clicked() {
-        return Some(MenuState::Menu);
+    let mut profile_label: String<48> = String::new();
+    if active_profile_name.is_empty() {
+        let _ = write!(profile_label, "Profile #{}", active_profile_idx);
+    } else {
+        let _ = write!(profile_label, "Profile: {}", active_profile_name);
     }
 
-    ui.lazy_draw(HINT.id(), |ui| {
-        ui.add(
-            Label::new(HINT, "back   ctr: select   hold>: profile")
-                .with_font(BODY_FONT)
-                .with_color(TOKYO_COMMENT)
-                .with_align(HorizontalAlign::Center),
-        )
-    });
+    let labels: [&str; ITEM_COUNT] = [
+        "Global",
+        &profile_label,
+        "Switch Profile",
+        "Hardware",
+        "Back",
+    ];
 
-    None
+    common::render_list(
+        display,
+        glyph_cache,
+        "SETTINGS",
+        &labels,
+        position_scaled,
+        bounce_position_scaled,
+        selected,
+        force_full,
+    )
+}
+
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `common::render_list_strip`'s doc comment.
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    active_profile_idx: u8,
+    active_profile_name: &str,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let mut profile_label: String<48> = String::new();
+    if active_profile_name.is_empty() {
+        let _ = write!(profile_label, "Profile #{}", active_profile_idx);
+    } else {
+        let _ = write!(profile_label, "Profile: {}", active_profile_name);
+    }
+
+    let labels: [&str; ITEM_COUNT] = [
+        "Global",
+        &profile_label,
+        "Switch Profile",
+        "Hardware",
+        "Back",
+    ];
+
+    common::render_list_strip(
+        display,
+        glyph_cache,
+        "SETTINGS",
+        &labels,
+        position_scaled,
+        bounce_position_scaled,
+        selected,
+        window_y0,
+        window_height,
+    )
 }

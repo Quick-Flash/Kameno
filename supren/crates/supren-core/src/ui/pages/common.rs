@@ -2,22 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Shared machinery for the "alt UI" page family — a full-screen
+//! Shared machinery for the "UI" page family — a full-screen
 //! background image, a title, and (where applicable) borderless text
 //! items with the focused one drawn larger and a smooth scrolling
-//! grow/shrink animation as the selection moves. Toggled on via
-//! `GlobalSettings::alt_main_menu`, replacing `nav_menu`/`settings`/
-//! `games`/`about` for their respective `MenuState`s when enabled.
+//! grow/shrink animation as the selection moves.
 //!
 //! Bypasses the matrix-gui `Ui`/widget system entirely (direct draw), the
 //! same pattern `pages/startup.rs` and the raw-draw games use — neither
 //! `Button` (always boxed, one style-wide font) nor `FocusState` (only an
 //! index, no interpolated value) fit what these pages need. Selection
-//! state is the hand-rolled `AltMenuAnim` type below rather than
+//! state is the hand-rolled `MenuAnim` type below rather than
 //! matrix-gui's focus system.
 //!
-//! Per-page wrappers (`alt_nav_menu`, `alt_settings`, `alt_games`,
-//! `alt_about`) hold only their own `LABELS`/`DESTINATIONS` and delegate
+//! Per-page wrappers (`nav_menu`, `settings`, `games`,
+//! `about`) hold only their own `LABELS`/`DESTINATIONS` and delegate
 //! actual drawing to [`render_list`]/[`render_static`] here.
 
 use embassy_time::Instant;
@@ -40,7 +38,7 @@ pub(super) const TEXT_COLOR: Rgb565 = rgb565!(0xFFFFFF);
 /// changes. Must stay exactly `DISPLAY_WIDTH * DISPLAY_HEIGHT * 2` bytes,
 /// RGB565 big-endian, row-major (same format `ImageRawBE` expects
 /// elsewhere in this codebase, e.g. `crates/games/src/blockdude/theme.rs`).
-static BACKGROUND: &[u8] = include_bytes!("../../../../../../assets/alt_menu_bg.raw");
+static BACKGROUND: &[u8] = include_bytes!("../../../../../../assets/menu_bg.raw");
 
 pub(super) const FONT_SMALL: UiFont<'static> = &[&FONT_6X10];
 pub(super) const FONT_LARGE: UiFont<'static> = &[&FONT_10X20];
@@ -48,21 +46,21 @@ pub(super) const FONT_LARGE_H: i32 = 20;
 // Stable ids for the glyph cache (`supren_render::GlyphCache`'s key
 // includes a caller-assigned font id, since this crate has no visibility
 // into `multi_mono_font` font identity beyond the type itself). Every
-// alt-UI font gets one; `alt_settings_group`'s own `FONT_MED` picks the
+// UI font gets one; `settings_group`'s own `FONT_MED` picks the
 // next free id (2) rather than colliding with these.
 pub const FONT_SMALL_ID: u8 = 0;
 pub const FONT_LARGE_ID: u8 = 1;
 /// Rendering overhaul Phase 5 (`rendering_overhaul_design.md` Section
 /// 22.1, and Section 23 for how the original "cache rendered pixels"
 /// idea had to be adapted to an ink-offset cache instead, given every
-/// alt-UI page draws over a full-screen photo background): one shared
+/// UI page draws over a full-screen photo background): one shared
 /// glyph cache instance, held by `UiRenderer` and threaded into every
 /// page that draws text through [`draw_str_cached`]/
 /// [`draw_monospace_via_commands`]. Sized for the largest font cell in
 /// use today (`FONT_LARGE` at 10x20=200) — start small (32 slots),
 /// verified on real hardware before growing, same discipline as every
 /// other cache in this project (Section 3's two crashes).
-pub type AltGlyphCache = supren_render::GlyphCache<32, 200>;
+pub type GlyphCache = supren_render::GlyphCache<32, 200>;
 // `FONT_10X20`'s fixed per-character advance — needed by
 // `draw_monospace_via_commands` to place each character when a long
 // `FONT_LARGE` string has to be split glyph-by-glyph (see that fn's doc
@@ -78,11 +76,11 @@ pub const FONT_SMALL_CHAR_W: i32 = 6;
 pub(super) const FONT_LARGE_BASELINE: i32 = 15;
 
 /// Plain "this row is selected" indicator, shared by every alt list page
-/// (`render_list` here, plus `alt_settings_group`/`alt_profile_select`,
+/// (`render_list` here, plus `settings_group`/`profile_select`,
 /// which have their own render loops for reasons specific to each). A
 /// subtle darkening translucent bar under the selected row — darkens
 /// rather than brightens (a white wash read as too strong/glary) — with
-/// text drawn on top afterward, same direction `alt_settings_group`'s
+/// text drawn on top afterward, same direction `settings_group`'s
 /// heavier "now editing" bar darkens in, just at lower alpha.
 pub(super) const SEL_BAR_TINT: Rgb565 = Rgb565::BLACK;
 pub(super) const SEL_BAR_ALPHA_PCT: u32 = 22;
@@ -118,7 +116,7 @@ pub const TITLE_MARGIN: i32 = 20;
 /// Renders a page's background + title + item list, positioned and sized
 /// from `position_scaled`/`bounce_position_scaled` (the animated
 /// selection position, in `ANIM_SCALE`-fixed-point item units — see
-/// [`AltMenuAnim::positions_scaled`]). `position_scaled` places every
+/// [`MenuAnim::positions_scaled`]). `position_scaled` places every
 /// item except the current selection, which uses `bounce_position_scaled`
 /// instead — that's what makes only the selected item's glide overshoot.
 ///
@@ -141,7 +139,7 @@ pub const TITLE_MARGIN: i32 = 20;
 /// migrated through `render_via_commands`, same split as `render_static`
 /// (Phase 2) for the background blit and the one selection bar (there's
 /// only ever one selected item, so only one bar draw, unlike
-/// `alt_settings_group`'s per-editing-row bar) — those stay direct
+/// `settings_group`'s per-editing-row bar) — those stay direct
 /// raw-byte writes.
 ///
 /// Unlike `render_static`, the title and every label are each routed
@@ -165,7 +163,7 @@ pub const RENDER_LIST_MAX_COMMANDS: usize = 520;
 #[allow(clippy::too_many_arguments)]
 pub fn render_list<D>(
     display: &mut D,
-    glyph_cache: &mut AltGlyphCache,
+    glyph_cache: &mut GlyphCache,
     title: &str,
     labels: &[&str],
     position_scaled: i32,
@@ -289,7 +287,7 @@ where
 #[allow(clippy::too_many_arguments)]
 pub fn render_list_strip<D>(
     display: &mut D,
-    glyph_cache: &mut AltGlyphCache,
+    glyph_cache: &mut GlyphCache,
     title: &str,
     labels: &[&str],
     position_scaled: i32,
@@ -387,7 +385,7 @@ const TITLE_MAX_COMMANDS: usize = 320;
 /// routes through `render_via_commands`: it's collected into a command
 /// list first, then rasterized into `display`'s existing framebuffer —
 /// see `TITLE_MAX_COMMANDS`.
-pub fn render_static<D>(display: &mut D, glyph_cache: &mut AltGlyphCache, title: &str) -> (i32, i32)
+pub fn render_static<D>(display: &mut D, glyph_cache: &mut GlyphCache, title: &str) -> (i32, i32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
 {
@@ -420,7 +418,7 @@ where
 /// strip windowing.
 pub fn render_static_strip<D>(
     display: &mut D,
-    glyph_cache: &mut AltGlyphCache,
+    glyph_cache: &mut GlyphCache,
     title: &str,
     window_y0: i32,
     window_height: i32,
@@ -468,7 +466,7 @@ where
 /// keep calling the uncached original, not this wrapper.
 pub(super) fn draw_title_cached<D: DrawTarget<Color = Rgb565>>(
     sink: &mut D,
-    cache: &mut AltGlyphCache,
+    cache: &mut GlyphCache,
     title: &str,
 ) {
     let start = resolve_monospace_left_start(
@@ -493,7 +491,7 @@ pub(super) fn draw_title_cached<D: DrawTarget<Color = Rgb565>>(
 /// a time, each through its own small `render_via_commands` call, rather
 /// than one call for the whole string.
 ///
-/// Why this exists: measuring `alt_profile_select`'s selected-item line
+/// Why this exists: measuring `profile_select`'s selected-item line
 /// (up to 20 characters — a `*NN ` prefix plus a full 16-byte profile
 /// name — at `FONT_LARGE`) as one whole-string command batch found
 /// ~988 commands, ~31KB at 32 bytes each — uncomfortably close to the
@@ -542,7 +540,7 @@ pub(super) fn resolve_monospace_left_start(
 /// through `cache` (a miss pays the font's real RLE-decode cost once per
 /// distinct `(font_id, char)`; a hit just replays cached ink offsets) —
 /// see `supren_render::glyph_cache`'s module doc for why this caches
-/// *coverage*, not rendered pixels (every alt-UI page draws over a
+/// *coverage*, not rendered pixels (every UI page draws over a
 /// full-screen photo background, so a baked-pixel cache can't work
 /// here). Still one `render_via_commands` call per character, same as
 /// before caching existed — caching only changes how a glyph's ink
@@ -553,7 +551,7 @@ pub(super) fn resolve_monospace_left_start(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_monospace_via_commands<D, const N: usize>(
     display: &mut D,
-    cache: &mut AltGlyphCache,
+    cache: &mut GlyphCache,
     font_id: u8,
     text: &str,
     anchor: Point,
@@ -593,7 +591,7 @@ pub(super) fn draw_monospace_via_commands<D, const N: usize>(
 /// instead of through a `CommandSink`.
 pub(super) fn draw_title_direct<D: RawPixelBytes>(
     display: &mut D,
-    cache: &mut AltGlyphCache,
+    cache: &mut GlyphCache,
     title: &str,
     window_y0: i32,
     window_height: i32,
@@ -624,7 +622,7 @@ pub(super) fn draw_title_direct<D: RawPixelBytes>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_monospace_via_commands_windowed<D, const N: usize>(
     display: &mut D,
-    cache: &mut AltGlyphCache,
+    cache: &mut GlyphCache,
     font_id: u8,
     text: &str,
     anchor: Point,
@@ -728,7 +726,7 @@ impl BlendTables {
 
 /// Blends `tint` into whatever's already in the framebuffer for rows
 /// `[y0, y1)` at `alpha_pct`% opacity, instead of a flat opaque fill — used
-/// for row highlights (selection, `alt_settings_group`'s "now editing")
+/// for row highlights (selection, `settings_group`'s "now editing")
 /// that still let the photo background show through rather than a hard
 /// color swap. Callers should draw this after `blit_background_rows` but
 /// before the row's text, so the text lands on top rather than needing a
@@ -924,7 +922,7 @@ pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
     }
 }
 
-/// Selection + animation state shared by every alt page with an item
+/// Selection + animation state shared by every UI page with an item
 /// list. `selected` (and so which item is `FONT_LARGE`, see
 /// `render_list`) updates the instant a transition starts; the "current
 /// position" this drives separately scrolls smoothly (in
@@ -936,7 +934,7 @@ pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
 /// games (11) lists. Only one of these pages is ever active at once, so
 /// `UiRenderer` keeps a single shared instance, reset (`new`) on fresh
 /// entry to whichever page is next.
-pub struct AltMenuAnim {
+pub struct MenuAnim {
     selected: usize,
     item_count: usize,
     anim: Anim,
@@ -944,7 +942,7 @@ pub struct AltMenuAnim {
     animating: bool,
 }
 
-impl AltMenuAnim {
+impl MenuAnim {
     pub fn new(item_count: usize) -> Self {
         Self::new_at(item_count, 0)
     }
@@ -1099,7 +1097,7 @@ mod blend_tables_tests {
             ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16
         }
 
-        // 45 mirrors `alt_settings_group::EDIT_BAR_ALPHA_PCT` — that
+        // 45 mirrors `settings_group::EDIT_BAR_ALPHA_PCT` — that
         // module depends on this one, not the other way around, so it's
         // hardcoded here rather than imported.
         for tint in [SEL_BAR_TINT, Rgb565::new(17, 40, 9)] {
@@ -1157,7 +1155,7 @@ mod render_static_command_pipeline_tests {
                 DISPLAY_WIDTH as usize,
                 DISPLAY_HEIGHT as usize,
             );
-            let mut glyph_cache = AltGlyphCache::new();
+            let mut glyph_cache = GlyphCache::new();
             render_static(&mut fbuf, &mut glyph_cache, "ABOUT");
         }
 
@@ -1192,12 +1190,12 @@ mod render_static_command_pipeline_tests {
                 DISPLAY_WIDTH as usize,
                 DISPLAY_HEIGHT as usize,
             );
-            let mut glyph_cache = AltGlyphCache::new();
+            let mut glyph_cache = GlyphCache::new();
             render_static(&mut fbuf, &mut glyph_cache, "ABOUT");
         }
 
         let mut assembled = [0u8; FB_BYTES];
-        let mut glyph_cache = AltGlyphCache::new();
+        let mut glyph_cache = GlyphCache::new();
         let stride = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
         let mut window_y0 = 0;
         while window_y0 < DISPLAY_HEIGHT {
@@ -1262,8 +1260,8 @@ mod render_list_command_pipeline_tests {
     /// isn't the whole page's total — it's the single largest label any
     /// caller ever passes. Two candidates measured here: the longest
     /// `FONT_LARGE` label ("Minesweeper"/"Arduventure", 11 chars, from
-    /// `alt_games`) and the longest realistic `FONT_SMALL` line
-    /// ("Profile: " + a full 16-byte profile name, from `alt_settings`).
+    /// `games`) and the longest realistic `FONT_SMALL` line
+    /// ("Profile: " + a full 16-byte profile name, from `settings`).
     #[test]
     fn render_list_command_count_is_known_and_bounded() {
         let longest_large = command_count_for::<PROBE_CAPACITY>(|sink| {
@@ -1347,7 +1345,7 @@ mod render_list_command_pipeline_tests {
                 DISPLAY_WIDTH as usize,
                 DISPLAY_HEIGHT as usize,
             );
-            let mut glyph_cache = AltGlyphCache::new();
+            let mut glyph_cache = GlyphCache::new();
             render_list(
                 &mut fbuf,
                 &mut glyph_cache,

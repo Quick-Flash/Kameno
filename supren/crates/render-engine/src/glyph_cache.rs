@@ -9,7 +9,7 @@
 //! Section 22.1 originally imagined caching a glyph's *rendered RGB565
 //! pixels*, the same shape as [`crate::cache::PatchCache`]'s sprite/tile
 //! patches. That doesn't work here: the alt UI's every page draws text
-//! over a full-screen photographic background (`alt_common::BACKGROUND`),
+//! over a full-screen photographic background (`ui::pages::common::BACKGROUND`),
 //! and `multi_mono_font`'s glyph rendering only ever draws *ink* pixels —
 //! background pixels are left untouched (see
 //! `MultiMonoFontDrawTarget::fill_contiguous`, which filters to
@@ -48,7 +48,7 @@ use crate::draw_target::CommandSink;
 /// Identifies one glyph shape: a caller-assigned small id for which font
 /// list is in use (this crate has no visibility into `multi_mono_font`
 /// font identity beyond the type itself, so callers pick their own
-/// stable ids — e.g. `alt_common`'s `FONT_SMALL_ID`/`FONT_LARGE_ID`) plus
+/// stable ids — e.g. `common`'s `FONT_SMALL_ID`/`FONT_LARGE_ID`) plus
 /// the character itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlyphKey {
@@ -223,7 +223,7 @@ fn glyph_ink_offsets<const N: usize, const MAX_OUT: usize>(
 /// same string directly via `Text::with_alignment`, just cheaper on a
 /// cache hit. `start` is the *already alignment-resolved* baseline
 /// position of the first character (callers resolve Center/Right
-/// themselves, same contract as `alt_common::draw_monospace_via_commands`
+/// themselves, same contract as `common::draw_monospace_via_commands`
 /// — this fn only ever draws left-to-right from a known start column).
 ///
 /// On a miss that can't be resolved (see [`glyph_ink_offsets`]'s doc

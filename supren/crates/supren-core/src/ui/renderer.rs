@@ -6,7 +6,6 @@ use embassy_time::Instant;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
-use embedded_graphics::primitives::Rectangle;
 use matrix_gui::prelude::*;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use task_runtime::cpu_monitor::CpuStats;
@@ -14,7 +13,6 @@ use task_runtime::cpu_monitor::CpuStats;
 use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
-use crate::telemetry::SYSTEM_TELEMETRY;
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{
     DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
@@ -22,9 +20,8 @@ use crate::ui::display::{
 };
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, alt_about, alt_common, alt_games, alt_main_menu, alt_nav_menu, alt_profile_select,
-    alt_settings, alt_settings_group, calibration as page_cal, games as games_menu, main_menu,
-    nav_menu, profile_select, settings, settings_group, startup,
+    about, calibration as page_cal, common, games, main_menu, nav_menu, profile_select, settings,
+    settings_group, settings_group_data, startup,
 };
 use supren_games::plugin::GameControls;
 use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
@@ -47,15 +44,6 @@ fn to_game_controls(c: &UIControls, now_ms: u64) -> GameControls {
         raw: c.raw,
         now_ms,
     }
-}
-
-fn extend_dirty_rows(dirty: &mut Option<(i32, i32)>, rect: Rectangle) {
-    let y0 = rect.top_left.y;
-    let y1 = y0 + rect.size.height as i32;
-    *dirty = Some(match *dirty {
-        Some((lo, hi)) => (lo.min(y0), hi.max(y1)),
-        None => (y0, y1),
-    });
 }
 
 /// Unions a `(y0, y1)` row band into an accumulating dirty range. A band of
@@ -143,37 +131,6 @@ fn recolor_row(
     }
 }
 
-/// Per-region "needs redraw" flags for one page, duplicated across the two
-/// ping-ponged framebuffers. matrix_gui's `RenderState`/`WidgetStates` track a
-/// single "needs redraw" flag per widget for whatever buffer is currently
-/// being drawn into; with two physical framebuffers rendered on alternating
-/// frames, each buffer can be at a different point in catching up to the
-/// current content, so each needs its own flag set.
-struct PageRenderState<const N: usize> {
-    buffers: [[RenderState; N]; 2],
-}
-
-impl<const N: usize> PageRenderState<N> {
-    fn new() -> Self {
-        Self {
-            buffers: [RenderState::new_array(), RenderState::new_array()],
-        }
-    }
-
-    /// `WidgetStates` view of the buffer currently being rendered into.
-    fn back(&self, back_is_a: bool) -> WidgetStates<'_> {
-        WidgetStates::new(&self.buffers[usize::from(!back_is_a)])
-    }
-
-    /// Marks a region dirty in both buffers — for content that changes
-    /// independent of which buffer is "back" this frame, so the other
-    /// buffer also redraws it the next time it's back.
-    fn force_redraw_both<ID: WidgetId>(&self, id: ID) {
-        WidgetStates::new(&self.buffers[0]).force_redraw(id);
-        WidgetStates::new(&self.buffers[1]).force_redraw(id);
-    }
-}
-
 /// A pending game-data write for the display task to persist to flash —
 /// plain per-game data, defined in `games` alongside `GamesHost`.
 pub use supren_games::host::PendingGameData;
@@ -181,35 +138,28 @@ pub use supren_games::host::PendingGameData;
 pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     menu_system: MenuSystem,
     calib_wizard: Option<CalibrationWizard>,
-    /// Selection/scroll-animation state shared by all `alt_main_menu`
-    /// pages (`alt_nav_menu`/`alt_settings`/`alt_games`/`alt_profile_select`;
-    /// `alt_about` has no item list) — bypasses `FocusState` entirely, see
-    /// `alt_common`'s module doc. Only one of these pages is ever active, so
+    /// Selection/scroll-animation state shared by all menu
+    /// pages (`nav_menu`/`settings`/`games`/`profile_select`;
+    /// `about` has no item list) — bypasses `FocusState` entirely, see
+    /// `common`'s module doc. Only one of these pages is ever active, so
     /// one shared instance is enough; reset on fresh entry to whichever
     /// page is next (see the `MenuState::Menu`-entry reset block below,
     /// mirrored for Settings/Games).
-    alt_menu_anim: alt_common::AltMenuAnim,
+    menu_anim: common::MenuAnim,
     /// Shared glyph ink-coverage cache (rendering overhaul Phase 5) for
-    /// every alt-UI page that draws text — see `alt_common::AltGlyphCache`'s
+    /// every UI page that draws text — see `common::GlyphCache`'s
     /// doc comment. One instance for the whole renderer, same reasoning as
-    /// `alt_menu_anim`: only one alt page is ever on screen at a time, and
+    /// `menu_anim`: only one UI page is ever on screen at a time, and
     /// cached glyph shapes are valid regardless of which page drew them
     /// (the cache key is just `(font_id, char)`, not page-specific).
-    glyph_cache: alt_common::AltGlyphCache,
+    glyph_cache: common::GlyphCache,
     /// Rendering overhaul Phase 8: per-frame descriptor-lookup cache for
-    /// `alt_settings_group`'s strip-render path — see
-    /// `alt_settings_group::SgrpStripCache`'s own doc comment. Rebuilt
+    /// `settings_group`'s strip-render path — see
+    /// `settings_group::SgrpStripCache`'s own doc comment. Rebuilt
     /// once per strip-render frame ([`UiRenderer::prepare_strip_frame`]),
     /// read (not recomputed) by every strip call in that frame.
-    sgrp_strip_cache: alt_settings_group::SgrpStripCache,
-    menu_focus: FocusState<8>,
-    settings_focus: FocusState<8>,
-    games_focus: FocusState<16>,
-    last_status: Option<u16>,
+    sgrp_strip_cache: settings_group::SgrpStripCache,
     buffer_page_kind: [Option<u16>; 2],
-    focus_force: [bool; 2],
-    settings_focus_force: [bool; 2],
-    games_focus_force: [bool; 2],
     pending_calib_result: Option<CalibrationResult>,
     /// Per-buffer visual key of the last-rendered game frame — unchanged
     /// key means the frame is identical and render+transmit can be skipped.
@@ -234,7 +184,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     sgrp_selected: usize,
     sgrp_scroll: usize,
     sgrp_editing: bool,
-    sgrp_edit_bytes: [u8; settings_group::EDIT_BYTES_LEN],
+    sgrp_edit_bytes: [u8; settings_group_data::EDIT_BYTES_LEN],
     sgrp_edit_cursor: usize,
     /// Toggled by a tap of center: while false the cursor blinks (not yet
     /// selected); while true it's shown solid (selected).
@@ -257,7 +207,6 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// unknown — e.g. just after a full repaint while editing). Its ring slot is
     /// recomputed via `slot_top`, so the in-place row-recolor fast path works
     /// whether or not the list is scrolled.
-    sgrp_hl_row: [Option<i32>; 2],
     /// Set during `render` when a selection move was handled by an in-place
     /// row recolor instead of a redraw; taken and applied by the display task.
     pending_row_swap: Option<RowSwap>,
@@ -274,18 +223,14 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// the scrollbar column.
     pending_scrollbar: bool,
     /// `Some(category)` while drilled into a category of a bucketed group
-    /// (see `settings_group::use_categories`); `None` while browsing the
+    /// (see `settings_group_data::use_categories`); `None` while browsing the
     /// category list (or the flat list, for groups that aren't bucketed).
     sgrp_category: Option<&'static str>,
-    pending_setting: Option<(u16, [u8; settings_group::EDIT_BYTES_LEN])>,
+    pending_setting: Option<(u16, [u8; settings_group_data::EDIT_BYTES_LEN])>,
 
     // ProfileSelect state
     psel_selected: u8,
     psel_scroll: u8,
-    psel_focus_force: [bool; 2],
-    /// Per-buffer dirty row band paired with `psel_focus_force` — see
-    /// `sgrp_focus_dirty`.
-    psel_focus_dirty: [Option<(i32, i32)>; 2],
     pending_profile_change: Option<u8>,
     /// Page to return to on `left` — `Settings` when entered via "Switch
     /// Profile", `MainMenu` when entered via the right-hold shortcut.
@@ -296,18 +241,6 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// Set on entering `ProfileSelect` — tells the display task to reload
     /// `profile_names` from flash.
     request_profile_names: bool,
-
-    mm_rs: PageRenderState<{ main_menu::REGIONID_COUNT }>,
-    cal_rs: PageRenderState<{ page_cal::REGIONID_COUNT }>,
-    set_rs: PageRenderState<{ settings::REGIONID_COUNT }>,
-    sgrp_rs: PageRenderState<{ settings_group::REGIONID_COUNT }>,
-    psel_rs: PageRenderState<{ profile_select::REGIONID_COUNT }>,
-    abt_rs: PageRenderState<{ about::REGIONID_COUNT }>,
-    mn_rs: PageRenderState<{ nav_menu::REGIONID_COUNT }>,
-    gms_rs: PageRenderState<{ games_menu::REGIONID_COUNT }>,
-    // Game pages use direct draw (no matrix-gui widgets); empty
-    // PageRenderState kept for the back_page_ws match exhaustiveness.
-    game_rs: PageRenderState<0>,
 }
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
@@ -315,17 +248,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         Self {
             menu_system: MenuSystem::new(),
             calib_wizard: None,
-            alt_menu_anim: alt_common::AltMenuAnim::new(alt_nav_menu::ITEM_COUNT),
-            glyph_cache: alt_common::AltGlyphCache::new(),
-            sgrp_strip_cache: alt_settings_group::SgrpStripCache::new(),
-            menu_focus: FocusState::new(),
-            settings_focus: FocusState::new(),
-            games_focus: FocusState::new(),
-            last_status: None,
+            menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
+            glyph_cache: common::GlyphCache::new(),
+            sgrp_strip_cache: settings_group::SgrpStripCache::new(),
             buffer_page_kind: [None, None],
-            focus_force: [false, false],
-            settings_focus_force: [false, false],
-            games_focus_force: [false, false],
             pending_calib_result: None,
             game_key: [u64::MAX, u64::MAX],
             games_host: GamesHost::new(),
@@ -343,7 +269,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             sgrp_selected: 0,
             sgrp_scroll: 0,
             sgrp_editing: false,
-            sgrp_edit_bytes: [0; settings_group::EDIT_BYTES_LEN],
+            sgrp_edit_bytes: [0; settings_group_data::EDIT_BYTES_LEN],
             sgrp_edit_cursor: 0,
             sgrp_edit_char_selected: false,
             sgrp_edit_blink_anchor: Instant::now(),
@@ -351,7 +277,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             strip_last_blink: true,
             sgrp_focus_force: [false, false],
             sgrp_focus_dirty: [None, None],
-            sgrp_hl_row: [None, None],
             pending_row_swap: None,
             pending_scroll_px: None,
             sgrp_scroll_step: None,
@@ -361,22 +286,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
             psel_selected: 0,
             psel_scroll: 0,
-            psel_focus_force: [false, false],
-            psel_focus_dirty: [None, None],
             pending_profile_change: None,
             psel_return_page: MenuState::Settings,
             profile_names: [[0; 16]; crate::settings::NUM_PROFILES],
             request_profile_names: false,
-
-            mm_rs: PageRenderState::new(),
-            cal_rs: PageRenderState::new(),
-            set_rs: PageRenderState::new(),
-            sgrp_rs: PageRenderState::new(),
-            psel_rs: PageRenderState::new(),
-            abt_rs: PageRenderState::new(),
-            mn_rs: PageRenderState::new(),
-            gms_rs: PageRenderState::new(),
-            game_rs: PageRenderState::new(),
         }
     }
 
@@ -442,10 +355,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         ) {
             self.buffer_page_kind = [None, None];
         }
-        // `alt_main_menu` may have just been toggled — force a repaint so
-        // the current page switches between its widget-based and alt-UI
-        // rendering on the spot rather than waiting for the next
-        // navigation away and back.
+        // Menu snapshots can change visible values; repaint current page.
         if matches!(
             self.menu_system.current_page,
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::About
@@ -454,7 +364,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
-    pub fn take_pending_setting(&mut self) -> Option<(u16, [u8; settings_group::EDIT_BYTES_LEN])> {
+    pub fn take_pending_setting(
+        &mut self,
+    ) -> Option<(u16, [u8; settings_group_data::EDIT_BYTES_LEN])> {
         self.pending_setting.take()
     }
 
@@ -509,7 +421,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.sgrp_edit_char_selected,
                     self.sgrp_editing,
                 );
-            if changed && self.settings_gs.alt_main_menu {
+            if changed {
                 self.buffer_page_kind = [None, None];
             }
             return changed;
@@ -547,39 +459,29 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let acted = !matches!(action, MenuAction::None);
 
         match (prev_page, action) {
-            (MenuState::Menu, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_next();
+            (MenuState::Menu, MenuAction::FocusNext) => {
+                self.menu_anim.focus_next();
             }
-            (MenuState::Menu, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_prev();
-            }
-            (MenuState::Menu, MenuAction::FocusTrigger) if self.settings_gs.alt_main_menu => {
-                let idx = self.alt_menu_anim.selected();
-                if idx == alt_nav_menu::ITEM_COUNT - 1 {
-                    self.menu_system.exit_menu();
-                } else {
-                    self.menu_system.goto_page(alt_nav_menu::DESTINATIONS[idx]);
-                }
-            }
-            (MenuState::Menu, MenuAction::FocusNext) if self.menu_focus.focus_next() => {
-                self.focus_force = [true, true];
-            }
-            (MenuState::Menu, MenuAction::FocusPrev) if self.menu_focus.focus_prev() => {
-                self.focus_force = [true, true];
+            (MenuState::Menu, MenuAction::FocusPrev) => {
+                self.menu_anim.focus_prev();
             }
             (MenuState::Menu, MenuAction::FocusTrigger) => {
-                self.menu_focus.trigger_focus();
-                self.focus_force = [true, true];
+                let idx = self.menu_anim.selected();
+                if idx == nav_menu::ITEM_COUNT - 1 {
+                    self.menu_system.exit_menu();
+                } else {
+                    self.menu_system.goto_page(nav_menu::DESTINATIONS[idx]);
+                }
             }
-            (MenuState::Settings, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_next();
+            (MenuState::Settings, MenuAction::FocusNext) => {
+                self.menu_anim.focus_next();
             }
-            (MenuState::Settings, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_prev();
+            (MenuState::Settings, MenuAction::FocusPrev) => {
+                self.menu_anim.focus_prev();
             }
-            (MenuState::Settings, MenuAction::FocusTrigger) if self.settings_gs.alt_main_menu => {
-                let idx = self.alt_menu_anim.selected();
-                if idx == alt_settings::SWITCH_PROFILE_INDEX {
+            (MenuState::Settings, MenuAction::FocusTrigger) => {
+                let idx = self.menu_anim.selected();
+                if idx == settings::SWITCH_PROFILE_INDEX {
                     // Same setup as the `OpenProfileSelect` shortcut
                     // (hold-right on the widget-based page) below — this
                     // is a real, visible list item for it instead.
@@ -591,7 +493,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.request_profile_names = true;
                     self.menu_system.goto_page(MenuState::ProfileSelect);
                 } else {
-                    let dest = alt_settings::DESTINATIONS[idx];
+                    let dest = settings::DESTINATIONS[idx];
                     if let MenuState::SettingsGroup(g) = dest {
                         // Reset sub-page state on entry — mirrors the
                         // widget-based `MenuState::Settings` arm elsewhere
@@ -600,117 +502,84 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         self.sgrp_scroll = 0;
                         self.sgrp_editing = false;
                         self.sgrp_category = None;
-                        let total = alt_settings_group::item_count(self.descriptor_table, g, None);
-                        self.alt_menu_anim = alt_common::AltMenuAnim::new(total);
+                        let total = settings_group::item_count(self.descriptor_table, g, None);
+                        self.menu_anim = common::MenuAnim::new(total);
                     }
                     self.menu_system.goto_page(dest);
                 }
             }
-            (MenuState::Settings, MenuAction::FocusNext) if self.settings_focus.focus_next() => {
-                self.settings_focus_force = [true, true];
+            (MenuState::Games, MenuAction::FocusNext) => {
+                self.menu_anim.focus_next();
             }
-            (MenuState::Settings, MenuAction::FocusPrev) if self.settings_focus.focus_prev() => {
-                self.settings_focus_force = [true, true];
+            (MenuState::Games, MenuAction::FocusPrev) => {
+                self.menu_anim.focus_prev();
             }
-            (MenuState::Settings, MenuAction::FocusTrigger) => {
-                self.settings_focus.trigger_focus();
-                self.settings_focus_force = [true, true];
-            }
-            (MenuState::Games, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_next();
-            }
-            (MenuState::Games, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_prev();
-            }
-            (MenuState::Games, MenuAction::FocusTrigger) if self.settings_gs.alt_main_menu => {
-                let idx = self.alt_menu_anim.selected();
-                if idx == alt_games::ITEM_COUNT - 1 {
+            (MenuState::Games, MenuAction::FocusTrigger) => {
+                let idx = self.menu_anim.selected();
+                if idx == games::ITEM_COUNT - 1 {
                     self.menu_system.goto_page(MenuState::Menu);
                 } else {
                     self.games_host
-                        .enter_game(alt_games::DESTINATIONS[idx], Instant::now().as_millis());
+                        .enter_game(games::DESTINATIONS[idx], Instant::now().as_millis());
                     self.menu_system.goto_page(MenuState::GamePlay);
-                    self.games_focus.clear_focus();
                 }
-            }
-            (MenuState::Games, MenuAction::FocusNext) if self.games_focus.focus_next() => {
-                self.games_focus_force = [true, true];
-            }
-            (MenuState::Games, MenuAction::FocusPrev) if self.games_focus.focus_prev() => {
-                self.games_focus_force = [true, true];
-            }
-            (MenuState::Games, MenuAction::FocusTrigger) => {
-                self.games_focus.trigger_focus();
-                self.games_focus_force = [true, true];
             }
 
-            (MenuState::SettingsGroup(g), MenuAction::FocusNext)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::SettingsGroup(g), MenuAction::FocusNext) => {
                 if self.sgrp_editing {
                     if let Some(d) = self.sgrp_current_desc(g) {
-                        settings_group::adjust(d, &mut self.sgrp_edit_bytes, 1);
+                        settings_group_data::adjust(d, &mut self.sgrp_edit_bytes, 1);
                     }
                     self.buffer_page_kind = [None, None];
                 } else {
-                    self.alt_menu_anim.focus_next();
-                    self.sgrp_selected = self.alt_menu_anim.selected();
+                    self.menu_anim.focus_next();
+                    self.sgrp_selected = self.menu_anim.selected();
                 }
             }
-            (MenuState::SettingsGroup(g), MenuAction::FocusPrev)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::SettingsGroup(g), MenuAction::FocusPrev) => {
                 if self.sgrp_editing {
                     if let Some(d) = self.sgrp_current_desc(g) {
-                        settings_group::adjust(d, &mut self.sgrp_edit_bytes, -1);
+                        settings_group_data::adjust(d, &mut self.sgrp_edit_bytes, -1);
                     }
                     self.buffer_page_kind = [None, None];
                 } else {
-                    self.alt_menu_anim.focus_prev();
-                    self.sgrp_selected = self.alt_menu_anim.selected();
+                    self.menu_anim.focus_prev();
+                    self.sgrp_selected = self.menu_anim.selected();
                 }
             }
-            (MenuState::SettingsGroup(g), MenuAction::FocusTrigger)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::SettingsGroup(g), MenuAction::FocusTrigger) => {
                 if self.sgrp_editing {
                     self.pending_setting = Some((self.sgrp_edit_id, self.sgrp_edit_bytes));
                     self.sgrp_editing = false;
                     self.buffer_page_kind = [None, None];
                 } else {
-                    let total = alt_settings_group::item_count(
-                        self.descriptor_table,
-                        g,
-                        self.sgrp_category,
-                    );
-                    let sel = self.alt_menu_anim.selected();
-                    if sel == alt_settings_group::back_index(total) {
+                    let total =
+                        settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
+                    let sel = self.menu_anim.selected();
+                    if sel == settings_group::back_index(total) {
                         if self.sgrp_category.is_some() {
                             self.sgrp_category = None;
                             self.sgrp_selected = 0;
                             let new_total =
-                                alt_settings_group::item_count(self.descriptor_table, g, None);
-                            self.alt_menu_anim = alt_common::AltMenuAnim::new(new_total);
+                                settings_group::item_count(self.descriptor_table, g, None);
+                            self.menu_anim = common::MenuAnim::new(new_total);
                         } else {
                             self.menu_system.goto_page(MenuState::Settings);
                         }
                     } else if self.sgrp_in_category_list(g) {
-                        let cats = settings_group::categories(self.descriptor_table, g);
+                        let cats = settings_group_data::categories(self.descriptor_table, g);
                         if let Some((cat, _)) = cats.get(sel) {
                             self.sgrp_category = Some(*cat);
                             self.sgrp_selected = 0;
-                            let new_total = alt_settings_group::item_count(
-                                self.descriptor_table,
-                                g,
-                                Some(*cat),
-                            );
-                            self.alt_menu_anim = alt_common::AltMenuAnim::new(new_total);
+                            let new_total =
+                                settings_group::item_count(self.descriptor_table, g, Some(*cat));
+                            self.menu_anim = common::MenuAnim::new(new_total);
                         }
-                    } else if settings_group::is_editable(g)
+                    } else if settings_group_data::is_editable(g)
                         && let Some(d) = self.sgrp_current_desc(g)
                     {
                         let struct_bytes = self.struct_bytes_for_group(g);
-                        let (bytes, _len) = settings_group::copy_field(d, struct_bytes);
+                        let (bytes, _len) = settings_group_data::copy_field(d, struct_bytes);
                         self.sgrp_edit_bytes = bytes;
                         self.sgrp_edit_cursor = 0;
                         self.sgrp_edit_char_selected = false;
@@ -721,9 +590,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     }
                 }
             }
-            (MenuState::SettingsGroup(_), MenuAction::MenuBack)
-                if self.settings_gs.alt_main_menu =>
-            {
+            (MenuState::SettingsGroup(_), MenuAction::MenuBack) => {
                 if self.sgrp_editing {
                     self.sgrp_editing = false;
                     self.buffer_page_kind = [None, None];
@@ -734,144 +601,27 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         MenuState::SettingsGroup(g) => g,
                         _ => 0,
                     };
-                    let new_total = alt_settings_group::item_count(self.descriptor_table, g, None);
-                    self.alt_menu_anim = alt_common::AltMenuAnim::new(new_total);
+                    let new_total = settings_group::item_count(self.descriptor_table, g, None);
+                    self.menu_anim = common::MenuAnim::new(new_total);
                 } else {
                     self.menu_system.goto_page(MenuState::Settings);
                 }
             }
 
-            (MenuState::SettingsGroup(g), MenuAction::FocusNext) => {
-                if self.sgrp_editing {
-                    if let Some(d) = self.sgrp_current_desc(g) {
-                        settings_group::adjust(d, &mut self.sgrp_edit_bytes, 1);
-                    }
-                    self.sgrp_mark((0, DISPLAY_HEIGHT));
-                } else {
-                    let total = if self.sgrp_in_category_list(g) {
-                        settings_group::categories(self.descriptor_table, g).len()
-                    } else {
-                        self.sgrp_current_total(g)
-                    };
-                    if total > 0 {
-                        let old_sel = self.sgrp_selected;
-                        let old_scroll = self.sgrp_scroll;
-                        self.sgrp_selected = (self.sgrp_selected + 1) % total;
-                        self.update_sgrp_scroll(total);
-                        self.sgrp_mark_nav(old_sel, old_scroll);
-                    }
-                }
+            (MenuState::ProfileSelect, MenuAction::FocusNext) => {
+                self.menu_anim.focus_next();
             }
-            (MenuState::SettingsGroup(g), MenuAction::FocusPrev) => {
-                if self.sgrp_editing {
-                    if let Some(d) = self.sgrp_current_desc(g) {
-                        settings_group::adjust(d, &mut self.sgrp_edit_bytes, -1);
-                    }
-                    self.sgrp_mark((0, DISPLAY_HEIGHT));
-                } else {
-                    let total = if self.sgrp_in_category_list(g) {
-                        settings_group::categories(self.descriptor_table, g).len()
-                    } else {
-                        self.sgrp_current_total(g)
-                    };
-                    if total > 0 {
-                        let old_sel = self.sgrp_selected;
-                        let old_scroll = self.sgrp_scroll;
-                        self.sgrp_selected = if self.sgrp_selected == 0 {
-                            total - 1
-                        } else {
-                            self.sgrp_selected - 1
-                        };
-                        self.update_sgrp_scroll(total);
-                        self.sgrp_mark_nav(old_sel, old_scroll);
-                    }
-                }
+            (MenuState::ProfileSelect, MenuAction::FocusPrev) => {
+                self.menu_anim.focus_prev();
             }
-            (MenuState::SettingsGroup(g), MenuAction::FocusTrigger) => {
-                if self.sgrp_editing {
-                    self.pending_setting = Some((self.sgrp_edit_id, self.sgrp_edit_bytes));
-                    self.sgrp_editing = false;
-                    self.sgrp_mark((0, DISPLAY_HEIGHT));
-                } else if self.sgrp_in_category_list(g) {
-                    let cats = settings_group::categories(self.descriptor_table, g);
-                    if let Some((cat, _)) = cats.get(self.sgrp_selected) {
-                        self.sgrp_category = Some(*cat);
-                        self.sgrp_selected = 0;
-                        self.sgrp_scroll = 0;
-                        self.sgrp_mark((0, DISPLAY_HEIGHT));
-                    }
-                } else if settings_group::is_editable(g) {
-                    // Enter edit mode — copy current field bytes
-                    if let Some(d) = self.sgrp_current_desc(g) {
-                        let struct_bytes = self.struct_bytes_for_group(g);
-                        let (bytes, _len) = settings_group::copy_field(d, struct_bytes);
-                        self.sgrp_edit_bytes = bytes;
-                        self.sgrp_edit_cursor = 0;
-                        self.sgrp_edit_char_selected = false;
-                        self.sgrp_edit_blink_anchor = Instant::now();
-                        self.sgrp_edit_id = d.id;
-                        self.sgrp_editing = true;
-                        self.sgrp_mark((0, DISPLAY_HEIGHT));
-                    }
-                }
-            }
-            (MenuState::SettingsGroup(_), MenuAction::MenuBack) => {
-                if self.sgrp_editing {
-                    self.sgrp_editing = false;
-                    self.sgrp_mark((0, DISPLAY_HEIGHT));
-                } else if self.sgrp_category.is_some() {
-                    self.sgrp_category = None;
-                    self.sgrp_selected = 0;
-                    self.sgrp_scroll = 0;
-                    self.sgrp_mark((0, DISPLAY_HEIGHT));
-                } else {
-                    self.menu_system.goto_page(MenuState::Settings);
-                }
-            }
-
-            (MenuState::ProfileSelect, MenuAction::FocusNext) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_next();
-            }
-            (MenuState::ProfileSelect, MenuAction::FocusPrev) if self.settings_gs.alt_main_menu => {
-                self.alt_menu_anim.focus_prev();
-            }
-            (MenuState::ProfileSelect, MenuAction::FocusTrigger)
-                if self.settings_gs.alt_main_menu =>
-            {
-                let idx = self.alt_menu_anim.selected();
-                if idx == alt_profile_select::BACK_INDEX {
+            (MenuState::ProfileSelect, MenuAction::FocusTrigger) => {
+                let idx = self.menu_anim.selected();
+                if idx == profile_select::BACK_INDEX {
                     self.menu_system.goto_page(self.psel_return_page);
                 } else {
                     self.pending_profile_change = Some(idx as u8);
                     self.menu_system.goto_page(MenuState::Settings);
                 }
-            }
-            (MenuState::ProfileSelect, MenuAction::MenuBack) if self.settings_gs.alt_main_menu => {
-                self.menu_system.goto_page(self.psel_return_page);
-            }
-            (MenuState::ProfileSelect, MenuAction::FocusNext) => {
-                let total = crate::settings::NUM_PROFILES;
-                let old_sel = self.psel_selected;
-                let old_scroll = self.psel_scroll;
-                self.psel_selected = ((self.psel_selected as usize + 1) % total) as u8;
-                self.update_psel_scroll();
-                self.psel_mark_nav(old_sel, old_scroll);
-            }
-            (MenuState::ProfileSelect, MenuAction::FocusPrev) => {
-                let total = crate::settings::NUM_PROFILES;
-                let old_sel = self.psel_selected;
-                let old_scroll = self.psel_scroll;
-                self.psel_selected = if self.psel_selected == 0 {
-                    (total - 1) as u8
-                } else {
-                    self.psel_selected - 1
-                };
-                self.update_psel_scroll();
-                self.psel_mark_nav(old_sel, old_scroll);
-            }
-            (MenuState::ProfileSelect, MenuAction::FocusTrigger) => {
-                self.pending_profile_change = Some(self.psel_selected);
-                self.menu_system.goto_page(MenuState::Settings);
             }
             (MenuState::ProfileSelect, MenuAction::MenuBack) => {
                 self.menu_system.goto_page(self.psel_return_page);
@@ -893,27 +643,23 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         if matches!(self.menu_system.current_page, MenuState::Menu)
             && !matches!(prev_page, MenuState::Menu)
         {
-            self.menu_focus.clear_focus();
-            self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_nav_menu::ITEM_COUNT);
+            self.menu_anim = common::MenuAnim::new(nav_menu::ITEM_COUNT);
         }
         if matches!(self.menu_system.current_page, MenuState::Settings)
             && !matches!(prev_page, MenuState::Settings)
         {
-            self.settings_focus.clear_focus();
-            self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_settings::ITEM_COUNT);
+            self.menu_anim = common::MenuAnim::new(settings::ITEM_COUNT);
         }
         if matches!(self.menu_system.current_page, MenuState::Games)
             && !matches!(prev_page, MenuState::Games)
         {
-            self.games_focus.clear_focus();
-            self.alt_menu_anim = alt_common::AltMenuAnim::new(alt_games::ITEM_COUNT);
+            self.menu_anim = common::MenuAnim::new(games::ITEM_COUNT);
         }
         if matches!(self.menu_system.current_page, MenuState::ProfileSelect)
             && !matches!(prev_page, MenuState::ProfileSelect)
-            && self.settings_gs.alt_main_menu
         {
-            self.alt_menu_anim = alt_common::AltMenuAnim::new_at(
-                alt_profile_select::ITEM_COUNT,
+            self.menu_anim = common::MenuAnim::new_at(
+                profile_select::ITEM_COUNT,
                 self.active_profile_idx as usize,
             );
         }
@@ -935,64 +681,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         union_band(&mut self.sgrp_focus_dirty[1], band);
     }
 
-    /// Marks a SettingsGroup selection move from `old_sel`/`old_scroll` to the
-    /// current `sgrp_selected`/`sgrp_scroll`. Three cases:
-    /// - no scroll → recolor the two affected rows (the `sgrp_mark` band);
-    /// - a single-row scroll → a hardware scroll step: only the 3 consecutive
-    ///   rows around the new selection change (the de-highlighted old selection,
-    ///   the new selection, and the newly revealed row), so redraw just those +
-    ///   bump VSCSAD (set up in the focus branch);
-    /// - anything larger (e.g. wrap-around) → full repaint.
-    fn sgrp_mark_nav(&mut self, old_sel: usize, old_scroll: usize) {
-        if self.sgrp_scroll == old_scroll {
-            // No scroll: recolor the old + new selected rows at their ring
-            // slots. Adjacent items give a 2-row band; on the rare ring wrap the
-            // union spans the list (still correct, just transmits more).
-            let a = settings_group::slot_top(old_sel);
-            let b = settings_group::slot_top(self.sgrp_selected);
-            self.sgrp_mark((a.min(b), a.max(b) + settings_group::ROW_H));
-            return;
-        }
-        // Single-row scroll: try a 3-row partial. Under MARGIN=1 the new
-        // selection sits one row from the edge, so its two neighbours are the
-        // other two changed rows. Skip when a neighbour would be off-list or the
-        // three rows straddle the ring wrap (those fall back to a full repaint).
-        let sel = self.sgrp_selected;
-        // `sgrp_scroll_step` already set ⇒ a second scroll step this frame;
-        // a single 3-row band can't express two steps, so fall back to full.
-        if self.sgrp_scroll.abs_diff(old_scroll) == 1 && sel >= 1 && self.sgrp_scroll_step.is_none()
-        {
-            let slot_lo = settings_group::slot_top(sel - 1);
-            let slot_hi = settings_group::slot_top(sel + 1);
-            if slot_hi == slot_lo + 2 * settings_group::ROW_H {
-                self.sgrp_scroll_step = Some((slot_lo, slot_hi + settings_group::ROW_H));
-                self.sgrp_focus_force = [true, true];
-                return;
-            }
-        }
-        self.sgrp_mark((0, DISPLAY_HEIGHT));
-    }
-
-    /// `sgrp_mark` for the ProfileSelect page.
     fn psel_mark(&mut self, band: (i32, i32)) {
-        self.psel_focus_force = [true, true];
-        union_band(&mut self.psel_focus_dirty[0], band);
-        union_band(&mut self.psel_focus_dirty[1], band);
+        let _ = band;
+        self.buffer_page_kind = [None, None];
     }
 
-    /// `sgrp_mark_nav` for the ProfileSelect page.
-    fn psel_mark_nav(&mut self, old_sel: u8, old_scroll: u8) {
-        let band = if self.psel_scroll == old_scroll {
-            profile_select::row_band(
-                (old_sel - old_scroll) as usize,
-                (self.psel_selected - self.psel_scroll) as usize,
-            )
-        } else {
-            (0, DISPLAY_HEIGHT)
-        };
-        self.psel_mark(band);
-    }
-
+    /// Marks profile list after selection or scroll change.
     /// Consumes the in-place row recolor produced by the last `render`, if any.
     /// The display task applies it to the back buffer's raw bytes.
     pub fn take_row_swap(&mut self) -> Option<RowSwap> {
@@ -1013,40 +707,25 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         core::mem::take(&mut self.pending_scrollbar)
     }
 
-    /// Number of rows on the current SettingsGroup view (category list or item
-    /// list) — used to decide whether a scrollbar is present.
-    fn sgrp_total(&self, g: u8) -> usize {
-        if self.sgrp_in_category_list(g) {
-            settings_group::categories(self.descriptor_table, g).len()
-        } else {
-            self.sgrp_current_total(g)
-        }
-    }
-
     /// True while the SettingsGroup page is showing a category list (rather
     /// than a flat or category-filtered item list) — see
-    /// `settings_group::use_categories`.
+    /// `settings_group_data::use_categories`.
     fn sgrp_in_category_list(&self, g: u8) -> bool {
-        self.sgrp_category.is_none() && settings_group::use_categories(self.descriptor_table, g)
+        self.sgrp_category.is_none()
+            && settings_group_data::use_categories(self.descriptor_table, g)
     }
 
     /// The descriptor currently selected on a SettingsGroup item list,
     /// filtered to `sgrp_category` if a category has been drilled into.
     fn sgrp_current_desc(&self, g: u8) -> Option<&'static SettingDescriptor> {
         match self.sgrp_category {
-            Some(cat) => {
-                settings_group::nth_in_category(self.descriptor_table, g, cat, self.sgrp_selected)
-            }
-            None => settings_group::nth_writable(self.descriptor_table, g, self.sgrp_selected),
-        }
-    }
-
-    /// Number of items in the current SettingsGroup item list, filtered to
-    /// `sgrp_category` if a category has been drilled into.
-    fn sgrp_current_total(&self, g: u8) -> usize {
-        match self.sgrp_category {
-            Some(cat) => settings_group::count_in_category(self.descriptor_table, g, cat),
-            None => settings_group::count_writable(self.descriptor_table, g),
+            Some(cat) => settings_group_data::nth_in_category(
+                self.descriptor_table,
+                g,
+                cat,
+                self.sgrp_selected,
+            ),
+            None => settings_group_data::nth_writable(self.descriptor_table, g, self.sgrp_selected),
         }
     }
 
@@ -1118,7 +797,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
             ) || controls.encoder == EncoderAction::ClockwiseDetent
             {
-                settings_group::adjust_text_char(
+                settings_group_data::adjust_text_char(
                     &mut self.sgrp_edit_bytes,
                     self.sgrp_edit_cursor,
                     -1,
@@ -1129,7 +808,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
             ) || controls.encoder == EncoderAction::CounterClockwiseDetent
             {
-                settings_group::adjust_text_char(
+                settings_group_data::adjust_text_char(
                     &mut self.sgrp_edit_bytes,
                     self.sgrp_edit_cursor,
                     1,
@@ -1140,7 +819,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
         let max_len = self
             .sgrp_current_desc(g)
-            .map(|d| (d.bytes_len() as usize).min(settings_group::EDIT_BYTES_LEN))
+            .map(|d| (d.bytes_len() as usize).min(settings_group_data::EDIT_BYTES_LEN))
             .unwrap_or(0);
         if max_len == 0 {
             return;
@@ -1179,27 +858,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// preview of the next row. The only exception is the actual start/end
     /// of the list, where there's nothing left to scroll into and the
     /// selection can sit right at the edge.
-    fn update_sgrp_scroll(&mut self, total: usize) {
-        const MAX_VISIBLE: usize = settings_group::MAX_VISIBLE;
-        const MARGIN: usize = 1;
-
-        if total <= MAX_VISIBLE {
-            self.sgrp_scroll = 0;
-            return;
-        }
-        let max_scroll = total - MAX_VISIBLE;
-
-        let min_scroll = self.sgrp_selected.saturating_sub(MARGIN);
-        let max_scroll_for_sel = (self.sgrp_selected + MARGIN + 1).saturating_sub(MAX_VISIBLE);
-
-        if self.sgrp_scroll > min_scroll {
-            self.sgrp_scroll = min_scroll;
-        } else if self.sgrp_scroll < max_scroll_for_sel {
-            self.sgrp_scroll = max_scroll_for_sel;
-        }
-        self.sgrp_scroll = self.sgrp_scroll.min(max_scroll);
-    }
-
     /// See `update_sgrp_scroll` — same look-ahead-margin behavior for the
     /// profile list.
     fn update_psel_scroll(&mut self) {
@@ -1318,20 +976,19 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 
     pub fn should_render(&self, back_is_a: bool) -> bool {
-        let alt_menu_animating = matches!(
+        let menu_animating = matches!(
             self.menu_system.current_page,
             MenuState::Menu
                 | MenuState::Settings
                 | MenuState::Games
                 | MenuState::ProfileSelect
                 | MenuState::SettingsGroup(_)
-        ) && self.settings_gs.alt_main_menu
-            && self.alt_menu_anim.is_animating();
+        ) && self.menu_anim.is_animating();
         let continuous = matches!(
             self.menu_system.current_page,
             MenuState::Startup { .. } | MenuState::MainMenu | MenuState::Calibration
         ) || self.sgrp_editing_text()
-            || alt_menu_animating;
+            || menu_animating;
         let back_idx = usize::from(!back_is_a);
         let stale_buffer =
             self.buffer_page_kind[back_idx] != Some(self.menu_system.current_page.page_id());
@@ -1347,9 +1004,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// double-buffered render/transmit overlap. When true, `render` is always
     /// called with `back_is_a = true` (buffer index 0).
     pub fn wants_single_buffer(&self) -> bool {
-        (matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
-            && !self.settings_gs.alt_main_menu)
-            || self.games_host.wants_single_buffer()
+        self.games_host.wants_single_buffer()
     }
 
     /// Whether the current page uses the panel's hardware vertical scroll
@@ -1357,33 +1012,29 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// this — games with incremental rendering are single-buffered
     /// but must not enable scrolling.
     pub fn wants_hw_scroll(&self) -> bool {
-        matches!(self.menu_system.current_page, MenuState::SettingsGroup(_))
-            && !self.settings_gs.alt_main_menu
+        false
     }
 
     /// Rendering overhaul's literal Phase 5 (Sections 5-6): whether the
     /// display task should use the real strip/DMA-window renderer instead
-    /// of the whole-framebuffer ping-pong path this frame. All alt-UI pages
+    /// of the whole-framebuffer ping-pong path this frame. All UI pages
     /// are now wired through their own strip-mode entry points.
     ///
-    /// Must gate on `alt_main_menu` the same way the normal `render`
-    /// dispatch does — without this check, a user on the old widget UI
-    /// would get the alt-UI's content instead of their own.
+    /// All menu pages use UI strip rendering.
     pub fn wants_strip_render(&self) -> bool {
         matches!(
             self.menu_system.current_page,
             MenuState::Startup { .. } | MenuState::Calibration | MenuState::GamePlay
-        ) || (self.settings_gs.alt_main_menu
-            && matches!(
-                self.menu_system.current_page,
-                MenuState::Menu
-                    | MenuState::Settings
-                    | MenuState::Games
-                    | MenuState::About
-                    | MenuState::MainMenu
-                    | MenuState::ProfileSelect
-                    | MenuState::SettingsGroup(_)
-            ))
+        ) || matches!(
+            self.menu_system.current_page,
+            MenuState::Menu
+                | MenuState::Settings
+                | MenuState::Games
+                | MenuState::About
+                | MenuState::MainMenu
+                | MenuState::ProfileSelect
+                | MenuState::SettingsGroup(_)
+        )
     }
 
     /// Returns `true` when the current page is `About` — used by the
@@ -1400,14 +1051,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// before the first [`UiRenderer::render_strip_window`] call for this
     /// frame), never once per strip. Currently only `SettingsGroup`
     /// needs this (rebuilds `sgrp_strip_cache` — see
-    /// `alt_settings_group::SgrpStripCache`'s own doc comment for why);
+    /// `settings_group::SgrpStripCache`'s own doc comment for why);
     /// every other page is a no-op here.
     pub fn prepare_strip_frame(&mut self) {
         match self.menu_system.current_page {
             MenuState::SettingsGroup(g) => {
                 let total =
-                    alt_settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
-                alt_settings_group::rebuild_strip_cache(
+                    settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
+                settings_group::rebuild_strip_cache(
                     &mut self.sgrp_strip_cache,
                     self.descriptor_table,
                     g,
@@ -1422,7 +1073,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
-    /// Renders one strip/DMA window of the current alt-UI page — dispatches
+    /// Renders one strip/DMA window of the current UI page — dispatches
     /// to each page's own `render_strip` based on `current_page`. Only
     /// meaningful while [`UiRenderer::wants_strip_render`] is true; the
     /// caller (the display task) is expected to check that first. Callers
@@ -1481,9 +1132,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 }
             }
             MenuState::Menu => {
-                let selected = self.alt_menu_anim.selected();
-                let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                alt_nav_menu::render_strip(
+                let selected = self.menu_anim.selected();
+                let (position, bounce) = self.menu_anim.positions_scaled();
+                nav_menu::render_strip(
                     display,
                     &mut self.glyph_cache,
                     position,
@@ -1494,10 +1145,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::Settings => {
-                let selected = self.alt_menu_anim.selected();
-                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                let selected = self.menu_anim.selected();
+                let (position, bounce) = self.menu_anim.positions_scaled();
                 let active_name = self.settings_profile.name_str();
-                alt_settings::render_strip(
+                settings::render_strip(
                     display,
                     &mut self.glyph_cache,
                     position,
@@ -1510,9 +1161,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::Games => {
-                let selected = self.alt_menu_anim.selected();
-                let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                alt_games::render_strip(
+                let selected = self.menu_anim.selected();
+                let (position, bounce) = self.menu_anim.positions_scaled();
+                games::render_strip(
                     display,
                     &mut self.glyph_cache,
                     position,
@@ -1523,10 +1174,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::About => {
-                alt_about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
+                about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
             }
             MenuState::MainMenu => {
-                alt_main_menu::render_strip::<_, TASKS, CORES>(
+                main_menu::render_strip::<_, TASKS, CORES>(
                     display,
                     &mut self.glyph_cache,
                     cpu_stats,
@@ -1535,10 +1186,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::ProfileSelect => {
-                let selected = self.alt_menu_anim.selected();
-                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                let selected = self.menu_anim.selected();
+                let (position, bounce) = self.menu_anim.positions_scaled();
                 let active_name = self.settings_profile.name_str();
-                alt_profile_select::render_strip(
+                profile_select::render_strip(
                     display,
                     &mut self.glyph_cache,
                     position,
@@ -1552,13 +1203,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::SettingsGroup(g) => {
-                let selected = self.alt_menu_anim.selected();
-                let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                let selected = self.menu_anim.selected();
+                let (position, bounce) = self.menu_anim.positions_scaled();
                 let total =
-                    alt_settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
+                    settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
                 let cursor_blink_on = self.sgrp_edit_char_selected
                     || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500).is_multiple_of(2);
-                alt_settings_group::render_strip(
+                settings_group::render_strip(
                     display,
                     &mut self.glyph_cache,
                     &self.sgrp_strip_cache,
@@ -1617,7 +1268,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 | MenuState::Games
                 | MenuState::ProfileSelect
                 | MenuState::SettingsGroup(_)
-        ) && self.alt_menu_anim.is_animating();
+        ) && self.menu_anim.is_animating();
         if animating {
             return true;
         }
@@ -1655,7 +1306,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// (same logic as the framebuffer path's `occupied_band`).
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         use crate::ui::display::DISPLAY_HEIGHT;
-        use crate::ui::pages::alt_common::{TITLE_MARGIN, TITLE_Y};
+        use crate::ui::pages::common::{TITLE_MARGIN, TITLE_Y};
 
         // First frame on this page → full screen.
         let page_id = self.menu_system.current_page.page_id();
@@ -1681,11 +1332,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::About => (title_y0, title_y1),
             MenuState::MainMenu => (0, DISPLAY_HEIGHT),
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
-                let selected = self.alt_menu_anim.selected();
-                let (pos, bounce) = self.alt_menu_anim.positions_scaled();
-                let item_count = self.alt_menu_anim.item_count();
-                let (item_y0, item_y1) =
-                    alt_common::occupied_band(item_count, selected, pos, bounce);
+                let selected = self.menu_anim.selected();
+                let (pos, bounce) = self.menu_anim.positions_scaled();
+                let item_count = self.menu_anim.item_count();
+                let (item_y0, item_y1) = common::occupied_band(item_count, selected, pos, bounce);
                 (item_y0.min(title_y0), item_y1.max(title_y1))
             }
             MenuState::SettingsGroup(_) => {
@@ -1716,7 +1366,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         back_is_a: bool,
         cpu_stats: &CpuStats<TASKS, CORES>,
         cpu_stats_updated: bool,
-        style: &Style<Rgb565>,
+        _style: &Style<Rgb565>,
         canvas_color: Rgb565,
         animation_time_ms: u16,
     ) -> Option<(i32, i32)> {
@@ -1741,32 +1391,30 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // Direct-draw, like `Startup` above — bypasses the `Ui`/widget
         // machinery entirely (background image + hand-placed text, no
         // `Button`/`Label`), so it never reaches the `back_page_ws`/`Ui`
-        // block below. See `alt_common`'s module doc.
-        if self.settings_gs.alt_main_menu
-            && matches!(
-                current_page,
-                MenuState::Menu
-                    | MenuState::Settings
-                    | MenuState::Games
-                    | MenuState::About
-                    | MenuState::MainMenu
-                    | MenuState::ProfileSelect
-                    | MenuState::SettingsGroup(_)
-            )
-        {
+        // block below. See `common`'s module doc.
+        if matches!(
+            current_page,
+            MenuState::Menu
+                | MenuState::Settings
+                | MenuState::Games
+                | MenuState::About
+                | MenuState::MainMenu
+                | MenuState::ProfileSelect
+                | MenuState::SettingsGroup(_)
+        ) {
             let page_id = current_page.page_id();
             // First time *this* ping-ponged buffer shows the page (it may
             // still hold whatever page was drawn into it before) needs a
             // full repaint; every other animating frame only touches the
             // rows the items actually occupy — see
-            // `alt_common::render_list`'s doc comment for why that
+            // `common::render_list`'s doc comment for why that
             // distinction matters here.
             let force_full = self.buffer_page_kind[back_idx] != Some(page_id);
             let dirty = match current_page {
                 MenuState::Menu => {
-                    let selected = self.alt_menu_anim.selected();
-                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                    alt_nav_menu::render(
+                    let selected = self.menu_anim.selected();
+                    let (position, bounce) = self.menu_anim.positions_scaled();
+                    nav_menu::render(
                         fbuf,
                         &mut self.glyph_cache,
                         position,
@@ -1776,10 +1424,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     )
                 }
                 MenuState::Settings => {
-                    let selected = self.alt_menu_anim.selected();
-                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    let selected = self.menu_anim.selected();
+                    let (position, bounce) = self.menu_anim.positions_scaled();
                     let active_name = self.settings_profile.name_str();
-                    alt_settings::render(
+                    settings::render(
                         fbuf,
                         &mut self.glyph_cache,
                         position,
@@ -1791,9 +1439,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     )
                 }
                 MenuState::Games => {
-                    let selected = self.alt_menu_anim.selected();
-                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                    alt_games::render(
+                    let selected = self.menu_anim.selected();
+                    let (position, bounce) = self.menu_anim.positions_scaled();
+                    games::render(
                         fbuf,
                         &mut self.glyph_cache,
                         position,
@@ -1802,10 +1450,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         force_full,
                     )
                 }
-                MenuState::About => alt_about::render(fbuf, &mut self.glyph_cache),
+                MenuState::About => about::render(fbuf, &mut self.glyph_cache),
                 MenuState::MainMenu => {
                     if force_full || cpu_stats_updated {
-                        alt_main_menu::render::<_, TASKS, CORES>(
+                        main_menu::render::<_, TASKS, CORES>(
                             fbuf,
                             &mut self.glyph_cache,
                             cpu_stats,
@@ -1816,10 +1464,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     }
                 }
                 MenuState::ProfileSelect => {
-                    let selected = self.alt_menu_anim.selected();
-                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
+                    let selected = self.menu_anim.selected();
+                    let (position, bounce) = self.menu_anim.positions_scaled();
                     let active_name = self.settings_profile.name_str();
-                    alt_profile_select::render(
+                    profile_select::render(
                         fbuf,
                         &mut self.glyph_cache,
                         position,
@@ -1832,17 +1480,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     )
                 }
                 MenuState::SettingsGroup(g) => {
-                    let selected = self.alt_menu_anim.selected();
-                    let (position, bounce) = self.alt_menu_anim.positions_scaled();
-                    let total = alt_settings_group::item_count(
-                        self.descriptor_table,
-                        g,
-                        self.sgrp_category,
-                    );
+                    let selected = self.menu_anim.selected();
+                    let (position, bounce) = self.menu_anim.positions_scaled();
+                    let total =
+                        settings_group::item_count(self.descriptor_table, g, self.sgrp_category);
                     let cursor_blink_on = self.sgrp_edit_char_selected
                         || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
                             .is_multiple_of(2);
-                    alt_settings_group::render(
+                    settings_group::render(
                         fbuf,
                         &mut self.glyph_cache,
                         g,
@@ -1868,338 +1513,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             return Some(dirty);
         }
 
-        let page_id = current_page.page_id();
-        let needs_full_repaint = self.buffer_page_kind[back_idx] != Some(page_id);
-
-        let status_changed = if let MenuState::MainMenu = current_page {
-            let new_status = self.settings_gs.target_fps;
-            if self.last_status != Some(new_status) {
-                self.last_status = Some(new_status);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        let back_page_ws: WidgetStates = match current_page {
-            MenuState::MainMenu => self.mm_rs.back(back_is_a),
-            MenuState::Calibration => self.cal_rs.back(back_is_a),
-            MenuState::Settings => self.set_rs.back(back_is_a),
-            MenuState::SettingsGroup(_) => self.sgrp_rs.back(back_is_a),
-            MenuState::ProfileSelect => self.psel_rs.back(back_is_a),
-            MenuState::About => self.abt_rs.back(back_is_a),
-            MenuState::Menu => self.mn_rs.back(back_is_a),
-            MenuState::Games => self.gms_rs.back(back_is_a),
-            MenuState::GamePlay => self.game_rs.back(back_is_a),
-            MenuState::Startup { .. } => unreachable!(),
-        };
-
-        let mut dirty_rows: Option<(i32, i32)> = None;
-        // When set, the list page redraws only the rows overlapping this band
-        // (a selection move's old + new row) instead of every visible row.
-        let mut sgrp_partial: Option<(i32, i32)> = None;
-        let mut psel_partial: Option<(i32, i32)> = None;
-        // Set when a SettingsGroup selection move was handled by an in-place
-        // row recolor (`pending_row_swap`); the page's text render is skipped.
-        self.pending_row_swap = None;
-        self.pending_scroll_px = None;
-        self.pending_scrollbar = false;
-        let mut skip_sgrp_render = false;
-
-        if needs_full_repaint {
-            fbuf.clear(canvas_color).ok();
-            back_page_ws.force_redraw_all();
-            dirty_rows = Some((0, DISPLAY_HEIGHT));
-        } else {
-            match current_page {
-                MenuState::MainMenu => {
-                    back_page_ws.force_redraw(main_menu::RegionId::Counter);
-                    extend_dirty_rows(&mut dirty_rows, main_menu::COUNTER.rectangle());
-
-                    if cpu_stats_updated {
-                        self.mm_rs.force_redraw_both(main_menu::RegionId::Values);
-                        extend_dirty_rows(&mut dirty_rows, main_menu::VALUES.rectangle());
-                    }
-                    if status_changed {
-                        back_page_ws.force_redraw(main_menu::RegionId::Status);
-                        extend_dirty_rows(&mut dirty_rows, main_menu::STATUS.rectangle());
-                    }
-                }
-                MenuState::Calibration => {
-                    back_page_ws.force_redraw(page_cal::RegionId::Body);
-                    extend_dirty_rows(&mut dirty_rows, page_cal::BODY.rectangle());
-                }
-                // Dirty-row band is resolved where the actual draw happens,
-                // below: a fixed full frame for `GamesHost::draw`-handled
-                // games (see `game_rendered`), or the exact changed band
-                // `GamesHost::draw_raw` reports for the rest.
-                MenuState::GamePlay => {}
-                MenuState::Games if self.games_focus_force[back_idx] => {
-                    self.games_focus_force[back_idx] = false;
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::Menu if self.focus_force[back_idx] => {
-                    self.focus_force[back_idx] = false;
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::Settings if self.settings_focus_force[back_idx] => {
-                    self.settings_focus_force[back_idx] = false;
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                MenuState::SettingsGroup(_) if self.sgrp_scroll_step.is_some() => {
-                    // Single-row hardware scroll step: redraw only the 3 changed
-                    // rows at their ring slots and bump VSCSAD (set after the
-                    // draw). The scrollbar moved, so flag its column for retransmit.
-                    self.sgrp_focus_force[back_idx] = false;
-                    self.sgrp_focus_dirty[back_idx] = None;
-                    let step = self.sgrp_scroll_step.take().unwrap();
-                    back_page_ws.force_redraw(settings_group::RegionId::List);
-                    sgrp_partial = Some(step);
-                    self.pending_scrollbar = true;
-                    dirty_rows = Some(step);
-                }
-                MenuState::SettingsGroup(g) if self.sgrp_focus_force[back_idx] => {
-                    self.sgrp_focus_force[back_idx] = false;
-                    let band = self.sgrp_focus_dirty[back_idx]
-                        .take()
-                        .unwrap_or((0, DISPLAY_HEIGHT));
-                    if band != (0, DISPLAY_HEIGHT)
-                        && let Some(old_item) = self.sgrp_hl_row[back_idx]
-                    {
-                        // In-view selection move (scrolled or not): recolor the
-                        // old + new selected rows at their ring slots in place —
-                        // no text re-rasterization, no LIST redraw. The scrollbar
-                        // column is excluded so the full-width highlight swap
-                        // can't corrupt it.
-                        let row_h = settings_group::ROW_H;
-                        let width = if self.sgrp_total(g) > settings_group::MAX_VISIBLE {
-                            DISPLAY_WIDTH - settings_group::SCROLLBAR_W
-                        } else {
-                            DISPLAY_WIDTH
-                        };
-                        let differs = old_item as usize != self.sgrp_selected;
-                        self.pending_row_swap = Some(RowSwap {
-                            clear_top: differs
-                                .then_some(settings_group::slot_top(old_item as usize)),
-                            set_top: differs
-                                .then_some(settings_group::slot_top(self.sgrp_selected)),
-                            row_h,
-                            width,
-                        });
-                        self.sgrp_hl_row[back_idx] = Some(self.sgrp_selected as i32);
-                        skip_sgrp_render = true;
-                    } else if band != (0, DISPLAY_HEIGHT) {
-                        // Highlighted item unknown (e.g. first move after a
-                        // mid-edit repaint): redraw just the changed rows' text.
-                        back_page_ws.force_redraw(settings_group::RegionId::List);
-                        sgrp_partial = Some(band);
-                    } else {
-                        // Whole-page change: repaint the full list at its ring
-                        // slots and transmit the whole area.
-                        back_page_ws.force_redraw_all();
-                    }
-                    dirty_rows = Some(band);
-                }
-                MenuState::SettingsGroup(_) if self.sgrp_editing_text() => {
-                    // Blinking cursor: redraw the list every tick so the
-                    // cursor block can toggle on/off.
-                    back_page_ws.force_redraw(settings_group::RegionId::List);
-                    extend_dirty_rows(&mut dirty_rows, settings_group::LIST.rectangle());
-                }
-                MenuState::ProfileSelect if self.psel_focus_force[back_idx] => {
-                    self.psel_focus_force[back_idx] = false;
-                    let band = self.psel_focus_dirty[back_idx]
-                        .take()
-                        .unwrap_or((0, DISPLAY_HEIGHT));
-                    if band == (0, DISPLAY_HEIGHT) {
-                        back_page_ws.force_redraw_all();
-                    } else {
-                        back_page_ws.force_redraw(profile_select::RegionId::List);
-                        psel_partial = Some(band);
-                    }
-                    dirty_rows = Some(band);
-                }
-                _ => {}
-            }
-        }
-
-        // -- Game-specific pages: render directly to fbuf (no Ui wrapper). --
-        // These functions accept DrawTarget directly (Phase 14 matrix-gui removal).
-        let game_rendered = match current_page {
-            MenuState::GamePlay => {
-                // Record what this buffer now shows, for render gating.
-                self.game_key[back_idx] = self.game_visual_key();
-                // `draw` handles the games it knows how to draw through
-                // `DrawTarget` and reports back whether it did; `false`
-                // means the active game (if any) draws raw bytes instead —
-                // see the raw-draw pass below, which `GamesHost` resolves
-                // entirely on its own (this function never asks which game
-                // is active).
-                let handled = self.games_host.draw(fbuf, needs_full_repaint, back_idx);
-                if handled && !needs_full_repaint {
-                    dirty_rows = Some((0, DISPLAY_HEIGHT));
-                }
-                handled
-            }
-            _ => false,
-        };
-
-        // -- Non-game pages + Celeste/Arduventure borders: Ui wrapper. --
-        if !game_rendered {
-            let mut ui = Ui::new_fullscreen(fbuf, &back_page_ws, style);
-            match current_page {
-                MenuState::MainMenu => {
-                    main_menu::render::<_, TASKS, CORES>(
-                        &mut ui,
-                        SYSTEM_TELEMETRY.frame_count(),
-                        self.settings_gs.target_fps,
-                        cpu_stats,
-                    );
-                }
-                MenuState::Calibration => {
-                    page_cal::render(&mut ui, self.calib_wizard.as_ref());
-                }
-                MenuState::Settings => {
-                    let active_name = self.settings_profile.name_str();
-                    if let Some(page) = settings::render(
-                        &mut ui,
-                        &mut self.settings_focus,
-                        self.active_profile_idx,
-                        active_name,
-                    ) {
-                        // Reset sub-page state on entry.
-                        match page {
-                            MenuState::SettingsGroup(_) => {
-                                self.sgrp_selected = 0;
-                                self.sgrp_scroll = 0;
-                                self.sgrp_editing = false;
-                                self.sgrp_category = None;
-                            }
-                            MenuState::ProfileSelect => {
-                                self.psel_return_page = MenuState::Settings;
-                                self.psel_selected = self.active_profile_idx;
-                                self.psel_scroll = self.active_profile_idx.saturating_sub(10);
-                                self.update_psel_scroll();
-                                self.request_profile_names = true;
-                            }
-                            _ => {}
-                        }
-                        self.menu_system.goto_page(page);
-                        self.settings_focus.clear_focus();
-                    }
-                }
-                // Skipped when the selection move was handled by an in-place
-                // row recolor (`pending_row_swap`) — no text to redraw.
-                MenuState::SettingsGroup(_) if skip_sgrp_render => {}
-                MenuState::SettingsGroup(g) => {
-                    let is_editable = settings_group::is_editable(g);
-                    // Blink the text-edit cursor block at ~1Hz unless the
-                    // cursor has been selected (center-tapped), in which
-                    // case it's shown solid. The blink phase is measured
-                    // from `sgrp_edit_blink_anchor`, reset on cursor moves
-                    // and selection toggles so it always starts visible.
-                    let cursor_blink_on = self.sgrp_edit_char_selected
-                        || (self.sgrp_edit_blink_anchor.elapsed().as_millis() / 500)
-                            .is_multiple_of(2);
-                    settings_group::render(
-                        &mut ui,
-                        g,
-                        self.sgrp_category,
-                        self.descriptor_table,
-                        &self.settings_gs,
-                        &self.settings_profile,
-                        &self.hw_bytes[..self.hw_bytes_len],
-                        self.sgrp_scroll,
-                        self.sgrp_selected,
-                        self.sgrp_editing,
-                        &self.sgrp_edit_bytes,
-                        self.sgrp_edit_cursor,
-                        is_editable,
-                        cursor_blink_on,
-                        self.sgrp_edit_char_selected,
-                        sgrp_partial,
-                    );
-                    // Record which item this buffer now shows highlighted (by
-                    // index, so its ring slot can be recomputed) for a later
-                    // in-view recolor. Cleared while editing (the selected row
-                    // uses the edit color, not the plain selection color the
-                    // recolor assumes).
-                    self.sgrp_hl_row[back_idx] = if self.sgrp_editing {
-                        None
-                    } else {
-                        Some(self.sgrp_selected as i32)
-                    };
-                }
-                MenuState::ProfileSelect => {
-                    let active_name = self.settings_profile.name_str();
-                    profile_select::render(
-                        &mut ui,
-                        self.psel_selected,
-                        self.psel_scroll,
-                        self.active_profile_idx,
-                        active_name,
-                        &self.profile_names,
-                        psel_partial,
-                    );
-                }
-                MenuState::About => about::render(&mut ui),
-                MenuState::Menu => {
-                    let from = self.menu_system.from_page();
-                    if let Some(page) = nav_menu::render(&mut ui, &mut self.menu_focus, from) {
-                        self.menu_system.goto_page(page);
-                        self.menu_focus.clear_focus();
-                    }
-                }
-                MenuState::Games => {
-                    if let Some(dest) = games_menu::render(&mut ui, &mut self.games_focus) {
-                        if let games_menu::Dest::Game(game) = dest {
-                            self.games_host.enter_game(game, Instant::now().as_millis());
-                            self.menu_system.goto_page(MenuState::GamePlay);
-                        } else {
-                            self.menu_system.goto_page(MenuState::Menu);
-                        }
-                        self.games_focus.clear_focus();
-                    }
-                }
-                MenuState::Startup { .. } => unreachable!(),
-                // Game-specific pages already handled above.
-                _ => {}
-            }
-        }
-
-        // Games `draw` doesn't handle (raw-framebuffer games) draw straight
-        // into `fbuf`'s raw bytes rather than through `ui` — `ui`'s
-        // exclusive borrow of `fbuf` has just ended (the block above), so
-        // this is free to reborrow it. Which game (if any) that is, its
-        // viewport geometry, and its static borders are entirely
-        // `GamesHost::draw_raw`'s problem — this function only resolves
-        // this display's own resolution and hands over raw bytes + stride.
-        if !game_rendered && matches!(current_page, MenuState::GamePlay) {
-            let stride_px = fbuf.width_px();
-            let band = self.games_host.draw_raw(
-                fbuf.as_mut_rgb565_bytes(),
-                stride_px,
-                DISPLAY_WIDTH,
-                DISPLAY_HEIGHT,
-                needs_full_repaint,
-                back_idx,
-            );
-            if let Some(band) = band {
-                union_band(&mut dirty_rows, band);
-            }
-        }
-
-        self.buffer_page_kind[back_idx] = Some(page_id);
-
-        // Tell the display task where the circular list ring is scrolled to, so
-        // it can rotate the panel (VSCSAD) to match the slot-based row storage.
-        if let MenuState::SettingsGroup(_) = current_page {
-            self.pending_scroll_px = Some(settings_group::ring_offset_px(self.sgrp_scroll));
-        }
-
-        dirty_rows
+        None
     }
 }
 

@@ -42,7 +42,7 @@ const PREVIEW_ORIGIN: Point = Point::new(166, 64);
 // bounds its own `render_via_commands` call, one per logical visual chunk
 // (title word, marquee, board frame + grid, one board row, one stat
 // section, ...) rather than one call for the whole frame — see
-// `alt_common::render_list`'s doc comment (in `supren-core`) for why that
+// `common::render_list`'s doc comment (in `supren-core`) for why that
 // distinction matters: a naive whole-frame batch multiplies transient
 // stack cost by how much is on screen, not just by the size of any one
 // thing. The board loop specifically batches *per row* (not per cell,

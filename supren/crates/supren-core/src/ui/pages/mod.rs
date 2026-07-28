@@ -17,19 +17,13 @@
 //! has to stay here (orphan rule — see its doc comment).
 
 pub mod about;
-pub mod alt_about;
-pub mod alt_common;
-pub mod alt_games;
-pub mod alt_main_menu;
-pub mod alt_nav_menu;
-pub mod alt_profile_select;
-pub mod alt_settings;
-pub mod alt_settings_group;
 pub mod calibration;
+pub mod common;
 pub mod games;
 pub mod main_menu;
 pub mod nav_menu;
 pub mod profile_select;
 pub mod settings;
 pub mod settings_group;
+pub mod settings_group_data;
 pub mod startup;

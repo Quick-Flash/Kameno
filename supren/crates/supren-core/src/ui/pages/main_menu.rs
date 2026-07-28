@@ -2,143 +2,431 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write;
+//! UI version of `main_menu` — see `common`'s module doc for the
+//! shared visual style.
+//!
+//! Displays the same CPU-usage statistics as the standard page (per-core
+//! executor totals, per-task breakdowns) over the menu background
+//! image, but omits the frame counter, target-FPS, and left-button-state
+//! status lines (those are deferred to a later pass).
+
+use core::fmt::Write as _;
 
 use embedded_graphics::prelude::*;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
-use matrix_gui::prelude::*;
-
-use crate::ui::display::{ACCENT_TITLE, BODY_FONT, TITLE_FONT, panel_bg_style};
 use task_runtime::cpu_monitor::CpuStats;
 
-matrix_gui::free_form_region!(
-    RegionId,
-    (TITLE, 0, 4, 240, 24),
-    (NAMES, 4, 33, 104, 240),
-    (VALUES, 104, 33, 132, 240),
-    (COUNTER, 4, 278, 232, 14),
-    (STATUS, 4, 288, 232, 28),
-);
+use crate::ui::command_pipeline::render_via_commands;
+use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
+use crate::ui::pages::common::{self, FONT_SMALL, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y};
 
-// Specialized fast formatter for decimal percentages (e.g., "45.6%")
-macro_rules! format_percent {
-    ($value:expr) => {{
-        let tenths = ($value * 10.0) as i32;
-        let whole = tenths / 10;
-        let frac = tenths % 10;
-        let mut s: String<5> = String::new();
-        if whole >= 100 {
-            let _ = s.push((b'0' + (whole / 100) as u8) as char);
-            let _ = s.push((b'0' + ((whole / 10) % 10) as u8) as char);
-            let _ = s.push((b'0' + (whole % 10) as u8) as char);
-        } else if whole >= 10 {
-            let _ = s.push((b'0' + (whole / 10) as u8) as char);
-            let _ = s.push((b'0' + (whole % 10) as u8) as char);
-        } else {
-            let _ = s.push((b'0' + whole as u8) as char);
-        }
-        let _ = s.push('.');
-        let _ = s.push((b'0' + frac as u8) as char);
-        let _ = s.push('%');
-        s
-    }};
-}
+const DATA_TOP: i32 = 46;
+const LINE_H: i32 = 12;
 
+/// Rendering overhaul Phase 3: every line on this page (title + one
+/// header/task/idle line at a time) is flushed through its own
+/// `render_via_commands` call rather than one call batching the whole
+/// page — see `common::render_list`'s doc comment for why (a batched
+/// page-worth of text landed ~52KB in an earlier measurement of a much
+/// shorter page; per-line calls bound the transient cost to the single
+/// longest line instead). Sized against the real measured longest line
+/// (a task row, the widest single format string here) — see
+/// `main_menu_command_pipeline_tests`.
+const MAIN_MENU_MAX_COMMANDS: usize = 440;
+
+#[allow(clippy::too_many_arguments)]
 pub fn render<D, const TASKS: usize, const CORES: usize>(
-    ui: &mut Ui<'_, D, Rgb565>,
-    frame_count: u32,
-    target_fps: u16,
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
     cpu_stats: &CpuStats<TASKS, CORES>,
-) where
-    D: DrawTarget<Color = Rgb565>,
+    force_full: bool,
+) -> (i32, i32)
+where
+    D: RawPixelBytes,
 {
-    ui.lazy_draw(TITLE.id(), |ui| {
-        ui.add(
-            Label::new(TITLE, "CPU USAGE")
-                .with_font(TITLE_FONT)
-                .with_align(HorizontalAlign::Center)
-                .with_color(ACCENT_TITLE),
-        )
-    });
+    let (y0, y1) = if force_full {
+        (0, DISPLAY_HEIGHT)
+    } else {
+        let title_y0 = (TITLE_Y - TITLE_MARGIN).max(0);
+        let data_bottom = data_end_y(cpu_stats);
+        (title_y0, data_bottom.min(DISPLAY_HEIGHT))
+    };
 
-    ui.lazy_draw(NAMES.id(), |ui| {
-        ui.draw(&NAMES.rectangle().into_styled(panel_bg_style()))
-            .ok();
-        let mut names: String<128> = String::new();
-        let _ = writeln!(names, "TASK");
-        for executor_stat in cpu_stats.executor_stats.iter() {
-            let _ = writeln!(names, "CORE {}", executor_stat.core);
-            for task_stat in cpu_stats.task_stats.iter() {
-                if task_stat.core != executor_stat.core {
-                    continue;
-                }
-                let _ = writeln!(names, "  {}", task_stat.name);
-            }
-            let _ = writeln!(names, "  Idle");
-            let _ = writeln!(names);
-        }
-        ui.add(
-            PlainText::new(NAMES, &names)
-                .with_font(BODY_FONT)
-                .with_padding(4, 0),
-        )
-    });
-
-    ui.lazy_draw(VALUES.id(), |ui| {
-        ui.draw(&VALUES.rectangle().into_styled(panel_bg_style()))
-            .ok();
-        let mut values: String<256> = String::new();
-        let _ = writeln!(values, "{:>6} {:>6}  {:>5}", "TICKS", "%", "RUNS");
-        for executor_stat in cpu_stats.executor_stats.iter() {
-            let _ = writeln!(
-                values,
-                "{:>6} {:>6}",
-                executor_stat.task_ticks,
-                format_percent!(executor_stat.total_cpu_percent)
-            );
-            for task_stat in cpu_stats.task_stats.iter() {
-                if task_stat.core != executor_stat.core {
-                    continue;
-                }
-                let _ = writeln!(
-                    values,
-                    "{:>6} {:>6}  x{:<4}",
-                    task_stat.avg_runtime_ticks,
-                    format_percent!(task_stat.cpu_percent),
-                    task_stat.run_count
-                );
-            }
-            let _ = writeln!(values, "{:>6}", executor_stat.non_task_ticks);
-            let _ = writeln!(values);
-        }
-        ui.add(
-            PlainText::new(VALUES, &values)
-                .with_font(BODY_FONT)
-                .with_padding(4, 0),
-        )
-    });
-
-    // COUNTER changes every frame — always draw, never skip.
-    ui.draw(&COUNTER.rectangle().into_styled(panel_bg_style()))
-        .ok();
-    let mut counter: String<32> = String::new();
-    let _ = writeln!(counter, "Count: {}", frame_count);
-    ui.add(
-        PlainText::new(COUNTER, &counter)
-            .with_font(BODY_FONT)
-            .with_padding(4, 0),
+    common::blit_background_rows(display, y0, y1);
+    render_via_commands::<_, MAIN_MENU_MAX_COMMANDS>(
+        display,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| common::draw_title_cached(sink, glyph_cache, "CPU USAGE"),
     );
 
-    ui.lazy_draw(STATUS.id(), |ui| {
-        ui.draw(&STATUS.rectangle().into_styled(panel_bg_style()))
-            .ok();
-        let mut status: String<64> = String::new();
-        let _ = writeln!(status, "Target: {} FPS", target_fps);
-        ui.add(
-            PlainText::new(STATUS, &status)
-                .with_font(BODY_FONT)
-                .with_padding(4, 0),
-        )
-    });
+    let mut y = DATA_TOP;
+
+    for executor_stat in cpu_stats.executor_stats.iter() {
+        // Core header: "CORE 0   12345 45.6%"
+        let mut line: String<48> = String::new();
+        let _ = write!(
+            line,
+            "CORE {}  {:>6} {}",
+            executor_stat.core,
+            executor_stat.task_ticks,
+            format_percent(executor_stat.total_cpu_percent),
+        );
+        render_via_commands::<_, MAIN_MENU_MAX_COMMANDS>(
+            display,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                supren_render::draw_str_cached(
+                    sink,
+                    glyph_cache,
+                    FONT_SMALL,
+                    common::FONT_SMALL_ID,
+                    &line,
+                    Point::new(LEFT_X, y),
+                    common::FONT_SMALL_CHAR_W,
+                    TEXT_COLOR,
+                );
+            },
+        );
+        y += LINE_H;
+
+        // Per-task rows: "  name   12345 12.3% x1234"
+        for task_stat in cpu_stats.task_stats.iter() {
+            if task_stat.core != executor_stat.core {
+                continue;
+            }
+            let mut line: String<48> = String::new();
+            let _ = write!(
+                line,
+                "  {:<8} {:>5} {} x{}",
+                task_stat.name,
+                task_stat.avg_runtime_ticks,
+                format_percent(task_stat.cpu_percent),
+                task_stat.run_count,
+            );
+            render_via_commands::<_, MAIN_MENU_MAX_COMMANDS>(
+                display,
+                DISPLAY_WIDTH,
+                DISPLAY_HEIGHT,
+                |sink| {
+                    supren_render::draw_str_cached(
+                        sink,
+                        glyph_cache,
+                        FONT_SMALL,
+                        common::FONT_SMALL_ID,
+                        &line,
+                        Point::new(LEFT_X, y),
+                        common::FONT_SMALL_CHAR_W,
+                        TEXT_COLOR,
+                    );
+                },
+            );
+            y += LINE_H;
+        }
+
+        // Idle ticks
+        let mut line: String<24> = String::new();
+        let _ = write!(line, "  Idle   {:>5}", executor_stat.non_task_ticks);
+        render_via_commands::<_, MAIN_MENU_MAX_COMMANDS>(
+            display,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                supren_render::draw_str_cached(
+                    sink,
+                    glyph_cache,
+                    FONT_SMALL,
+                    common::FONT_SMALL_ID,
+                    &line,
+                    Point::new(LEFT_X, y),
+                    common::FONT_SMALL_CHAR_W,
+                    TEXT_COLOR,
+                );
+            },
+        );
+        y += LINE_H * 2;
+    }
+
+    (y0, y1)
+}
+
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `common::render_static_strip`'s doc comment for
+/// the general pattern. Each data line is checked against the current
+/// window before drawing — lines whose Y doesn't intersect the window
+/// are skipped entirely (cheap integer check).
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    cpu_stats: &CpuStats<TASKS, CORES>,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let window_y1 = window_y0 + window_height;
+
+    common::blit_background_rows_windowed(display, window_y0, window_height);
+
+    let title_y0 = TITLE_Y - TITLE_MARGIN;
+    let title_y1 = TITLE_Y + TITLE_MARGIN;
+    if title_y1 > window_y0 && title_y0 < window_y1 {
+        common::draw_title_direct(display, glyph_cache, "CPU USAGE", window_y0, window_height);
+    }
+
+    let mut y = DATA_TOP;
+
+    for executor_stat in cpu_stats.executor_stats.iter() {
+        if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+            let mut line: String<48> = String::new();
+            let _ = write!(
+                line,
+                "CORE {}  {:>6} {}",
+                executor_stat.core,
+                executor_stat.task_ticks,
+                format_percent(executor_stat.total_cpu_percent),
+            );
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                FONT_SMALL,
+                common::FONT_SMALL_ID,
+                &line,
+                Point::new(LEFT_X, y),
+                common::FONT_SMALL_CHAR_W,
+                TEXT_COLOR,
+            );
+        }
+        y += LINE_H;
+
+        for task_stat in cpu_stats.task_stats.iter() {
+            if task_stat.core != executor_stat.core {
+                continue;
+            }
+            if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+                let mut line: String<48> = String::new();
+                let _ = write!(
+                    line,
+                    "  {:<8} {:>5} {} x{}",
+                    task_stat.name,
+                    task_stat.avg_runtime_ticks,
+                    format_percent(task_stat.cpu_percent),
+                    task_stat.run_count,
+                );
+                supren_render::draw_str_cached_direct(
+                    display,
+                    window_y0,
+                    window_height,
+                    glyph_cache,
+                    FONT_SMALL,
+                    common::FONT_SMALL_ID,
+                    &line,
+                    Point::new(LEFT_X, y),
+                    common::FONT_SMALL_CHAR_W,
+                    TEXT_COLOR,
+                );
+            }
+            y += LINE_H;
+        }
+
+        if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+            let mut line: String<24> = String::new();
+            let _ = write!(line, "  Idle   {:>5}", executor_stat.non_task_ticks);
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                FONT_SMALL,
+                common::FONT_SMALL_ID,
+                &line,
+                Point::new(LEFT_X, y),
+                common::FONT_SMALL_CHAR_W,
+                TEXT_COLOR,
+            );
+        }
+        y += LINE_H * 2;
+    }
+}
+
+/// Pre-compute the pixel row just past the last data line, so the
+/// render function can blit only the occupied band.
+fn data_end_y<const TASKS: usize, const CORES: usize>(cpu_stats: &CpuStats<TASKS, CORES>) -> i32 {
+    let mut y = DATA_TOP;
+    for executor_stat in cpu_stats.executor_stats.iter() {
+        y += LINE_H; // core header
+        for task_stat in cpu_stats.task_stats.iter() {
+            if task_stat.core == executor_stat.core {
+                y += LINE_H;
+            }
+        }
+        y += LINE_H * 2; // idle + gap
+    }
+    // Extend a small margin past the last text baseline for descenders.
+    y + LINE_H / 2
+}
+
+fn format_percent(value: f32) -> String<6> {
+    let tenths = (value * 10.0) as i32;
+    let whole = tenths / 10;
+    let frac = (tenths % 10).unsigned_abs();
+    let mut s: String<6> = String::new();
+    let _ = write!(s, "{}.{}%", whole, frac);
+    s
+}
+
+#[cfg(test)]
+mod main_menu_command_pipeline_tests {
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::text::Text;
+    use lcd_async::raw_framebuf::RawFrameBuf;
+    use multi_mono_font::MultiMonoTextStyle;
+    use task_runtime::cpu_monitor::{CpuStats, ExecutorTotalStats, TaskCpuStats};
+
+    use super::*;
+    use crate::ui::command_pipeline::command_count_for;
+    use crate::ui::display::DISPLAY_HEIGHT as FB_H;
+
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+
+    fn synthetic_stats() -> CpuStats<8, 2> {
+        let mut stats: CpuStats<8, 2> = CpuStats::new();
+        stats.executor_stats[0] = ExecutorTotalStats {
+            core: 0,
+            total_cpu_percent: 45.6,
+            task_ticks: 123456,
+            non_task_ticks: 54321,
+        };
+        stats.executor_stats[1] = ExecutorTotalStats {
+            core: 1,
+            total_cpu_percent: 12.3,
+            task_ticks: 111,
+            non_task_ticks: 222,
+        };
+        for (i, name) in [
+            "usb_serial",
+            "mcp23017",
+            "neopixel",
+            "dfplayer",
+            "telemetry",
+        ]
+        .iter()
+        .enumerate()
+        {
+            stats.task_stats[i] = TaskCpuStats {
+                core: 0,
+                name,
+                cpu_percent: 99.9,
+                run_count: 123456,
+                avg_runtime_ticks: 12345,
+                max_runtime_ticks: 0,
+                min_runtime_ticks: 0,
+            };
+        }
+        stats
+    }
+
+    /// Every line on this page is now its own `render_via_commands` call
+    /// (see `MAIN_MENU_MAX_COMMANDS`'s doc comment) — so the bound to
+    /// verify is the single longest line, not the page total. The
+    /// per-task row (name + ticks + percent + run count) is the widest
+    /// format string here.
+    #[test]
+    fn main_menu_longest_line_command_count_is_known_and_bounded() {
+        const PROBE_CAPACITY: usize = 2048;
+        let style = MultiMonoTextStyle::new(FONT_SMALL, TEXT_COLOR);
+        let mut line: String<48> = String::new();
+        let _ = write!(
+            line,
+            "  {:<8} {:>5} {} x{}",
+            "usb_serial", 12345, "99.9%", 123456
+        );
+        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+            Text::new(&line, Point::new(LEFT_X, 100), style)
+                .draw(sink)
+                .ok();
+        });
+        assert!(
+            count <= MAIN_MENU_MAX_COMMANDS,
+            "longest CPU-usage line produced {count} commands — re-measure and update \
+             MAIN_MENU_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(count > 0, "must have drawn something");
+    }
+
+    #[test]
+    fn render_matches_direct_draw_pixel_for_pixel() {
+        let stats = synthetic_stats();
+
+        let mut direct_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut direct_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            common::blit_background_rows(&mut fbuf, 0, FB_H);
+            common::draw_title(&mut fbuf, "CPU USAGE");
+            let style = MultiMonoTextStyle::new(FONT_SMALL, TEXT_COLOR);
+            let mut y = DATA_TOP;
+            for executor_stat in stats.executor_stats.iter() {
+                let mut line: String<48> = String::new();
+                let _ = write!(
+                    line,
+                    "CORE {}  {:>6} {}",
+                    executor_stat.core,
+                    executor_stat.task_ticks,
+                    format_percent(executor_stat.total_cpu_percent),
+                );
+                Text::new(&line, Point::new(LEFT_X, y), style)
+                    .draw(&mut fbuf)
+                    .ok();
+                y += LINE_H;
+                for task_stat in stats.task_stats.iter() {
+                    if task_stat.core != executor_stat.core {
+                        continue;
+                    }
+                    let mut line: String<48> = String::new();
+                    let _ = write!(
+                        line,
+                        "  {:<8} {:>5} {} x{}",
+                        task_stat.name,
+                        task_stat.avg_runtime_ticks,
+                        format_percent(task_stat.cpu_percent),
+                        task_stat.run_count,
+                    );
+                    Text::new(&line, Point::new(LEFT_X, y), style)
+                        .draw(&mut fbuf)
+                        .ok();
+                    y += LINE_H;
+                }
+                let mut line: String<24> = String::new();
+                let _ = write!(line, "  Idle   {:>5}", executor_stat.non_task_ticks);
+                Text::new(&line, Point::new(LEFT_X, y), style)
+                    .draw(&mut fbuf)
+                    .ok();
+                y += LINE_H * 2;
+            }
+        }
+
+        let mut command_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut command_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            let mut glyph_cache = common::GlyphCache::new();
+            render(&mut fbuf, &mut glyph_cache, &stats, true);
+        }
+
+        assert!(
+            direct_bytes.iter().eq(command_bytes.iter()),
+            "command-pipeline main-menu render must match the direct-draw path exactly"
+        );
+    }
 }

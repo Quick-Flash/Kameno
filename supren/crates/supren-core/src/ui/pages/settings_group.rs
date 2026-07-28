@@ -2,861 +2,355 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+//! UI version of `settings_group` — see `common`'s module doc
+//! for the shared visual style.
+//!
+//! Displays each group's settings (or its category list for bucketed
+//! groups) as a scrollable menu list with name on the left and
+//! formatted value on the right. Editing uses the same `sgrp_*` state
+//! and field-adjust logic as the standard page — only the navigation
+//! and rendering differ.
+//!
+//! Adds a visible "Back" item at the end of every list (same pattern
+//! as `profile_select` / `nav_menu`). The standard page relies
+//! on the left-button `MenuBack` gesture alone.
+
 use core::fmt::Write as _;
 
-use embedded_graphics::geometry::{Point, Size};
 use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::{Alignment, Text};
-use embedded_graphics::{draw_target::DrawTarget, prelude::*};
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
-use supren_protocol::entity::{DataType, EntityValue, SettingDescriptor};
+use multi_mono_font::ascii::FONT_9X15;
+use supren_protocol::entity::{DataType, SettingDescriptor};
 
 use crate::settings::{GlobalSettings, Profile};
-use crate::ui::display::{
-    ACCENT_TITLE, BODY_FONT, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, panel_bg_style,
+use crate::ui::command_pipeline::render_via_commands;
+use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
+use crate::ui::pages::common::{
+    self, CENTER_Y, FONT_LARGE, FONT_LARGE_CHAR_W, FONT_SMALL, ITEM_MARGIN, LEFT_X, ROW_HEIGHT,
+    TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
 
-matrix_gui::free_form_region!(
-    RegionId,
-    (TITLE, 0, 4, 240, 24),
-    (LIST, 0, 32, 240, 266),
-    (HINT, 0, 302, 240, 14),
-);
+use crate::ui::pages::settings_group_data;
 
-pub const ROW_H: i32 = 12;
-pub const MAX_VISIBLE: usize = 22;
-const NAME_X: i32 = 4;
-const VALUE_X: i32 = 236; // right-align anchor
-pub const LIST_TOP: i32 = 32;
-/// Width of the scrollbar column at the right edge (see `draw_scrollbar`'s
-/// `TRACK_W`). The row-recolor fast path skips these columns so the scrollbar
-/// isn't corrupted when the highlight passes over it.
-pub const SCROLLBAR_W: i32 = 2;
+const FONT_MED: UiFont<'static> = &[&FONT_9X15];
+const FONT_MED_CHAR_W: i32 = 9;
+const FONT_MED_H: i32 = 15;
 
-/// Height of the hardware vertical-scroll area (the list region), in pixels.
-pub const VSA_PX: i32 = MAX_VISIBLE as i32 * ROW_H;
-
-/// Framebuffer/GRAM slot top-y where list item `item` is stored in the circular
-/// scroll buffer. Storage is a fixed ring (item `i` always lives at the same
-/// slot); the panel's VSCSAD rotates the ring so the current top item is shown
-/// at the top of the list. At `scroll == 0` this equals the on-screen row
-/// position, so unscrolled rendering is unchanged.
-pub fn slot_top(item: usize) -> i32 {
-    LIST_TOP + (item as i32 * ROW_H).rem_euclid(VSA_PX)
-}
-
-/// Pixel scroll offset within the ring for a top-row index `scroll`.
-pub fn ring_offset_px(scroll: usize) -> i32 {
-    (scroll as i32 * ROW_H).rem_euclid(VSA_PX)
-}
-
-/// The ring slot top-y that should appear at on-screen list offset `screen_off`
-/// (pixels below `LIST_TOP`) for the given `scroll`. Used to place screen-fixed
-/// chrome — the scrollbar thumb — into the scrolling ring so VSCSAD rotates it
-/// back to its fixed screen position.
-pub fn slot_for_screen_off(scroll: usize, screen_off: i32) -> i32 {
-    LIST_TOP + (ring_offset_px(scroll) + screen_off).rem_euclid(VSA_PX)
-}
-
-/// Vertical span `(y0, y1)` covering the visible rows `view_a..=view_b` (given
-/// in either order) within the `LIST` region. Lets the renderer transmit only
-/// the rows that changed on a selection move rather than the whole screen.
-pub fn row_band(view_a: usize, view_b: usize) -> (i32, i32) {
-    let lo = view_a.min(view_b) as i32;
-    let hi = view_a.max(view_b) as i32;
-    (LIST_TOP + lo * ROW_H, LIST_TOP + (hi + 1) * ROW_H)
-}
-
-pub(super) fn group_title(group_id: u8) -> &'static str {
-    match group_id {
-        0 => "GLOBAL SETTINGS",
-        1 => "PROFILE",
-        3 => "HARDWARE",
-        _ => "SETTINGS",
-    }
-}
-
-/// Hardware settings (group 3) are display-only: they include the input
-/// pin/active-level mappings used for navigation itself (e.g. the "Back"
-/// button), so editing them live could strand the user with no way back.
-pub fn is_editable(group_id: u8) -> bool {
-    group_id != 3
-}
-
-pub fn short_name(full_name: &'static str) -> &'static str {
-    match full_name.as_bytes().iter().position(|&b| b == b'.') {
-        Some(pos) => &full_name[pos + 1..],
-        None => full_name,
-    }
-}
-
-/// The category a setting is bucketed under in its group's category list.
+/// Rendering overhaul Phase 8 (design doc Section 7.3, items 1-2):
+/// `render_strip` is called once per dirty strip (up to `NUM_STRIPS`
+/// times per frame in the display task's per-strip loop), and each call
+/// used to re-derive the same descriptor lookups (`nth_writable`/
+/// `nth_in_category`) and category list (`categories`) from scratch —
+/// identical work redone on every strip an item happens to overlap
+/// (an item can appear in 1-3 overlapping strips, per `ITEM_MARGIN`'s
+/// own doc comment). This cache holds that resolution for one
+/// strip-render frame; [`rebuild_strip_cache`] is called once, before
+/// the per-strip loop starts (`UiRenderer::prepare_strip_frame`), and
+/// every subsequent `render_strip` call in that frame just reads it.
 ///
-/// Buckets by the entity's immediate sub-group: a deeply-nested field (≥3 path
-/// segments, e.g. `io_config.ui.left.pin`) groups by its *second* segment (`ui`),
-/// while a shallow field (e.g. `display.spi`) groups by its *first* segment
-/// (`display`). Flat structs (Global/Profile leaves like `volume`, a single
-/// segment) fall back to the whole name, so every setting becomes its own category
-/// and `use_categories` won't bucket them.
-pub fn category_of(full_name: &'static str) -> &'static str {
-    let mut parts = full_name.split('.');
-    let first = parts.next().unwrap_or(full_name);
-    let second = parts.next();
-    let has_third = parts.next().is_some();
-    match second {
-        Some(sub) if has_third => sub,
-        _ => first,
-    }
+/// Deliberately does **not** cache formatted *values* (`fmt_value`/
+/// `fmt_edit_value`) — those are cheap string formatting, not a
+/// table scan, and (for the editing row) depend on `edit_bytes`, which
+/// the cache has no natural invalidation hook for. Only the descriptor
+/// *lookup* (the actual `O(n)` scan over the shared descriptor table)
+/// is cached.
+///
+/// Sized generously relative to the real descriptor table (a dozen or
+/// so entries today) — `Option<&'static SettingDescriptor>` is a single
+/// pointer (4 bytes on this target, niche-optimized since references are
+/// non-null), so even a generous bound costs well under 200 bytes.
+const MAX_SGRP_ITEMS: usize = 32;
+
+pub struct SgrpStripCache {
+    cat_items: heapless::Vec<(&'static str, usize), { settings_group_data::MAX_CATEGORIES }>,
+    items: heapless::Vec<Option<&'static SettingDescriptor>, MAX_SGRP_ITEMS>,
+    in_categories: bool,
+    /// `(group_id, category)` this cache was built for — a `render_strip`
+    /// call whose own `(group_id, category)` doesn't match falls back to
+    /// direct (uncached) lookups rather than risk showing stale data;
+    /// this should never actually happen if `prepare_strip_frame` is
+    /// always called before the per-strip loop, but a display-task bug
+    /// here should degrade to "slower," never "wrong."
+    built_for: Option<(u8, Option<&'static str>)>,
 }
 
-/// Display name once inside a category page, e.g. `ui.left.pin` -> `left.pin`.
-pub fn name_within_category(full_name: &'static str) -> &'static str {
-    short_name(short_name(full_name))
-}
-
-/// Max distinct categories tracked per settings group. Sized with headroom over the
-/// hardware group's current bucketing (io_config's ui/encoder/trims/switches plus one
-/// per peripheral: display/mcp23017/dfplayer/neopixel) so adding a peripheral or an
-/// io_config sub-group can't silently drop a category off the menu.
-pub const MAX_CATEGORIES: usize = 16;
-
-/// Distinct categories for `group`, in first-seen order, paired with how many
-/// settings fall into each.
-pub fn categories(
-    descs: &[SettingDescriptor],
-    group: u8,
-) -> heapless::Vec<(&'static str, usize), MAX_CATEGORIES> {
-    let mut cats: heapless::Vec<(&'static str, usize), MAX_CATEGORIES> = heapless::Vec::new();
-    for d in descs
-        .iter()
-        .filter(|d| d.entity_group == group && !d.is_readonly())
-    {
-        let cat = category_of(d.name);
-        if let Some(entry) = cats.iter_mut().find(|(c, _)| *c == cat) {
-            entry.1 += 1;
-        } else {
-            let _ = cats.push((cat, 1));
-        }
-    }
-    cats
-}
-
-/// Whether `group` should be browsed via a category list first — only
-/// worthwhile if grouping actually collapses the list (fewer categories than
-/// settings).
-pub fn use_categories(descs: &[SettingDescriptor], group: u8) -> bool {
-    let cats = categories(descs, group);
-    cats.len() > 1 && cats.len() < count_writable(descs, group)
-}
-
-pub fn nth_in_category<'a>(
-    descs: &'a [SettingDescriptor],
-    group: u8,
-    category: &str,
-    n: usize,
-) -> Option<&'a SettingDescriptor> {
-    descs
-        .iter()
-        .filter(|d| d.entity_group == group && !d.is_readonly() && category_of(d.name) == category)
-        .nth(n)
-}
-
-pub fn count_in_category(descs: &[SettingDescriptor], group: u8, category: &str) -> usize {
-    descs
-        .iter()
-        .filter(|d| d.entity_group == group && !d.is_readonly() && category_of(d.name) == category)
-        .count()
-}
-
-pub fn nth_writable(
-    descs: &[SettingDescriptor],
-    group: u8,
-    n: usize,
-) -> Option<&SettingDescriptor> {
-    descs
-        .iter()
-        .filter(|d| d.entity_group == group && !d.is_readonly())
-        .nth(n)
-}
-
-pub fn count_writable(descs: &[SettingDescriptor], group: u8) -> usize {
-    descs
-        .iter()
-        .filter(|d| d.entity_group == group && !d.is_readonly())
-        .count()
-}
-
-/// Size of the field-edit working buffer — large enough for the biggest
-/// editable field (`Profile.name: [u8; 16]`).
-pub const EDIT_BYTES_LEN: usize = 16;
-
-pub fn copy_field(desc: &SettingDescriptor, struct_bytes: &[u8]) -> ([u8; EDIT_BYTES_LEN], usize) {
-    let offset = desc.field_offset as usize;
-    let len = match desc.data_type() {
-        DataType::U8 | DataType::I8 | DataType::Bool | DataType::Enum => 1,
-        DataType::U16 | DataType::I16 => 2,
-        DataType::U32 | DataType::I32 | DataType::F32 => 4,
-        DataType::U64 | DataType::I64 => 8,
-        DataType::Bytes => (desc.bytes_len() as usize).min(EDIT_BYTES_LEN),
-        _ => return ([0; EDIT_BYTES_LEN], 0),
-    };
-    let end = offset + len;
-    if end > struct_bytes.len() {
-        return ([0; EDIT_BYTES_LEN], 0);
-    }
-    let mut out = [0u8; EDIT_BYTES_LEN];
-    out[..len].copy_from_slice(&struct_bytes[offset..end]);
-    (out, len)
-}
-
-/// Cycles the character at `cursor` through blank (stored as `\0`) followed
-/// by the printable ASCII range ' '..='~', wrapping in either direction.
-/// Cycling back to blank lets the user shorten a text field, since
-/// `*_str()` accessors truncate at the first `\0`.
-pub fn adjust_text_char(bytes: &mut [u8; EDIT_BYTES_LEN], cursor: usize, delta: i32) {
-    const PRINTABLE_LO: u8 = b' ';
-    const PRINTABLE_HI: u8 = b'~';
-    const COUNT: i32 = (PRINTABLE_HI - PRINTABLE_LO) as i32 + 2; // blank + printable range
-
-    let Some(byte) = bytes.get_mut(cursor) else {
-        return;
-    };
-    let idx = if (PRINTABLE_LO..=PRINTABLE_HI).contains(byte) {
-        (*byte - PRINTABLE_LO) as i32 + 1
-    } else {
-        0
-    };
-    let new_idx = (idx + delta).rem_euclid(COUNT);
-    *byte = if new_idx == 0 {
-        0
-    } else {
-        PRINTABLE_LO + (new_idx - 1) as u8
-    };
-}
-
-pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta: i32) {
-    match desc.data_type() {
-        DataType::U8 => {
-            let v = bytes[0] as i32 + delta;
-            let min = if desc.has_min() {
-                desc.constraints[0] as i32
-            } else {
-                0
-            };
-            let max = if desc.has_max() {
-                desc.constraints[1] as i32
-            } else {
-                255
-            };
-            bytes[0] = v.clamp(min, max) as u8;
-        }
-        DataType::I8 => {
-            let v = bytes[0] as i8 as i32 + delta;
-            let min = if desc.has_min() {
-                desc.constraints[0] as i8 as i32
-            } else {
-                i8::MIN as i32
-            };
-            let max = if desc.has_max() {
-                desc.constraints[1] as i8 as i32
-            } else {
-                i8::MAX as i32
-            };
-            bytes[0] = v.clamp(min, max) as i8 as u8;
-        }
-        DataType::U16 => {
-            let cur = u16::from_le_bytes([bytes[0], bytes[1]]);
-            let range = {
-                let mn = if desc.has_min() {
-                    u16::from_le_bytes([desc.constraints[0], desc.constraints[1]])
-                } else {
-                    u16::MIN
-                };
-                let mx = if desc.has_max() {
-                    u16::from_le_bytes([desc.constraints[2], desc.constraints[3]])
-                } else {
-                    u16::MAX
-                };
-                (mn, mx)
-            };
-            let step = ((range.1 as i32 - range.0 as i32) / 50).max(1);
-            let v = cur as i32 + delta * step;
-            let clamped = v.clamp(range.0 as i32, range.1 as i32) as u16;
-            bytes[0..2].copy_from_slice(&clamped.to_le_bytes());
-        }
-        DataType::I16 => {
-            let cur = i16::from_le_bytes([bytes[0], bytes[1]]);
-            let mn = if desc.has_min() {
-                i16::from_le_bytes([desc.constraints[0], desc.constraints[1]]) as i32
-            } else {
-                i16::MIN as i32
-            };
-            let mx = if desc.has_max() {
-                i16::from_le_bytes([desc.constraints[2], desc.constraints[3]]) as i32
-            } else {
-                i16::MAX as i32
-            };
-            let step = ((mx - mn) / 50).max(1);
-            let v = cur as i32 + delta * step;
-            let clamped = v.clamp(mn, mx) as i16;
-            bytes[0..2].copy_from_slice(&clamped.to_le_bytes());
-        }
-        DataType::U32 => {
-            let cur = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            let mn = if desc.has_min() {
-                u32::from_le_bytes([
-                    desc.constraints[0],
-                    desc.constraints[1],
-                    desc.constraints[2],
-                    desc.constraints[3],
-                ])
-            } else {
-                u32::MIN
-            };
-            let mx = if desc.has_max() {
-                u32::from_le_bytes([
-                    desc.constraints[4],
-                    desc.constraints[5],
-                    desc.constraints[6],
-                    desc.constraints[7],
-                ])
-            } else {
-                u32::MAX
-            };
-            let step = ((mx.saturating_sub(mn) as i64 / 50).max(1) as u32).min(100_000);
-            let new_v = if delta > 0 {
-                cur.saturating_add(step * delta as u32)
-            } else {
-                cur.saturating_sub(step * (-delta) as u32)
-            };
-            let clamped = new_v.clamp(mn, mx);
-            bytes[0..4].copy_from_slice(&clamped.to_le_bytes());
-        }
-        DataType::I32 => {
-            let cur = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            let mn = if desc.has_min() {
-                i32::from_le_bytes([
-                    desc.constraints[0],
-                    desc.constraints[1],
-                    desc.constraints[2],
-                    desc.constraints[3],
-                ])
-            } else {
-                i32::MIN
-            };
-            let mx = if desc.has_max() {
-                i32::from_le_bytes([
-                    desc.constraints[4],
-                    desc.constraints[5],
-                    desc.constraints[6],
-                    desc.constraints[7],
-                ])
-            } else {
-                i32::MAX
-            };
-            let range = mx.saturating_sub(mn);
-            let step = ((range as i64 / 50).max(1) as i32).min(100_000);
-            let new_v = cur.saturating_add(step * delta);
-            let clamped = new_v.clamp(mn, mx);
-            bytes[0..4].copy_from_slice(&clamped.to_le_bytes());
-        }
-        DataType::F32 => {
-            let cur = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            let mn = if desc.has_min() {
-                f32::from_le_bytes([
-                    desc.constraints[0],
-                    desc.constraints[1],
-                    desc.constraints[2],
-                    desc.constraints[3],
-                ])
-            } else {
-                f32::NEG_INFINITY
-            };
-            let mx = if desc.has_max() {
-                f32::from_le_bytes([
-                    desc.constraints[4],
-                    desc.constraints[5],
-                    desc.constraints[6],
-                    desc.constraints[7],
-                ])
-            } else {
-                f32::INFINITY
-            };
-            let step = if mx.is_finite() && mn.is_finite() {
-                ((mx - mn) / 50.0).max(0.01)
-            } else {
-                0.1
-            };
-            let new_v = cur + step * delta as f32;
-            let clamped = new_v.clamp(mn, mx);
-            bytes[0..4].copy_from_slice(&clamped.to_le_bytes());
-        }
-        DataType::Bool => {
-            bytes[0] = if bytes[0] == 0 { 1 } else { 0 };
-        }
-        DataType::Enum => {
-            if let Some(variants_fn) = desc.enum_variants {
-                let variants = variants_fn();
-                if !variants.is_empty() {
-                    let current = bytes[0];
-                    let pos = variants
-                        .iter()
-                        .position(|v| v.value == current)
-                        .unwrap_or(0);
-                    let new_pos = if delta > 0 {
-                        (pos + 1) % variants.len()
-                    } else {
-                        (pos + variants.len() - 1) % variants.len()
-                    };
-                    bytes[0] = variants[new_pos].value;
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn fmt_value(desc: &SettingDescriptor, bytes: &[u8], out: &mut String<16>) {
-    let offset = desc.field_offset as usize;
-    if offset >= bytes.len() {
-        let _ = out.push('?');
-        return;
-    }
-    let end = if desc.data_type() == DataType::Bytes {
-        (offset + desc.bytes_len() as usize).min(bytes.len())
-    } else {
-        bytes.len()
-    };
-    let field_bytes = &bytes[offset..end];
-
-    match EntityValue::from_bytes(desc.data_type(), field_bytes) {
-        Some(EntityValue::U8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U64(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I64(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::Bool(v)) => {
-            let _ = out.push_str(if v { "on" } else { "off" });
-        }
-        Some(EntityValue::F32(v)) => {
-            let tenths = (v * 10.0) as i32;
-            let whole = tenths / 10;
-            let frac = (tenths % 10).unsigned_abs();
-            let _ = write!(out, "{}.{}", whole, frac);
-        }
-        Some(EntityValue::Enum(v)) => {
-            if let Some(variants_fn) = desc.enum_variants {
-                for vt in variants_fn().iter() {
-                    if vt.value == v {
-                        for c in vt.name.chars().take(12) {
-                            let _ = out.push(c);
-                        }
-                        return;
-                    }
-                }
-            }
-            let _ = write!(out, "?{}", v);
-        }
-        Some(EntityValue::Bytes(b)) => {
-            if desc.is_utf8() {
-                if let Ok(s) = core::str::from_utf8(b) {
-                    let trimmed = s.trim_end_matches('\0');
-                    if trimmed.is_empty() {
-                        let _ = out.push('-');
-                    } else {
-                        // A `\0` mid-string is a "blank" character (see
-                        // `adjust_text_char`) — render it as a space, not
-                        // the font's missing-glyph fallback ('?').
-                        for c in trimmed.chars().take(EDIT_BYTES_LEN) {
-                            let _ = out.push(if c == '\0' { ' ' } else { c });
-                        }
-                    }
-                } else {
-                    let _ = out.push_str("?utf8");
-                }
-            } else {
-                let _ = write!(out, "[{}b]", b.len());
-            }
-        }
-        _ => {
-            let _ = out.push('?');
+impl SgrpStripCache {
+    pub const fn new() -> Self {
+        Self {
+            cat_items: heapless::Vec::new(),
+            items: heapless::Vec::new(),
+            in_categories: false,
+            built_for: None,
         }
     }
 }
 
-pub(super) fn fmt_edit_value(
-    desc: &SettingDescriptor,
-    edit_bytes: &[u8; EDIT_BYTES_LEN],
-    out: &mut String<16>,
-) {
-    if desc.data_type() == DataType::Bytes {
-        // Render every slot (blank -> space) so the string has a fixed
-        // width and the cursor's pixel offset is a simple multiple of the
-        // character width.
-        for &b in edit_bytes.iter() {
-            let _ = out.push(if b == 0 { ' ' } else { b as char });
-        }
-        return;
-    }
-    let len = match desc.data_type() {
-        DataType::U8 | DataType::I8 | DataType::Bool | DataType::Enum => 1,
-        DataType::U16 | DataType::I16 => 2,
-        DataType::U32 | DataType::I32 | DataType::F32 => 4,
-        DataType::U64 | DataType::I64 => 8,
-        _ => return,
-    };
-    match EntityValue::from_bytes(desc.data_type(), &edit_bytes[..len]) {
-        Some(EntityValue::U8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::Bool(v)) => {
-            let _ = out.push_str(if v { "on" } else { "off" });
-        }
-        Some(EntityValue::F32(v)) => {
-            let tenths = (v * 10.0) as i32;
-            let whole = tenths / 10;
-            let frac = (tenths % 10).unsigned_abs();
-            let _ = write!(out, "{}.{}", whole, frac);
-        }
-        Some(EntityValue::Enum(v)) => {
-            if let Some(variants_fn) = desc.enum_variants {
-                for vt in variants_fn().iter() {
-                    if vt.value == v {
-                        for c in vt.name.chars().take(12) {
-                            let _ = out.push(c);
-                        }
-                        return;
-                    }
-                }
-            }
-            let _ = write!(out, "?{}", v);
-        }
-        _ => {
-            let _ = out.push('?');
-        }
+impl Default for SgrpStripCache {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-/// Draws the scroll-position track + thumb at the right edge of `LIST`, if
-/// `total` exceeds `MAX_VISIBLE`.
-fn draw_scrollbar<D>(ui: &mut Ui<'_, D, Rgb565>, total: usize, scroll: usize)
-where
-    D: DrawTarget<Color = Rgb565>,
-{
-    if total <= MAX_VISIBLE {
-        return;
-    }
-
-    const TRACK_X: i32 = 238;
-    const TRACK_W: u32 = SCROLLBAR_W as u32;
-    const TRACK_H: i32 = MAX_VISIBLE as i32 * ROW_H;
-    const MIN_THUMB_H: i32 = 8;
-
-    let thumb_h = (TRACK_H * MAX_VISIBLE as i32 / total as i32).max(MIN_THUMB_H);
-    let max_scroll = total - MAX_VISIBLE;
-    // On-screen offset of the thumb below the list top.
-    let thumb_off = if max_scroll > 0 {
-        (TRACK_H - thumb_h) * scroll as i32 / max_scroll as i32
-    } else {
-        0
-    };
-
-    // The track is uniform, so it's rotation-invariant under VSCSAD — draw it
-    // once spanning the whole scroll area.
-    ui.draw(
-        &Rectangle::new(
-            Point::new(TRACK_X, LIST_TOP),
-            Size::new(TRACK_W, TRACK_H as u32),
-        )
-        .into_styled(PrimitiveStyleBuilder::new().fill_color(TOKYO_BG).build()),
-    )
-    .ok();
-
-    // The thumb is screen-fixed chrome, so it must be written into the ring at
-    // the slot that VSCSAD rotates back to `thumb_off`. That slot range can
-    // wrap the VSA boundary, so draw it in up to two segments.
-    let thumb_style = PrimitiveStyleBuilder::new()
-        .fill_color(TOKYO_COMMENT)
-        .build();
-    let slot_start = (ring_offset_px(scroll) + thumb_off).rem_euclid(VSA_PX);
-    let first_h = (VSA_PX - slot_start).min(thumb_h);
-    ui.draw(
-        &Rectangle::new(
-            Point::new(TRACK_X, LIST_TOP + slot_start),
-            Size::new(TRACK_W, first_h as u32),
-        )
-        .into_styled(thumb_style),
-    )
-    .ok();
-    if thumb_h > first_h {
-        // The hardware VSA is one line taller than the 264px ring (the extra
-        // line is the blank scroll seam, scanned between the ring's wrap). When
-        // the thumb straddles the wrap its two halves are split by that seam
-        // line on screen — paint the seam too so there's no 1px gap.
-        ui.draw(
-            &Rectangle::new(
-                Point::new(TRACK_X, LIST_TOP + VSA_PX),
-                Size::new(TRACK_W, 1),
-            )
-            .into_styled(thumb_style),
-        )
-        .ok();
-        ui.draw(
-            &Rectangle::new(
-                Point::new(TRACK_X, LIST_TOP),
-                Size::new(TRACK_W, (thumb_h - first_h) as u32),
-            )
-            .into_styled(thumb_style),
-        )
-        .ok();
-    }
-}
-
-/// Top-level page for a group bucketed by `use_categories` — lists each
-/// category with its item count; selecting one drills into `render_items`
-/// filtered to that category.
-fn render_categories<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
-    group_id: u8,
-    descs: &[SettingDescriptor],
-    scroll: usize,
-    selected: usize,
-    redraw_band: Option<(i32, i32)>,
-) where
-    D: DrawTarget<Color = Rgb565>,
-{
-    ui.lazy_draw(TITLE.id(), |ui| {
-        ui.add(
-            Label::new(TITLE, group_title(group_id))
-                .with_font(TITLE_FONT)
-                .with_align(HorizontalAlign::Center)
-                .with_color(ACCENT_TITLE),
-        )
-    });
-
-    let sel_color = TOKYO_COMMENT;
-    let normal_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
-    let inv_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG);
-
-    let cats = categories(descs, group_id);
-    let total = cats.len();
-
-    ui.lazy_draw(LIST.id(), |ui| {
-        if redraw_band.is_none() {
-            ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
-                .ok();
-        }
-
-        for (row, (name, count)) in cats.iter().enumerate() {
-            if row < scroll || row >= scroll + MAX_VISIBLE {
-                continue;
-            }
-            // Circular ring slot (HW scroll); equals the screen row at scroll 0.
-            let row_top = slot_top(row);
-            if !row_in_band(redraw_band, row_top) {
-                continue;
-            }
-            // On a partial redraw, clear this row's background before
-            // repainting (the whole-LIST fill above is skipped).
-            if redraw_band.is_some() {
-                ui.draw(
-                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
-                        .into_styled(panel_bg_style()),
-                )
-                .ok();
-            }
-            let text_y = row_top + ROW_H - 2;
-
-            let is_selected = row == selected;
-            if is_selected {
-                ui.draw(
-                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
-                        .into_styled(PrimitiveStyleBuilder::new().fill_color(sel_color).build()),
-                )
-                .ok();
-            }
-            let style = if is_selected { inv_style } else { normal_style };
-
-            ui.draw(&Text::with_alignment(
-                name,
-                Point::new(NAME_X, text_y),
-                style,
-                Alignment::Left,
-            ))
-            .ok();
-
-            let mut val: String<16> = String::new();
-            let _ = write!(val, "{}", count);
-            ui.draw(&Text::with_alignment(
-                &val,
-                Point::new(VALUE_X, text_y),
-                style,
-                Alignment::Right,
-            ))
-            .ok();
-        }
-
-        // Always redraw the scrollbar last: a selected row's full-width
-        // highlight paints over the scrollbar column, so it must be repainted
-        // on top — even on a partial redraw — or it vanishes under the cursor.
-        draw_scrollbar(ui, total, scroll);
-
-        if let Ok(ws) = ui.get_widget_state(LIST.id()) {
-            ws.set_status(RenderStatus::Rendered);
-        }
-        Response::from_change(false)
-    });
-
-    ui.lazy_draw(HINT.id(), |ui| {
-        ui.add(
-            Label::new(HINT, "back   ctr: select")
-                .with_font(BODY_FONT)
-                .with_color(TOKYO_COMMENT)
-                .with_align(HorizontalAlign::Center),
-        )
-    });
-}
-
-/// Renders a settings group page. If `category` is `None` and `group_id`'s
-/// settings are bucketed (see `use_categories`), shows the category list
-/// instead of the flat item list; otherwise (or once a category has been
-/// selected) shows the items, optionally filtered to `category`.
-#[allow(clippy::too_many_arguments)]
-pub fn render<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+/// Rebuilds `cache` for `(group_id, category)` — see [`SgrpStripCache`]'s
+/// own doc comment. Call once per strip-render frame, before the
+/// per-strip loop, not once per strip.
+pub fn rebuild_strip_cache(
+    cache: &mut SgrpStripCache,
+    descs: &'static [SettingDescriptor],
     group_id: u8,
     category: Option<&'static str>,
-    descs: &[SettingDescriptor],
-    gs: &GlobalSettings,
-    profile: &Profile,
-    hw_bytes: &[u8],
-    scroll: usize,
-    selected: usize,
-    editing: bool,
-    edit_bytes: &[u8; EDIT_BYTES_LEN],
-    edit_cursor: usize,
-    is_editable: bool,
-    cursor_blink_on: bool,
-    cursor_selected: bool,
-    // `None` redraws every visible row; `Some((y0, y1))` redraws only the LIST
-    // rows overlapping that pixel band (a selection move's old + new rows), so
-    // the common case rasterizes 2 rows instead of all `MAX_VISIBLE`.
-    redraw_band: Option<(i32, i32)>,
-) where
-    D: DrawTarget<Color = Rgb565>,
-{
-    if category.is_none() && use_categories(descs, group_id) {
-        render_categories(ui, group_id, descs, scroll, selected, redraw_band);
-        return;
+    total_items: usize,
+) {
+    let in_categories = category.is_none() && settings_group_data::use_categories(descs, group_id);
+    cache.in_categories = in_categories;
+    cache.items.clear();
+    if in_categories {
+        cache.cat_items = settings_group_data::categories(descs, group_id);
+    } else {
+        cache.cat_items.clear();
+        // Every item except the trailing "Back" entry (see `item_count`)
+        // resolves to a real descriptor.
+        for i in 0..total_items.saturating_sub(1) {
+            let desc = if let Some(cat) = category {
+                settings_group_data::nth_in_category(descs, group_id, cat, i)
+            } else {
+                settings_group_data::nth_writable(descs, group_id, i)
+            };
+            if cache.items.push(desc).is_err() {
+                break; // Exceeded MAX_SGRP_ITEMS — see this const's doc comment.
+            }
+        }
     }
+    cache.built_for = Some((group_id, category));
+}
 
-    render_items(
-        ui,
-        group_id,
-        category,
-        descs,
-        gs,
-        profile,
-        hw_bytes,
-        scroll,
-        selected,
-        editing,
-        edit_bytes,
-        edit_cursor,
-        is_editable,
-        cursor_blink_on,
-        cursor_selected,
-        redraw_band,
+/// Rendering overhaul Phase 3: shared bound for every `render_via_commands`
+/// call on this page. The selected row (`FONT_MED`, up to a 20-char
+/// decorated value) draws through `draw_row_text` below, which — like
+/// `profile_select`'s selected line — splits per glyph via
+/// `common::draw_monospace_via_commands` rather than batching the
+/// whole string, for the same measured reason (a long string at a
+/// large-ish font risked landing back in this project's known-dangerous
+/// transient-stack range). Unselected (`FONT_SMALL`) rows and the
+/// per-row translucent bars are each their own small call too, same
+/// discipline as `render_list`, just never split per glyph — measured
+/// safely under this bound as a whole string. See
+/// `settings_group_command_pipeline_tests` for the real numbers.
+const SETTINGS_GROUP_MAX_COMMANDS: usize = 520;
+
+// Next free glyph-cache font id after `common`'s `FONT_SMALL_ID`/
+// `FONT_LARGE_ID` (0/1) — this page's own `FONT_MED`.
+const FONT_MED_ID: u8 = 2;
+
+/// Draws one row's worth of text: split per glyph through
+/// `common::draw_monospace_via_commands` when `is_selected` (the
+/// `FONT_MED` row, which can be long enough to matter — see
+/// `SETTINGS_GROUP_MAX_COMMANDS`'s doc comment), otherwise one plain
+/// `render_via_commands` call for the whole (short, `FONT_SMALL`)
+/// string.
+#[allow(clippy::too_many_arguments)]
+fn draw_row_text<D>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    text: &str,
+    anchor: Point,
+    alignment: Alignment,
+    font: UiFont<'static>,
+    is_selected: bool,
+) where
+    D: RawPixelBytes,
+{
+    if is_selected {
+        common::draw_monospace_via_commands::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+            display,
+            glyph_cache,
+            FONT_MED_ID,
+            text,
+            anchor,
+            FONT_MED_CHAR_W,
+            alignment,
+            font,
+        );
+    } else {
+        // Unselected rows are always `FONT_SMALL` (see this fn's callers
+        // in `render` — `font` is only ever `FONT_MED` when `is_selected`).
+        // Whole string in one call, same as before caching existed — one
+        // `render_via_commands` call, now drawing each glyph through the
+        // shared cache instead of `Text::with_alignment` directly.
+        let start = common::resolve_monospace_left_start(
+            anchor,
+            text,
+            common::FONT_SMALL_CHAR_W,
+            alignment,
+        );
+        render_via_commands::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+            display,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
+                supren_render::draw_str_cached(
+                    sink,
+                    glyph_cache,
+                    font,
+                    common::FONT_SMALL_ID,
+                    text,
+                    start,
+                    common::FONT_SMALL_CHAR_W,
+                    TEXT_COLOR,
+                );
+            },
+        );
+    }
+}
+
+/// Strip-local variant of [`draw_row_text`] — same per-glyph split for
+/// selected rows, just rendered via windowed calls.
+#[allow(clippy::too_many_arguments)]
+fn draw_row_text_windowed<D>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    text: &str,
+    anchor: Point,
+    alignment: Alignment,
+    font: UiFont<'static>,
+    is_selected: bool,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    let (font_id, char_w) = if is_selected {
+        (FONT_MED_ID, FONT_MED_CHAR_W)
+    } else {
+        (common::FONT_SMALL_ID, common::FONT_SMALL_CHAR_W)
+    };
+    let start = common::resolve_monospace_left_start(anchor, text, char_w, alignment);
+    supren_render::draw_str_cached_direct(
+        display,
+        window_y0,
+        window_height,
+        glyph_cache,
+        font,
+        font_id,
+        text,
+        start,
+        char_w,
+        TEXT_COLOR,
     );
 }
 
-/// Whether the row at `row_top` overlaps `band` (a pixel range). On a full
-/// redraw (`None`) every row qualifies; on a partial redraw only the rows in
-/// the band are repainted and the rest keep their prior framebuffer content.
-fn row_in_band(band: Option<(i32, i32)>, row_top: i32) -> bool {
-    match band {
-        None => true,
-        Some((y0, y1)) => row_top < y1 && row_top + ROW_H > y0,
-    }
+// `FONT_9X15`'s `baseline` field — see `common::draw_selection_bar`'s
+// doc comment for why the row/cursor highlight boxes need this (not just
+// `FONT_MED_H`) to actually center on the glyphs.
+const FONT_MED_BASELINE: i32 = 11;
+const VALUE_RIGHT_X: i32 = DISPLAY_WIDTH - LEFT_X;
+// The "now editing" row indicator — same darkening direction and tint as
+// `common::SEL_BAR_TINT` (the plain-selection bar every alt list page
+// shares), just a heavier alpha so the two states stay visually distinct.
+// Text color never changes between "selected" and "selected, editing" —
+// only this bar's presence/alpha does.
+const EDIT_BAR_TINT: Rgb565 = common::SEL_BAR_TINT;
+const EDIT_BAR_ALPHA_PCT: u32 = 45;
+// The per-character block cursor within a text field: opaque (it's a
+// caret, not a row-level state indicator), a filled box the full glyph
+// height with the character redrawn on top in a contrasting color.
+const CURSOR_BOX_COLOR: Rgb565 = TEXT_COLOR;
+const CURSOR_TEXT_COLOR: Rgb565 = Rgb565::new(2, 4, 2);
+
+/// Total items for the current view (settings/categories + Back).
+pub fn item_count(descs: &[SettingDescriptor], group: u8, category: Option<&str>) -> usize {
+    let n = if let Some(cat) = category {
+        settings_group_data::count_in_category(descs, group, cat)
+    } else if settings_group_data::use_categories(descs, group) {
+        settings_group_data::categories(descs, group).len()
+    } else {
+        settings_group_data::count_writable(descs, group)
+    };
+    n + 1 // + Back
+}
+
+/// Index of the "Back" item.
+pub fn back_index(total: usize) -> usize {
+    total.saturating_sub(1)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_items<D>(
-    ui: &mut Ui<'_, D, Rgb565>,
+pub fn render<D>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
     group_id: u8,
     category: Option<&'static str>,
     descs: &[SettingDescriptor],
     gs: &GlobalSettings,
     profile: &Profile,
     hw_bytes: &[u8],
-    scroll: usize,
+    position_scaled: i32,
+    bounce_position_scaled: i32,
     selected: usize,
+    total_items: usize,
     editing: bool,
-    edit_bytes: &[u8; EDIT_BYTES_LEN],
+    edit_bytes: &[u8; settings_group_data::EDIT_BYTES_LEN],
     edit_cursor: usize,
-    is_editable: bool,
     cursor_blink_on: bool,
-    cursor_selected: bool,
-    redraw_band: Option<(i32, i32)>,
-) where
-    D: DrawTarget<Color = Rgb565>,
+    force_full: bool,
+) -> (i32, i32)
+where
+    D: RawPixelBytes,
 {
+    let in_categories = category.is_none() && settings_group_data::use_categories(descs, group_id);
+
+    // Dirty-band calculation.
+    let (y0, y1) = if force_full {
+        (0, DISPLAY_HEIGHT)
+    } else {
+        let (item_y0, item_y1) = common::occupied_band(
+            total_items,
+            selected,
+            position_scaled,
+            bounce_position_scaled,
+        );
+        let title_y0 = (TITLE_Y - TITLE_MARGIN).clamp(0, DISPLAY_HEIGHT);
+        let title_y1 = (TITLE_Y + TITLE_MARGIN).clamp(0, DISPLAY_HEIGHT);
+        (item_y0.min(title_y0), item_y1.max(title_y1))
+    };
+
+    common::blit_background_rows(display, y0, y1);
+
+    // Title
     let mut title: String<24> = String::new();
-    let _ = title.push_str(group_title(group_id));
+    let _ = title.push_str(settings_group_data::group_title(group_id));
     if let Some(cat) = category {
         let _ = title.push_str(": ");
         for c in cat.chars() {
             let _ = title.push(c.to_ascii_uppercase());
         }
     }
-    ui.lazy_draw(TITLE.id(), |ui| {
-        ui.add(
-            Label::new(TITLE, &title)
-                .with_font(TITLE_FONT)
-                .with_align(HorizontalAlign::Center)
-                .with_color(ACCENT_TITLE),
-        )
-    });
+    // Unlike every other UI page's title (all short, fixed strings —
+    // "ABOUT", "MENU", "CPU USAGE", ...), this one is built at runtime
+    // from a group name plus an optional ": CATEGORY" suffix and can run
+    // well past 15 characters ("GLOBAL SETTINGS" alone already measured
+    // ~700+ commands as one whole-string batch — silently overflowed
+    // `SETTINGS_GROUP_MAX_COMMANDS`, dropping ink pixels, before this was
+    // caught by the byte-identical regression test). Splitting per glyph
+    // avoids needing to re-measure every time a group/category name
+    // changes, same reasoning as the selected row's own split.
+    common::draw_monospace_via_commands::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+        display,
+        glyph_cache,
+        common::FONT_LARGE_ID,
+        &title,
+        Point::new(DISPLAY_WIDTH / 2, TITLE_Y),
+        FONT_LARGE_CHAR_W,
+        Alignment::Center,
+        FONT_LARGE,
+    );
 
-    // SAFETY: GlobalSettings and Profile are plain data structs; we read only at
-    // descriptor-validated offsets.
+    // Struct bytes for value formatting.
     let gs_bytes: &[u8] = unsafe {
         core::slice::from_raw_parts(
             core::ptr::from_ref(gs) as *const u8,
@@ -875,175 +369,1046 @@ fn render_items<D>(
         _ => hw_bytes,
     };
 
-    let sel_color = TOKYO_COMMENT;
-    let edit_color = ACCENT_TITLE;
-    let normal_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
-    let inv_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG);
+    let selected_item_pos = selected as i32 * ANIM_SCALE;
+    let back_idx = back_index(total_items);
 
-    let in_group = |d: &SettingDescriptor| {
-        d.entity_group == group_id
-            && !d.is_readonly()
-            && category.is_none_or(|c| category_of(d.name) == c)
+    let cat_items = if in_categories {
+        Some(settings_group_data::categories(descs, group_id))
+    } else {
+        None
     };
 
-    let total = descs.iter().filter(|d| in_group(d)).count();
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..total_items {
+        let item_pos = i as i32 * ANIM_SCALE;
+        let is_selected = item_pos == selected_item_pos;
 
-    let mut editing_text_field = false;
+        let pos = if is_selected {
+            bounce_position_scaled
+        } else {
+            position_scaled
+        };
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
 
-    ui.lazy_draw(LIST.id(), |ui| {
-        if redraw_band.is_none() {
-            ui.draw(&LIST.rectangle().into_styled(panel_bg_style()))
-                .ok();
+        if !(-ITEM_MARGIN..=DISPLAY_HEIGHT + ITEM_MARGIN).contains(&y) {
+            continue;
         }
 
-        let mut row = 0usize;
-        for desc in descs.iter().filter(|d| in_group(d)) {
-            if row < scroll {
-                row += 1;
-                continue;
-            }
-            if row >= scroll + MAX_VISIBLE {
-                break;
-            }
-            // Circular ring slot (HW scroll); equals the screen row at scroll 0.
-            let row_top = slot_top(row);
-            if !row_in_band(redraw_band, row_top) {
-                row += 1;
-                continue;
-            }
-            // On a partial redraw, clear this row's background before
-            // repainting (the whole-LIST fill above is skipped).
-            if redraw_band.is_some() {
-                ui.draw(
-                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
-                        .into_styled(panel_bg_style()),
-                )
-                .ok();
-            }
-            let text_y = row_top + ROW_H - 2;
+        let is_editing_this = is_selected && editing;
+        let font = if is_selected { FONT_MED } else { FONT_SMALL };
 
-            let is_selected = row == selected;
-            let is_editing_this = is_selected && editing;
+        // Translucent bar under the whole row, drawn before any of this
+        // row's text so nothing needs redrawing on top of it. Every
+        // selected row gets one (not just while editing) — text color and
+        // the bigger font alone didn't read clearly enough against the
+        // busy photo background. Editing uses a darker/heavier tint than
+        // plain selection so the two states stay visually distinct.
+        if is_editing_this {
+            let top = y - FONT_MED_BASELINE;
+            common::draw_translucent_bar(
+                display,
+                top - 1,
+                top + FONT_MED_H + 1,
+                EDIT_BAR_TINT,
+                EDIT_BAR_ALPHA_PCT,
+            );
+        } else if is_selected {
+            common::draw_selection_bar(display, y, FONT_MED_BASELINE, FONT_MED_H);
+        }
 
-            if is_editing_this {
-                ui.draw(
-                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
-                        .into_styled(PrimitiveStyleBuilder::new().fill_color(edit_color).build()),
-                )
-                .ok();
-            } else if is_selected {
-                ui.draw(
-                    &Rectangle::new(Point::new(0, row_top), Size::new(240, ROW_H as u32))
-                        .into_styled(PrimitiveStyleBuilder::new().fill_color(sel_color).build()),
-                )
-                .ok();
-            }
-
-            let style = if is_selected { inv_style } else { normal_style };
-
-            let name = if category.is_some() {
-                name_within_category(desc.name)
-            } else {
-                short_name(desc.name)
-            };
-            ui.draw(&Text::with_alignment(
-                name,
-                Point::new(NAME_X, text_y),
-                style,
+        if i == back_idx {
+            draw_row_text(
+                display,
+                glyph_cache,
+                "Back",
+                Point::new(LEFT_X, y),
                 Alignment::Left,
-            ))
-            .ok();
-
-            let mut val: String<16> = String::new();
-            if is_editing_this {
-                fmt_edit_value(desc, edit_bytes, &mut val);
-            } else if !struct_bytes.is_empty() {
-                fmt_value(desc, struct_bytes, &mut val);
+                font,
+                is_selected,
+            );
+        } else if let Some(ref cats) = cat_items {
+            // Category list item: "category_name   count"
+            if let Some((name, count)) = cats.get(i) {
+                draw_row_text(
+                    display,
+                    glyph_cache,
+                    name,
+                    Point::new(LEFT_X, y),
+                    Alignment::Left,
+                    font,
+                    is_selected,
+                );
+                let mut val: String<8> = String::new();
+                let _ = write!(val, "{}", count);
+                draw_row_text(
+                    display,
+                    glyph_cache,
+                    &val,
+                    Point::new(VALUE_RIGHT_X, y),
+                    Alignment::Right,
+                    font,
+                    is_selected,
+                );
             }
-            ui.draw(&Text::with_alignment(
-                &val,
-                Point::new(VALUE_X, text_y),
-                style,
-                Alignment::Right,
-            ))
-            .ok();
+        } else {
+            // Settings item: "name   value"
+            let desc = if let Some(cat) = category {
+                settings_group_data::nth_in_category(descs, group_id, cat, i)
+            } else {
+                settings_group_data::nth_writable(descs, group_id, i)
+            };
+            if let Some(desc) = desc {
+                let name = if category.is_some() {
+                    settings_group_data::name_within_category(desc.name)
+                } else {
+                    settings_group_data::short_name(desc.name)
+                };
+                draw_row_text(
+                    display,
+                    glyph_cache,
+                    name,
+                    Point::new(LEFT_X, y),
+                    Alignment::Left,
+                    font,
+                    is_selected,
+                );
 
-            if is_editing_this && desc.data_type() == DataType::Bytes {
-                editing_text_field = true;
-                // FONT_6X10 glyphs are 6px wide; `val` is padded to
-                // EDIT_BYTES_LEN chars by fmt_edit_value, so its on-screen
-                // width is fixed and the cursor's x offset is a simple
-                // multiple of the glyph width.
-                const CHAR_W: i32 = 6;
-                let text_w = EDIT_BYTES_LEN as i32 * CHAR_W;
-                let cursor_x = VALUE_X - text_w + edit_cursor as i32 * CHAR_W;
+                let mut val: String<16> = String::new();
+                let is_text = desc.data_type() == DataType::Bytes;
+                if is_editing_this {
+                    settings_group_data::fmt_edit_value(desc, edit_bytes, &mut val);
 
-                // Block cursor: paint the cursor cell in a dark color, then
-                // redraw just that character on top in the foreground color
-                // — an inverted block, much more visible than a thin
-                // underline. Blinks (toggling on/off) to mark the cursor
-                // position as not-yet-edited, like a text-input caret.
-                if cursor_blink_on {
-                    ui.draw(
-                        &Rectangle::new(
-                            Point::new(cursor_x, row_top),
-                            Size::new(CHAR_W as u32, ROW_H as u32),
-                        )
-                        .into_styled(PrimitiveStyleBuilder::new().fill_color(TOKYO_BG).build()),
-                    )
-                    .ok();
+                    if is_text {
+                        // Text field: draw value left-aligned at a fixed
+                        // position, with a block cursor over the character
+                        // at `edit_cursor`. The block is always drawn while
+                        // `cursor_blink_on` is set — which is itself always
+                        // true once a character is locked in for value
+                        // adjustment (`sgrp_edit_char_selected`) and only
+                        // blinks (~500ms) while just moving between
+                        // character positions — so the cursor reads as a
+                        // steady "this is what you're editing" highlight
+                        // once selected, not a flicker.
+                        let text_x = DISPLAY_WIDTH / 2;
+                        draw_row_text(
+                            display,
+                            glyph_cache,
+                            &val,
+                            Point::new(text_x, y),
+                            Alignment::Left,
+                            font,
+                            is_selected,
+                        );
+                        if cursor_blink_on {
+                            let cx = text_x + edit_cursor as i32 * FONT_MED_CHAR_W;
+                            let box_y = y - FONT_MED_BASELINE - 1;
+                            // One fill per cursor box — a single
+                            // `DrawCommand::Rect` regardless of size, so
+                            // this never needs the per-glyph split
+                            // `draw_row_text` uses.
+                            render_via_commands::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                                display,
+                                DISPLAY_WIDTH,
+                                DISPLAY_HEIGHT,
+                                |sink| {
+                                    Rectangle::new(
+                                        Point::new(cx, box_y),
+                                        Size::new(FONT_MED_CHAR_W as u32, (FONT_MED_H + 2) as u32),
+                                    )
+                                    .into_styled(
+                                        PrimitiveStyleBuilder::new()
+                                            .fill_color(CURSOR_BOX_COLOR)
+                                            .build(),
+                                    )
+                                    .draw(sink)
+                                    .ok();
+                                },
+                            );
 
-                    let cursor_byte = edit_bytes[edit_cursor];
-                    let cursor_char = if cursor_byte == 0 {
-                        ' '
+                            let cursor_byte = edit_bytes[edit_cursor];
+                            let cursor_char = if cursor_byte == 0 {
+                                ' '
+                            } else {
+                                cursor_byte as char
+                            };
+                            let mut cursor_str: String<1> = String::new();
+                            let _ = cursor_str.push(cursor_char);
+                            // A single glyph — always safe as one whole
+                            // (unsplit) call regardless of font.
+                            render_via_commands::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                                display,
+                                DISPLAY_WIDTH,
+                                DISPLAY_HEIGHT,
+                                |sink| {
+                                    Text::with_alignment(
+                                        &cursor_str,
+                                        Point::new(cx, y),
+                                        MultiMonoTextStyle::new(FONT_MED, CURSOR_TEXT_COLOR),
+                                        Alignment::Left,
+                                    )
+                                    .draw(sink)
+                                    .ok();
+                                },
+                            );
+                        }
                     } else {
-                        cursor_byte as char
+                        // Numeric/enum/bool: wrap value in chevrons.
+                        let mut decorated: String<20> = String::new();
+                        let _ = decorated.push_str("< ");
+                        let _ = decorated.push_str(&val);
+                        let _ = decorated.push_str(" >");
+                        draw_row_text(
+                            display,
+                            glyph_cache,
+                            &decorated,
+                            Point::new(VALUE_RIGHT_X, y),
+                            Alignment::Right,
+                            font,
+                            is_selected,
+                        );
+                    }
+                } else {
+                    if !struct_bytes.is_empty() {
+                        settings_group_data::fmt_value(desc, struct_bytes, &mut val);
+                    }
+                    draw_row_text(
+                        display,
+                        glyph_cache,
+                        &val,
+                        Point::new(VALUE_RIGHT_X, y),
+                        Alignment::Right,
+                        font,
+                        is_selected,
+                    );
+                }
+            }
+        }
+    }
+
+    (y0, y1)
+}
+
+/// Real strip/DMA-window entry point (rendering overhaul's literal
+/// Phase 5) — see `common::render_list_strip`'s doc comment for the
+/// general pattern. Same layout as [`render`] but uses windowed
+/// rendering calls.
+#[allow(clippy::too_many_arguments)]
+pub fn render_strip<D>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    strip_cache: &SgrpStripCache,
+    group_id: u8,
+    category: Option<&'static str>,
+    descs: &[SettingDescriptor],
+    gs: &GlobalSettings,
+    profile: &Profile,
+    hw_bytes: &[u8],
+    position_scaled: i32,
+    bounce_position_scaled: i32,
+    selected: usize,
+    total_items: usize,
+    editing: bool,
+    edit_bytes: &[u8; settings_group_data::EDIT_BYTES_LEN],
+    edit_cursor: usize,
+    cursor_blink_on: bool,
+    window_y0: i32,
+    window_height: i32,
+) where
+    D: RawPixelBytes,
+{
+    use crate::ui::command_pipeline::render_via_commands_windowed;
+
+    let window_y1 = window_y0 + window_height;
+    // `strip_cache` is rebuilt once per strip-render frame by
+    // `UiRenderer::prepare_strip_frame` (see `SgrpStripCache`'s own doc
+    // comment) — falls back to direct (uncached) lookups if it wasn't
+    // built for this exact `(group_id, category)`, which should never
+    // happen in practice but must never show wrong data if it does.
+    let cache_valid = strip_cache.built_for == Some((group_id, category));
+    let in_categories = if cache_valid {
+        strip_cache.in_categories
+    } else {
+        category.is_none() && settings_group_data::use_categories(descs, group_id)
+    };
+
+    common::blit_background_rows_windowed(display, window_y0, window_height);
+
+    // Struct bytes for value formatting.
+    let gs_bytes: &[u8] = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(gs) as *const u8,
+            core::mem::size_of::<GlobalSettings>(),
+        )
+    };
+    let prof_bytes: &[u8] = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(profile) as *const u8,
+            core::mem::size_of::<Profile>(),
+        )
+    };
+    let struct_bytes: &[u8] = match group_id {
+        0 => gs_bytes,
+        1 => prof_bytes,
+        _ => hw_bytes,
+    };
+
+    let selected_item_pos = selected as i32 * ANIM_SCALE;
+    let back_idx = back_index(total_items);
+
+    let fallback_cats;
+    let cat_items: Option<
+        &heapless::Vec<(&'static str, usize), { settings_group_data::MAX_CATEGORIES }>,
+    > = if in_categories {
+        if cache_valid {
+            Some(&strip_cache.cat_items)
+        } else {
+            fallback_cats = settings_group_data::categories(descs, group_id);
+            Some(&fallback_cats)
+        }
+    } else {
+        None
+    };
+
+    // Title
+    let mut title: String<24> = String::new();
+    let _ = title.push_str(settings_group_data::group_title(group_id));
+    if let Some(cat) = category {
+        let _ = title.push_str(": ");
+        for c in cat.chars() {
+            let _ = title.push(c.to_ascii_uppercase());
+        }
+    }
+    let title_top = TITLE_Y - TITLE_MARGIN;
+    let title_bot = TITLE_Y + TITLE_MARGIN;
+    if title_bot > window_y0 && title_top < window_y1 {
+        common::draw_monospace_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+            display,
+            glyph_cache,
+            common::FONT_LARGE_ID,
+            &title,
+            Point::new(DISPLAY_WIDTH / 2, TITLE_Y),
+            FONT_LARGE_CHAR_W,
+            Alignment::Center,
+            FONT_LARGE,
+            window_y0,
+            window_height,
+        );
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..total_items {
+        let item_pos = i as i32 * ANIM_SCALE;
+        let is_selected = item_pos == selected_item_pos;
+
+        let pos = if is_selected {
+            bounce_position_scaled
+        } else {
+            position_scaled
+        };
+        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+
+        if y + ITEM_MARGIN <= window_y0 || y - ITEM_MARGIN >= window_y1 {
+            continue;
+        }
+
+        let is_editing_this = is_selected && editing;
+        let font = if is_selected { FONT_MED } else { FONT_SMALL };
+
+        if is_editing_this {
+            let top = y - FONT_MED_BASELINE;
+            common::draw_translucent_bar_windowed(
+                display,
+                top - 1,
+                top + FONT_MED_H + 1,
+                EDIT_BAR_TINT,
+                EDIT_BAR_ALPHA_PCT,
+                window_y0,
+                window_height,
+            );
+        } else if is_selected {
+            common::draw_selection_bar_windowed(
+                display,
+                y,
+                FONT_MED_BASELINE,
+                FONT_MED_H,
+                window_y0,
+                window_height,
+            );
+        }
+
+        if i == back_idx {
+            draw_row_text_windowed(
+                display,
+                glyph_cache,
+                "Back",
+                Point::new(LEFT_X, y),
+                Alignment::Left,
+                font,
+                is_selected,
+                window_y0,
+                window_height,
+            );
+        } else if let Some(cats) = cat_items {
+            if let Some((name, count)) = cats.get(i) {
+                draw_row_text_windowed(
+                    display,
+                    glyph_cache,
+                    name,
+                    Point::new(LEFT_X, y),
+                    Alignment::Left,
+                    font,
+                    is_selected,
+                    window_y0,
+                    window_height,
+                );
+                let mut val: String<8> = String::new();
+                let _ = write!(val, "{}", count);
+                draw_row_text_windowed(
+                    display,
+                    glyph_cache,
+                    &val,
+                    Point::new(VALUE_RIGHT_X, y),
+                    Alignment::Right,
+                    font,
+                    is_selected,
+                    window_y0,
+                    window_height,
+                );
+            }
+        } else {
+            let desc = if cache_valid {
+                strip_cache.items.get(i).copied().flatten()
+            } else if let Some(cat) = category {
+                settings_group_data::nth_in_category(descs, group_id, cat, i)
+            } else {
+                settings_group_data::nth_writable(descs, group_id, i)
+            };
+            if let Some(desc) = desc {
+                let name = if category.is_some() {
+                    settings_group_data::name_within_category(desc.name)
+                } else {
+                    settings_group_data::short_name(desc.name)
+                };
+                draw_row_text_windowed(
+                    display,
+                    glyph_cache,
+                    name,
+                    Point::new(LEFT_X, y),
+                    Alignment::Left,
+                    font,
+                    is_selected,
+                    window_y0,
+                    window_height,
+                );
+
+                let mut val: String<16> = String::new();
+                let is_text = desc.data_type() == DataType::Bytes;
+                if is_editing_this {
+                    settings_group_data::fmt_edit_value(desc, edit_bytes, &mut val);
+
+                    if is_text {
+                        let text_x = DISPLAY_WIDTH / 2;
+                        draw_row_text_windowed(
+                            display,
+                            glyph_cache,
+                            &val,
+                            Point::new(text_x, y),
+                            Alignment::Left,
+                            font,
+                            is_selected,
+                            window_y0,
+                            window_height,
+                        );
+                        if cursor_blink_on {
+                            let cx = text_x + edit_cursor as i32 * FONT_MED_CHAR_W;
+                            let box_y = y - FONT_MED_BASELINE - 1;
+                            render_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                                display,
+                                DISPLAY_WIDTH,
+                                DISPLAY_HEIGHT,
+                                window_y0,
+                                window_height,
+                                |sink| {
+                                    Rectangle::new(
+                                        Point::new(cx, box_y),
+                                        Size::new(FONT_MED_CHAR_W as u32, (FONT_MED_H + 2) as u32),
+                                    )
+                                    .into_styled(
+                                        PrimitiveStyleBuilder::new()
+                                            .fill_color(CURSOR_BOX_COLOR)
+                                            .build(),
+                                    )
+                                    .draw(sink)
+                                    .ok();
+                                },
+                            );
+
+                            let cursor_byte = edit_bytes[edit_cursor];
+                            let cursor_char = if cursor_byte == 0 {
+                                ' '
+                            } else {
+                                cursor_byte as char
+                            };
+                            let mut cursor_str: String<1> = String::new();
+                            let _ = cursor_str.push(cursor_char);
+                            render_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                                display,
+                                DISPLAY_WIDTH,
+                                DISPLAY_HEIGHT,
+                                window_y0,
+                                window_height,
+                                |sink| {
+                                    Text::with_alignment(
+                                        &cursor_str,
+                                        Point::new(cx, y),
+                                        MultiMonoTextStyle::new(FONT_MED, CURSOR_TEXT_COLOR),
+                                        Alignment::Left,
+                                    )
+                                    .draw(sink)
+                                    .ok();
+                                },
+                            );
+                        }
+                    } else {
+                        let mut decorated: String<20> = String::new();
+                        let _ = decorated.push_str("< ");
+                        let _ = decorated.push_str(&val);
+                        let _ = decorated.push_str(" >");
+                        draw_row_text_windowed(
+                            display,
+                            glyph_cache,
+                            &decorated,
+                            Point::new(VALUE_RIGHT_X, y),
+                            Alignment::Right,
+                            font,
+                            is_selected,
+                            window_y0,
+                            window_height,
+                        );
+                    }
+                } else {
+                    if !struct_bytes.is_empty() {
+                        settings_group_data::fmt_value(desc, struct_bytes, &mut val);
+                    }
+                    draw_row_text_windowed(
+                        display,
+                        glyph_cache,
+                        &val,
+                        Point::new(VALUE_RIGHT_X, y),
+                        Alignment::Right,
+                        font,
+                        is_selected,
+                        window_y0,
+                        window_height,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod settings_group_command_pipeline_tests {
+    use embedded_graphics::pixelcolor::Rgb565;
+    use lcd_async::raw_framebuf::RawFrameBuf;
+
+    use super::*;
+    use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
+    use crate::ui::command_pipeline::command_count_for;
+    use crate::ui::display::DISPLAY_HEIGHT as FB_H;
+
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+
+    /// `draw_row_text` splits per glyph at `FONT_MED` (the selected row)
+    /// and draws whole strings at `FONT_SMALL` (unselected rows) — the
+    /// two bounds to verify, mirroring `profile_select`'s discipline.
+    #[test]
+    fn command_counts_are_known_and_bounded() {
+        const PROBE_CAPACITY: usize = 2048;
+
+        // Densest single FONT_MED glyph (what the selected row actually
+        // draws per character now).
+        let mut worst_glyph = 0usize;
+        for code in 32u8..127 {
+            let ch = code as char;
+            let mut buf = [0u8; 4];
+            let s = ch.encode_utf8(&mut buf);
+            let style = MultiMonoTextStyle::new(FONT_MED, TEXT_COLOR);
+            let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+                Text::with_alignment(s, Point::new(LEFT_X, 100), style, Alignment::Left)
+                    .draw(sink)
+                    .ok();
+            });
+            worst_glyph = worst_glyph.max(count);
+        }
+        assert!(
+            worst_glyph <= SETTINGS_GROUP_MAX_COMMANDS,
+            "densest single FONT_MED glyph produced {worst_glyph} commands — re-measure \
+             and update SETTINGS_GROUP_MAX_COMMANDS if this genuinely grew"
+        );
+        assert!(worst_glyph > 0);
+
+        // Longest realistic FONT_SMALL whole-string row (a full 20-char
+        // decorated value, "< " + 16 chars + " >").
+        let mut decorated: String<20> = String::new();
+        let _ = decorated.push_str("< ");
+        let _ = decorated.push_str("AAAAAAAAAAAAAAAA");
+        let _ = decorated.push_str(" >");
+        let style = MultiMonoTextStyle::new(FONT_SMALL, TEXT_COLOR);
+        let whole_line = command_count_for::<PROBE_CAPACITY>(|sink| {
+            Text::with_alignment(&decorated, Point::new(LEFT_X, 100), style, Alignment::Left)
+                .draw(sink)
+                .ok();
+        });
+        assert!(
+            whole_line <= SETTINGS_GROUP_MAX_COMMANDS,
+            "longest FONT_SMALL settings-group line produced {whole_line} commands — \
+             re-measure and update SETTINGS_GROUP_MAX_COMMANDS if this genuinely grew"
+        );
+    }
+
+    /// Real correctness proof, same discipline as every other migrated
+    /// page: byte-identical output against the pre-migration direct-draw
+    /// sequence, using the *real* descriptor table and default settings
+    /// (group 0 = `GlobalSettings`), not synthetic ones — this exercises
+    /// the actual production data shape, not just a contrived case.
+    #[test]
+    fn render_matches_direct_draw_pixel_for_pixel() {
+        let descs = all_setting_descriptors();
+        let gs = GlobalSettings::const_default();
+        let profile = Profile::const_default();
+        let hw_bytes: [u8; 0] = [];
+        let group_id = 0u8;
+        let category = None;
+        let total_items = item_count(descs, group_id, category);
+        let selected = 0usize;
+        let position_scaled = selected as i32 * ANIM_SCALE;
+        let bounce_position_scaled = position_scaled;
+        let editing = false;
+        let edit_bytes = [0u8; settings_group_data::EDIT_BYTES_LEN];
+        let edit_cursor = 0usize;
+        let cursor_blink_on = false;
+
+        let mut direct_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut direct_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            let in_categories =
+                category.is_none() && settings_group_data::use_categories(descs, group_id);
+            common::blit_background_rows(&mut fbuf, 0, FB_H);
+            let mut title: String<24> = String::new();
+            let _ = title.push_str(settings_group_data::group_title(group_id));
+            common::draw_title(&mut fbuf, &title);
+            let gs_bytes: &[u8] = unsafe {
+                core::slice::from_raw_parts(
+                    core::ptr::from_ref(&gs) as *const u8,
+                    core::mem::size_of::<GlobalSettings>(),
+                )
+            };
+            let struct_bytes: &[u8] = gs_bytes;
+            let selected_item_pos = selected as i32 * ANIM_SCALE;
+            let back_idx = back_index(total_items);
+            let cat_items = if in_categories {
+                Some(settings_group_data::categories(descs, group_id))
+            } else {
+                None
+            };
+            #[allow(clippy::needless_range_loop)]
+            for i in 0..total_items {
+                let item_pos = i as i32 * ANIM_SCALE;
+                let is_selected = item_pos == selected_item_pos;
+                let pos = if is_selected {
+                    bounce_position_scaled
+                } else {
+                    position_scaled
+                };
+                let y = CENTER_Y
+                    + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+                if !(-ITEM_MARGIN..=FB_H + ITEM_MARGIN).contains(&y) {
+                    continue;
+                }
+                let is_editing_this = is_selected && editing;
+                let font = if is_selected { FONT_MED } else { FONT_SMALL };
+                let style = MultiMonoTextStyle::new(font, TEXT_COLOR);
+                if is_editing_this {
+                    let top = y - FONT_MED_BASELINE;
+                    common::draw_translucent_bar(
+                        &mut fbuf,
+                        top - 1,
+                        top + FONT_MED_H + 1,
+                        EDIT_BAR_TINT,
+                        EDIT_BAR_ALPHA_PCT,
+                    );
+                } else if is_selected {
+                    common::draw_selection_bar(&mut fbuf, y, FONT_MED_BASELINE, FONT_MED_H);
+                }
+                if i == back_idx {
+                    Text::with_alignment("Back", Point::new(LEFT_X, y), style, Alignment::Left)
+                        .draw(&mut fbuf)
+                        .ok();
+                } else if let Some(ref cats) = cat_items {
+                    if let Some((name, count)) = cats.get(i) {
+                        Text::with_alignment(name, Point::new(LEFT_X, y), style, Alignment::Left)
+                            .draw(&mut fbuf)
+                            .ok();
+                        let mut val: String<8> = String::new();
+                        let _ = write!(val, "{}", count);
+                        Text::with_alignment(
+                            &val,
+                            Point::new(VALUE_RIGHT_X, y),
+                            style,
+                            Alignment::Right,
+                        )
+                        .draw(&mut fbuf)
+                        .ok();
+                    }
+                } else {
+                    let desc = if let Some(cat) = category {
+                        settings_group_data::nth_in_category(descs, group_id, cat, i)
+                    } else {
+                        settings_group_data::nth_writable(descs, group_id, i)
                     };
-                    let mut cursor_str: String<1> = String::new();
-                    let _ = cursor_str.push(cursor_char);
-                    ui.draw(&Text::with_alignment(
-                        &cursor_str,
-                        Point::new(cursor_x, text_y),
-                        MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
-                        Alignment::Left,
-                    ))
+                    if let Some(desc) = desc {
+                        let name = if category.is_some() {
+                            settings_group_data::name_within_category(desc.name)
+                        } else {
+                            settings_group_data::short_name(desc.name)
+                        };
+                        Text::with_alignment(name, Point::new(LEFT_X, y), style, Alignment::Left)
+                            .draw(&mut fbuf)
+                            .ok();
+                        let mut val: String<16> = String::new();
+                        if !struct_bytes.is_empty() {
+                            settings_group_data::fmt_value(desc, struct_bytes, &mut val);
+                        }
+                        Text::with_alignment(
+                            &val,
+                            Point::new(VALUE_RIGHT_X, y),
+                            style,
+                            Alignment::Right,
+                        )
+                        .draw(&mut fbuf)
+                        .ok();
+                    }
+                }
+            }
+        }
+
+        let mut command_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut command_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            let mut glyph_cache = common::GlyphCache::new();
+            render(
+                &mut fbuf,
+                &mut glyph_cache,
+                group_id,
+                category,
+                descs,
+                &gs,
+                &profile,
+                &hw_bytes,
+                position_scaled,
+                bounce_position_scaled,
+                selected,
+                total_items,
+                editing,
+                &edit_bytes,
+                edit_cursor,
+                cursor_blink_on,
+                true,
+            );
+        }
+
+        assert!(
+            direct_bytes.iter().eq(command_bytes.iter()),
+            "command-pipeline settings-group render must match the direct-draw path exactly"
+        );
+    }
+
+    /// Rendering overhaul Phase 5: `GlyphCache` is a shared, persistent
+    /// instance in real use (`UiRenderer` holds one, threaded into every
+    /// frame's render call) — this page alone draws 3 distinct font ids
+    /// worth of glyphs across the full real `GlobalSettings` descriptor
+    /// table, guaranteed to exceed `GlyphCache`'s 32 slots and force
+    /// round-robin eviction. Proves the *warm* (post-eviction-churn) path
+    /// still matches direct-draw exactly, not just a fresh/cold cache —
+    /// the more realistic real-frame-2-and-beyond scenario.
+    #[test]
+    fn repeated_renders_with_a_warm_evicting_cache_match_direct_draw_pixel_for_pixel() {
+        let descs = all_setting_descriptors();
+        let gs = GlobalSettings::const_default();
+        let profile = Profile::const_default();
+        let hw_bytes: [u8; 0] = [];
+        let group_id = 0u8;
+        let category = None;
+        let total_items = item_count(descs, group_id, category);
+        let edit_bytes = [0u8; settings_group_data::EDIT_BYTES_LEN];
+
+        let mut direct_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut direct_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            // Sweep every item as "selected" once via the direct path —
+            // exercises every row at both FONT_SMALL and FONT_MED, same
+            // as the cached sweep below, so both sides see the same
+            // total content across the whole run (only the last
+            // iteration's pixels are actually compared, matching the
+            // cached loop's own last iteration).
+            for selected in 0..total_items {
+                let position_scaled = selected as i32 * ANIM_SCALE;
+                render_direct_reference(
+                    &mut fbuf,
+                    descs,
+                    &gs,
+                    &profile,
+                    group_id,
+                    category,
+                    position_scaled,
+                    position_scaled,
+                    selected,
+                    total_items,
+                );
+            }
+        }
+
+        let mut command_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut command_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            let mut glyph_cache = common::GlyphCache::new();
+            for selected in 0..total_items {
+                let position_scaled = selected as i32 * ANIM_SCALE;
+                render(
+                    &mut fbuf,
+                    &mut glyph_cache,
+                    group_id,
+                    category,
+                    descs,
+                    &gs,
+                    &profile,
+                    &hw_bytes,
+                    position_scaled,
+                    position_scaled,
+                    selected,
+                    total_items,
+                    false,
+                    &edit_bytes,
+                    0,
+                    false,
+                    true,
+                );
+            }
+        }
+
+        assert!(
+            direct_bytes.iter().eq(command_bytes.iter()),
+            "the final frame of a repeated-render sweep (warm, evicting cache) must \
+             still match the direct-draw path exactly"
+        );
+    }
+
+    /// Rendering overhaul Phase 8: `SgrpStripCache` must be purely a
+    /// speed optimization, never a correctness change — assembling a
+    /// full-screen render from real strip windows (`STRIP_HEIGHT=32`,
+    /// matching the display task's real constant) with a properly
+    /// rebuilt cache must produce byte-identical output to the same
+    /// assembly done with a stale/empty cache (which falls back to the
+    /// direct, uncached lookups on every call). If this ever diverges,
+    /// the cache is serving wrong descriptor data for some item.
+    #[test]
+    fn strip_render_with_and_without_the_cache_match_exactly() {
+        const STRIP_HEIGHT: i32 = 32;
+
+        let descs = all_setting_descriptors();
+        let gs = GlobalSettings::const_default();
+        let profile = Profile::const_default();
+        let hw_bytes: [u8; 0] = [];
+        let group_id = 0u8;
+        let category = None;
+        let total_items = item_count(descs, group_id, category);
+        let selected = 1usize;
+        let position_scaled = selected as i32 * ANIM_SCALE;
+        let bounce_position_scaled = position_scaled;
+        let edit_bytes = [0u8; settings_group_data::EDIT_BYTES_LEN];
+
+        let render_all_strips = |fbuf: &mut RawFrameBuf<Rgb565, &mut [u8]>,
+                                 strip_cache: &SgrpStripCache| {
+            let mut y0 = 0;
+            while y0 < DISPLAY_HEIGHT {
+                let mut glyph_cache = common::GlyphCache::new();
+                render_strip(
+                    fbuf,
+                    &mut glyph_cache,
+                    strip_cache,
+                    group_id,
+                    category,
+                    descs,
+                    &gs,
+                    &profile,
+                    &hw_bytes,
+                    position_scaled,
+                    bounce_position_scaled,
+                    selected,
+                    total_items,
+                    false,
+                    &edit_bytes,
+                    0,
+                    false,
+                    y0,
+                    STRIP_HEIGHT,
+                );
+                y0 += STRIP_HEIGHT;
+            }
+        };
+
+        let mut cached_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut cached_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            let mut strip_cache = SgrpStripCache::new();
+            rebuild_strip_cache(&mut strip_cache, descs, group_id, category, total_items);
+            render_all_strips(&mut fbuf, &strip_cache);
+        }
+
+        let mut uncached_bytes = [0u8; FB_BYTES];
+        {
+            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+                &mut uncached_bytes[..],
+                DISPLAY_WIDTH as usize,
+                FB_H as usize,
+            );
+            // Fresh, never-rebuilt cache — `built_for` is `None`, so every
+            // call falls back to the direct (uncached) lookup path.
+            let strip_cache = SgrpStripCache::new();
+            render_all_strips(&mut fbuf, &strip_cache);
+        }
+
+        assert!(
+            cached_bytes.iter().eq(uncached_bytes.iter()),
+            "strip rendering with a rebuilt cache must match the uncached fallback exactly"
+        );
+    }
+
+    /// Verbatim copy of `render`'s pre-cache body, parameterized just
+    /// enough for the sweep above — used only to build the direct-draw
+    /// reference for `repeated_renders_with_a_warm_evicting_cache_...`.
+    #[allow(clippy::too_many_arguments)]
+    fn render_direct_reference<D: DrawTarget<Color = Rgb565> + RawPixelBytes>(
+        fbuf: &mut D,
+        descs: &[SettingDescriptor],
+        gs: &GlobalSettings,
+        _profile: &Profile,
+        group_id: u8,
+        category: Option<&'static str>,
+        position_scaled: i32,
+        bounce_position_scaled: i32,
+        selected: usize,
+        total_items: usize,
+    ) {
+        let in_categories =
+            category.is_none() && settings_group_data::use_categories(descs, group_id);
+        common::blit_background_rows(fbuf, 0, FB_H);
+        let mut title: String<24> = String::new();
+        let _ = title.push_str(settings_group_data::group_title(group_id));
+        common::draw_title(fbuf, &title);
+        let gs_bytes: &[u8] = unsafe {
+            core::slice::from_raw_parts(
+                core::ptr::from_ref(gs) as *const u8,
+                core::mem::size_of::<GlobalSettings>(),
+            )
+        };
+        let struct_bytes: &[u8] = gs_bytes;
+        let selected_item_pos = selected as i32 * ANIM_SCALE;
+        let back_idx = back_index(total_items);
+        let cat_items = if in_categories {
+            Some(settings_group_data::categories(descs, group_id))
+        } else {
+            None
+        };
+        #[allow(clippy::needless_range_loop)]
+        for i in 0..total_items {
+            let item_pos = i as i32 * ANIM_SCALE;
+            let is_selected = item_pos == selected_item_pos;
+            let pos = if is_selected {
+                bounce_position_scaled
+            } else {
+                position_scaled
+            };
+            let y =
+                CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
+            if !(-ITEM_MARGIN..=FB_H + ITEM_MARGIN).contains(&y) {
+                continue;
+            }
+            let font = if is_selected { FONT_MED } else { FONT_SMALL };
+            let style = MultiMonoTextStyle::new(font, TEXT_COLOR);
+            if is_selected {
+                common::draw_selection_bar(fbuf, y, FONT_MED_BASELINE, FONT_MED_H);
+            }
+            if i == back_idx {
+                Text::with_alignment("Back", Point::new(LEFT_X, y), style, Alignment::Left)
+                    .draw(fbuf)
+                    .ok();
+            } else if let Some(ref cats) = cat_items {
+                if let Some((name, count)) = cats.get(i) {
+                    Text::with_alignment(name, Point::new(LEFT_X, y), style, Alignment::Left)
+                        .draw(fbuf)
+                        .ok();
+                    let mut val: String<8> = String::new();
+                    let _ = write!(val, "{}", count);
+                    Text::with_alignment(
+                        &val,
+                        Point::new(VALUE_RIGHT_X, y),
+                        style,
+                        Alignment::Right,
+                    )
+                    .draw(fbuf)
+                    .ok();
+                }
+            } else {
+                let desc = if let Some(cat) = category {
+                    settings_group_data::nth_in_category(descs, group_id, cat, i)
+                } else {
+                    settings_group_data::nth_writable(descs, group_id, i)
+                };
+                if let Some(desc) = desc {
+                    let name = if category.is_some() {
+                        settings_group_data::name_within_category(desc.name)
+                    } else {
+                        settings_group_data::short_name(desc.name)
+                    };
+                    Text::with_alignment(name, Point::new(LEFT_X, y), style, Alignment::Left)
+                        .draw(fbuf)
+                        .ok();
+                    let mut val: String<16> = String::new();
+                    if !struct_bytes.is_empty() {
+                        settings_group_data::fmt_value(desc, struct_bytes, &mut val);
+                    }
+                    Text::with_alignment(
+                        &val,
+                        Point::new(VALUE_RIGHT_X, y),
+                        style,
+                        Alignment::Right,
+                    )
+                    .draw(fbuf)
                     .ok();
                 }
             }
-
-            row += 1;
         }
-
-        // Always last, on top of the rows' full-width highlights (see
-        // `render_categories`).
-        draw_scrollbar(ui, total, scroll);
-
-        if let Ok(ws) = ui.get_widget_state(LIST.id()) {
-            ws.set_status(RenderStatus::Rendered);
-        }
-        Response::from_change(false)
-    });
-
-    let hint: &'static str = if editing_text_field {
-        if cursor_selected {
-            "^v/whl:char ctr:deselect hold back:cancel"
-        } else {
-            "<>:cursor ctr:select hold ctr:save"
-        }
-    } else if editing {
-        "back: cancel   ctr: save"
-    } else if is_editable && total > 0 {
-        "back   ctr: edit"
-    } else {
-        "back"
-    };
-
-    ui.lazy_draw(HINT.id(), |ui| {
-        ui.add(
-            Label::new(HINT, hint)
-                .with_font(BODY_FONT)
-                .with_color(TOKYO_COMMENT)
-                .with_align(HorizontalAlign::Center),
-        )
-    });
+    }
 }
