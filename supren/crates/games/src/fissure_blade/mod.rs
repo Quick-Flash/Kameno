@@ -40,6 +40,13 @@ pub enum Difficulty {
     Easy,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PauseMenu {
+    Closed,
+    Resume,
+    Difficulty,
+}
+
 use bosses::ape::ApeBoss;
 use bosses::sword::SwordBoss;
 use bosses::wizard::WizardBoss;
@@ -55,7 +62,7 @@ use save::FissureBladeSaveData;
 use world::World;
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::ButtonAction;
+use crate::input::{ButtonAction, EncoderAction};
 use crate::pico8::Pico8;
 use crate::pico8::math::Pico8Rng;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
@@ -93,6 +100,7 @@ pub struct FissureBladeGame {
     pub save: FissureBladeSaveData,
     pub stamp: u32,
     difficulty: Difficulty,
+    pause_menu: PauseMenu,
     rng: Pico8Rng,
 
     world: World,
@@ -147,6 +155,7 @@ pub struct FissureBladeGame {
 enum CutsceneAction {
     LoadFinalBossPhase2,
     LoadFinalBossReentry,
+    RestartGame,
 }
 
 const FINAL_BOSS_TRANSITION_LINES: [cutscenes::CutsceneLine; 11] = [
@@ -220,6 +229,7 @@ impl FissureBladeGame {
             save,
             stamp: 0,
             difficulty: Difficulty::Normal,
+            pause_menu: PauseMenu::Closed,
             rng: Pico8Rng {
                 lo: 0x3141,
                 hi: 0x5926,
@@ -353,7 +363,7 @@ impl FissureBladeGame {
                     [7, 14],
                     &ENDING_LINES,
                     true,
-                    None,
+                    Some(CutsceneAction::RestartGame),
                 );
                 self.ending_montage = Some(EndingMontage { stage: 0, wait: 0 });
                 self.tick_ending_montage();
@@ -377,7 +387,7 @@ impl FissureBladeGame {
             (16, 16),
             (16, 0),
             (16, 32),
-            (16, 48),
+            (80, 48),
             (96, 0),
         ];
         if montage.stage >= ROOMS.len() {
@@ -425,6 +435,9 @@ impl FissureBladeGame {
     // ── Per-frame tick ──────────────────────────────────────────────
 
     pub fn tick_frame(&mut self) {
+        if self.pause_menu != PauseMenu::Closed {
+            return;
+        }
         if self.freeze_time > 0 {
             self.freeze_time -= 1;
             self.stamp = self.stamp.wrapping_add(1);
@@ -491,6 +504,9 @@ impl FissureBladeGame {
                             self.load_level = true;
                             self.next_room = Some((112, 0));
                             self.next_entry = Some((64.0, 64.0));
+                        }
+                        CutsceneAction::RestartGame => {
+                            *self = Self::new(FissureBladeSaveData::new_game());
                         }
                     }
                 }
@@ -1300,6 +1316,36 @@ impl FissureBladeGame {
         if self.camera.is_flashing() {
             screen.rectfill(0, 0, 127, 127, self.camera.flash_color());
         }
+
+        self.draw_pause_menu(screen);
+    }
+
+    fn draw_pause_menu(&self, screen: &mut impl Pico8) {
+        if self.pause_menu == PauseMenu::Closed {
+            return;
+        }
+
+        screen.rectfill(12, 22, 115, 105, 0);
+        screen.rect(12, 22, 115, 105, 7);
+        cutscenes::print_outlined(screen, "paused", 48, 30, 7, 0);
+
+        let resume_col = if self.pause_menu == PauseMenu::Resume {
+            10
+        } else {
+            7
+        };
+        let difficulty_col = if self.pause_menu == PauseMenu::Difficulty {
+            10
+        } else {
+            7
+        };
+        cutscenes::print_outlined(screen, "resume", 36, 54, resume_col, 0);
+        let difficulty = match self.difficulty {
+            Difficulty::Normal => "difficulty: normal",
+            Difficulty::Easy => "difficulty: easy",
+        };
+        cutscenes::print_outlined(screen, difficulty, 24, 70, difficulty_col, 0);
+        cutscenes::print_outlined(screen, "start/back: close", 24, 92, 6, 0);
     }
 
     fn draw_boss_healthbar(&self, screen: &mut impl Pico8, hp: f32, max_hp: f32, name: &str) {
@@ -1476,7 +1522,12 @@ impl FissureBladeLive {
         if self.game.title_screen {
             0
         } else {
-            self.game.stamp as u64
+            let menu = match self.game.pause_menu {
+                PauseMenu::Closed => 0,
+                PauseMenu::Resume => 1,
+                PauseMenu::Difficulty => 2,
+            };
+            (self.game.stamp as u64) << 2 | menu
         }
     }
 
@@ -1512,15 +1563,62 @@ impl FissureBladeLive {
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
+        let bits = Self::controls_to_bits(c);
+
+        if self.game.pause_menu != PauseMenu::Closed {
+            self.game.prev_held = self.game.held_bits;
+            self.game.held_bits = bits;
+
+            if c.start == ButtonAction::Pressed || c.back == ButtonAction::Pressed {
+                self.game.pause_menu = PauseMenu::Closed;
+                return UpdateOutput {
+                    redraw: true,
+                    request: HostRequest::None,
+                };
+            }
+            if c.up == ButtonAction::Pressed
+                || c.down == ButtonAction::Pressed
+                || c.encoder == EncoderAction::CounterClockwiseDetent
+                || c.encoder == EncoderAction::ClockwiseDetent
+            {
+                self.game.pause_menu = match self.game.pause_menu {
+                    PauseMenu::Resume => PauseMenu::Difficulty,
+                    PauseMenu::Difficulty => PauseMenu::Resume,
+                    PauseMenu::Closed => PauseMenu::Closed,
+                };
+            } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+                match self.game.pause_menu {
+                    PauseMenu::Resume => self.game.pause_menu = PauseMenu::Closed,
+                    PauseMenu::Difficulty => {
+                        self.game.difficulty = match self.game.difficulty {
+                            Difficulty::Normal => Difficulty::Easy,
+                            Difficulty::Easy => Difficulty::Normal,
+                        };
+                    }
+                    PauseMenu::Closed => {}
+                }
+            }
+            return UpdateOutput {
+                redraw: true,
+                request: HostRequest::None,
+            };
+        }
+
         if c.back == ButtonAction::Pressed {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
             };
         }
-        let bits = Self::controls_to_bits(c);
         self.game.prev_held = self.game.held_bits;
         self.game.held_bits = bits;
+        if c.start == ButtonAction::Pressed && !self.game.title_screen {
+            self.game.pause_menu = PauseMenu::Resume;
+            return UpdateOutput {
+                redraw: true,
+                request: HostRequest::None,
+            };
+        }
         UpdateOutput {
             redraw: false,
             request: HostRequest::None,
@@ -1583,6 +1681,76 @@ mod tests {
         c.back = ButtonAction::Pressed;
         let out = live.handle_input(&c);
         assert!(matches!(out.request, HostRequest::Quit));
+    }
+
+    #[test]
+    fn start_opens_pause_and_paused_game_does_not_tick() {
+        let mut live = FissureBladeLive::default();
+        live.game.tick_frame();
+        live.game.title_screen = false;
+
+        let mut c = GameControls::default();
+        c.start = ButtonAction::Pressed;
+        assert!(live.handle_input(&c).redraw);
+        assert_eq!(live.game.pause_menu, PauseMenu::Resume);
+
+        let stamp = live.game.stamp;
+        live.game.tick_frame();
+        assert_eq!(live.game.stamp, stamp);
+
+        c = GameControls::default();
+        c.start = ButtonAction::Pressed;
+        assert!(live.handle_input(&c).redraw);
+        assert_eq!(live.game.pause_menu, PauseMenu::Closed);
+    }
+
+    #[test]
+    fn pause_menu_toggles_difficulty_without_persisting_it() {
+        let mut live = FissureBladeLive::default();
+        live.game.title_screen = false;
+
+        let mut c = GameControls::default();
+        c.start = ButtonAction::Pressed;
+        live.handle_input(&c);
+        c = GameControls::default();
+        c.down = ButtonAction::Pressed;
+        live.handle_input(&c);
+        c = GameControls::default();
+        c.center = ButtonAction::Pressed;
+        live.handle_input(&c);
+
+        assert_eq!(live.game.difficulty, Difficulty::Easy);
+        assert_eq!(live.game.pause_menu, PauseMenu::Difficulty);
+        assert!(live.take_pending_save().is_none());
+    }
+
+    #[test]
+    fn ending_cutscene_restarts_cart_after_final_line() {
+        let mut game = FissureBladeGame::new(FissureBladeSaveData::new_game());
+        game.title_screen = false;
+        game.load_level = false;
+        game.start_cutscene(
+            [(6.0, 40.0), (6.0, 40.0)],
+            [7, 14],
+            &ENDING_LINES,
+            true,
+            Some(CutsceneAction::RestartGame),
+        );
+
+        for _ in 0..5_000 {
+            game.tick_frame();
+            if game.title_screen {
+                break;
+            }
+        }
+
+        assert!(
+            game.title_screen,
+            "ending must perform source run() restart: cutscene={}, stamp={}",
+            game.cutscene.is_some(),
+            game.stamp
+        );
+        assert!(game.cutscene.is_none());
     }
 
     #[test]
