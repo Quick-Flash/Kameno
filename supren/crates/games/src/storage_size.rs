@@ -42,6 +42,7 @@ use crate::ardynia::state::ArdyniaSaveData;
 use crate::balmung::save::BalmungSaveData;
 use crate::blood_moon::game::BloodMoonSaveSlots;
 use crate::fissure_blade::save::FissureBladeSaveData;
+use crate::pico2048::settings::Pico2048Settings;
 use crate::picozelda::game::PicoZeldaSaveData;
 use crate::{
     ArduventureSaveSlots, BlockDudeProgress, Celeste2SaveSlots, CelesteSaveSlots, HighScores,
@@ -80,6 +81,8 @@ pub const PICOZELDA_SAVE_SIZE: usize = PicoZeldaSaveData::POSTCARD_MAX_SIZE;
 pub const BLOOD_MOON_SAVE_SIZE: usize = BloodMoonSaveSlots::POSTCARD_MAX_SIZE;
 /// `fissure_blade::save::FissureBladeSaveData` (`FISSURE_BLADE_SAVE_KEY`).
 pub const FISSURE_BLADE_SAVE_SIZE: usize = FissureBladeSaveData::POSTCARD_MAX_SIZE;
+/// `Pico2048Settings` (`PICO2048_SETTINGS_KEY`).
+pub const PICO2048_SETTINGS_SIZE: usize = Pico2048Settings::POSTCARD_MAX_SIZE;
 
 /// Sum of every game-data key's `aligned()` worst-case flash footprint —
 /// add this to `supren_core::settings::ESTIMATED_STORAGE_USAGE` for the
@@ -100,7 +103,8 @@ pub const ESTIMATED_GAME_DATA_FLASH_USAGE: usize = aligned(HIGH_SCORES_SIZE) * 6
     + aligned(BALMUNG_SAVE_SIZE)
     + aligned(PICOZELDA_SAVE_SIZE)
     + aligned(BLOOD_MOON_SAVE_SIZE)
-    + aligned(FISSURE_BLADE_SAVE_SIZE);
+    + aligned(FISSURE_BLADE_SAVE_SIZE)
+    + aligned(PICO2048_SETTINGS_SIZE);
 
 /// Largest single serialized size among all game-data entities — used by
 /// `supren`'s `tasks/storage.rs` to size its flash write scratch buffer
@@ -126,7 +130,7 @@ pub const LARGEST_GAME_DATA_ENTITY_SIZE: usize = max(
         ),
         max(
             max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE),
-            FISSURE_BLADE_SAVE_SIZE,
+            max(FISSURE_BLADE_SAVE_SIZE, PICO2048_SETTINGS_SIZE),
         ),
     ),
 );

@@ -113,6 +113,7 @@ pub enum PendingGameData {
     PicoZeldaSave(crate::picozelda::game::PicoZeldaSaveData),
     BloodMoonSave(crate::blood_moon::game::BloodMoonSaveSlots),
     FissureBladeSave(crate::fissure_blade::save::FissureBladeSaveData),
+    Pico2048Settings(crate::pico2048::settings::Pico2048Settings),
 }
 
 // ── PersistedGames ───────────────────────────────────────────────────
@@ -153,7 +154,7 @@ struct PersistedGames {
 enum ActiveGame {
     None,
     Snake(crate::snake::session::SnakeLive),
-    Game2048(crate::game2048::session::Game2048Live),
+    Pico2048(crate::pico2048::live::Pico2048Live),
     UncleWorm(crate::uncleworm::session::UncleWormLive),
     Minesweeper(crate::minesweeper::session::MinesweeperLive),
     BlockDude(crate::blockdude::session::BlockDudeLive),
@@ -175,7 +176,7 @@ impl ActiveGame {
     fn game_stamp(&self) -> u32 {
         match self {
             Self::Snake(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
-            Self::Game2048(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
+            Self::Pico2048(l) => l.game.frame,
             Self::UncleWorm(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
             Self::Minesweeper(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
             Self::BlockDude(l) => l.game.as_ref().map_or(0, |g| g.stamp()),
@@ -263,6 +264,14 @@ impl GamesHost {
     }
     pub fn take_pending_game2048_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.persisted.game2048.take_pending_score()
+    }
+    pub fn set_pico2048_settings(&mut self, settings: crate::pico2048::settings::Pico2048Settings) {
+        self.persisted.game2048.set_settings(settings);
+    }
+    pub fn take_pending_pico2048_settings(
+        &mut self,
+    ) -> Option<crate::pico2048::settings::Pico2048Settings> {
+        self.persisted.game2048.take_pending_settings()
     }
 
     // -- UncleWorm --
@@ -441,6 +450,7 @@ impl GamesHost {
             PendingGameData::PicoZeldaSave(v) => self.set_picozelda_save(v),
             PendingGameData::BloodMoonSave(v) => self.set_blood_moon_save(v),
             PendingGameData::FissureBladeSave(v) => self.set_fissure_blade_save(v),
+            PendingGameData::Pico2048Settings(v) => self.set_pico2048_settings(v),
         }
     }
 
@@ -485,6 +495,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_fissure_blade_save() {
             return Some(PendingGameData::FissureBladeSave(v));
+        }
+        if let Some(v) = self.take_pending_pico2048_settings() {
+            return Some(PendingGameData::Pico2048Settings(v));
         }
         None
     }
@@ -555,7 +568,11 @@ impl GamesHost {
         self.active_game = Some(game);
         self.active = match game {
             GameId::Snake => ActiveGame::Snake(crate::snake::session::SnakeLive::new()),
-            GameId::Game2048 => ActiveGame::Game2048(crate::game2048::session::Game2048Live::new()),
+            GameId::Game2048 => ActiveGame::Pico2048(crate::pico2048::live::Pico2048Live::new(
+                self.persisted.game2048.scores.entries[0].score,
+                now_ms,
+                self.persisted.game2048.settings,
+            )),
             GameId::UncleWorm => {
                 ActiveGame::UncleWorm(crate::uncleworm::session::UncleWormLive::new())
             }
@@ -622,7 +639,7 @@ impl GamesHost {
     pub fn is_frozen(&self) -> bool {
         match &self.active {
             ActiveGame::Snake(live) => live.is_frozen(),
-            ActiveGame::Game2048(live) => live.is_frozen(),
+            ActiveGame::Pico2048(live) => live.is_frozen(),
             ActiveGame::UncleWorm(live) => live.is_frozen(),
             ActiveGame::Minesweeper(live) => live.is_frozen(),
             ActiveGame::BlockDude(live) => live.is_frozen(),
@@ -644,7 +661,7 @@ impl GamesHost {
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match &self.active {
             ActiveGame::Snake(live) => live.visual_key(now_ms),
-            ActiveGame::Game2048(live) => live.visual_key(now_ms),
+            ActiveGame::Pico2048(live) => live.visual_key(now_ms),
             ActiveGame::UncleWorm(live) => live.visual_key(now_ms),
             ActiveGame::Minesweeper(live) => live.visual_key(now_ms),
             ActiveGame::BlockDude(live) => live.visual_key(now_ms),
@@ -679,6 +696,7 @@ impl GamesHost {
         let rows = match &self.active {
             ActiveGame::Celeste(_)
             | ActiveGame::Celeste2(_)
+            | ActiveGame::Pico2048(_)
             | ActiveGame::PicoZelda(_)
             | ActiveGame::BloodMoon(_)
             | ActiveGame::FissureBlade(_) => {
@@ -733,7 +751,7 @@ impl GamesHost {
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         let out = match &mut self.active {
             ActiveGame::Snake(live) => live.handle_input(c, &mut self.persisted.snake),
-            ActiveGame::Game2048(live) => live.handle_input(c, &mut self.persisted.game2048),
+            ActiveGame::Pico2048(live) => live.handle_input(c, &mut self.persisted.game2048),
             ActiveGame::UncleWorm(live) => live.handle_input(c, &mut self.persisted.uncleworm),
             ActiveGame::Minesweeper(live) => live.handle_input(c, &mut self.persisted.minesweeper),
             ActiveGame::BlockDude(live) => live.handle_input(c, &mut self.persisted.blockdude),
@@ -769,10 +787,7 @@ impl GamesHost {
                 live.tick(now_ms, &self.persisted.snake);
                 HostRequest::None
             }
-            ActiveGame::Game2048(live) => {
-                live.tick(now_ms, &self.persisted.game2048);
-                HostRequest::None
-            }
+            ActiveGame::Pico2048(live) => live.tick(now_ms, &mut self.persisted.game2048),
             ActiveGame::UncleWorm(live) => {
                 live.tick(now_ms, &self.persisted.uncleworm);
                 HostRequest::None
@@ -840,10 +855,6 @@ impl GamesHost {
         match &mut self.active {
             ActiveGame::Snake(live) => {
                 live.draw(target, needs_full, back_idx, &self.persisted.snake);
-                true
-            }
-            ActiveGame::Game2048(live) => {
-                live.draw(target, needs_full, back_idx, &self.persisted.game2048);
                 true
             }
             ActiveGame::UncleWorm(live) => {
@@ -1061,6 +1072,32 @@ impl GamesHost {
                 live.draw(target, &self.persisted.just_one_boss);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
+            ActiveGame::Pico2048(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(
+                        dst,
+                        stride_px,
+                        display_w,
+                        display_h,
+                        geo.origin_x,
+                        geo.origin_y,
+                        geo.scaled_w,
+                        geo.scaled_h,
+                    );
+                }
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target, &self.persisted.game2048.scores);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
             ActiveGame::PicoZelda(live) => {
                 let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 if needs_full_repaint {
@@ -1190,10 +1227,6 @@ impl GamesHost {
                 live.draw(&mut wt, true, back_idx, &self.persisted.snake);
                 true
             }
-            ActiveGame::Game2048(live) => {
-                live.draw(&mut wt, true, back_idx, &self.persisted.game2048);
-                true
-            }
             ActiveGame::UncleWorm(live) => {
                 live.draw(&mut wt, true, back_idx, &self.persisted.uncleworm);
                 true
@@ -1281,6 +1314,31 @@ impl GamesHost {
                     native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target, &self.persisted.celeste2);
+                true
+            }
+            ActiveGame::Pico2048(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(
+                    dst,
+                    stride_px,
+                    strip_height,
+                    window_y0,
+                    display_w,
+                    geo.origin_x,
+                    geo.origin_y,
+                    geo.scaled_w,
+                    geo.scaled_h,
+                );
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst,
+                    stride_px,
+                    origin_x: geo.origin_x,
+                    origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale,
+                    crop_x: geo.crop_x,
+                    native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target, &self.persisted.game2048.scores);
                 true
             }
             ActiveGame::Arduventure(live) => {

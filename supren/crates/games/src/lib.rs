@@ -22,6 +22,7 @@ pub mod host;
 pub mod input;
 pub mod just_one_boss;
 pub mod minesweeper;
+pub mod pico2048;
 pub mod pico8;
 pub mod picozelda;
 pub mod plugin;

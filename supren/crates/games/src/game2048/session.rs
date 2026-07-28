@@ -18,6 +18,7 @@ use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
 
 use super::menu as g2048_menu;
+use crate::pico2048::settings::Pico2048Settings;
 
 // ── Internal page ────────────────────────────────────────────────────
 
@@ -36,6 +37,8 @@ enum Page {
 pub struct Game2048Persisted {
     pub(crate) scores: HighScores,
     pub(crate) pending_score: Option<(ScoreEntry, bool)>,
+    pub(crate) settings: Pico2048Settings,
+    pub(crate) pending_settings: Option<Pico2048Settings>,
 }
 
 impl Default for Game2048Persisted {
@@ -49,6 +52,11 @@ impl Game2048Persisted {
         Self {
             scores: HighScores::default(),
             pending_score: None,
+            settings: Pico2048Settings {
+                music_on: true,
+                sfx_on: true,
+            },
+            pending_settings: None,
         }
     }
 
@@ -58,6 +66,19 @@ impl Game2048Persisted {
 
     pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.pending_score.take()
+    }
+
+    pub fn set_settings(&mut self, settings: Pico2048Settings) {
+        self.settings = settings;
+    }
+
+    pub fn update_settings(&mut self, settings: Pico2048Settings) {
+        self.settings = settings;
+        self.pending_settings = Some(settings);
+    }
+
+    pub fn take_pending_settings(&mut self) -> Option<Pico2048Settings> {
+        self.pending_settings.take()
     }
 }
 
