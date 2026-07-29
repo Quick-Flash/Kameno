@@ -262,8 +262,8 @@ impl TrailPool {
     pub fn draw(&self, screen: &mut impl Pico8, cam_x: f32, cam_y: f32) {
         for t in &self.pool {
             if t.active {
-                let sx = libm::roundf(t.x - cam_x) as i32;
-                let sy = libm::roundf(t.y - cam_y) as i32;
+                let sx = crate::pico8::math::p8_flr_i(t.x - cam_x);
+                let sy = crate::pico8::math::p8_flr_i(t.y - cam_y);
                 screen.spr(t.spr, sx - 4, sy - 4, 1, 1, t.flip, false);
             }
         }

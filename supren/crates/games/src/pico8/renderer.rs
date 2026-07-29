@@ -673,22 +673,66 @@ impl Pico8 for Pico8Screen<'_> {
         let c = col as u8;
         let (xl, xr) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
         let (yt, yb) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
-        if xl == xr || yt == yb {
-            self.hline(xl, xr, (yt + yb) / 2, c);
-            return;
+        // Integer midpoint raster used by PICO-8's ovalfill. Continuous
+        // ellipse sampling differs visibly for these tiny shadows.
+        let xr = (xr - xl) / 2;
+        let yr = (yb - yt) / 2;
+        let xc = xl + xr;
+        let yc = yt + yr;
+        let asq = xr * xr;
+        let bsq = yr * yr;
+        let mut wx;
+        let mut wy;
+        let mut xa;
+        let mut ya;
+        let mut thresh;
+
+        for y in (yc - yr)..=(yc + yr) {
+            self.set_pixel(xc, y, c);
         }
-        let cx = (xl + xr) as f32 * 0.5;
-        let cy = (yt + yb) as f32 * 0.5;
-        let rx = (xr - xl) as f32 * 0.5;
-        let ry = (yb - yt) as f32 * 0.5;
-        for y in yt..=yb {
-            let dy = y as f32 - cy;
-            let t = 1.0 - (dy * dy) / (ry * ry);
-            if t <= 0.0 {
-                continue;
+
+        wx = 0;
+        wy = yr;
+        xa = 0;
+        ya = asq * 2 * yr;
+        thresh = asq / 4 - asq * yr;
+        loop {
+            thresh += xa + bsq;
+            if thresh >= 0 {
+                ya -= asq * 2;
+                thresh -= ya;
+                wy -= 1;
             }
-            let xw = (rx * libm::sqrtf(t)) as i32;
-            self.hline(cx as i32 - xw, cx as i32 + xw, y, c);
+            xa += bsq * 2;
+            wx += 1;
+            if xa >= ya {
+                break;
+            }
+            self.hline(xc - wx, xc + wx, yc - wy, c);
+            self.hline(xc - wx, xc + wx, yc + wy, c);
+        }
+
+        self.hline(xc - xr, xc + xr, yc, c);
+
+        wx = xr;
+        wy = 0;
+        xa = bsq * 2 * xr;
+        ya = 0;
+        thresh = bsq / 4 - bsq * xr;
+        loop {
+            thresh += ya + asq;
+            if thresh >= 0 {
+                xa -= bsq * 2;
+                thresh -= xa;
+                wx -= 1;
+            }
+            ya += asq * 2;
+            wy += 1;
+            if ya > xa || (ya == 0 && xa == 0) {
+                break;
+            }
+            self.hline(xc - wx, xc + wx, yc - wy, c);
+            self.hline(xc - wx, xc + wx, yc + wy, c);
         }
     }
 
@@ -814,7 +858,7 @@ impl Pico8 for Pico8Screen<'_> {
             // no `\n` handling at all) corrupted every multi-line string.
             if ch == b'\n' {
                 cx = start_x;
-                cy += 8;
+                cy += 6;
                 continue;
             }
             let ch = ch & 0x7F;
@@ -836,8 +880,6 @@ impl Pico8 for Pico8Screen<'_> {
 
     fn print_outlined(&mut self, text: &str, x: i32, y: i32, col: i32, outline_col: i32) {
         let start_x = x - self.state.cam_x;
-        let mut cx = start_x;
-        let mut cy = y - self.state.cam_y;
         let fg = col as u8 & 15;
         let outline = outline_col as u8 & 15;
         let visible = self
@@ -845,15 +887,20 @@ impl Pico8 for Pico8Screen<'_> {
             .as_ref()
             .map(ScreenTarget::visible_native_y_range);
 
+        let mut cx = start_x;
+        let mut cy = y - self.state.cam_y;
         for &ch in text.as_bytes() {
             if ch == b'\n' {
                 cx = start_x;
-                cy += 8;
+                cy += 6;
                 continue;
             }
             let ch = ch & 0x7f;
             if let Some((visible_y0, visible_y1)) = visible
-                && (cy + 8 <= visible_y0 || cy >= visible_y1)
+                // Outline reaches one pixel beyond the 8px glyph body.
+                // Keep glyph in pass when only that border intersects this
+                // strip; fill_run clips individual pixels to target rows.
+                && (cy + 9 <= visible_y0 || cy > visible_y1)
             {
                 cx += 4;
                 continue;
@@ -864,20 +911,38 @@ impl Pico8 for Pico8Screen<'_> {
                 continue;
             }
 
-            let glyph = core::array::from_fn(|py| data::font_row(ch, py));
-            let mut outline_rows = [0u8; 8];
+            let glyph: [u8; 8] = core::array::from_fn(|py| data::font_row(ch, py));
+            // PICO-8 outlines entire print string before drawing foreground.
+            // Keep these passes separate: neighboring glyph outlines must not
+            // paint over foreground pixels from earlier glyphs.
             for (py, &row) in glyph.iter().enumerate() {
-                let expanded = row | row << 1 | row >> 1;
-                outline_rows[py] |= expanded;
-                if py > 0 {
-                    outline_rows[py - 1] |= expanded;
-                }
-                if py < 7 {
-                    outline_rows[py + 1] |= expanded;
+                for px in 0..8 {
+                    if row & (1 << px) != 0 {
+                        for dy in -1..=1 {
+                            for dx in -1..=1 {
+                                self.set_pixel(cx + px + dx, cy + py as i32 + dy, outline);
+                            }
+                        }
+                    }
                 }
             }
-            self.draw_glyph_rows(&outline_rows, cx, cy, outline);
-            self.draw_glyph_rows(&glyph, cx, cy, fg);
+            cx += 4;
+        }
+
+        cx = start_x;
+        cy = y - self.state.cam_y;
+        for &ch in text.as_bytes() {
+            if ch == b'\n' {
+                cx = start_x;
+                cy += 6;
+                continue;
+            }
+            let ch = ch & 0x7f;
+            let font_y = (ch / 16) as usize * 8;
+            if font_y + 8 <= data::FONT_H {
+                let glyph = core::array::from_fn(|py| data::font_row(ch, py));
+                self.draw_glyph_rows(&glyph, cx, cy, fg);
+            }
             cx += 4;
         }
     }
@@ -1234,18 +1299,34 @@ mod tests {
         let mut buf = [0u8; NATIVE_BYTES];
         let mut s = native_screen(&mut state, &mut buf);
         s.print("A\nB", 0, 0, 7);
-        // 'A' should land on row 0 (font rows 0..8), 'B' on row 1 (8..16) —
+        // 'A' starts at row 0, 'B' starts six pixels lower —
         // an earlier version had no `\n` handling at all, drawing a
         // garbage glyph for the byte instead and never advancing to a
         // second line, so every multi-line string (all NPC dialogue and
         // item pickup messages in PicoZelda) rendered corrupted.
         let row0_drawn = (0..8).any(|y| (0..16).any(|x| pixel_color(&buf, x, y) == 7));
-        let row1_drawn = (8..16).any(|y| (0..16).any(|x| pixel_color(&buf, x, y) == 7));
+        let row1_drawn = (6..14).any(|y| (0..16).any(|x| pixel_color(&buf, x, y) == 7));
         assert!(row0_drawn, "'A' should draw on the first line");
         assert!(
             row1_drawn,
             "'B' should draw on the second line, not overlap 'A'"
         );
+    }
+
+    #[test]
+    fn outlined_lowercase_top_right_pixels_are_preserved() {
+        let mut state = Pico8State::new();
+        let mut buf = [0u8; NATIVE_BYTES];
+        let mut s = native_screen(&mut state, &mut buf);
+        s.rectfill(0, 0, 127, 127, 7);
+        s.print_outlined("hold z-heal", 4, 48, 7, 0);
+        assert_eq!(data::font_row(b'd', 0) & 0x03, 0x03);
+
+        // Top-right outline pixels for d, z, and l. These are easy to lose
+        // when outline generation is clipped to a glyph cell.
+        assert_eq!(pixel_color(&buf, 18, 47), 0);
+        assert_eq!(pixel_color(&buf, 27, 47), 0);
+        assert_eq!(pixel_color(&buf, 45, 47), 0);
     }
 
     #[test]

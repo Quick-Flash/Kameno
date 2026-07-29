@@ -1277,7 +1277,7 @@ impl FissureBladeGame {
         if self.world.room_tile_x == 0 && self.world.room_tile_y == 48 && !self.title_screen {
             cutscenes::print_outlined(
                 screen,
-                "                 tap x-slash\n                 hold x-shoot\n                 requires ammo\ntap z-dash\nhold z-heal",
+                "                  tap x-slash\n                  hold x-shoot\n                  requires ammo\ntap z-dash\nhold z-heal",
                 4,
                 24,
                 7,
@@ -1292,7 +1292,7 @@ impl FissureBladeGame {
         if self.title_screen {
             cutscenes::print_outlined(
                 screen,
-                "\n\n         fissure blade         \n\n\n\n\n\n\n         by abhi sundu         \n        press x to begin        ",
+                " \n\n         fissure blade         \n\n\n\n\n\n\n         by abhi sundu         \n        press x to begin        ",
                 0,
                 34,
                 7,
@@ -1369,7 +1369,7 @@ impl FissureBladeGame {
         // Boss name: `print("\^o0ff "..name, -4, -9)` → screen (0, 111),
         // outlined same as every other text draw here.
         if !name.is_empty() {
-            cutscenes::print_outlined(screen, name, 0, 111, 7, 0);
+            cutscenes::print_outlined(screen, name, 4, 111, 7, 0);
         }
     }
 
@@ -1381,40 +1381,70 @@ impl FissureBladeGame {
             && let Some(e) = self.pool.get(idx)
             && e.active
         {
-            let px = p8_flr_i(e.x - cam_shake_x);
-            let py = p8_flr_i(e.y - cam_shake_y);
-            screen.ovalfill(px - 2, py + 3, px + 2, py + 5, 0);
+            let x = e.x - cam_shake_x;
+            let y = e.y - cam_shake_y;
+            screen.ovalfill(
+                p8_flr_i(x - 2.5),
+                p8_flr_i(y + 3.0),
+                p8_flr_i(x + 2.5),
+                p8_flr_i(y + 5.0),
+                0,
+            );
         }
         // Boss shadows. Mechanist uses same shadow in both sword-boss forms.
         if let Some(idx) = self.boss.boss_idx()
             && let Some(e) = self.pool.get(idx)
             && e.active
         {
-            let bx = p8_flr_i(e.x - cam_shake_x);
-            let by = p8_flr_i(e.y - cam_shake_y);
+            let bx = e.x - cam_shake_x;
+            let by = e.y - cam_shake_y;
             match &self.boss {
                 // `create_shadow(boss, 14, 5, 0, 6)` →
                 // `ovalfill(bx-7, by+3, bx+7, by+8, 0)`
                 ActiveBoss::Ape(_) => {
-                    screen.ovalfill(bx - 7, by + 3, bx + 7, by + 8, 0);
+                    screen.ovalfill(
+                        p8_flr_i(bx - 7.0),
+                        p8_flr_i(by + 3.5),
+                        p8_flr_i(bx + 7.0),
+                        p8_flr_i(by + 8.5),
+                        0,
+                    );
                 }
                 // `create_shadow(boss, 13, 4, 0, 7)` →
                 // `ovalfill(bx-6, by+5, bx+6, by+9, 0)`
                 ActiveBoss::Wizard(_) => {
-                    screen.ovalfill(bx - 6, by + 5, bx + 6, by + 9, 0);
+                    screen.ovalfill(
+                        p8_flr_i(bx - 6.5),
+                        p8_flr_i(by + 5.0),
+                        p8_flr_i(bx + 6.5),
+                        p8_flr_i(by + 9.0),
+                        0,
+                    );
                 }
                 // `create_shadow(boss, 6, 3, 0, 4)` — both final forms.
                 ActiveBoss::Sword(_) => {
-                    screen.ovalfill(bx - 3, by + 3, bx + 3, by + 6, 0);
+                    screen.ovalfill(
+                        p8_flr_i(bx - 3.0),
+                        p8_flr_i(by + 2.5),
+                        p8_flr_i(bx + 3.0),
+                        p8_flr_i(by + 5.5),
+                        0,
+                    );
                 }
                 ActiveBoss::None => {}
             }
         }
         for (_, e) in self.pool.iter_active() {
             if matches!(e.kind, EntityKind::FakeBoss { .. }) {
-                let bx = p8_flr_i(e.x - cam_shake_x);
-                let by = p8_flr_i(e.y - cam_shake_y);
-                screen.ovalfill(bx - 3, by + 3, bx + 3, by + 6, 0);
+                let bx = e.x - cam_shake_x;
+                let by = e.y - cam_shake_y;
+                screen.ovalfill(
+                    p8_flr_i(bx - 3.0),
+                    p8_flr_i(by + 2.5),
+                    p8_flr_i(bx + 3.0),
+                    p8_flr_i(by + 5.5),
+                    0,
+                );
             }
         }
     }
