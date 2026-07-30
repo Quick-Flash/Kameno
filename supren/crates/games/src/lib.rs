@@ -15,7 +15,8 @@ pub mod blockdude;
 pub mod blood_moon;
 pub mod celeste;
 pub mod celeste2;
-pub mod color;
+    pub mod color;
+pub mod cryomancer;
 pub mod fissure_blade;
 pub mod game2048;
 pub mod host;
@@ -40,6 +41,7 @@ pub use blockdude::{BlockDude, BlockDudeProgress};
 pub use celeste::{CelesteCheckpoint, CelesteGame, CelesteSaveSlots, SAVE_SLOTS};
 pub use celeste2::{Celeste2Checkpoint, Celeste2Game, Celeste2SaveSlots};
 pub use color::Color;
+pub use cryomancer::{CryomancerSaveData, LevelDescriptor};
 pub use game2048::Game2048;
 pub use host::{GamesHost, Persisted, UpdateOutput};
 pub use input::{ButtonAction, EncoderAction, RawButtons};
@@ -75,10 +77,11 @@ pub enum GameId {
     BloodMoon,
     FissureBlade,
     Mario,
+    Cryomancer,
 }
 
 impl GameId {
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
 
     /// Every game, in a stable order — for boot-time flash loads and other
     /// generic per-game iteration that doesn't care which game is which.
@@ -99,6 +102,7 @@ impl GameId {
         Self::BloodMoon,
         Self::FissureBlade,
         Self::Mario,
+        Self::Cryomancer,
     ];
 
     pub fn index(self) -> usize {
@@ -119,6 +123,7 @@ impl GameId {
             Self::BloodMoon => 13,
             Self::FissureBlade => 14,
             Self::Mario => 15,
+            Self::Cryomancer => 16,
         }
     }
 
@@ -205,6 +210,11 @@ impl GameId {
                 sub_unit: "pts",
                 show_level: false,
             },
+            Self::Cryomancer => ScoresMeta {
+                header: b"CRYOMANCER",
+                sub_unit: "",
+                show_level: false,
+            },
         }
     }
 
@@ -232,7 +242,8 @@ impl GameId {
             | Self::PicoZelda
             | Self::BloodMoon
             | Self::FissureBlade
-            | Self::Mario => &[],
+            | Self::Mario
+            | Self::Cryomancer => &[],
         }
     }
 }

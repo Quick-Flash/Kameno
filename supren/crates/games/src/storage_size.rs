@@ -41,6 +41,7 @@ use postcard::experimental::max_size::MaxSize;
 use crate::ardynia::state::ArdyniaSaveData;
 use crate::balmung::save::BalmungSaveData;
 use crate::blood_moon::game::BloodMoonSaveSlots;
+use crate::cryomancer::CryomancerSaveData;
 use crate::fissure_blade::save::FissureBladeSaveData;
 use crate::pico2048::settings::Pico2048Settings;
 use crate::picozelda::game::PicoZeldaSaveData;
@@ -83,6 +84,8 @@ pub const BLOOD_MOON_SAVE_SIZE: usize = BloodMoonSaveSlots::POSTCARD_MAX_SIZE;
 pub const FISSURE_BLADE_SAVE_SIZE: usize = FissureBladeSaveData::POSTCARD_MAX_SIZE;
 /// `Pico2048Settings` (`PICO2048_SETTINGS_KEY`).
 pub const PICO2048_SETTINGS_SIZE: usize = Pico2048Settings::POSTCARD_MAX_SIZE;
+/// `CryomancerSaveData` (`CRYOMANCER_SAVE_KEY`).
+pub const CRYOMANCER_SAVE_SIZE: usize = CryomancerSaveData::POSTCARD_MAX_SIZE;
 
 /// Sum of every game-data key's `aligned()` worst-case flash footprint —
 /// add this to `supren_core::settings::ESTIMATED_STORAGE_USAGE` for the
@@ -104,7 +107,8 @@ pub const ESTIMATED_GAME_DATA_FLASH_USAGE: usize = aligned(HIGH_SCORES_SIZE) * 6
     + aligned(PICOZELDA_SAVE_SIZE)
     + aligned(BLOOD_MOON_SAVE_SIZE)
     + aligned(FISSURE_BLADE_SAVE_SIZE)
-    + aligned(PICO2048_SETTINGS_SIZE);
+    + aligned(PICO2048_SETTINGS_SIZE)
+    + aligned(CRYOMANCER_SAVE_SIZE);
 
 /// Largest single serialized size among all game-data entities — used by
 /// `supren`'s `tasks/storage.rs` to size its flash write scratch buffer
@@ -130,7 +134,10 @@ pub const LARGEST_GAME_DATA_ENTITY_SIZE: usize = max(
         ),
         max(
             max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE),
-            max(FISSURE_BLADE_SAVE_SIZE, PICO2048_SETTINGS_SIZE),
+            max(
+                max(FISSURE_BLADE_SAVE_SIZE, PICO2048_SETTINGS_SIZE),
+                CRYOMANCER_SAVE_SIZE,
+            ),
         ),
     ),
 );
@@ -388,5 +395,13 @@ mod tests {
             can_leave_room: true,
         };
         assert!(postcard_len(&val) <= FISSURE_BLADE_SAVE_SIZE);
+    }
+
+    #[test]
+    fn cryomancer_save_fits_max_size() {
+        let val = crate::CryomancerSaveData {
+            best_actions: [u16::MAX; 37],
+        };
+        assert!(postcard_len(&val) <= CRYOMANCER_SAVE_SIZE);
     }
 }

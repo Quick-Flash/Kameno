@@ -12,7 +12,7 @@ use supren_games::GameId;
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common;
 
-pub const ITEM_COUNT: usize = 16;
+pub const ITEM_COUNT: usize = 17;
 const LABELS: [&str; ITEM_COUNT] = [
     "Tetris",
     "Snake",
@@ -29,6 +29,7 @@ const LABELS: [&str; ITEM_COUNT] = [
     "PicoZelda",
     "Blood Moon",
     "Fissure Blade",
+    "Cryomancer",
     "Back",
 ];
 
@@ -51,6 +52,7 @@ pub const DESTINATIONS: [GameId; ITEM_COUNT - 1] = [
     GameId::PicoZelda,
     GameId::BloodMoon,
     GameId::FissureBlade,
+    GameId::Cryomancer,
 ];
 
 #[allow(clippy::too_many_arguments)]

@@ -323,6 +323,8 @@ pub const BLOOD_MOON_SAVE_KEY: u16 = 0x4012;
 pub const FISSURE_BLADE_SAVE_KEY: u16 = 0x4013;
 /// Storage key for PICO-8 2048 music/SFX settings.
 pub const PICO2048_SETTINGS_KEY: u16 = 0x4014;
+/// Storage key for Cryomancer level progress.
+pub const CRYOMANCER_SAVE_KEY: u16 = 0x4015;
 
 /// Flash key for a game's points table, or `None` if it doesn't have one —
 /// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
@@ -344,7 +346,8 @@ pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
         | supren_games::GameId::PicoZelda
         | supren_games::GameId::BloodMoon
         | supren_games::GameId::FissureBlade
-        | supren_games::GameId::Mario => None,
+        | supren_games::GameId::Mario
+        | supren_games::GameId::Cryomancer => None,
         supren_games::GameId::JustOneBoss => Some(JOB_SCORES_KEY),
     }
 }
@@ -367,7 +370,7 @@ pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::
 /// The one place that needs to know the key ↔ type mapping for each of
 /// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
 /// downstream (the renderer, the games themselves) just consumes the enum.
-pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 14] {
+pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 15] {
     use supren_core::ui::renderer::PendingGameData;
     [
         PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
@@ -398,6 +401,9 @@ pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::Pending
         PendingGameData::Pico2048Settings(
             load_value(PICO2048_SETTINGS_KEY).await.unwrap_or_default(),
         ),
+        PendingGameData::CryomancerSave(
+            load_value(CRYOMANCER_SAVE_KEY).await.unwrap_or_default(),
+        ),
     ]
 }
 
@@ -423,6 +429,7 @@ pub fn write_pending_game_data(
         PendingGameData::BloodMoonSave(v) => try_queue_flash_write(BLOOD_MOON_SAVE_KEY, v),
         PendingGameData::FissureBladeSave(v) => try_queue_flash_write(FISSURE_BLADE_SAVE_KEY, v),
         PendingGameData::Pico2048Settings(v) => try_queue_flash_write(PICO2048_SETTINGS_KEY, v),
+        PendingGameData::CryomancerSave(v) => try_queue_flash_write(CRYOMANCER_SAVE_KEY, v),
     }
 }
 

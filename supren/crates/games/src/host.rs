@@ -113,6 +113,7 @@ pub enum PendingGameData {
     PicoZeldaSave(crate::picozelda::game::PicoZeldaSaveData),
     BloodMoonSave(crate::blood_moon::game::BloodMoonSaveSlots),
     FissureBladeSave(crate::fissure_blade::save::FissureBladeSaveData),
+    CryomancerSave(crate::cryomancer::CryomancerSaveData),
     Pico2048Settings(crate::pico2048::settings::Pico2048Settings),
 }
 
@@ -138,6 +139,7 @@ struct PersistedGames {
     blood_moon: crate::blood_moon::game::BloodMoonSaveSlots,
     fissure_blade: crate::fissure_blade::save::FissureBladeSaveData,
     mario: crate::mario::session::MarioPersisted,
+    cryomancer: crate::cryomancer::CryomancerSaveData,
 }
 
 // ── ActiveGame (feature-gated: only meaningful with real gameplay types) ──
@@ -170,6 +172,7 @@ enum ActiveGame {
     BloodMoon(crate::blood_moon::BloodMoonLive),
     FissureBlade(crate::fissure_blade::FissureBladeLive),
     Mario(crate::mario::session::MarioLive),
+    Cryomancer(crate::cryomancer::CryomancerLive),
 }
 
 impl ActiveGame {
@@ -193,6 +196,7 @@ impl ActiveGame {
             Self::BloodMoon(l) => l.stamp(),
             Self::FissureBlade(l) => l.stamp(),
             Self::Mario(l) => l.stamp(),
+            Self::Cryomancer(l) => l.stamp(),
             Self::None => 0,
         }
     }
@@ -434,6 +438,18 @@ impl GamesHost {
         }
     }
 
+    pub fn set_cryomancer_save(&mut self, save: crate::cryomancer::CryomancerSaveData) {
+        self.persisted.cryomancer = save;
+    }
+
+    pub fn take_pending_cryomancer_save(&mut self) -> Option<crate::cryomancer::CryomancerSaveData> {
+        if let ActiveGame::Cryomancer(live) = &mut self.active {
+            let save = live.take_pending_save()?;
+            self.persisted.cryomancer = save;
+            Some(save)
+        } else { None }
+    }
+
     /// Feed one game's persisted data (loaded from flash at startup, or
     /// after a profile switch) into the matching slot. The one entry
     /// point the display task needs, regardless of which game the data
@@ -454,6 +470,7 @@ impl GamesHost {
             PendingGameData::BloodMoonSave(v) => self.set_blood_moon_save(v),
             PendingGameData::FissureBladeSave(v) => self.set_fissure_blade_save(v),
             PendingGameData::Pico2048Settings(v) => self.set_pico2048_settings(v),
+            PendingGameData::CryomancerSave(v) => self.set_cryomancer_save(v),
         }
     }
 
@@ -498,6 +515,9 @@ impl GamesHost {
         }
         if let Some(v) = self.take_pending_fissure_blade_save() {
             return Some(PendingGameData::FissureBladeSave(v));
+        }
+        if let Some(v) = self.take_pending_cryomancer_save() {
+            return Some(PendingGameData::CryomancerSave(v));
         }
         if let Some(v) = self.take_pending_pico2048_settings() {
             return Some(PendingGameData::Pico2048Settings(v));
@@ -622,6 +642,9 @@ impl GamesHost {
                 now_ms,
                 &self.persisted.mario,
             )),
+            GameId::Cryomancer => ActiveGame::Cryomancer(crate::cryomancer::CryomancerLive::new(
+                &self.persisted.cryomancer,
+            )),
         };
         // `BalmungLive::start` must run through a `&mut` reference into
         // `self.active`'s already-final location, never on a local
@@ -661,6 +684,7 @@ impl GamesHost {
             ActiveGame::BloodMoon(live) => live.is_frozen(),
             ActiveGame::FissureBlade(live) => live.is_frozen(),
             ActiveGame::Mario(live) => live.is_frozen(),
+            ActiveGame::Cryomancer(live) => live.is_frozen(),
             ActiveGame::None => false,
         }
     }
@@ -684,6 +708,7 @@ impl GamesHost {
             ActiveGame::BloodMoon(live) => live.visual_key(now_ms),
             ActiveGame::FissureBlade(live) => live.visual_key(now_ms),
             ActiveGame::Mario(live) => live.visual_key(now_ms),
+            ActiveGame::Cryomancer(live) => live.visual_key(now_ms),
             ActiveGame::None => 0,
         }
     }
@@ -709,7 +734,8 @@ impl GamesHost {
             | ActiveGame::PicoZelda(_)
             | ActiveGame::BloodMoon(_)
             | ActiveGame::FissureBlade(_)
-            | ActiveGame::Mario(_) => {
+            | ActiveGame::Mario(_)
+            | ActiveGame::Cryomancer(_) => {
                 let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
                 (geo.origin_y, geo.origin_y + geo.scaled_h)
             }
@@ -776,6 +802,7 @@ impl GamesHost {
             ActiveGame::BloodMoon(live) => live.handle_input(c),
             ActiveGame::FissureBlade(live) => live.handle_input(c),
             ActiveGame::Mario(live) => live.handle_input(c),
+            ActiveGame::Cryomancer(live) => live.handle_input(c),
             ActiveGame::None => UpdateOutput {
                 redraw: false,
                 request: HostRequest::None,
@@ -831,6 +858,7 @@ impl GamesHost {
             ActiveGame::BloodMoon(live) => live.tick(now_ms),
             ActiveGame::FissureBlade(live) => live.tick(now_ms),
             ActiveGame::Mario(live) => live.tick(now_ms),
+            ActiveGame::Cryomancer(live) => live.tick(now_ms, &mut self.persisted.cryomancer),
             ActiveGame::None => HostRequest::None,
         };
         if self.active.game_stamp() != stamp_before {
@@ -1214,6 +1242,18 @@ impl GamesHost {
                 live.draw(target);
                 Some((geo.origin_y, geo.origin_y + geo.scaled_h))
             }
+            ActiveGame::Cryomancer(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                if needs_full_repaint {
+                    draw_letterbox_borders(dst, stride_px, display_w, display_h, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h);
+                }
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst, stride_px, origin_x: geo.origin_x, origin_y: geo.origin_y,
+                    scale: geo.scale, crop_x: geo.crop_x, native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                Some((geo.origin_y, geo.origin_y + geo.scaled_h))
+            }
             _ => None,
         }
     }
@@ -1574,6 +1614,16 @@ impl GamesHost {
                     scale: geo.scale,
                     crop_x: geo.crop_x,
                     native_h: crate::pico8::renderer::NATIVE_H,
+                };
+                live.draw(target);
+                true
+            }
+            ActiveGame::Cryomancer(live) => {
+                let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+                draw_letterbox_borders_windowed(dst, stride_px, strip_height, window_y0, display_w, geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h);
+                let target = crate::pico8::renderer::ScreenTarget {
+                    buf: dst, stride_px, origin_x: geo.origin_x, origin_y: geo.origin_y - window_y0,
+                    scale: geo.scale, crop_x: geo.crop_x, native_h: crate::pico8::renderer::NATIVE_H,
                 };
                 live.draw(target);
                 true
