@@ -5,8 +5,6 @@
 //! UI version of `games` (the games list) — see `common`'s module
 //! doc for the shared mechanics this delegates to.
 
-use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use supren_games::GameId;
 
 use crate::ui::display::RawPixelBytes;
@@ -55,32 +53,6 @@ pub const DESTINATIONS: [GameId; ITEM_COUNT - 1] = [
     GameId::Cryomancer,
 ];
 
-#[allow(clippy::too_many_arguments)]
-pub fn render<D>(
-    display: &mut D,
-    glyph_cache: &mut common::GlyphCache,
-    position_scaled: i32,
-    bounce_position_scaled: i32,
-    selected: usize,
-    force_full: bool,
-) -> (i32, i32)
-where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
-{
-    common::render_list(
-        display,
-        glyph_cache,
-        "GAMES",
-        &LABELS,
-        position_scaled,
-        bounce_position_scaled,
-        selected,
-        force_full,
-    )
-}
-
-/// Real strip/DMA-window entry point (rendering overhaul's literal
-/// Phase 5) — see `common::render_list_strip`'s doc comment.
 #[allow(clippy::too_many_arguments)]
 pub fn render_strip<D>(
     display: &mut D,

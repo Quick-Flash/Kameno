@@ -78,10 +78,6 @@ impl MenuSystem {
         self.current_page = self.from_page;
     }
 
-    /// Page to return to when the user selects "Back" on the menu.
-    pub fn from_page(&self) -> MenuState {
-        self.from_page
-    }
 }
 
 impl Default for MenuSystem {

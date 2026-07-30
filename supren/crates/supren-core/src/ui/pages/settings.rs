@@ -20,8 +20,6 @@
 
 use core::fmt::Write as _;
 
-use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use heapless::String;
 
 use crate::ui::display::RawPixelBytes;
@@ -39,9 +37,8 @@ pub const SWITCH_PROFILE_INDEX: usize = 2;
 
 /// Which `MenuState` each item navigates to. `SWITCH_PROFILE_INDEX`'s
 /// entry is an unused placeholder (see its own doc comment). Unlike
-/// `nav_menu`, `Back` here has a fixed destination
-/// (`MenuState::Menu`) — matches `settings::render`'s own `Back` button,
-/// which doesn't use `MenuSystem::from_page()` either.
+/// `nav_menu`, `Back` here has a fixed destination (`MenuState::Menu`) —
+/// matches `settings::render`'s own `Back` button.
 pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
     MenuState::SettingsGroup(0),
     MenuState::SettingsGroup(1),
@@ -49,47 +46,6 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
     MenuState::SettingsGroup(3),
     MenuState::Menu,
 ];
-
-#[allow(clippy::too_many_arguments)]
-pub fn render<D>(
-    display: &mut D,
-    glyph_cache: &mut common::GlyphCache,
-    position_scaled: i32,
-    bounce_position_scaled: i32,
-    selected: usize,
-    active_profile_idx: u8,
-    active_profile_name: &str,
-    force_full: bool,
-) -> (i32, i32)
-where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
-{
-    let mut profile_label: String<48> = String::new();
-    if active_profile_name.is_empty() {
-        let _ = write!(profile_label, "Profile #{}", active_profile_idx);
-    } else {
-        let _ = write!(profile_label, "Profile: {}", active_profile_name);
-    }
-
-    let labels: [&str; ITEM_COUNT] = [
-        "Global",
-        &profile_label,
-        "Switch Profile",
-        "Hardware",
-        "Back",
-    ];
-
-    common::render_list(
-        display,
-        glyph_cache,
-        "SETTINGS",
-        &labels,
-        position_scaled,
-        bounce_position_scaled,
-        selected,
-        force_full,
-    )
-}
 
 /// Real strip/DMA-window entry point (rendering overhaul's literal
 /// Phase 5) — see `common::render_list_strip`'s doc comment.

@@ -10,66 +10,12 @@ use embedded_graphics::text::{Alignment, Text};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use lcd_async::raw_framebuf::RawFrameBuf;
-use matrix_gui::prelude::*;
 use multi_mono_font::MultiMonoTextStyle;
 
 use crate::ui::calibration::{CalibrationStep, CalibrationWizard};
 use crate::ui::display::{
     ACCENT_TITLE, BODY_FONT, DISPLAY_WIDTH, RawPixelBytes, TITLE_FONT, TOKYO_BG, TOKYO_FG,
-    panel_bg_style,
 };
-
-matrix_gui::free_form_region!(RegionId, (TITLE, 0, 4, 240, 24), (BODY, 4, 40, 232, 270),);
-
-pub fn render<D>(ui: &mut Ui<'_, D, Rgb565>, wizard: Option<&CalibrationWizard>)
-where
-    D: DrawTarget<Color = Rgb565>,
-{
-    // Title is static — draw once per buffer.
-    ui.lazy_draw(TITLE.id(), |ui| {
-        ui.add(
-            Label::new(TITLE, "CALIBRATE")
-                .with_font(TITLE_FONT)
-                .with_align(HorizontalAlign::Center)
-                .with_color(ACCENT_TITLE),
-        )
-    });
-
-    let Some(w) = wizard else {
-        return;
-    };
-
-    let mut body: String<256> = String::new();
-
-    if w.settling {
-        let _ = writeln!(body, "DON'T PRESS");
-        let _ = writeln!(body, "ANYTHING");
-        let _ = writeln!(body);
-        let _ = writeln!(body, "Learning");
-        let _ = writeln!(body, "resting state");
-    } else {
-        let _ = writeln!(
-            body,
-            "Step {} / {}",
-            w.step.index() + 1,
-            CalibrationStep::TOTAL
-        );
-        let _ = writeln!(body);
-
-        let (action, name) = w.step.prompt();
-        let _ = writeln!(body, "{action}");
-        let _ = writeln!(body, "{name}");
-    }
-
-    ui.draw(&BODY.rectangle().into_styled(panel_bg_style()))
-        .ok();
-    ui.add(
-        PlainText::new(BODY, &body)
-            .with_font(BODY_FONT)
-            .with_align(HorizontalAlign::Center)
-            .with_padding(4, 0),
-    );
-}
 
 /// Strip-mode entry point (rendering overhaul Phase 9): renders the
 /// calibration page into a small window-sized buffer. Same RawFrameBuf
