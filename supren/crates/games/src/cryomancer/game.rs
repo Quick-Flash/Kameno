@@ -317,7 +317,7 @@ impl CryomancerGame {
             return 1;
         }
         (1..=LEVEL_COUNT)
-            .find(|&level| save.best_actions[level] == 0 && level <= save.level_max())
+            .find(|&level| save.best_actions[level] == 0)
             .unwrap_or(1)
     }
 
@@ -527,36 +527,30 @@ impl CryomancerGame {
             self.update_enemies();
         }
         self.update_player_visual();
+        self.enemy_alive = self.enemies_remaining();
         if self.player_wait == 0 {
-            if self.boss_life == 0 && self.player_state != PlayerState::Clear {
-                self.check_clear();
+            // Cart order: finish an in-progress clear, then test for a fresh
+            // clear, and only then handle death. Clear deliberately beats
+            // miss/falling, so dying on the same frame the last enemy dies
+            // completes the level instead of rewinding it.
+            if self.player_state == PlayerState::Clear {
+                if save.completed_levels() != LEVEL_COUNT {
+                    self.level = self.first_incomplete(save);
+                }
+                self.select_start(save);
+            } else if self.enemy_alive == 0 {
+                self.enter_clear();
+            } else if matches!(self.player_state, PlayerState::Falling | PlayerState::Miss) {
+                self.player_state = PlayerState::Idle;
+                if self.level_undoable {
+                    self.undo_pending = true;
+                    death_recovery = true;
+                } else {
+                    self.player_down = true;
+                }
+            } else if !(self.player_state == PlayerState::Moving && self.player_move_active) {
+                self.player_state = PlayerState::Idle;
             }
-            match self.player_state {
-                PlayerState::Moving if !self.player_move_active => {
-                    self.player_state = PlayerState::Idle
-                }
-                PlayerState::Kick => self.player_state = PlayerState::Idle,
-                PlayerState::Magic => self.player_state = PlayerState::Idle,
-                PlayerState::Falling | PlayerState::Miss => {
-                    self.player_state = PlayerState::Idle;
-                    if self.level_undoable {
-                        self.undo_pending = true;
-                        death_recovery = true;
-                    } else {
-                        self.player_down = true;
-                    }
-                }
-                PlayerState::Clear => {
-                    if save.completed_levels() != LEVEL_COUNT {
-                        self.level = self.first_incomplete(save);
-                    }
-                    self.select_start(save);
-                }
-                _ => {}
-            }
-        }
-        if self.player_state == PlayerState::Start && self.player_wait == 0 {
-            self.player_state = PlayerState::Idle;
         }
         if self.player_state == PlayerState::Kick && self.player_wait == 2 {
             self.start_kick_object();
@@ -574,7 +568,7 @@ impl CryomancerGame {
             && self.player_wait == 0
             && !self.player_down
         {
-            if self.button(5) && self.undo.len() < MAX_UNDO {
+            if self.button(5) && (self.level_actions as usize) < MAX_UNDO {
                 self.magic_ready = true;
                 if let Some(dir) = self.direction() {
                     self.facing = dir;
@@ -599,9 +593,6 @@ impl CryomancerGame {
             } else if self.button_pressed(4) {
                 self.select_start(save);
             }
-        }
-        if !death_recovery {
-            self.check_player_hazards();
         }
         if self.object_state == ObjectState::Moving {
             self.update_object();
@@ -843,7 +834,6 @@ impl CryomancerGame {
             self.player_state = PlayerState::Kick;
             self.player_wait = 8;
             self.level_actions = self.level_actions.saturating_add(1);
-            self.check_clear();
             return;
         }
         if self.is_wall(nx, ny) {
@@ -879,7 +869,6 @@ impl CryomancerGame {
             self.player_wait = 6;
         }
         self.level_actions = self.level_actions.saturating_add(1);
-        self.check_clear();
     }
 
     fn update_player_visual(&mut self) {
@@ -945,7 +934,6 @@ impl CryomancerGame {
         );
         self.level_actions = self.level_actions.saturating_add(1);
         self.queue_sfx(if removing { 1 } else { 0 });
-        self.check_clear();
     }
 
     fn check_player_hazards(&mut self) {
@@ -1136,7 +1124,6 @@ impl CryomancerGame {
             self.object_state = ObjectState::Steam;
             self.object_timer = 12;
             self.player_wait = 0;
-            self.check_clear();
         } else if self.is_hole(x, y) {
             self.object_state = ObjectState::Falling;
             self.object_timer = 12;
@@ -1179,26 +1166,27 @@ impl CryomancerGame {
         self.player_wait = 0;
     }
 
-    fn check_clear(&mut self) {
-        self.enemy_alive = self.enemies[..self.enemy_count]
+    /// Cart `game_enemycount`, recounted in `devil_draw` every frame: living
+    /// non-bili enemies, forced to zero once the level 31 boss is down.
+    fn enemies_remaining(&self) -> usize {
+        if self.boss_life == 0 {
+            return 0;
+        }
+        self.enemies[..self.enemy_count]
             .iter()
-            .filter(|e| {
-                e.state != EnemyState::Dead
-                    && e.kind != EnemyType::Bili
-                    && (e.kind != EnemyType::Boss || self.boss_life != 0)
-            })
-            .count();
-        if self.enemy_alive == 0 && self.player_state != PlayerState::Clear {
-            let best = self.best_actions[self.level - 1];
-            self.player_state = PlayerState::Clear;
-            self.player_wait = 70;
-            self.level_complete = best == 0;
-            self.new_best = !(best > 1 && best <= self.level_actions);
-            self.queue_music(-1, 0, 0);
-            if self.level_complete || self.new_best {
-                self.queue_sfx(56);
-            }
-            self.queue_sfx(8);
+            .filter(|e| e.state != EnemyState::Dead && e.kind != EnemyType::Bili)
+            .count()
+    }
+
+    fn enter_clear(&mut self) {
+        let best = self.best_actions[self.level - 1];
+        self.player_state = PlayerState::Clear;
+        self.player_wait = 70;
+        self.level_complete = best == 0;
+        self.new_best = !(best > 1 && best <= self.level_actions);
+        self.queue_music(-1, 0, 0);
+        if self.level_complete || self.new_best {
+            self.queue_sfx(56);
         }
     }
 
@@ -2119,6 +2107,14 @@ impl CryomancerGame {
                     false,
                 ),
                 PlayerState::Clear => {
+                    // Cart: `if (game_fcount%18)/9 == 1 then sfx"8" end`,
+                    // inside the draw. It re-triggers on every frame of the
+                    // second half of the cycle; firing once per cycle at the
+                    // flip gives the same audible sparkle without queueing
+                    // nine copies of it.
+                    if self.animate_this_draw && self.frame % 18 == 9 {
+                        self.queue_sfx(8);
+                    }
                     p.spr(87 + (self.frame as i32 % 18) / 9, px, py, 1, 1, flip, false)
                 }
                 _ if self.magic_ready => p.spr(83, px, py, 1, 1, flip, false),
@@ -2192,7 +2188,7 @@ impl CryomancerGame {
                 p.print_outlined("hold X >", 1, 122, 6, 0);
             }
             if !is_boss(self.level) || self.completed[self.level - 1] {
-                let color = if self.undo.is_empty() || !self.level_undoable {
+                let color = if self.level_actions == 0 || !self.level_undoable {
                     5
                 } else if self.button(4) && !self.button(5) {
                     9
@@ -2200,7 +2196,7 @@ impl CryomancerGame {
                     6
                 };
                 if self.completed[self.level - 1] {
-                    let count = self.undo.len();
+                    let count = self.level_actions as usize;
                     let width = 10 + digit_count(count);
                     let x = 128 - (width + 1) * 4;
                     p.print_outlined("O undo(", x, 122, color, 0);
@@ -2997,6 +2993,49 @@ mod tests {
         game.set_tile(tx as usize, ty as usize, 48);
         game.use_magic(&mut save);
         assert_eq!(game.tile(tx as usize, ty as usize), 2, "melt must succeed");
+    }
+
+    #[test]
+    fn level_clears_when_the_last_enemy_dies_outside_an_action() {
+        // A fixed spirit dies in update_enemies once its tile becomes 2. No
+        // move/magic/object runs on that frame, so a clear test hung off
+        // those actions alone would never fire.
+        let mut save = CryomancerSaveData::new_game();
+        let mut game = CryomancerGame::new(&save);
+        game.level_start(false);
+        game.player_state = PlayerState::Idle;
+        game.player_wait = 0;
+        for index in 0..game.enemy_count {
+            let (x, y) = (game.enemies[index].x, game.enemies[index].y);
+            game.enemies[index].state = EnemyState::Fixed;
+            game.set_tile(x as usize, y as usize, 2);
+        }
+        game.set_buttons(0);
+        game.tick(&mut save);
+        assert_eq!(game.enemy_alive, 0);
+        game.tick(&mut save);
+        assert_eq!(game.player_state, PlayerState::Clear);
+    }
+
+    #[test]
+    fn clear_takes_priority_over_a_death_on_the_same_frame() {
+        // Cart tests game_enemycount before the miss/falling branch.
+        let mut save = CryomancerSaveData::new_game();
+        let mut game = CryomancerGame::new(&save);
+        game.level_start(false);
+        for index in 0..game.enemy_count {
+            // Clear the spawn tile too, or update_enemies revives a Dead
+            // spirit still sitting on tile 3, exactly as the cart does.
+            let (x, y) = (game.enemies[index].x, game.enemies[index].y);
+            game.enemies[index].state = EnemyState::Dead;
+            game.set_tile(x as usize, y as usize, 2);
+        }
+        game.player_state = PlayerState::Falling;
+        game.player_wait = 0;
+        game.tick(&mut save);
+        assert_eq!(game.player_state, PlayerState::Clear);
+        assert!(!game.player_down);
+        assert!(!game.undo_pending, "death must not rewind on a clearing frame");
     }
 
     #[test]
