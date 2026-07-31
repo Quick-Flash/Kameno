@@ -15,12 +15,12 @@
 //! outside `CelesteGame`.
 
 use crate::GameId;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::CelesteGame;
 
-impl GamePlugin for CelesteGame {
+impl CoreGame for CelesteGame {
     const ID: GameId = GameId::Celeste;
     type Options = ();
 

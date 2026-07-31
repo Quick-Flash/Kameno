@@ -127,3 +127,68 @@ impl CryomancerLive {
         self.game.draw(&mut screen);
     }
 }
+
+impl crate::plugin::GamePlugin for CryomancerLive {
+    const DISPLAY_NAME: &'static str = "Cryomancer";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"CRYOMANCER",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = CryomancerSaveData;
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        let _ = ctx;
+        CryomancerLive::new(&data.save)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let out = CryomancerLive::handle_input(self, c);
+        let _ = data;
+        let req = match out.request {
+            HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        CryomancerLive::tick(self, now_ms, &mut data.save);
+        if CryomancerLive::take_pending_save(self).is_some() {
+            data.mark_save_dirty();
+        }
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        CryomancerLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        CryomancerLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        CryomancerLive::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+    }
+}

@@ -1662,3 +1662,74 @@ mod tests {
         }
     }
 }
+
+impl crate::plugin::GamePlugin for ArdyniaLive {
+    const DISPLAY_NAME: &'static str = "Ardynia";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"ARDYNIA",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = ArdyniaSaveData;
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        ArdyniaLive::new(&data.save, ctx.now_ms)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let out = ArdyniaLive::handle_input(self, c);
+        if let Some(save) = ArdyniaLive::take_pending_save(self) {
+            data.save = save;
+            data.mark_save_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let req = ArdyniaLive::tick(self, now_ms);
+        if let Some(save) = ArdyniaLive::take_pending_save(self) {
+            data.save = save;
+            data.mark_save_dirty();
+        }
+        match req {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        ArdyniaLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        ArdyniaLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        ArdyniaLive::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = super::render::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+    }
+}

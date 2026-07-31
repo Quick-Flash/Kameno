@@ -15,7 +15,7 @@
 //! push a boot-time flash load into otherwise.
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 
 use super::{ArduventureGame, ArduventureSaveSlots};
 
@@ -102,7 +102,7 @@ impl ArduventureLive {
     // ── Input / tick ─────────────────────────────────────────────────
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        let (changed, _request) = GamePlugin::handle_input(&mut self.game, c);
+        let (changed, _request) = CoreGame::handle_input(&mut self.game, c);
         UpdateOutput {
             redraw: changed,
             request: HostRequest::None,
@@ -110,9 +110,9 @@ impl ArduventureLive {
     }
 
     /// Arduventure's own in-game menu confirms "Exit" here (not on input) —
-    /// see `GamePlugin::tick`'s `take_exit_request` check.
+    /// see `CoreGame::tick`'s `take_exit_request` check.
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
-        let (_changed, req) = GamePlugin::tick(&mut self.game, now_ms);
+        let (_changed, req) = CoreGame::tick(&mut self.game, now_ms);
         if matches!(req, GameRequest::Quit) {
             HostRequest::Quit
         } else {
@@ -181,5 +181,75 @@ mod render_impl {
                 .blit_to_rgb565(dst, stride_px, origin_x, origin_y, scale, fg, bg);
             native_dirty
         }
+    }
+}
+
+impl crate::plugin::GamePlugin for ArduventureLive {
+    const DISPLAY_NAME: &'static str = "Arduventure";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"ARDUVENTURE",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = ArduventureSaveSlots;
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        let _ = ctx;
+        ArduventureLive::new(&data.save)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let out = ArduventureLive::handle_input(self, c);
+        if ArduventureLive::take_pending_saves(self, &mut data.save).is_some() {
+            data.mark_save_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let req = ArduventureLive::tick(self, now_ms);
+        if ArduventureLive::take_pending_saves(self, &mut data.save).is_some() {
+            data.mark_save_dirty();
+        }
+        match req {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        ArduventureLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        ArduventureLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        ArduventureLive::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
     }
 }

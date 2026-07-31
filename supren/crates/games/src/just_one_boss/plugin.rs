@@ -11,12 +11,12 @@
 //! by `advance()` which gates on wall-clock time (30 FPS).
 
 use crate::GameId;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::JustOneBossGame;
 
-impl GamePlugin for JustOneBossGame {
+impl CoreGame for JustOneBossGame {
     const ID: GameId = GameId::JustOneBoss;
     type Options = ();
 

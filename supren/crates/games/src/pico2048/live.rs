@@ -261,3 +261,97 @@ impl Pico2048Live {
         }
     }
 }
+
+// ── impl GamePlugin for Pico2048Live ──────────────────────────────────
+
+impl crate::plugin::GamePlugin for Pico2048Live {
+    const DISPLAY_NAME: &'static str = "2048";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"2048",
+        sub_unit: "pts",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[
+        crate::MenuItemKind::Start,
+        crate::MenuItemKind::Options,
+        crate::MenuItemKind::Scores,
+    ];
+
+    type Options = super::settings::Pico2048Settings;
+    type Scores = crate::scores::HighScores;
+    type Save = ();
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        let high_score = data.scores.entries[0].score;
+        Pico2048Live::new(high_score, ctx.seed, data.options.val)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let mut p = crate::game2048::session::Game2048Persisted {
+            scores: data.scores,
+            pending_score: None,
+            settings: data.options.val,
+            pending_settings: None,
+        };
+        let out = Pico2048Live::handle_input(self, c, &mut p);
+        data.options.val = p.settings;
+        if p.take_pending_settings().is_some() {
+            data.options.persist();
+        }
+        if p.pending_score.map(|(_, c)| c).unwrap_or(false) {
+            data.scores = p.scores;
+            data.mark_scores_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let mut p = crate::game2048::session::Game2048Persisted {
+            scores: data.scores,
+            pending_score: None,
+            settings: data.options.val,
+            pending_settings: None,
+        };
+        let req = Pico2048Live::tick(self, now_ms, &mut p);
+        if p.pending_score.map(|(_, c)| c).unwrap_or(false) {
+            data.scores = p.scores;
+            data.mark_scores_dirty();
+        }
+        match req {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        Pico2048Live::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        Pico2048Live::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        self.game.clock
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+    }
+}

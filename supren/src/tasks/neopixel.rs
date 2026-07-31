@@ -13,9 +13,6 @@ use task_runtime::task_handle::TaskHandle;
 pub static LED_COLOR: Signal<CriticalSectionRawMutex, LedColor> = Signal::new();
 pub static LED_BRIGHTNESS: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
-/// NeoPixel task. The PIO/DMA driver (including the runtime-selected data pin) is
-/// constructed in the board's `init_and_spawn` and handed in already type-erased, so
-/// this task is not generic over the pin set.
 #[embassy_executor::task]
 pub async fn neopixel_task(handle: &'static TaskHandle, mut ws2812: AnyWs2812) {
     let mut brightness: u8 = 25;

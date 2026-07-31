@@ -9,10 +9,7 @@ use crate::boards::{
 };
 use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
-use crate::tasks::storage::{
-    CACHE_UPDATE_COUNT, SPRINT_SCORES_KEY, game_scores_key, get_cached_app_cache, load_value,
-    try_queue_flash_write,
-};
+use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
@@ -109,15 +106,11 @@ pub async fn display_task(
 
     renderer.set_descriptor_table(all_setting_descriptors());
 
-    // Score tables live under their own flash keys (one per game), outside
-    // the settings registry. Loaded lazily on the first event-loop pass below
-    // rather than here — same runtime context as the profile-name flash
-    // reads. (An init load was once suspected of a boot hard fault; the true
-    // cause turned out to be a codegen-units=1 miscompile — see the root
-    // Cargo.toml — but the lazy load is harmless and keeps task init lean.)
-    let mut game_scores = [supren_games::HighScores::default(); supren_games::GameId::COUNT];
-    let mut sprint_scores = supren_games::SprintScores::default();
-    let mut high_scores_loaded = false;
+    // Game-data (options, scores, saves) live under their own flash keys
+    // outside the settings registry. Loaded lazily on the first event-loop
+    // pass below; the callback feeds each PendingGameData directly into the
+    // renderer without a large intermediate stack allocation.
+    let mut game_data_loaded = false;
 
     let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
     let mut settings = get_cached_global_settings();
@@ -230,27 +223,12 @@ pub async fn display_task(
             renderer.update_profile_names(&names);
         }
 
-        if !high_scores_loaded {
-            high_scores_loaded = true;
-            game_scores = crate::tasks::storage::load_all_high_scores().await;
-            for game in supren_games::GameId::ALL {
-                renderer.set_high_scores(game, game_scores[game.index()]);
-            }
-            for data in crate::tasks::storage::load_all_pending_game_data().await {
-                renderer.load_game_data(data);
-            }
-            sprint_scores = load_value(SPRINT_SCORES_KEY).await.unwrap_or_default();
-            renderer.set_sprint_scores(sprint_scores);
-        }
-
-        if let Some(entry) = renderer.take_pending_sprint()
-            && sprint_scores.submit(entry)
-        {
-            match try_queue_flash_write(SPRINT_SCORES_KEY, &sprint_scores) {
-                Ok(()) => defmt::info!("sprint time {} queued for flash", entry.time_ms),
-                Err(e) => defmt::warn!("sprint save failed: {:?}", defmt::Debug2Format(&e)),
-            }
-            renderer.set_sprint_scores(sprint_scores);
+        if !game_data_loaded {
+            game_data_loaded = true;
+            crate::tasks::storage::load_game_data_into(|key, bytes| {
+                renderer.apply_game_data_bytes(key, bytes);
+            })
+            .await;
         }
 
         while let Some(data) = renderer.take_next_pending_game_data() {
@@ -259,19 +237,7 @@ pub async fn display_task(
             }
         }
 
-        if let Some((game, entry)) = renderer.take_pending_score()
-            && game_scores[game.index()].submit(entry)
-        {
-            if let Some(key) = game_scores_key(game) {
-                match try_queue_flash_write(key, &game_scores[game.index()]) {
-                    Ok(()) => defmt::info!("high score {} queued for flash", entry.score),
-                    Err(e) => {
-                        defmt::warn!("high score save failed: {:?}", defmt::Debug2Format(&e))
-                    }
-                }
-            }
-            renderer.set_high_scores(game, game_scores[game.index()]);
-        }
+        // Scores are now flushed via take_next_pending_game_data() above.
 
         if let Some(result) = renderer.take_calib_result() {
             let ui = result.ui;

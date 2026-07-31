@@ -12,17 +12,12 @@ use embassy_time::{Duration, Instant, Timer};
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-/// DFPlayer Mini task. The UART and the busy sense line are constructed in the
-/// board's `init_and_spawn` (physical pins chosen at runtime from the stored
-/// hardware settings) and handed in already type-erased, so this task is not
-/// generic over the pin set.
 #[embassy_executor::task]
 pub async fn dfplayer_task(
     handle: &'static TaskHandle,
     mut uart: BufferedUart,
     _busy: Input<'static>,
 ) {
-    // now we can create the DFPlayer Mini instance. See driver documentation for more information on the parameters.
     let feedback_enable = true;
     let timeout_ms = 1000;
     let reset_duration_override = None;
@@ -40,7 +35,6 @@ pub async fn dfplayer_task(
         }
     }
 
-    // Create the DFPlayer Mini instance, handing in the UART instance and the TimeSource implementation as well as the other parameters.
     let mut dfplayer = match DfPlayer::new(
         &mut uart,
         feedback_enable,

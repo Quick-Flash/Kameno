@@ -8,7 +8,7 @@
 
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
-use crate::plugin::{GameControls, GamePlugin};
+use crate::plugin::{CoreGame, GameControls};
 use crate::pico8::renderer::{Pico8Screen, ScreenTarget};
 
 use super::MarioGame;
@@ -49,7 +49,7 @@ impl MarioLive {
     }
 
     pub fn visual_key(&self, now_ms: u64) -> u64 {
-        GamePlugin::visual_key(&self.game, now_ms)
+        CoreGame::visual_key(&self.game, now_ms)
     }
 
     // ── Input ─────────────────────────────────────────────────────────
@@ -65,7 +65,7 @@ impl MarioLive {
             return UpdateOutput { redraw: true, request: HostRequest::None };
         }
 
-        let (changed, _) = GamePlugin::handle_input(&mut self.game, c);
+        let (changed, _) = CoreGame::handle_input(&mut self.game, c);
         UpdateOutput { redraw: changed, request: HostRequest::None }
     }
 
@@ -131,5 +131,71 @@ mod tests {
         c.start = ButtonAction::Pressed;
         live.handle_input(&c);
         assert!(!live.paused);
+    }
+}
+
+impl crate::plugin::GamePlugin for MarioLive {
+    const DISPLAY_NAME: &'static str = "Super Mario Bros";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"SUPER MARIO BROS",
+        sub_unit: "pts",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = ();
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        let _ = data;
+        MarioLive::new(ctx.now_ms, &MarioPersisted::default())
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let out = MarioLive::handle_input(self, c);
+        let _ = data;
+        let req = match out.request {
+            HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let req = MarioLive::tick(self, now_ms);
+        let _ = data;
+        match req {
+            HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            HostRequest::None => crate::plugin::GameRequest::None,
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        MarioLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        MarioLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        MarioLive::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
     }
 }

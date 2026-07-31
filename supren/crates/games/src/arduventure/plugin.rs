@@ -11,12 +11,12 @@
 //! the renderer because it interacts with framework-level save state.
 
 use crate::GameId;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::{ArduventureGame, ButtonState};
 
-impl GamePlugin for ArduventureGame {
+impl CoreGame for ArduventureGame {
     const ID: GameId = GameId::Arduventure;
     type Options = ();
 

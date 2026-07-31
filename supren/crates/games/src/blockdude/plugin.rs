@@ -6,7 +6,7 @@
 
 use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::{Action, BlockDude};
@@ -17,7 +17,7 @@ pub struct BlockDudeOptions {
     pub level: usize,
 }
 
-impl GamePlugin for BlockDude {
+impl CoreGame for BlockDude {
     const ID: GameId = GameId::BlockDude;
     type Options = BlockDudeOptions;
 

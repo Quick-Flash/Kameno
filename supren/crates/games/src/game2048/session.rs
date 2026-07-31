@@ -13,7 +13,7 @@
 use crate::game2048::Game2048;
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::plugin::{CoreGame, GameControls, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
 
@@ -123,7 +123,7 @@ impl Game2048Live {
     // ── Public queries ───────────────────────────────────────────────
 
     pub fn is_frozen(&self) -> bool {
-        self.game.as_ref().is_some_and(GamePlugin::is_frozen)
+        self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
     pub fn visual_key(&self, now_ms: u64) -> u64 {
@@ -131,7 +131,7 @@ impl Game2048Live {
             Page::Play => self
                 .game
                 .as_ref()
-                .map_or(0, |g| GamePlugin::visual_key(g, now_ms)),
+                .map_or(0, |g| CoreGame::visual_key(g, now_ms)),
             _ => 0,
         }
     }
@@ -200,7 +200,7 @@ impl Game2048Live {
             return HostRequest::None;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::handle_input(g, c);
+            CoreGame::handle_input(g, c);
         }
         HostRequest::None
     }
@@ -276,9 +276,9 @@ impl Game2048Live {
             return;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::tick(g, now_ms);
-            if GamePlugin::is_frozen(g)
-                && let Some(entry) = GamePlugin::take_game_over_score(g)
+            CoreGame::tick(g, now_ms);
+            if CoreGame::is_frozen(g)
+                && let Some(entry) = CoreGame::take_game_over_score(g)
             {
                 let score = entry.score;
                 if p.scores.would_place(score) {

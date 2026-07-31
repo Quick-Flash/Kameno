@@ -10,5 +10,5 @@ pub mod neopixel;
 pub mod storage;
 pub mod usb_serial;
 
-// Re-export commonly used types for convenience
+// Re-export commonly used types
 pub use main_loop::main_loop_task;

@@ -21,21 +21,6 @@
 //! hand-maintained: growing a struct or an array field grows its size
 //! automatically, with no re-measurement step to remember.
 //!
-//! `aligned(n)` mirrors the per-item flash overhead
-//! `ESTIMATED_STORAGE_USAGE`'s own macro-generated code applies (8 bytes
-//! of `sequential_storage` map overhead, then rounded up to a 4-byte
-//! word) — see `supren_core::settings`'s macro expansion — so this
-//! total is directly comparable to, and can be added onto, that one.
-const fn aligned(n: usize) -> usize {
-    const OVERHEAD: usize = 8;
-    const ALIGN: usize = 4;
-    (n + OVERHEAD).div_ceil(ALIGN) * ALIGN
-}
-
-const fn max(a: usize, b: usize) -> usize {
-    if a > b { a } else { b }
-}
-
 use postcard::experimental::max_size::MaxSize;
 
 use crate::ardynia::state::ArdyniaSaveData;
@@ -87,60 +72,15 @@ pub const PICO2048_SETTINGS_SIZE: usize = Pico2048Settings::POSTCARD_MAX_SIZE;
 /// `CryomancerSaveData` (`CRYOMANCER_SAVE_KEY`).
 pub const CRYOMANCER_SAVE_SIZE: usize = CryomancerSaveData::POSTCARD_MAX_SIZE;
 
-/// Sum of every game-data key's `aligned()` worst-case flash footprint —
-/// add this to `supren_core::settings::ESTIMATED_STORAGE_USAGE` for the
-/// real total persistent-flash usage estimate. `HighScores` counts 6
-/// times (one key per game that uses the shared high-score table); every
-/// other type counts once (one key each).
-pub const ESTIMATED_GAME_DATA_FLASH_USAGE: usize = aligned(HIGH_SCORES_SIZE) * 6
-    + aligned(TETRIS_OPTIONS_SIZE)
-    + aligned(SPRINT_SCORES_SIZE)
-    + aligned(SNAKE_OPTIONS_SIZE)
-    + aligned(UNCLEWORM_OPTIONS_SIZE)
-    + aligned(MINESWEEPER_OPTIONS_SIZE)
-    + aligned(BLOCKDUDE_PROGRESS_SIZE)
-    + aligned(CELESTE_SAVES_SIZE)
-    + aligned(ARDUVENTURE_SAVE_SIZE)
-    + aligned(CELESTE2_SAVES_SIZE)
-    + aligned(ARDYNIA_SAVE_SIZE)
-    + aligned(BALMUNG_SAVE_SIZE)
-    + aligned(PICOZELDA_SAVE_SIZE)
-    + aligned(BLOOD_MOON_SAVE_SIZE)
-    + aligned(FISSURE_BLADE_SAVE_SIZE)
-    + aligned(PICO2048_SETTINGS_SIZE)
-    + aligned(CRYOMANCER_SAVE_SIZE);
+/// Sum of every game-data key's `aligned()` worst-case flash footprint.
+/// Now generated automatically by `define_games!` in `crate::host`; this
+/// re-export keeps external callers (`supren`'s `tasks/storage.rs`)
+/// pointing at the same path without a breaking change.
+pub use crate::host::ESTIMATED_GAME_DATA_FLASH_USAGE;
 
-/// Largest single serialized size among all game-data entities — used by
-/// `supren`'s `tasks/storage.rs` to size its flash write scratch buffer
-/// (must be at least as big as the biggest thing ever written through it).
-/// Computed as an automatic max across every type above rather than a
-/// manually-picked "currently largest" constant, so it can never go stale
-/// the way a hand-picked pointer to one specific type's size previously did.
-pub const LARGEST_GAME_DATA_ENTITY_SIZE: usize = max(
-    max(
-        max(
-            max(HIGH_SCORES_SIZE, TETRIS_OPTIONS_SIZE),
-            max(SPRINT_SCORES_SIZE, SNAKE_OPTIONS_SIZE),
-        ),
-        max(
-            max(UNCLEWORM_OPTIONS_SIZE, MINESWEEPER_OPTIONS_SIZE),
-            max(BLOCKDUDE_PROGRESS_SIZE, CELESTE_SAVES_SIZE),
-        ),
-    ),
-    max(
-        max(
-            max(ARDUVENTURE_SAVE_SIZE, CELESTE2_SAVES_SIZE),
-            max(ARDYNIA_SAVE_SIZE, BALMUNG_SAVE_SIZE),
-        ),
-        max(
-            max(PICOZELDA_SAVE_SIZE, BLOOD_MOON_SAVE_SIZE),
-            max(
-                max(FISSURE_BLADE_SAVE_SIZE, PICO2048_SETTINGS_SIZE),
-                CRYOMANCER_SAVE_SIZE,
-            ),
-        ),
-    ),
-);
+/// Largest single serialized game-data entity — re-exported from the
+/// `define_games!`-generated constant in `crate::host`.
+pub use crate::host::LARGEST_GAME_DATA_ENTITY_SIZE;
 
 #[cfg(test)]
 mod tests {

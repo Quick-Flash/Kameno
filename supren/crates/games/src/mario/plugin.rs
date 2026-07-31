@@ -5,11 +5,11 @@
 //! GamePlugin implementation for the Mario port.
 
 use crate::GameId;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 
 use super::MarioGame;
 
-impl GamePlugin for MarioGame {
+impl CoreGame for MarioGame {
     const ID: GameId = GameId::Mario;
     type Options = ();
 

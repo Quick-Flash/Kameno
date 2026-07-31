@@ -10,7 +10,7 @@
 
 use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::options::TetrisOptions;
@@ -32,7 +32,7 @@ impl Default for TetrisSessionOptions {
     }
 }
 
-impl GamePlugin for TetrisSession {
+impl CoreGame for TetrisSession {
     const ID: GameId = GameId::Tetris;
     type Options = TetrisSessionOptions;
 

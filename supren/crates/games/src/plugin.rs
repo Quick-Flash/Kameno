@@ -2,11 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! GamePlugin trait — the universal contract every game implements.
+//! Game traits and shared data types.
 //!
-//! The framework (renderer) calls these methods instead of per-game match
-//! arms, enabling generic dispatch. Phase 3 implements Snake only; other
-//! games will be migrated in subsequent phases.
+//! [`CoreGame`]: Inner-game contract — implemented by the core gameplay
+//! type (e.g. `Snake`, `TetrisSession`). Handles input, ticking, and
+//! freeze/score detection for the gameplay loop only; no persistent state.
+//!
+//! [`GamePlugin`]: Outer-session contract — implemented by the `*Live`
+//! session wrapper (e.g. `SnakeLive`). Covers the full lifecycle including
+//! menus, options, scores, save data, and rendering. Generated dispatch in
+//! `define_games!` calls these methods; no per-game match arms needed.
+//!
+//! [`GameData<G>`]: Unified persistent-data container for a session type
+//! `G: GamePlugin`. Holds options (with snapshot/restore cancel semantics),
+//! scores, and save data — one instance per game in `PersistedGames`.
 
 use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction, RawButtons};
@@ -108,14 +117,16 @@ impl<T: Default> Default for IncrementalRedraw<T> {
     }
 }
 
-// ── The trait ────────────────────────────────────────────────────────
+// ── CoreGame — inner gameplay contract ───────────────────────────────
 
-/// The universal game contract.
+/// Inner gameplay contract — implemented by the core game type
+/// (e.g. `Snake`, `TetrisSession`).
 ///
-/// Each game implements this so the renderer can dispatch generically
-/// instead of maintaining per-game match arms for input handling,
-/// session creation, game-over flow, and (eventually) rendering.
-pub trait GamePlugin: Sized {
+/// Covers only the in-play gameplay loop: input, ticking, freeze/score
+/// detection. No persistent state — the outer `*Live` session wrapper owns
+/// options, scores, and save data via [`GameData`] and implements
+/// [`GamePlugin`].
+pub trait CoreGame: Sized {
     /// Unique identifier used by the framework for routing.
     const ID: GameId;
 
@@ -134,49 +145,233 @@ pub trait GamePlugin: Sized {
 
     /// Advance time-based state (gravity, timers, etc.). Called every
     /// frame with the current timestamp.
-    ///
-    /// Returns `(changed, request)`, same shape as `handle_input` — most
-    /// games only need `changed`; self-managed games (e.g. Arduventure's
-    /// own in-game "quit" menu) use `request` to ask the framework to
-    /// navigate away.
     fn tick(&mut self, now_ms: u64) -> (bool, GameRequest);
 
     /// Is the game in a frozen state (game over, sprint done, etc.)?
-    /// The framework uses this for shared post-game controls (retry / back).
     fn is_frozen(&self) -> bool;
 
     /// Compact fingerprint of visual state for render-gating.
-    /// The framework skips rendering when this hasn't changed.
     /// `now_ms` is the current wall-clock time for time-dependent
     /// components (e.g. Tetris blink/pulse, Minesweeper timer).
     fn visual_key(&self, now_ms: u64) -> u64;
 
     /// Extract the final score exactly once after game-over.
-    /// Called by `handle_game_endings` in the renderer.
     fn take_game_over_score(&mut self) -> Option<ScoreEntry>;
 }
 
-/// The subset of `GamePlugin` usable as a trait object (`&dyn GameFrame`).
-/// `GamePlugin` itself can't be: `new_session` returns `Self` and
-/// `Options` is a different concrete type per game, so there's no single
-/// `dyn GamePlugin` type spanning all 9 games. But the per-frame queries
-/// the shared renderer flow needs generically — "is this game frozen?",
-/// "has its visuals changed?" — take no `Self`-shaped arguments, so they
-/// can be. Every `GamePlugin` implementor gets this for free via the
-/// blanket impl below; nothing needs to implement it directly.
+/// The subset of [`CoreGame`] usable as a trait object (`&dyn GameFrame`).
+/// `CoreGame` itself can't be object-safe: `new_session` returns `Self`
+/// and `Options` differs per game. But the per-frame queries the renderer
+/// needs — frozen state, visual fingerprint — take no `Self`-shaped
+/// arguments, so they can be. Every `CoreGame` implementor gets this for
+/// free via the blanket impl; nothing needs to implement it directly.
 pub trait GameFrame {
-    /// See `GamePlugin::is_frozen`.
+    /// See [`CoreGame::is_frozen`].
     fn is_frozen(&self) -> bool;
-    /// See `GamePlugin::visual_key`.
+    /// See [`CoreGame::visual_key`].
     fn visual_key(&self, now_ms: u64) -> u64;
 }
 
-impl<T: GamePlugin> GameFrame for T {
+impl<T: CoreGame> GameFrame for T {
     fn is_frozen(&self) -> bool {
-        GamePlugin::is_frozen(self)
+        CoreGame::is_frozen(self)
     }
 
     fn visual_key(&self, now_ms: u64) -> u64 {
-        GamePlugin::visual_key(self, now_ms)
+        CoreGame::visual_key(self, now_ms)
     }
+}
+
+// ── DirtyRegions ─────────────────────────────────────────────────────
+
+/// Strip render regions that changed this frame. Each element is an
+/// optional `(top_y, bottom_y)` row band that the strip renderer must
+/// repaint. `None` entries are ignored. Three slots cover the common
+/// cases: head move, tail move, and a full-screen invalidation.
+pub type DirtyRegions = [Option<(i32, i32)>; 3];
+
+// ── GameData<G> ──────────────────────────────────────────────────────
+
+/// Unified persistent-data container for a session type `G: GamePlugin`.
+///
+/// Holds all three categories of per-game persisted state:
+/// - `options` — wrapped in [`Persisted`] for snapshot/restore cancel
+///   semantics in the options menu.
+/// - `scores` — high-score table or equivalent; written to flash when
+///   [`mark_scores_dirty`](Self::mark_scores_dirty) is called.
+/// - `save` — progress / save-slot data; written to flash when
+///   [`mark_save_dirty`](Self::mark_save_dirty) is called.
+///
+/// One `GameData<G>` lives in `PersistedGames` for every registered game
+/// regardless of which game is currently active, keeping all persisted
+/// state resident and available without a flash read on game entry.
+pub struct GameData<G: GamePlugin> {
+    /// Options with snapshot/restore cancel semantics.
+    pub options: crate::host::Persisted<G::Options>,
+    /// High-score table or equivalent.
+    pub scores: G::Scores,
+    /// Progress / save-slot data.
+    pub save: G::Save,
+    scores_dirty: bool,
+    save_dirty: bool,
+}
+
+impl<G: GamePlugin> Default for GameData<G> {
+    fn default() -> Self {
+        Self {
+            options: crate::host::Persisted::new(),
+            scores: G::Scores::default(),
+            save: G::Save::default(),
+            scores_dirty: false,
+            save_dirty: false,
+        }
+    }
+}
+
+impl<G: GamePlugin> GameData<G> {
+    /// Mark scores as needing a flash write. Call after updating
+    /// `self.scores` in place (e.g. via `scores.submit(entry)`).
+    pub fn mark_scores_dirty(&mut self) {
+        self.scores_dirty = true;
+    }
+
+    /// Mark save data as needing a flash write. Call after mutating
+    /// `self.save`.
+    pub fn mark_save_dirty(&mut self) {
+        self.save_dirty = true;
+    }
+
+    /// Take scores for flash persistence if dirty, clearing the flag.
+    pub fn take_scores_if_dirty(&mut self) -> Option<G::Scores>
+    where
+        G::Scores: Clone,
+    {
+        if self.scores_dirty {
+            self.scores_dirty = false;
+            Some(self.scores.clone())
+        } else {
+            None
+        }
+    }
+
+    /// Take save data for flash persistence if dirty, clearing the flag.
+    pub fn take_save_if_dirty(&mut self) -> Option<G::Save>
+    where
+        G::Save: Clone,
+    {
+        if self.save_dirty {
+            self.save_dirty = false;
+            Some(self.save.clone())
+        } else {
+            None
+        }
+    }
+}
+
+// ── GamePlugin — outer session contract ──────────────────────────────
+
+/// Outer session contract — implemented by the `*Live` session wrapper
+/// (e.g. `SnakeLive`, `TetrisLive`).
+///
+/// Covers the full game lifecycle: menus, options, gameplay, pause,
+/// scores, initials, save/load, and rendering. The `define_games!` macro
+/// generates `GamesHost` dispatch that calls these methods, eliminating
+/// all per-game match arms in the framework.
+///
+/// # Associated types
+///
+/// Use `()` for absent data categories — `()` serializes to 0 bytes in
+/// postcard, so phantom flash key slots are allocated but never written.
+pub trait GamePlugin: Sized {
+    /// UI display name, e.g. `"Snake"`.
+    const DISPLAY_NAME: &'static str;
+    /// Scores-page header and formatting metadata.
+    const SCORES_META: crate::ScoresMeta;
+    /// Start-menu row kinds. Empty slice for self-managed games (those
+    /// that go straight to their own title screen inside `GamePlay`).
+    const MENU_ITEMS: &'static [crate::MenuItemKind];
+
+    /// Per-game options (e.g. grid size, speed). `()` if none.
+    type Options: Copy + Default;
+    /// High-score table or equivalent. `()` if none.
+    type Scores: Clone + Default;
+    /// Save-slot / progress data. `()` if none.
+    type Save: Clone + Default;
+
+    /// Construct a new live session from context and persisted data.
+    /// Called by `enter_game` when the user enters this game.
+    fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self;
+
+    /// Optional post-construction hook — called once after `new_session`
+    /// for games that need a separate start step (replaces the Balmung
+    /// special-case in the old `enter_game`).
+    fn post_start(&mut self) {}
+
+    /// Process one frame of button/encoder input. Returns whether the
+    /// display needs updating and any framework-level action.
+    fn handle_input(
+        &mut self,
+        c: &GameControls,
+        data: &mut GameData<Self>,
+    ) -> (bool, GameRequest);
+
+    /// Advance time-based state for the current frame.
+    fn tick(&mut self, now_ms: u64, data: &mut GameData<Self>) -> GameRequest;
+
+    /// True when the session is in a frozen end-state (game over, sprint
+    /// complete, etc.) and awaiting a post-game action from the player.
+    fn is_frozen(&self) -> bool;
+
+    /// Compact fingerprint of visual state for render-gating.
+    /// The framework skips rendering when this hasn't changed between frames.
+    fn visual_key(&self, now_ms: u64) -> u64;
+
+    /// Monotonic frame/change counter incremented whenever game state
+    /// advances. The strip renderer uses this to detect dirty regions.
+    fn stamp(&self) -> u32;
+
+    /// The screen-row viewport that the game draws into, as `(first_row,
+    /// last_row_exclusive)` in display-pixel coordinates. `None` means the
+    /// game occupies the full screen (default).
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let _ = (display_w, display_h);
+        None
+    }
+
+    /// Which strip row bands changed this frame (for incremental repaints).
+    /// `display_h` is the physical screen height in pixels; used by games
+    /// whose viewport geometry depends on it. Default: no dirty-band info.
+    fn dirty_regions(&mut self, display_h: i32) -> DirtyRegions {
+        let _ = display_h;
+        [None, None, None]
+    }
+
+    /// True if the game requires a single (non-ping-pong) display buffer.
+    fn wants_single_buffer(&self) -> bool {
+        false
+    }
+
+    /// Render the current frame into a [`DrawTarget`]. Returns `true` when the
+    /// draw was handled, `false` for raw-framebuffer games (caller uses
+    /// [`draw_raw`](Self::draw_raw) instead). Default implementation returns
+    /// `false`, so raw-only games do not need to override this method.
+    fn draw<D>(
+        &mut self,
+        target: &mut D,
+        needs_full: bool,
+        back_idx: usize,
+        data: &GameData<Self>,
+    ) -> bool
+    where
+        D: embedded_graphics::draw_target::DrawTarget<
+                Color = embedded_graphics::pixelcolor::Rgb565,
+            > + supren_render::RawPixelBytes,
+    {
+        let _ = (target, needs_full, back_idx, data);
+        false
+    }
+
+    /// Render a single strip row into a raw framebuffer slice.
+    /// Default no-op for games that only use the `DrawTarget` path.
+    fn draw_raw(&self, _fb: &mut [u8], _strip: u8, _data: &GameData<Self>) {}
 }

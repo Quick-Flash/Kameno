@@ -361,3 +361,75 @@ mod tests {
         assert_eq!(live.game.save.maxhp, 3);
     }
 }
+
+impl crate::plugin::GamePlugin for PicoZeldaLive {
+    const DISPLAY_NAME: &'static str = "PicoZelda";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"PICOZELDA",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = game::PicoZeldaSaveData;
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        let _ = ctx;
+        PicoZeldaLive::new(&data.save)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let out = PicoZeldaLive::handle_input(self, c);
+        if let Some(save) = PicoZeldaLive::take_pending_save(self) {
+            data.save = save;
+            data.mark_save_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let req = PicoZeldaLive::tick(self, now_ms);
+        if let Some(save) = PicoZeldaLive::take_pending_save(self) {
+            data.save = save;
+            data.mark_save_dirty();
+        }
+        match req {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        PicoZeldaLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        PicoZeldaLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        PicoZeldaLive::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+    }
+}

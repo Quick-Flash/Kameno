@@ -10,7 +10,7 @@
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::pico8::renderer::Pico8Screen;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SaveUiMode};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SaveUiMode};
 
 use super::Celeste2Game;
 use super::save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
@@ -87,7 +87,7 @@ impl Celeste2Live {
     }
 
     pub fn visual_key(&self, now_ms: u64) -> u64 {
-        GamePlugin::visual_key(&self.game, now_ms)
+        CoreGame::visual_key(&self.game, now_ms)
     }
 
     // ── Input ────────────────────────────────────────────────────────
@@ -110,7 +110,7 @@ impl Celeste2Live {
             self.paused = true;
             return (true, HostRequest::None);
         }
-        let (changed, _) = GamePlugin::handle_input(&mut self.game, c);
+        let (changed, _) = CoreGame::handle_input(&mut self.game, c);
         (changed, HostRequest::None)
     }
 
@@ -263,5 +263,74 @@ mod render_impl {
             }
             self.game.pico8 = pico8;
         }
+    }
+}
+
+// ── impl GamePlugin for Celeste2Live ──────────────────────────────────
+
+impl crate::plugin::GamePlugin for Celeste2Live {
+    const DISPLAY_NAME: &'static str = "Celeste Classic 2";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"CELESTE CLASSIC 2",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = Celeste2SaveSlots;
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        Celeste2Live::new(ctx.now_ms as u32)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let mut p = Celeste2Persisted {
+            saves: { let mut x = crate::host::Persisted::new(); x.val = data.save; x },
+        };
+        let out = Celeste2Live::handle_input(self, c, &mut p);
+        if p.take_pending_saves().is_some() {
+            data.save = p.saves.val;
+            data.mark_save_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        _data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        Celeste2Live::tick(self, now_ms);
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        Celeste2Live::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        Celeste2Live::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        Celeste2Live::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
     }
 }

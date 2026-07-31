@@ -8,7 +8,7 @@
 
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
-use crate::plugin::{GameControls, GamePlugin};
+use crate::plugin::{CoreGame, GameControls};
 use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
 
@@ -87,7 +87,7 @@ impl JustOneBossLive {
     }
 
     pub fn visual_key(&self, now_ms: u64) -> u64 {
-        GamePlugin::visual_key(&self.game, now_ms)
+        CoreGame::visual_key(&self.game, now_ms)
     }
 
     // ── Input ────────────────────────────────────────────────────────
@@ -123,12 +123,12 @@ impl JustOneBossLive {
             self.game.is_paused = true;
             return (true, HostRequest::None);
         }
-        let (changed, _) = GamePlugin::handle_input(&mut self.game, c);
+        let (changed, _) = CoreGame::handle_input(&mut self.game, c);
         (changed, HostRequest::None)
     }
 
     /// Navigate/act on the title menu. Input here never reaches
-    /// `GamePlugin::handle_input`, so the source cart's own btnp(0)/btnp(1)
+    /// `CoreGame::handle_input`, so the source cart's own btnp(0)/btnp(1)
     /// title-screen handling (see `supporting_entities::on_activated`)
     /// never fires while this is active — no double-handling.
     fn input_title_menu(&mut self, c: &GameControls) -> HostRequest {
@@ -277,6 +277,82 @@ mod render_impl {
             }
             self.game.pico8 = pico8;
         }
+    }
+}
+
+impl crate::plugin::GamePlugin for JustOneBossLive {
+    const DISPLAY_NAME: &'static str = "Just One Boss";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"JUST ONE BOSS",
+        sub_unit: "pts",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = HighScores;
+    type Save = ();
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        let p = JustOneBossPersisted {
+            scores: data.scores,
+            pending_score: None,
+        };
+        JustOneBossLive::new(ctx.now_ms, &p)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let out = JustOneBossLive::handle_input(self, c);
+        let _ = data;
+        let req = match out.request {
+            HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let mut p = JustOneBossPersisted {
+            scores: data.scores,
+            pending_score: None,
+        };
+        let req = JustOneBossLive::tick(self, now_ms, &mut p);
+        if let Some((entry, _placed)) = p.take_pending_score() {
+            data.scores.submit(entry);
+            data.mark_scores_dirty();
+        }
+        match req {
+            HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            HostRequest::None => crate::plugin::GameRequest::None,
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        JustOneBossLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        JustOneBossLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        JustOneBossLive::stamp(self)
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
     }
 }
 

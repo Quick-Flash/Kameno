@@ -349,11 +349,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.games_host.take_pending_sprint()
     }
 
-    /// Fed by the display task at startup: one game's persisted options/
-    /// saves/progress, loaded from flash. Which game it belongs to is
-    /// encoded in `data` itself — `supren-core` never needs to name it.
-    pub fn load_game_data(&mut self, data: PendingGameData) {
-        self.games_host.load_game_data(data);
+    /// Apply raw flash bytes to the matching game-data persisted slot,
+    /// identified by `key`. Called by the display task for each entry in
+    /// `ALL_GAME_DATA_KEY_SLOTS` at startup, bypassing `PendingGameData`
+    /// on the load path (mirrors how `apply_*_setting` works for settings).
+    pub fn apply_game_data_bytes(&mut self, key: u16, bytes: &[u8]) {
+        self.games_host.apply_game_data_bytes(key, bytes);
     }
 
     /// Drains the next pending game-data write, if any. Call in a loop

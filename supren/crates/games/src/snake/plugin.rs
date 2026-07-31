@@ -6,13 +6,13 @@
 
 use crate::GameId;
 use crate::input::ButtonAction;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::options::SnakeOptions;
 use super::{Direction, Snake};
 
-impl GamePlugin for Snake {
+impl CoreGame for Snake {
     const ID: GameId = GameId::Snake;
     type Options = SnakeOptions;
 

@@ -11,7 +11,7 @@
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::plugin::{CoreGame, GameControls, SessionContext};
 use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
 use crate::tetris::options::TetrisOptions;
 use crate::tetris::plugin::TetrisSessionOptions;
@@ -42,6 +42,16 @@ enum PendingResult {
 
 /// Milliseconds to dwell on the frozen board before auto-advancing to scores.
 const GAME_OVER_DWELL_MS: u64 = 3000;
+
+// ── TetrisScores — aggregate for GamePlugin::Scores ─────────────────
+
+/// Combined high-score entity for Tetris: marathon ([`HighScores`]) and
+/// sprint times ([`SprintScores`]) persisted together as one entity.
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, postcard::experimental::max_size::MaxSize)]
+pub struct TetrisScores {
+    pub marathon: crate::scores::HighScores,
+    pub sprint: crate::scores::SprintScores,
+}
 
 // ── TetrisPersisted ──────────────────────────────────────────────────
 
@@ -176,7 +186,7 @@ impl TetrisLive {
     }
 
     pub fn is_frozen(&self) -> bool {
-        self.game.as_ref().is_some_and(GamePlugin::is_frozen)
+        self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
     pub fn visual_key(&self, now_ms: u64) -> u64 {
@@ -184,7 +194,7 @@ impl TetrisLive {
             Page::Play => self
                 .game
                 .as_ref()
-                .map_or(0, |g| GamePlugin::visual_key(g, now_ms)),
+                .map_or(0, |g| CoreGame::visual_key(g, now_ms)),
             _ => 0,
         }
     }
@@ -373,7 +383,7 @@ impl TetrisLive {
             return HostRequest::None;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::handle_input(g, c);
+            CoreGame::handle_input(g, c);
         }
         HostRequest::None
     }
@@ -471,7 +481,7 @@ impl TetrisLive {
             return;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::tick(g, now_ms);
+            CoreGame::tick(g, now_ms);
 
             // Sprint completion — extract the sprint time.
             if let Some(time_ms) = g.take_sprint_result() {
@@ -652,5 +662,119 @@ mod render_impl {
                 }
             }
         }
+    }
+}
+
+// ── impl GamePlugin for TetrisLive ────────────────────────────────────
+
+impl crate::plugin::GamePlugin for TetrisLive {
+    const DISPLAY_NAME: &'static str = "Tetris";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"TETRIS",
+        sub_unit: "pts",
+        show_level: true,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[
+        crate::MenuItemKind::Start,
+        crate::MenuItemKind::Sprint,
+        crate::MenuItemKind::Options,
+        crate::MenuItemKind::Scores,
+    ];
+
+    type Options = crate::tetris::options::TetrisOptions;
+    type Scores = TetrisScores;
+    type Save = ();
+
+    fn new_session(
+        _ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        TetrisLive::new()
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let mut p = TetrisPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            marathon_scores: data.scores.marathon,
+            sprint_scores: data.scores.sprint,
+            pending_marathon_score: None,
+            pending_sprint_score: None,
+        };
+        let out = TetrisLive::handle_input(self, c, &mut p);
+        data.options.val = p.options.val;
+        if p.take_pending_options().is_some() {
+            data.options.persist();
+        }
+        if p.pending_marathon_score.map(|(_, c)| c).unwrap_or(false)
+            || p.pending_sprint_score.map(|(_, c)| c).unwrap_or(false)
+        {
+            data.scores.marathon = p.marathon_scores;
+            data.scores.sprint = p.sprint_scores;
+            data.mark_scores_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let mut p = TetrisPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            marathon_scores: data.scores.marathon,
+            sprint_scores: data.scores.sprint,
+            pending_marathon_score: None,
+            pending_sprint_score: None,
+        };
+        TetrisLive::tick(self, now_ms, &mut p);
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        TetrisLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        TetrisLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        self.game.as_ref().map_or(0, |g| g.stamp())
+    }
+
+    fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
+        TetrisLive::strip_dirty_regions(self)
+    }
+
+    fn draw<D>(
+        &mut self,
+        target: &mut D,
+        needs_full: bool,
+        back_idx: usize,
+        data: &crate::plugin::GameData<Self>,
+    ) -> bool
+    where
+        D: embedded_graphics::draw_target::DrawTarget<
+                Color = embedded_graphics::pixelcolor::Rgb565,
+            > + supren_render::RawPixelBytes,
+    {
+        let p = TetrisPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            marathon_scores: data.scores.marathon,
+            sprint_scores: data.scores.sprint,
+            pending_marathon_score: None,
+            pending_sprint_score: None,
+        };
+        TetrisLive::draw(self, target, needs_full, back_idx, &p);
+        true
     }
 }

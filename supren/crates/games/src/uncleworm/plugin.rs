@@ -5,13 +5,13 @@
 //! GamePlugin implementation for Uncle Worm.
 
 use crate::GameId;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::UncleWorm;
 use super::options::UncleWormOptions;
 
-impl GamePlugin for UncleWorm {
+impl CoreGame for UncleWorm {
     const ID: GameId = GameId::UncleWorm;
     type Options = UncleWormOptions;
 

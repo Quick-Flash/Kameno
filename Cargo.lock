@@ -6869,7 +6869,17 @@ dependencies = [
  "multi-mono-font",
  "postcard",
  "serde",
+ "supren-games-macros",
  "supren-render",
+]
+
+[[package]]
+name = "supren-games-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

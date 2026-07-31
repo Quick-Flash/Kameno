@@ -6,12 +6,12 @@
 
 use crate::GameId;
 use crate::input::ButtonAction;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::{Game2048, Move};
 
-impl GamePlugin for Game2048 {
+impl CoreGame for Game2048 {
     const ID: GameId = GameId::Game2048;
     type Options = ();
 

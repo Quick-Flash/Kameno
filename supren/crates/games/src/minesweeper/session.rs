@@ -13,7 +13,7 @@ use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
 use crate::minesweeper::Minesweeper;
 use crate::minesweeper::options::MinesweeperOptions;
-use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::plugin::{CoreGame, GameControls, SessionContext};
 use crate::ui::MenuNav;
 
 use super::menu as ms_menu;
@@ -101,7 +101,7 @@ impl MinesweeperLive {
             Page::Play => self
                 .game
                 .as_ref()
-                .map_or(0, |g| GamePlugin::visual_key(g, now_ms)),
+                .map_or(0, |g| CoreGame::visual_key(g, now_ms)),
             _ => 0,
         }
     }
@@ -251,7 +251,7 @@ impl MinesweeperLive {
             return HostRequest::None;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::handle_input(g, c);
+            CoreGame::handle_input(g, c);
         }
         HostRequest::None
     }
@@ -381,5 +381,95 @@ mod render_impl {
             m.prev_cursor = m.cursor;
             m.prev_board_stamp = board_stamp;
         }
+    }
+}
+
+// ── impl GamePlugin for MinesweeperLive ───────────────────────────────
+
+impl crate::plugin::GamePlugin for MinesweeperLive {
+    const DISPLAY_NAME: &'static str = "Minesweeper";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"MINESWEEPER",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[
+        crate::MenuItemKind::Start,
+        crate::MenuItemKind::Options,
+    ];
+
+    type Options = crate::minesweeper::options::MinesweeperOptions;
+    type Scores = ();
+    type Save = ();
+
+    fn new_session(
+        _ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        MinesweeperLive::new()
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let mut p = MinesweeperPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+        };
+        let out = MinesweeperLive::handle_input(self, c, &mut p);
+        data.options.val = p.options.val;
+        if p.take_pending_options().is_some() {
+            data.options.persist();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        _data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        MinesweeperLive::tick(self, now_ms);
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        MinesweeperLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        MinesweeperLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        self.game.as_ref().map_or(0, |g| g.stamp())
+    }
+
+    fn wants_single_buffer(&self) -> bool {
+        MinesweeperLive::is_playing(self)
+    }
+
+    fn draw<D>(
+        &mut self,
+        target: &mut D,
+        needs_full: bool,
+        back_idx: usize,
+        data: &crate::plugin::GameData<Self>,
+    ) -> bool
+    where
+        D: embedded_graphics::draw_target::DrawTarget<
+                Color = embedded_graphics::pixelcolor::Rgb565,
+            > + supren_render::RawPixelBytes,
+    {
+        let p = MinesweeperPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+        };
+        MinesweeperLive::draw(self, target, needs_full, back_idx, &p);
+        true
     }
 }

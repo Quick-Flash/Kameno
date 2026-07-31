@@ -113,6 +113,15 @@ impl FlashRequest {
             data,
         })
     }
+
+    fn new_raw(key: u16, bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_DATA_SIZE {
+            return None;
+        }
+        let mut data = [0u8; MAX_DATA_SIZE];
+        data[..bytes.len()].copy_from_slice(bytes);
+        Some(Self { key, len: bytes.len(), data })
+    }
 }
 
 const FLASH_QUEUE_DEPTH: usize = 8;
@@ -273,164 +282,41 @@ where
 
 pub const FLASH_QUEUE_CAPACITY: usize = FLASH_QUEUE_DEPTH;
 
-/// Storage key for the games' high-score table (`supren_games::HighScores`).
-/// Keys 0x4000.. are reserved for game data, far above the settings registry's
-/// chained keys (which grow upward from 1) — game data lives outside the
-/// settings/protocol system on purpose: it's state written by the firmware,
-/// not user configuration.
-pub const GAME_SCORES_KEY: u16 = 0x4000;
-/// Storage key for the player's tetris options (`supren_games::TetrisOptions`).
-pub const TETRIS_OPTIONS_KEY: u16 = 0x4001;
-/// Storage key for the sprint best-times table (`supren_games::SprintScores`).
-pub const SPRINT_SCORES_KEY: u16 = 0x4002;
-/// Storage key for the snake high-score table (`supren_games::HighScores`).
-pub const SNAKE_SCORES_KEY: u16 = 0x4003;
-/// Storage key for the player's snake options (`supren_games::SnakeOptions`).
-pub const SNAKE_OPTIONS_KEY: u16 = 0x4004;
-/// Storage key for the 2048 high-score table (`supren_games::HighScores`).
-pub const GAME2048_SCORES_KEY: u16 = 0x4005;
-/// Storage key for the Uncle Worm high-score table (`supren_games::HighScores`).
-pub const UNCLEWORM_SCORES_KEY: u16 = 0x4006;
-/// Storage key for Uncle Worm options (`supren_games::UncleWormOptions`).
-pub const UNCLEWORM_OPTIONS_KEY: u16 = 0x4007;
-/// Storage key for Block Dude progress (per-level best moves + unlock). Block
-/// Dude tracks its own progress rather than a shared high-score table, so this
-/// is used by its own load/save path (Phase 3), not `game_scores_key`.
-pub const BLOCKDUDE_PROGRESS_KEY: u16 = 0x4008;
-/// Storage key for Celeste's save slots (`supren_games::celeste::CelesteSaveSlots`).
-/// All slots are stored as one entity (small either way — a checkpoint is a
-/// handful of integers, not a full game snapshot).
-pub const CELESTE_SAVES_KEY: u16 = 0x4009;
-/// Storage key for the Minesweeper high-score table (`supren_games::HighScores`).
-pub const MINESWEEPER_SCORES_KEY: u16 = 0x400A;
-/// Storage key for the player's Minesweeper options (`supren_games::MinesweeperOptions`).
-pub const MINESWEEPER_OPTIONS_KEY: u16 = 0x400B;
-/// Storage key for Arduventure save data (`supren_games::ArduventureSaveData`).
-pub const ARDUVENTURE_SAVE_KEY: u16 = 0x400C;
-/// Storage key for Celeste 2's save slots (`supren_games::Celeste2SaveSlots`).
-pub const CELESTE2_SAVES_KEY: u16 = 0x400D;
-/// Storage key for Ardynia save data (`supren_games::ardynia::state::ArdyniaSaveData`).
-pub const ARDYNIA_SAVE_KEY: u16 = 0x400E;
-/// Storage key for Balmung save data (`supren_games::balmung::save::BalmungSaveData`).
-pub const BALMUNG_SAVE_KEY: u16 = 0x400F;
-/// Storage key for the Just One Boss high-score table (`supren_games::HighScores`).
-pub const JOB_SCORES_KEY: u16 = 0x4010;
-/// Storage key for PicoZelda save data (`supren_games::picozelda::game::PicoZeldaSaveData`).
-pub const PICOZELDA_SAVE_KEY: u16 = 0x4011;
-/// Storage key for Blood Moon's save slots (`supren_games::blood_moon::game::BloodMoonSaveSlots`).
-pub const BLOOD_MOON_SAVE_KEY: u16 = 0x4012;
-/// Storage key for Fissure Blade save data (`supren_games::fissure_blade::save::FissureBladeSaveData`).
-pub const FISSURE_BLADE_SAVE_KEY: u16 = 0x4013;
-/// Storage key for PICO-8 2048 music/SFX settings.
-pub const PICO2048_SETTINGS_KEY: u16 = 0x4014;
-/// Storage key for Cryomancer level progress.
-pub const CRYOMANCER_SAVE_KEY: u16 = 0x4015;
-
-/// Flash key for a game's points table, or `None` if it doesn't have one —
-/// Block Dude tracks its own progress (`BLOCKDUDE_PROGRESS_KEY`) instead of
-/// a points table, and Celeste/Celeste2/Arduventure/Ardynia/Balmung use
-/// save data. JustOneBoss uses its own scores key (`JOB_SCORES_KEY`).
-pub fn game_scores_key(game: supren_games::GameId) -> Option<u16> {
-    match game {
-        supren_games::GameId::Tetris => Some(GAME_SCORES_KEY),
-        supren_games::GameId::Snake => Some(SNAKE_SCORES_KEY),
-        supren_games::GameId::Game2048 => Some(GAME2048_SCORES_KEY),
-        supren_games::GameId::UncleWorm => Some(UNCLEWORM_SCORES_KEY),
-        supren_games::GameId::Minesweeper => Some(MINESWEEPER_SCORES_KEY),
-        supren_games::GameId::BlockDude
-        | supren_games::GameId::Celeste
-        | supren_games::GameId::Celeste2
-        | supren_games::GameId::Arduventure
-        | supren_games::GameId::Ardynia
-        | supren_games::GameId::Balmung
-        | supren_games::GameId::PicoZelda
-        | supren_games::GameId::BloodMoon
-        | supren_games::GameId::FissureBlade
-        | supren_games::GameId::Mario
-        | supren_games::GameId::Cryomancer => None,
-        supren_games::GameId::JustOneBoss => Some(JOB_SCORES_KEY),
-    }
-}
-
-/// Loads every game's high-score table from flash at boot — games without
-/// one (see `game_scores_key`) keep `HighScores::default()`. Indexed by
-/// `GameId::index()`, so the caller can hand this straight to
-/// `UiRenderer::set_high_scores` per game.
-pub async fn load_all_high_scores() -> [supren_games::HighScores; supren_games::GameId::COUNT] {
-    let mut scores = [supren_games::HighScores::default(); supren_games::GameId::COUNT];
-    for game in supren_games::GameId::ALL {
-        if let Some(key) = game_scores_key(game) {
-            scores[game.index()] = load_value(key).await.unwrap_or_default();
+/// Load all game data from flash into `GamesHost` at boot.
+///
+/// Iterates `ALL_GAME_DATA_KEY_SLOTS` — the macro-generated table of every
+/// (flash_key, postcard_max_size) pair — and skips slots where `size == 0`
+/// (unit-type `()` Options/Scores/Save that are never written). For each
+/// live key, fetches raw bytes and calls `GamesHost::apply_game_data_bytes`
+/// directly, bypassing `PendingGameData` on the load path entirely. Mirrors
+/// how `load_instance_into_cache` + `apply_*_setting` work for core settings.
+pub async fn load_game_data_into<F: FnMut(u16, &[u8])>(mut apply: F) {
+    let mut buf = [0u8; STORE_BUF_SIZE];
+    let mut storage = STORAGE.lock().await;
+    if let Some(map) = storage.as_mut() {
+        for &(key, size) in &supren_games::host::ALL_GAME_DATA_KEY_SLOTS {
+            if size == 0 {
+                continue;
+            }
+            if let Ok(Some(bytes)) = map.fetch_item::<&[u8]>(&mut buf, &key).await {
+                apply(key, bytes);
+            }
         }
     }
-    scores
 }
 
-/// Loads every game's persisted options/saves/progress from flash at boot.
-/// The one place that needs to know the key ↔ type mapping for each of
-/// [`supren_core::ui::renderer::PendingGameData`]'s variants — everything
-/// downstream (the renderer, the games themselves) just consumes the enum.
-pub async fn load_all_pending_game_data() -> [supren_core::ui::renderer::PendingGameData; 15] {
-    use supren_core::ui::renderer::PendingGameData;
-    [
-        PendingGameData::TetrisOptions(load_value(TETRIS_OPTIONS_KEY).await.unwrap_or_default()),
-        PendingGameData::SnakeOptions(load_value(SNAKE_OPTIONS_KEY).await.unwrap_or_default()),
-        PendingGameData::UncleWormOptions(
-            load_value(UNCLEWORM_OPTIONS_KEY).await.unwrap_or_default(),
-        ),
-        PendingGameData::MinesweeperOptions(
-            load_value(MINESWEEPER_OPTIONS_KEY)
-                .await
-                .unwrap_or_default(),
-        ),
-        PendingGameData::BlockDudeProgress(
-            load_value(BLOCKDUDE_PROGRESS_KEY).await.unwrap_or_default(),
-        ),
-        PendingGameData::CelesteSaves(load_value(CELESTE_SAVES_KEY).await.unwrap_or_default()),
-        PendingGameData::Celeste2Saves(load_value(CELESTE2_SAVES_KEY).await.unwrap_or_default()),
-        PendingGameData::ArduventureSaves(
-            load_value(ARDUVENTURE_SAVE_KEY).await.unwrap_or_default(),
-        ),
-        PendingGameData::ArdyniaSave(load_value(ARDYNIA_SAVE_KEY).await.unwrap_or_default()),
-        PendingGameData::BalmungSave(load_value(BALMUNG_SAVE_KEY).await.unwrap_or_default()),
-        PendingGameData::PicoZeldaSave(load_value(PICOZELDA_SAVE_KEY).await.unwrap_or_default()),
-        PendingGameData::BloodMoonSave(load_value(BLOOD_MOON_SAVE_KEY).await.unwrap_or_default()),
-        PendingGameData::FissureBladeSave(
-            load_value(FISSURE_BLADE_SAVE_KEY).await.unwrap_or_default(),
-        ),
-        PendingGameData::Pico2048Settings(
-            load_value(PICO2048_SETTINGS_KEY).await.unwrap_or_default(),
-        ),
-        PendingGameData::CryomancerSave(
-            load_value(CRYOMANCER_SAVE_KEY).await.unwrap_or_default(),
-        ),
-    ]
-}
-
-/// Maps a [`supren_core::ui::renderer::PendingGameData`] variant to its
-/// flash key and serializes it. The write-side counterpart of
-/// `load_all_pending_game_data`.
-pub fn write_pending_game_data(
-    data: &supren_core::ui::renderer::PendingGameData,
-) -> StorageResult<()> {
-    use supren_core::ui::renderer::PendingGameData;
-    match data {
-        PendingGameData::TetrisOptions(v) => try_queue_flash_write(TETRIS_OPTIONS_KEY, v),
-        PendingGameData::SnakeOptions(v) => try_queue_flash_write(SNAKE_OPTIONS_KEY, v),
-        PendingGameData::UncleWormOptions(v) => try_queue_flash_write(UNCLEWORM_OPTIONS_KEY, v),
-        PendingGameData::MinesweeperOptions(v) => try_queue_flash_write(MINESWEEPER_OPTIONS_KEY, v),
-        PendingGameData::BlockDudeProgress(v) => try_queue_flash_write(BLOCKDUDE_PROGRESS_KEY, v),
-        PendingGameData::CelesteSaves(v) => try_queue_flash_write(CELESTE_SAVES_KEY, v),
-        PendingGameData::Celeste2Saves(v) => try_queue_flash_write(CELESTE2_SAVES_KEY, v),
-        PendingGameData::ArduventureSaves(v) => try_queue_flash_write(ARDUVENTURE_SAVE_KEY, v),
-        PendingGameData::ArdyniaSave(v) => try_queue_flash_write(ARDYNIA_SAVE_KEY, v),
-        PendingGameData::BalmungSave(v) => try_queue_flash_write(BALMUNG_SAVE_KEY, v),
-        PendingGameData::PicoZeldaSave(v) => try_queue_flash_write(PICOZELDA_SAVE_KEY, v),
-        PendingGameData::BloodMoonSave(v) => try_queue_flash_write(BLOOD_MOON_SAVE_KEY, v),
-        PendingGameData::FissureBladeSave(v) => try_queue_flash_write(FISSURE_BLADE_SAVE_KEY, v),
-        PendingGameData::Pico2048Settings(v) => try_queue_flash_write(PICO2048_SETTINGS_KEY, v),
-        PendingGameData::CryomancerSave(v) => try_queue_flash_write(CRYOMANCER_SAVE_KEY, v),
+/// Serializes a [`supren_games::PendingGameData`] variant to the flash
+/// write queue. Uses `PendingGameData::serialize_to` (macro-generated)
+/// so adding a new game requires no changes here.
+pub fn write_pending_game_data(data: &supren_games::PendingGameData) -> StorageResult<()> {
+    let mut buf = [0u8; GAME_DATA_MAX_SIZE];
+    let bytes = data.serialize_to(&mut buf).map_err(|_| StorageError::SerializationFailed)?;
+    if bytes.is_empty() {
+        return Ok(());
     }
+    FlashRequest::new_raw(data.flash_key(), bytes)
+        .ok_or(StorageError::SerializationFailed)
+        .and_then(|req| FLASH_QUEUE.try_send(req).map_err(|_| StorageError::QueueFull))
 }
 
 /// Non-blocking: serialize `value` and push to the flash write queue.

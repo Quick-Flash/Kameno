@@ -13,12 +13,12 @@
 //! because they need `Pico8State` and flash-backed storage.
 
 use crate::GameId;
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::Celeste2Game;
 
-impl GamePlugin for Celeste2Game {
+impl CoreGame for Celeste2Game {
     const ID: GameId = GameId::Celeste2;
     type Options = ();
 

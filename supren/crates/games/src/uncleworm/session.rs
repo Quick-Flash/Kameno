@@ -10,7 +10,7 @@
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{GameControls, GamePlugin, SessionContext};
+use crate::plugin::{CoreGame, GameControls, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
 use crate::uncleworm::UncleWorm;
@@ -128,7 +128,7 @@ impl UncleWormLive {
     }
 
     pub fn is_frozen(&self) -> bool {
-        self.game.as_ref().is_some_and(GamePlugin::is_frozen)
+        self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
     pub fn visual_key(&self, now_ms: u64) -> u64 {
@@ -136,7 +136,7 @@ impl UncleWormLive {
             Page::Play => self
                 .game
                 .as_ref()
-                .map_or(0, |g| GamePlugin::visual_key(g, now_ms)),
+                .map_or(0, |g| CoreGame::visual_key(g, now_ms)),
             _ => 0,
         }
     }
@@ -292,7 +292,7 @@ impl UncleWormLive {
             return HostRequest::None;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::handle_input(g, c);
+            CoreGame::handle_input(g, c);
         }
         HostRequest::None
     }
@@ -368,9 +368,9 @@ impl UncleWormLive {
             return;
         }
         if let Some(g) = self.game.as_mut() {
-            GamePlugin::tick(g, now_ms);
-            if GamePlugin::is_frozen(g)
-                && let Some(entry) = GamePlugin::take_game_over_score(g)
+            CoreGame::tick(g, now_ms);
+            if CoreGame::is_frozen(g)
+                && let Some(entry) = CoreGame::take_game_over_score(g)
             {
                 let score = entry.score;
                 if p.scores.would_place(score) {
@@ -493,5 +493,113 @@ mod render_impl {
             s.prev_apple = s.apple();
             s.prev_complete = s.lvl_complete;
         }
+    }
+}
+
+// ── impl GamePlugin for UncleWormLive ─────────────────────────────────
+
+impl crate::plugin::GamePlugin for UncleWormLive {
+    const DISPLAY_NAME: &'static str = "Uncle Worm";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"UNCLE WORM",
+        sub_unit: "pts",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[
+        crate::MenuItemKind::Start,
+        crate::MenuItemKind::Options,
+        crate::MenuItemKind::Scores,
+    ];
+
+    type Options = crate::uncleworm::options::UncleWormOptions;
+    type Scores = crate::scores::HighScores;
+    type Save = ();
+
+    fn new_session(
+        _ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        UncleWormLive::new()
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let mut p = UncleWormPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            scores: data.scores,
+            pending_score: None,
+        };
+        let out = UncleWormLive::handle_input(self, c, &mut p);
+        data.options.val = p.options.val;
+        if p.take_pending_options().is_some() {
+            data.options.persist();
+        }
+        if p.pending_score.map(|(_, c)| c).unwrap_or(false) {
+            data.scores = p.scores;
+            data.mark_scores_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let p = UncleWormPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            scores: data.scores,
+            pending_score: None,
+        };
+        UncleWormLive::tick(self, now_ms, &p);
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        UncleWormLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        UncleWormLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        self.game.as_ref().map_or(0, |g| g.stamp())
+    }
+
+    fn wants_single_buffer(&self) -> bool {
+        UncleWormLive::is_playing(self)
+    }
+
+    fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
+        UncleWormLive::strip_dirty_regions(self)
+    }
+
+    fn draw<D>(
+        &mut self,
+        target: &mut D,
+        needs_full: bool,
+        back_idx: usize,
+        data: &crate::plugin::GameData<Self>,
+    ) -> bool
+    where
+        D: embedded_graphics::draw_target::DrawTarget<
+                Color = embedded_graphics::pixelcolor::Rgb565,
+            > + supren_render::RawPixelBytes,
+    {
+        let p = UncleWormPersisted {
+            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            scores: data.scores,
+            pending_score: None,
+        };
+        UncleWormLive::draw(self, target, needs_full, back_idx, &p);
+        true
     }
 }

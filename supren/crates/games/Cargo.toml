@@ -23,6 +23,7 @@ postcard = { workspace = true }
 # (which depends on this crate) — supren-render sits below both, see its
 # own lib.rs doc comment.
 supren-render = { path = "../render-engine" }
+supren-games-macros = { path = "../supren-games-macros" }
 
 [dev-dependencies]
 # Host-only "std" time driver — matches supren-core's own dev-dependency

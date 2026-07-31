@@ -13,7 +13,7 @@ use crate::blockdude::plugin::BlockDudeOptions;
 use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{GameControls, GamePlugin, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::ui::MenuNav;
 
 use super::menu as bd_menu;
@@ -104,7 +104,7 @@ impl BlockDudeLive {
             Page::Play => self
                 .game
                 .as_ref()
-                .map_or(0, |g| GamePlugin::visual_key(g, now_ms)),
+                .map_or(0, |g| CoreGame::visual_key(g, now_ms)),
             _ => 0,
         }
     }
@@ -223,7 +223,7 @@ impl BlockDudeLive {
         }
         if let Some(g) = self.game.as_mut() {
             let was_won = g.won;
-            let (_changed, req) = GamePlugin::handle_input(g, c);
+            let (_changed, req) = CoreGame::handle_input(g, c);
             if was_won {
                 if matches!(req, GameRequest::OpenMenu) {
                     // All levels complete — return to menu.
@@ -331,5 +331,92 @@ mod render_impl {
                 }
             }
         }
+    }
+}
+
+// ── impl GamePlugin for BlockDudeLive ─────────────────────────────────
+
+impl crate::plugin::GamePlugin for BlockDudeLive {
+    const DISPLAY_NAME: &'static str = "Block Dude";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"BLOCK DUDE",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[crate::MenuItemKind::Levels];
+
+    type Options = ();
+    type Scores = ();
+    type Save = crate::blockdude::BlockDudeProgress;
+
+    fn new_session(
+        _ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        BlockDudeLive::new()
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        let mut p = BlockDudePersisted {
+            progress: { let mut x = crate::host::Persisted::new(); x.val = data.save; x },
+        };
+        let out = BlockDudeLive::handle_input(self, c, &mut p);
+        if p.take_pending_progress().is_some() {
+            data.save = p.progress.val;
+            data.mark_save_dirty();
+        }
+        let req = match out.request {
+            crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
+            crate::host::HostRequest::None => crate::plugin::GameRequest::None,
+        };
+        (out.redraw, req)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        _data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        BlockDudeLive::tick(self, now_ms);
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        BlockDudeLive::is_frozen(self)
+    }
+
+    fn visual_key(&self, now_ms: u64) -> u64 {
+        BlockDudeLive::visual_key(self, now_ms)
+    }
+
+    fn stamp(&self) -> u32 {
+        self.game.as_ref().map_or(0, |g| g.stamp())
+    }
+
+    fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
+        BlockDudeLive::strip_dirty_regions(self)
+    }
+
+    fn draw<D>(
+        &mut self,
+        target: &mut D,
+        needs_full: bool,
+        back_idx: usize,
+        data: &crate::plugin::GameData<Self>,
+    ) -> bool
+    where
+        D: embedded_graphics::draw_target::DrawTarget<
+                Color = embedded_graphics::pixelcolor::Rgb565,
+            > + supren_render::RawPixelBytes,
+    {
+        let p = BlockDudePersisted {
+            progress: { let mut x = crate::host::Persisted::new(); x.val = data.save; x },
+        };
+        BlockDudeLive::draw(self, target, needs_full, back_idx, &p);
+        true
     }
 }
