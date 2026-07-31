@@ -111,7 +111,7 @@ define_games! {
     PicoZelda:    crate::picozelda::PicoZeldaLive,
     BloodMoon:    crate::blood_moon::BloodMoonLive,
     FissureBlade: crate::fissure_blade::FissureBladeLive,
-    Mario:        crate::mario::session::MarioLive,
+    // Mario:        crate::mario::session::MarioLive, // re-enable once it works
     Cryomancer:   crate::cryomancer::CryomancerLive,
 }
 
