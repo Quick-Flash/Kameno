@@ -239,17 +239,12 @@ mod render_impl {
     use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
     impl Celeste2Live {
-        pub fn draw(&mut self, target: ScreenTarget<'_>, p: &Celeste2Persisted) {
+        pub fn draw(&mut self, target: ScreenTarget<'_>, saves: &Celeste2SaveSlots) {
             if let Some(mode) = self.game.save_ui {
                 let mut menu_pico8 = Pico8State::new();
                 let mut screen = Pico8Screen::with_target(&mut menu_pico8, target)
                     .with_gfx(crate::celeste2::data::GFX_DATA);
-                celeste2_menu::render_save_slots_c2(
-                    &mut screen,
-                    mode,
-                    &p.saves.val,
-                    self.game.save_sel,
-                );
+                celeste2_menu::render_save_slots_c2(&mut screen, mode, saves, self.game.save_sel);
                 return;
             }
             let mut pico8 = self.game.pico8;
@@ -294,7 +289,11 @@ impl crate::plugin::GamePlugin for Celeste2Live {
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = Celeste2Persisted {
-            saves: { let mut x = crate::host::Persisted::new(); x.val = data.save; x },
+            saves: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.save;
+                x
+            },
         };
         let out = Celeste2Live::handle_input(self, c, &mut p);
         if p.take_pending_saves().is_some() {
@@ -331,6 +330,28 @@ impl crate::plugin::GamePlugin for Celeste2Live {
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
-        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+        Some((
+            geo.origin_y.max(0),
+            (geo.origin_y + geo.scaled_h).min(display_h),
+        ))
+    }
+
+    /// Advances cloud / particle / snow positions — visual-only state that
+    /// must move exactly once per frame, not once per strip.
+    fn prepare_draw(&mut self) {
+        Celeste2Live::prepare_draw(self);
+    }
+
+    fn draw_raw(
+        &mut self,
+        buf: crate::plugin::StripBuf<'_>,
+        data: &crate::plugin::GameData<Self>,
+    ) -> bool {
+        let target = crate::pico8::renderer::strip_screen_target(
+            buf,
+            Some(crate::pico8::renderer::NATIVE_H),
+        );
+        self.draw(target, &data.save);
+        true
     }
 }

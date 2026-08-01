@@ -258,7 +258,7 @@ mod render_impl {
         }
 
         /// Render the game to a PICO-8 screen target (128×128 → scaled).
-        pub fn draw(&mut self, target: ScreenTarget<'_>, persisted: &JustOneBossPersisted) {
+        pub fn draw(&mut self, target: ScreenTarget<'_>, scores: &HighScores) {
             let mut pico8 = self.game.pico8;
             let mut screen = Pico8Screen::with_target(&mut pico8, target)
                 .with_gfx(crate::just_one_boss::data::GFX_DATA);
@@ -272,7 +272,7 @@ mod render_impl {
                     self.intro_enabled,
                     self.want_hard_mode,
                     self.showing_scores,
-                    &persisted.scores,
+                    scores,
                 );
             }
             self.game.pico8 = pico8;
@@ -350,9 +350,26 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
         JustOneBossLive::stamp(self)
     }
 
-    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
-        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
-        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+    /// Full screen — unlike the other PICO-8 games, JOB extends its canvas
+    /// down into the bottom letterbox (see `draw_raw`'s `native_h`), so it
+    /// has no fixed viewport band to restrict redraws to.
+    fn content_rows(&self, _display_w: i32, _display_h: i32) -> Option<(i32, i32)> {
+        None
+    }
+
+    fn prepare_draw(&mut self) {
+        JustOneBossLive::prepare_draw(self);
+    }
+
+    fn draw_raw(
+        &mut self,
+        buf: crate::plugin::StripBuf<'_>,
+        data: &crate::plugin::GameData<Self>,
+    ) -> bool {
+        // `None` extends the canvas to the bottom edge of the display.
+        let target = crate::pico8::renderer::strip_screen_target(buf, None);
+        self.draw(target, &data.scores);
+        true
     }
 }
 

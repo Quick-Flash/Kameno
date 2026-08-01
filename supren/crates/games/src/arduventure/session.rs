@@ -250,6 +250,34 @@ impl crate::plugin::GamePlugin for ArduventureLive {
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = fit_geometry(display_w, display_h);
-        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+        Some((
+            geo.origin_y.max(0),
+            (geo.origin_y + geo.scaled_h).min(display_h),
+        ))
+    }
+
+    /// Renders the scene into the internal 128×96 mono framebuffer once
+    /// per frame; the per-strip `draw_raw` only blits out of it.
+    fn prepare_draw(&mut self) {
+        ArduventureLive::prepare_draw(self);
+    }
+
+    fn draw_raw(
+        &mut self,
+        mut buf: crate::plugin::StripBuf<'_>,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> bool {
+        let geo = fit_geometry(buf.display_w, buf.display_h);
+        buf.letterbox(geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h);
+        self.blit_strip(
+            buf.dst,
+            buf.stride_px,
+            geo.blit_origin_x,
+            geo.origin_y - buf.window_y0,
+            geo.scale,
+            crate::plugin::MONO_FG,
+            crate::plugin::MONO_BG,
+        );
+        true
     }
 }

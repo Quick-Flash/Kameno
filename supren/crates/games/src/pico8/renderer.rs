@@ -80,6 +80,37 @@ pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
     }
 }
 
+/// Prepare one display strip for a PICO-8 game: resolves the letterbox
+/// geometry from the strip's display size, fills the black borders around
+/// the viewport, and returns the [`ScreenTarget`] the game draws into —
+/// its origin already translated into strip-local coordinates.
+///
+/// `native_h` is the logical canvas height to expose: `Some(NATIVE_H)` for
+/// the usual 128-row canvas, or `None` to extend the canvas down to the
+/// bottom edge of the display (Just One Boss draws into the letterbox).
+///
+/// This is every raw PICO-8 game's whole `draw_raw` body bar the call to
+/// its own `draw`, which is why it lives here rather than being repeated
+/// nine times.
+pub fn strip_screen_target(
+    buf: crate::plugin::StripBuf<'_>,
+    native_h: Option<i32>,
+) -> ScreenTarget<'_> {
+    let geo = fit_geometry(buf.display_w, buf.display_h);
+    let native_h = native_h.unwrap_or_else(|| (buf.display_h - geo.origin_y) / geo.scale);
+    let mut buf = buf;
+    buf.letterbox(geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h);
+    ScreenTarget {
+        buf: buf.dst,
+        stride_px: buf.stride_px,
+        origin_x: geo.origin_x,
+        origin_y: geo.origin_y - buf.window_y0,
+        scale: geo.scale,
+        crop_x: geo.crop_x,
+        native_h,
+    }
+}
+
 /// Persistent PICO-8 platform state — palette swaps, camera offset, and
 /// button state all outlive any single `update()`/`draw()` call, so this is
 /// owned by the caller (alongside the game itself) rather than by the

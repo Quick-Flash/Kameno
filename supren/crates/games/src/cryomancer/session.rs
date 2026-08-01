@@ -189,6 +189,22 @@ impl crate::plugin::GamePlugin for CryomancerLive {
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
-        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+        Some((
+            geo.origin_y.max(0),
+            (geo.origin_y + geo.scaled_h).min(display_h),
+        ))
+    }
+
+    fn draw_raw(
+        &mut self,
+        buf: crate::plugin::StripBuf<'_>,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> bool {
+        let target = crate::pico8::renderer::strip_screen_target(
+            buf,
+            Some(crate::pico8::renderer::NATIVE_H),
+        );
+        self.draw(target);
+        true
     }
 }

@@ -162,11 +162,6 @@ impl GamesHost {
 
     // ── Strip rendering bridge ─────────────────────────────────────────
 
-    /// Called once per frame before the strip loop begins. No-op in the
-    /// macro-based model — frame state is derived from `draw_stamp` and
-    /// `visual_key` by the renderer.
-    pub fn prepare_draw(&mut self) {}
-
     /// Render one strip of the active game via the embedded-graphics
     /// `DrawTarget` path. Creates a [`supren_render::WindowedTarget`]
     /// from the raw byte slice and delegates to the macro-generated
@@ -188,19 +183,29 @@ impl GamesHost {
     }
 
     /// Render one strip of the active game via the raw-bytes path.
-    /// Calls the macro-generated `draw_raw()` dispatch.
+    /// Packs the strip geometry into a [`crate::plugin::StripBuf`] and calls
+    /// the macro-generated `draw_raw()` dispatch. Returns `true` if the
+    /// active game handled the draw.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_raw_strip(
         &mut self,
         fb: &mut [u8],
-        _w: usize,
+        w: usize,
         h: usize,
         window_y0: i32,
-        _display_w: i32,
-        _display_h: i32,
-        _back_idx: usize,
-    ) {
-        let strip = if h > 0 { (window_y0 / h as i32) as u8 } else { 0 };
-        self.draw_raw(fb, strip);
+        display_w: i32,
+        display_h: i32,
+        back_idx: usize,
+    ) -> bool {
+        self.draw_raw(crate::plugin::StripBuf {
+            dst: fb,
+            stride_px: w,
+            strip_height: h,
+            window_y0,
+            display_w,
+            display_h,
+            back_idx,
+        })
     }
 }
 
@@ -215,5 +220,91 @@ mod tests {
             size < 54_000,
             "ActiveGame grew to {size} bytes (was ~50 KB) — check the largest Live session types"
         );
+    }
+
+    /// `enter_game(Balmung)` must actually run `BalmungLive::start` (now via
+    /// `GamePlugin::post_start`) — checked by a real observable effect only
+    /// `start` produces: `GameSession::new` leaves every mob slot
+    /// `delete: true`, and only `start`'s `spawn_mobs` call populates any.
+    /// If this breaks, Balmung loads into a world with no mobs at all — not
+    /// a hang, but a silent, wrong-feeling bug.
+    #[test]
+    fn entering_balmung_actually_starts_the_session() {
+        use super::{ActiveGame, GameId, GamesHost};
+
+        let mut host = GamesHost::new();
+        host.enter_game(GameId::Balmung, 0);
+        let ActiveGame::Balmung(live) = &host.active else {
+            panic!("expected ActiveGame::Balmung after enter_game(Balmung)");
+        };
+        assert!(
+            live.session().mobs.iter().any(|m| !m.delete),
+            "start() must have spawned at least one mob"
+        );
+    }
+
+    /// The letterbox bars around a raw game's viewport are painted once and
+    /// then left alone, so `content_rows` must report only the viewport band
+    /// — the same geometry `draw_raw` resolves. Pins two games with
+    /// different native resolutions against a 240×320 panel.
+    #[test]
+    fn raw_game_content_rows_exclude_letterbox_bars() {
+        use super::{GameId, GamesHost};
+
+        let mut host = GamesHost::new();
+
+        host.enter_game(GameId::Ardynia, 0);
+        assert_eq!(host.content_rows(240, 320), Some((96, 224)));
+
+        host.enter_game(GameId::Balmung, 0);
+        assert_eq!(host.content_rows(240, 320), Some((72, 248)));
+    }
+
+    /// Every registered game must actually put pixels on screen.
+    ///
+    /// Regression test for the `cleanup shared games logic` refactor, which
+    /// moved dispatch into `define_games!` but left `GamePlugin::draw_raw`
+    /// with no implementors — so all eleven raw-framebuffer games (PICO-8
+    /// ports, the mono Arduboy ports, Balmung) silently rendered nothing and
+    /// the display showed stale strip-buffer contents. Both draw paths
+    /// default to "not handled", so a game that never overrides either one
+    /// compiles perfectly and just never appears.
+    ///
+    /// Drives one frame exactly as `UiRenderer::render_strip_window` does:
+    /// `prepare_draw` once, then `draw_strip` per strip falling back to
+    /// `draw_raw_strip`, and asserts the strip bytes were written.
+    #[test]
+    fn every_game_writes_pixels_on_the_first_frame() {
+        use super::{GameId, GamesHost};
+
+        const W: usize = 240;
+        const H: i32 = 320;
+        const STRIP_H: usize = 32;
+
+        for game in GameId::ALL {
+            let mut host = GamesHost::new();
+            host.enter_game(game, 0);
+            host.prepare_draw();
+
+            // 0xA5 stands in for the stale contents of a recycled strip
+            // buffer — anything the game leaves untouched keeps this value.
+            let mut painted = false;
+            for strip in 0..(H as usize / STRIP_H) {
+                let mut fb = [0xA5u8; W * STRIP_H * 2];
+                let window_y0 = (strip * STRIP_H) as i32;
+                let handled = host.draw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0)
+                    || host.draw_raw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0);
+                assert!(
+                    handled,
+                    "{game:?} handled neither the DrawTarget nor the raw draw path — \
+                     it needs a GamePlugin::draw or GamePlugin::draw_raw impl"
+                );
+                painted |= fb.iter().any(|&b| b != 0xA5);
+            }
+            assert!(
+                painted,
+                "{game:?} reported the draw as handled but never wrote a pixel"
+            );
+        }
     }
 }

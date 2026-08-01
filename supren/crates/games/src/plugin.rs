@@ -182,6 +182,79 @@ impl<T: CoreGame> GameFrame for T {
     }
 }
 
+// ── StripBuf ─────────────────────────────────────────────────────────
+
+/// One strip of the display's raw RGB565 bytes, handed to
+/// [`GamePlugin::draw_raw`] by the strip renderer.
+///
+/// The strip covers screen rows `[window_y0, window_y0 + strip_height)`,
+/// so a game drawing at screen row `y` writes to buffer row
+/// `y - window_y0`. `display_w`/`display_h` are the full screen size —
+/// games resolve their own letterbox geometry from those, not from the
+/// strip's dimensions.
+pub struct StripBuf<'a> {
+    /// Raw RGB565 bytes for this strip, big-endian, `stride_px` pixels per row.
+    pub dst: &'a mut [u8],
+    /// Row stride in pixels (equal to the display width in practice).
+    pub stride_px: usize,
+    /// Number of rows in this strip.
+    pub strip_height: usize,
+    /// Screen-space Y of this strip's first row.
+    pub window_y0: i32,
+    /// Full display width in pixels.
+    pub display_w: i32,
+    /// Full display height in pixels.
+    pub display_h: i32,
+    /// Ping-pong back-buffer index, for games that track per-buffer damage.
+    pub back_idx: usize,
+}
+
+impl StripBuf<'_> {
+    /// Fills the black letterbox borders around a scaled game viewport,
+    /// clipped to this strip. The viewport is the screen-space rectangle
+    /// `(origin_x, origin_y, scaled_w, scaled_h)`; everything outside it
+    /// that falls inside this strip is filled with black.
+    pub fn letterbox(&mut self, origin_x: i32, origin_y: i32, scaled_w: i32, scaled_h: i32) {
+        let strip_h = self.strip_height as i32;
+        let stride_bytes = self.stride_px * 2;
+        let display_w = self.display_w;
+        let window_y0 = self.window_y0;
+        let dst = &mut *self.dst;
+        let mut fill_rect = |x0: i32, y0_global: i32, w: i32, h: i32| {
+            let x0 = x0.max(0);
+            let w = w.min(display_w - x0).max(0);
+            if w == 0 {
+                return;
+            }
+            let y0_local = (y0_global - window_y0).max(0);
+            let y1_local = (y0_global + h - window_y0).min(strip_h);
+            for y in y0_local..y1_local {
+                let row_start = y as usize * stride_bytes + x0 as usize * 2;
+                let row_end = row_start + w as usize * 2;
+                if let Some(row) = dst.get_mut(row_start..row_end) {
+                    row.fill(0); // RGB565 black
+                }
+            }
+        };
+        fill_rect(0, 0, display_w, origin_y); // top
+        fill_rect(0, origin_y + scaled_h, display_w, self.display_h); // bottom
+        fill_rect(0, origin_y, origin_x, scaled_h); // left
+        fill_rect(
+            origin_x + scaled_w,
+            origin_y,
+            display_w - origin_x - scaled_w,
+            scaled_h,
+        ); // right
+    }
+}
+
+/// White/black RGB565, big-endian — the foreground/background pair the
+/// 1-bit Arduboy ports (Arduventure, Ardynia) blit through. This crate's
+/// own byte encoding, not derived from any display type.
+pub const MONO_FG: [u8; 2] = 0xFFFFu16.to_be_bytes();
+/// See [`MONO_FG`].
+pub const MONO_BG: [u8; 2] = 0x0000u16.to_be_bytes();
+
 // ── DirtyRegions ─────────────────────────────────────────────────────
 
 /// Strip render regions that changed this frame. Each element is an
@@ -307,6 +380,14 @@ pub trait GamePlugin: Sized {
     /// special-case in the old `enter_game`).
     fn post_start(&mut self) {}
 
+    /// Once-per-frame draw preparation, called before the strip loop begins.
+    ///
+    /// Strip rendering calls [`draw_raw`](Self::draw_raw) / [`draw`](Self::draw)
+    /// once per strip, so any side-effecting render work — advancing particle
+    /// or cloud positions, rendering into an internal framebuffer, computing a
+    /// per-frame damage cache — must happen here instead, exactly once.
+    fn prepare_draw(&mut self) {}
+
     /// Process one frame of button/encoder input. Returns whether the
     /// display needs updating and any framework-level action.
     fn handle_input(
@@ -371,7 +452,17 @@ pub trait GamePlugin: Sized {
         false
     }
 
-    /// Render a single strip row into a raw framebuffer slice.
-    /// Default no-op for games that only use the `DrawTarget` path.
-    fn draw_raw(&self, _fb: &mut [u8], _strip: u8, _data: &GameData<Self>) {}
+    /// Render this frame's strip into raw RGB565 bytes — the path used by
+    /// games that blit directly (PICO-8 games, mono Arduboy ports, Balmung)
+    /// rather than going through `embedded_graphics` primitives.
+    ///
+    /// Returns `true` if the game handled the draw. Default returns `false`,
+    /// so `DrawTarget`-path games do not need to override this.
+    ///
+    /// Called once per strip per frame. Anything that must happen exactly
+    /// once per frame belongs in [`prepare_draw`](Self::prepare_draw).
+    fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
+        let _ = (buf, data);
+        false
+    }
 }

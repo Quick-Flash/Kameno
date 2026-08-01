@@ -632,17 +632,30 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             /// Render the active game into a raw RGB565 strip buffer — the
             /// `draw_raw` path used by games that blit directly into raw bytes
             /// rather than using the embedded-graphics `DrawTarget` path.
-            pub fn draw_raw(&self, fb: &mut [u8], strip: u8) {
-                match &self.active {
-                    ActiveGame::None => {}
+            /// Returns `true` if the game handled the draw.
+            pub fn draw_raw(&mut self, buf: crate::plugin::StripBuf<'_>) -> bool {
+                match &mut self.active {
+                    ActiveGame::None => false,
                     #(
                         ActiveGame::#variant_names(live) => {
                             <#live_types as crate::plugin::GamePlugin>::draw_raw(
                                 live,
-                                fb,
-                                strip,
+                                buf,
                                 &self.persisted.#field_names,
                             )
+                        }
+                    )*
+                }
+            }
+
+            /// Run each game's once-per-frame draw preparation before the
+            /// strip loop begins. See [`crate::plugin::GamePlugin::prepare_draw`].
+            pub fn prepare_draw(&mut self) {
+                match &mut self.active {
+                    ActiveGame::None => {}
+                    #(
+                        ActiveGame::#variant_names(live) => {
+                            <#live_types as crate::plugin::GamePlugin>::prepare_draw(live)
                         }
                     )*
                 }

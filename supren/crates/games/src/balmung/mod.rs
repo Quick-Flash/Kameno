@@ -927,4 +927,34 @@ impl crate::plugin::GamePlugin for BalmungLive {
     fn dirty_regions(&mut self, display_h: i32) -> crate::plugin::DirtyRegions {
         BalmungLive::strip_dirty_regions(self, display_h)
     }
+
+    /// Computes and caches `bg_rows` from `dirty_state` once per frame —
+    /// see [`BalmungLive::prepare_draw`] for why the per-strip `draw`
+    /// cannot do this itself.
+    fn prepare_draw(&mut self) {
+        BalmungLive::prepare_draw(self, 0);
+    }
+
+    fn draw_raw(
+        &mut self,
+        mut buf: crate::plugin::StripBuf<'_>,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> bool {
+        let geo = renderer::fit_geometry(buf.display_w, buf.display_h);
+        buf.letterbox(
+            geo.origin_x,
+            geo.origin_y,
+            renderer::NATIVE_W,
+            renderer::VISIBLE_H,
+        );
+        let target = renderer::ScreenTarget {
+            buf: buf.dst,
+            stride_px: buf.stride_px,
+            origin_x: geo.origin_x,
+            origin_y: geo.origin_y - buf.window_y0,
+            scale: geo.scale,
+        };
+        self.draw(target, buf.back_idx);
+        true
+    }
 }
