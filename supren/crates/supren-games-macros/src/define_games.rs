@@ -61,12 +61,14 @@ impl Parse for DefineGamesInput {
         }
         let _: Token![:] = input.parse()?;
         let base_key = match input.parse::<Expr>()? {
-            Expr::Lit(ExprLit { lit: Lit::Int(n), .. }) => n.base10_parse::<u16>()?,
+            Expr::Lit(ExprLit {
+                lit: Lit::Int(n), ..
+            }) => n.base10_parse::<u16>()?,
             _ => {
                 return Err(Error::new(
                     Span::call_site(),
                     "base_key value must be an integer literal",
-                ))
+                ));
             }
         };
         let _: Token![,] = input.parse()?;
@@ -158,9 +160,18 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
     let save_key_vals: Vec<u16> = (0..count).map(|i| base_key + i as u16 * 3 + 2).collect();
 
     // PendingGameData variant names (one triple per game)
-    let pd_options: Vec<Ident> = games.iter().map(|g| format_ident!("{}Options", g.name)).collect();
-    let pd_scores: Vec<Ident> = games.iter().map(|g| format_ident!("{}Scores", g.name)).collect();
-    let pd_save: Vec<Ident> = games.iter().map(|g| format_ident!("{}Save", g.name)).collect();
+    let pd_options: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("{}Options", g.name))
+        .collect();
+    let pd_scores: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("{}Scores", g.name))
+        .collect();
+    let pd_save: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("{}Save", g.name))
+        .collect();
 
     let out = quote! {
         // ── GameId ────────────────────────────────────────────────────────

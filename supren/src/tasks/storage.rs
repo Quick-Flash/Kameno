@@ -120,7 +120,11 @@ impl FlashRequest {
         }
         let mut data = [0u8; MAX_DATA_SIZE];
         data[..bytes.len()].copy_from_slice(bytes);
-        Some(Self { key, len: bytes.len(), data })
+        Some(Self {
+            key,
+            len: bytes.len(),
+            data,
+        })
     }
 }
 
@@ -310,13 +314,19 @@ pub async fn load_game_data_into<F: FnMut(u16, &[u8])>(mut apply: F) {
 /// so adding a new game requires no changes here.
 pub fn write_pending_game_data(data: &supren_games::PendingGameData) -> StorageResult<()> {
     let mut buf = [0u8; GAME_DATA_MAX_SIZE];
-    let bytes = data.serialize_to(&mut buf).map_err(|_| StorageError::SerializationFailed)?;
+    let bytes = data
+        .serialize_to(&mut buf)
+        .map_err(|_| StorageError::SerializationFailed)?;
     if bytes.is_empty() {
         return Ok(());
     }
     FlashRequest::new_raw(data.flash_key(), bytes)
         .ok_or(StorageError::SerializationFailed)
-        .and_then(|req| FLASH_QUEUE.try_send(req).map_err(|_| StorageError::QueueFull))
+        .and_then(|req| {
+            FLASH_QUEUE
+                .try_send(req)
+                .map_err(|_| StorageError::QueueFull)
+        })
 }
 
 /// Non-blocking: serialize `value` and push to the flash write queue.

@@ -10,7 +10,7 @@ use supren_games::GameId;
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common;
 
-pub const ITEM_COUNT: usize = 17;
+pub const ITEM_COUNT: usize = 18;
 const LABELS: [&str; ITEM_COUNT] = [
     "Tetris",
     "Snake",
@@ -28,10 +28,11 @@ const LABELS: [&str; ITEM_COUNT] = [
     "Blood Moon",
     "Fissure Blade",
     "Cryomancer",
+    "Hot Wax",
     "Back",
 ];
 
-/// Which game each of the first 15 items launches. Index 15 (`Back`) has
+/// Which game each of the first 16 items launches. Index 16 (`Back`) has
 /// no `GameId` — input handling special-cases that index directly rather
 /// than needing a sentinel value here (mirrors `games::Dest::Back`).
 pub const DESTINATIONS: [GameId; ITEM_COUNT - 1] = [
@@ -51,6 +52,7 @@ pub const DESTINATIONS: [GameId; ITEM_COUNT - 1] = [
     GameId::BloodMoon,
     GameId::FissureBlade,
     GameId::Cryomancer,
+    GameId::HotWax,
 ];
 
 #[allow(clippy::too_many_arguments)]

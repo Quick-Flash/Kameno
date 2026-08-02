@@ -528,7 +528,11 @@ impl crate::plugin::GamePlugin for UncleWormLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = UncleWormPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             scores: data.scores,
             pending_score: None,
         };
@@ -554,7 +558,11 @@ impl crate::plugin::GamePlugin for UncleWormLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> crate::plugin::GameRequest {
         let p = UncleWormPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             scores: data.scores,
             pending_score: None,
         };
@@ -595,7 +603,11 @@ impl crate::plugin::GamePlugin for UncleWormLive {
             > + supren_render::RawPixelBytes,
     {
         let p = UncleWormPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             scores: data.scores,
             pending_score: None,
         };

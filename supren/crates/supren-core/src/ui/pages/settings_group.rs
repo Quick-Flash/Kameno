@@ -217,7 +217,6 @@ pub fn back_index(total: usize) -> usize {
     total.saturating_sub(1)
 }
 
-
 /// All render parameters for [`render_strip`] except the display target,
 /// glyph cache, and window bounds — grouped to reduce the call's parameter
 /// count. Built by the caller once per frame and passed by reference.
@@ -566,8 +565,8 @@ mod settings_group_command_pipeline_tests {
 
     use super::*;
     use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
-    use supren_render::command_count_for;
     use crate::ui::display::DISPLAY_HEIGHT as FB_H;
+    use supren_render::command_count_for;
 
     const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
 
@@ -700,5 +699,4 @@ mod settings_group_command_pipeline_tests {
             "strip rendering with a rebuilt cache must match the uncached fallback exactly"
         );
     }
-
 }

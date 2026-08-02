@@ -362,7 +362,11 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = BlockDudePersisted {
-            progress: { let mut x = crate::host::Persisted::new(); x.val = data.save; x },
+            progress: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.save;
+                x
+            },
         };
         let out = BlockDudeLive::handle_input(self, c, &mut p);
         if p.take_pending_progress().is_some() {
@@ -414,7 +418,11 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
             > + supren_render::RawPixelBytes,
     {
         let p = BlockDudePersisted {
-            progress: { let mut x = crate::host::Persisted::new(); x.val = data.save; x },
+            progress: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.save;
+                x
+            },
         };
         BlockDudeLive::draw(self, target, needs_full, back_idx, &p);
         true

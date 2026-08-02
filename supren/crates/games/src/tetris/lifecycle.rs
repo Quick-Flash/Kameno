@@ -47,7 +47,14 @@ const GAME_OVER_DWELL_MS: u64 = 3000;
 
 /// Combined high-score entity for Tetris: marathon ([`HighScores`]) and
 /// sprint times ([`SprintScores`]) persisted together as one entity.
-#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, postcard::experimental::max_size::MaxSize)]
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub struct TetrisScores {
     pub marathon: crate::scores::HighScores,
     pub sprint: crate::scores::SprintScores,
@@ -698,7 +705,11 @@ impl crate::plugin::GamePlugin for TetrisLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = TetrisPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             marathon_scores: data.scores.marathon,
             sprint_scores: data.scores.sprint,
             pending_marathon_score: None,
@@ -729,7 +740,11 @@ impl crate::plugin::GamePlugin for TetrisLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> crate::plugin::GameRequest {
         let mut p = TetrisPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             marathon_scores: data.scores.marathon,
             sprint_scores: data.scores.sprint,
             pending_marathon_score: None,
@@ -768,7 +783,11 @@ impl crate::plugin::GamePlugin for TetrisLive {
             > + supren_render::RawPixelBytes,
     {
         let p = TetrisPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             marathon_scores: data.scores.marathon,
             sprint_scores: data.scores.sprint,
             pending_marathon_score: None,

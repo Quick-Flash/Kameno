@@ -1,0 +1,433 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! 1:1 port of the PICO-8 game **Hot Wax** (postjam version, by Remy).
+//! See `HOT_WAX_PORT_PLAN.md` for the full port plan, source recovery
+//! story, and phase breakdown.
+//!
+//! All phases (1-7) are done: `game::HotWaxGame` runs the real turn
+//! loop at a fixed ~30Hz cadence, fire/gravity/particles are real, and
+//! `render::draw_game` renders the actual board/UI/fire/particles
+//! rather than the earlier placeholder tiled sprite sheet. See
+//! `render.rs`'s module doc comment for the one deliberate fidelity
+//! deviation (the GAMEOVER portal finale, stood in per explicit product
+//! decision) and for why three of `draw_ui`'s side effects
+//! (`add_shake`/`dset`/`run()`) live in this file's `tick`/`restart`
+//! instead of in `render::draw_ui` itself — this host's `prepare_draw`
+//! has no `GameData`/controls access, unlike PICO-8's `_draw()`.
+
+pub mod camera;
+pub mod data;
+pub mod fire;
+pub mod game;
+pub mod gravity;
+pub mod particles;
+pub mod piece;
+pub mod render;
+pub mod save;
+pub mod screen;
+pub mod tables;
+
+use fire::GfxFlames;
+use game::HotWaxGame;
+use render::MapBoardCache;
+use save::HotWaxSave;
+use screen::{HotWaxScreen, HotWaxState, IndexedFb, MapRam, SpriteFlagsRam};
+use tables::{CircleTables, ColorTables};
+
+/// Fixed logic-tick period — the source's `dt=0.03` assumes `_update` is
+/// called once per PICO-8 frame at ~30fps, not measured wall-clock delta
+/// (see `game::HotWaxGame::t`'s doc comment). Advancing on a fixed
+/// cadence rather than once per host `tick()` call keeps game speed
+/// independent of the display's own refresh rate, the same pattern
+/// `ArdyniaLive::tick` already uses.
+const FRAME_MS: u64 = 33;
+const MAX_CATCHUP: u8 = 4;
+
+pub struct HotWaxLive {
+    fb: IndexedFb,
+    state: HotWaxState,
+    /// Per-frame flame-redraw scratch (`GFX_FLAMES`) — a field rather
+    /// than a `prepare_draw` stack local since even at its current,
+    /// performance-trimmed 64-slot capacity it's still ~2.5KB of
+    /// position+wick data; see `fire::GfxFlames`'s own doc comment and
+    /// this crate's general stack-overflow caution (no debug probe on
+    /// this hardware to diagnose one). Cleared every `draw_game` call.
+    flames: GfxFlames,
+    map_cache: MapBoardCache,
+    game: HotWaxGame,
+    /// `local ui_score=0` (`hot_wax.p8:1235`) — the score-reveal
+    /// "odometer" animation value. Advanced once per logic frame in
+    /// [`Self::update_ui_score`]; see `render.rs`'s module doc comment
+    /// for why that's in `tick` rather than `render::draw_ui`.
+    ui_score: f32,
+    /// `dget(DIFF)` as a plain value, refreshed every logic frame — the
+    /// stored high score `draw_ui` shows during TITLE/GAMEOVER-flicker.
+    /// Cached here because `render::draw_ui`, called from
+    /// `prepare_draw`, has no `GameData` access to call `dget` itself.
+    high_score_display: f32,
+    /// Whether this game-over's final score has already been checked
+    /// against the stored high score (and saved, if it's a new one) —
+    /// see [`Self::maybe_save_final_score`]'s doc comment for why this
+    /// happens exactly once rather than repeatedly during the reveal.
+    /// Reset in [`Self::restart`].
+    game_over_score_saved: bool,
+    latest_controls: crate::plugin::GameControls,
+    next_tick_ms: Option<u64>,
+    stamp: u32,
+}
+
+impl HotWaxLive {
+    pub fn new(seed: u64) -> Self {
+        let map_ram = MapRam::from_rom(data::MAP_ROM);
+        let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
+        // Order matches real `_init()`: init_colors, then init_circles
+        // (needs LIT), then init_pieces (needs CVAL/LIT and mutates
+        // flags_ram) — see `hot_wax.p8:19-30`.
+        let colors = ColorTables::build(data::GFX_DATA);
+        let circles = CircleTables::build(&colors.lit);
+        let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
+        let game = HotWaxGame::new(map_ram, flags_ram, colors, circles, pieces, seed);
+        Self {
+            fb: IndexedFb::new(),
+            state: HotWaxState::new(),
+            flames: GfxFlames::new(),
+            map_cache: MapBoardCache::new(),
+            game,
+            ui_score: 0.0,
+            high_score_display: 0.0,
+            game_over_score_saved: false,
+            latest_controls: crate::plugin::GameControls::default(),
+            next_tick_ms: None,
+            stamp: 0,
+        }
+    }
+
+    /// `run()` (`hot_wax.p8:1487`) — restarts the cart. PICO-8 never
+    /// calls `srand()` in `_init()`, so its RNG isn't reset on restart
+    /// either; reusing `self.game.rng` here (via
+    /// [`HotWaxGame::new_with_rng`] instead of [`HotWaxGame::new`])
+    /// matches that instead of reseeding from a fixed value every time.
+    fn restart(&mut self) {
+        let map_ram = MapRam::from_rom(data::MAP_ROM);
+        let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
+        let colors = ColorTables::build(data::GFX_DATA);
+        let circles = CircleTables::build(&colors.lit);
+        let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
+        let rng = self.game.rng;
+        self.game = HotWaxGame::new_with_rng(map_ram, flags_ram, colors, circles, pieces, rng);
+        self.ui_score = 0.0;
+        self.game_over_score_saved = false;
+    }
+
+    /// The `ui_score` display value (`hot_wax.p8:1332-1341`). Score
+    /// changes apply immediately; a long
+    /// odometer animation made every new score wait several seconds.
+    /// See `render.rs`'s module doc
+    /// comment for why this runs here instead of in `render::draw_ui`,
+    /// and [`Self::maybe_save_final_score`] for the actual high-score
+    /// persistence, which this no longer has anything to do with.
+    fn update_ui_score(&mut self) {
+        self.ui_score = self.score_display_value();
+    }
+
+    fn score_display_value(&self) -> f32 {
+        self.game.player.qscore.min(9) as f32 + self.game.player.score as f32 / 10_000.0
+    }
+
+    /// Checks the final score against the stored high score, and
+    /// persists it if it's a new one — exactly once, on the tick
+    /// `game_over` first becomes set, not repeatedly during `ui_score`'s
+    /// reveal animation.
+    ///
+    /// The source's `draw_ui` instead calls `dset(DIFF,ui_score)` every
+    /// frame `ui_score` is still climbing above the old high score
+    /// (`hot_wax.p8:1347-1349`), reading the *animated* value rather
+    /// than the final one — harmless on real PICO-8, where cartdata
+    /// writes are an in-VM operation, but on this platform
+    /// `mark_save_dirty` feeds a real flash-write queue
+    /// (`run_storage_task`, `src/tasks/storage.rs`), and firing one on
+    /// every one of the ~60-70 logic ticks (~2s) a large score gap's
+    /// climb takes to converge was a real, measured multi-second stall.
+    /// There's also no reason to wait for the animation at all:
+    /// `game.player.score`/`qscore` are already frozen the instant
+    /// `game_over` is set (`update_game`'s GAMEOVER branch is empty),
+    /// so the value worth persisting is already fully known then —
+    /// `ui_score` climbing toward it is cosmetic only.
+    fn maybe_save_final_score(&mut self, data: &mut crate::plugin::GameData<Self>) {
+        if self.game.game_over.is_none() || self.game_over_score_saved {
+            self.high_score_display = data.save.get(self.game.diff) as f32 / 65536.0;
+            return;
+        }
+        self.game_over_score_saved = true;
+
+        let final_score = self.score_display_value();
+        let stored = data.save.get(self.game.diff) as f32 / 65536.0;
+        if final_score > stored {
+            data.save
+                .set(self.game.diff, (final_score * 65536.0) as i32);
+            data.mark_save_dirty();
+        }
+        self.high_score_display = data.save.get(self.game.diff) as f32 / 65536.0;
+    }
+
+    /// `add_shake` and the `btnp(4)`-triggered `run()` from the
+    /// GAMEOVER branch of `draw_ui` (`hot_wax.p8:1424-1432,1483`) — see
+    /// `render.rs`'s module doc comment for why these run here. Does
+    /// *not* replicate the `v>=1 and ti>2` portal-branch condition on
+    /// the restart check: that branch is deliberately never taken (see
+    /// `render::draw_ui`'s doc comment), so `render::draw_ui` always
+    /// renders the plain restart prompt whose `btnp(4)` check this
+    /// mirrors unconditionally on `ti>0.6`.
+    fn update_gameover_effects(&mut self) {
+        let Some(go) = self.game.game_over else {
+            return;
+        };
+        let ti = self.game.t - go - 1.0;
+        let v = crate::pico8::math::p8_min(
+            self.game.player.qscore as f32 * 0.5 + self.game.player.score as f32 / 20000.0,
+            1.0,
+        );
+        if ti >= 0.0 && ti < 0.8 {
+            let p = v * 3.0 - ti;
+            self.game.camera.add_shake(p, &mut self.game.rng);
+        }
+        if ti > 0.6 && game::btnp(&self.latest_controls, 4) {
+            self.restart();
+        }
+    }
+}
+
+impl Default for HotWaxLive {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl crate::plugin::GamePlugin for HotWaxLive {
+    const DISPLAY_NAME: &'static str = "Hot Wax";
+    const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+        header: b"HOT WAX",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+
+    type Options = ();
+    type Scores = ();
+    type Save = HotWaxSave;
+
+    fn new_session(
+        ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> Self {
+        HotWaxLive::new(ctx.seed)
+    }
+
+    fn handle_input(
+        &mut self,
+        c: &crate::plugin::GameControls,
+        _data: &mut crate::plugin::GameData<Self>,
+    ) -> (bool, crate::plugin::GameRequest) {
+        if c.back == crate::input::ButtonAction::Pressed {
+            return (false, crate::plugin::GameRequest::Quit);
+        }
+        // Buffered; game logic runs in tick() at a fixed cadence, same
+        // reasoning as ArdyniaLive::handle_input.
+        self.latest_controls = *c;
+        (true, crate::plugin::GameRequest::None)
+    }
+
+    fn tick(
+        &mut self,
+        now_ms: u64,
+        data: &mut crate::plugin::GameData<Self>,
+    ) -> crate::plugin::GameRequest {
+        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
+        let mut caught_up = 0u8;
+        while now_ms >= deadline && caught_up < MAX_CATCHUP {
+            game::update_game(&mut self.game, &self.latest_controls);
+            self.stamp = self.stamp.wrapping_add(1);
+            // Presentation-only side effects normally in `_draw()`; see
+            // `render.rs`'s module doc comment for why they're here.
+            self.update_ui_score();
+            self.maybe_save_final_score(data);
+            self.update_gameover_effects();
+
+            // Clear edge-triggered button actions after this logic
+            // frame consumes them, same pattern (and same reason) as
+            // `ArdyniaLive::advance_one_frame`: `self.latest_controls`
+            // is a buffered snapshot that can outlive a single logic
+            // frame (this loop can run it through `update_game`/`btnp`
+            // up to `MAX_CATCHUP` times before the next real
+            // `handle_input` call refreshes it), so leaving a
+            // `Pressed`/`HeldRepeating` edge in place would re-fire it
+            // on every extra catch-up iteration instead of exactly
+            // once — pieces sliding/rotating many cells per real
+            // button press instead of one. `raw` (continuous held
+            // state, read by `btn` for soft-drop) is untouched.
+            self.latest_controls.left = crate::input::ButtonAction::None;
+            self.latest_controls.right = crate::input::ButtonAction::None;
+            self.latest_controls.up = crate::input::ButtonAction::None;
+            self.latest_controls.down = crate::input::ButtonAction::None;
+            self.latest_controls.a = crate::input::ButtonAction::None;
+            self.latest_controls.b = crate::input::ButtonAction::None;
+
+            deadline += FRAME_MS;
+            caught_up += 1;
+        }
+        if now_ms >= deadline {
+            // Fallen too far behind — skip ahead rather than spiral.
+            deadline = now_ms + FRAME_MS;
+        }
+        self.next_tick_ms = Some(deadline);
+
+        crate::plugin::GameRequest::None
+    }
+
+    fn is_frozen(&self) -> bool {
+        self.game.game_over.is_some()
+    }
+
+    fn visual_key(&self, _now_ms: u64) -> u64 {
+        self.stamp as u64
+    }
+
+    fn stamp(&self) -> u32 {
+        self.stamp
+    }
+
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
+        Some((
+            geo.origin_y.max(0),
+            (geo.origin_y + geo.scaled_h).min(display_h),
+        ))
+    }
+
+    fn prepare_draw(&mut self) {
+        let mut screen = HotWaxScreen::new(&mut self.fb, &mut self.state, data::GFX_DATA);
+        render::draw_game_cached(
+            &mut self.game,
+            &mut screen,
+            &mut self.flames,
+            self.ui_score,
+            self.high_score_display,
+            &mut self.map_cache,
+        );
+    }
+
+    fn draw_raw(
+        &mut self,
+        buf: crate::plugin::StripBuf<'_>,
+        _data: &crate::plugin::GameData<Self>,
+    ) -> bool {
+        // Outside of active play (title screen, game over), favor
+        // showing the full right edge over a centered crop — see
+        // `blit_to_rgb565`'s own doc comment.
+        let in_menu = self.game.title || self.game.game_over.is_some();
+        screen::blit_to_rgb565(&self.fb, &self.state, buf, in_menu);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::GameData;
+
+    #[test]
+    fn maybe_save_final_score_writes_exactly_once_on_the_game_over_edge() {
+        let mut live = HotWaxLive::new(1);
+        live.game.title = false;
+        live.game.game_over = Some(0.0);
+        live.game.player.score = 5000;
+        live.game.player.qscore = 0;
+
+        let mut data = GameData::<HotWaxLive>::default();
+
+        let mut write_count = 0u32;
+        let mut last_written: Option<i32> = None;
+        // The real ui_score reveal takes many ticks to animate, but the
+        // save must not wait for it -- run several ticks with
+        // game_over already set (mirroring how tick()'s catch-up loop
+        // can run multiple logic frames) and confirm only the first one
+        // writes anything.
+        for _ in 0..50u32 {
+            live.maybe_save_final_score(&mut data);
+            if let Some(save) = data.take_save_if_dirty() {
+                write_count += 1;
+                last_written = Some(save.get(live.game.diff));
+            }
+        }
+
+        assert_eq!(write_count, 1, "must write exactly once, not once per tick");
+        assert_eq!(
+            last_written,
+            Some((5000 * 65536) / 10_000),
+            "must persist the final score directly, not wait for ui_score to animate up to it"
+        );
+    }
+
+    #[test]
+    fn maybe_save_final_score_does_not_overwrite_a_higher_existing_score() {
+        let mut live = HotWaxLive::new(1);
+        live.game.title = false;
+        live.game.game_over = Some(0.0);
+        live.game.player.score = 100;
+        live.game.player.qscore = 0;
+
+        let mut data = GameData::<HotWaxLive>::default();
+        data.save.set(live.game.diff, 9000 * 65536);
+
+        live.maybe_save_final_score(&mut data);
+
+        assert!(
+            data.take_save_if_dirty().is_none(),
+            "a lower final score must not overwrite an existing higher one"
+        );
+    }
+
+    #[test]
+    fn restart_allows_a_fresh_game_over_to_save_again() {
+        let mut live = HotWaxLive::new(1);
+        live.game.title = false;
+        live.game.game_over = Some(0.0);
+        live.game.player.score = 100;
+
+        let mut data = GameData::<HotWaxLive>::default();
+        live.maybe_save_final_score(&mut data);
+        assert!(data.take_save_if_dirty().is_some());
+
+        live.restart();
+        live.game.title = false;
+        live.game.game_over = Some(0.0);
+        live.game.player.score = 200;
+
+        live.maybe_save_final_score(&mut data);
+        assert!(
+            data.take_save_if_dirty().is_some(),
+            "a new game-over after restart must be able to save again"
+        );
+    }
+
+    #[test]
+    fn score_display_updates_without_replaying_old_score() {
+        let mut live = HotWaxLive::new(1);
+        live.game.player.score = 9000;
+        live.update_ui_score();
+        assert_eq!(live.ui_score, 0.9);
+
+        live.game.player.score = 9050;
+        live.update_ui_score();
+        assert_eq!(live.ui_score, 0.905);
+
+        live.game.player.score = 9990;
+        live.update_ui_score();
+        live.game.player.score = 10;
+        live.game.player.qscore = 1;
+        live.update_ui_score();
+        assert_eq!(live.ui_score, 1.001);
+    }
+}

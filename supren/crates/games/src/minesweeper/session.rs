@@ -393,10 +393,8 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
         sub_unit: "",
         show_level: false,
     };
-    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[
-        crate::MenuItemKind::Start,
-        crate::MenuItemKind::Options,
-    ];
+    const MENU_ITEMS: &'static [crate::MenuItemKind] =
+        &[crate::MenuItemKind::Start, crate::MenuItemKind::Options];
 
     type Options = crate::minesweeper::options::MinesweeperOptions;
     type Scores = ();
@@ -415,7 +413,11 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = MinesweeperPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
         };
         let out = MinesweeperLive::handle_input(self, c, &mut p);
         data.options.val = p.options.val;
@@ -467,7 +469,11 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
             > + supren_render::RawPixelBytes,
     {
         let p = MinesweeperPersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
         };
         MinesweeperLive::draw(self, target, needs_full, back_idx, &p);
         true

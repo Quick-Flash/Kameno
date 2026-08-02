@@ -1573,6 +1573,7 @@ impl CryomancerGame {
         p.print("select level", 6, 3, 7);
         let mut button_x = -3;
         let mut button_y = 30;
+        let (visible_y0, visible_y1) = p.visible_y_range();
         for level in 1..=LEVEL_COUNT {
             if level == 31 && self.level_max < 31 {
                 break;
@@ -1583,6 +1584,9 @@ impl CryomancerGame {
             } else {
                 button_x += 2;
                 button_y -= 10;
+            }
+            if button_y + 9 <= visible_y0 || button_y >= visible_y1 {
+                continue;
             }
             let locked = level > self.level_max;
             let (background, text) = if level == self.level {
@@ -1903,7 +1907,12 @@ impl CryomancerGame {
             self.level_offset_y() + descriptor.height as i32 * 8 - 1,
             0,
         );
-        for y in 0..descriptor.height as usize {
+        let (visible_y0, visible_y1) = p.visible_y_range();
+        let level_y0 = self.level_offset_y();
+        let first_tile_y = ((visible_y0 - level_y0).div_euclid(8)).max(0) as usize;
+        let last_tile_y =
+            ((visible_y1 - level_y0 + 7).div_euclid(8)).clamp(0, descriptor.height as i32) as usize;
+        for y in first_tile_y..last_tile_y {
             for x in 0..descriptor.width as usize {
                 let tile = self.tile(x, y);
                 // PICO-8 `map()` skips cell value 0; sprite 0 is a visible
@@ -1922,7 +1931,13 @@ impl CryomancerGame {
                 );
             }
         }
-        self.draw_tile_effects(p, descriptor.width as usize, descriptor.height as usize);
+        self.draw_tile_effects(
+            p,
+            descriptor.width as usize,
+            descriptor.height as usize,
+            first_tile_y,
+            last_tile_y,
+        );
         for enemy in &self.enemies[..self.enemy_count] {
             if enemy.state == EnemyState::Dead {
                 continue;
@@ -2163,23 +2178,26 @@ impl CryomancerGame {
             }
         }
         self.draw_object(p);
-        p.rectfill(
-            3,
-            0,
-            39,
-            10,
-            if self.level >= 21 {
-                8
-            } else if self.level >= 11 {
-                9
-            } else {
-                13
-            },
-        );
-        p.print("level", 6, 3, 7);
-        print_num(p, self.level, 30, 3, 7);
-        self.draw_bestcount(p);
-        if !self.player_down && self.player_state != PlayerState::Clear {
+        let (visible_y0, visible_y1) = p.visible_y_range();
+        if visible_y0 < 11 && visible_y1 > 0 {
+            p.rectfill(
+                3,
+                0,
+                39,
+                10,
+                if self.level >= 21 {
+                    8
+                } else if self.level >= 11 {
+                    9
+                } else {
+                    13
+                },
+            );
+            p.print("level", 6, 3, 7);
+            print_num(p, self.level, 30, 3, 7);
+            self.draw_bestcount(p);
+        }
+        if visible_y1 > 105 && !self.player_down && self.player_state != PlayerState::Clear {
             if self.magic_ready {
                 p.print_outlined("hold X", 1, 105, 9, 0);
                 p.print_outlined("+ turn", 4, 113, 6, 0);
@@ -2207,7 +2225,7 @@ impl CryomancerGame {
                 }
             }
         }
-        if self.player_down {
+        if self.player_down && visible_y0 < 80 && visible_y1 > 48 {
             p.rectfill(0, 48, 127, 80, 8);
             print_centered_outlined(p, "X retry", 0, 58, 7, 0, 0);
             print_centered_outlined(p, "O select level", 0, 64, 7, 0, 0);
@@ -2234,6 +2252,10 @@ impl CryomancerGame {
     /// spaces, then "ACTS" at x=111. Both strings pass `c2=0`, so they are
     /// black-outlined. The best count is right-aligned ending at x=103.
     fn draw_bestcount<P: crate::pico8::Pico8>(&self, p: &mut P) {
+        let (visible_y0, visible_y1) = p.visible_y_range();
+        if visible_y0 >= 9 || visible_y1 <= 3 {
+            return;
+        }
         const CROWN: [u8; 5] = [0x49, 0x2a, 0x3e, 0x3e, 0x3e];
         for (row, bits) in CROWN.iter().enumerate() {
             for column in 0..8 {
@@ -2296,8 +2318,15 @@ impl CryomancerGame {
         p.spr(sprite, x, y, 1, 1, false, false);
     }
 
-    fn draw_tile_effects<P: crate::pico8::Pico8>(&self, p: &mut P, width: usize, height: usize) {
-        for y in 0..height {
+    fn draw_tile_effects<P: crate::pico8::Pico8>(
+        &self,
+        p: &mut P,
+        width: usize,
+        height: usize,
+        first_y: usize,
+        last_y: usize,
+    ) {
+        for y in first_y..last_y.min(height) {
             for x in 0..width {
                 let tile = self.tile(x, y);
                 let sx = self.level_offset_x() + x as i32 * 8;
@@ -2475,6 +2504,7 @@ impl CryomancerGame {
 
     fn draw_snow<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         let advance = self.animate_this_draw;
+        let (visible_y0, visible_y1) = p.visible_y_range();
         let cloud_color = if self.mode == GameMode::Playing {
             if self.level <= 20 { 6 } else { 13 }
         } else {
@@ -2500,6 +2530,9 @@ impl CryomancerGame {
                     particle.x = -(particle.radius as i16 * 4);
                     particle.y = ((index as i16 * 13) % 72 - 8) * 4;
                 }
+                if y + 16 <= visible_y0 || y >= visible_y1 {
+                    continue;
+                }
                 p.rectfill(
                     x,
                     y,
@@ -2511,6 +2544,9 @@ impl CryomancerGame {
                 if advance && particle.x > 528 {
                     particle.x = -16;
                     particle.y = ((index as i16 * 17) % 512) - 64;
+                }
+                if y + 2 <= visible_y0 || y >= visible_y1 {
+                    continue;
                 }
                 p.rectfill(x, y, x + 1, y + 1, particle.color as i32);
             }
@@ -2988,7 +3024,11 @@ mod tests {
         game.set_tile(tx as usize, ty as usize, 2);
         game.initial_map[ty as usize * GRID_W + tx as usize] = 2;
         game.use_magic(&mut save);
-        assert_eq!(game.tile(tx as usize, ty as usize), 2, "gen must be blocked");
+        assert_eq!(
+            game.tile(tx as usize, ty as usize),
+            2,
+            "gen must be blocked"
+        );
         // Removing ice from that same cell must still work.
         game.set_tile(tx as usize, ty as usize, 48);
         game.use_magic(&mut save);
@@ -3035,7 +3075,10 @@ mod tests {
         game.tick(&mut save);
         assert_eq!(game.player_state, PlayerState::Clear);
         assert!(!game.player_down);
-        assert!(!game.undo_pending, "death must not rewind on a clearing frame");
+        assert!(
+            !game.undo_pending,
+            "death must not rewind on a clearing frame"
+        );
     }
 
     #[test]

@@ -113,6 +113,7 @@ define_games! {
     FissureBlade: crate::fissure_blade::FissureBladeLive,
     // Mario:        crate::mario::session::MarioLive, // re-enable once it works
     Cryomancer:   crate::cryomancer::CryomancerLive,
+    HotWax:       crate::hot_wax::HotWaxLive,
 }
 
 // ── GamesHost bridge methods ──────────────────────────────────────────
@@ -217,8 +218,8 @@ mod tests {
     fn active_game_size_is_known_and_bounded() {
         let size = core::mem::size_of::<super::ActiveGame>();
         assert!(
-            size < 54_000,
-            "ActiveGame grew to {size} bytes (was ~50 KB) — check the largest Live session types"
+            size < 55_000,
+            "ActiveGame grew to {size} bytes (was ~54 KB) — check the largest Live session types"
         );
     }
 

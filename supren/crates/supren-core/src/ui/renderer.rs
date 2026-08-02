@@ -10,9 +10,7 @@ use crate::EncoderAction;
 use crate::io::{ButtonAction, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
-use crate::ui::display::{
-    DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color,
-};
+use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, calibration as page_cal, common, games, main_menu, nav_menu, profile_select, settings,
@@ -115,7 +113,11 @@ impl SgrpState {
         self.selected = 0;
     }
 
-    fn current_desc(&self, g: u8, descs: &'static [SettingDescriptor]) -> Option<&'static SettingDescriptor> {
+    fn current_desc(
+        &self,
+        g: u8,
+        descs: &'static [SettingDescriptor],
+    ) -> Option<&'static SettingDescriptor> {
         match self.category {
             Some(cat) => settings_group_data::nth_in_category(descs, g, cat, self.selected),
             None => settings_group_data::nth_writable(descs, g, self.selected),
@@ -154,13 +156,19 @@ impl SgrpState {
         // cancel. Left is not checked here — it only moves the cursor in
         // this mode (below), same as everywhere else Left is purely
         // directional now.
-        if matches!(controls.back, ButtonAction::Held | ButtonAction::HeldRepeating) {
+        if matches!(
+            controls.back,
+            ButtonAction::Held | ButtonAction::HeldRepeating
+        ) {
             self.cancel_edit();
             return TextEditOutcome::Cancelled;
         }
 
         // Hold center to save and exit.
-        if matches!(controls.center, ButtonAction::Held | ButtonAction::HeldRepeating) {
+        if matches!(
+            controls.center,
+            ButtonAction::Held | ButtonAction::HeldRepeating
+        ) {
             return TextEditOutcome::Committed(self.commit_edit());
         }
 
@@ -182,22 +190,14 @@ impl SgrpState {
                 ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
             ) || controls.encoder == EncoderAction::ClockwiseDetent
             {
-                settings_group_data::adjust_text_char(
-                    &mut self.edit_bytes,
-                    self.edit_cursor,
-                    -1,
-                );
+                settings_group_data::adjust_text_char(&mut self.edit_bytes, self.edit_cursor, -1);
                 changed = true;
             } else if matches!(
                 controls.down,
                 ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
             ) || controls.encoder == EncoderAction::CounterClockwiseDetent
             {
-                settings_group_data::adjust_text_char(
-                    &mut self.edit_bytes,
-                    self.edit_cursor,
-                    1,
-                );
+                settings_group_data::adjust_text_char(&mut self.edit_bytes, self.edit_cursor, 1);
                 changed = true;
             }
         }
@@ -207,7 +207,11 @@ impl SgrpState {
             .map(|d| (d.bytes_len() as usize).min(settings_group_data::EDIT_BYTES_LEN))
             .unwrap_or(0);
         if max_len == 0 {
-            return if changed { TextEditOutcome::Changed } else { TextEditOutcome::Idle };
+            return if changed {
+                TextEditOutcome::Changed
+            } else {
+                TextEditOutcome::Idle
+            };
         }
 
         // Cursor moves with left/right (one-shot, not repeating), or the
@@ -219,8 +223,7 @@ impl SgrpState {
             || (!self.edit_char_selected
                 && controls.encoder == EncoderAction::CounterClockwiseDetent);
         let cursor_left = controls.left == ButtonAction::Pressed
-            || (!self.edit_char_selected
-                && controls.encoder == EncoderAction::ClockwiseDetent);
+            || (!self.edit_char_selected && controls.encoder == EncoderAction::ClockwiseDetent);
 
         if cursor_right {
             self.edit_cursor = (self.edit_cursor + 1) % max_len;
@@ -236,7 +239,11 @@ impl SgrpState {
             changed = true;
         }
 
-        if changed { TextEditOutcome::Changed } else { TextEditOutcome::Idle }
+        if changed {
+            TextEditOutcome::Changed
+        } else {
+            TextEditOutcome::Idle
+        }
     }
 }
 
@@ -443,7 +450,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             && self.sgrp.editing
             && self.sgrp_field_is_text(g)
         {
-            return match self.sgrp.handle_text_edit_input(g, self.descriptor_table, controls) {
+            return match self
+                .sgrp
+                .handle_text_edit_input(g, self.descriptor_table, controls)
+            {
                 TextEditOutcome::Idle => false,
                 TextEditOutcome::Committed(val) => {
                     self.pending_setting = Some(val);
@@ -586,9 +596,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     } else if self.sgrp_in_category_list(g) {
                         let cats = settings_group_data::categories(self.descriptor_table, g);
                         if let Some((cat, _)) = cats.get(sel) {
-                            self.sgrp.enter_category(*cat);
+                            self.sgrp.enter_category(cat);
                             let new_total =
-                                settings_group::item_count(self.descriptor_table, g, Some(*cat));
+                                settings_group::item_count(self.descriptor_table, g, Some(cat));
                             self.menu_anim = common::MenuAnim::new(new_total);
                         }
                     } else if settings_group_data::is_editable(g)
@@ -649,10 +659,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::Menu => self.menu_anim = common::MenuAnim::new(nav_menu::ITEM_COUNT),
                 MenuState::Settings => self.menu_anim = common::MenuAnim::new(settings::ITEM_COUNT),
                 MenuState::Games => self.menu_anim = common::MenuAnim::new(games::ITEM_COUNT),
-                MenuState::ProfileSelect => self.menu_anim = common::MenuAnim::new_at(
-                    profile_select::ITEM_COUNT,
-                    self.active_profile_idx as usize,
-                ),
+                MenuState::ProfileSelect => {
+                    self.menu_anim = common::MenuAnim::new_at(
+                        profile_select::ITEM_COUNT,
+                        self.active_profile_idx as usize,
+                    )
+                }
                 _ => {}
             }
         }
@@ -999,7 +1011,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     edit_cursor: self.sgrp.edit_cursor,
                     cursor_blink_on,
                 };
-                settings_group::render_strip(display, &mut self.glyph_cache, &ctx, window_y0, window_height);
+                settings_group::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    &ctx,
+                    window_y0,
+                    window_height,
+                );
             }
         }
     }
@@ -1124,7 +1142,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let page_id = self.menu_system.current_page.page_id();
         self.buffer_page_kind = Some(page_id);
     }
-
 }
 
 impl<const TASKS: usize, const CORES: usize> Default for UiRenderer<TASKS, CORES> {

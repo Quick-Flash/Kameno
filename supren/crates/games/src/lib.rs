@@ -15,11 +15,12 @@ pub mod blockdude;
 pub mod blood_moon;
 pub mod celeste;
 pub mod celeste2;
-    pub mod color;
+pub mod color;
 pub mod cryomancer;
 pub mod fissure_blade;
 pub mod game2048;
 pub mod host;
+pub mod hot_wax;
 pub mod input;
 pub mod just_one_boss;
 // pub mod mario;
@@ -47,7 +48,10 @@ pub use host::{GameId, GamesHost, PendingGameData, Persisted, UpdateOutput};
 pub use input::{ButtonAction, EncoderAction, RawButtons};
 pub use minesweeper::Minesweeper;
 pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
-pub use plugin::{CoreGame, GameControls, GameData, GameFrame, GamePlugin, GameRequest, SaveUiMode, SessionContext};
+pub use plugin::{
+    CoreGame, GameControls, GameData, GameFrame, GamePlugin, GameRequest, SaveUiMode,
+    SessionContext,
+};
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use snake::Snake;
 pub use snake::options::{SnakeOptions, SnakeSize};

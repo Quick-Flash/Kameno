@@ -6,7 +6,7 @@
 //! ccleste's float-mode path. These must match the original's behaviour
 //! exactly (modulo, sin, rng) to keep gameplay 1:1.
 
-use libm::{fabsf, floorf, fmaxf, fminf, fmodf, sinf};
+use libm::{atan2f, fabsf, floorf, fmaxf, fminf, fmodf, sinf, sqrtf};
 
 // ── PICO-8 RNG (decomp'd) ──────────────────────────────────────────────
 
@@ -89,6 +89,13 @@ pub fn p8_flr_i(x: f32) -> i32 {
     floorf(x) as i32
 }
 
+/// `pico8 mid(a, b, c)` — median of the three, order-independent (unlike
+/// [`clamp`], which assumes `a <= b`).
+#[inline]
+pub fn p8_mid(a: f32, b: f32, c: f32) -> f32 {
+    p8_max(p8_min(a, b), p8_min(p8_max(a, b), c))
+}
+
 /// Clamped pico8 `max(a, b)`.
 #[inline]
 pub fn p8_max(a: f32, b: f32) -> f32 {
@@ -111,6 +118,29 @@ pub fn p8_abs(x: f32) -> f32 {
 #[inline]
 pub fn p8_modulo(a: f32, b: f32) -> f32 {
     fmodf(fmodf(a, b) + b, b)
+}
+
+/// `pico8 sqrt(x)` — 0 for negative input, matching real PICO-8 (no NaN).
+#[inline]
+pub fn p8_sqrt(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else { sqrtf(x) }
+}
+
+/// `pico8 atan2(dx, dy)` — angle to point `(dx, dy)` in turns `[0, 1)`,
+/// inverting [`p8_cos`]/[`p8_sin`]'s own conventions (`p8_cos(x) =
+/// cos(2*pi*x)`, `p8_sin(x) = -sin(2*pi*x)`, derived from their doc
+/// comments) rather than assuming a textbook `atan2` — so `p8_cos(a)` and
+/// `p8_sin(a)` reconstruct `(dx, dy)`'s *direction* for
+/// `a = p8_atan2(dx, dy)`, which is the property callers (e.g. a camera
+/// spring pulling toward the origin along the `(camx, camy)` direction)
+/// actually depend on. `(0, 0)` returns `0`, matching real PICO-8.
+#[inline]
+pub fn p8_atan2(dx: f32, dy: f32) -> f32 {
+    if dx == 0.0 && dy == 0.0 {
+        return 0.0;
+    }
+    let turns = atan2f(-dy, dx) / core::f32::consts::TAU;
+    if turns < 0.0 { turns + 1.0 } else { turns }
 }
 
 // ── Game helpers (from celeste.c) ───────────────────────────────────────
@@ -220,6 +250,14 @@ mod tests {
     }
 
     #[test]
+    fn test_p8_mid() {
+        assert_eq!(p8_mid(5.0, 1.0, 0.0), 1.0);
+        assert_eq!(p8_mid(1.0, 5.0, 0.0), 1.0);
+        assert_eq!(p8_mid(0.0, 1.0, 5.0), 1.0);
+        assert_eq!(p8_mid(3.0, 3.0, 3.0), 3.0);
+    }
+
+    #[test]
     fn test_helpers() {
         assert_eq!(sign(5.0), 1.0);
         assert_eq!(sign(-3.0), -1.0);
@@ -229,5 +267,56 @@ mod tests {
         assert_eq!(appr(5.0, 3.0, 1.0), 4.0);
         assert_eq!(appr(1.0, 3.0, 1.0), 2.0);
         assert_eq!(appr(3.0, 3.0, 1.0), 3.0);
+    }
+
+    #[test]
+    fn test_p8_sqrt() {
+        assert_eq!(p8_sqrt(9.0), 3.0);
+        assert_eq!(p8_sqrt(0.0), 0.0);
+        // Real PICO-8 returns 0 for negative input, not NaN.
+        assert_eq!(p8_sqrt(-4.0), 0.0);
+    }
+
+    #[test]
+    fn test_p8_atan2_range_and_origin() {
+        assert_eq!(p8_atan2(0.0, 0.0), 0.0);
+        for &(dx, dy) in &[
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (-3.0, 2.0),
+        ] {
+            let a = p8_atan2(dx, dy);
+            assert!((0.0..1.0).contains(&a), "{dx},{dy} -> {a}");
+        }
+    }
+
+    #[test]
+    fn test_p8_atan2_inverts_cos_sin() {
+        // The property callers actually rely on (e.g. hot_wax's camera
+        // spring): p8_cos(a)/p8_sin(a) must reconstruct (dx,dy)'s
+        // direction for a = p8_atan2(dx,dy).
+        for &(dx, dy) in &[
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            (3.0, 4.0),
+            (-2.0, -5.0),
+            (7.0, -1.0),
+        ] {
+            let r = p8_sqrt(dx * dx + dy * dy);
+            let a = p8_atan2(dx, dy);
+            assert!(
+                (p8_cos(a) * r - dx).abs() < 1e-3,
+                "dx mismatch for {dx},{dy}"
+            );
+            assert!(
+                (p8_sin(a) * r - dy).abs() < 1e-3,
+                "dy mismatch for {dx},{dy}"
+            );
+        }
     }
 }

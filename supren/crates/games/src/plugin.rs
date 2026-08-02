@@ -390,11 +390,7 @@ pub trait GamePlugin: Sized {
 
     /// Process one frame of button/encoder input. Returns whether the
     /// display needs updating and any framework-level action.
-    fn handle_input(
-        &mut self,
-        c: &GameControls,
-        data: &mut GameData<Self>,
-    ) -> (bool, GameRequest);
+    fn handle_input(&mut self, c: &GameControls, data: &mut GameData<Self>) -> (bool, GameRequest);
 
     /// Advance time-based state for the current frame.
     fn tick(&mut self, now_ms: u64, data: &mut GameData<Self>) -> GameRequest;

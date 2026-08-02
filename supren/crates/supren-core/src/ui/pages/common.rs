@@ -689,7 +689,10 @@ mod menu_anim_tests {
                 (0..=ANIM_SCALE).contains(&v),
                 "ease_out_quad({t}) = {v} out of [0, {ANIM_SCALE}]"
             );
-            assert!(v >= prev, "ease_out_quad not monotone at t={t}: {v} < {prev}");
+            assert!(
+                v >= prev,
+                "ease_out_quad not monotone at t={t}: {v} < {prev}"
+            );
             prev = v;
         }
     }
@@ -815,12 +818,12 @@ mod blend_tables_tests {
 
     #[test]
     fn render_via_commands_writes_into_an_existing_raw_byte_target() {
+        use crate::ui::display::RawPixelBytes;
         use embedded_graphics::geometry::{Point, Size};
         use embedded_graphics::pixelcolor::Rgb565;
         use embedded_graphics::prelude::*;
         use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
         use supren_render::render_via_commands;
-        use crate::ui::display::RawPixelBytes;
 
         struct FakeFramebuf {
             bytes: [u8; 4 * 4 * 2],
@@ -835,7 +838,10 @@ mod blend_tables_tests {
             }
         }
 
-        let mut fb = FakeFramebuf { bytes: [0u8; 4 * 4 * 2], width: 4 };
+        let mut fb = FakeFramebuf {
+            bytes: [0u8; 4 * 4 * 2],
+            width: 4,
+        };
         render_via_commands::<_, 8>(&mut fb, 4, 4, |sink| {
             Rectangle::new(Point::new(1, 1), Size::new(2, 2))
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
@@ -845,6 +851,10 @@ mod blend_tables_tests {
         let stride = 4 * 2;
         let off = stride + 2;
         let px = u16::from_be_bytes([fb.bytes[off], fb.bytes[off + 1]]);
-        assert_eq!(px, (31u16) << 11, "the fill must have reached the raw bytes");
+        assert_eq!(
+            px,
+            (31u16) << 11,
+            "the fill must have reached the raw bytes"
+        );
     }
 }

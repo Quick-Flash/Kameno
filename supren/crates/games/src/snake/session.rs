@@ -558,7 +558,11 @@ impl crate::plugin::GamePlugin for SnakeLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = SnakePersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             scores: data.scores,
             pending_score: None,
         };
@@ -584,7 +588,11 @@ impl crate::plugin::GamePlugin for SnakeLive {
         data: &mut crate::plugin::GameData<Self>,
     ) -> crate::plugin::GameRequest {
         let p = SnakePersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             scores: data.scores,
             pending_score: None,
         };
@@ -625,7 +633,11 @@ impl crate::plugin::GamePlugin for SnakeLive {
             > + supren_render::RawPixelBytes,
     {
         let p = SnakePersisted {
-            options: { let mut x = crate::host::Persisted::new(); x.val = data.options.val; x },
+            options: {
+                let mut x = crate::host::Persisted::new();
+                x.val = data.options.val;
+                x
+            },
             scores: data.scores,
             pending_score: None,
         };

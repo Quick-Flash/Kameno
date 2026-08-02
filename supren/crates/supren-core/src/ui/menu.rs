@@ -77,7 +77,6 @@ impl MenuSystem {
     pub fn exit_menu(&mut self) {
         self.current_page = self.from_page;
     }
-
 }
 
 impl Default for MenuSystem {
