@@ -198,6 +198,19 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 }
             }
 
+            /// Display name for this game — used by the games-list menu
+            /// (and anywhere else that wants a human-readable label)
+            /// so adding a game to `define_games!` is enough to make it
+            /// show up there too, with no second list to maintain.
+            pub const fn display_name(self) -> &'static str {
+                match self {
+                    #(
+                        Self::#variant_names =>
+                            <#live_types as crate::plugin::GamePlugin>::DISPLAY_NAME,
+                    )*
+                }
+            }
+
             /// Scores-page header and sub-unit metadata for this game.
             pub fn scores_meta(self) -> crate::ScoresMeta {
                 match self {

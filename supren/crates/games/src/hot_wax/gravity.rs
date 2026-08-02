@@ -27,6 +27,7 @@
 //! where order would matter.
 
 use super::game::{BOARD_CELLS, BOARD_H, BOARD_W, DIRS, HotWaxGame, irnd};
+use super::screen::MapRam;
 use super::{fire, particles};
 
 /// Board rows the flood fills need to represent, one wider than
@@ -35,6 +36,30 @@ use super::{fire, particles};
 /// case.
 const GRAV_ROWS: i32 = BOARD_H + 1;
 const GRAV_CELLS: usize = (BOARD_W * GRAV_ROWS) as usize;
+
+/// Reusable gravity workspace.
+///
+/// Keep board-sized buffers out of `update_gravity`'s task stack. Explosions
+/// commonly enter gravity with renderer locals still live; putting this
+/// workspace in `HotWaxGame` prevents that combination from exhausting the
+/// 16 KB display-task stack.
+pub struct GravityScratch {
+    queued: [bool; GRAV_CELLS],
+    stack: [u8; GRAV_CELLS],
+    visited: [bool; BOARD_CELLS],
+    drop_edge: [bool; BOARD_CELLS],
+}
+
+impl GravityScratch {
+    pub const fn new() -> Self {
+        Self {
+            queued: [false; GRAV_CELLS],
+            stack: [0; GRAV_CELLS],
+            visited: [false; BOARD_CELLS],
+            drop_edge: [false; BOARD_CELLS],
+        }
+    }
+}
 
 #[inline]
 fn grav_idx(x: i32, y: i32) -> Option<usize> {
@@ -48,77 +73,85 @@ fn grav_idx(x: i32, y: i32) -> Option<usize> {
 /// `count(x,y,g)` — `hot_wax.p8:815-841`. Flood-fills group `g` from
 /// `(x0,y0)`, returning how many cells actually belong to it and which
 /// ones (as a per-board-index membership map — `hot_wax.p8:817`'s `lst`).
-fn count_group(game: &HotWaxGame, x0: i32, y0: i32, g: i32) -> (i32, [bool; BOARD_CELLS]) {
-    let mut queued = [false; GRAV_CELLS];
-    let mut visited = [false; BOARD_CELLS];
-    let mut stack = [(0i32, 0i32); GRAV_CELLS];
+fn count_group(
+    map: &MapRam,
+    scratch: &mut GravityScratch,
+    x0: i32,
+    y0: i32,
+    g: i32,
+) -> (i32, [bool; BOARD_CELLS]) {
+    scratch.queued.fill(false);
+    scratch.visited.fill(false);
     let mut sp = 0usize;
 
     if let Some(i0) = grav_idx(x0, y0) {
-        queued[i0] = true;
-        stack[0] = (x0, y0);
+        scratch.queued[i0] = true;
+        scratch.stack[0] = i0 as u8;
         sp = 1;
     }
 
     let mut n = 0i32;
     while sp > 0 {
         sp -= 1;
-        let (x, y) = stack[sp];
-        if game.map_ram.gget(x, y) != g {
+        let cell = scratch.stack[sp] as usize;
+        let x = (cell % BOARD_W as usize) as i32;
+        let y = (cell / BOARD_W as usize) as i32;
+        if map.gget(x, y) != g {
             continue;
         }
         if y >= BOARD_H {
             continue;
         }
         n += 1;
-        visited[(y * BOARD_W + x) as usize] = true;
+        scratch.visited[(y * BOARD_W + x) as usize] = true;
 
         for &(dx, dy) in &DIRS {
             if let Some(ni) = grav_idx(x - dx, y - dy)
-                && !queued[ni]
+                && !scratch.queued[ni]
             {
-                queued[ni] = true;
-                stack[sp] = (x - dx, y - dy);
+                scratch.queued[ni] = true;
+                scratch.stack[sp] = ni as u8;
                 sp += 1;
             }
         }
     }
-    (n, visited)
+    (n, scratch.visited)
 }
 
 /// `check(x,y,g)` — `hot_wax.p8:868-895`. Is any cell of group `g`
 /// reachable from `(x0,y0)` resting on the floor (`y>=19`) or on top of
 /// a different, occupied group?
-fn check_group(game: &HotWaxGame, x0: i32, y0: i32, g: i32) -> bool {
-    let mut queued = [false; GRAV_CELLS];
-    let mut stack = [(0i32, 0i32); GRAV_CELLS];
+fn check_group(map: &MapRam, scratch: &mut GravityScratch, x0: i32, y0: i32, g: i32) -> bool {
+    scratch.queued.fill(false);
     let mut sp = 0usize;
 
     if let Some(i0) = grav_idx(x0, y0) {
-        queued[i0] = true;
-        stack[0] = (x0, y0);
+        scratch.queued[i0] = true;
+        scratch.stack[0] = i0 as u8;
         sp = 1;
     }
 
     while sp > 0 {
         sp -= 1;
-        let (x, y) = stack[sp];
-        if game.map_ram.gget(x, y) != g {
+        let cell = scratch.stack[sp] as usize;
+        let x = (cell % BOARD_W as usize) as i32;
+        let y = (cell / BOARD_W as usize) as i32;
+        if map.gget(x, y) != g {
             continue;
         }
         if y >= BOARD_H - 1 {
             return true;
         }
-        let below = game.map_ram.gget(x, y + 1);
+        let below = map.gget(x, y + 1);
         if below != 0 && below != g {
             return true;
         }
         for &(dx, dy) in &DIRS {
             if let Some(ni) = grav_idx(x - dx, y - dy)
-                && !queued[ni]
+                && !scratch.queued[ni]
             {
-                queued[ni] = true;
-                stack[sp] = (x - dx, y - dy);
+                scratch.queued[ni] = true;
+                scratch.stack[sp] = ni as u8;
                 sp += 1;
             }
         }
@@ -133,35 +166,38 @@ fn check_group(game: &HotWaxGame, x0: i32, y0: i32, g: i32) -> bool {
 /// exceed row 19 — the `grav_idx` bounds checks below are a defensive
 /// net for that invariant, not something expected to ever trigger.
 fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
-    let mut queued = [false; GRAV_CELLS];
-    let mut stack = [(0i32, 0i32); GRAV_CELLS];
+    game.gravity.queued.fill(false);
+    game.gravity.drop_edge.fill(false);
+    // Reuse existing per-board buffers. No fire snapshot is active during
+    // gravity, and gravdrop is consumed immediately after final landing.
+    game.gravdrop.fill(None);
+    game.fire_snapshot.fill(None);
     let mut sp = 0usize;
     if let Some(i0) = grav_idx(x0, y0) {
-        queued[i0] = true;
-        stack[0] = (x0, y0);
+        game.gravity.queued[i0] = true;
+        game.gravity.stack[0] = i0 as u8;
         sp = 1;
     }
 
-    let mut lst: [Option<i32>; BOARD_CELLS] = [None; BOARD_CELLS];
-    let mut drp = [false; BOARD_CELLS];
-
     while sp > 0 {
         sp -= 1;
-        let (x, y) = stack[sp];
+        let cell = game.gravity.stack[sp] as usize;
+        let x = (cell % BOARD_W as usize) as i32;
+        let y = (cell / BOARD_W as usize) as i32;
         if game.map_ram.gget(x, y) != g {
             continue;
         }
         let idx = (y * BOARD_W + x) as usize;
-        lst[idx] = Some(game.map_ram.bget(x, y));
+        game.gravdrop[idx] = Some(game.map_ram.bget(x, y));
         if game.map_ram.gget(x, y + 1) == 0 {
-            drp[idx] = true;
+            game.gravity.drop_edge[idx] = true;
         }
         for &(dx, dy) in &DIRS {
             if let Some(ni) = grav_idx(x - dx, y - dy)
-                && !queued[ni]
+                && !game.gravity.queued[ni]
             {
-                queued[ni] = true;
-                stack[sp] = (x - dx, y - dy);
+                game.gravity.queued[ni] = true;
+                game.gravity.stack[sp] = ni as u8;
                 sp += 1;
             }
         }
@@ -174,7 +210,7 @@ fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
     // one row per `update_gravity()` call; `final` is true only once the
     // group is about to come to rest this step.
     let mut far = 99i32;
-    for (i, &is_drop_edge) in drp.iter().enumerate() {
+    for (i, &is_drop_edge) in game.gravity.drop_edge.iter().enumerate() {
         if !is_drop_edge {
             continue;
         }
@@ -194,21 +230,24 @@ fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
     let final_drop = far == 1;
     let far = 1i32;
 
-    let mut burns = [None; BOARD_CELLS];
-    for (i, tl) in lst.iter().enumerate() {
+    for (i, tl) in game.gravdrop.iter().enumerate() {
         if tl.is_none() {
             continue;
         }
         let x = (i % BOARD_W as usize) as i32;
         let y = (i / BOARD_W as usize) as i32;
-        burns[i] = game.burnin[i];
+        game.fire_snapshot[i] = game.burnin[i];
         game.burnin[i] = None;
         game.map_ram.bset(x, y, 0);
         game.map_ram.gset(x, y, 0);
     }
 
-    for (i, tl) in lst.iter().enumerate() {
-        let Some(tl) = *tl else { continue };
+    // Move bottom-to-top because gravdrop doubles as source and destination.
+    // Every destination index is already processed before it is overwritten.
+    for i in (0..BOARD_CELLS).rev() {
+        let Some(tl) = game.gravdrop[i].take() else {
+            continue;
+        };
         let x = (i % BOARD_W as usize) as i32;
         let y = (i / BOARD_W as usize) as i32 + far;
         game.map_ram.bset(x, y, tl);
@@ -216,11 +255,11 @@ fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
         let Some(ni) = grav_idx(x, y).filter(|&n| n < BOARD_CELLS) else {
             continue;
         };
-        game.burnin[ni] = burns[i];
+        game.burnin[ni] = game.fire_snapshot[i];
 
         if final_drop {
             game.gravdrop[ni] = Some(tl);
-            if drp[i] {
+            if game.gravity.drop_edge[i] {
                 let cloud_n = 2 + irnd(&mut game.rng, 2.0);
                 particles::dust_clouds(
                     game,
@@ -259,7 +298,7 @@ pub fn update_gravity(game: &mut HotWaxGame) -> bool {
             if verify_done[g as usize] {
                 continue;
             }
-            let (n, visited) = count_group(game, x, y, g);
+            let (n, visited) = count_group(&game.map_ram, &mut game.gravity, x, y, g);
             if n < game.gpn[g as usize] {
                 let ng = game.get_gn();
                 game.gpn[ng as usize] = n;
@@ -294,7 +333,7 @@ pub fn update_gravity(game: &mut HotWaxGame) -> bool {
                 continue;
             }
             if game.map_ram.gget(x, y + 1) == 0 {
-                if !check_group(game, x, y, tl) {
+                if !check_group(&game.map_ram, &mut game.gravity, x, y, tl) {
                     drop_group(game, x, y, tl);
                     return true;
                 }
@@ -350,7 +389,7 @@ mod tests {
     fn count_group_finds_every_connected_cell() {
         let mut game = fresh_game();
         place_group(&mut game, &[(2, 5), (3, 5), (2, 6)], 3, 9);
-        let (n, visited) = count_group(&game, 2, 5, 3);
+        let (n, visited) = count_group(&game.map_ram, &mut game.gravity, 2, 5, 3);
         assert_eq!(n, 3);
         assert!(visited[5 * 9 + 2]);
         assert!(visited[5 * 9 + 3]);
@@ -362,7 +401,7 @@ mod tests {
         let mut game = fresh_game();
         place_group(&mut game, &[(2, 5)], 3, 9);
         place_group(&mut game, &[(3, 5)], 4, 9);
-        let (n, _) = count_group(&game, 2, 5, 3);
+        let (n, _) = count_group(&game.map_ram, &mut game.gravity, 2, 5, 3);
         assert_eq!(n, 1);
     }
 
@@ -370,7 +409,7 @@ mod tests {
     fn check_group_is_safe_on_the_floor() {
         let mut game = fresh_game();
         place_group(&mut game, &[(4, 19)], 3, 9);
-        assert!(check_group(&game, 4, 19, 3));
+        assert!(check_group(&game.map_ram, &mut game.gravity, 4, 19, 3));
     }
 
     #[test]
@@ -378,14 +417,14 @@ mod tests {
         let mut game = fresh_game();
         place_group(&mut game, &[(4, 10)], 3, 9);
         place_group(&mut game, &[(4, 11)], 7, 9); // different group directly below
-        assert!(check_group(&game, 4, 10, 3));
+        assert!(check_group(&game.map_ram, &mut game.gravity, 4, 10, 3));
     }
 
     #[test]
     fn check_group_is_unsafe_floating_over_empty_space() {
         let mut game = fresh_game();
         place_group(&mut game, &[(4, 10)], 3, 9);
-        assert!(!check_group(&game, 4, 10, 3));
+        assert!(!check_group(&game.map_ram, &mut game.gravity, 4, 10, 3));
     }
 
     #[test]
@@ -395,7 +434,7 @@ mod tests {
         // (4,19) touches the floor.
         let cells: [(i32, i32); 10] = core::array::from_fn(|i| (4, 10 + i as i32));
         place_group(&mut game, &cells, 3, 9);
-        assert!(check_group(&game, 4, 10, 3));
+        assert!(check_group(&game.map_ram, &mut game.gravity, 4, 10, 3));
     }
 
     #[test]
@@ -537,6 +576,25 @@ mod tests {
         );
         assert_eq!(game.gpn[g_left as usize], 1);
         assert_eq!(game.gpn[g_right as usize], 1);
+    }
+
+    #[test]
+    fn update_gravity_survives_dense_board_after_explosion() {
+        let mut game = fresh_game();
+        for y in 0..BOARD_H {
+            for x in 0..BOARD_W {
+                game.map_ram.bset(x, y, 1);
+                game.map_ram.gset(x, y, 1);
+            }
+        }
+        game.gpn[1] = BOARD_CELLS as i32;
+
+        fire::boom(&mut game, 4, 10);
+        while update_gravity(&mut game) {}
+
+        assert!((0..BOARD_H).all(|y| {
+            (0..BOARD_W).all(|x| game.map_ram.bget(x, y) == 0 || game.map_ram.gget(x, y) != 0)
+        }));
     }
 
     #[test]

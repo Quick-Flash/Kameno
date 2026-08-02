@@ -193,7 +193,7 @@ impl HotWaxLive {
             let p = v * 3.0 - ti;
             self.game.camera.add_shake(p, &mut self.game.rng);
         }
-        if ti > 0.6 && game::btnp(&self.latest_controls, 4) {
+        if ti > 0.6 && game::accept(&self.latest_controls) {
             self.restart();
         }
     }

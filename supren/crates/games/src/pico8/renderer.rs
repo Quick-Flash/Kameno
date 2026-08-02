@@ -490,6 +490,53 @@ impl<'a> Pico8Screen<'a> {
         self.fill_run(x, x, y, color);
     }
 
+    fn blend_pixel(&mut self, x: i32, y: i32, foreground: u8, background: u8, alpha: f32) {
+        let native_h = self.target.as_ref().map_or(H as i32, |t| t.native_h);
+        if y < 0 || y >= native_h {
+            return;
+        }
+        let Some(t) = self.target.as_mut() else {
+            return;
+        };
+        let x = x - self.state.cam_x;
+        let y = y - self.state.cam_y;
+        if x < t.crop_x || x >= W as i32 - t.crop_x {
+            return;
+        }
+        let dst_y = t.origin_y + y * t.scale;
+        let dst_x = t.origin_x + (x - t.crop_x) * t.scale;
+        let buf_h = (t.buf.len() / (t.stride_px * 2).max(1)) as i32;
+        if dst_y + t.scale <= 0 || dst_y >= buf_h {
+            return;
+        }
+        let fg = data::PALETTE_RGB565[self.state.palette[foreground as usize & 15] as usize & 15];
+        let bg = data::PALETTE_RGB565[self.state.palette[background as usize & 15] as usize & 15];
+        let amount = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
+        let inv = 256 - amount;
+        let blend = |shift: u32, mask: u32| -> u16 {
+            ((((fg as u32 >> shift) & mask) * amount + (((bg as u32 >> shift) & mask) * inv)) / 256)
+                as u16
+        };
+        let rgb = (blend(11, 0x1f) as u16) << 11 | (blend(5, 0x3f) << 5) | blend(0, 0x1f);
+        let hi = (rgb >> 8) as u8;
+        let lo = rgb as u8;
+        let stride_bytes = t.stride_px * 2;
+        for sy in 0..t.scale {
+            let row = dst_y + sy;
+            if row < 0 {
+                continue;
+            }
+            let row_start = row as usize * stride_bytes + dst_x.max(0) as usize * 2;
+            let row_end = row_start + (t.scale as usize * 2);
+            if row_end <= t.buf.len() {
+                for chunk in t.buf[row_start..row_end].chunks_exact_mut(2) {
+                    chunk[0] = hi;
+                    chunk[1] = lo;
+                }
+            }
+        }
+    }
+
     /// Draw a horizontal native-space line (inclusive on both ends), clipped.
     #[inline]
     fn hline(&mut self, mut x0: i32, mut x1: i32, y: i32, color: u8) {
@@ -650,6 +697,10 @@ impl Pico8 for Pico8Screen<'_> {
         for y in cy0..=cy1 {
             self.fill_run(cx0, cx1, y, c);
         }
+    }
+
+    fn pset_blended(&mut self, x: i32, y: i32, foreground: i32, background: i32, alpha: f32) {
+        self.blend_pixel(x, y, foreground as u8, background as u8, alpha);
     }
 
     fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32) {

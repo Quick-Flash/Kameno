@@ -217,6 +217,8 @@ pub struct HotWaxGame {
     /// `check_catch`. Populated by `gravity::drop_group`.
     pub gravdrop: [Option<i32>; BOARD_CELLS],
 
+    pub gravity: gravity::GravityScratch,
+
     pub particles: particles::Particles,
 }
 
@@ -293,6 +295,7 @@ impl HotWaxGame {
             fire_cursor: 0,
             fire_active: false,
             gravdrop: [None; BOARD_CELLS],
+            gravity: gravity::GravityScratch::new(),
             particles: particles::Particles::new(),
         };
         game.init_game();
@@ -407,7 +410,7 @@ pub(super) fn btn(c: &GameControls, b: i32) -> bool {
     held
 }
 
-/// `btnp(b)` — "just pressed, or auto-repeat pulse", using the
+/// `btnp(b)` — "just pressed, held, or auto-repeat pulse", using the
 /// framework's own `ButtonAction` edge/repeat computation rather than
 /// hand-rolling PICO-8's undocumented repeat timer (a documented,
 /// deliberate divergence — see the port plan). Reads the `ButtonAction`
@@ -416,17 +419,24 @@ pub(super) fn btn(c: &GameControls, b: i32) -> bool {
 /// `Pressed`/`HeldRepeating` edge fires exactly once, not once per
 /// catch-up iteration or real tick until the next fresh input poll.
 pub(super) fn btnp(c: &GameControls, b: i32) -> bool {
-    use crate::input::ButtonAction::{HeldRepeating, Pressed};
     let a = match b {
         0 => c.left,
         1 => c.right,
         2 => c.up,
         3 => c.down,
-        4 => c.a,
-        5 => c.b,
         _ => return false,
     };
-    matches!(a, Pressed | HeldRepeating)
+    action_active(a)
+}
+
+fn action_active(action: crate::input::ButtonAction) -> bool {
+    use crate::input::ButtonAction::{Held, HeldRepeating, Pressed};
+    matches!(action, Pressed | Held | HeldRepeating)
+}
+
+pub(super) fn accept(c: &GameControls) -> bool {
+    use crate::input::ButtonAction::Pressed;
+    c.b == Pressed || c.center == Pressed
 }
 
 /// `mid(a,b,c)` clamp, PICO-8's three-argument median (`hot_wax.p8:108`).
@@ -446,7 +456,7 @@ pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
     particles::update_particles(game);
 
     if game.title {
-        if btnp(c, 4) {
+        if accept(c) {
             for _ in 0..=20 {
                 fire::update_fires(game);
             }
@@ -480,16 +490,16 @@ pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
         } else {
             0
         };
-        let da = if btnp(c, 4) {
+        let da = if c.y == crate::input::ButtonAction::Pressed {
             -1
-        } else if btnp(c, 5) {
+        } else if c.x == crate::input::ButtonAction::Pressed {
             1
         } else {
             0
         };
         let mut dy = if game.player.tim < 0.0 { 1 } else { 0 };
 
-        if btnp(c, 2) {
+        if accept(c) {
             // -- drop: `dropping,dy,playing = true,2` clears playing too.
             game.dropping = true;
             dy = 2;

@@ -106,6 +106,13 @@ pub trait Pico8 {
         self.rectfill(x, y, x, y, col);
     }
 
+    /// Draw one pixel blended against a known underlying PICO-8 color.
+    /// Default keeps compatibility with state-only renderers.
+    fn pset_blended(&mut self, x: i32, y: i32, foreground: i32, background: i32, _alpha: f32) {
+        let _ = background;
+        self.pset(x, y, foreground);
+    }
+
     /// Draw a rectangle outline.
     fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         self.rectfill(x0, y0, x1, y0, col);

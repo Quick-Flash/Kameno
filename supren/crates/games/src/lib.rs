@@ -27,6 +27,7 @@ pub mod just_one_boss;
 pub mod minesweeper;
 pub mod pico2048;
 pub mod pico8;
+pub mod pico_checkmate;
 pub mod picozelda;
 pub mod plugin;
 pub mod rng;
@@ -48,6 +49,7 @@ pub use host::{GameId, GamesHost, PendingGameData, Persisted, UpdateOutput};
 pub use input::{ButtonAction, EncoderAction, RawButtons};
 pub use minesweeper::Minesweeper;
 pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
+pub use pico_checkmate::PicoCheckmateLive;
 pub use plugin::{
     CoreGame, GameControls, GameData, GameFrame, GamePlugin, GameRequest, SaveUiMode,
     SessionContext,

@@ -23,23 +23,6 @@ use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
 use task_runtime::task_handle::TaskHandle;
 
-/// Yield to the Embassy executor once, giving other pending tasks a
-/// chance to run. Returns `Pending` on the first poll, `Ready` on the
-/// second — the executor sees `Pending`, polls other woken tasks, then
-/// comes back.
-fn yield_now() -> impl core::future::Future<Output = ()> {
-    let mut yielded = false;
-    core::future::poll_fn(move |cx| {
-        if yielded {
-            core::task::Poll::Ready(())
-        } else {
-            yielded = true;
-            cx.waker().wake_by_ref();
-            core::task::Poll::Pending
-        }
-    })
-}
-
 // ── Strip / DMA-window renderer ─────────────────────────────────────────
 // All pages now render through strips — no full-frame buffers remain.
 // Two small window-sized buffers, ping-ponged: render strip N into
@@ -191,6 +174,9 @@ pub async fn display_task(
             embassy_time::Instant::now().as_millis(),
         );
         tick_us_accum += tick_t0.elapsed().as_micros();
+        // Checkmate AI search limits each update chunk to 1 ms. Leave the
+        // executor idle for 50 us after every chunk so other tasks run.
+        embassy_time::Timer::after_micros(50).await;
 
         if let Some((id, bytes)) = renderer.take_pending_setting() {
             match dispatch_apply_setting(id, &bytes).await {
@@ -364,7 +350,7 @@ pub async fn display_task(
                     .await;
                     prev_sent = Some(strip_bytes);
                     cur_is_a = !cur_is_a;
-                    yield_now().await;
+                    embassy_time::Timer::after_micros(50).await;
                 }
                 if let Some(last_bytes) = prev_sent {
                     let last_buf: &AboutStrip = if cur_is_a {
@@ -420,5 +406,9 @@ pub async fn display_task(
         // >60fps).
         next_deadline = advance_deadline(next_deadline, frame_interval);
         input_received = false;
+
+        // Keep an overdue frame from immediately re-entering this loop and
+        // monopolizing the executor after a long update or render.
+        embassy_time::Timer::after_micros(50).await;
     });
 }

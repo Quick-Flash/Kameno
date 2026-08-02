@@ -549,7 +549,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.menu_system.goto_page(MenuState::Menu);
                 } else {
                     self.games_host
-                        .enter_game(games::DESTINATIONS[idx], Instant::now().as_millis());
+                        .enter_game(GameId::ALL[idx], Instant::now().as_millis());
                     self.menu_system.goto_page(MenuState::GamePlay);
                 }
             }

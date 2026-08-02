@@ -10,50 +10,25 @@ use supren_games::GameId;
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common;
 
-pub const ITEM_COUNT: usize = 18;
-const LABELS: [&str; ITEM_COUNT] = [
-    "Tetris",
-    "Snake",
-    "2048",
-    "Uncle Worm",
-    "Block Dude",
-    "Celeste",
-    "Celeste 2",
-    "Minesweeper",
-    "Arduventure",
-    "Ardynia",
-    "Balmung",
-    "Just One Boss",
-    "PicoZelda",
-    "Blood Moon",
-    "Fissure Blade",
-    "Cryomancer",
-    "Hot Wax",
-    "Back",
-];
+/// One more than `GameId::COUNT`, for the trailing "Back" row — derived
+/// so registering a game with `define_games!` is enough to make it show
+/// up in this menu too, with no second list to keep in sync.
+pub const ITEM_COUNT: usize = GameId::COUNT + 1;
 
-/// Which game each of the first 16 items launches. Index 16 (`Back`) has
-/// no `GameId` — input handling special-cases that index directly rather
-/// than needing a sentinel value here (mirrors `games::Dest::Back`).
-pub const DESTINATIONS: [GameId; ITEM_COUNT - 1] = [
-    GameId::Tetris,
-    GameId::Snake,
-    GameId::Game2048,
-    GameId::UncleWorm,
-    GameId::BlockDude,
-    GameId::Celeste,
-    GameId::Celeste2,
-    GameId::Minesweeper,
-    GameId::Arduventure,
-    GameId::Ardynia,
-    GameId::Balmung,
-    GameId::JustOneBoss,
-    GameId::PicoZelda,
-    GameId::BloodMoon,
-    GameId::FissureBlade,
-    GameId::Cryomancer,
-    GameId::HotWax,
-];
+/// `GameId::ALL` (registration order) plus "Back" as the final label.
+/// The destination for row `idx < GameId::COUNT` is simply
+/// `GameId::ALL[idx]` — `GameId::ALL` already *is* the destinations
+/// list, so there's no separate array to fall out of sync with `LABELS`.
+const LABELS: [&str; ITEM_COUNT] = {
+    let mut labels = [""; ITEM_COUNT];
+    let mut i = 0;
+    while i < GameId::COUNT {
+        labels[i] = GameId::ALL[i].display_name();
+        i += 1;
+    }
+    labels[GameId::COUNT] = "Back";
+    labels
+};
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_strip<D>(
