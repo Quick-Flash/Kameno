@@ -113,6 +113,7 @@ define_games! {
     FissureBlade: crate::fissure_blade::FissureBladeLive,
     // Mario:        crate::mario::session::MarioLive, // re-enable once it works
     Cryomancer:   crate::cryomancer::CryomancerLive,
+    CursedFlail:  crate::cursed_flail::CursedFlailLive,
     HotWax:       crate::hot_wax::HotWaxLive,
     Checkmate:    crate::pico_checkmate::PicoCheckmateLive,
 }
@@ -260,6 +261,14 @@ mod tests {
 
         host.enter_game(GameId::Balmung, 0);
         assert_eq!(host.content_rows(240, 320), Some((72, 248)));
+    }
+
+    #[test]
+    fn cursed_flail_is_registered_in_games_menu() {
+        use super::GameId;
+
+        assert!(GameId::ALL.contains(&GameId::CursedFlail));
+        assert_eq!(GameId::CursedFlail.display_name(), "Cursed Flail");
     }
 
     /// Every registered game must actually put pixels on screen.

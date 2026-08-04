@@ -17,6 +17,7 @@ pub mod celeste;
 pub mod celeste2;
 pub mod color;
 pub mod cryomancer;
+pub mod cursed_flail;
 pub mod fissure_blade;
 pub mod game2048;
 pub mod host;
