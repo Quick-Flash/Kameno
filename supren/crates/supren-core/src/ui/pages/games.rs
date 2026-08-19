@@ -15,15 +15,36 @@ use crate::ui::pages::common;
 /// up in this menu too, with no second list to keep in sync.
 pub const ITEM_COUNT: usize = GameId::COUNT + 1;
 
-/// `GameId::ALL` (registration order) plus "Back" as the final label.
-/// The destination for row `idx < GameId::COUNT` is simply
-/// `GameId::ALL[idx]` — `GameId::ALL` already *is* the destinations
-/// list, so there's no separate array to fall out of sync with `LABELS`.
+/// Menu order stays separate from registration order because registration
+/// order assigns persistent flash keys.
+pub const MENU_ORDER: [GameId; GameId::COUNT] = [
+    GameId::Tetris,
+    GameId::Snake,
+    GameId::Game2048,
+    GameId::UncleWorm,
+    GameId::BlockDude,
+    GameId::Celeste,
+    GameId::Celeste2,
+    GameId::Minesweeper,
+    GameId::Arduventure,
+    GameId::Ardynia,
+    GameId::Balmung,
+    GameId::JustOneBoss,
+    GameId::PicoZelda,
+    GameId::BloodMoon,
+    GameId::FissureBlade,
+    GameId::Cryomancer,
+    GameId::CursedFlail,
+    GameId::HotWax,
+    GameId::Checkmate,
+];
+
+/// Menu destinations plus "Back" as final label.
 const LABELS: [&str; ITEM_COUNT] = {
     let mut labels = [""; ITEM_COUNT];
     let mut i = 0;
     while i < GameId::COUNT {
-        labels[i] = GameId::ALL[i].display_name();
+        labels[i] = MENU_ORDER[i].display_name();
         i += 1;
     }
     labels[GameId::COUNT] = "Back";

@@ -354,11 +354,6 @@ impl<'a> Pico8Screen<'a> {
             if dy + 8 <= vis_min || dy >= vis_max {
                 return;
             }
-            let vis_x0 = t.crop_x;
-            let vis_x1 = W as i32 - t.crop_x;
-            if dx + 8 <= vis_x0 || dx >= vis_x1 {
-                return;
-            }
             ((vis_min - dy).max(0), (vis_max - dy).min(8))
         } else {
             (0, 8)
@@ -1047,22 +1042,13 @@ impl Pico8 for Pico8Screen<'_> {
             (0, H as i32)
         };
         let cam_y = self.state.cam_y;
-        let cam_x = self.state.cam_x;
-        let (vis_x0, vis_x1) = if let Some(t) = self.target.as_ref() {
-            (t.crop_x, W as i32 - t.crop_x)
-        } else {
-            (0, W as i32)
-        };
         for cy in 0..mh {
             // Tile row occupies native rows [ty + cy*8 - cam_y, ty + cy*8 + 8 - cam_y)
             let tile_y_top = ty + cy * 8 - cam_y;
             if tile_y_top + 8 <= vis_min || tile_y_top >= vis_max {
                 continue;
             }
-            let tile_x0 = tx - cam_x;
-            let first_cx = ((vis_x0 - tile_x0 + 7).div_euclid(8)).max(0);
-            let last_cx = ((vis_x1 - tile_x0 + 7).div_euclid(8)).min(mw);
-            for cx in first_cx..last_cx {
+            for cx in 0..mw {
                 let tile = m.tile_at(mx + cx, my + cy);
                 if tile <= 0 {
                     continue;
@@ -1076,13 +1062,9 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     fn visible_y_range(&self) -> (i32, i32) {
-        let (min_y, max_y) = self
-            .target
+        self.target
             .as_ref()
-            .map_or((0, H as i32), ScreenTarget::visible_native_y_range);
-        // Return world coordinates so callers can cull objects before their
-        // camera subtraction. `spr`/`map` apply this same offset internally.
-        (min_y + self.state.cam_y, max_y + self.state.cam_y)
+            .map_or((0, H as i32), ScreenTarget::visible_native_y_range)
     }
 
     // ── Palette ─────────────────────────────────────────────────────────
