@@ -12,7 +12,7 @@ use heapless::String;
 use lcd_async::raw_framebuf::RawFrameBuf;
 use multi_mono_font::MultiMonoTextStyle;
 
-use crate::ui::calibration::{CalibrationStep, CalibrationWizard};
+use crate::ui::calibration::CalibrationWizard;
 use crate::ui::display::{
     ACCENT_TITLE, BODY_FONT, DISPLAY_WIDTH, RawPixelBytes, TITLE_FONT, TOKYO_BG, TOKYO_FG,
 };
@@ -101,12 +101,8 @@ fn render_strip_inner<D>(
         let _ = writeln!(body, "Learning");
         let _ = writeln!(body, "resting state");
     } else {
-        let _ = writeln!(
-            body,
-            "Step {} / {}",
-            w.step.index() + 1,
-            CalibrationStep::TOTAL
-        );
+        let (step, total) = w.progress();
+        let _ = writeln!(body, "Step {} / {}", step, total);
         let _ = writeln!(body);
 
         let (action, name) = w.step.prompt();

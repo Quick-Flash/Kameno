@@ -22,9 +22,9 @@ pub static IO_STATE: Signal<
 pub static UI_CONTROLS: Signal<CriticalSectionRawMutex, UIControls> = Signal::new();
 /// Raw MCP23017 GPIO bitmask before io_config processing. Buffered for calibration wizard
 /// so each transition is processed in order (temporal ordering matters for encoder A/B).
-pub static RAW_IO: Channel<CriticalSectionRawMutex, u32, 8> = Channel::new();
+pub static RAW_IO: Channel<CriticalSectionRawMutex, u64, 8> = Channel::new();
 
-/// MCP23017 GPIO-expander task. The I2C bus and the two interrupt input lines are
+/// MCP23017 GPIO-expander task. The I2C bus and four interrupt input lines are
 /// constructed in the board's `init_and_spawn` (physical pins chosen at runtime from
 /// the stored hardware settings) and handed in already type-erased, so this task is
 /// not generic over the pin set.
@@ -34,14 +34,16 @@ pub async fn mcp23017_task(
     i2c: AnyI2c,
     mut inta_pin: Input<'static>,
     mut intb_pin: Input<'static>,
+    mut inta2_pin: Input<'static>,
+    mut intb2_pin: Input<'static>,
 ) {
     let mut expander = Mcp23017::new_default(i2c);
 
-    let mut mcp_exists = false;
+    let mut mcp1_exists = false;
     for _ in 0..10 {
         match expander.read_register(0x00).await {
             Ok(_) => {
-                mcp_exists = true;
+                mcp1_exists = true;
                 break;
             }
             Err(_) => {
@@ -50,25 +52,50 @@ pub async fn mcp23017_task(
         }
     }
 
-    if !mcp_exists {
+    if !mcp1_exists {
         defmt::warn!("No MCP23017 detected, disabling expander task");
         return;
     }
 
-    // Configure MCP23017
-    expander.set_direction(0xFFFF).await.unwrap();
-    expander.set_pullups(0xFFFF).await.unwrap();
-    expander.write_register(0x04, 0xFF).await.unwrap(); // GPINTENA
-    expander.write_register(0x05, 0xFF).await.unwrap(); // GPINTENB
+    expander.set_address(0x21);
+    let mut mcp2_exists = false;
+    for _ in 0..10 {
+        match expander.read_register(0x00).await {
+            Ok(_) => {
+                mcp2_exists = true;
+                break;
+            }
+            Err(_) => Timer::after_millis(5).await,
+        }
+    }
+    if !mcp2_exists {
+        defmt::warn!("No second MCP23017 detected at 0x21");
+    }
 
-    // Set interrupt on change (not compared to DEFVAL)
-    expander.write_register(0x02, 0x00).await.unwrap(); // INTCONA
-    expander.write_register(0x03, 0x00).await.unwrap(); // INTCONB
+    for address in [0x20, 0x21] {
+        if address == 0x21 && !mcp2_exists {
+            continue;
+        }
+        expander.set_address(address);
+        expander.set_direction(0xFFFF).await.unwrap();
+        expander.set_pullups(0xFFFF).await.unwrap();
+        expander.write_register(0x04, 0xFF).await.unwrap();
+        expander.write_register(0x05, 0xFF).await.unwrap();
+        expander.write_register(0x02, 0x00).await.unwrap();
+        expander.write_register(0x03, 0x00).await.unwrap();
+        expander.configure_iocon(0x00).await.unwrap();
+    }
 
-    expander.configure_iocon(0x00).await.unwrap();
-
-    // Read initial state to clear any pending interrupts
-    let initial_state = expander.read_gpio().await.unwrap_or(0xFFFF);
+    expander.set_address(0x20);
+    let initial_a = expander.read_gpio().await.unwrap_or(0xFFFF);
+    expander.set_address(0x21);
+    let initial_b = if mcp2_exists {
+        expander.read_gpio().await.unwrap_or(0xFFFF)
+    } else {
+        0xFFFF
+    };
+    let initial_state = (initial_a as u32) | ((initial_b as u32) << 16);
+    expander.set_address(0x20);
 
     let mut radio_io = RadioIO::new(Instant::now());
     let mut previous_state = initial_state;
@@ -80,25 +107,48 @@ pub async fn mcp23017_task(
         // Fixed wall-clock fallback cadence. A relative `after_millis(5)` here
         // accumulated both I2C/debounce time and renderer scheduling delay,
         // reducing an intended 200 Hz poll to 151-183 Hz.
-        let wake = embassy_futures::select::select3(
+        let wake = embassy_futures::select::select5(
             inta_pin.wait_for_low(),
             intb_pin.wait_for_low(),
+            inta2_pin.wait_for_low(),
+            intb2_pin.wait_for_low(),
             Timer::at(next_poll),
         )
         .await;
-        let timer_fired = matches!(wake, embassy_futures::select::Either3::Third(()));
+        let timer_fired = matches!(wake, embassy_futures::select::Either5::Fifth(()));
 
         // Read INTCAP before GPIO: INTCAP is latched at the moment the interrupt fired,
         // capturing which pin(s) had changed at that instant. Reading GPIO clears the
         // interrupt, so INTCAP must come first to preserve the temporal snapshot.
-        let intcap = expander.read_int_capture().await.unwrap_or(previous_state);
-        let current_state = expander.read_gpio().await.unwrap_or(previous_state);
+        expander.set_address(0x20);
+        let intcap_a = expander
+            .read_int_capture()
+            .await
+            .unwrap_or(previous_state as u16);
+        let current_a = expander.read_gpio().await.unwrap_or(previous_state as u16);
+        expander.set_address(0x21);
+        let (intcap_b, current_b) = if mcp2_exists {
+            (
+                expander
+                    .read_int_capture()
+                    .await
+                    .unwrap_or((previous_state >> 16) as u16),
+                expander
+                    .read_gpio()
+                    .await
+                    .unwrap_or((previous_state >> 16) as u16),
+            )
+        } else {
+            (0xFFFF, 0xFFFF)
+        };
+        let intcap = (intcap_a as u32) | ((intcap_b as u32) << 16);
+        let current_state = (current_a as u32) | ((current_b as u32) << 16);
 
         let now = Instant::now();
 
         let radio_state = radio_io.update(
             &get_cached_hardware_settings().io_config,
-            current_state as u32,
+            current_state,
             now,
         );
 
@@ -119,9 +169,9 @@ pub async fn mcp23017_task(
         // baseline (and thus pin polarity), even when the user is — as
         // instructed — pressing nothing. Idle samples arrive every poll
         // timeout (~50ms); try_send drops them harmlessly when nothing is
-        // consuming. Pack intcap in high 16 bits, current gpio in low 16 bits.
+        // consuming. Pack intcap in high 32 bits, current gpio in low 32 bits.
         RAW_IO
-            .try_send(((intcap as u32) << 16) | (current_state as u32))
+            .try_send(((intcap as u64) << 32) | current_state as u64)
             .ok();
 
         previous_state = current_state;

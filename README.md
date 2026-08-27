@@ -21,6 +21,8 @@ Supren comes from Esperanto meaning upwards.
 - DFPlayer Mini audio module
 - USB CDC serial
 
+Detailed controller wiring plan: [docs/hardware-wiring.md](docs/hardware-wiring.md).
+
 ## Building
 - Built using cargo xtask
   - `cargo xtask` Opens a menu that gives you a few build options

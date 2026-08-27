@@ -70,6 +70,10 @@ where
         Mcp23017::new(i2c, 0x20)
     }
 
+    pub fn set_address(&mut self, address: u8) {
+        self.address = address;
+    }
+
     /// Consume driver and return the underlying I2C bus
     pub fn free(self) -> I2C {
         self.i2c

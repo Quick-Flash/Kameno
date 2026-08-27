@@ -7,14 +7,14 @@ use supren_protocol::entity::{DataType, SettingDescriptor};
 use task_runtime::cpu_monitor::CpuStats;
 
 use crate::EncoderAction;
-use crate::io::{ButtonAction, UIControls};
+use crate::io::{Active, ButtonAction, InputConfig, UIControls};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, common, games, main_menu, nav_menu, profile_select, settings,
-    settings_group, settings_group_data, startup,
+    about, calibration as page_cal, common, games, main_menu, nav_menu, profile_select, raw_inputs,
+    settings, settings_group, settings_group_data, startup, stick_inputs,
 };
 use supren_games::plugin::GameControls;
 use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
@@ -250,6 +250,9 @@ impl SgrpState {
 pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     menu_system: MenuSystem,
     calib_wizard: Option<CalibrationWizard>,
+    raw_io: u64,
+    stick_values: [u16; 4],
+    stick_normalized: [f32; 4],
     /// Selection/scroll-animation state shared by all menu
     /// pages (`nav_menu`/`settings`/`games`/`profile_select`;
     /// `about` has no item list) — bypasses `FocusState` entirely, see
@@ -279,6 +282,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     hw_bytes: [u8; 256],
     hw_bytes_len: usize,
     active_profile_idx: u8,
+    calibration_center: InputConfig,
 
     // SettingsGroup interactive state
     sgrp: SgrpState,
@@ -307,6 +311,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         Self {
             menu_system: MenuSystem::new(),
             calib_wizard: None,
+            raw_io: 0,
+            stick_values: [0; 4],
+            stick_normalized: [0.0; 4],
             menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
             glyph_cache: common::GlyphCache::new(),
             buffer_page_kind: None,
@@ -321,6 +328,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             hw_bytes: [0; 256],
             hw_bytes_len: 0,
             active_profile_idx: 0,
+            calibration_center: InputConfig {
+                pin: 4,
+                active: Active::Low,
+            },
 
             sgrp: SgrpState::new(),
             strip_last_blink: true,
@@ -381,6 +392,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         if matches!(self.menu_system.current_page, MenuState::SettingsGroup(3)) {
             self.buffer_page_kind = None;
         }
+    }
+
+    pub fn set_calibration_center(&mut self, center: InputConfig) {
+        self.calibration_center = center;
     }
 
     pub fn update_settings_snapshot(
@@ -491,7 +506,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // Calibration's own redraw is already driven independently
         // (`should_render`'s `continuous` set includes it), so no menu
         // action is needed here to keep it live.
-        if matches!(prev_page, MenuState::Calibration) {
+        if matches!(
+            prev_page,
+            MenuState::ButtonCalibration | MenuState::StickCalibration
+        ) {
             return false;
         }
 
@@ -749,9 +767,24 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
-    pub fn feed_raw_io(&mut self, sample: u32, now_ms: u64) {
+    pub fn feed_raw_io(&mut self, sample: u64, now_ms: u64) {
+        self.raw_io = sample;
+        if matches!(self.menu_system.current_page, MenuState::RawInputs) {
+            self.buffer_page_kind = None;
+        }
         if let Some(ref mut w) = self.calib_wizard {
             w.update(sample, now_ms);
+        }
+    }
+
+    pub fn update_stick_values(&mut self, values: [u16; 4], normalized: [f32; 4], now_ms: u64) {
+        self.stick_values = values;
+        self.stick_normalized = normalized;
+        if let Some(ref mut wizard) = self.calib_wizard {
+            wizard.update_sticks(values, now_ms);
+        }
+        if matches!(self.menu_system.current_page, MenuState::StickInputs) {
+            self.buffer_page_kind = None;
         }
     }
 
@@ -759,9 +792,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.menu_system.transition(startup_time_ms);
 
         match self.menu_system.current_page {
-            MenuState::Calibration => {
+            MenuState::ButtonCalibration | MenuState::StickCalibration => {
                 if self.calib_wizard.is_none() {
-                    self.calib_wizard = Some(CalibrationWizard::new(now_ms));
+                    let wizard = if self.menu_system.current_page == MenuState::ButtonCalibration {
+                        CalibrationWizard::new_buttons(now_ms)
+                    } else {
+                        CalibrationWizard::new_sticks(now_ms, self.calibration_center)
+                    };
+                    self.calib_wizard = Some(wizard);
                 }
             }
             _ => {
@@ -883,11 +921,30 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     window_height,
                 );
             }
-            MenuState::Calibration => {
+            MenuState::ButtonCalibration | MenuState::StickCalibration => {
                 page_cal::render_strip(
                     display,
                     self.calib_wizard.as_ref(),
                     supren_canvas_color(),
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::RawInputs => {
+                raw_inputs::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    self.raw_io,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::StickInputs => {
+                stick_inputs::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    self.stick_values,
+                    self.stick_normalized,
                     window_y0,
                     window_height,
                 );
@@ -1034,7 +1091,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // Calibration is continuous (wizard state changes each step).
         if matches!(
             self.menu_system.current_page,
-            MenuState::Startup { .. } | MenuState::Calibration
+            MenuState::Startup { .. } | MenuState::ButtonCalibration | MenuState::StickCalibration
         ) {
             return true;
         }
@@ -1108,7 +1165,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let title_y1 = (TITLE_Y + TITLE_MARGIN).min(DISPLAY_HEIGHT);
 
         let rows = match self.menu_system.current_page {
-            MenuState::Startup { .. } | MenuState::Calibration => (0, DISPLAY_HEIGHT),
+            MenuState::Startup { .. }
+            | MenuState::ButtonCalibration
+            | MenuState::StickCalibration => (0, DISPLAY_HEIGHT),
             MenuState::GamePlay => {
                 if let Some(regions) = self.games_host.dirty_regions(DISPLAY_HEIGHT) {
                     return regions;
@@ -1118,7 +1177,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     .unwrap_or((0, DISPLAY_HEIGHT))
             }
             MenuState::About => (title_y0, title_y1),
-            MenuState::MainMenu => (0, DISPLAY_HEIGHT),
+            MenuState::MainMenu | MenuState::RawInputs | MenuState::StickInputs => {
+                (0, DISPLAY_HEIGHT)
+            }
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
                 let selected = self.menu_anim.selected();
                 let (pos, bounce) = self.menu_anim.positions_scaled();

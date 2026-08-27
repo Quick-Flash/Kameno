@@ -7,6 +7,7 @@ edition.workspace = true
 [features]
 default = ["board-feather-rp2350"]
 board-feather-rp2350 = []
+board-controller-wiring = []
 dfplayer-debug = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []

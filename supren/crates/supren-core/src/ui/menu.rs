@@ -12,7 +12,10 @@ pub enum MenuState {
         startup_time: Instant,
     },
     MainMenu,
-    Calibration,
+    ButtonCalibration,
+    StickCalibration,
+    RawInputs,
+    StickInputs,
     Settings,
     SettingsGroup(u8),
     ProfileSelect,
@@ -31,7 +34,10 @@ impl MenuState {
         match self {
             MenuState::Startup { .. } => 0,
             MenuState::MainMenu => 1,
-            MenuState::Calibration => 2,
+            MenuState::ButtonCalibration => 2,
+            MenuState::StickCalibration => 11,
+            MenuState::RawInputs => 9,
+            MenuState::StickInputs => 10,
             MenuState::Settings => 3,
             MenuState::SettingsGroup(g) => 0x0100 | g as u16,
             MenuState::ProfileSelect => 6,
@@ -235,7 +241,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        // `MenuState::GamePlay` and `MenuState::Calibration` also fall
+        // `MenuState::GamePlay` and calibration pages also fall
         // through to this generic arm on paper — but both are given an
         // early return in `Renderer::handle_input` before this function is
         // ever called, so neither actually reaches here in practice.

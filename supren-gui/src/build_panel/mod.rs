@@ -69,6 +69,7 @@ impl BuildPanel {
     pub fn new() -> Self {
         Self {
             options: BuildOptions {
+                board: BoardTarget::FeatherRp2350,
                 profile: BuildProfile::Debug,
                 flash: false,
                 clean: false,
@@ -395,7 +396,7 @@ impl Render for BuildPanel {
                     .border_b_1()
                     .border_color(rgb(0x21262d))
                     .child(div().text_xs().text_color(rgb(0x6b7280)).child("FIRMWARE"))
-                    // Board (static — only one target)
+                    // Board target
                     .child(
                         div()
                             .flex()
@@ -404,9 +405,22 @@ impl Render for BuildPanel {
                             .child(div().text_xs().text_color(rgb(0x8b949e)).child("Board"))
                             .child(
                                 div()
-                                    .text_sm()
-                                    .text_color(rgb(0xc9d1d9))
-                                    .child("Feather RP2350"),
+                                    .flex()
+                                    .gap_1()
+                                    .child(board_btn(
+                                        cx,
+                                        "board-feather-rp2350",
+                                        "Feather RP2350",
+                                        self.options.board,
+                                        BoardTarget::FeatherRp2350,
+                                    ))
+                                    .child(board_btn(
+                                        cx,
+                                        "board-controller-wiring",
+                                        "Controller wiring",
+                                        self.options.board,
+                                        BoardTarget::ControllerWiring,
+                                    )),
                             ),
                     )
                     // defmt transport toggle

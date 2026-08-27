@@ -130,6 +130,80 @@ pub struct EncoderConfig {
     pub b: InputConfig,
 }
 
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct StickAxisCalibration {
+    /// Raw ADC channel used for this logical stick axis.
+    pub source: u8,
+    pub min: u16,
+    pub center: u16,
+    pub max: u16,
+}
+
+impl StickAxisCalibration {
+    pub const fn default() -> Self {
+        Self {
+            source: 0,
+            min: 0,
+            center: 2048,
+            max: 4095,
+        }
+    }
+
+    pub fn normalize(self, raw: u16) -> f32 {
+        let raw = raw as f32;
+        let center = self.center as f32;
+        let min = self.min as f32;
+        let max = self.max as f32;
+        let value = if min <= max {
+            if raw < center {
+                (raw - center) / (center - min).max(1.0)
+            } else {
+                (raw - center) / (max - center).max(1.0)
+            }
+        } else if raw < center {
+            (center - raw) / (center - max).max(1.0)
+        } else {
+            (center - raw) / (min - center).max(1.0)
+        };
+        value.clamp(-1.0, 1.0)
+    }
+}
+
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct StickCalibration {
+    pub axes: [StickAxisCalibration; 4],
+}
+
+impl StickCalibration {
+    pub const fn default() -> Self {
+        Self {
+            axes: [StickAxisCalibration::default(); 4],
+        }
+    }
+
+    pub fn normalize(self, raw: [u16; 4]) -> [f32; 4] {
+        core::array::from_fn(|i| self.axes[i].normalize(raw[self.axes[i].source.min(3) as usize]))
+    }
+}
+
 /// Hardware selection for the ST7789 display. `spi` chooses which SPI controller
 /// drives the bus (its sck/mosi pins follow the board's canonical wiring for that
 /// controller); `cs`/`dc`/`reset` are independent GPIO lines given as pin numbers.
@@ -172,6 +246,8 @@ pub struct Mcp23017Pins {
     pub i2c: u8,
     pub inta: u8,
     pub intb: u8,
+    pub inta2: u8,
+    pub intb2: u8,
 }
 
 /// Hardware selection for the NeoPixel. `pio` chooses which PIO block (0/1/2) drives
@@ -330,8 +406,27 @@ where
         }
         deserializer.deserialize_struct(
             "RadioIOConfig",
-            &["ui", "encoder", "trims", "switches"],
+            &["ui", "encoder", "sticks", "trims", "switches"],
             V::<N2, N3>,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StickAxisCalibration;
+
+    #[test]
+    fn normalize_handles_reversed_adc_direction() {
+        let axis = StickAxisCalibration {
+            source: 0,
+            min: 3800,
+            center: 2000,
+            max: 300,
+        };
+
+        assert!((axis.normalize(3800) + 1.0).abs() < 0.001);
+        assert!(axis.normalize(2000).abs() < 0.001);
+        assert!((axis.normalize(300) - 1.0).abs() < 0.001);
     }
 }

@@ -8,6 +8,7 @@ use crate::boards::{
     update_and_queue_hardware_settings,
 };
 use crate::driver::pio_spi::PioDisplay;
+use crate::tasks::adc::STICK_VALUES;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
@@ -54,7 +55,12 @@ const BL_TOP: u16 = 7499;
 pub fn backlight_config(brightness: u8) -> PwmConfig {
     let mut cfg = PwmConfig::default();
     cfg.top = BL_TOP;
-    cfg.compare_b = brightness.min(100) as u16 * 75;
+    let duty = brightness.min(100) as u16 * 75;
+    // Feather's original backlight pin uses channel B; the controller target
+    // uses GPIO24, which is channel A. Keep both channels configured so the
+    // selected physical backlight pin receives the requested duty cycle.
+    cfg.compare_a = duty;
+    cfg.compare_b = duty;
     cfg
 }
 
@@ -106,6 +112,7 @@ pub async fn display_task(
         )
     };
     renderer.update_hardware_snapshot(hw_bytes);
+    renderer.set_calibration_center(hw.io_config.ui.center);
     let active_idx = get_cached_app_cache()._selection.profiles;
     renderer.update_settings_snapshot(*settings, *get_cached_active_profiles(), active_idx);
     let mut frame_interval =
@@ -154,6 +161,14 @@ pub async fn display_task(
                     renderer.feed_raw_io(raw, embassy_time::Instant::now().as_millis());
                 }
             }
+        }
+
+        if let Some(stick_values) = STICK_VALUES.try_take() {
+            renderer.update_stick_values(
+                stick_values.values,
+                stick_values.normalized,
+                embassy_time::Instant::now().as_millis(),
+            );
         }
 
         let cpu_stats_updated = if let Some(fresh) = CPU_STATE.try_take() {
@@ -229,8 +244,13 @@ pub async fn display_task(
             let ui = result.ui;
             let enc = result.encoder;
             match update_and_queue_hardware_settings(|s| {
-                s.io_config.ui = ui;
-                s.io_config.encoder = enc;
+                if result.updates_buttons() {
+                    s.io_config.ui = ui;
+                    s.io_config.encoder = enc;
+                }
+                if result.updates_sticks() {
+                    s.sticks = result.sticks;
+                }
             })
             .await
             {
@@ -264,6 +284,7 @@ pub async fn display_task(
                 )
             };
             renderer.update_hardware_snapshot(new_hw_bytes);
+            renderer.set_calibration_center(new_hw.io_config.ui.center);
             let new_active_idx = get_cached_app_cache()._selection.profiles;
             renderer.update_settings_snapshot(
                 *new_settings,

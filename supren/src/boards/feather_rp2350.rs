@@ -10,7 +10,7 @@ use embassy_rp::multicore::{Stack, spawn_core1};
 // are imported here. The runtime pin matches reach pins as fields of `p`
 // (`p.PIN_22`, `p.SPI0`, …), which needs no type import.
 use embassy_rp::peripherals::{
-    DMA_CH0, DMA_CH1, DMA_CH2, I2C0, I2C1, PIO0, PIO1, PIO2, UART0, UART1, USB,
+    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, I2C0, I2C1, PIO0, PIO1, PIO2, UART0, UART1, USB,
 };
 use embassy_rp::pio::Pio;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
@@ -32,8 +32,8 @@ pub const THREE_POS_SWITCH_MAX_COUNT: usize = 3;
 #[allow(unused_imports)]
 use supren_core::io::{
     Active, DfPlayerPins, DisplayPins, EncoderConfig, InputConfig, Mcp23017Pins, NeoPixelPins,
-    RadioIOConfig, SwitchesConfig, ThreePosSwitchConfig, TrimButtonsConfig, TwoPosSwitchConfig,
-    UIButtonsConfig,
+    RadioIOConfig, StickAxisCalibration, StickCalibration, SwitchesConfig, ThreePosSwitchConfig,
+    TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
 };
 use supren_settings_macros::extend_registry;
 use task_runtime::cpu_monitor::CpuStats;
@@ -44,6 +44,7 @@ use crate::define_usb_task;
 use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
+use crate::tasks::adc::adc_task;
 use crate::tasks::dfplayer::dfplayer_task;
 use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
@@ -194,6 +195,8 @@ extend_registry! {
             i2c: u8 = 1 in 0..=1, // 0 → I2C0 (sda12/scl13), 1 → I2C1 (sda2/scl3)
             inta: u8 = 5 in 0..=29,
             intb: u8 = 6 in 0..=29,
+            inta2: u8 = 4 in 0..=29,
+            intb2: u8 = 9 in 0..=29,
         },
         dfplayer: DfPlayerPins {
             uart: u8 = 0 in 0..=1, // 0 → UART0 (tx0/rx1), 1 → UART1 (tx26/rx27)
@@ -203,6 +206,14 @@ extend_registry! {
             pio: u8 = 0 in 0..=2, // 0 → PIO0, 1 → PIO1, 2 → PIO2
             data: u8 = 21 in 0..=29,
         },
+        sticks: StickCalibration {
+            axes: [StickAxisCalibration; 4] {
+                source: u8 = 0 step 1 in 0..=3,
+                min: u16 = 0 in 0..=4095,
+                center: u16 = 2048 in 0..=4095,
+                max: u16 = 4095 in 0..=4095,
+            },
+        },
     }
     registry {
         hardware_settings: HardwareSettings,
@@ -210,7 +221,7 @@ extend_registry! {
 }
 
 pub const CORE0_TASK_LEN: usize = 7;
-pub const CORE1_TASK_LEN: usize = 1;
+pub const CORE1_TASK_LEN: usize = 2;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
 pub const TOTAL_CORES: usize = 2;
 
@@ -227,7 +238,8 @@ bind_interrupts!(pub struct Irqs {
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO1>;
     PIO2_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO2>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>;
+    ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
     UART0_IRQ => uart::BufferedInterruptHandler<UART0>;
     UART1_IRQ => uart::BufferedInterruptHandler<UART1>;
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
@@ -284,20 +296,44 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         ]
     );
 
+    // Reserve ADC pins before reclaiming remaining GPIO tokens into pool.
+    let adc_pin26 = t26.take().unwrap();
+    let adc_pin27 = t27.take().unwrap();
+    let adc_pin28 = t28.take().unwrap();
+    let adc_pin29 = t29.take().unwrap();
+
     // ── Display (ST7789 over PIO SPI) ─────────────────────────────────────
     // Reserve BOTH SPI bus-pin pairs before the pool sweep so they aren't
     // reclaimed as AnyPin (PIO needs typed PioPin tokens). The unused pair
     // is dropped — those are bus-dedicated pins with no other default role.
-    let d = hw.display;
+    let mut d = hw.display;
+    #[cfg(feature = "board-controller-wiring")]
+    {
+        // Controller target: ST7789 CS is tied low and RESET is GPIO8.
+        d.spi = 0;
+        d.cs = 20;
+        d.dc = 25;
+        d.reset = 8;
+        d.backlight = 24;
+    }
     let spi0_clk = t22.take();
     let spi0_mosi = t23.take();
     let spi1_clk = t10.take();
     let spi1_mosi = t11.take();
+    let display_spi_freq = 60_000_000;
 
     // ── MCP23017 (I2C) ────────────────────────────────────────────────────
     let mut i2c_config = I2cConfig::default();
     i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
-    let m = hw.mcp23017;
+    let mut m = hw.mcp23017;
+    #[cfg(feature = "board-controller-wiring")]
+    {
+        m.i2c = 1;
+        m.inta = 4;
+        m.intb = 5;
+        m.inta2 = 6;
+        m.intb2 = 9;
+    }
     let i2c = match m.i2c {
         0 => AnyI2c::I2c0(I2c::new_async(
             p.I2C0,
@@ -325,7 +361,14 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     static DF_RX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
     let df_tx_buf = &mut DF_TX_BUF.init([0; 64])[..];
     let df_rx_buf = &mut DF_RX_BUF.init([0; 64])[..];
-    let f = hw.dfplayer;
+    let mut f = hw.dfplayer;
+    #[cfg(feature = "board-controller-wiring")]
+    {
+        // DFPlayer BUSY is not wired on controller target. GPIO7 is currently
+        // unused because RM2 is not initialized yet.
+        f.uart = 0;
+        f.busy = 7;
+    }
     let uart = match f.uart {
         1 => BufferedUart::new(
             p.UART1,
@@ -352,7 +395,12 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // for display SPI. Instruction memory holds both programs (6 of 32
     // words). The NeoPixel data pin is a typed token (PioPin bound); the
     // display SPI CLK/MOSI pins were reserved above.
-    let n = hw.neopixel;
+    let mut n = hw.neopixel;
+    #[cfg(feature = "board-controller-wiring")]
+    {
+        n.pio = 0;
+        n.data = 21;
+    }
     let (ws2812, disp_sm) = match n.pio {
         1 => {
             let Pio {
@@ -376,14 +424,14 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                     &mut sm1,
                     spi1_clk.expect("SPI1 CLK"),
                     spi1_mosi.expect("SPI1 MOSI"),
-                    69_000_000,
+                    display_spi_freq,
                 ),
                 _ => pio_spi::configure_sm(
                     &mut common,
                     &mut sm1,
                     spi0_clk.expect("SPI0 CLK"),
                     spi0_mosi.expect("SPI0 MOSI"),
-                    69_000_000,
+                    display_spi_freq,
                 ),
             }
             (ws, AnyPioSm::Pio1(sm1))
@@ -410,14 +458,14 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                     &mut sm1,
                     spi1_clk.expect("SPI1 CLK"),
                     spi1_mosi.expect("SPI1 MOSI"),
-                    69_000_000,
+                    display_spi_freq,
                 ),
                 _ => pio_spi::configure_sm(
                     &mut common,
                     &mut sm1,
                     spi0_clk.expect("SPI0 CLK"),
                     spi0_mosi.expect("SPI0 MOSI"),
-                    69_000_000,
+                    display_spi_freq,
                 ),
             }
             (ws, AnyPioSm::Pio2(sm1))
@@ -444,14 +492,14 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                     &mut sm1,
                     spi1_clk.expect("SPI1 CLK"),
                     spi1_mosi.expect("SPI1 MOSI"),
-                    69_000_000,
+                    display_spi_freq,
                 ),
                 _ => pio_spi::configure_sm(
                     &mut common,
                     &mut sm1,
                     spi0_clk.expect("SPI0 CLK"),
                     spi0_mosi.expect("SPI0 MOSI"),
-                    69_000_000,
+                    display_spi_freq,
                 ),
             }
             (ws, AnyPioSm::Pio0(sm1))
@@ -510,6 +558,8 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let disp = PioDisplay::new(disp_sm, dma_ch, dc, cs, reset);
     let inta = claim_input!(gpio, m.inta, default 5, Pull::Up);
     let intb = claim_input!(gpio, m.intb, default 6, Pull::Up);
+    let inta2 = claim_input!(gpio, m.inta2, default 4, Pull::Up);
+    let intb2 = claim_input!(gpio, m.intb2, default 9, Pull::Up);
     let busy = claim_input!(gpio, f.busy, default 8, Pull::None);
 
     spawn_core1(
@@ -522,7 +572,20 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                     spawner = spawner,
                     core = 1,
                     task_count = CORE1_TASK_LEN,
-                    tasks = [{ name = "MAIN_LOOP", task = main_loop_task() }]
+                    tasks = [
+                        { name = "MAIN_LOOP", task = main_loop_task() },
+                        {
+                            name = "ADC",
+                            task = adc_task(
+                                p.ADC,
+                                p.DMA_CH3,
+                                adc_pin26,
+                                adc_pin27,
+                                adc_pin28,
+                                adc_pin29
+                            )
+                        }
+                    ]
                 );
             });
         },
@@ -543,7 +606,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             },
             {
                 name = "MCP23017",
-                task = mcp23017_task(i2c, inta, intb)
+                task = mcp23017_task(i2c, inta, intb, inta2, intb2)
             },
             {
                 name = "NEOPIXEL",
