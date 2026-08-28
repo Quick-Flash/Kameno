@@ -6,10 +6,10 @@ use core::fmt::Write as _;
 
 use embedded_graphics::Drawable;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{DrawTarget, Point, Primitive, Size};
-use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle};
+use embedded_graphics::prelude::{Point, Primitive, Size};
+use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle, RoundedRectangle};
 use heapless::String;
-use lcd_async::raw_framebuf::RawFrameBuf;
+use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common::{
@@ -20,12 +20,22 @@ const PLOT_Y: i32 = 52;
 const PLOT_SIZE: u32 = 88;
 const DATA_TOP: i32 = 180;
 const LINE_H: i32 = 32;
+pub const TRAIL_LEN: usize = 30;
+
+#[derive(Clone, Copy, Default)]
+pub struct TrailPoint {
+    pub x: i16,
+    pub y: i16,
+    pub age: u8,
+    pub valid: bool,
+}
 
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
     values: [u16; 4],
     normalized: [f32; 4],
+    trails: [[TrailPoint; TRAIL_LEN]; 2],
     window_y0: i32,
     window_height: i32,
 ) where
@@ -57,6 +67,7 @@ pub fn render_strip<D>(
         PLOT_Y,
         normalized[0],
         normalized[1],
+        &trails[0],
         window_y0,
     );
     draw_plot(
@@ -65,6 +76,7 @@ pub fn render_strip<D>(
         PLOT_Y,
         normalized[2],
         normalized[3],
+        &trails[1],
         window_y0,
     );
 
@@ -129,20 +141,49 @@ pub fn render_strip<D>(
     }
 }
 
-fn draw_plot<D>(display: &mut D, x: i32, y: i32, x_value: f32, y_value: f32, window_y0: i32)
-where
-    D: DrawTarget<Color = Rgb565>,
+fn draw_plot<BUF>(
+    display: &mut RawFrameBuf<Rgb565, BUF>,
+    x: i32,
+    y: i32,
+    x_value: f32,
+    y_value: f32,
+    trail: &[TrailPoint; TRAIL_LEN],
+    window_y0: i32,
+) where
+    BUF: RawBufferBackendMut,
 {
     let y = y - window_y0;
     let size = PLOT_SIZE as i32;
     let outline = PrimitiveStyle::with_stroke(TEXT_COLOR, 2);
-    Rectangle::new(Point::new(x, y), Size::new(PLOT_SIZE, PLOT_SIZE))
-        .into_styled(outline)
-        .draw(display)
-        .ok();
+    RoundedRectangle::with_equal_corners(
+        Rectangle::new(Point::new(x, y), Size::new(PLOT_SIZE, PLOT_SIZE)),
+        Size::new(5, 5),
+    )
+    .into_styled(outline)
+    .draw(display)
+    .ok();
 
     let center_x = x + size / 2;
     let center_y = y + size / 2;
+    let travel = size / 2 - 5;
+
+    let point = |trail_point: TrailPoint| {
+        Point::new(
+            center_x + (i32::from(trail_point.x) * travel) / 1000,
+            center_y - (i32::from(trail_point.y) * travel) / 1000,
+        )
+    };
+    for segment in trail.windows(2).rev() {
+        let newer = segment[0];
+        let older = segment[1];
+        if !newer.valid || !older.valid {
+            continue;
+        }
+        let fade = 48u16.saturating_sub(u16::from(older.age));
+        let alpha = (8 + fade * 2).min(110) as u8;
+        blend_line(display, point(newer), point(older), alpha);
+    }
+
     let center_style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);
     Line::new(
         Point::new(center_x - 8, center_y),
@@ -161,10 +202,65 @@ where
 
     let x_value = x_value.clamp(-1.0, 1.0);
     let y_value = y_value.clamp(-1.0, 1.0);
-    let circle_x = center_x + (x_value * (size / 2 - 7) as f32) as i32;
-    let circle_y = center_y - (y_value * (size / 2 - 7) as f32) as i32;
-    Circle::new(Point::new(circle_x - 6, circle_y - 6), 12)
+    let circle_x = center_x + (x_value * travel as f32) as i32;
+    let circle_y = center_y - (y_value * travel as f32) as i32;
+    Circle::new(Point::new(circle_x - 5, circle_y - 5), 10)
         .into_styled(PrimitiveStyle::with_fill(TEXT_COLOR))
         .draw(display)
         .ok();
+}
+
+fn blend_line<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, start: Point, end: Point, alpha: u8)
+where
+    BUF: RawBufferBackendMut,
+{
+    let mut x = start.x;
+    let mut y = start.y;
+    let dx = (end.x - start.x).abs();
+    let sx = if start.x < end.x { 1 } else { -1 };
+    let dy = -(end.y - start.y).abs();
+    let sy = if start.y < end.y { 1 } else { -1 };
+    let mut error = dx + dy;
+
+    loop {
+        for offset_y in -1..=1 {
+            for offset_x in -1..=1 {
+                blend_pixel(display, x + offset_x, y + offset_y, alpha);
+            }
+        }
+        if x == end.x && y == end.y {
+            break;
+        }
+        let twice_error = 2 * error;
+        if twice_error >= dy {
+            error += dy;
+            x += sx;
+        }
+        if twice_error <= dx {
+            error += dx;
+            y += sy;
+        }
+    }
+}
+
+fn blend_pixel<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, x: i32, y: i32, alpha: u8)
+where
+    BUF: RawBufferBackendMut,
+{
+    if x < 0 || y < 0 || x >= display.width() as i32 || y >= display.height() as i32 {
+        return;
+    }
+    let index = (y as usize * display.width() + x as usize) * 2;
+    let bytes = display.as_mut_bytes();
+    let background = u16::from_be_bytes([bytes[index], bytes[index + 1]]);
+    let background_r = (background >> 11) & 0x1F;
+    let background_g = (background >> 5) & 0x3F;
+    let background_b = background & 0x1F;
+    let alpha = u16::from(alpha);
+    let inverse = 255 - alpha;
+    let red = (background_r * inverse + 31 * alpha) / 255;
+    let green = (background_g * inverse + 63 * alpha) / 255;
+    let blue = (background_b * inverse + 31 * alpha) / 255;
+    let blended = (red << 11) | (green << 5) | blue;
+    bytes[index..index + 2].copy_from_slice(&blended.to_be_bytes());
 }

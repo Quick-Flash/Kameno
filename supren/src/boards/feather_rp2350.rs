@@ -10,7 +10,7 @@ use embassy_rp::multicore::{Stack, spawn_core1};
 // are imported here. The runtime pin matches reach pins as fields of `p`
 // (`p.PIN_22`, `p.SPI0`, …), which needs no type import.
 use embassy_rp::peripherals::{
-    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, I2C0, I2C1, PIO0, PIO1, PIO2, UART0, UART1, USB,
+    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, I2C0, I2C1, PIO0, PIO1, PIO2, UART0, UART1, USB,
 };
 use embassy_rp::pio::Pio;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
@@ -50,6 +50,7 @@ use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
+use crate::tasks::rm2::rm2_bluetooth_task;
 use crate::tasks::storage::storage_task;
 use crate::ws2812_take_pin;
 use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
@@ -220,7 +221,7 @@ extend_registry! {
     }
 }
 
-pub const CORE0_TASK_LEN: usize = 7;
+pub const CORE0_TASK_LEN: usize = 8;
 pub const CORE1_TASK_LEN: usize = 2;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
 pub const TOTAL_CORES: usize = 2;
@@ -238,7 +239,7 @@ bind_interrupts!(pub struct Irqs {
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO1>;
     PIO2_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO2>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>;
     ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
     UART0_IRQ => uart::BufferedInterruptHandler<UART0>;
     UART1_IRQ => uart::BufferedInterruptHandler<UART1>;
@@ -318,9 +319,49 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     }
     let spi0_clk = t22.take();
     let spi0_mosi = t23.take();
+    #[cfg(feature = "board-controller-wiring")]
+    let rm2_dio = t7.take();
+    #[cfg(feature = "board-controller-wiring")]
+    let rm2_clk = t19.take();
+    #[cfg(not(feature = "board-controller-wiring"))]
     let spi1_clk = t10.take();
+    #[cfg(not(feature = "board-controller-wiring"))]
     let spi1_mosi = t11.take();
     let display_spi_freq = 60_000_000;
+
+    macro_rules! configure_display_spi {
+        ($common:expr, $sm:expr) => {{
+            #[cfg(feature = "board-controller-wiring")]
+            {
+                pio_spi::configure_sm(
+                    $common,
+                    $sm,
+                    spi0_clk.expect("SPI0 CLK"),
+                    spi0_mosi.expect("SPI0 MOSI"),
+                    display_spi_freq,
+                );
+            }
+            #[cfg(not(feature = "board-controller-wiring"))]
+            {
+                match d.spi {
+                    1 => pio_spi::configure_sm(
+                        $common,
+                        $sm,
+                        spi1_clk.expect("SPI1 CLK"),
+                        spi1_mosi.expect("SPI1 MOSI"),
+                        display_spi_freq,
+                    ),
+                    _ => pio_spi::configure_sm(
+                        $common,
+                        $sm,
+                        spi0_clk.expect("SPI0 CLK"),
+                        spi0_mosi.expect("SPI0 MOSI"),
+                        display_spi_freq,
+                    ),
+                };
+            }
+        }};
+    }
 
     // ── MCP23017 (I2C) ────────────────────────────────────────────────────
     let mut i2c_config = I2cConfig::default();
@@ -364,10 +405,9 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let mut f = hw.dfplayer;
     #[cfg(feature = "board-controller-wiring")]
     {
-        // DFPlayer BUSY is not wired on controller target. GPIO7 is currently
-        // unused because RM2 is not initialized yet.
+        // RM2 uses GPIO7 for shared data, so keep DFPlayer BUSY off that line.
         f.uart = 0;
-        f.busy = 7;
+        f.busy = 18;
     }
     let uart = match f.uart {
         1 => BufferedUart::new(
@@ -402,6 +442,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         n.data = 21;
     }
     let (ws2812, disp_sm) = match n.pio {
+        #[cfg(not(feature = "board-controller-wiring"))]
         1 => {
             let Pio {
                 mut common,
@@ -418,24 +459,10 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
                 29 => t29,
             ]);
-            match d.spi {
-                1 => pio_spi::configure_sm(
-                    &mut common,
-                    &mut sm1,
-                    spi1_clk.expect("SPI1 CLK"),
-                    spi1_mosi.expect("SPI1 MOSI"),
-                    display_spi_freq,
-                ),
-                _ => pio_spi::configure_sm(
-                    &mut common,
-                    &mut sm1,
-                    spi0_clk.expect("SPI0 CLK"),
-                    spi0_mosi.expect("SPI0 MOSI"),
-                    display_spi_freq,
-                ),
-            }
+            configure_display_spi!(&mut common, &mut sm1);
             (ws, AnyPioSm::Pio1(sm1))
         }
+        #[cfg(not(feature = "board-controller-wiring"))]
         2 => {
             let Pio {
                 mut common,
@@ -452,22 +479,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
                 29 => t29,
             ]);
-            match d.spi {
-                1 => pio_spi::configure_sm(
-                    &mut common,
-                    &mut sm1,
-                    spi1_clk.expect("SPI1 CLK"),
-                    spi1_mosi.expect("SPI1 MOSI"),
-                    display_spi_freq,
-                ),
-                _ => pio_spi::configure_sm(
-                    &mut common,
-                    &mut sm1,
-                    spi0_clk.expect("SPI0 CLK"),
-                    spi0_mosi.expect("SPI0 MOSI"),
-                    display_spi_freq,
-                ),
-            }
+            configure_display_spi!(&mut common, &mut sm1);
             (ws, AnyPioSm::Pio2(sm1))
         }
         _ => {
@@ -486,22 +498,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
                 29 => t29,
             ]);
-            match d.spi {
-                1 => pio_spi::configure_sm(
-                    &mut common,
-                    &mut sm1,
-                    spi1_clk.expect("SPI1 CLK"),
-                    spi1_mosi.expect("SPI1 MOSI"),
-                    display_spi_freq,
-                ),
-                _ => pio_spi::configure_sm(
-                    &mut common,
-                    &mut sm1,
-                    spi0_clk.expect("SPI0 CLK"),
-                    spi0_mosi.expect("SPI0 MOSI"),
-                    display_spi_freq,
-                ),
-            }
+            configure_display_spi!(&mut common, &mut sm1);
             (ws, AnyPioSm::Pio0(sm1))
         }
     };
@@ -561,6 +558,16 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let inta2 = claim_input!(gpio, m.inta2, default 4, Pull::Up);
     let intb2 = claim_input!(gpio, m.intb2, default 9, Pull::Up);
     let busy = claim_input!(gpio, f.busy, default 8, Pull::None);
+
+    #[cfg(feature = "board-controller-wiring")]
+    let rm2_cs = Some(claim_output!(gpio, 10, default 10, Level::High));
+    #[cfg(not(feature = "board-controller-wiring"))]
+    let rm2_cs = None;
+
+    #[cfg(feature = "board-controller-wiring")]
+    let rm2_reg_on = Some(claim_output!(gpio, 11, default 11, Level::Low));
+    #[cfg(not(feature = "board-controller-wiring"))]
+    let rm2_reg_on = None;
 
     spawn_core1(
         p.CORE1,
@@ -623,6 +630,30 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             {
                 name = "STORAGE",
                 task = storage_task()
+            },
+            {
+                name = "RM2_BLUETOOTH",
+                task = rm2_bluetooth_task(
+                    spawner,
+                    #[cfg(feature = "board-controller-wiring")]
+                    Some(p.PIO2),
+                    #[cfg(not(feature = "board-controller-wiring"))]
+                    None,
+                    #[cfg(feature = "board-controller-wiring")]
+                    rm2_dio,
+                    #[cfg(not(feature = "board-controller-wiring"))]
+                    None,
+                    #[cfg(feature = "board-controller-wiring")]
+                    rm2_clk,
+                    #[cfg(not(feature = "board-controller-wiring"))]
+                    None,
+                    #[cfg(feature = "board-controller-wiring")]
+                    Some(p.DMA_CH4),
+                    #[cfg(not(feature = "board-controller-wiring"))]
+                    None,
+                    rm2_reg_on,
+                    rm2_cs
+                )
             },
         ]
     );

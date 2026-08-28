@@ -253,6 +253,8 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     raw_io: u64,
     stick_values: [u16; 4],
     stick_normalized: [f32; 4],
+    stick_trails: [[stick_inputs::TrailPoint; stick_inputs::TRAIL_LEN]; 2],
+    last_stick_trail_ms: u64,
     /// Selection/scroll-animation state shared by all menu
     /// pages (`nav_menu`/`settings`/`games`/`profile_select`;
     /// `about` has no item list) — bypasses `FocusState` entirely, see
@@ -314,6 +316,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             raw_io: 0,
             stick_values: [0; 4],
             stick_normalized: [0.0; 4],
+            stick_trails: [[stick_inputs::TrailPoint::default(); stick_inputs::TRAIL_LEN]; 2],
+            last_stick_trail_ms: 0,
             menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
             glyph_cache: common::GlyphCache::new(),
             buffer_page_kind: None,
@@ -780,6 +784,24 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     pub fn update_stick_values(&mut self, values: [u16; 4], normalized: [f32; 4], now_ms: u64) {
         self.stick_values = values;
         self.stick_normalized = normalized;
+        if now_ms.saturating_sub(self.last_stick_trail_ms) >= 16 {
+            for (trail, (x, y)) in self.stick_trails.iter_mut().zip([
+                (normalized[0], normalized[1]),
+                (normalized[2], normalized[3]),
+            ]) {
+                for index in (1..stick_inputs::TRAIL_LEN).rev() {
+                    trail[index] = trail[index - 1];
+                    trail[index].age = trail[index].age.saturating_add(1);
+                }
+                trail[0] = stick_inputs::TrailPoint {
+                    x: (x.clamp(-1.0, 1.0) * 1000.0) as i16,
+                    y: (y.clamp(-1.0, 1.0) * 1000.0) as i16,
+                    age: 0,
+                    valid: true,
+                };
+            }
+            self.last_stick_trail_ms = now_ms;
+        }
         if let Some(ref mut wizard) = self.calib_wizard {
             wizard.update_sticks(values, now_ms);
         }
@@ -945,6 +967,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     &mut self.glyph_cache,
                     self.stick_values,
                     self.stick_normalized,
+                    self.stick_trails,
                     window_y0,
                     window_height,
                 );

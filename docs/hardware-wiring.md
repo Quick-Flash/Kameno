@@ -10,20 +10,20 @@ Status: physical allocation exercise. Software support may not exist yet.
 
 ## Confirmed Feather and HSTX breakout mapping
 
-| Breakout label | RP2350 GPIO | Use |
-| --- | ---: | --- |
-| SDA | 2 | I2C1 SDA |
-| SCL | 3 | I2C1 SCL |
-| IO1 | 10 | GPIO10 |
-| IO0 | 11 | GPIO11 |
-| D0- | 19 | HSTX D0N |
-| D0+ | 18 | HSTX D0P |
-| D1- | 17 | HSTX D1N |
-| D1+ | 16 | HSTX D1P |
-| CK- | 15 | HSTX CKN |
-| CK+ | 14 | HSTX CKP |
-| D2- | 13 | HSTX D2N |
-| D2+ | 12 | HSTX D2P |
+| Breakout label | RP2350 GPIO | Use      |
+|----------------|------------:|----------|
+| SDA            |           2 | I2C1 SDA |
+| SCL            |           3 | I2C1 SCL |
+| IO1            |          10 | GPIO10   |
+| IO0            |          11 | GPIO11   |
+| D0-            |          19 | HSTX D0N |
+| D0+            |          18 | HSTX D0P |
+| D1-            |          17 | HSTX D1N |
+| D1+            |          16 | HSTX D1P |
+| CK-            |          15 | HSTX CKN |
+| CK+            |          14 | HSTX CKP |
+| D2-            |          13 | HSTX D2N |
+| D2+            |          12 | HSTX D2P |
 
 Breakout labels `D3-` and `D3+` are not part of Feather RP2350's eight HSTX GPIOs. Do not infer their mapping. Verify against breakout schematic and continuity-test each FPC contact.
 
@@ -45,33 +45,33 @@ Remaining usable GPIOs:
 
 Allocation that fits:
 
-| Device | Signal | GPIO |
-| --- | --- | ---: |
-| I2C | SDA | 2 |
-| I2C | SCL | 3 |
-| ExpressLRS UART | TX | 0 |
-| ExpressLRS UART | RX | 1 |
-| MCP23017 #1 | INT | 4 |
-| MCP23017 #1 | INT | 5 |
-| MCP23017 #2 | INT | 6 |
-| MCP23017 #2 | INT | 9 |
-| ST7789 SPI0 | SCK | GPIO22 |
-| ST7789 SPI0 | MOSI | GPIO23 |
-| ST7789 | CS tied low | — |
-| ST7789 | DC | GPIO25 |
-| ST7789 | RESET | GPIO8 |
-| ST7789 | backlight | GPIO24 |
-| microSD SPI1 | MISO | GPIO12 / HSTX D2+ |
-| microSD SPI1 | CS | GPIO13 / HSTX D2- |
-| microSD SPI1 | SCK | GPIO14 / HSTX CK+ |
-| microSD SPI1 | MOSI | GPIO15 / HSTX CK- |
-| I2S | BCLK | GPIO16 / HSTX D1+ |
-| I2S | LRCLK/WS | GPIO17 / HSTX D1- |
-| I2S | DATA | GPIO18 / HSTX D0+ |
-| RM2 | REG_ON | GPIO11 / HSTX IO0 |
-| RM2 | shared data | GPIO7 / Feather header |
-| RM2 | CLOCK | GPIO19 / HSTX D0- |
-| RM2 | CS | GPIO10 / HSTX IO1 |
+| Device          | Signal      |                   GPIO |
+|-----------------|-------------|-----------------------:|
+| I2C             | SDA         |                      2 |
+| I2C             | SCL         |                      3 |
+| ExpressLRS UART | TX          |                      0 |
+| ExpressLRS UART | RX          |                      1 |
+| MCP23017 #1     | INT         |                      4 |
+| MCP23017 #1     | INT         |                      5 |
+| MCP23017 #2     | INT         |                      6 |
+| MCP23017 #2     | INT         |                      9 |
+| ST7789 SPI0     | SCK         |                 GPIO22 |
+| ST7789 SPI0     | MOSI        |                 GPIO23 |
+| ST7789          | CS          |                GPIO 24 |
+| ST7789          | DC          |                 GPIO25 |
+| ST7789          | RESET       |                  GPIO8 |
+| ST7789          | backlight   |                 GPIO24 |
+| microSD SPI1    | MISO        |      GPIO12 / HSTX D2+ |
+| microSD SPI1    | CS          |      GPIO13 / HSTX D2- |
+| microSD SPI1    | SCK         |      GPIO14 / HSTX CK+ |
+| microSD SPI1    | MOSI        |      GPIO15 / HSTX CK- |
+| I2S             | BCLK        |      GPIO16 / HSTX D1+ |
+| I2S             | LRCLK/WS    |   GPIO17 / HSTX D1- ok |
+| I2S             | DATA        |      GPIO18 / HSTX D0+ |
+| RM2             | REG_ON      |      GPIO11 / HSTX IO0 |
+| RM2             | shared data | GPIO7 / Feather header |
+| RM2             | CLOCK       |      GPIO19 / HSTX D0- |
+| RM2             | CS          |      GPIO10 / HSTX IO1 |
 
 MCP interrupts use GPIO4, GPIO5, GPIO6, and GPIO9. ExpressLRS UART uses GPIO0 TX and GPIO1 RX. NeoPixel uses Feather GPIO21. Stick ADCs use GPIO26–GPIO29.
 
@@ -129,11 +129,34 @@ RP2350 SPI alternate functions support display SPI0 SCK/MOSI on GPIO22/23 and mi
 
 ### RM2 wireless module
 
+Wire the Pimoroni RM2 breakout to Feather RP2350 as follows:
+
+| RM2 breakout pad | Feather RP2350 | Notes                            |
+|------------------|---------------:|----------------------------------|
+| `3V3`            |          `3V3` | Connect both `3V3` pads to 3.3 V |
+| `-`              |          `GND` | Connect both `-` pads to ground  |
+| `WL_ON`          |         GPIO11 | RM2 `REG_ON`                     |
+| `CS`             |         GPIO10 | gSPI chip select                 |
+| `DAT`            |          GPIO7 | Shared gSPI data / host-wake     |
+| `CLK`            |         GPIO19 | gSPI clock                       |
+| `BL_ON`          |  No connection | Factory-linked to `WL_ON`        |
+| RM2 `GPIO0`      |  No connection | Optional module GPIO             |
+| RM2 `GPIO1`      |  No connection | Optional module GPIO             |
+| RM2 `GPIO2`      |  No connection | Optional module GPIO             |
+
+Do not connect RM2 `GPIO0/1/2` to Feather GPIO0/1/2. Those labels belong to RM2.
+
+RM2 accepts 3.0–3.3 V. The breakout factory-links `BL_ON` to `WL_ON`; cut rear trace only if separate Bluetooth power control is needed. [Pimoroni RM2 breakout pinout](https://shop.pimoroni.com/en-us/products/rm2-breakout)
+
 RM2 does not use ordinary four-wire SPI. Raspberry Pi uses a PIO-driven gSPI interface with a shared data/host-wake signal and module-specific power/control handling. Do not connect RM2 to display or microSD SPI.
 
-Native Pico W-style RM2 wiring is not pin-compatible with this Feather plan. It needs four MCU signals when data-in, data-out, and host-wake share one GPIO: `REG_ON`, shared data, `CLOCK`, and `CS`. This plan puts shared data on Feather GPIO7; the other three RM2 signals are on HSTX breakout GPIO10, GPIO11, and GPIO19. Final RM2 wiring still needs matching RM2/libcyw43 PIO configuration.
+Native Pico W-style RM2 wiring is not pin-compatible with this Feather plan. It needs four MCU signals when data-in, data-out, and host-wake share one GPIO: `REG_ON`, shared data, `CLOCK`, and `CS`. This plan puts shared data on Feather GPIO7; the other three RM2 signals are on HSTX breakout GPIO10, GPIO11, and GPIO19. The standalone example uses matching RM2/libcyw43 PIO configuration.
 
-Current firmware does not yet implement RM2, ADS7830, microSD, or I2S audio drivers.
+Firmware has a core-0 `RM2_BLUETOOTH` task for the controller-wiring build. It owns RM2 power and gSPI pins, initializes Bluetooth HCI, and reports controller responses. ADS7830, microSD, and I2S audio drivers remain unimplemented.
+
+### RM2 Bluetooth bring-up
+
+Controller-wiring firmware initializes CYW43439 on core 0 over PIO gSPI, loads WiFi and Bluetooth firmware, then sends HCI `Read Local Version Information` once per second. Build with `DEFMT_LOG=info` so `info!` records remain. Current controller build uses existing Supren USB defmt logging. Watch for `RM2 CYW43439 Bluetooth HCI started`, then `Bluetooth HCI alive`.
 
 ## Tradeoffs
 

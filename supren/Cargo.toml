@@ -7,7 +7,7 @@ edition.workspace = true
 [features]
 default = ["board-feather-rp2350"]
 board-feather-rp2350 = []
-board-controller-wiring = []
+board-controller-wiring = ["dep:cyw43", "dep:cyw43-pio", "dep:bt-hci"]
 dfplayer-debug = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []
@@ -58,5 +58,8 @@ sequential-storage = "7.2.0"
 embedded-storage-async = "0.4.1"
 fixed = "1.29.0"
 pio = "0.3.0"
+cyw43 = { version = "0.7.0", features = ["defmt", "bluetooth"], optional = true }
+cyw43-pio = { version = "0.10.0", features = ["defmt"], optional = true }
+bt-hci = { version = "0.8.1", optional = true }
 postcard = { workspace = true }
 serde = { workspace = true }

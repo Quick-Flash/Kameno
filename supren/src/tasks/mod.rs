@@ -8,6 +8,7 @@ pub mod display;
 pub mod main_loop;
 pub mod mcp23017;
 pub mod neopixel;
+pub mod rm2;
 pub mod storage;
 pub mod usb_serial;
 
