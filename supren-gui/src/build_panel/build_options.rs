@@ -17,13 +17,7 @@ pub enum DefmtTransport {
     Rtt,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum BoardTarget {
-    FeatherRp2350,
-}
-
 pub struct BuildOptions {
-    pub board: BoardTarget,
     pub profile: BuildProfile,
     pub flash: bool,
     pub clean: bool,

@@ -320,10 +320,10 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
             .into_any_element();
     }
 
-    let schema = state.schema.clone();
-    let values = state.values.clone();
-    let pending = state.pending.clone();
-    let pending_instance = state.pending_instance.clone();
+    let schema = &state.schema;
+    let values = &state.values;
+    let pending = &state.pending;
+    let pending_instance = &state.pending_instance;
     let scroll = state.scroll.clone();
     let editing_id = state.editing.as_ref().map(|(id, _)| *id);
     let editing_entity = state.editing.as_ref().map(|(_, e)| e.clone());
@@ -334,11 +334,11 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
         .and_then(|b| b.first().copied())
         .unwrap_or(0);
     let viewed_profile = state.viewed_profile;
-    let all_instances = state.all_instances.clone();
+    let all_instances = &state.all_instances;
     let all_instances_loaded = state.all_instances_loaded;
     let profile_editing = state.profile_editing.clone();
     let is_editing_profile = profile_editing.is_some();
-    let group_names = state.group_names.clone();
+    let group_names = &state.group_names;
 
     // Groups whose name starts with '_' are internal — hide them from the rendered list.
     let hidden_groups: std::collections::HashSet<u8> = group_names
@@ -347,15 +347,21 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
         .map(|(id, _)| *id)
         .collect();
 
-    let mut sorted = schema.clone();
-    sorted.retain(|e| !hidden_groups.contains(&e.entity_group));
-    sorted.sort_by_key(|e| (e.entity_group, e.name.clone()));
+    let mut sorted: Vec<_> = schema
+        .iter()
+        .filter(|e| !hidden_groups.contains(&e.entity_group))
+        .collect();
+    sorted.sort_by(|a, b| {
+        a.entity_group
+            .cmp(&b.entity_group)
+            .then_with(|| a.name.cmp(&b.name))
+    });
 
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut cur_group: Option<u8> = None;
     let mut cur_path_stack: Vec<String> = Vec::new();
 
-    for entry in &sorted {
+    for entry in sorted {
         let group = entry.entity_group;
         let id = entry.id;
         let dtype = entry.data_type();
@@ -726,26 +732,21 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
         let viewing_active = entry.entity_group != 1 || viewed_profile == active_profile;
 
         let eff_bytes = if viewing_active {
-            // Active slot: pending → live values → initial snapshot fallback.
-            pending.get(&id).cloned().or_else(|| {
-                values.get(&id).cloned().or_else(|| {
+            // Active slot: pending -> live values -> initial snapshot fallback.
+            pending.get(&id).or_else(|| {
+                values.get(&id).or_else(|| {
                     all_instances
                         .get(&(entry.entity_group, viewed_idx))
                         .and_then(|m| m.get(&id))
-                        .cloned()
                 })
             })
         } else {
-            // Non-active slot: instance-pending → snapshot.
-            pending_instance
-                .get(&(viewed_idx, id))
-                .cloned()
-                .or_else(|| {
-                    all_instances
-                        .get(&(entry.entity_group, viewed_idx))
-                        .and_then(|m| m.get(&id))
-                        .cloned()
-                })
+            // Non-active slot: instance-pending -> snapshot.
+            pending_instance.get(&(viewed_idx, id)).or_else(|| {
+                all_instances
+                    .get(&(entry.entity_group, viewed_idx))
+                    .and_then(|m| m.get(&id))
+            })
         };
         let has_pending = if viewing_active {
             pending.contains_key(&id)
@@ -753,7 +754,6 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
             pending_instance.contains_key(&(viewed_idx, id))
         };
         let display = eff_bytes
-            .as_deref()
             .map(|b| format_setting_value(entry, b))
             .unwrap_or_else(|| "—".to_string());
         // True when display carries no meaningful value (loading or empty field).
@@ -892,10 +892,7 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
         } else {
             match dtype {
                 11 => {
-                    let cur = eff_bytes
-                        .as_deref()
-                        .and_then(|b| b.first().copied())
-                        .unwrap_or(0);
+                    let cur = eff_bytes.and_then(|b| b.first().copied()).unwrap_or(0);
                     let vars = entry.variants.clone();
                     div()
                         .flex()
@@ -943,11 +940,7 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
                         .into_any_element()
                 }
                 10 => {
-                    let cur = eff_bytes
-                        .as_deref()
-                        .and_then(|b| b.first().copied())
-                        .unwrap_or(0)
-                        != 0;
+                    let cur = eff_bytes.and_then(|b| b.first().copied()).unwrap_or(0) != 0;
                     div()
                         .flex()
                         .items_center()

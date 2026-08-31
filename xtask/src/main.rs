@@ -7,8 +7,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use supren_build::{
-    DynError, analyze, build, build_gui, check_licenses, clean, clean_firmware, clippy, deploy,
-    fmt, run_gui, test,
+    DynError, analyze, build, build_gui, check_gui, check_licenses, clean, clean_firmware, clippy,
+    deploy, fmt, run_gui, test,
 };
 
 fn main() {
@@ -146,8 +146,8 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
 
-    // build GUI debug
-    build_gui(root, false)?;
+    // Clippy already typechecks GUI; pre-commit only needs a fast non-linking check here.
+    check_gui(root)?;
 
     // check licenses are correctly applied to each file
     check_licenses(root)?;

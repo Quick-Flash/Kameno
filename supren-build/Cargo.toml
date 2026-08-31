@@ -6,4 +6,4 @@ edition.workspace = true
 
 [dependencies]
 supren-core = { path = "../supren/crates/supren-core" }
-serialport = "4.2"
+serialport = "4.10"

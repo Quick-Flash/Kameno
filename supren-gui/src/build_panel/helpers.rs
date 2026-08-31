@@ -9,7 +9,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{ScrollHandle, *};
 
 use super::BuildPanel;
-use super::build_options::{BoardTarget, DefmtTransport};
+use super::build_options::DefmtTransport;
 use super::task_tab::Msg;
 
 pub fn checkbox_box(checked: bool) -> impl IntoElement {
@@ -160,34 +160,6 @@ pub fn defmt_btn(
         })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.options.defmt = target;
-            cx.notify();
-        }))
-        .child(label)
-}
-
-pub fn board_btn(
-    cx: &mut Context<BuildPanel>,
-    id: &'static str,
-    label: &'static str,
-    current: BoardTarget,
-    target: BoardTarget,
-) -> impl IntoElement {
-    let active = current == target;
-    div()
-        .id(id)
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .text_sm()
-        .cursor_pointer()
-        .when(active, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
-        .when(!active, |el| {
-            el.bg(rgb(0x21262d))
-                .text_color(rgb(0x8b949e))
-                .hover(|s| s.bg(rgb(0x30363d)).text_color(rgb(0xc9d1d9)))
-        })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.options.board = target;
             cx.notify();
         }))
         .child(label)

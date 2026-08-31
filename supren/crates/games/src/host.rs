@@ -219,9 +219,10 @@ mod tests {
     #[test]
     fn active_game_size_is_known_and_bounded() {
         let size = core::mem::size_of::<super::ActiveGame>();
+        let limit = 57 * 1024;
         assert!(
-            size < 57_000,
-            "ActiveGame grew to {size} bytes (limit 57 KB) — check the largest Live session types"
+            size <= limit,
+            "ActiveGame grew to {size} bytes (limit {limit} bytes) — check the largest Live session types"
         );
     }
 

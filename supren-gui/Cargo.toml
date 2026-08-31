@@ -7,12 +7,10 @@ edition.workspace = true
 [dependencies]
 # GUI framework (WGPUI fork using WGPU).
 # Both pinned to exact revs so the build is reproducible (Cargo.lock is committed).
-# ui (WGPUI-Component eda52132) pins gpui-ce 31fbf358 internally, matching the gpui rev
-# below, so both resolve to a SINGLE gpui-ce. Keep these in sync: if you bump one, bump
-# the other to a matching pair. Do NOT use branch="main" — it floated onto a gpui-ce rev
-# that referenced winit::platform::linux (removed in winit 0.30) and broke Linux builds.
-gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "31fbf35800b4cfc2ddf202a1c16a2971251ca84c" }
-ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", rev = "eda5213258be50bf5a9556ff9a68221bd5f449cd" }
+# Keep these in sync: if you bump one, bump the other to a matching pair. Do NOT
+# use branch="main" — it floated onto incompatible transitive deps before.
+gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "fd087f643f749e11f29ef53307b2fdcd83c1202a" }
+ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", rev = "4d0be9d3c733fbb9c2110603047db732aacd8fcc" }
 
 # Supren libraries
 supren-build = { path = "../supren-build" }
@@ -24,16 +22,16 @@ supren-protocol = { path = "../supren/crates/supren-protocol" }
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
 
 # USB serial communication
-serialport = "4.5"
+serialport = "4.10"
 
-# defmt decoding (unstable feature required to access the public API)
-defmt-decoder = { version = "0.3", features = ["unstable"] }
+# defmt decoding (unstable feature required to access the public API).
+defmt-decoder = { version = "1.1", features = ["unstable"] }
 
 # ELF parsing for pre-flight defmt symbol checks
-object = { version = "0.35", features = ["read"] }
+object = { version = "0.40", features = ["read"] }
 
 # Async runtime
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1.53", features = ["full"] }
 
 # Error handling
-anyhow = "1.0"
+anyhow = "1.0.104"

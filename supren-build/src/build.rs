@@ -141,6 +141,18 @@ pub fn build_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     Ok(())
 }
 
+pub fn check_gui(project_root: &Path) -> Result<(), DynError> {
+    run_command(
+        "cargo",
+        ["check", "-p", "supren-gui", "--profile", "gui-debug"],
+        project_root,
+        &[],
+    )?;
+    println!("✓ GUI check completed successfully");
+
+    Ok(())
+}
+
 pub fn run_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     let mut run_args = vec!["run", "-p", "supren-gui"];
     if release {

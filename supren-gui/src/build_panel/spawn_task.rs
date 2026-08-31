@@ -401,6 +401,7 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
             let mut cobs = CobsDecoder::new();
             let mut buf = [0u8; 1024];
             let mut port = port;
+            let mut stopped = false;
             // Send a HelloReq to kick the firmware's USB event loop.
             {
                 let mut out = [0u8; MAX_FRAME_SIZE];
@@ -412,6 +413,7 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
 
             loop {
                 if stop_rx.try_recv().is_ok() {
+                    stopped = true;
                     break;
                 }
                 if bootloader_rx.try_recv().is_ok() {
@@ -457,11 +459,17 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                     }
                 }
             }
+            if stopped {
+                let _ = tx.send(Msg::Done(true));
+                return;
+            }
         } else {
             // Raw text mode
             let mut reader = std::io::BufReader::new(port);
+            let mut stopped = false;
             loop {
                 if stop_rx.try_recv().is_ok() {
+                    stopped = true;
                     break;
                 }
                 if bootloader_rx.try_recv().is_ok() {
@@ -483,6 +491,10 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                     }
                 }
             }
+            if stopped {
+                let _ = tx.send(Msg::Done(true));
+                return;
+            }
         }
         let _ = tx.send(Msg::Done(false));
     });
@@ -502,13 +514,21 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                     })
                     .ok();
                 }
-                Ok(Msg::Done(_)) => {
+                Ok(Msg::Done(success)) => {
                     this.update(cx, |panel, cx| {
                         panel.monitor_stop_tx = None;
                         if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == id) {
                             tab.duration = Some(tab.started_at.elapsed());
-                            tab.status = TaskStatus::Failed;
-                            tab.logs.push("── Disconnected ──".to_string());
+                            tab.status = if success {
+                                TaskStatus::Success
+                            } else {
+                                TaskStatus::Failed
+                            };
+                            tab.logs.push(if success {
+                                "── Stopped ──".to_string()
+                            } else {
+                                "── Disconnected ──".to_string()
+                            });
                         }
                         cx.notify();
                     })
