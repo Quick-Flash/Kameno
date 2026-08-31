@@ -333,9 +333,6 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
     println!("▶ Running tests on supren-games...");
     run_command("cargo", ["test", "-p", "supren-games"], project_root, &[])?;
 
-    println!("▶ Running tests on supren-games...");
-    run_command("cargo", ["test", "-p", "supren-games"], project_root, &[])?;
-
     println!("▶ Running tests on supren-render...");
     run_command("cargo", ["test", "-p", "supren-render"], project_root, &[])?;
 

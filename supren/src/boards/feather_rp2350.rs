@@ -14,7 +14,6 @@ use embassy_rp::peripherals::{
     PIO2, USB,
 };
 use embassy_rp::pio::Pio;
-#[cfg(feature = "board-controller-wiring")]
 use embassy_rp::pio_programs::spi::Spi as PioSpi;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
 use embassy_rp::pwm::Pwm;
@@ -48,7 +47,7 @@ use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
 use crate::tasks::adc::adc_task;
-use crate::tasks::audio::{AudioSpi, audio_playback_task, audio_task};
+use crate::tasks::audio::{audio_playback_task, audio_task};
 use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
@@ -175,7 +174,7 @@ extend_registry! {
                 },
             },
         },
-        // Peripheral hardware selection, applied at runtime in init_and_spawn.
+        // Peripheral hardware selection, applied at boot in init_and_spawn.
         //
         // Each bus picks a *controller instance*; that instance's sck/mosi (SPI),
         // sda/scl (I2C) or tx/rx (UART) pins follow the board's canonical wiring for
@@ -184,7 +183,7 @@ extend_registry! {
         // auxiliary GPIO lines (cs/dc/reset/inta/intb/busy) are independent and can be
         // any free pin (claimed from the shared `PinPool` in init_and_spawn); the
         // neopixel data pin is selectable from a PIO-pin match. Out-of-range or
-        // conflicting values fall back to the default. Defaults match the Feather wiring.
+        // conflicting values fall back to the default. Defaults match Supren's Feather RP2350 wiring.
         //
         // To pin any field on a board with fixed wiring, add `#[readonly]` above it —
         // the protocol/UI will then reject writes to it.
@@ -192,14 +191,14 @@ extend_registry! {
             spi: u8 = 0 in 0..=1, // 0 → SPI0 (sck22/mosi23), 1 → SPI1 (sck10/mosi11)
             cs: u8 = 20 in 0..=29,
             dc: u8 = 25 in 0..=29,
-            reset: u8 = 24 in 0..=29,
-            backlight: u8 = 7 in 0..=29, // PWM dimming; slice derived from the pin
+            reset: u8 = 8 in 0..=29,
+            backlight: u8 = 24 in 0..=29, // PWM dimming; slice derived from the pin
         },
         mcp23017: Mcp23017Pins {
             i2c: u8 = 1 in 0..=1, // 0 → I2C0 (sda12/scl13), 1 → I2C1 (sda2/scl3)
-            inta: u8 = 5 in 0..=29,
-            intb: u8 = 6 in 0..=29,
-            inta2: u8 = 4 in 0..=29,
+            inta: u8 = 4 in 0..=29,
+            intb: u8 = 5 in 0..=29,
+            inta2: u8 = 6 in 0..=29,
             intb2: u8 = 9 in 0..=29,
         },
         neopixel: NeoPixelPins {
@@ -300,7 +299,6 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let adc_pin28 = t28.take().unwrap();
     let adc_pin29 = t29.take().unwrap();
 
-    #[cfg(feature = "board-controller-wiring")]
     let i2s = Some({
         let Pio {
             mut common, sm0, ..
@@ -317,66 +315,32 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             16,
         )
     });
-    #[cfg(not(feature = "board-controller-wiring"))]
-    let i2s = None;
 
     // ── Display (ST7789 over PIO SPI) ─────────────────────────────────────
     // Reserve BOTH SPI bus-pin pairs before the pool sweep so they aren't
     // reclaimed as AnyPin (PIO needs typed PioPin tokens). The unused pair
     // is dropped — those are bus-dedicated pins with no other default role.
     let mut d = hw.display;
-    #[cfg(feature = "board-controller-wiring")]
-    {
-        // Controller target: ST7789 CS is tied low and RESET is GPIO8.
-        d.spi = 0;
-        d.cs = 20;
-        d.dc = 25;
-        d.reset = 8;
-        d.backlight = 24;
-    }
+    d.spi = 0;
+    d.cs = 20;
+    d.dc = 25;
+    d.reset = 8;
+    d.backlight = 24;
     let spi0_clk = t22.take();
     let spi0_mosi = t23.take();
-    #[cfg(feature = "board-controller-wiring")]
     let rm2_dio = t7.take();
-    #[cfg(feature = "board-controller-wiring")]
     let rm2_clk = t19.take();
-    #[cfg(not(feature = "board-controller-wiring"))]
-    let spi1_clk = t10.take();
-    #[cfg(not(feature = "board-controller-wiring"))]
-    let spi1_mosi = t11.take();
     let display_spi_freq = 60_000_000;
 
     macro_rules! configure_display_spi {
         ($common:expr, $sm:expr) => {{
-            #[cfg(feature = "board-controller-wiring")]
-            {
-                pio_spi::configure_sm(
-                    $common,
-                    $sm,
-                    spi0_clk.expect("SPI0 CLK"),
-                    spi0_mosi.expect("SPI0 MOSI"),
-                    display_spi_freq,
-                );
-            }
-            #[cfg(not(feature = "board-controller-wiring"))]
-            {
-                match d.spi {
-                    1 => pio_spi::configure_sm(
-                        $common,
-                        $sm,
-                        spi1_clk.expect("SPI1 CLK"),
-                        spi1_mosi.expect("SPI1 MOSI"),
-                        display_spi_freq,
-                    ),
-                    _ => pio_spi::configure_sm(
-                        $common,
-                        $sm,
-                        spi0_clk.expect("SPI0 CLK"),
-                        spi0_mosi.expect("SPI0 MOSI"),
-                        display_spi_freq,
-                    ),
-                };
-            }
+            pio_spi::configure_sm(
+                $common,
+                $sm,
+                spi0_clk.expect("SPI0 CLK"),
+                spi0_mosi.expect("SPI0 MOSI"),
+                display_spi_freq,
+            );
         }};
     }
 
@@ -384,14 +348,11 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let mut i2c_config = I2cConfig::default();
     i2c_config.frequency = 1_000_000; // 1 MHz (Fast mode plus)
     let mut m = hw.mcp23017;
-    #[cfg(feature = "board-controller-wiring")]
-    {
-        m.i2c = 1;
-        m.inta = 4;
-        m.intb = 5;
-        m.inta2 = 6;
-        m.intb2 = 9;
-    }
+    m.i2c = 1;
+    m.inta = 4;
+    m.intb = 5;
+    m.inta2 = 6;
+    m.intb2 = 9;
     let i2c = match m.i2c {
         0 => AnyI2c::I2c0(I2c::new_async(
             p.I2C0,
@@ -415,94 +376,42 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // words). The NeoPixel data pin is a typed token (PioPin bound); the
     // display SPI CLK/MOSI pins were reserved above.
     let mut n = hw.neopixel;
-    #[cfg(feature = "board-controller-wiring")]
-    {
-        n.pio = 0;
-        n.data = 21;
-    }
-    let (ws2812, disp_sm, sd_spi): (_, _, Option<AudioSpi>) = match n.pio {
-        #[cfg(not(feature = "board-controller-wiring"))]
-        1 => {
-            let Pio {
-                mut common,
-                sm0,
-                mut sm1,
-                ..
-            } = Pio::new(p.PIO1, Irqs);
-            let program = PioWs2812Program::new(&mut common);
-            let ws = ws2812_take_pin!(Pio1, &mut common, sm0, p.DMA_CH1, Irqs, &program,
-            n.data, default t21, [
-                0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-                8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-                15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-                22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-                29 => t29,
-            ]);
-            configure_display_spi!(&mut common, &mut sm1);
-            (ws, AnyPioSm::Pio1(sm1), None)
-        }
-        #[cfg(not(feature = "board-controller-wiring"))]
-        2 => {
-            let Pio {
-                mut common,
-                sm0,
-                mut sm1,
-                ..
-            } = Pio::new(p.PIO2, Irqs);
-            let program = PioWs2812Program::new(&mut common);
-            let ws = ws2812_take_pin!(Pio2, &mut common, sm0, p.DMA_CH1, Irqs, &program,
-            n.data, default t21, [
-                0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-                8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-                15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-                22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-                29 => t29,
-            ]);
-            configure_display_spi!(&mut common, &mut sm1);
-            (ws, AnyPioSm::Pio2(sm1), None)
-        }
-        _ => {
-            let Pio {
-                mut common,
-                sm0,
-                mut sm1,
-                sm2,
-                ..
-            } = Pio::new(p.PIO0, Irqs);
-            let program = PioWs2812Program::new(&mut common);
-            let ws = ws2812_take_pin!(Pio0, &mut common, sm0, p.DMA_CH1, Irqs, &program,
-            n.data, default t21, [
-                0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
-                8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
-                15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
-                22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
-                29 => t29,
-            ]);
-            configure_display_spi!(&mut common, &mut sm1);
-            #[cfg(feature = "board-controller-wiring")]
-            let sd_spi = {
-                let mut config = embassy_rp::spi::Config::default();
-                config.frequency = 400_000;
-                Some(PioSpi::new(
-                    &mut common,
-                    sm2,
-                    t14.take().unwrap(),
-                    t15.take().unwrap(),
-                    t12.take().unwrap(),
-                    p.DMA_CH6,
-                    p.DMA_CH7,
-                    Irqs,
-                    config,
-                ))
-            };
-            #[cfg(not(feature = "board-controller-wiring"))]
-            let sd_spi = None;
-            (ws, AnyPioSm::Pio0(sm1), sd_spi)
-        }
-    };
+    n.pio = 0;
+    n.data = 21;
+    let Pio {
+        mut common,
+        sm0,
+        mut sm1,
+        sm2,
+        ..
+    } = Pio::new(p.PIO0, Irqs);
+    let program = PioWs2812Program::new(&mut common);
+    let ws2812 = ws2812_take_pin!(Pio0, &mut common, sm0, p.DMA_CH1, Irqs, &program,
+    n.data, default t21, [
+        0 => t0, 1 => t1, 2 => t2, 3 => t3, 4 => t4, 5 => t5, 6 => t6, 7 => t7,
+        8 => t8, 9 => t9, 10 => t10, 11 => t11, 12 => t12, 13 => t13, 14 => t14,
+        15 => t15, 16 => t16, 17 => t17, 18 => t18, 19 => t19, 20 => t20, 21 => t21,
+        22 => t22, 23 => t23, 24 => t24, 25 => t25, 26 => t26, 27 => t27, 28 => t28,
+        29 => t29,
+    ]);
+    configure_display_spi!(&mut common, &mut sm1);
+    let mut config = embassy_rp::spi::Config::default();
+    config.frequency = 400_000;
+    let sd_spi = Some(PioSpi::new(
+        &mut common,
+        sm2,
+        t14.take().unwrap(),
+        t15.take().unwrap(),
+        t12.take().unwrap(),
+        p.DMA_CH6,
+        p.DMA_CH7,
+        Irqs,
+        config,
+    ));
+    let disp_sm = AnyPioSm::Pio0(sm1);
 
     // ── Display backlight (PWM dimming) ───────────────────────────────────
-    // Runtime-selectable pin (default GPIO7). Each GPIO maps to a fixed PWM
+    // Runtime-selectable pin (default GPIO24). Each GPIO maps to a fixed PWM
     // slice + channel (see the arm table), so unlike the plain cs/dc/reset
     // GPIOs the slice is chosen alongside the pin here, before the pool sweep,
     // so the typed token isn't reclaimed. Brightness is driven from the
@@ -546,29 +455,18 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
 
     let cs = claim_output!(gpio, d.cs, default 20, Level::High);
     let dc = claim_output!(gpio, d.dc, default 25, Level::High);
-    let reset = claim_output!(gpio, d.reset, default 24, Level::High);
+    let reset = claim_output!(gpio, d.reset, default 8, Level::High);
 
     // Wrap the pre-configured SM1 with cs/dc/reset + DMA to form PioDisplay.
     let dma_ch = dma::Channel::new(p.DMA_CH0, Irqs);
     let disp = PioDisplay::new(disp_sm, dma_ch, dc, cs, reset);
-    let inta = claim_input!(gpio, m.inta, default 5, Pull::Up);
-    let intb = claim_input!(gpio, m.intb, default 6, Pull::Up);
-    let inta2 = claim_input!(gpio, m.inta2, default 4, Pull::Up);
+    let inta = claim_input!(gpio, m.inta, default 4, Pull::Up);
+    let intb = claim_input!(gpio, m.intb, default 5, Pull::Up);
+    let inta2 = claim_input!(gpio, m.inta2, default 6, Pull::Up);
     let intb2 = claim_input!(gpio, m.intb2, default 9, Pull::Up);
-    #[cfg(feature = "board-controller-wiring")]
     let audio_cs = Some(claim_output!(gpio, 13, default 13, Level::High));
-    #[cfg(not(feature = "board-controller-wiring"))]
-    let audio_cs = None;
-
-    #[cfg(feature = "board-controller-wiring")]
     let rm2_cs = Some(claim_output!(gpio, 10, default 10, Level::High));
-    #[cfg(not(feature = "board-controller-wiring"))]
-    let rm2_cs = None;
-
-    #[cfg(feature = "board-controller-wiring")]
     let rm2_reg_on = Some(claim_output!(gpio, 11, default 11, Level::Low));
-    #[cfg(not(feature = "board-controller-wiring"))]
-    let rm2_reg_on = None;
 
     spawn_core1(
         p.CORE1,
@@ -599,7 +497,6 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         },
     );
 
-    defmt::warn!("Audio BFF task registered");
     spawn_all_tasks_core!(
         spawner = spawner,
         core = 0,
@@ -641,22 +538,10 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 name = "RM2_BLUETOOTH",
                 task = rm2_bluetooth_task(
                     spawner,
-                    #[cfg(feature = "board-controller-wiring")]
                     Some(p.PIO2),
-                    #[cfg(not(feature = "board-controller-wiring"))]
-                    None,
-                    #[cfg(feature = "board-controller-wiring")]
                     rm2_dio,
-                    #[cfg(not(feature = "board-controller-wiring"))]
-                    None,
-                    #[cfg(feature = "board-controller-wiring")]
                     rm2_clk,
-                    #[cfg(not(feature = "board-controller-wiring"))]
-                    None,
-                    #[cfg(feature = "board-controller-wiring")]
                     Some(p.DMA_CH4),
-                    #[cfg(not(feature = "board-controller-wiring"))]
-                    None,
                     rm2_reg_on,
                     rm2_cs
                 )

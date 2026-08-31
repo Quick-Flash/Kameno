@@ -189,6 +189,13 @@ pub async fn audio_playback_task(
 
         if let Some(chunk) = pending.as_ref() {
             if chunk.frames == 0 {
+                while started && i2s.read_position(ring_base, I2S_RING_WORDS) != write_position {
+                    handle.update_stats();
+                    Timer::after_millis(1).await;
+                }
+                if started {
+                    Timer::after_millis(2).await;
+                }
                 break;
             }
             let read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
@@ -289,9 +296,7 @@ where
     let mut channels = 0;
     let mut sample_rate = 0;
     let mut bits = 0;
-    let mut found_data = false;
-    let mut data_remaining = 0u64;
-    while !found_data {
+    let mut data_remaining = loop {
         let mut chunk = [0u8; 8];
         if file.read(&mut chunk).await.ok() != Some(chunk.len()) {
             defmt::error!("Audio BFF WAV chunk header read failed");
@@ -312,19 +317,17 @@ where
             channels = u16::from_le_bytes([fmt[2], fmt[3]]);
             sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
             bits = u16::from_le_bytes([fmt[14], fmt[15]]);
-            if chunk_size > 16 {
-                if file
+            if chunk_size > 16
+                && file
                     .seek(SeekFrom::Current((chunk_size - 16) as i64))
                     .await
                     .is_err()
-                {
-                    defmt::error!("Audio BFF WAV fmt chunk skip failed");
-                    return false;
-                }
+            {
+                defmt::error!("Audio BFF WAV fmt chunk skip failed");
+                return false;
             }
         } else if &chunk[0..4] == b"data" {
-            found_data = true;
-            data_remaining = chunk_size;
+            break chunk_size;
         } else if file
             .seek(SeekFrom::Current(chunk_size as i64))
             .await
@@ -337,7 +340,7 @@ where
             defmt::error!("Audio BFF WAV padding skip failed");
             return false;
         }
-    }
+    };
     if format == 0 {
         defmt::error!("Audio BFF WAV fmt chunk missing");
         return false;
@@ -408,7 +411,7 @@ where
     }
     *data_remaining -= bytes as u64;
     let frames = bytes / bytes_per_frame;
-    for frame in 0..frames {
+    for (frame, sample) in output.iter_mut().enumerate().take(frames) {
         let offset = frame * bytes_per_frame;
         let left = scale_sample(
             u16::from_le_bytes([input[offset], input[offset + 1]]),
@@ -422,7 +425,7 @@ where
         } else {
             left
         };
-        output[frame] = (u32::from(left) << 16) | u32::from(right);
+        *sample = (u32::from(left) << 16) | u32::from(right);
     }
     Ok(frames)
 }

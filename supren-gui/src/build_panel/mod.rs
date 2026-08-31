@@ -403,25 +403,13 @@ impl Render for BuildPanel {
                             .flex_col()
                             .gap_1()
                             .child(div().text_xs().text_color(rgb(0x8b949e)).child("Board"))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_1()
-                                    .child(board_btn(
-                                        cx,
-                                        "board-feather-rp2350",
-                                        "Feather RP2350",
-                                        self.options.board,
-                                        BoardTarget::FeatherRp2350,
-                                    ))
-                                    .child(board_btn(
-                                        cx,
-                                        "board-controller-wiring",
-                                        "Controller wiring",
-                                        self.options.board,
-                                        BoardTarget::ControllerWiring,
-                                    )),
-                            ),
+                            .child(div().flex().gap_1().child(board_btn(
+                                cx,
+                                "board-feather-rp2350",
+                                "Feather RP2350",
+                                self.options.board,
+                                BoardTarget::FeatherRp2350,
+                            ))),
                     )
                     // defmt transport toggle
                     .child(

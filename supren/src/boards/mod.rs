@@ -2,16 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-#[cfg(any(feature = "board-feather-rp2350", feature = "board-controller-wiring"))]
+#[cfg(feature = "board-feather-rp2350")]
 pub mod feather_rp2350;
 
-#[cfg(feature = "board-controller-wiring")]
-pub mod controller_wiring;
-
-#[cfg(all(
-    feature = "board-feather-rp2350",
-    not(feature = "board-controller-wiring")
-))]
+#[cfg(feature = "board-feather-rp2350")]
 pub use feather_rp2350::{
     AppCache, CPU_STATE, ESTIMATED_STORAGE_USAGE, Irqs, MAX_ENTITY_SIZE, SCHEMA_HASH,
     THREE_POS_SWITCH_MAX_COUNT, TOTAL_CORES, TOTAL_TASKS, TWO_POS_SWITCH_MAX_COUNT,
@@ -23,10 +17,5 @@ pub use feather_rp2350::{
     update_and_queue_profiles,
 };
 
-#[cfg(feature = "board-controller-wiring")]
-pub use controller_wiring::*;
-
-#[cfg(not(any(feature = "board-feather-rp2350", feature = "board-controller-wiring")))]
-compile_error!(
-    "No board feature selected. Enable one: board-feather-rp2350 or board-controller-wiring"
-);
+#[cfg(not(feature = "board-feather-rp2350"))]
+compile_error!("No board feature selected. Enable board-feather-rp2350");

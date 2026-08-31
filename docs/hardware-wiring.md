@@ -152,7 +152,7 @@ RM2 does not use ordinary four-wire SPI. Raspberry Pi uses a PIO-driven gSPI int
 
 Native Pico W-style RM2 wiring is not pin-compatible with this Feather plan. It needs four MCU signals when data-in, data-out, and host-wake share one GPIO: `REG_ON`, shared data, `CLOCK`, and `CS`. This plan puts shared data on Feather GPIO7; the other three RM2 signals are on HSTX breakout GPIO10, GPIO11, and GPIO19. The standalone example uses matching RM2/libcyw43 PIO configuration.
 
-Firmware has a core-0 `RM2_BLUETOOTH` task for the controller-wiring build. It owns RM2 power and gSPI pins, initializes Bluetooth HCI, and reports controller responses. ADS7830 remains unimplemented. Initial microSD/I2S support runs in the core-0 `AUDIO` task.
+Firmware has a core-0 `RM2_BLUETOOTH` task. It owns RM2 power and gSPI pins, initializes Bluetooth HCI, and reports controller responses. ADS7830 remains unimplemented. Initial microSD/I2S support runs in the core-0 `AUDIO` task.
 
 ### Adafruit Audio BFF
 
@@ -191,7 +191,7 @@ are I2S DATA/LRCLK/BCLK, while `A0`/`MO`/`MI`/`SCK` are SD CS/MOSI/MISO/SCK.
 
 ### RM2 Bluetooth bring-up
 
-Controller-wiring firmware initializes CYW43439 on core 0 over PIO gSPI, loads WiFi and Bluetooth firmware, then sends HCI `Read Local Version Information` once per second. Build with `DEFMT_LOG=info` so `info!` records remain. Current controller build uses existing Supren USB defmt logging. Watch for `RM2 CYW43439 Bluetooth HCI started`, then `Bluetooth HCI alive`.
+Feather RP2350 firmware initializes CYW43439 on core 0 over PIO gSPI, loads WiFi and Bluetooth firmware, then sends HCI `Read Local Version Information` once per second. Build with `DEFMT_LOG=info` so `info!` records remain. Watch for `RM2 CYW43439 Bluetooth HCI started`, then `Bluetooth HCI alive`.
 
 ## Tradeoffs
 
@@ -220,25 +220,23 @@ Continuity testing proves physical routing. A scope test proves firmware pin ass
 
 ## Compile target
 
-Temporary wiring target exposes pin constants at `crate::boards::pins`:
+Default firmware target is Feather RP2350 with this wiring:
 
 ```sh
-cargo xtask build-controller-wiring
+cargo xtask build-release
 ```
 
 Build and copy to Feather automatically:
 
 ```sh
-cargo xtask build-controller-wiring-deploy
+cargo xtask build-release-deploy
 ```
 
 Direct compile check:
 
 ```sh
 cargo check -p supren --target thumbv8m.main-none-eabihf \
-  --no-default-features --features board-controller-wiring
+  --no-default-features --features board-feather-rp2350
 ```
 
-This target currently reuses Feather runtime initialization. It initializes
-RM2 Bluetooth and initial microSD/I2S audio support; ADS7830 and ExpressLRS
-drivers remain unimplemented.
+This target initializes RM2 Bluetooth and initial microSD/I2S audio support; ADS7830 and ExpressLRS drivers remain unimplemented.

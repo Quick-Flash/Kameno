@@ -59,7 +59,9 @@ impl AsyncI2c for AnyI2c {
 /// instance type so [`crate::driver::pio_spi::PioDisplay`] can be non-generic.
 pub enum AnyPioSm {
     Pio0(StateMachine<'static, PIO0, 1>),
+    #[allow(dead_code)]
     Pio1(StateMachine<'static, PIO1, 1>),
+    #[allow(dead_code)]
     Pio2(StateMachine<'static, PIO2, 1>),
 }
 
@@ -104,7 +106,9 @@ impl AnyPioSm {
 /// method on `PioWs2812`, not a trait).
 pub enum AnyWs2812 {
     Pio0(PioWs2812<'static, PIO0, 0, 1, Grb>),
+    #[allow(dead_code)]
     Pio1(PioWs2812<'static, PIO1, 0, 1, Grb>),
+    #[allow(dead_code)]
     Pio2(PioWs2812<'static, PIO2, 0, 1, Grb>),
 }
 

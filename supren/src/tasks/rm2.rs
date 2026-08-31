@@ -6,36 +6,25 @@
 //!
 //! Runs on core 0 and keeps CYW43439 gSPI/HCI transport alive.
 
-#[cfg(feature = "board-controller-wiring")]
 use bt_hci::cmd::SyncCmd;
-#[cfg(feature = "board-controller-wiring")]
 use bt_hci::cmd::le::{LeSetAdvData, LeSetAdvEnable, LeSetAdvParams};
-#[cfg(feature = "board-controller-wiring")]
 use bt_hci::controller::Controller;
-#[cfg(feature = "board-controller-wiring")]
 use bt_hci::controller::ExternalController;
-#[cfg(feature = "board-controller-wiring")]
 use bt_hci::param::{AddrKind, AdvChannelMap, AdvFilterPolicy, AdvKind, BdAddr, Duration};
-#[cfg(feature = "board-controller-wiring")]
 use cyw43_pio::{PioSpi, RM2_CLOCK_DIVIDER};
 use embassy_rp::Peri;
-#[cfg(feature = "board-controller-wiring")]
 use embassy_rp::dma;
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::{DMA_CH4, PIN_7, PIN_19, PIO2};
-#[cfg(feature = "board-controller-wiring")]
 use embassy_rp::pio::Pio;
-#[cfg(feature = "board-controller-wiring")]
 use static_cell::StaticCell;
-use task_runtime::{event_task, task_handle::TaskHandle};
+use task_runtime::event_task;
+use task_runtime::task_handle::TaskHandle;
 
-#[cfg(feature = "board-controller-wiring")]
 use crate::Irqs;
 
-#[cfg(feature = "board-controller-wiring")]
 static CYW43_STATE: StaticCell<cyw43::State> = StaticCell::new();
 
-#[cfg(feature = "board-controller-wiring")]
 #[embassy_executor::task]
 async fn cyw43_runner(
     runner: cyw43::Runner<'static, cyw43::SpiBus<Output<'static>, PioSpi<'static, PIO2, 0>>>,
@@ -43,7 +32,6 @@ async fn cyw43_runner(
     runner.run().await
 }
 
-#[cfg(feature = "board-controller-wiring")]
 #[embassy_executor::task]
 pub async fn rm2_bluetooth_task(
     handle: &'static TaskHandle,
@@ -126,22 +114,4 @@ pub async fn rm2_bluetooth_task(
         });
     };
     embassy_futures::select::select(command, reader).await;
-}
-
-#[cfg(not(feature = "board-controller-wiring"))]
-#[embassy_executor::task]
-pub async fn rm2_bluetooth_task(
-    handle: &'static TaskHandle,
-    _spawner: embassy_executor::Spawner,
-    _pio: Option<Peri<'static, PIO2>>,
-    _dio: Option<Peri<'static, PIN_7>>,
-    _clk: Option<Peri<'static, PIN_19>>,
-    _dma: Option<Peri<'static, DMA_CH4>>,
-    _power: Option<Output<'static>>,
-    _cs: Option<Output<'static>>,
-) {
-    loop {
-        handle.update_stats();
-        embassy_time::Timer::after_millis(1_000).await;
-    }
 }

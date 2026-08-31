@@ -20,7 +20,6 @@ pub enum DefmtTransport {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BoardTarget {
     FeatherRp2350,
-    ControllerWiring,
 }
 
 pub struct BuildOptions {
@@ -33,21 +32,6 @@ pub struct BuildOptions {
 
 impl BuildOptions {
     pub fn xtask_command(&self) -> &'static str {
-        if self.board == BoardTarget::ControllerWiring {
-            return match (self.clean, self.profile, self.flash) {
-                (false, BuildProfile::Debug, false) => "build-controller-wiring",
-                (false, BuildProfile::Release, false) => "build-controller-wiring-release",
-                (false, BuildProfile::Debug, true) => "build-controller-wiring-deploy",
-                (false, BuildProfile::Release, true) => "build-controller-wiring-release-deploy",
-                (true, BuildProfile::Debug, false) => "clean-build-controller-wiring",
-                (true, BuildProfile::Release, false) => "clean-build-controller-wiring-release",
-                (true, BuildProfile::Debug, true) => "clean-build-controller-wiring-deploy",
-                (true, BuildProfile::Release, true) => {
-                    "clean-build-controller-wiring-release-deploy"
-                }
-            };
-        }
-
         match (self.clean, self.profile, self.flash) {
             (false, BuildProfile::Debug, false) => "build-debug",
             (false, BuildProfile::Release, false) => "build-release",

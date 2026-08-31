@@ -123,18 +123,10 @@ pub fn is_firmware_build(cmd: &str) -> bool {
             | "build-release"
             | "build-debug-deploy"
             | "build-release-deploy"
-            | "build-controller-wiring"
-            | "build-controller-wiring-release"
-            | "build-controller-wiring-deploy"
-            | "build-controller-wiring-release-deploy"
             | "clean-build-debug"
             | "clean-build-release"
             | "clean-build-debug-deploy"
             | "clean-build-release-deploy"
-            | "clean-build-controller-wiring"
-            | "clean-build-controller-wiring-release"
-            | "clean-build-controller-wiring-deploy"
-            | "clean-build-controller-wiring-release-deploy"
     )
 }
 

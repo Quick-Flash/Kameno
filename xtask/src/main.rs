@@ -7,7 +7,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use supren_build::{
-    DynError, analyze, build, build_gui, check_licenses, clean, clippy, deploy, fmt, run_gui, test,
+    DynError, analyze, build, build_gui, check_licenses, clean, clean_firmware, clippy, deploy,
+    fmt, run_gui, test,
 };
 
 fn main() {
@@ -67,52 +68,6 @@ fn build_debug(root: &Path) -> Result<(), DynError> {
 fn build_release(root: &Path) -> Result<(), DynError> {
     build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
-    Ok(())
-}
-
-fn build_controller_wiring(root: &Path) -> Result<(), DynError> {
-    build(root, false, "board-controller-wiring")?;
-    Ok(())
-}
-
-fn build_controller_wiring_release(root: &Path) -> Result<(), DynError> {
-    build(root, true, "board-controller-wiring")?;
-    Ok(())
-}
-
-fn build_controller_wiring_deploy(root: &Path) -> Result<(), DynError> {
-    build(root, false, "board-controller-wiring")?;
-    deploy(root)?;
-    Ok(())
-}
-
-fn build_controller_wiring_release_deploy(root: &Path) -> Result<(), DynError> {
-    build(root, true, "board-controller-wiring")?;
-    deploy(root)?;
-    Ok(())
-}
-
-fn clean_build_controller_wiring(root: &Path) -> Result<(), DynError> {
-    clean(root)?;
-    build(root, false, "board-controller-wiring")?;
-    Ok(())
-}
-
-fn clean_build_controller_wiring_release(root: &Path) -> Result<(), DynError> {
-    clean(root)?;
-    build(root, true, "board-controller-wiring")?;
-    Ok(())
-}
-
-fn clean_build_controller_wiring_deploy(root: &Path) -> Result<(), DynError> {
-    clean_build_controller_wiring(root)?;
-    deploy(root)?;
-    Ok(())
-}
-
-fn clean_build_controller_wiring_release_deploy(root: &Path) -> Result<(), DynError> {
-    clean_build_controller_wiring_release(root)?;
-    deploy(root)?;
     Ok(())
 }
 
@@ -186,18 +141,10 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     clippy(root)?;
     test(root)?;
 
-    // clean once at the start to ensure fresh build
-    clean(root)?;
-
-    // build firmware debug (no logger + USB logger)
-    build(root, false, "board-feather-rp2350")?;
-    analyze(root)?;
-    build(root, false, "board-feather-rp2350,defmt-over-usb")?;
-
-    // build firmware release (no logger + USB logger)
+    // Clean firmware only, then do one optimized firmware build as the size/link check.
+    clean_firmware(root)?;
     build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
-    build(root, true, "board-feather-rp2350,defmt-over-usb")?;
 
     // build GUI debug
     build_gui(root, false)?;
@@ -217,26 +164,6 @@ const TASKS: &[Task] = &[
         command: "build-release",
         label: "Build (release)",
         handler: build_release,
-    },
-    Task {
-        command: "build-controller-wiring",
-        label: "Build controller wiring target (debug)",
-        handler: build_controller_wiring,
-    },
-    Task {
-        command: "build-controller-wiring-release",
-        label: "Build controller wiring target (release)",
-        handler: build_controller_wiring_release,
-    },
-    Task {
-        command: "build-controller-wiring-deploy",
-        label: "Build + deploy controller wiring target (debug)",
-        handler: build_controller_wiring_deploy,
-    },
-    Task {
-        command: "build-controller-wiring-release-deploy",
-        label: "Build + deploy controller wiring target (release)",
-        handler: build_controller_wiring_release_deploy,
     },
     Task {
         command: "build-debug-deploy",
@@ -277,26 +204,6 @@ const TASKS: &[Task] = &[
         command: "clean-build-release-deploy",
         label: "Clean + Build + Deploy (release)",
         handler: clean_build_release_deploy,
-    },
-    Task {
-        command: "clean-build-controller-wiring",
-        label: "Clean + Build controller wiring target (debug)",
-        handler: clean_build_controller_wiring,
-    },
-    Task {
-        command: "clean-build-controller-wiring-release",
-        label: "Clean + Build controller wiring target (release)",
-        handler: clean_build_controller_wiring_release,
-    },
-    Task {
-        command: "clean-build-controller-wiring-deploy",
-        label: "Clean + Build + Deploy controller wiring target (debug)",
-        handler: clean_build_controller_wiring_deploy,
-    },
-    Task {
-        command: "clean-build-controller-wiring-release-deploy",
-        label: "Clean + Build + Deploy controller wiring target (release)",
-        handler: clean_build_controller_wiring_release_deploy,
     },
     Task {
         command: "build-gui-debug",
