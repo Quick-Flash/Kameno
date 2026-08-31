@@ -56,54 +56,63 @@ pub fn render_strip<D>(
         );
     }
 
-    // Plot both physical sticks. Values are already normalized using stored
-    // calibration; screen Y is inverted because larger Y is lower on screen.
-    let width = display.width_px();
-    let mut fbuf =
-        RawFrameBuf::<Rgb565, _>::new(display.as_mut_rgb565_bytes(), width, window_height as usize);
-    draw_plot(
-        &mut fbuf,
-        12,
-        PLOT_Y,
-        normalized[0],
-        normalized[1],
-        &trails[0],
-        window_y0,
-    );
-    draw_plot(
-        &mut fbuf,
-        140,
-        PLOT_Y,
-        normalized[2],
-        normalized[3],
-        &trails[1],
-        window_y0,
-    );
+    // Plot both physical sticks only in plot-intersecting strips. Rendering
+    // them in every strip redraws all trail segments repeatedly, even in the
+    // data area below the plots.
+    let plot_y1 = PLOT_Y + PLOT_SIZE as i32;
+    if plot_y1 > window_y0 && PLOT_Y < window_y1 {
+        let width = display.width_px();
+        let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+            display.as_mut_rgb565_bytes(),
+            width,
+            window_height as usize,
+        );
+        draw_plot(
+            &mut fbuf,
+            12,
+            PLOT_Y,
+            normalized[0],
+            normalized[1],
+            &trails[0],
+            window_y0,
+        );
+        draw_plot(
+            &mut fbuf,
+            140,
+            PLOT_Y,
+            normalized[2],
+            normalized[3],
+            &trails[1],
+            window_y0,
+        );
+    }
 
-    supren_render::draw_str_cached_direct(
-        display,
-        window_y0,
-        window_height,
-        glyph_cache,
-        FONT_SMALL,
-        FONT_SMALL_ID,
-        "STICK 1",
-        Point::new(34, 46),
-        FONT_SMALL_CHAR_W,
-        TEXT_COLOR,
-    );
-    supren_render::draw_str_cached_direct(
-        display,
-        window_y0,
-        window_height,
-        glyph_cache,
-        FONT_SMALL,
-        FONT_SMALL_ID,
-        "STICK 2",
-        Point::new(162, 46),
-        FONT_SMALL_CHAR_W,
-        TEXT_COLOR,
-    );
+    if 56 > window_y0 && 36 < window_y1 {
+        supren_render::draw_str_cached_direct(
+            display,
+            window_y0,
+            window_height,
+            glyph_cache,
+            FONT_SMALL,
+            FONT_SMALL_ID,
+            "STICK 1",
+            Point::new(34, 46),
+            FONT_SMALL_CHAR_W,
+            TEXT_COLOR,
+        );
+        supren_render::draw_str_cached_direct(
+            display,
+            window_y0,
+            window_height,
+            glyph_cache,
+            FONT_SMALL,
+            FONT_SMALL_ID,
+            "STICK 2",
+            Point::new(162, 46),
+            FONT_SMALL_CHAR_W,
+            TEXT_COLOR,
+        );
+    }
 
     for (index, value) in values.into_iter().enumerate() {
         let y = DATA_TOP + index as i32 * LINE_H;

@@ -10,13 +10,15 @@ use embassy_rp::multicore::{Stack, spawn_core1};
 // are imported here. The runtime pin matches reach pins as fields of `p`
 // (`p.PIN_22`, `p.SPI0`, …), which needs no type import.
 use embassy_rp::peripherals::{
-    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, I2C0, I2C1, PIO0, PIO1, PIO2, UART0, UART1, USB,
+    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, DMA_CH5, DMA_CH6, DMA_CH7, I2C0, I2C1, PIO0, PIO1,
+    PIO2, USB,
 };
 use embassy_rp::pio::Pio;
+#[cfg(feature = "board-controller-wiring")]
+use embassy_rp::pio_programs::spi::Spi as PioSpi;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
 use embassy_rp::pwm::Pwm;
-use embassy_rp::uart::{BufferedUart, Config as UartConfig, DataBits, Parity, StopBits};
-use embassy_rp::{bind_interrupts, dma, i2c, uart, usb};
+use embassy_rp::{bind_interrupts, dma, i2c, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use static_cell::StaticCell;
@@ -31,8 +33,8 @@ pub const THREE_POS_SWITCH_MAX_COUNT: usize = 3;
 
 #[allow(unused_imports)]
 use supren_core::io::{
-    Active, DfPlayerPins, DisplayPins, EncoderConfig, InputConfig, Mcp23017Pins, NeoPixelPins,
-    RadioIOConfig, StickAxisCalibration, StickCalibration, SwitchesConfig, ThreePosSwitchConfig,
+    Active, DisplayPins, EncoderConfig, InputConfig, Mcp23017Pins, NeoPixelPins, RadioIOConfig,
+    StickAxisCalibration, StickCalibration, SwitchesConfig, ThreePosSwitchConfig,
     TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
 };
 use supren_settings_macros::extend_registry;
@@ -41,11 +43,12 @@ use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
 use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
 use crate::define_usb_task;
+use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
 use crate::tasks::adc::adc_task;
-use crate::tasks::dfplayer::dfplayer_task;
+use crate::tasks::audio::{AudioSpi, audio_playback_task, audio_task};
 use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
@@ -199,10 +202,6 @@ extend_registry! {
             inta2: u8 = 4 in 0..=29,
             intb2: u8 = 9 in 0..=29,
         },
-        dfplayer: DfPlayerPins {
-            uart: u8 = 0 in 0..=1, // 0 → UART0 (tx0/rx1), 1 → UART1 (tx26/rx27)
-            busy: u8 = 8 in 0..=29,
-        },
         neopixel: NeoPixelPins {
             pio: u8 = 0 in 0..=2, // 0 → PIO0, 1 → PIO1, 2 → PIO2
             data: u8 = 21 in 0..=29,
@@ -221,7 +220,7 @@ extend_registry! {
     }
 }
 
-pub const CORE0_TASK_LEN: usize = 8;
+pub const CORE0_TASK_LEN: usize = 9;
 pub const CORE1_TASK_LEN: usize = 2;
 pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
 pub const TOTAL_CORES: usize = 2;
@@ -239,10 +238,8 @@ bind_interrupts!(pub struct Irqs {
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO1>;
     PIO2_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO2>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>, dma::InterruptHandler<DMA_CH5>, dma::InterruptHandler<DMA_CH6>, dma::InterruptHandler<DMA_CH7>;
     ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
-    UART0_IRQ => uart::BufferedInterruptHandler<UART0>;
-    UART1_IRQ => uart::BufferedInterruptHandler<UART1>;
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
 });
 
@@ -302,6 +299,26 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let adc_pin27 = t27.take().unwrap();
     let adc_pin28 = t28.take().unwrap();
     let adc_pin29 = t29.take().unwrap();
+
+    #[cfg(feature = "board-controller-wiring")]
+    let i2s = Some({
+        let Pio {
+            mut common, sm0, ..
+        } = Pio::new(p.PIO1, Irqs);
+        PioI2sRing::new(
+            &mut common,
+            sm0,
+            p.DMA_CH5,
+            Irqs,
+            t18.take().unwrap(),
+            t16.take().unwrap(),
+            t17.take().unwrap(),
+            44_100,
+            16,
+        )
+    });
+    #[cfg(not(feature = "board-controller-wiring"))]
+    let i2s = None;
 
     // ── Display (ST7789 over PIO SPI) ─────────────────────────────────────
     // Reserve BOTH SPI bus-pin pairs before the pool sweep so they aren't
@@ -392,44 +409,6 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         )),
     };
 
-    // ── DFPlayer Mini (UART) ──────────────────────────────────────────────
-    let mut uart_config = UartConfig::default();
-    uart_config.baudrate = 9600;
-    uart_config.data_bits = DataBits::DataBits8;
-    uart_config.stop_bits = StopBits::STOP1;
-    uart_config.parity = Parity::ParityNone;
-    static DF_TX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-    static DF_RX_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-    let df_tx_buf = &mut DF_TX_BUF.init([0; 64])[..];
-    let df_rx_buf = &mut DF_RX_BUF.init([0; 64])[..];
-    let mut f = hw.dfplayer;
-    #[cfg(feature = "board-controller-wiring")]
-    {
-        // RM2 uses GPIO7 for shared data, so keep DFPlayer BUSY off that line.
-        f.uart = 0;
-        f.busy = 18;
-    }
-    let uart = match f.uart {
-        1 => BufferedUart::new(
-            p.UART1,
-            t26.take().unwrap(),
-            t27.take().unwrap(),
-            Irqs,
-            df_tx_buf,
-            df_rx_buf,
-            uart_config,
-        ),
-        _ => BufferedUart::new(
-            p.UART0,
-            t0.take().unwrap(),
-            t1.take().unwrap(),
-            Irqs,
-            df_tx_buf,
-            df_rx_buf,
-            uart_config,
-        ),
-    };
-
     // ── NeoPixel + Display SPI (shared PIO block) ────────────────────────
     // Both peripherals share the same PIO instance: SM0 for NeoPixel, SM1
     // for display SPI. Instruction memory holds both programs (6 of 32
@@ -441,7 +420,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         n.pio = 0;
         n.data = 21;
     }
-    let (ws2812, disp_sm) = match n.pio {
+    let (ws2812, disp_sm, sd_spi): (_, _, Option<AudioSpi>) = match n.pio {
         #[cfg(not(feature = "board-controller-wiring"))]
         1 => {
             let Pio {
@@ -460,7 +439,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 29 => t29,
             ]);
             configure_display_spi!(&mut common, &mut sm1);
-            (ws, AnyPioSm::Pio1(sm1))
+            (ws, AnyPioSm::Pio1(sm1), None)
         }
         #[cfg(not(feature = "board-controller-wiring"))]
         2 => {
@@ -480,13 +459,14 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 29 => t29,
             ]);
             configure_display_spi!(&mut common, &mut sm1);
-            (ws, AnyPioSm::Pio2(sm1))
+            (ws, AnyPioSm::Pio2(sm1), None)
         }
         _ => {
             let Pio {
                 mut common,
                 sm0,
                 mut sm1,
+                sm2,
                 ..
             } = Pio::new(p.PIO0, Irqs);
             let program = PioWs2812Program::new(&mut common);
@@ -499,7 +479,25 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 29 => t29,
             ]);
             configure_display_spi!(&mut common, &mut sm1);
-            (ws, AnyPioSm::Pio0(sm1))
+            #[cfg(feature = "board-controller-wiring")]
+            let sd_spi = {
+                let mut config = embassy_rp::spi::Config::default();
+                config.frequency = 400_000;
+                Some(PioSpi::new(
+                    &mut common,
+                    sm2,
+                    t14.take().unwrap(),
+                    t15.take().unwrap(),
+                    t12.take().unwrap(),
+                    p.DMA_CH6,
+                    p.DMA_CH7,
+                    Irqs,
+                    config,
+                ))
+            };
+            #[cfg(not(feature = "board-controller-wiring"))]
+            let sd_spi = None;
+            (ws, AnyPioSm::Pio0(sm1), sd_spi)
         }
     };
 
@@ -557,7 +555,10 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let intb = claim_input!(gpio, m.intb, default 6, Pull::Up);
     let inta2 = claim_input!(gpio, m.inta2, default 4, Pull::Up);
     let intb2 = claim_input!(gpio, m.intb2, default 9, Pull::Up);
-    let busy = claim_input!(gpio, f.busy, default 8, Pull::None);
+    #[cfg(feature = "board-controller-wiring")]
+    let audio_cs = Some(claim_output!(gpio, 13, default 13, Level::High));
+    #[cfg(not(feature = "board-controller-wiring"))]
+    let audio_cs = None;
 
     #[cfg(feature = "board-controller-wiring")]
     let rm2_cs = Some(claim_output!(gpio, 10, default 10, Level::High));
@@ -598,6 +599,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         },
     );
 
+    defmt::warn!("Audio BFF task registered");
     spawn_all_tasks_core!(
         spawner = spawner,
         core = 0,
@@ -620,8 +622,12 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 task = neopixel_task(ws2812)
             },
             {
-                name = "DFPLAYER",
-                task = dfplayer_task(uart, busy)
+                name = "AUDIO",
+                task = audio_task(sd_spi, audio_cs)
+            },
+            {
+                name = "AUDIO_PLAYBACK",
+                task = audio_playback_task(i2s)
             },
             {
                 name = "USB",

@@ -9,8 +9,6 @@
 #[cfg(feature = "board-controller-wiring")]
 use bt_hci::cmd::SyncCmd;
 #[cfg(feature = "board-controller-wiring")]
-use bt_hci::cmd::info::ReadLocalVersionInformation;
-#[cfg(feature = "board-controller-wiring")]
 use bt_hci::cmd::le::{LeSetAdvData, LeSetAdvEnable, LeSetAdvParams};
 #[cfg(feature = "board-controller-wiring")]
 use bt_hci::controller::Controller;
@@ -29,7 +27,7 @@ use embassy_rp::peripherals::{DMA_CH4, PIN_7, PIN_19, PIO2};
 use embassy_rp::pio::Pio;
 #[cfg(feature = "board-controller-wiring")]
 use static_cell::StaticCell;
-use task_runtime::{event_task, periodic_task, task_handle::TaskHandle};
+use task_runtime::{event_task, task_handle::TaskHandle};
 
 #[cfg(feature = "board-controller-wiring")]
 use crate::Irqs;
@@ -57,7 +55,6 @@ pub async fn rm2_bluetooth_task(
     power: Option<Output<'static>>,
     cs: Option<Output<'static>>,
 ) {
-    defmt::info!("RM2 Bluetooth task started");
     let (Some(pio), Some(dio), Some(clk), Some(dma), Some(power), Some(cs)) =
         (pio, dio, clk, dma, power, cs)
     else {
@@ -68,10 +65,8 @@ pub async fn rm2_bluetooth_task(
     };
 
     for _ in 0..2 {
-        defmt::info!("RM2 Bluetooth waiting before init");
         embassy_time::Timer::after_millis(1_000).await;
     }
-    defmt::info!("RM2 Bluetooth initializing PIO transport");
     let mut pio = Pio::new(pio, Irqs);
     let spi = PioSpi::new(
         &mut pio.common,
@@ -84,7 +79,6 @@ pub async fn rm2_bluetooth_task(
         dma::Channel::new(dma, Irqs),
     );
     let state = CYW43_STATE.init(cyw43::State::new());
-    defmt::info!("RM2 Bluetooth loading firmware");
     let init = cyw43::new_with_bluetooth(
         state,
         power,
@@ -96,19 +90,14 @@ pub async fn rm2_bluetooth_task(
     let (_net, bt, _control, runner) =
         match embassy_time::with_timeout(embassy_time::Duration::from_secs(5), init).await {
             Ok(result) => result,
-            Err(_) => {
-                defmt::warn!("RM2 Bluetooth init timed out; check WL_ON, CS, DAT, CLK, and GND");
-                loop {
-                    handle.update_stats();
-                    embassy_time::Timer::after_millis(1_000).await;
-                }
-            }
+            Err(_) => loop {
+                handle.update_stats();
+                embassy_time::Timer::after_millis(1_000).await;
+            },
         };
 
-    defmt::info!("RM2 Bluetooth firmware loaded");
     spawner.spawn(cyw43_runner(runner).expect("CYW43 runner task slot unavailable"));
     let controller = ExternalController::<_, 2>::new(bt);
-    defmt::info!("RM2 CYW43439 Bluetooth HCI started");
     let mut hci_rx = [0u8; 260];
     let command = async {
         let mut advertising_data_bytes = [0u8; 31];
@@ -130,25 +119,6 @@ pub async fn rm2_bluetooth_task(
         );
         let _ = params.exec(&controller).await;
         let _ = LeSetAdvEnable::new(true).exec(&controller).await;
-        defmt::info!("BLE advertising as Supren-Radio");
-
-        periodic_task!(handle = handle, interval_us = 1_000_000, {
-            defmt::info!("Bluetooth HCI query...");
-            match ReadLocalVersionInformation::new().exec(&controller).await {
-                Ok(version) => {
-                    let company = version.company_identifier;
-                    let hci_subversion = version.hci_subversion;
-                    let lmp_subversion = version.lmp_subversion;
-                    defmt::info!(
-                        "Bluetooth HCI alive: company={} hci_subversion={} lmp_subversion={}",
-                        company,
-                        hci_subversion,
-                        lmp_subversion
-                    );
-                }
-                Err(error) => defmt::warn!("Bluetooth HCI command failed: {:?}", error),
-            }
-        });
     };
     let reader = async {
         event_task!(handle = handle, {

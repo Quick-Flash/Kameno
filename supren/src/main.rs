@@ -47,6 +47,19 @@ async fn main(spawner: Spawner) {
 
     let (crash_count, crash_info) = panic_handler::read_crash_record();
     supren_core::telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
+    if crash_count & 0x8000_0000 != 0 {
+        defmt::error!(
+            "Previous hard fault: pc=0x{:08x} lr=0x{:08x}",
+            crash_info,
+            crash_count & 0x7fff_ffff
+        );
+    } else if crash_count != 0 {
+        defmt::error!(
+            "Previous panic: count={} info=0x{:08x}",
+            crash_count,
+            crash_info
+        );
+    }
 
     let stack_hwm = stack_paint::measure_and_repaint();
     supren_core::telemetry::SYSTEM_TELEMETRY.init_stack_hwm(stack_hwm);

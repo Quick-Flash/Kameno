@@ -8,7 +8,6 @@ edition.workspace = true
 default = ["board-feather-rp2350"]
 board-feather-rp2350 = []
 board-controller-wiring = ["dep:cyw43", "dep:cyw43-pio", "dep:bt-hci"]
-dfplayer-debug = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []
 
@@ -56,6 +55,11 @@ embedded-io-async = "0.7.0"
 heapless = { workspace = true }
 sequential-storage = "7.2.0"
 embedded-storage-async = "0.4.1"
+embedded-fatfs = { git = "https://github.com/MabezDev/embedded-fatfs", default-features = false, features = ["lfn"] }
+sdspi = { git = "https://github.com/MabezDev/embedded-fatfs" }
+block-device-adapters = { git = "https://github.com/MabezDev/embedded-fatfs" }
+embedded-partitions = { git = "https://github.com/MabezDev/embedded-fatfs" }
+aligned = "0.4.2"
 fixed = "1.29.0"
 pio = "0.3.0"
 cyw43 = { version = "0.7.0", features = ["defmt", "bluetooth"], optional = true }

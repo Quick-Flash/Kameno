@@ -127,7 +127,7 @@ async fn run_protocol<'d, D: embassy_usb::driver::Driver<'d>>(
     event_task!(handle = handle, {
         class.wait_connection().await;
         decoder.clear();
-        let _ = protocol_loop(&mut class, &mut rx_buf, &mut decoder).await;
+        let _ = protocol_loop(&mut class, &mut rx_buf, &mut decoder, handle).await;
     });
 }
 
@@ -135,6 +135,7 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
     class: &mut CdcAcmClass<'d, D>,
     rx_buf: &mut [u8; 64],
     decoder: &mut CobsDecoder,
+    handle: &'static TaskHandle,
 ) -> Result<(), ()> {
     let mut app = SuprenApp;
     let mut subs = Subs::new();
@@ -214,6 +215,10 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
                 }
             }
         }
+
+        // The outer event_task body stays inside protocol_loop while USB is
+        // connected. Report each completed poll here, including idle polls.
+        handle.update_stats();
     }
     Ok(())
 }

@@ -268,24 +268,6 @@ pub struct NeoPixelPins {
     pub data: u8,
 }
 
-/// Hardware selection for the DFPlayer Mini. `uart` chooses which UART controller
-/// drives the bus (its tx/rx pins follow the board's canonical wiring); `busy` is the
-/// busy-sense GPIO line as a pin number.
-#[derive(
-    Copy,
-    Clone,
-    Debug,
-    PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
-    postcard::experimental::max_size::MaxSize,
-)]
-#[repr(C)]
-pub struct DfPlayerPins {
-    pub uart: u8,
-    pub busy: u8,
-}
-
 #[derive(Copy, Clone, Debug, PartialEq, postcard::experimental::max_size::MaxSize)]
 #[repr(C)]
 pub struct SwitchesConfig<const N2: usize, const N3: usize> {

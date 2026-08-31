@@ -183,11 +183,20 @@ fn render_strip_inner<D>(
     let crash_count = SYSTEM_TELEMETRY.crash_count();
     if crash_count > 0 {
         let crash_info = SYSTEM_TELEMETRY.crash_info();
-        let line = crash_info & 0xFFFF;
-        let file_hash = crash_info >> 16;
-
         let mut msg: String<48> = String::new();
-        let _ = write!(msg, "PANIC x{} h{:04x} L{}", crash_count, file_hash, line);
+        if crash_count & 0x8000_0000 != 0 {
+            let _ = write!(
+                msg,
+                "HARDFAULT x{} PC{:08x} LR{:08x}",
+                crash_count & 0x7fff_ffff,
+                crash_info,
+                crash_count & 0x7fff_ffff
+            );
+        } else {
+            let line = crash_info & 0xFFFF;
+            let file_hash = crash_info >> 16;
+            let _ = write!(msg, "PANIC x{} h{:04x} L{}", crash_count, file_hash, line);
+        }
 
         let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
         Text::with_alignment(

@@ -18,18 +18,44 @@ use task_runtime::task_handle::TaskHandle;
 
 use crate::boards::get_cached_hardware_settings;
 
+// 4 channels on the current RP2350A Feather board (PIN_26-29, ADC0-3). The
+// planned RP2350B board exposes 8 (PIN_40-47, ADC0-7) — bump this to 8 and
+// TARGET_SAMPLE_RATE_HZ to 62_500 (500 kS/s aggregate, the ADC's hardware
+// ceiling, split 8 ways) once that board's pins are wired in; everything
+// below scales off these two constants.
 const CHANNEL_COUNT: usize = 4;
 const SAMPLES_PER_AXIS: usize = 64;
 const BLOCK_SAMPLES: usize = CHANNEL_COUNT * SAMPLES_PER_AXIS;
-const RING_SAMPLES: usize = 1024;
+const RING_SAMPLES: usize = BLOCK_SAMPLES * 4;
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 const RING_MASK: usize = RING_SAMPLES - 1;
+
+const TARGET_SAMPLE_RATE_HZ: u32 = 64_000;
+
+// clk_adc is the fixed 48 MHz USB/ADC reference clock, independent of
+// clk_sys — the overclock preset doesn't affect this math. Per the DIV
+// register's own doc ("Total period is 1 + INT + FRAC/256"), sample period
+// in clk_adc cycles is `1 + ADC_DIVIDER` (FRAC left at 0); the hardware
+// floors that period at 96 cycles regardless (one conversion's fixed cost),
+// which is what makes 500 kS/s aggregate the ADC's absolute ceiling.
+const ADC_CLOCK_HZ: u32 = 48_000_000;
+const ADC_DIVIDER: u16 = (ADC_CLOCK_HZ / (TARGET_SAMPLE_RATE_HZ * CHANNEL_COUNT as u32) - 1) as u16;
 
 #[repr(C, align(2048))]
 struct SampleRing([u16; RING_SAMPLES]);
 
-/// Latest filtered stick values. Array order: GPIO26, GPIO27, GPIO28, GPIO29.
-/// Values are 12-bit ADC readings, averaged from 64 consecutive samples.
+// The DMA ring-wrap (CTRL_TRIG.RING_SIZE, set from RING_BYTES below) only
+// works if the buffer's actual alignment matches its size exactly — bumping
+// CHANNEL_COUNT changes RING_BYTES, so `align(2048)` above must be bumped
+// to match by hand (repr(align) needs a literal, it can't reference
+// RING_BYTES directly). This catches a forgotten update at compile time
+// instead of a silently-corrupted ring at runtime.
+const _: () = assert!(core::mem::align_of::<SampleRing>() as usize == RING_BYTES);
+
+/// Latest filtered stick values, one per ADC channel in channel order
+/// (GPIO26, GPIO27, GPIO28, GPIO29 on the current 4-channel board).
+/// Values are 12-bit ADC readings, averaged from SAMPLES_PER_AXIS consecutive
+/// samples.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StickValues {
@@ -40,8 +66,8 @@ pub struct StickValues {
 #[allow(dead_code)]
 pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::new();
 
-/// Samples four ADC channels at approximately 64 kS/s per channel, then
-/// publishes one 64-sample average per channel.
+/// Samples CHANNEL_COUNT ADC channels at TARGET_SAMPLE_RATE_HZ per channel,
+/// then publishes one SAMPLES_PER_AXIS-sample average per channel.
 #[embassy_executor::task]
 pub async fn adc_task(
     _handle: &'static TaskHandle,
@@ -68,10 +94,10 @@ pub async fn adc_task(
     let adc = pac::ADC;
     let dma_regs = dma.regs();
 
-    // Configure ADC round-robin FIFO: GPIO26, GPIO27, GPIO28, GPIO29.
+    // Configure ADC round-robin FIFO over channels 0..CHANNEL_COUNT.
     adc.cs().modify(|w| {
         w.set_ainsel(0);
-        w.set_rrobin(0b1111);
+        w.set_rrobin((1u16 << CHANNEL_COUNT) - 1);
         w.set_err_sticky(true);
         w.set_start_many(false);
     });
@@ -87,21 +113,21 @@ pub async fn adc_task(
         w.set_err(false);
     });
 
-    // ADC conversion takes 96 ADC clock cycles. Divider 186 gives roughly
-    // 256 k conversions/sec aggregate, or 64 kS/s per channel.
-    const ADC_DIVIDER: u16 = 186;
-
     adc.div().modify(|w| w.set_int(ADC_DIVIDER));
 
-    // DMA_CH3: ADC FIFO -> aligned 2048-byte ring. TRIGGER_SELF reloads the
-    // ring-length count and starts the next pass; ring_size wraps the write
-    // address.
+    // DMA_CH3: ADC FIFO -> aligned 2048-byte ring. ENDLESS never decrements
+    // the count and never triggers another channel; ring_size wraps the
+    // write address. CHAIN_TO + TRIGGER_SELF was tried first, but RP2350
+    // errata E5 means any CHAIN_TO left configured in the system (even on
+    // an unrelated channel like this one, never itself aborted) can corrupt
+    // the cyw43 Wi-Fi/BT driver's own DMA/PIO transfers — this board runs
+    // RM2/cyw43 continuously alongside this ring.
     dma_regs.read_addr().write_value(adc.fifo().as_ptr() as u32);
     dma_regs
         .write_addr()
         .write_value(ring.0.as_mut_ptr() as u32);
     dma_regs.trans_count().write(|w| {
-        w.set_mode(TransCountMode::TRIGGER_SELF);
+        w.set_mode(TransCountMode::ENDLESS);
         w.set_count(RING_SAMPLES as u32);
     });
     dma_regs.ctrl_trig().write(|w| {
@@ -111,7 +137,6 @@ pub async fn adc_task(
         w.set_incr_write(true);
         w.set_ring_size(RING_BYTES.trailing_zeros() as u8);
         w.set_ring_sel(true);
-        w.set_chain_to(3);
         w.set_bswap(false);
         w.set_en(true);
     });

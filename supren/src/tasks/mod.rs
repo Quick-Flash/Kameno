@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 pub mod adc;
-pub mod dfplayer;
+pub mod audio;
 pub mod display;
 pub mod main_loop;
 pub mod mcp23017;

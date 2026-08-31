@@ -29,7 +29,7 @@ use task_runtime::task_handle::TaskHandle;
 // Two small window-sized buffers, ping-ponged: render strip N into
 // the idle buffer while strip N-1 streams out over SPI/DMA.
 // `STRIP_HEIGHT` is a tunable choice, not a load-bearing constant —
-// 320 % STRIP_HEIGHT must equal 0 for even division. 80 rows = 4 strips
+// 320 % STRIP_HEIGHT must equal 0 for even division. 32 rows = 10 strips
 // per frame, balancing render-per-strip cost (especially for games that
 // redraw every strip) against buffer RAM (2 × 240 × 80 × 2 = 75 KB).
 const STRIP_HEIGHT: usize = 32;
@@ -189,9 +189,9 @@ pub async fn display_task(
             embassy_time::Instant::now().as_millis(),
         );
         tick_us_accum += tick_t0.elapsed().as_micros();
-        // Checkmate AI search limits each update chunk to 1 ms. Leave the
-        // executor idle for 50 us after every chunk so other tasks run.
-        embassy_time::Timer::after_micros(50).await;
+        // Checkmate AI search limits each update chunk to 1 ms. Keep display
+        // non-ready briefly so other tasks run.
+        embassy_time::Timer::after_micros(5).await;
 
         if let Some((id, bytes)) = renderer.take_pending_setting() {
             match dispatch_apply_setting(id, &bytes).await {
@@ -371,7 +371,9 @@ pub async fn display_task(
                     .await;
                     prev_sent = Some(strip_bytes);
                     cur_is_a = !cur_is_a;
-                    embassy_time::Timer::after_micros(50).await;
+                    // Keep display non-ready briefly so other ready tasks run.
+                    // `yield_now` can immediately select this task again.
+                    embassy_time::Timer::after_micros(5).await;
                 }
                 if let Some(last_bytes) = prev_sent {
                     let last_buf: &AboutStrip = if cur_is_a {
@@ -430,6 +432,6 @@ pub async fn display_task(
 
         // Keep an overdue frame from immediately re-entering this loop and
         // monopolizing the executor after a long update or render.
-        embassy_time::Timer::after_micros(50).await;
+        embassy_time::Timer::after_micros(5).await;
     });
 }

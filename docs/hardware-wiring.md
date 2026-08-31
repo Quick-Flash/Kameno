@@ -6,7 +6,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Controller hardware wiring
 
-Status: physical allocation exercise. Software support may not exist yet.
+Status: physical allocation and initial SD/I2S audio support.
 
 ## Confirmed Feather and HSTX breakout mapping
 
@@ -61,12 +61,12 @@ Allocation that fits:
 | ST7789          | DC          |                 GPIO25 |
 | ST7789          | RESET       |                  GPIO8 |
 | ST7789          | backlight   |                 GPIO24 |
-| microSD SPI1    | MISO        |      GPIO12 / HSTX D2+ |
+| microSD SPI1    | MISO        |      GPIO15 / HSTX CK- |
 | microSD SPI1    | CS          |      GPIO13 / HSTX D2- |
 | microSD SPI1    | SCK         |      GPIO14 / HSTX CK+ |
-| microSD SPI1    | MOSI        |      GPIO15 / HSTX CK- |
+| microSD SPI1    | MOSI        |      GPIO12 / HSTX D2+ |
 | I2S             | BCLK        |      GPIO16 / HSTX D1+ |
-| I2S             | LRCLK/WS    |   GPIO17 / HSTX D1- ok |
+| I2S             | LRCLK/WS    |      GPIO17 / HSTX D1- |
 | I2S             | DATA        |      GPIO18 / HSTX D0+ |
 | RM2             | REG_ON      |      GPIO11 / HSTX IO0 |
 | RM2             | shared data | GPIO7 / Feather header |
@@ -110,10 +110,10 @@ Keep display wiring on Feather header pins:
 
 Put microSD on separate SPI1:
 
-- SCK: GPIO14 / HSTX CK+
-- MOSI: GPIO15 / HSTX CK-
-- MISO: GPIO12 / HSTX D2+
-- CS: GPIO13
+- SCK: GPIO14 / HSTX `CK+`
+- MOSI: GPIO12 / HSTX `D2+`
+- MISO: GPIO15 / HSTX `CK-`
+- CS: GPIO13 / HSTX `D2-`
 - 3.3 V and GND
 
 SD needs MISO and CS. Keep CS high while another SPI peripheral is active. Do not remove SD CS merely because it is the only device on SPI1; SD card SPI framing requires chip select.
@@ -131,18 +131,18 @@ RP2350 SPI alternate functions support display SPI0 SCK/MOSI on GPIO22/23 and mi
 
 Wire the Pimoroni RM2 breakout to Feather RP2350 as follows:
 
-| RM2 breakout pad | Feather RP2350 | Notes                            |
-|------------------|---------------:|----------------------------------|
-| `3V3`            |          `3V3` | Connect both `3V3` pads to 3.3 V |
-| `-`              |          `GND` | Connect both `-` pads to ground  |
-| `WL_ON`          |         GPIO11 | RM2 `REG_ON`                     |
-| `CS`             |         GPIO10 | gSPI chip select                 |
-| `DAT`            |          GPIO7 | Shared gSPI data / host-wake     |
-| `CLK`            |         GPIO19 | gSPI clock                       |
-| `BL_ON`          |  No connection | Factory-linked to `WL_ON`        |
-| RM2 `GPIO0`      |  No connection | Optional module GPIO             |
-| RM2 `GPIO1`      |  No connection | Optional module GPIO             |
-| RM2 `GPIO2`      |  No connection | Optional module GPIO             |
+| RM2 breakout pad | Feather GPIO | HSTX breakout pin | Notes                            |
+|------------------|-------------:|-------------------|----------------------------------|
+| `3V3`            | `3V3`        | —                 | Connect both `3V3` pads to 3.3 V |
+| `-`              | `GND`        | —                 | Connect both `-` pads to ground  |
+| `WL_ON`          | GPIO11       | `IO0`             | RM2 `REG_ON`                    |
+| `CS`             | GPIO10       | `IO1`             | gSPI chip select                |
+| `DAT`            | GPIO7        | Feather header    | Shared gSPI data / host-wake    |
+| `CLK`            | GPIO19       | `D0-`             | gSPI clock                      |
+| `BL_ON`          | —            | —                 | Factory-linked to `WL_ON`       |
+| RM2 `GPIO0`      | —            | —                 | Optional module GPIO            |
+| RM2 `GPIO1`      | —            | —                 | Optional module GPIO            |
+| RM2 `GPIO2`      | —            | —                 | Optional module GPIO            |
 
 Do not connect RM2 `GPIO0/1/2` to Feather GPIO0/1/2. Those labels belong to RM2.
 
@@ -152,7 +152,42 @@ RM2 does not use ordinary four-wire SPI. Raspberry Pi uses a PIO-driven gSPI int
 
 Native Pico W-style RM2 wiring is not pin-compatible with this Feather plan. It needs four MCU signals when data-in, data-out, and host-wake share one GPIO: `REG_ON`, shared data, `CLOCK`, and `CS`. This plan puts shared data on Feather GPIO7; the other three RM2 signals are on HSTX breakout GPIO10, GPIO11, and GPIO19. The standalone example uses matching RM2/libcyw43 PIO configuration.
 
-Firmware has a core-0 `RM2_BLUETOOTH` task for the controller-wiring build. It owns RM2 power and gSPI pins, initializes Bluetooth HCI, and reports controller responses. ADS7830, microSD, and I2S audio drivers remain unimplemented.
+Firmware has a core-0 `RM2_BLUETOOTH` task for the controller-wiring build. It owns RM2 power and gSPI pins, initializes Bluetooth HCI, and reports controller responses. ADS7830 remains unimplemented. Initial microSD/I2S support runs in the core-0 `AUDIO` task.
+
+### Adafruit Audio BFF
+
+The BFF header follows the QT Py/Xiao footprint. This table uses the physical
+orientation recorded during wiring: seven pins on each side, listed from top
+to bottom. `R` and `T` mean `RX` and `TX`; they are not needed by Audio BFF.
+
+| BFF left side | Feather GPIO | HSTX breakout pin | Use                 |
+|---------------|-------------:|-------------------|---------------------|
+| `5V`          | `5V`         | —                 | Amplifier power     |
+| `G`           | `GND`        | —                 | Common ground       |
+| `3V3`         | `3V3`        | —                 | SD card logic power |
+| `MI`          | GPIO15       | `CK-`             | SD MISO             |
+| `MO`          | GPIO12       | `D2+`             | SD MOSI             |
+| `SCK`         | GPIO14       | `CK+`             | SD clock            |
+| `R`           | —            | —                 | RX/UART, unused     |
+
+| BFF right side | Feather GPIO | HSTX breakout pin | Use             |
+|----------------|-------------:|-------------------|-----------------|
+| `A0`           | GPIO13       | `D2-`             | SD chip select  |
+| `A1`           | GPIO18       | `D0+`             | I2S DATA/DAT    |
+| `A2`           | GPIO17       | `D1-`             | I2S LRCLK/LR    |
+| `A3`           | GPIO16       | `D1+`             | I2S BCLK        |
+| `SDA`          | —            | —                 | I2C, unused     |
+| `SCL`          | —            | —                 | I2C, unused     |
+| `T`            | —            | —                 | TX/UART, unused |
+
+Connect a 4–8 Ohm speaker to the BFF's two-pin PicoBlade connector. Do not
+connect either speaker wire to GND; MAX98357 output is differential. Put a
+file named `AUDIO.WAV` in the root directory of the card. Initial playback
+supports canonical PCM WAV files only: 44.1 kHz, 16-bit, mono or stereo.
+
+These assignments match Adafruit's Audio BFF pin functions: `A1`/`A2`/`A3`
+are I2S DATA/LRCLK/BCLK, while `A0`/`MO`/`MI`/`SCK` are SD CS/MOSI/MISO/SCK.
+[Adafruit Audio BFF pinout](https://learn.adafruit.com/adafruit-audio-bff/pinouts)
 
 ### RM2 Bluetooth bring-up
 
@@ -204,4 +239,6 @@ cargo check -p supren --target thumbv8m.main-none-eabihf \
   --no-default-features --features board-controller-wiring
 ```
 
-This target currently reuses Feather runtime initialization. It provides the new map for driver porting; it does not initialize microSD, I2S, RM2, ADS7830, or ExpressLRS yet.
+This target currently reuses Feather runtime initialization. It initializes
+RM2 Bluetooth and initial microSD/I2S audio support; ADS7830 and ExpressLRS
+drivers remain unimplemented.
