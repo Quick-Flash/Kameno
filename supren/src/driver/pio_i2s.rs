@@ -22,6 +22,13 @@ const PIO_I2S_OUT_PROGRAM_CLK_MULTIPLIER: u32 = 2;
 
 pub struct PioI2sRing<'d, P: Instance, const S: usize> {
     dma: dma::Channel<'d>,
+    /// Captured from `D::number()` at construction — needed for `stop()`'s
+    /// `CHAN_ABORT` write, which addresses channels by bit position in a
+    /// DMA-wide register, not through the per-channel register block
+    /// `dma.regs()` otherwise uses. `embassy_rp::dma::Channel` doesn't
+    /// expose its own number publicly, so this is the only place it's ever
+    /// available to us.
+    dma_number: u8,
     sm: StateMachine<'d, P, S>,
     _pio: PhantomData<P>,
 }
@@ -72,10 +79,12 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         sm.set_pin_dirs(Direction::Out, &[&data_pin, &lr_clock_pin, &bit_clock_pin]);
         unsafe { sm.set_y(bit_depth - 2) };
 
+        let dma_number = D::number();
         let dma = dma::Channel::new(dma_peripheral, irq);
 
         Self {
             dma,
+            dma_number,
             sm,
             _pio: PhantomData,
         }
@@ -125,8 +134,56 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         (address.wrapping_sub(ring_base) & (ring_len * 4 - 1)) / 4
     }
 
+    /// Pauses playback so `start` can safely begin a new stream (a new
+    /// track). Unlike a plain "clear enable and move on," this leaves both
+    /// the DMA channel and the state machine in a genuinely clean,
+    /// known-good state, rather than resuming from wherever they happened
+    /// to be paused.
+    ///
+    /// - Clearing the DMA channel's `EN` bit only *pauses* an in-progress
+    ///   transfer, per the RP2350 datasheet's `CTRL_TRIG.EN` field
+    ///   description — but this channel runs in `ENDLESS` mode, which by
+    ///   design never completes on its own, so `BUSY` never clears from
+    ///   that alone (confirmed on hardware: a `BUSY` spin-wait placed right
+    ///   after clearing `EN` reliably exhausted its full budget and gave up
+    ///   every time). Actually stopping an `ENDLESS` transfer requires
+    ///   writing this channel's bit in the DMA-wide `CHAN_ABORT` register —
+    ///   the same mechanism `embassy_rp::dma::Transfer::drop()` uses to
+    ///   cancel a transfer early. Deliberately mirrors that reference
+    ///   sequence exactly (`chan_abort()` then poll `busy`, nothing else,
+    ///   no separate `EN` clear beforehand) rather than combining it with
+    ///   an `EN`-clear step of our own, since only the exact reference
+    ///   sequence is confirmed safe on this hardware. Per `CHAN_ABORT`'s
+    ///   register doc: writing the bit aborts whatever's in progress, and
+    ///   the bit (and `BUSY`) stay high until in-flight transfers have
+    ///   flushed through the address/data FIFOs — polling `BUSY` after the
+    ///   abort write is safe and necessary; restarting the channel before
+    ///   it clears is unsafe.
+    /// - Toggling the PIO state machine's enable bit alone does not reset
+    ///   it — the SDK's own docs for `pio_sm_set_enabled` are explicit:
+    ///   "if now enabled they continue exactly from where they left off."
+    ///   Without an explicit restart, the next `start()` would resume
+    ///   mid-instruction with a stale bit-shift counter and leftover FIFO
+    ///   contents from the *previous* track. `clear_fifos` + `restart`
+    ///   put it back in a clean state instead.
     pub fn stop(&mut self) {
         self.sm.set_enable(false);
-        self.dma.regs().ctrl_trig().modify(|w| w.set_en(false));
+
+        pac::DMA
+            .chan_abort()
+            .modify(|m| m.set_chan_abort(1 << self.dma_number));
+
+        let mut spins_remaining: u32 = 100_000;
+        while self.dma.regs().ctrl_trig().read().busy() {
+            spins_remaining -= 1;
+            if spins_remaining == 0 {
+                defmt::warn!("Audio I2S DMA channel still BUSY after stop() spin-wait budget");
+                break;
+            }
+            core::hint::spin_loop();
+        }
+
+        self.sm.clear_fifos();
+        self.sm.restart();
     }
 }

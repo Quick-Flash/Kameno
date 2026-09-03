@@ -35,3 +35,9 @@ tokio = { version = "1.53", features = ["full"] }
 
 # Error handling
 anyhow = "1.0.104"
+
+# Files panel: native file picker, and MP3->WAV conversion for the Convert tab.
+rfd = "0.15"
+symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
+rubato = "0.16"
+wav-header = { path = "wav-header" }

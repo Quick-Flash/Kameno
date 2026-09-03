@@ -65,10 +65,48 @@ pub enum MessageType {
 
     LogMessage = 0xA0,
 
+    /// Create a directory (or no-op if it already exists) by path.
+    /// Payload: [path_len:u8][path:N]
+    FileMkdirReq = 0xA1,
+    /// Payload: [status:u8]
+    FileMkdirResp = 0xA2,
+
+    /// Rename/move a file or directory in place (same parent directory).
+    /// Payload: [old_path_len:u8][old_path:N][new_path_len:u8][new_path:M]
+    FileRenameReq = 0xA3,
+    /// Payload: [status:u8]
+    FileRenameResp = 0xA4,
+
     /// Request per-task CPU statistics. Response: stream of `TaskStatFrame` then `GetAllDone`.
     GetTaskStatsReq = 0xC0,
     /// Payload: [index:u8][core:u8][cpu_x10:u32LE][run_count:u32LE][name_len:u8][name:N]
     TaskStatFrame = 0xC1,
+
+    // ── File management (SD card) ──────────────────────────────────────
+    /// List a page of a directory. Payload: [path_len:u8][path:N][start_index:u16LE].
+    /// Empty path means the SD card root. Response: stream of FileEntry then FileListDone.
+    FileListReq = 0xB0,
+    /// One streamed directory entry.
+    /// Payload: [index:u16LE][is_dir:u8][size:u32LE][name_len:u8][name:N]
+    FileEntry = 0xB1,
+    /// Terminates a FileListReq stream.
+    /// Payload: [total_returned:u16LE][has_more:u8][next_start_index:u16LE]
+    FileListDone = 0xB2,
+    /// Delete a file or empty directory by path. Payload: [path_len:u8][path:N]
+    FileDeleteReq = 0xBB,
+    /// Payload: [status:u8]
+    FileDeleteResp = 0xBC,
+    // 0xBE-0xBF reserved for future file-management messages.
+
+    /// Reboot into mass-storage boot mode: the SD card mounts as a normal
+    /// USB drive on the host. No payload.
+    EnterMassStorageReq = 0xD0,
+    /// Payload: [status:u8]. Sent just before the device self-resets.
+    EnterMassStorageResp = 0xD1,
+    /// Reboot back into normal firmware from mass-storage boot mode. No payload.
+    ExitMassStorageReq = 0xD2,
+    /// Payload: [status:u8]. Sent just before the device self-resets.
+    ExitMassStorageResp = 0xD3,
 
     Error = 0xFF,
 }
@@ -112,8 +150,21 @@ impl MessageType {
             0x90 => Some(Self::SyncReq),
             0x91 => Some(Self::SyncResp),
             0xA0 => Some(Self::LogMessage),
+            0xA1 => Some(Self::FileMkdirReq),
+            0xA2 => Some(Self::FileMkdirResp),
+            0xA3 => Some(Self::FileRenameReq),
+            0xA4 => Some(Self::FileRenameResp),
             0xC0 => Some(Self::GetTaskStatsReq),
             0xC1 => Some(Self::TaskStatFrame),
+            0xB0 => Some(Self::FileListReq),
+            0xB1 => Some(Self::FileEntry),
+            0xB2 => Some(Self::FileListDone),
+            0xBB => Some(Self::FileDeleteReq),
+            0xBC => Some(Self::FileDeleteResp),
+            0xD0 => Some(Self::EnterMassStorageReq),
+            0xD1 => Some(Self::EnterMassStorageResp),
+            0xD2 => Some(Self::ExitMassStorageReq),
+            0xD3 => Some(Self::ExitMassStorageResp),
             0xFF => Some(Self::Error),
             _ => None,
         }
@@ -166,6 +217,27 @@ pub enum Request {
     ResetAll,
     Sync,
     GetTaskStats,
+    FileList {
+        path: [u8; crate::file_ops::FILE_PATH_MAX_LEN],
+        path_len: usize,
+        start_index: u16,
+    },
+    FileDelete {
+        path: [u8; crate::file_ops::FILE_PATH_MAX_LEN],
+        path_len: usize,
+    },
+    FileMkdir {
+        path: [u8; crate::file_ops::FILE_PATH_MAX_LEN],
+        path_len: usize,
+    },
+    FileRename {
+        old_path: [u8; crate::file_ops::FILE_PATH_MAX_LEN],
+        old_path_len: usize,
+        new_path: [u8; crate::file_ops::FILE_PATH_MAX_LEN],
+        new_path_len: usize,
+    },
+    EnterMassStorage,
+    ExitMassStorage,
 }
 
 #[derive(Debug)]
@@ -215,4 +287,11 @@ pub enum ErrorCode {
     StorageFailed = 8,
     DuplicateRequest = 9,
     QueueFull = 10,
+    FileNotFound = 11,
+    DiskFull = 12,
+    PathTooLong = 13,
+    FileBusy = 14,
+    OffsetMismatch = 15,
+    DirectoryNotEmpty = 16,
+    AlreadyExists = 17,
 }

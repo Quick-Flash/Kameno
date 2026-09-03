@@ -8,7 +8,7 @@ use embassy_rp::clocks::CoreVoltage;
 use embassy_rp::flash::{Async, Flash};
 use embassy_rp::peripherals::FLASH;
 use supren_core::OverclockPreset;
-use supren_core::boot_config::BootConfig;
+use supren_core::boot_config::{BootConfig, BootMode};
 
 include!(concat!(env!("OUT_DIR"), "/storage_config.rs"));
 
@@ -75,21 +75,19 @@ pub fn read_boot_config() -> BootConfig {
     cfg
 }
 
-pub async fn write_boot_config_for_preset(
+// Both slots must land in a single flash.write() call — blocking_write pads
+// any sub-page write to the enclosing 256-byte page. Writing to two offsets
+// within the same 256-byte page via separate calls programs that page twice
+// without an intervening erase, which is undefined behavior on NOR flash
+// (chip can hang with WIP bit stuck). A single 48-byte write covers both
+// slots in one page program.
+async fn write_slots(
     flash: &mut Flash<'static, FLASH, Async, { FLASH_SIZE }>,
-    preset: OverclockPreset,
+    config: BootConfig,
 ) -> Result<(), embassy_rp::flash::Error> {
     use embedded_storage_async::nor_flash::NorFlash;
 
-    let config = BootConfig::from_preset(preset);
     let cfg_size = core::mem::size_of::<BootConfig>();
-
-    // Both slots must land in a single flash.write() call — blocking_write pads
-    // any sub-page write to the enclosing 256-byte page. Writing to two offsets
-    // within the same 256-byte page via separate calls programs that page twice
-    // without an intervening erase, which is undefined behavior on NOR flash
-    // (chip can hang with WIP bit stuck). A single 48-byte write covers both
-    // slots in one page program.
     let mut buf = [0xFFu8; core::mem::size_of::<BootConfig>() * 2];
     unsafe {
         core::ptr::copy_nonoverlapping(
@@ -114,6 +112,26 @@ pub async fn write_boot_config_for_preset(
     flash.write(OFFSET_A, &buf).await?;
     BOOT_CONFIG_VALID.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// Read-modify-write off the currently-committed config so this never
+/// clobbers a boot-mode flag set by an unrelated request.
+pub async fn write_boot_config_for_preset(
+    flash: &mut Flash<'static, FLASH, Async, { FLASH_SIZE }>,
+    preset: OverclockPreset,
+) -> Result<(), embassy_rp::flash::Error> {
+    let config = read_boot_config_raw().with_preset(preset);
+    write_slots(flash, config).await
+}
+
+/// Read-modify-write off the currently-committed config so this never
+/// clobbers the overclock preset set by an unrelated request.
+pub async fn write_boot_mode(
+    flash: &mut Flash<'static, FLASH, Async, { FLASH_SIZE }>,
+    mode: BootMode,
+) -> Result<(), embassy_rp::flash::Error> {
+    let config = read_boot_config_raw().with_boot_mode(mode);
+    write_slots(flash, config).await
 }
 
 /// Called after any Set/SetMultiple: syncs boot config region if preset changed.

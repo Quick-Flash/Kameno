@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use supren_build::{
     DynError, analyze, build, build_gui, check_gui, check_licenses, clean, clean_firmware, clippy,
-    deploy, fmt, run_gui, test,
+    deploy, fmt, run_gui, run_probe, test,
 };
 
 fn main() {
@@ -115,6 +115,14 @@ fn clean_build_release_deploy(root: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
+fn run_probe_debug(root: &Path) -> Result<(), DynError> {
+    run_probe(root, false)
+}
+
+fn run_probe_release(root: &Path) -> Result<(), DynError> {
+    run_probe(root, true)
+}
+
 fn build_gui_debug(root: &Path) -> Result<(), DynError> {
     build_gui(root, false)?;
     Ok(())
@@ -179,6 +187,16 @@ const TASKS: &[Task] = &[
         command: "deploy",
         label: "Deploy only",
         handler: deploy,
+    },
+    Task {
+        command: "run-probe-debug",
+        label: "Flash + RTT debug via probe (debug)",
+        handler: run_probe_debug,
+    },
+    Task {
+        command: "run-probe-release",
+        label: "Flash + RTT debug via probe (release)",
+        handler: run_probe_release,
     },
     Task {
         command: "clean",

@@ -27,6 +27,9 @@ pub enum MenuState {
     /// pause, scores, and initials entry internally (see `GamesHost`), so
     /// this is the only games-related page the app-wide nav system needs.
     GamePlay,
+    /// Music list — currently just "Shuffle Play" (random track from the SD
+    /// card's `/MUSIC` folder) + "Back".
+    Music,
 }
 
 impl MenuState {
@@ -45,6 +48,7 @@ impl MenuState {
             MenuState::Menu => 5,
             MenuState::Games => 7,
             MenuState::GamePlay => 8,
+            MenuState::Music => 12,
         }
     }
 }
@@ -232,6 +236,21 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::Menu);
                 MenuAction::None
+            } else if ui_controls.center == ButtonAction::Held
+                || ui_controls.start == ButtonAction::Pressed
+            {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::Music => {
+            if ui_controls.left == ButtonAction::Pressed {
+                // `Music`'s own `handle_input` arm decides what "back" means
+                // (leave the NowPlaying sub-view, or leave the page) — it
+                // needs to see this as an action, not a direct page jump.
+                MenuAction::MenuBack
             } else if ui_controls.center == ButtonAction::Held
                 || ui_controls.start == ButtonAction::Pressed
             {

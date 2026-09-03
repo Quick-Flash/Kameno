@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod codec;
 pub mod entity;
+pub mod file_ops;
 pub mod frame;
 pub mod messages;
 pub mod session;

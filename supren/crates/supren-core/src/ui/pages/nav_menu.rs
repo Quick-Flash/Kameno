@@ -9,7 +9,7 @@ use crate::ui::display::RawPixelBytes;
 use crate::ui::menu::MenuState;
 use crate::ui::pages::common;
 
-pub const ITEM_COUNT: usize = 9;
+pub const ITEM_COUNT: usize = 10;
 const LABELS: [&str; ITEM_COUNT] = [
     "CPU Usage",
     "Button Calibration",
@@ -18,6 +18,7 @@ const LABELS: [&str; ITEM_COUNT] = [
     "Stick Inputs",
     "Settings",
     "Games",
+    "Music",
     "About",
     "Back",
 ];
@@ -34,6 +35,7 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
     MenuState::StickInputs,
     MenuState::Settings,
     MenuState::Games,
+    MenuState::Music,
     MenuState::About,
     MenuState::Menu,
 ];

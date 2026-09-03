@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext, Context, ScrollHandle};
 use supren_build::read_memory_summary;
 
-use super::BuildPanel;
+use super::{BuildPanel, SERIAL_BAUD_RATE};
 use super::build_options::{BuildProfile, DefmtTransport};
 use super::helpers::{
     clean_log_line, is_at_bottom, is_firmware_build, parse_defmt_table, project_root,
@@ -286,8 +286,9 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
         return;
     }
 
-    // Release telemetry panel's port before opening the monitor.
+    // Release telemetry/files panels' port claim before opening the monitor.
     crate::build_panel::telemetry_panel::close_telemetry_panel(panel);
+    crate::build_panel::files_panel::close_files_panel(panel);
 
     // Use the current UI toggle — don't require a prior GUI build to activate defmt.
     let defmt_transport = panel.options.defmt;
@@ -380,7 +381,7 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
             None
         };
 
-        let port = match serialport::new(&port_name, 115200)
+        let port = match serialport::new(&port_name, SERIAL_BAUD_RATE)
             .timeout(Duration::from_millis(20))
             .open()
         {

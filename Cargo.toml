@@ -13,6 +13,7 @@ members = [
     "supren/crates/render-engine",
     "supren-build",
     "supren-gui",
+    "supren-gui/wav-header",
     "xtask",
     "vendor/mathjax-svg-rs",
 ]

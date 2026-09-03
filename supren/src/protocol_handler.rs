@@ -253,8 +253,6 @@ pub async fn send_task_stats<T: FrameTransport>(transport: &mut T, seq: u8) -> R
 // Telemetry IDs live above the settings ID space.
 const TELEMETRY_ID_UPTIME_MS: u16 = 0x8001;
 const TELEMETRY_ID_FRAME_COUNT: u16 = 0x8002;
-const TELEMETRY_ID_CRASH_COUNT: u16 = 0x8003;
-const TELEMETRY_ID_CRASH_INFO: u16 = 0x8004;
 /// Core 0 total CPU load, u32 scaled ×10 (0–1000 = 0.0–100.0 %).
 const TELEMETRY_ID_CPU0_LOAD_X10: u16 = 0x8005;
 /// Core 1 total CPU load, u32 scaled ×10.
@@ -263,16 +261,12 @@ const TELEMETRY_ID_CPU1_LOAD_X10: u16 = 0x8006;
 pub async fn send_all_telemetry<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
     let uptime = SYSTEM_TELEMETRY.uptime_ms().to_le_bytes();
     let frame_count = SYSTEM_TELEMETRY.frame_count().to_le_bytes();
-    let crash_count = SYSTEM_TELEMETRY.crash_count().to_le_bytes();
-    let crash_info = SYSTEM_TELEMETRY.crash_info().to_le_bytes();
     let cpu0 = SYSTEM_TELEMETRY.cpu0_load_x10().to_le_bytes();
     let cpu1 = SYSTEM_TELEMETRY.cpu1_load_x10().to_le_bytes();
 
-    let pairs: [(u16, &[u8]); 6] = [
+    let pairs: [(u16, &[u8]); 4] = [
         (TELEMETRY_ID_UPTIME_MS, &uptime),
         (TELEMETRY_ID_FRAME_COUNT, &frame_count),
-        (TELEMETRY_ID_CRASH_COUNT, &crash_count),
-        (TELEMETRY_ID_CRASH_INFO, &crash_info),
         (TELEMETRY_ID_CPU0_LOAD_X10, &cpu0),
         (TELEMETRY_ID_CPU1_LOAD_X10, &cpu1),
     ];

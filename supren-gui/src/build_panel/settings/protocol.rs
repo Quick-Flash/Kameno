@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::{SchemaEntry, SettingsCmd, SettingsMsg};
+use super::super::SERIAL_BAUD_RATE;
 
 // ── Settings protocol helpers ─────────────────────────────────────────────────
 
@@ -16,12 +17,16 @@ pub struct OwnedFrame {
     pub payload: Vec<u8>,
 }
 
-pub fn read_next_proto_frame(
+/// `cancel` only needs `.try_recv()` to notice the sender side dropped
+/// (panel closed) — generic over the command type so this one COBS-read
+/// loop is shared by every panel's protocol thread (settings, files, ...)
+/// instead of being duplicated per command enum.
+pub fn read_next_proto_frame<T>(
     port: &mut Box<dyn serialport::SerialPort>,
     cobs: &mut supren_protocol::frame::CobsDecoder,
     buf: &mut [u8],
     timeout: Duration,
-    cancel: &mpsc::Receiver<SettingsCmd>,
+    cancel: &mpsc::Receiver<T>,
 ) -> Option<OwnedFrame> {
     use supren_protocol::frame::decode_frame;
     use supren_protocol::messages::MessageType;
@@ -157,7 +162,7 @@ pub fn run_settings_protocol(
             // were open simultaneously, Linux would OR their DTR signals and
             // firmware would never see the drop.
             if attempt == 0 {
-                if let Ok(mut prime) = serialport::new(&port_name, 115200)
+                if let Ok(mut prime) = serialport::new(&port_name, SERIAL_BAUD_RATE)
                     .timeout(Duration::from_millis(50))
                     .open()
                 {
@@ -168,7 +173,7 @@ pub fn run_settings_protocol(
                 std::thread::sleep(Duration::from_millis(200));
             }
 
-            let mut p = match serialport::new(&port_name, 115200)
+            let mut p = match serialport::new(&port_name, SERIAL_BAUD_RATE)
                 .timeout(Duration::from_millis(50))
                 .open()
             {

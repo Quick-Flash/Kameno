@@ -26,11 +26,18 @@ pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
     if panel.settings.is_some() {
         return;
     }
+    // See files_panel::open_files_panel's identical check: avoids racing
+    // the background telemetry poller's actual serial I/O with a brand new
+    // connection on the same physical USB port.
+    if panel.telemetry_poll_in_flight {
+        return;
+    }
     // Release any other port owner before opening settings.
     if let Some(tx) = panel.monitor_stop_tx.take() {
         let _ = tx.try_send(());
     }
     crate::build_panel::telemetry_panel::close_telemetry_panel(panel);
+    crate::build_panel::files_panel::close_files_panel(panel);
     let port_name = match &panel.device_status {
         super::super::DeviceStatus::Connected(p) => p.clone(),
         _ => return,

@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, decode_frame, encode_frame};
 use supren_protocol::messages::MessageType;
 
+use super::SERIAL_BAUD_RATE;
+
 const MSG_GET_TASK_STATS_REQ: u8 = 0xC0;
 const MSG_TASK_STAT_FRAME: u8 = 0xC1;
 
 // Must match protocol_handler.rs constants.
 const TELEMETRY_ID_UPTIME_MS: u16 = 0x8001;
 const TELEMETRY_ID_FRAME_COUNT: u16 = 0x8002;
-const TELEMETRY_ID_CRASH_COUNT: u16 = 0x8003;
-const TELEMETRY_ID_CRASH_INFO: u16 = 0x8004;
 const TELEMETRY_ID_CPU0_LOAD_X10: u16 = 0x8005;
 const TELEMETRY_ID_CPU1_LOAD_X10: u16 = 0x8006;
 
@@ -31,8 +31,6 @@ pub struct TaskStat {
 pub struct DeviceTelemetry {
     pub uptime_ms: u32,
     pub frame_count: u32,
-    pub crash_count: u32,
-    pub crash_info: u32,
     pub cpu0_pct: f32,
     pub cpu1_pct: f32,
 }
@@ -42,7 +40,7 @@ pub struct DeviceTelemetry {
 /// the response times out. On timeout we return `None` rather than partial data
 /// so the caller can keep the last good snapshot instead of showing zeros.
 pub fn poll_telemetry_once(port_name: &str) -> Option<DeviceTelemetry> {
-    let mut port = serialport::new(port_name, 115200)
+    let mut port = serialport::new(port_name, SERIAL_BAUD_RATE)
         .timeout(Duration::from_millis(200))
         .open()
         .ok()?;
@@ -193,8 +191,6 @@ fn parse_value_chunk(payload: &[u8], data: &mut DeviceTelemetry) {
         match id {
             TELEMETRY_ID_UPTIME_MS => data.uptime_ms = raw,
             TELEMETRY_ID_FRAME_COUNT => data.frame_count = raw,
-            TELEMETRY_ID_CRASH_COUNT => data.crash_count = raw,
-            TELEMETRY_ID_CRASH_INFO => data.crash_info = raw,
             TELEMETRY_ID_CPU0_LOAD_X10 => data.cpu0_pct = raw as f32 / 10.0,
             TELEMETRY_ID_CPU1_LOAD_X10 => data.cpu1_pct = raw as f32 / 10.0,
             _ => {}

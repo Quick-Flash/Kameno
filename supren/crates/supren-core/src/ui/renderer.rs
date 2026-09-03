@@ -4,20 +4,30 @@
 
 use embassy_time::Instant;
 use supren_protocol::entity::{DataType, SettingDescriptor};
+use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 use task_runtime::cpu_monitor::CpuStats;
 
 use crate::EncoderAction;
 use crate::io::{Active, ButtonAction, InputConfig, UIControls};
+use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, common, games, main_menu, nav_menu, profile_select, raw_inputs,
-    settings, settings_group, settings_group_data, startup, stick_inputs,
+    about, calibration as page_cal, common, games, main_menu, music, nav_menu, profile_select,
+    raw_inputs, settings, settings_group, settings_group_data, startup, stick_inputs,
 };
 use supren_games::plugin::GameControls;
 use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
+
+/// Sub-mode within `MenuState::Music` — not a separate `MenuState`, same
+/// pattern as `SgrpState.editing`: page-local mode, not a new page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MusicView {
+    Browse,
+    NowPlaying,
+}
 
 /// Convert framework UIControls into the games crate's GameControls.
 fn to_game_controls(c: &UIControls, now_ms: u64) -> GameControls {
@@ -293,6 +303,25 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     strip_last_blink: bool,
     pending_setting: Option<(u16, [u8; settings_group_data::EDIT_BYTES_LEN])>,
 
+    // Music page state
+    music_view: MusicView,
+    music_track_names: [[u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX],
+    music_track_lens: [u8; FILE_LIST_PAGE_MAX],
+    music_track_count: usize,
+    /// Set on entering `Music` — tells the display task to (re)load the
+    /// `/MUSIC` listing, same pattern as `request_profile_names`.
+    request_music_list: bool,
+    now_playing: NowPlaying,
+    /// Set whenever `update_now_playing` sees an actual change, so the
+    /// NowPlaying sub-view (which has no list animation to key a redraw
+    /// off) still updates promptly — drained once per frame, same idiom
+    /// as `strip_blink_changed`.
+    now_playing_dirty: bool,
+    /// Set when a track/"Shuffle All" is selected or shuffle/skip is
+    /// pressed — drained by the display task (which, unlike this crate,
+    /// can reach the audio task) via `take_pending_playback_command`.
+    pending_playback_command: Option<PlaybackCommand>,
+
     // ProfileSelect state
     psel_selected: u8,
     psel_scroll: u8,
@@ -340,6 +369,15 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             sgrp: SgrpState::new(),
             strip_last_blink: true,
             pending_setting: None,
+
+            music_view: MusicView::Browse,
+            music_track_names: [[0u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX],
+            music_track_lens: [0u8; FILE_LIST_PAGE_MAX],
+            music_track_count: 0,
+            request_music_list: false,
+            now_playing: NowPlaying::stopped(false),
+            now_playing_dirty: false,
+            pending_playback_command: None,
 
             psel_selected: 0,
             psel_scroll: 0,
@@ -436,6 +474,51 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.pending_profile_change.take()
     }
 
+    /// Consumes the "reload /MUSIC listing" request set on entering `Music`.
+    pub fn take_request_music_list(&mut self) -> bool {
+        core::mem::take(&mut self.request_music_list)
+    }
+
+    /// Feeds back the `.wav` listing loaded in response to
+    /// `take_request_music_list`, already filtered/capped by the caller.
+    pub fn update_music_list(
+        &mut self,
+        names: &[[u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX],
+        lens: &[u8; FILE_LIST_PAGE_MAX],
+        count: usize,
+    ) {
+        self.music_track_names = *names;
+        self.music_track_lens = *lens;
+        self.music_track_count = count;
+        if matches!(self.menu_system.current_page, MenuState::Music) {
+            // Shuffle All + Back always follow the tracks.
+            self.menu_anim = common::MenuAnim::new(count + 2);
+            self.buffer_page_kind = None;
+        }
+    }
+
+    pub fn take_pending_playback_command(&mut self) -> Option<PlaybackCommand> {
+        self.pending_playback_command.take()
+    }
+
+    pub fn update_now_playing(&mut self, now_playing: NowPlaying) {
+        let changed = now_playing.status != self.now_playing.status
+            || now_playing.shuffle != self.now_playing.shuffle
+            || now_playing.name_len != self.now_playing.name_len
+            || now_playing.name[..now_playing.name_len] != self.now_playing.name[..self.now_playing.name_len];
+        self.now_playing = now_playing;
+        if changed {
+            self.now_playing_dirty = true;
+        }
+    }
+
+    /// Returns true exactly once per actual `NowPlaying` change — same
+    /// drain-once-per-frame idiom as `strip_blink_changed`, needed because
+    /// the NowPlaying sub-view has no list animation to key a redraw off.
+    pub fn now_playing_changed(&mut self) -> bool {
+        core::mem::take(&mut self.now_playing_dirty)
+    }
+
     /// Consumes the "reload profile names from flash" request set on
     /// entering `ProfileSelect`.
     pub fn take_profile_names_request(&mut self) -> bool {
@@ -529,6 +612,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect,
                 MenuAction::FocusPrev,
             ) => self.menu_anim.focus_prev(),
+            (MenuState::Music, MenuAction::FocusNext) if self.music_view == MusicView::Browse => {
+                self.menu_anim.focus_next()
+            }
+            (MenuState::Music, MenuAction::FocusPrev) if self.music_view == MusicView::Browse => {
+                self.menu_anim.focus_prev()
+            }
 
             (MenuState::Menu, MenuAction::FocusTrigger) => {
                 let idx = self.menu_anim.selected();
@@ -573,6 +662,50 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.games_host
                         .enter_game(games::MENU_ORDER[idx], Instant::now().as_millis());
                     self.menu_system.goto_page(MenuState::GamePlay);
+                }
+            }
+            (MenuState::Music, MenuAction::FocusTrigger) if self.music_view == MusicView::Browse => {
+                let idx = self.menu_anim.selected();
+                let back_idx = self.music_track_count + 1;
+                let shuffle_all_idx = self.music_track_count;
+                if idx == back_idx {
+                    self.menu_system.goto_page(MenuState::Menu);
+                } else if idx == shuffle_all_idx {
+                    self.pending_playback_command = Some(PlaybackCommand::ShuffleNext);
+                    self.music_view = MusicView::NowPlaying;
+                } else {
+                    let name = &self.music_track_names[idx][..self.music_track_lens[idx] as usize];
+                    let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
+                    let prefix = b"MUSIC/";
+                    let path_len = (prefix.len() + name.len())
+                        .min(supren_protocol::file_ops::FILE_PATH_MAX_LEN);
+                    path[..prefix.len()].copy_from_slice(prefix);
+                    let name_room = path_len - prefix.len();
+                    path[prefix.len()..path_len].copy_from_slice(&name[..name_room]);
+                    self.pending_playback_command = Some(PlaybackCommand::Play {
+                        path,
+                        path_len,
+                        shuffle: self.now_playing.shuffle,
+                    });
+                    self.music_view = MusicView::NowPlaying;
+                }
+            }
+            (MenuState::Music, MenuAction::MenuBack) => match self.music_view {
+                MusicView::NowPlaying => self.music_view = MusicView::Browse,
+                MusicView::Browse => self.menu_system.goto_page(MenuState::Menu),
+            },
+            (MenuState::Music, MenuAction::None) => {
+                if controls.y == ButtonAction::Pressed {
+                    self.pending_playback_command =
+                        Some(PlaybackCommand::SetShuffle(!self.now_playing.shuffle));
+                } else if controls.x == ButtonAction::Pressed
+                    && self.now_playing.status == PlaybackStatus::Playing
+                {
+                    self.pending_playback_command = Some(if self.now_playing.shuffle {
+                        PlaybackCommand::ShuffleNext
+                    } else {
+                        self.next_track_command_wrapping()
+                    });
                 }
             }
 
@@ -681,6 +814,19 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MenuState::Menu => self.menu_anim = common::MenuAnim::new(nav_menu::ITEM_COUNT),
                 MenuState::Settings => self.menu_anim = common::MenuAnim::new(settings::ITEM_COUNT),
                 MenuState::Games => self.menu_anim = common::MenuAnim::new(games::ITEM_COUNT),
+                MenuState::Music => {
+                    self.music_view = MusicView::Browse;
+                    self.request_music_list = true;
+                    // Reset to empty rather than leaving a stale count from
+                    // a previous visit — `menu_anim` below only supports
+                    // indices 0/1 (Shuffle All/Back) until the real list
+                    // arrives via `update_music_list`, so `music_track_count`
+                    // must agree with that placeholder in the meantime, or
+                    // `shuffle_all_idx`/`back_idx` (computed from the old
+                    // count) won't match what's actually selectable.
+                    self.music_track_count = 0;
+                    self.menu_anim = common::MenuAnim::new(2);
+                }
                 MenuState::ProfileSelect => {
                     self.menu_anim = common::MenuAnim::new_at(
                         profile_select::ITEM_COUNT,
@@ -719,6 +865,42 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     fn sgrp_field_is_text(&self, g: u8) -> bool {
         self.sgrp.field_is_text(g, self.descriptor_table)
+    }
+
+    /// Computes an explicit `Play{...}` for "the track after whatever's
+    /// currently playing" (by name-match against the already-fetched
+    /// `/MUSIC` list), wrapping to the first track past the end — used for
+    /// "skip next" while shuffle is off. If the currently-playing name
+    /// isn't found (e.g. the list was refreshed), falls back to playing the
+    /// first track rather than silently switching into shuffle mode, which
+    /// the user didn't ask for. Falls back to `ShuffleNext` only when there
+    /// are no tracks at all.
+    fn next_track_command_wrapping(&self) -> PlaybackCommand {
+        let current = &self.now_playing.name[..self.now_playing.name_len];
+        let count = self.music_track_count;
+        if count == 0 {
+            return PlaybackCommand::ShuffleNext;
+        }
+        let current_idx = (0..count).find(|&i| {
+            self.music_track_names[i][..self.music_track_lens[i] as usize] == *current
+        });
+        let next_idx = match current_idx {
+            Some(i) => (i + 1) % count,
+            None => 0,
+        };
+        let name = &self.music_track_names[next_idx][..self.music_track_lens[next_idx] as usize];
+        let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
+        let prefix = b"MUSIC/";
+        let path_len =
+            (prefix.len() + name.len()).min(supren_protocol::file_ops::FILE_PATH_MAX_LEN);
+        path[..prefix.len()].copy_from_slice(prefix);
+        let name_room = path_len - prefix.len();
+        path[prefix.len()..path_len].copy_from_slice(&name[..name_room]);
+        PlaybackCommand::Play {
+            path,
+            path_len,
+            shuffle: false,
+        }
     }
 
     /// Scrolls so the selected row stays at least `MARGIN` rows from the
@@ -1038,6 +1220,36 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     window_height,
                 );
             }
+            MenuState::Music => match self.music_view {
+                MusicView::Browse => {
+                    let selected = self.menu_anim.selected();
+                    let (position, bounce) = self.menu_anim.positions_scaled();
+                    music::render_strip_browse(
+                        display,
+                        &mut self.glyph_cache,
+                        position,
+                        bounce,
+                        selected,
+                        &self.music_track_names,
+                        &self.music_track_lens,
+                        self.music_track_count,
+                        &self.now_playing.name[..self.now_playing.name_len],
+                        window_y0,
+                        window_height,
+                    );
+                }
+                MusicView::NowPlaying => {
+                    music::render_now_playing(
+                        display,
+                        &mut self.glyph_cache,
+                        &self.now_playing.name[..self.now_playing.name_len],
+                        self.now_playing.status == PlaybackStatus::Playing,
+                        self.now_playing.shuffle,
+                        window_y0,
+                        window_height,
+                    );
+                }
+            },
             MenuState::About => {
                 about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
             }
@@ -1131,14 +1343,19 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
         let animating = matches!(
             self.menu_system.current_page,
-            MenuState::Menu
-                | MenuState::Settings
-                | MenuState::Games
-                | MenuState::ProfileSelect
+            MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect
                 | MenuState::SettingsGroup(_)
         ) && self.menu_anim.is_animating();
         if animating {
             return true;
+        }
+        if self.menu_system.current_page == MenuState::Music {
+            if self.music_view == MusicView::Browse && self.menu_anim.is_animating() {
+                return true;
+            }
+            if self.music_view == MusicView::NowPlaying && self.now_playing_changed() {
+                return true;
+            }
         }
         let page_id = self.menu_system.current_page.page_id();
         self.buffer_page_kind != Some(page_id)
@@ -1210,6 +1427,17 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let (item_y0, item_y1) = common::occupied_band(item_count, selected, pos, bounce);
                 (item_y0.min(title_y0), item_y1.max(title_y1))
             }
+            MenuState::Music => match self.music_view {
+                MusicView::Browse => {
+                    let selected = self.menu_anim.selected();
+                    let (pos, bounce) = self.menu_anim.positions_scaled();
+                    let item_count = self.menu_anim.item_count();
+                    let (item_y0, item_y1) =
+                        common::occupied_band(item_count, selected, pos, bounce);
+                    (item_y0.min(title_y0), item_y1.max(title_y1))
+                }
+                MusicView::NowPlaying => (0, DISPLAY_HEIGHT),
+            },
             MenuState::SettingsGroup(_) => {
                 // Settings group uses the full screen during animation
                 // (items can span the whole display).
@@ -1337,5 +1565,66 @@ mod sgrp_state_tests {
         s.enter_edit(0, [0; settings_group_data::EDIT_BYTES_LEN]);
         let outcome = s.handle_text_edit_input(255, all_setting_descriptors(), idle_controls());
         assert!(matches!(outcome, TextEditOutcome::Idle));
+    }
+}
+
+#[cfg(test)]
+mod music_tests {
+    use super::*;
+
+    fn track_name(s: &str) -> [u8; FILE_NAME_MAX_LEN] {
+        let mut buf = [0u8; FILE_NAME_MAX_LEN];
+        buf[..s.len()].copy_from_slice(s.as_bytes());
+        buf
+    }
+
+    fn renderer_with_tracks(names: &[&str]) -> UiRenderer<1, 1> {
+        let mut r = UiRenderer::<1, 1>::new();
+        for (i, name) in names.iter().enumerate() {
+            r.music_track_names[i] = track_name(name);
+            r.music_track_lens[i] = name.len() as u8;
+        }
+        r.music_track_count = names.len();
+        r
+    }
+
+    fn play_path(command: PlaybackCommand) -> ([u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN], usize) {
+        match command {
+            PlaybackCommand::Play { path, path_len, .. } => (path, path_len),
+            _ => panic!("expected Play"),
+        }
+    }
+
+    #[test]
+    fn next_track_wraps_to_first_after_last() {
+        let mut r = renderer_with_tracks(&["a.wav", "b.wav", "c.wav"]);
+        r.now_playing = NowPlaying::playing(b"c.wav", false);
+        let (path, len) = play_path(r.next_track_command_wrapping());
+        assert_eq!(&path[..len], b"MUSIC/a.wav");
+    }
+
+    #[test]
+    fn next_track_advances_by_one() {
+        let mut r = renderer_with_tracks(&["a.wav", "b.wav", "c.wav"]);
+        r.now_playing = NowPlaying::playing(b"a.wav", false);
+        let (path, len) = play_path(r.next_track_command_wrapping());
+        assert_eq!(&path[..len], b"MUSIC/b.wav");
+    }
+
+    #[test]
+    fn next_track_falls_back_to_first_when_current_not_found() {
+        let mut r = renderer_with_tracks(&["a.wav", "b.wav"]);
+        r.now_playing = NowPlaying::playing(b"missing.wav", false);
+        let (path, len) = play_path(r.next_track_command_wrapping());
+        assert_eq!(&path[..len], b"MUSIC/a.wav");
+    }
+
+    #[test]
+    fn next_track_with_no_tracks_falls_back_to_shuffle() {
+        let r = renderer_with_tracks(&[]);
+        assert!(matches!(
+            r.next_track_command_wrapping(),
+            PlaybackCommand::ShuffleNext
+        ));
     }
 }

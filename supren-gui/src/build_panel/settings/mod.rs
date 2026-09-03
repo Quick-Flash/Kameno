@@ -9,11 +9,9 @@ pub mod widgets;
 use std::collections::HashMap;
 use std::sync::mpsc;
 
-use gpui::{ScrollHandle, *};
-use ui::{
-    Sizable as _, Size,
-    input::{InputState, TextInput},
-};
+use gpui::ScrollHandle;
+
+pub use crate::build_panel::text_prompt::InlineEditor;
 
 // ── Settings panel types ──────────────────────────────────────────────────────
 
@@ -68,53 +66,6 @@ pub enum SettingsCmd {
     Set(u16, Vec<u8>),
     /// Write directly to a specific instance slot without changing the active selection.
     SetInstance(u8, u16, Vec<u8>),
-}
-
-/// Isolated GPUI view wrapping a TextInput.
-///
-/// Putting TextInput in its own view means InputState cursor-blink notifications
-/// only re-render this small widget, not the entire settings list in BuildPanel.
-pub struct InlineEditor {
-    pub state: gpui::Entity<InputState>,
-    /// Use compact (Small) sizing — for narrow contexts like the profile number selector.
-    pub small: bool,
-}
-
-impl gpui::Render for InlineEditor {
-    fn render(&mut self, window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        // `capture_key_down` fires before TextInput's `on_key_down` (capture phase = outermost
-        // first). TextInput's on_key_down inserts at cursor position, ignoring any active
-        // selection. `window.listener_for` gives us (&mut InputState, &mut Window, &mut
-        // Context<InputState>) directly, so we can call EntityInputHandler::replace_text_in_range
-        // with range=None which correctly replaces selected text.
-        // Non-printable / control keys pass through so the library handles Enter, Delete, etc.
-        div()
-            .px_1()
-            .rounded_sm()
-            .bg(rgb(0x0d1117))
-            .border_1()
-            .border_color(rgb(0x30363d))
-            .capture_key_down(window.listener_for(
-                &self.state,
-                |state, event: &KeyDownEvent, window, cx| {
-                    let Some(text) = event.keystroke.key_char.clone() else {
-                        return;
-                    };
-                    if text.is_empty() || text.chars().any(|c| c.is_control()) {
-                        return;
-                    }
-                    EntityInputHandler::replace_text_in_range(state, None, &text, window, cx);
-                    cx.stop_propagation();
-                },
-            ))
-            .child(if self.small {
-                TextInput::new(&self.state)
-                    .with_size(Size::Small)
-                    .appearance(false)
-            } else {
-                TextInput::new(&self.state).appearance(false)
-            })
-    }
 }
 
 pub struct SettingsState {

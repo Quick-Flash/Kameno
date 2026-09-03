@@ -433,6 +433,24 @@ pub async fn write_boot_config(preset: supren_core::OverclockPreset) {
     }
 }
 
+/// Write the boot-mode flag to the fixed flash region. Called when entering
+/// or exiting a non-Normal boot mode (e.g. mass storage), just before the
+/// caller self-resets to apply it.
+pub async fn write_boot_mode(mode: supren_core::boot_config::BootMode) {
+    let mut guard = STORAGE.lock().await;
+    if let Some(map) = guard.take() {
+        let (mut flash, _) = map.destroy();
+        crate::boot_config::write_boot_mode(&mut flash, mode)
+            .await
+            .unwrap_or_else(|_| defmt::warn!("boot mode write failed"));
+        *guard = Some(MapStorage::new(
+            flash,
+            const { MapConfig::new(STORAGE_START..STORAGE_END) },
+            NoCache::new(),
+        ));
+    }
+}
+
 // --- ZERO-COST READER API ---
 pub fn get_cached_app_cache() -> &'static AppCache {
     let ptr_usize = ACTIVE_CACHE_PTR.load(Ordering::Acquire);

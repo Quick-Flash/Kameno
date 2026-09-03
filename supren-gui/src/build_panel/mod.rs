@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 mod build_options;
+pub mod files_panel;
 mod helpers;
 pub mod settings;
 mod spawn_task;
 mod task_tab;
 mod telemetry;
 mod telemetry_panel;
+pub mod text_prompt;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -23,6 +25,8 @@ use task_tab::*;
 
 use crate::scrollbar::{Scrollbar, ScrollbarShow};
 use settings::SettingsState;
+
+pub(crate) const SERIAL_BAUD_RATE: u32 = 2_000_000;
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum DeviceStatus {
@@ -63,6 +67,18 @@ pub struct BuildPanel {
     pub(crate) device_telemetry: Option<telemetry::DeviceTelemetry>,
     /// Live telemetry panel state (Some while the panel is open).
     pub(crate) telemetry_panel: Option<telemetry_panel::TelemetryPanelState>,
+    /// Live Files (SD card browse/upload/delete) panel state (Some while open).
+    pub(crate) files: Option<files_panel::FilesPanelState>,
+    /// Set for the duration of one background telemetry poll's actual I/O
+    /// (open port, exchange frames, close), not just while the *decision*
+    /// to poll is being made. The poller's "is the port free?" check and
+    /// the poll's actual serial I/O happen in two separate steps (a main-
+    /// thread check, then a background-thread task) — without this flag,
+    /// a panel could open in the gap between them, and two independent
+    /// connections would hit the same physical USB port at once, corrupting
+    /// the byte stream on the device side. `open_files_panel`/
+    /// `open_settings_panel`/`open_telemetry_panel` all check this too.
+    pub(crate) telemetry_poll_in_flight: bool,
 }
 
 impl BuildPanel {
@@ -88,6 +104,8 @@ impl BuildPanel {
             section_collapsed: HashMap::new(),
             device_telemetry: None,
             telemetry_panel: None,
+            files: None,
+            telemetry_poll_in_flight: false,
         }
     }
 
@@ -120,13 +138,20 @@ impl BuildPanel {
                 })
                 .await;
 
-                // Only poll when connected and the port isn't in use.
+                // Only poll when connected and the port isn't in use. Claim
+                // `telemetry_poll_in_flight` in the SAME synchronous update
+                // as the check, before returning the port name — otherwise
+                // a panel could open in the gap between "checked free" and
+                // "actually started the I/O" below.
                 let port_opt = this
                     .update(cx, |panel, _| {
                         if !panel.monitor_is_running()
                             && panel.settings.is_none()
+                            && panel.files.is_none()
+                            && !panel.telemetry_poll_in_flight
                             && let DeviceStatus::Connected(p) = &panel.device_status
                         {
+                            panel.telemetry_poll_in_flight = true;
                             return Some(p.clone());
                         }
                         None
@@ -142,6 +167,9 @@ impl BuildPanel {
                 };
 
                 this.update(cx, |panel, cx| {
+                    // Release the claim taken above — a no-op if this cycle
+                    // never actually polled (port_opt was None).
+                    panel.telemetry_poll_in_flight = false;
                     // Keep the last good snapshot on transient failures; only
                     // clear on disconnect or when we get a fresh reading.
                     let is_connected = matches!(panel.device_status, DeviceStatus::Connected(_));
@@ -201,12 +229,20 @@ impl BuildPanel {
         telemetry_panel::open_telemetry_panel(self, cx);
     }
 
+    fn open_files_panel(&mut self, cx: &mut Context<Self>) {
+        files_panel::open_files_panel(self, cx);
+    }
+
     fn render_settings_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         settings::panel::render_settings_content(self, cx)
     }
 
     fn render_telemetry_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         telemetry_panel::render_telemetry_content(self, cx)
+    }
+
+    fn render_files_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        files_panel::render_files_content(self, cx)
     }
 }
 
@@ -282,6 +318,7 @@ impl Render for BuildPanel {
                     .when(matches!(device_status, DeviceStatus::Connected(_)), |el| {
                         let settings_open = self.settings.is_some();
                         let telemetry_open = self.telemetry_panel.is_some();
+                        let files_open = self.files.is_some();
                         let monitor_running = self.monitor_is_running();
                         el.child(
                             div()
@@ -359,6 +396,39 @@ impl Render for BuildPanel {
                                     "Close Settings"
                                 } else {
                                     "Settings"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("files-btn")
+                                .w_full()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(rgb(0xffffff))
+                                .when(files_open, |el| el.bg(rgb(0x0f5132)))
+                                .when(!files_open && !monitor_running, |el| {
+                                    el.bg(rgb(0x0b3d26))
+                                        .hover(|s| s.bg(rgb(0x0f5132)))
+                                        .cursor_pointer()
+                                })
+                                .when(monitor_running, |el| {
+                                    el.bg(rgb(0x1a2b22)).text_color(rgb(0x4a7a5f))
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.monitor_is_running() {
+                                        return;
+                                    }
+                                    this.open_files_panel(cx);
+                                    cx.notify();
+                                }))
+                                .child(if monitor_running {
+                                    "Files locked"
+                                } else if files_open {
+                                    "Close Files"
+                                } else {
+                                    "Files"
                                 }),
                         )
                     })
@@ -756,6 +826,8 @@ impl Render for BuildPanel {
             self.render_telemetry_content(cx)
         } else if self.settings.is_some() {
             self.render_settings_content(cx)
+        } else if self.files.is_some() {
+            self.render_files_content(cx)
         } else if self.tabs.is_empty() {
             div()
                 .flex_1()

@@ -247,6 +247,7 @@ pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTA
     Signal::new();
 
 define_usb_task!(usb = USB, irq = Irqs);
+crate::define_usb_mass_storage_task!(usb = USB, irq = Irqs);
 
 // ── Runtime peripheral selection ─────────────────────────────────────────────
 //
@@ -547,5 +548,76 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 )
             },
         ]
+    );
+}
+
+/// Mass-storage boot mode: a small, standalone task set with no
+/// audio/display/game tasks at all, so there's no possibility of touching
+/// the audio/I2S path while acting as a USB drive. Deliberately NOT built
+/// from `init_and_spawn` (see the plan this implements) — MSC mode needs
+/// only the SD SPI pins and the USB peripheral, none of the runtime
+/// hardware-settings/PinPool machinery the normal boot path needs.
+///
+/// Tasks are spawned via bare `Spawner::spawn`, not `spawn_task!`/
+/// `spawn_all_tasks_core!` — those macros add entries to a linker section
+/// that Normal mode's `cpu_monitor_task` indexes via the manually-maintained
+/// `TOTAL_TASKS` constant. Adding entries here (this function is compiled
+/// into the same binary as `init_and_spawn` regardless of which one runs)
+/// would perturb that bookkeeping and risk breaking CPU stats, or worse, an
+/// out-of-bounds panic, in Normal mode. Bare `spawn` sidesteps this
+/// entirely; mass-storage mode has no use for per-task CPU telemetry.
+pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Peripherals) {
+    crate::tasks::storage::init_storage(p.FLASH, p.DMA_CH2, Irqs).await;
+
+    // Fail-safe: clear the flag before doing anything else, so a crash or
+    // power loss while in mass-storage mode falls back to Normal on the
+    // next boot instead of getting stuck here.
+    crate::tasks::storage::write_boot_mode(supren_core::boot_config::BootMode::Normal).await;
+
+    static STORAGE_HANDLE: task_runtime::task_handle::TaskHandle =
+        task_runtime::task_handle::TaskHandle::new("STORAGE", 0);
+    spawner.spawn(
+        crate::tasks::storage::storage_task(&STORAGE_HANDLE)
+            .expect("Failed to create task"),
+    );
+
+    // Same SD SPI wiring as the normal audio/file-management path
+    // (`init_and_spawn`'s `sd_spi`/`audio_cs` construction) — PIO0 sm2,
+    // GPIO14/15/12 for the bus, GPIO13 for chip select.
+    let Pio {
+        mut common, sm2, ..
+    } = Pio::new(p.PIO0, Irqs);
+    let mut spi_config = embassy_rp::spi::Config::default();
+    spi_config.frequency = 400_000;
+    let sd_spi = PioSpi::new(
+        &mut common,
+        sm2,
+        p.PIN_14,
+        p.PIN_15,
+        p.PIN_12,
+        p.DMA_CH6,
+        p.DMA_CH7,
+        Irqs,
+        spi_config,
+    );
+    let sd_cs = Output::new(p.PIN_13, Level::High);
+
+    static CDC_HANDLE: task_runtime::task_handle::TaskHandle =
+        task_runtime::task_handle::TaskHandle::new("USB_MSC_CDC", 0);
+    spawner.spawn(
+        usb_mass_storage_task(&CDC_HANDLE, p.USB, Irqs, sd_spi, sd_cs)
+            .expect("Failed to create task"),
+    );
+
+    // The SD card's FAT layer isn't mounted in this boot mode (MSC owns the
+    // raw block device instead) — any FileList/Delete/Mkdir/Rename that
+    // still arrives over the CDC channel (e.g. the GUI's own reconnect
+    // auto-refresh) must get a fast `Err` rather than hang `dispatch_request`
+    // forever waiting on a reply nobody will send.
+    static FILE_OP_STUB_HANDLE: task_runtime::task_handle::TaskHandle =
+        task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB", 0);
+    spawner.spawn(
+        crate::tasks::audio::file_op_stub_task(&FILE_OP_STUB_HANDLE)
+            .expect("Failed to create task"),
     );
 }

@@ -9,7 +9,9 @@ use crate::boards::{
 };
 use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::adc::STICK_VALUES;
+use crate::tasks::file_ops::{FILE_NAME_MAX_LEN, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
+use crate::tasks::playback::{NOW_PLAYING, PLAYBACK_CONTROL};
 use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::sync::atomic::Ordering;
@@ -19,6 +21,7 @@ use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTI
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
+use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
 use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
@@ -206,6 +209,44 @@ pub async fn display_task(
                 Ok(()) => defmt::info!("profile switched to {}", new_idx),
                 Err(e) => defmt::warn!("profile switch failed: {:?}", defmt::Debug2Format(&e)),
             }
+        }
+
+        // Fetched once on Music-page-entry (not every frame) — mirrors the
+        // profile-names request just below. `.wav` filtering happens here,
+        // client-side; `handle_list` has no extension filter of its own.
+        // Uses its own dedicated queue/reply, not `FILE_OP_QUEUE`/
+        // `FILE_OP_REPLY` — those are single-consumer (see the warning on
+        // `FILE_OP_REPLY`) and already belong to `usb_serial.rs`'s
+        // dispatcher; sharing them from here can deadlock this task if a
+        // USB file request is ever in flight at the same time.
+        if renderer.take_request_music_list() {
+            MUSIC_LIST_QUEUE.send(()).await;
+            let mut names = [[0u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX];
+            let mut lens = [0u8; FILE_LIST_PAGE_MAX];
+            let mut count = 0usize;
+            if let FileOpReply::List { entries, .. } = MUSIC_LIST_REPLY.wait().await {
+                for entry in entries.iter() {
+                    if entry.is_dir || entry.name_len < 4 {
+                        continue;
+                    }
+                    let name = &entry.name[..entry.name_len];
+                    if !name[name.len() - 4..].eq_ignore_ascii_case(b".wav") {
+                        continue;
+                    }
+                    names[count] = entry.name;
+                    lens[count] = entry.name_len as u8;
+                    count += 1;
+                }
+            }
+            renderer.update_music_list(&names, &lens, count);
+        }
+
+        if let Some(command) = renderer.take_pending_playback_command() {
+            PLAYBACK_CONTROL.signal(command);
+        }
+
+        if let Some(now_playing) = NOW_PLAYING.try_take() {
+            renderer.update_now_playing(now_playing);
         }
 
         if renderer.take_profile_names_request() {

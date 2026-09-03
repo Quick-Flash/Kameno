@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, *};
 
-use super::BuildPanel;
+use super::{BuildPanel, SERIAL_BAUD_RATE};
 use super::telemetry::{DeviceTelemetry, TaskStat, request_task_stats, request_telemetry};
 
 pub enum TelemetryStatus {
@@ -41,12 +41,19 @@ pub fn open_telemetry_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
         cx.notify();
         return;
     }
+    // See files_panel::open_files_panel's identical check: avoids racing
+    // the background telemetry poller's actual serial I/O with a brand new
+    // connection on the same physical USB port.
+    if panel.telemetry_poll_in_flight {
+        return;
+    }
 
-    // Mutually exclusive with monitor and settings.
+    // Mutually exclusive with monitor, settings, and files.
     if let Some(tx) = panel.monitor_stop_tx.take() {
         let _ = tx.try_send(());
     }
     panel.settings = None;
+    super::files_panel::close_files_panel(panel);
 
     let port_name = match &panel.device_status {
         super::DeviceStatus::Connected(p) => p.clone(),
@@ -67,7 +74,7 @@ pub fn open_telemetry_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
 
     // Background thread: opens port once, polls every 1 s until stopped.
     std::thread::spawn(move || {
-        let mut port = match serialport::new(&port_name, 115200)
+        let mut port = match serialport::new(&port_name, SERIAL_BAUD_RATE)
             .timeout(Duration::from_millis(500))
             .open()
         {
@@ -189,18 +196,6 @@ pub fn render_telemetry_content(
         s_total % 60
     );
 
-    // Crash info decode
-    let crash_detail = if data.crash_count > 0 {
-        let line = data.crash_info & 0xFFFF;
-        let file_hash = data.crash_info >> 16;
-        Some(format!(
-            "×{}  h{:04x} L{}",
-            data.crash_count, file_hash, line
-        ))
-    } else {
-        None
-    };
-
     div()
         .flex_1()
         .flex()
@@ -307,51 +302,7 @@ pub fn render_telemetry_content(
                                 task_bar_row(label, t.cpu_pct, t.run_count)
                             })),
                     )
-                })
-                // ── Diagnostics section ──────────────────────────────────────
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0x6b7280))
-                                .child("DIAGNOSTICS"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(0x484f58))
-                                        .child("Crash count"),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(if data.crash_count > 0 {
-                                            rgb(0xf87171)
-                                        } else {
-                                            rgb(0xc9d1d9)
-                                        })
-                                        .child(data.crash_count.to_string()),
-                                )
-                                .when_some(crash_detail, |el, detail| {
-                                    el.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(0x6b7280))
-                                            .font_family("monospace")
-                                            .child(detail),
-                                    )
-                                }),
-                        ),
-                ),
+                }),
         )
         .into_any_element()
 }

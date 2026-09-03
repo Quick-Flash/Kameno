@@ -18,6 +18,7 @@ supren-protocol = { path = "crates/supren-protocol" }
 supren-settings-macros = { path = "crates/supren-settings-macros" }
 task-runtime = { path = "crates/task-runtime" }
 
+cortex-m = "0.7"
 cortex-m-rt = "0.7.5"
 critical-section = { workspace = true }
 defmt = { workspace = true }

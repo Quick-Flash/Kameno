@@ -7,6 +7,7 @@
 pub mod app;
 pub mod boot_config;
 pub mod io;
+pub mod playback;
 pub mod settings;
 pub mod telemetry;
 pub mod ui;

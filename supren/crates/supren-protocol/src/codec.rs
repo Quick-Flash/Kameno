@@ -83,6 +83,115 @@ mod tests {
         let len = encode_frame(frame, &mut out).expect("max payload must encode without overflow");
         assert!(len <= MAX_FRAME_SIZE);
     }
+
+    #[test]
+    fn test_encode_file_entry() {
+        let mut buf = [0u8; FILE_ENTRY_MAX_SIZE];
+        let len = encode_file_entry(7, true, 4096, "ROCK", &mut buf);
+        assert_eq!(len, 12);
+        assert_eq!(u16::from_le_bytes([buf[0], buf[1]]), 7);
+        assert_eq!(buf[2], 1); // is_dir
+        assert_eq!(u32::from_le_bytes([buf[3], buf[4], buf[5], buf[6]]), 4096);
+        assert_eq!(buf[7], 4); // name_len
+        assert_eq!(&buf[8..12], b"ROCK");
+    }
+
+    #[test]
+    fn test_encode_file_list_done() {
+        let mut buf = [0u8; 5];
+        let len = encode_file_list_done(32, true, 32, &mut buf);
+        assert_eq!(len, 5);
+        assert_eq!(u16::from_le_bytes([buf[0], buf[1]]), 32);
+        assert_eq!(buf[2], 1);
+        assert_eq!(u16::from_le_bytes([buf[3], buf[4]]), 32);
+    }
+
+    #[test]
+    fn test_decode_file_list_req_roundtrip() {
+        let mut payload = alloc::vec::Vec::new();
+        let path = b"MUSIC/ROCK";
+        payload.push(path.len() as u8);
+        payload.extend_from_slice(path);
+        payload.extend_from_slice(&7u16.to_le_bytes());
+
+        let req = decode_request(MessageType::FileListReq as u8, &payload).unwrap();
+        match req {
+            Request::FileList {
+                path: got_path,
+                path_len,
+                start_index,
+            } => {
+                assert_eq!(path_len, path.len());
+                assert_eq!(&got_path[..path_len], path);
+                assert_eq!(start_index, 7);
+            }
+            _ => panic!("wrong variant"),
+        }
+    }
+
+    #[test]
+    fn test_decode_file_delete_req_rejects_oversized_path() {
+        let mut payload = alloc::vec::Vec::new();
+        payload.push(255u8); // claims a path longer than FILE_PATH_MAX_LEN
+        assert!(decode_request(MessageType::FileDeleteReq as u8, &payload).is_none());
+    }
+
+    #[test]
+    fn test_decode_file_mkdir_req_roundtrip() {
+        let mut payload = alloc::vec::Vec::new();
+        let path = b"MUSIC/Rock";
+        payload.push(path.len() as u8);
+        payload.extend_from_slice(path);
+
+        let req = decode_request(MessageType::FileMkdirReq as u8, &payload).unwrap();
+        match req {
+            Request::FileMkdir {
+                path: got_path,
+                path_len,
+            } => {
+                assert_eq!(path_len, path.len());
+                assert_eq!(&got_path[..path_len], path);
+            }
+            _ => panic!("wrong variant"),
+        }
+    }
+
+    #[test]
+    fn test_decode_file_rename_req_roundtrip() {
+        let mut payload = alloc::vec::Vec::new();
+        let old_path = b"MUSIC/song.wav";
+        let new_path = b"MUSIC/favorite.wav";
+        payload.push(old_path.len() as u8);
+        payload.extend_from_slice(old_path);
+        payload.push(new_path.len() as u8);
+        payload.extend_from_slice(new_path);
+
+        let req = decode_request(MessageType::FileRenameReq as u8, &payload).unwrap();
+        match req {
+            Request::FileRename {
+                old_path: got_old,
+                old_path_len,
+                new_path: got_new,
+                new_path_len,
+            } => {
+                assert_eq!(old_path_len, old_path.len());
+                assert_eq!(&got_old[..old_path_len], old_path);
+                assert_eq!(new_path_len, new_path.len());
+                assert_eq!(&got_new[..new_path_len], new_path);
+            }
+            _ => panic!("wrong variant"),
+        }
+    }
+
+    #[test]
+    fn test_decode_file_rename_req_rejects_truncated_new_path() {
+        let mut payload = alloc::vec::Vec::new();
+        let old_path = b"a.wav";
+        payload.push(old_path.len() as u8);
+        payload.extend_from_slice(old_path);
+        payload.push(10u8); // claims a 10-byte new_path that isn't there
+        assert!(decode_request(MessageType::FileRenameReq as u8, &payload).is_none());
+    }
 }
 
 /// Exact buffer size required by `encode_event`: id(2) + len(1) + value(8).
@@ -229,6 +338,85 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
 
             Some(Request::SetMultiple { count, items })
         }
+        MessageType::FileListReq => {
+            // [path_len:u8][path:N][start_index:u16LE]
+            if payload.is_empty() {
+                return None;
+            }
+            let path_len = payload[0] as usize;
+            if path_len > crate::file_ops::FILE_PATH_MAX_LEN || payload.len() < 1 + path_len + 2 {
+                return None;
+            }
+            let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
+            path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
+            let start_index =
+                u16::from_le_bytes([payload[1 + path_len], payload[2 + path_len]]);
+            Some(Request::FileList {
+                path,
+                path_len,
+                start_index,
+            })
+        }
+        MessageType::FileDeleteReq => {
+            // [path_len:u8][path:N]
+            if payload.is_empty() {
+                return None;
+            }
+            let path_len = payload[0] as usize;
+            if path_len > crate::file_ops::FILE_PATH_MAX_LEN || payload.len() < 1 + path_len {
+                return None;
+            }
+            let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
+            path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
+            Some(Request::FileDelete { path, path_len })
+        }
+        MessageType::FileMkdirReq => {
+            // [path_len:u8][path:N]
+            if payload.is_empty() {
+                return None;
+            }
+            let path_len = payload[0] as usize;
+            if path_len > crate::file_ops::FILE_PATH_MAX_LEN || payload.len() < 1 + path_len {
+                return None;
+            }
+            let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
+            path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
+            Some(Request::FileMkdir { path, path_len })
+        }
+        MessageType::FileRenameReq => {
+            // [old_path_len:u8][old_path:N][new_path_len:u8][new_path:M]
+            if payload.is_empty() {
+                return None;
+            }
+            let old_path_len = payload[0] as usize;
+            if old_path_len > crate::file_ops::FILE_PATH_MAX_LEN
+                || payload.len() < 1 + old_path_len + 1
+            {
+                return None;
+            }
+            let mut old_path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
+            old_path[..old_path_len].copy_from_slice(&payload[1..1 + old_path_len]);
+
+            let new_len_off = 1 + old_path_len;
+            let new_path_len = payload[new_len_off] as usize;
+            if new_path_len > crate::file_ops::FILE_PATH_MAX_LEN
+                || payload.len() < new_len_off + 1 + new_path_len
+            {
+                return None;
+            }
+            let mut new_path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
+            new_path[..new_path_len]
+                .copy_from_slice(&payload[new_len_off + 1..new_len_off + 1 + new_path_len]);
+
+            Some(Request::FileRename {
+                old_path,
+                old_path_len,
+                new_path,
+                new_path_len,
+            })
+        }
+        MessageType::EnterMassStorageReq => Some(Request::EnterMassStorage),
+        MessageType::ExitMassStorageReq => Some(Request::ExitMassStorage),
         _ => None,
     }
 }
@@ -378,6 +566,16 @@ pub fn encode_reset_all_resp(status: u8, buf: &mut [u8]) -> usize {
     1
 }
 
+pub fn encode_enter_mass_storage_resp(status: u8, buf: &mut [u8]) -> usize {
+    buf[0] = status;
+    1
+}
+
+pub fn encode_exit_mass_storage_resp(status: u8, buf: &mut [u8]) -> usize {
+    buf[0] = status;
+    1
+}
+
 /// Encode SYNC_RESP: [queue_len:1]
 pub fn encode_sync_resp(queue_len: u8, buf: &mut [u8]) -> usize {
     buf[0] = queue_len;
@@ -441,4 +639,38 @@ pub fn encode_task_stat_frame(
     buf[10] = name_len;
     buf[11..11 + name_len as usize].copy_from_slice(&name_bytes[..name_len as usize]);
     11 + name_len as usize
+}
+
+/// Max payload for a single `FileEntry` frame: index(2)+is_dir(1)+size(4)+name_len(1)+name(N).
+pub const FILE_ENTRY_MAX_SIZE: usize = 2 + 1 + 4 + 1 + crate::file_ops::FILE_NAME_MAX_LEN;
+
+/// Encode FILE_ENTRY: [index:u16LE][is_dir:u8][size:u32LE][name_len:u8][name:N]
+pub fn encode_file_entry(index: u16, is_dir: bool, size: u32, name: &str, buf: &mut [u8]) -> usize {
+    buf[0..2].copy_from_slice(&index.to_le_bytes());
+    buf[2] = is_dir as u8;
+    buf[3..7].copy_from_slice(&size.to_le_bytes());
+    let name_bytes = name.as_bytes();
+    let name_len = name_bytes.len().min(crate::file_ops::FILE_NAME_MAX_LEN);
+    buf[7] = name_len as u8;
+    buf[8..8 + name_len].copy_from_slice(&name_bytes[..name_len]);
+    8 + name_len
+}
+
+/// Encode FILE_LIST_DONE: [total_returned:u16LE][has_more:u8][next_start_index:u16LE]
+pub fn encode_file_list_done(
+    total_returned: u16,
+    has_more: bool,
+    next_start_index: u16,
+    buf: &mut [u8],
+) -> usize {
+    buf[0..2].copy_from_slice(&total_returned.to_le_bytes());
+    buf[2] = has_more as u8;
+    buf[3..5].copy_from_slice(&next_start_index.to_le_bytes());
+    5
+}
+
+/// Encode FILE_DELETE_RESP/FILE_MKDIR_RESP/FILE_RENAME_RESP, all just [status:u8].
+pub fn encode_file_status_resp(status: u8, buf: &mut [u8]) -> usize {
+    buf[0] = status;
+    1
 }

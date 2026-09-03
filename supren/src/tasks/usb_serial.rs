@@ -12,8 +12,9 @@ use task_runtime::task_handle::TaskHandle;
 
 use supren_protocol::{
     codec::{
-        decode_request, encode_error, encode_list_subs_resp, encode_reset_all_resp,
-        encode_sub_resp, encode_sync_resp,
+        decode_request, encode_enter_mass_storage_resp, encode_error, encode_exit_mass_storage_resp,
+        encode_file_entry, encode_file_list_done, encode_file_status_resp, encode_list_subs_resp,
+        encode_reset_all_resp, encode_sub_resp, encode_sync_resp,
     },
     frame::{CobsDecoder, MAX_FRAME_SIZE, decode_frame},
     messages::{ErrorCode, MessageType},
@@ -26,6 +27,7 @@ use supren_protocol::{
 use embassy_time::Instant;
 
 use crate::protocol_handler::{SuprenApp, send_all_instances, send_all_telemetry, send_task_stats};
+use crate::tasks::file_ops::{FileOpReply, FileOpRequest, FILE_OP_QUEUE, FILE_OP_REPLY};
 
 // ── CDC ACM transport wrapper ─────────────────────────────────────────────────
 
@@ -59,6 +61,32 @@ macro_rules! define_usb_task {
             _irq: $irq,
         ) {
             $crate::tasks::usb_serial::usb_task_impl::<$usb, $irq>(handle, usb, _irq).await;
+        }
+    };
+}
+
+/// Mass-storage boot mode's USB task — bare `#[embassy_executor::task]`, not
+/// wrapped via `spawn_task!`/`spawn_all_tasks_core!`, so it never enters the
+/// CPU-stats linker section that Normal mode's `TOTAL_TASKS` indexing
+/// depends on.
+#[macro_export]
+macro_rules! define_usb_mass_storage_task {
+    (
+        usb = $usb:ty,
+        irq = $irq:ty
+    ) => {
+        #[embassy_executor::task]
+        pub async fn usb_mass_storage_task(
+            cdc_handle: &'static task_runtime::task_handle::TaskHandle,
+            usb: embassy_rp::Peri<'static, $usb>,
+            _irq: $irq,
+            spi: $crate::driver::sd_init::SdBus,
+            cs: embassy_rp::gpio::Output<'static>,
+        ) {
+            $crate::tasks::usb_serial::usb_task_mass_storage_impl::<$usb, $irq>(
+                cdc_handle, usb, _irq, spi, cs,
+            )
+            .await;
         }
     };
 }
@@ -113,6 +141,80 @@ pub async fn usb_task_impl<USB, IRQ>(
     let serial_fut = run_protocol(handle, class);
 
     embassy_futures::join::join(usb_fut, serial_fut).await;
+}
+
+/// Mass-storage boot mode's USB task: the same CDC-ACM control channel
+/// (Enter/ExitMassStorageReq, Hello) plus a second Mass Storage Class
+/// interface serving the SD card's raw blocks directly — no chunked
+/// protocol, no FAT layer, the host mounts the on-disk filesystem itself.
+/// `cdc_handle` only needs to satisfy `run_protocol`'s stats bookkeeping;
+/// mass-storage mode spawns this via a bare `Spawner::spawn` rather than the
+/// `spawn_task!` macro, so this handle is deliberately NOT part of the
+/// global CPU-stats linker section (see `init_and_spawn_mass_storage`).
+pub async fn usb_task_mass_storage_impl<USB, IRQ>(
+    cdc_handle: &'static TaskHandle,
+    usb_peripheral: Peri<'static, USB>,
+    _irq: IRQ,
+    spi: crate::driver::sd_init::SdBus,
+    cs: embassy_rp::gpio::Output<'static>,
+) where
+    USB: embassy_rp::usb::Instance,
+    IRQ: embassy_rp::interrupt::typelevel::Binding<
+            <USB as embassy_rp::usb::Instance>::Interrupt,
+            InterruptHandler<USB>,
+        >,
+{
+    embassy_time::Timer::after_millis(500).await;
+    let Ok((mut card, size)) = crate::driver::sd_init::init_sd_card(spi, cs).await else {
+        defmt::error!("Mass storage: SD init failed, USB drive will not mount");
+        return;
+    };
+    let total_blocks = (size / 512) as u32;
+
+    embassy_time::Timer::after_millis(200).await;
+
+    let driver = Driver::new(usb_peripheral, _irq);
+
+    let mut config = Config::new(0x16c0, 0x27dd);
+    config.manufacturer = Some("Supren");
+    config.product = Some("Supren Radio Controller");
+    config.serial_number = Some("12345678");
+    config.max_power = 100;
+    config.max_packet_size_0 = 64;
+
+    config.device_class = 0xEF;
+    config.device_sub_class = 0x02;
+    config.device_protocol = 0x01;
+    config.composite_with_iads = true;
+
+    static CONFIG_DESC: StaticCell<[u8; 320]> = StaticCell::new();
+    static BOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
+    static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
+    static CDC_STATE: StaticCell<State> = StaticCell::new();
+    static MSC_STATE: StaticCell<crate::tasks::usb_msc::State> = StaticCell::new();
+
+    let mut builder = Builder::new(
+        driver,
+        config,
+        CONFIG_DESC.init([0; 320]),
+        BOS_DESC.init([0; 256]),
+        &mut [],
+        CONTROL_BUF.init([0; 64]),
+    );
+
+    let cdc_class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
+    let mut msc_class = crate::tasks::usb_msc::MscClass::new(
+        &mut builder,
+        MSC_STATE.init(crate::tasks::usb_msc::State::new()),
+        64,
+    );
+    let mut usb = builder.build();
+
+    let usb_fut = usb.run();
+    let serial_fut = run_protocol(cdc_handle, cdc_class);
+    let msc_fut = crate::tasks::usb_msc::run(&mut msc_class, &mut card, total_blocks);
+
+    embassy_futures::join::join3(usb_fut, serial_fut, msc_fut).await;
 }
 
 // ── Protocol loop ─────────────────────────────────────────────────────────────
@@ -223,6 +325,20 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
     Ok(())
 }
 
+/// Sends an `Error` frame carrying a specific `ErrorCode`, no entity id.
+/// Shared by the file-management arms below, each of which maps a
+/// `FileOpReply::Err` straight to one of these.
+async fn send_file_error<T: FrameTransport>(
+    transport: &mut T,
+    seq: u8,
+    code: ErrorCode,
+) -> Result<(), ()> {
+    let mut err_buf = [0u8; 8];
+    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+    let n = encode_error(code as u8, None, &mut err_buf);
+    send_frame(transport, MessageType::Error, seq, &err_buf[..n], &mut out_buf).await
+}
+
 // ── Request dispatch ──────────────────────────────────────────────────────────
 
 async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
@@ -301,6 +417,157 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         Request::GetAllInstances => send_all_instances(transport, seq).await?,
         Request::GetTaskStats => send_task_stats(transport, seq).await?,
 
+        // ── File management ─────────────────────────────────────────────────
+        //
+        // Each arm sends one `FileOpRequest` on the depth-1 queue the
+        // SD-owning task (`audio_task`) drains, then awaits its reply. This
+        // is not a new category of blocking — every request here already
+        // fully runs before the next frame is read — and is bounded to
+        // roughly one SD operation (~ms scale) per request, not a whole
+        // multi-chunk transfer, since each `FileOpRequest` is exactly one
+        // list-page/chunk-write/delete. That bounds how long the 50ms
+        // telemetry/subscription tick just outside this loop gets delayed.
+        Request::FileList {
+            path,
+            path_len,
+            start_index,
+        } => {
+            FILE_OP_QUEUE
+                .send(FileOpRequest::List {
+                    path,
+                    path_len,
+                    start_index,
+                })
+                .await;
+            match FILE_OP_REPLY.wait().await {
+                FileOpReply::List {
+                    entries,
+                    has_more,
+                    next_start_index,
+                } => {
+                    for entry in &entries {
+                        let name =
+                            core::str::from_utf8(&entry.name[..entry.name_len]).unwrap_or("");
+                        let mut payload_buf = [0u8; 128];
+                        let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                        let n = encode_file_entry(
+                            entry.index,
+                            entry.is_dir,
+                            entry.size,
+                            name,
+                            &mut payload_buf,
+                        );
+                        send_frame(
+                            transport,
+                            MessageType::FileEntry,
+                            seq,
+                            &payload_buf[..n],
+                            &mut out_buf,
+                        )
+                        .await?;
+                    }
+                    let mut payload_buf = [0u8; 8];
+                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                    let n = encode_file_list_done(
+                        entries.len() as u16,
+                        has_more,
+                        next_start_index,
+                        &mut payload_buf,
+                    );
+                    send_frame(
+                        transport,
+                        MessageType::FileListDone,
+                        seq,
+                        &payload_buf[..n],
+                        &mut out_buf,
+                    )
+                    .await?;
+                }
+                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                _ => {}
+            }
+        }
+
+
+        Request::FileDelete { path, path_len } => {
+            FILE_OP_QUEUE
+                .send(FileOpRequest::Delete { path, path_len })
+                .await;
+            match FILE_OP_REPLY.wait().await {
+                FileOpReply::Ok => {
+                    let mut payload_buf = [0u8; 4];
+                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                    let n = encode_file_status_resp(0, &mut payload_buf);
+                    send_frame(
+                        transport,
+                        MessageType::FileDeleteResp,
+                        seq,
+                        &payload_buf[..n],
+                        &mut out_buf,
+                    )
+                    .await?;
+                }
+                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                _ => {}
+            }
+        }
+
+        Request::FileMkdir { path, path_len } => {
+            FILE_OP_QUEUE
+                .send(FileOpRequest::Mkdir { path, path_len })
+                .await;
+            match FILE_OP_REPLY.wait().await {
+                FileOpReply::Ok => {
+                    let mut payload_buf = [0u8; 4];
+                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                    let n = encode_file_status_resp(0, &mut payload_buf);
+                    send_frame(
+                        transport,
+                        MessageType::FileMkdirResp,
+                        seq,
+                        &payload_buf[..n],
+                        &mut out_buf,
+                    )
+                    .await?;
+                }
+                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                _ => {}
+            }
+        }
+
+        Request::FileRename {
+            old_path,
+            old_path_len,
+            new_path,
+            new_path_len,
+        } => {
+            FILE_OP_QUEUE
+                .send(FileOpRequest::Rename {
+                    old_path,
+                    old_path_len,
+                    new_path,
+                    new_path_len,
+                })
+                .await;
+            match FILE_OP_REPLY.wait().await {
+                FileOpReply::Ok => {
+                    let mut payload_buf = [0u8; 4];
+                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                    let n = encode_file_status_resp(0, &mut payload_buf);
+                    send_frame(
+                        transport,
+                        MessageType::FileRenameResp,
+                        seq,
+                        &payload_buf[..n],
+                        &mut out_buf,
+                    )
+                    .await?;
+                }
+                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                _ => {}
+            }
+        }
+
         // ── Storage-level operations ──────────────────────────────────────────
         Request::Sync => {
             let queue_len = app.sync().await;
@@ -334,6 +601,47 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                 &mut out_buf,
             )
             .await?;
+        }
+
+        // ── Mass storage boot mode ───────────────────────────────────────────
+        //
+        // Same "ack then self-reset" shape as the existing 1200-baud →
+        // reset_to_usb_boot special case in `protocol_loop`, but for our own
+        // app-defined boot mode instead of the ROM UF2 bootloader. The
+        // ack is sent before the reset so the host sees a clean response
+        // instead of a dropped connection.
+        Request::EnterMassStorage => {
+            let mut payload_buf = [0u8; 4];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let n = encode_enter_mass_storage_resp(0, &mut payload_buf);
+            send_frame(
+                transport,
+                MessageType::EnterMassStorageResp,
+                seq,
+                &payload_buf[..n],
+                &mut out_buf,
+            )
+            .await?;
+            crate::tasks::storage::write_boot_mode(supren_core::boot_config::BootMode::MassStorage)
+                .await;
+            cortex_m::peripheral::SCB::sys_reset();
+        }
+
+        Request::ExitMassStorage => {
+            let mut payload_buf = [0u8; 4];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let n = encode_exit_mass_storage_resp(0, &mut payload_buf);
+            send_frame(
+                transport,
+                MessageType::ExitMassStorageResp,
+                seq,
+                &payload_buf[..n],
+                &mut out_buf,
+            )
+            .await?;
+            crate::tasks::storage::write_boot_mode(supren_core::boot_config::BootMode::Normal)
+                .await;
+            cortex_m::peripheral::SCB::sys_reset();
         }
 
         // ── Single request/response (generic) ────────────────────────────────

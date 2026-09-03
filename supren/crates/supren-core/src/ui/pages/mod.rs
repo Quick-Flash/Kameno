@@ -21,6 +21,7 @@ pub mod calibration;
 pub mod common;
 pub mod games;
 pub mod main_menu;
+pub mod music;
 pub mod nav_menu;
 pub mod profile_select;
 pub mod raw_inputs;

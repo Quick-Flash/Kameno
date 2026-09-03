@@ -144,9 +144,9 @@ impl BalmungLive {
     /// compiler to materialize a full extra copy somewhere first — a
     /// real crash on this project's small, no-debug-probe embedded
     /// targets (confirmed by a real investigation, see
-    /// `project-balmung-draw-side-effects` memory and `stack_paint.rs`'s
-    /// module doc on why a stack overflow here is silent: no panic, no
-    /// defmt, just a frozen display and dead input).
+    /// `project-balmung-draw-side-effects` memory — a stack overflow
+    /// here is silent: no panic, no defmt, just a frozen display and
+    /// dead input).
     ///
     /// Callers **must** call [`BalmungLive::start`] once, and *only*
     /// through a `&mut` reference into wherever this value's final home

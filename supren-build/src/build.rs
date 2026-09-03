@@ -127,6 +127,37 @@ pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), D
     Ok(())
 }
 
+/// Flashes over SWD and attaches an RTT log/debug session via `probe-rs`,
+/// using the `runner` configured for this target in `.cargo/config.toml`.
+/// Always builds with `defmt-rtt-transport` — RTT is what `probe-rs run`
+/// reads, and it's also the transport that survives a hang or panic (unlike
+/// `defmt-over-usb`, which dies with the USB stack the moment firmware
+/// stops servicing it), so there's no reason to pick anything else here.
+pub fn run_probe(project_root: &Path, release: bool) -> Result<(), DynError> {
+    let mut run_args = vec![
+        "run".to_string(),
+        "-Z".to_string(),
+        "build-std=core".to_string(),
+        "-p".to_string(),
+        "supren".to_string(),
+        "--target".to_string(),
+        TARGET_TRIPLE.to_string(),
+        "--no-default-features".to_string(),
+        "--features".to_string(),
+        "board-feather-rp2350,defmt-rtt-transport".to_string(),
+    ];
+    if release {
+        run_args.push("--release".to_string());
+    }
+
+    // See build()'s identical comment: DEFMT_LOG unset means defmt 1.0
+    // compiles info!/debug!/trace! to no-ops.
+    run_command("cargo", run_args, project_root, &[("DEFMT_LOG", "info")])?;
+    println!("✓ Flashed via probe-rs, RTT session ended");
+
+    Ok(())
+}
+
 pub fn build_gui(project_root: &Path, release: bool) -> Result<(), DynError> {
     let mut build_args = vec!["build", "-p", "supren-gui"];
     if release {

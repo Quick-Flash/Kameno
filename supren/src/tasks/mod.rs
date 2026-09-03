@@ -5,11 +5,14 @@
 pub mod adc;
 pub mod audio;
 pub mod display;
+pub mod file_ops;
 pub mod main_loop;
 pub mod mcp23017;
 pub mod neopixel;
+pub mod playback;
 pub mod rm2;
 pub mod storage;
+pub mod usb_msc;
 pub mod usb_serial;
 
 // Re-export commonly used types

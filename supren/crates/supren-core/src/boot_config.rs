@@ -19,6 +19,25 @@ pub struct BootConfig {
 /// Flash bytes consumed by the boot config region: two BootConfig slots (A + B).
 pub const ESTIMATED_BOOT_CONFIG_USAGE: usize = core::mem::size_of::<BootConfig>() * 2;
 
+/// Which task set to spawn on the next boot. Stored in `BootConfig`'s
+/// `_reserved[0]` byte, which is always zero on every already-flashed
+/// device, so `Normal` (0) is the transparent default for existing configs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BootMode {
+    Normal = 0,
+    MassStorage = 1,
+}
+
+impl BootMode {
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::MassStorage,
+            _ => Self::Normal,
+        }
+    }
+}
+
 impl BootConfig {
     pub fn from_preset(preset: OverclockPreset) -> Self {
         let mut cfg = Self {
@@ -31,6 +50,30 @@ impl BootConfig {
         };
         cfg.checksum = cfg.calculate_checksum();
         cfg
+    }
+
+    /// Same fields as `from_preset`, but keeps `self`'s `_reserved` bytes
+    /// (e.g. `boot_mode`) instead of zeroing them — use this to update the
+    /// overclock preset without clobbering a boot-mode flag written by a
+    /// separate, unrelated request.
+    pub fn with_preset(mut self, preset: OverclockPreset) -> Self {
+        self.cpu_freq_mhz = preset.freq_mhz();
+        self.core_voltage = preset.voltage_index();
+        self.checksum = self.calculate_checksum();
+        self
+    }
+
+    pub fn boot_mode(&self) -> BootMode {
+        BootMode::from_u8(self._reserved[0])
+    }
+
+    /// Keeps every other field (including the overclock preset) — use this
+    /// to update the boot-mode flag without clobbering a preset written by a
+    /// separate, unrelated request.
+    pub fn with_boot_mode(mut self, mode: BootMode) -> Self {
+        self._reserved[0] = mode as u8;
+        self.checksum = self.calculate_checksum();
+        self
     }
 
     pub fn is_valid(&self) -> bool {
@@ -98,6 +141,38 @@ pub enum OverclockPreset {
     Mhz200 = 1, // 200 MHz, V1_15 — mild overclock
     Mhz250 = 2, // 250 MHz, V1_15 — moderate overclock
     Mhz275 = 3, // 275 MHz, V1_20 — aggressive overclock
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_config_reads_as_normal_boot_mode() {
+        // Every BootConfig ever written before BootMode existed has a
+        // zeroed `_reserved`, since `from_preset` always zero-fills it.
+        let legacy = BootConfig::from_preset(OverclockPreset::Mhz200);
+        assert_eq!(legacy.boot_mode(), BootMode::Normal);
+    }
+
+    #[test]
+    fn with_boot_mode_round_trips_and_stays_valid() {
+        let cfg = BootConfig::from_preset(OverclockPreset::Mhz200).with_boot_mode(BootMode::MassStorage);
+        assert!(cfg.is_valid());
+        assert_eq!(cfg.boot_mode(), BootMode::MassStorage);
+        // Preset fields must survive the boot-mode write untouched.
+        assert!(cfg.matches_preset(OverclockPreset::Mhz200));
+    }
+
+    #[test]
+    fn with_preset_preserves_boot_mode() {
+        let cfg = BootConfig::from_preset(OverclockPreset::Mhz150)
+            .with_boot_mode(BootMode::MassStorage)
+            .with_preset(OverclockPreset::Mhz275);
+        assert!(cfg.is_valid());
+        assert!(cfg.matches_preset(OverclockPreset::Mhz275));
+        assert_eq!(cfg.boot_mode(), BootMode::MassStorage);
+    }
 }
 
 impl OverclockPreset {

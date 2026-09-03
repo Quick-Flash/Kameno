@@ -2,19 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write as _;
-
 use embedded_graphics::image::{GetPixel, ImageRaw};
 use embedded_graphics::pixelcolor::{BinaryColor, Rgb565};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
-use heapless::String;
 use lcd_async::raw_framebuf::RawFrameBuf;
-use multi_mono_font::MultiMonoTextStyle;
 
-use crate::telemetry::SYSTEM_TELEMETRY;
-use crate::ui::display::{BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_FG};
+use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_FG};
 
 /// A custom drawable that draws a 1-bit `ImageRaw<BinaryColor>` source asset
 /// onto an `Rgb565` target, painting `On` pixels in `color` and skipping `Off`
@@ -179,48 +173,4 @@ fn render_strip_inner<D>(
     );
     quetzal.draw(display).ok();
 
-    // Crash/panic info.
-    let crash_count = SYSTEM_TELEMETRY.crash_count();
-    if crash_count > 0 {
-        let crash_info = SYSTEM_TELEMETRY.crash_info();
-        let mut msg: String<48> = String::new();
-        if crash_count & 0x8000_0000 != 0 {
-            let _ = write!(
-                msg,
-                "HARDFAULT x{} PC{:08x} LR{:08x}",
-                crash_count & 0x7fff_ffff,
-                crash_info,
-                crash_count & 0x7fff_ffff
-            );
-        } else {
-            let line = crash_info & 0xFFFF;
-            let file_hash = crash_info >> 16;
-            let _ = write!(msg, "PANIC x{} h{:04x} L{}", crash_count, file_hash, line);
-        }
-
-        let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
-        Text::with_alignment(
-            &msg,
-            Point::new(DISPLAY_WIDTH / 2, DISPLAY_HEIGHT - 4 - window_y0),
-            style,
-            Alignment::Center,
-        )
-        .draw(display)
-        .ok();
-    }
-
-    // Stack HWM.
-    let stack_hwm = SYSTEM_TELEMETRY.stack_hwm();
-    let mut stack_msg: String<32> = String::new();
-    let _ = write!(stack_msg, "STACK {}B", stack_hwm);
-
-    let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
-    Text::with_alignment(
-        &stack_msg,
-        Point::new(DISPLAY_WIDTH / 2, DISPLAY_HEIGHT - 14 - window_y0),
-        style,
-        Alignment::Center,
-    )
-    .draw(display)
-    .ok();
 }

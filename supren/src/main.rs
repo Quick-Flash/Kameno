@@ -14,7 +14,6 @@ mod driver;
 mod panic_handler;
 mod pin_pool;
 mod protocol_handler;
-mod stack_paint;
 mod tasks;
 
 #[cfg(feature = "defmt-over-usb")]
@@ -32,6 +31,7 @@ use embassy_rp::config::Config as RpConfig;
 use embassy_time::Timer;
 
 use driver::smart_led::LedColor;
+use supren_core::boot_config::BootMode;
 use tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
 
 pub use boards::{CPU_STATE, Irqs, TOTAL_CORES, TOTAL_TASKS};
@@ -45,26 +45,15 @@ async fn main(spawner: Spawner) {
 
     let p = embassy_rp::init(config);
 
-    let (crash_count, crash_info) = panic_handler::read_crash_record();
-    supren_core::telemetry::SYSTEM_TELEMETRY.init_from_crash_record(crash_count, crash_info);
-    if crash_count & 0x8000_0000 != 0 {
-        defmt::error!(
-            "Previous hard fault: pc=0x{:08x} lr=0x{:08x}",
-            crash_info,
-            crash_count & 0x7fff_ffff
-        );
-    } else if crash_count != 0 {
-        defmt::error!(
-            "Previous panic: count={} info=0x{:08x}",
-            crash_count,
-            crash_info
-        );
+    match boot_cfg.boot_mode() {
+        BootMode::MassStorage => {
+            boards::init_and_spawn_mass_storage(spawner, p).await;
+            return;
+        }
+        BootMode::Normal => {
+            boards::init_and_spawn(spawner, p).await;
+        }
     }
-
-    let stack_hwm = stack_paint::measure_and_repaint();
-    supren_core::telemetry::SYSTEM_TELEMETRY.init_stack_hwm(stack_hwm);
-
-    boards::init_and_spawn(spawner, p).await;
 
     boot_config::sync_boot_config_if_needed().await;
 
