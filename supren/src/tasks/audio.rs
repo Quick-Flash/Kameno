@@ -265,26 +265,14 @@ async fn playback_driver_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
             };
             NOW_PLAYING.signal(NowPlaying::playing(bare_name, shuffle));
 
-            // TEMP timing instrumentation for track-switch latency. Remove
-            // once we've identified the dominant cost and (if warranted)
-            // trimmed it.
-            let switch_start = Instant::now();
-            defmt::info!(
-                "Audio BFF file open starting at {}us (absolute)",
-                switch_start.as_micros()
-            );
             let open_result = {
                 let _guard = SD_ACCESS.lock().await;
                 fs.root_dir().open_file(path_str).await
             };
-            defmt::info!(
-                "Audio BFF file open took {}us",
-                switch_start.elapsed().as_micros()
-            );
             let outcome = match open_result {
                 Ok(mut file) => {
                     defmt::info!("Audio BFF file found");
-                    let outcome = stream_wav(&mut file, &mut shuffle, handle, switch_start).await;
+                    let outcome = stream_wav(&mut file, &mut shuffle, handle).await;
                     match &outcome {
                         PlayOutcome::Done => defmt::info!("Audio BFF WAV playback complete"),
                         PlayOutcome::Failed => defmt::warn!("Audio BFF WAV playback failed"),
@@ -297,12 +285,6 @@ async fn playback_driver_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
                 Err(error) => {
                     let _ = error;
                     defmt::warn!("Audio BFF file missing");
-                    // TEMP diagnostic (no probe available): flash the LED
-                    // purple so this is visible without defmt. Remove once
-                    // playback reliability is confirmed.
-                    crate::tasks::neopixel::LED_COLOR
-                        .signal(crate::driver::smart_led::LedColor::Purple);
-                    crate::tasks::neopixel::LED_BRIGHTNESS.signal(128);
                     PlayOutcome::Failed
                 }
             };
@@ -650,12 +632,6 @@ pub async fn audio_playback_task(
                     stall_ticks += 1;
                     if stall_ticks >= STALL_TICKS_LIMIT {
                         defmt::warn!("Audio I2S producer stalled, resetting ring");
-                        // TEMP diagnostic (no probe available): flash the
-                        // LED orange so this is visible without defmt.
-                        // Remove once playback reliability is confirmed.
-                        crate::tasks::neopixel::LED_COLOR
-                            .signal(crate::driver::smart_led::LedColor::Orange);
-                        crate::tasks::neopixel::LED_BRIGHTNESS.signal(128);
                         break;
                     }
                 }
@@ -663,11 +639,6 @@ pub async fn audio_playback_task(
 
             if let Some(chunk) = pending.as_ref() {
                 if chunk.frames == 0 {
-                    // TEMP timing instrumentation for track-switch latency.
-                    defmt::info!(
-                        "Audio BFF end sentinel reached at {}us (absolute)",
-                        Instant::now().as_micros()
-                    );
                     // Drain the tail before stopping — but the DMA's live
                     // read position keeps advancing continuously (ENDLESS
                     // mode) while this polls at a coarse 1ms interval
@@ -746,12 +717,6 @@ pub async fn audio_playback_task(
                             );
                         }
                         started = true;
-                        // TEMP timing instrumentation for track-switch
-                        // latency.
-                        defmt::info!(
-                            "Audio BFF i2s started at {}us (absolute)",
-                            Instant::now().as_micros()
-                        );
                     }
                 }
                 if pending_offset == chunk.frames {
@@ -762,11 +727,6 @@ pub async fn audio_playback_task(
 
         if started {
             i2s.stop();
-            // TEMP timing instrumentation for track-switch latency.
-            defmt::info!(
-                "Audio BFF old track stopped at {}us (absolute)",
-                Instant::now().as_micros()
-            );
         }
     }
 }
@@ -775,7 +735,6 @@ async fn stream_wav<IO, TP, OCC>(
     file: &mut embedded_fatfs::File<'_, IO, TP, OCC>,
     shuffle: &mut bool,
     handle: &'static TaskHandle,
-    switch_start: Instant,
 ) -> PlayOutcome
 where
     IO: embedded_fatfs::ReadWriteSeek,
@@ -874,12 +833,6 @@ where
     // holding it for the whole track, so a Music-list request or USB file
     // op only ever waits for the current chunk's read, not the full song.
     drop(guard.take());
-    // TEMP timing instrumentation — remove alongside the other switch_start
-    // logging once the dominant cost is identified.
-    defmt::info!(
-        "Audio BFF header parsed, {}us since switch start",
-        switch_start.elapsed().as_micros()
-    );
 
     let mut input = [0u8; 4096];
     let bytes_per_frame = channels as usize * 2;
@@ -916,13 +869,7 @@ where
             match PLAYBACK_CONTROL.try_take() {
                 None => break,
                 Some(PlaybackCommand::SetShuffle(s)) => *shuffle = s,
-                Some(other) => {
-                    defmt::info!(
-                        "Audio BFF interrupt noticed at {}us (absolute)",
-                        Instant::now().as_micros()
-                    );
-                    return PlayOutcome::Interrupted(other);
-                }
+                Some(other) => return PlayOutcome::Interrupted(other),
             }
         }
 

@@ -178,12 +178,6 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             spins_remaining -= 1;
             if spins_remaining == 0 {
                 defmt::warn!("Audio I2S DMA channel still BUSY after stop() spin-wait budget");
-                // TEMP diagnostic (no probe available to read the warning
-                // above): flash the LED red so this is visible without
-                // defmt. Remove once the stop()/restart DMA behavior is
-                // confirmed reliable.
-                crate::tasks::neopixel::LED_COLOR.signal(crate::driver::smart_led::LedColor::Red);
-                crate::tasks::neopixel::LED_BRIGHTNESS.signal(128);
                 break;
             }
             core::hint::spin_loop();

@@ -242,11 +242,6 @@ pub async fn display_task(
         }
 
         if let Some(command) = renderer.take_pending_playback_command() {
-            // TEMP timing instrumentation for track-switch latency.
-            defmt::info!(
-                "Audio BFF switch requested at {}us (absolute)",
-                embassy_time::Instant::now().as_micros()
-            );
             PLAYBACK_CONTROL.signal(command);
         }
 
