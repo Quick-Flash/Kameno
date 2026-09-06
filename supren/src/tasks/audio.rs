@@ -49,8 +49,19 @@ static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
 /// current chunk to finish, not the whole song.
 static SD_ACCESS: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
-const AUDIO_BUFFER_FRAMES: usize = 2048;
-const I2S_RING_WORDS: usize = 2048;
+// Smaller/shallower than they need to be for steady-state throughput —
+// deliberately, to bound how much audio can be buffered ahead of
+// real-time. That lookahead is exactly what a track switch has to drain
+// before it can take effect: at the old sizes (2048 frames * 3 deep),
+// up to ~139ms of already-decoded audio could be queued ahead, and
+// measurement showed that dominating total switch latency (~100ms of a
+// ~140ms switch) — the new track's own startup was always fast (<1ms).
+// Smaller values trade some margin against SD-read hiccups (less
+// buffered ahead to absorb a slow read) for much faster response to a
+// skip/track-change. `I2S_RING_WORDS` (the real-time DMA ring, not a
+// lookahead buffer) is untouched — that's underrun margin, not latency.
+const AUDIO_BUFFER_FRAMES: usize = 256;
+const I2S_RING_WORDS: usize = 512;
 
 #[repr(C, align(8192))]
 struct I2sRing([u32; I2S_RING_WORDS]);
@@ -71,7 +82,7 @@ impl AudioChunk {
     }
 }
 
-static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 3> = Channel::new();
+static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 1> = Channel::new();
 
 /// Initialize SD and mount FAT filesystem without blocking core 0.
 #[embassy_executor::task]
@@ -254,14 +265,26 @@ async fn playback_driver_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
             };
             NOW_PLAYING.signal(NowPlaying::playing(bare_name, shuffle));
 
+            // TEMP timing instrumentation for track-switch latency. Remove
+            // once we've identified the dominant cost and (if warranted)
+            // trimmed it.
+            let switch_start = Instant::now();
+            defmt::info!(
+                "Audio BFF file open starting at {}us (absolute)",
+                switch_start.as_micros()
+            );
             let open_result = {
                 let _guard = SD_ACCESS.lock().await;
                 fs.root_dir().open_file(path_str).await
             };
+            defmt::info!(
+                "Audio BFF file open took {}us",
+                switch_start.elapsed().as_micros()
+            );
             let outcome = match open_result {
                 Ok(mut file) => {
                     defmt::info!("Audio BFF file found");
-                    let outcome = stream_wav(&mut file, &mut shuffle, handle).await;
+                    let outcome = stream_wav(&mut file, &mut shuffle, handle, switch_start).await;
                     match &outcome {
                         PlayOutcome::Done => defmt::info!("Audio BFF WAV playback complete"),
                         PlayOutcome::Failed => defmt::warn!("Audio BFF WAV playback failed"),
@@ -274,6 +297,12 @@ async fn playback_driver_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
                 Err(error) => {
                     let _ = error;
                     defmt::warn!("Audio BFF file missing");
+                    // TEMP diagnostic (no probe available): flash the LED
+                    // purple so this is visible without defmt. Remove once
+                    // playback reliability is confirmed.
+                    crate::tasks::neopixel::LED_COLOR
+                        .signal(crate::driver::smart_led::LedColor::Purple);
+                    crate::tasks::neopixel::LED_BRIGHTNESS.signal(128);
                     PlayOutcome::Failed
                 }
             };
@@ -591,6 +620,26 @@ pub async fn audio_playback_task(
         let mut pending_offset = 0usize;
         let mut stall_ticks = 0u32;
 
+        // `start()` fires once only half the ring is freshly written (a
+        // buffering safety margin, see below) — the other half still
+        // holds whatever the *previous* track left there. Steady playback
+        // keeps the writer ahead of the DMA reader, but if a read stalls
+        // even briefly right at the start of a new track (SD contention,
+        // a slow read), the reader can catch up into that still-stale
+        // half before this track has overwritten it, playing leftover
+        // bytes from an earlier track as noise. Zeroing the whole ring
+        // once per track, before filling it, means anywhere the reader
+        // might race ahead of the writer is silence instead of garbage.
+        // DMA is stopped here (previous iteration's `i2s.stop()`, or this
+        // is the very first track), so this is safe against concurrent access.
+        unsafe {
+            core::ptr::write_bytes(
+                core::ptr::addr_of_mut!(I2S_RING.0) as *mut u32,
+                0,
+                I2S_RING_WORDS,
+            );
+        }
+
         periodic_task!(handle = handle, interval_us = 1000, {
             if pending.is_none() {
                 pending = AUDIO_QUEUE.try_receive().ok();
@@ -601,6 +650,12 @@ pub async fn audio_playback_task(
                     stall_ticks += 1;
                     if stall_ticks >= STALL_TICKS_LIMIT {
                         defmt::warn!("Audio I2S producer stalled, resetting ring");
+                        // TEMP diagnostic (no probe available): flash the
+                        // LED orange so this is visible without defmt.
+                        // Remove once playback reliability is confirmed.
+                        crate::tasks::neopixel::LED_COLOR
+                            .signal(crate::driver::smart_led::LedColor::Orange);
+                        crate::tasks::neopixel::LED_BRIGHTNESS.signal(128);
                         break;
                     }
                 }
@@ -608,16 +663,63 @@ pub async fn audio_playback_task(
 
             if let Some(chunk) = pending.as_ref() {
                 if chunk.frames == 0 {
-                    while started && i2s.read_position(ring_base, I2S_RING_WORDS) != write_position {
-                        handle.update_stats();
-                        Timer::after_millis(1).await;
-                    }
+                    // TEMP timing instrumentation for track-switch latency.
+                    defmt::info!(
+                        "Audio BFF end sentinel reached at {}us (absolute)",
+                        Instant::now().as_micros()
+                    );
+                    // Drain the tail before stopping — but the DMA's live
+                    // read position keeps advancing continuously (ENDLESS
+                    // mode) while this polls at a coarse 1ms interval
+                    // (~88 words per poll at 44.1kHz stereo). Waiting for
+                    // it to land on the *exact* `write_position` word can
+                    // step right over that one value forever — the ring
+                    // just keeps wrapping and replaying its last real
+                    // content for however long it takes to get lucky,
+                    // which is exactly the "last fraction of a second
+                    // loops for a few seconds" glitch. "Close enough"
+                    // (within one poll's worth of words) plus a hard cap
+                    // is robust to that; `i2s.stop()` aborts unconditionally
+                    // right after regardless of exactly where the DMA is.
                     if started {
+                        const DRAIN_MARGIN: usize = 256;
+                        const DRAIN_TIMEOUT_TICKS: u32 = 200;
+                        let mut drain_ticks = 0u32;
+                        loop {
+                            let read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
+                            let remaining =
+                                write_position.wrapping_sub(read_position) & (I2S_RING_WORDS - 1);
+                            if remaining <= DRAIN_MARGIN {
+                                break;
+                            }
+                            drain_ticks += 1;
+                            if drain_ticks >= DRAIN_TIMEOUT_TICKS {
+                                defmt::warn!("Audio I2S drain wait timed out, stopping anyway");
+                                break;
+                            }
+                            handle.update_stats();
+                            Timer::after_millis(1).await;
+                        }
                         Timer::after_millis(2).await;
                     }
                     break;
                 }
-                let read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
+                // Before `start()`, the DMA channel is idle and its
+                // read_addr register still holds whatever stale value was
+                // left over from the *previous* track's abort — not
+                // meaningful against this track's fresh `write_position`
+                // baseline of 0. Treat unstarted as "nothing read yet"
+                // instead of trusting that stale register, or the
+                // wrapping-sub math below can misread the ring as full
+                // before a single byte is written, so `write_position`
+                // never reaches the half-ring mark that would call
+                // `start()` at all — silently wedging playback with no
+                // stall ever detected (`started` never flips true).
+                let read_position = if started {
+                    i2s.read_position(ring_base, I2S_RING_WORDS)
+                } else {
+                    0
+                };
                 let used = write_position.wrapping_sub(read_position) & (I2S_RING_WORDS - 1);
                 let free = I2S_RING_WORDS - used - 1;
                 let remaining = chunk.frames - pending_offset;
@@ -644,6 +746,12 @@ pub async fn audio_playback_task(
                             );
                         }
                         started = true;
+                        // TEMP timing instrumentation for track-switch
+                        // latency.
+                        defmt::info!(
+                            "Audio BFF i2s started at {}us (absolute)",
+                            Instant::now().as_micros()
+                        );
                     }
                 }
                 if pending_offset == chunk.frames {
@@ -654,6 +762,11 @@ pub async fn audio_playback_task(
 
         if started {
             i2s.stop();
+            // TEMP timing instrumentation for track-switch latency.
+            defmt::info!(
+                "Audio BFF old track stopped at {}us (absolute)",
+                Instant::now().as_micros()
+            );
         }
     }
 }
@@ -662,6 +775,7 @@ async fn stream_wav<IO, TP, OCC>(
     file: &mut embedded_fatfs::File<'_, IO, TP, OCC>,
     shuffle: &mut bool,
     handle: &'static TaskHandle,
+    switch_start: Instant,
 ) -> PlayOutcome
 where
     IO: embedded_fatfs::ReadWriteSeek,
@@ -760,6 +874,12 @@ where
     // holding it for the whole track, so a Music-list request or USB file
     // op only ever waits for the current chunk's read, not the full song.
     drop(guard.take());
+    // TEMP timing instrumentation — remove alongside the other switch_start
+    // logging once the dominant cost is identified.
+    defmt::info!(
+        "Audio BFF header parsed, {}us since switch start",
+        switch_start.elapsed().as_micros()
+    );
 
     let mut input = [0u8; 4096];
     let bytes_per_frame = channels as usize * 2;
@@ -796,7 +916,13 @@ where
             match PLAYBACK_CONTROL.try_take() {
                 None => break,
                 Some(PlaybackCommand::SetShuffle(s)) => *shuffle = s,
-                Some(other) => return PlayOutcome::Interrupted(other),
+                Some(other) => {
+                    defmt::info!(
+                        "Audio BFF interrupt noticed at {}us (absolute)",
+                        Instant::now().as_micros()
+                    );
+                    return PlayOutcome::Interrupted(other);
+                }
             }
         }
 

@@ -178,6 +178,12 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             spins_remaining -= 1;
             if spins_remaining == 0 {
                 defmt::warn!("Audio I2S DMA channel still BUSY after stop() spin-wait budget");
+                // TEMP diagnostic (no probe available to read the warning
+                // above): flash the LED red so this is visible without
+                // defmt. Remove once the stop()/restart DMA behavior is
+                // confirmed reliable.
+                crate::tasks::neopixel::LED_COLOR.signal(crate::driver::smart_led::LedColor::Red);
+                crate::tasks::neopixel::LED_BRIGHTNESS.signal(128);
                 break;
             }
             core::hint::spin_loop();
@@ -185,5 +191,31 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
 
         self.sm.clear_fifos();
         self.sm.restart();
+
+        // `restart()` (SM_RESTART) only resets the shift counters — per
+        // embassy_rp's own implementation it does not touch the program
+        // counter or X/Y. This program's PC was frozen wherever it
+        // happened to be mid `left_data`/`right_data` bit-shift loop when
+        // `set_enable(false)` above landed (timing-dependent, not at an
+        // instruction boundary that means anything), with X at whatever
+        // count it had reached. Left alone, the next `start()` resumes
+        // from that same stale mid-loop position instead of the program's
+        // entry point — garbled/misaligned bit timing for the first
+        // stretch of the next track, until it happens to cycle back into
+        // alignment on its own. Forcing PC back to instruction 0 (this
+        // program's own first instruction, `mov x, y side 0b01`) also
+        // reloads X fresh from Y — Y itself is never written after
+        // construction, so this alone is a full reset, no separate
+        // register poke needed.
+        //
+        // SAFETY: the state machine is disabled (`set_enable(false)`
+        // above) and its FIFOs are already cleared, so forcing the PC to
+        // the program's entry point can't corrupt anything currently in
+        // flight. Raw instruction encoding (this program uses
+        // `.side_set 2`, non-optional): opcode 0b000 (JMP), side-set
+        // 0b01, delay 0b000, condition 0b000 (always), address 0b00000.
+        unsafe {
+            self.sm.exec_instr(0x0800);
+        }
     }
 }

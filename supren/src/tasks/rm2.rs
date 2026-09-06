@@ -56,7 +56,7 @@ pub async fn rm2_bluetooth_task(
         embassy_time::Timer::after_millis(1_000).await;
     }
     let mut pio = Pio::new(pio, Irqs);
-    let spi = PioSpi::new(
+    let mut spi = PioSpi::new(
         &mut pio.common,
         pio.sm0,
         RM2_CLOCK_DIVIDER,
@@ -66,6 +66,62 @@ pub async fn rm2_bluetooth_task(
         clk,
         dma::Channel::new(dma, Irqs),
     );
+    let mut power = power;
+
+    // Power-cycle WL_REG_ON — same reset `cyw43::SpiBus::init()` does
+    // internally — so the chip (if present) is ready to answer the probe
+    // below.
+    power.set_low();
+    embassy_time::Timer::after_millis(20).await;
+    power.set_high();
+    embassy_time::Timer::after_millis(250).await;
+
+    // Bounded presence probe, replicating the exact register read
+    // `cyw43::SpiBus::init()` does first (REG_BUS_TEST_RO always answers
+    // 0xFEEDBEAD on real hardware) — but *our* copy is bounded, unlike
+    // theirs. `cyw43::SpiBus::init()`'s own version of this read is a bare
+    // `while ... != FEEDBEAD {}` with no timeout at all; on real hardware it
+    // resolves in one iteration, but with no RM2 module wired up nothing
+    // ever answers and it spins forever. The `with_timeout(5s, ...)` around
+    // `cyw43::new_with_bluetooth` below is meant to rescue exactly that
+    // case, but cancelling a live SPI/DMA transfer mid-flight isn't safe
+    // here and reliably wedges the whole board instead of falling back.
+    // Probing first, bounded, means we never hand control to cyw43's
+    // unbounded loop at all when the chip isn't there.
+    const FUNC_BUS: u32 = 0;
+    const REG_BUS_TEST_RO: u32 = 0x14;
+    const FEEDBEAD: u32 = 0xFEEDBEAD;
+    fn swap16(x: u32) -> u32 {
+        x.rotate_left(16)
+    }
+    fn cmd_word(write: bool, incr: bool, func: u32, addr: u32, len: u32) -> u32 {
+        (write as u32) << 31
+            | (incr as u32) << 30
+            | (func & 0b11) << 28
+            | (addr & 0x1FFFF) << 11
+            | (len & 0x7FF)
+    }
+    const READ: bool = false;
+    const INC_ADDR: bool = true;
+    let probe_cmd = swap16(cmd_word(READ, INC_ADDR, FUNC_BUS, REG_BUS_TEST_RO, 4));
+    let mut chip_present = false;
+    for _ in 0..10 {
+        let mut buf = [0u32; 1];
+        let _ = spi.cmd_read(probe_cmd, &mut buf).await;
+        if swap16(buf[0]) == FEEDBEAD {
+            chip_present = true;
+            break;
+        }
+        embassy_time::Timer::after_millis(20).await;
+    }
+    if !chip_present {
+        defmt::warn!("RM2 not detected (no response on gSPI), skipping Bluetooth init");
+        loop {
+            handle.update_stats();
+            embassy_time::Timer::after_millis(1_000).await;
+        }
+    }
+
     let state = CYW43_STATE.init(cyw43::State::new());
     let init = cyw43::new_with_bluetooth(
         state,
