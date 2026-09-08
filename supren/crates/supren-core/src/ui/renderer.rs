@@ -5,9 +5,9 @@
 use embassy_time::Instant;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
-use task_runtime::cpu_monitor::CpuStats;
 
 use crate::EncoderAction;
+use crate::cpu_stats::CpuStats;
 use crate::io::{Active, ButtonAction, InputConfig, UIControls};
 use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};

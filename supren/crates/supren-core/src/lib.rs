@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod boot_config;
+pub mod cpu_stats;
 pub mod io;
 pub mod playback;
 pub mod settings;

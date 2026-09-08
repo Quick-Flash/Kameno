@@ -562,21 +562,14 @@ async fn handle_rename(fs: &'static FatFs, old_path: &[u8], new_path: &[u8]) -> 
 }
 
 #[embassy_executor::task]
-#[allow(clippy::manual_async_fn)]
-pub fn audio_playback_task(
+pub async fn audio_playback_task(
     handle: &'static TaskHandle,
     i2s: Option<PioI2sRing<'static, PIO1, 0>>,
-) -> impl Future<Output = ()> + Send {
-    audio_playback_task_impl(handle, i2s)
-}
-
-async fn audio_playback_task_impl(
-    handle: &'static TaskHandle,
-    mut i2s: Option<PioI2sRing<'static, PIO1, 0>>,
 ) {
-    // SAFETY: task wrapper return type proves complete future is Send.
-    unsafe { embassy_executor::raw::release_boot_pin().await };
-
+    // Keep I2S/DMA playback pinned to the spawning core. This task owns raw
+    // DMA/PIO control plus a DMA-visible static ring; moving its future between
+    // cores made audio crash-prone after SMP.
+    let mut i2s = i2s;
     let Some(mut i2s) = i2s.take() else {
         loop {
             handle.update_stats();

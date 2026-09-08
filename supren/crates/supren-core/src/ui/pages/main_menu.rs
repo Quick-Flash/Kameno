@@ -14,8 +14,8 @@ use core::fmt::Write as _;
 
 use embedded_graphics::prelude::*;
 use heapless::String;
-use task_runtime::cpu_monitor::CpuStats;
 
+use crate::cpu_stats::CpuStats;
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common::{self, FONT_SMALL, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y};
 

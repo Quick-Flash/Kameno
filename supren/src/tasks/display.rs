@@ -22,7 +22,6 @@ use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
 use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
-use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
 use task_runtime::task_handle::TaskHandle;
@@ -105,7 +104,8 @@ async fn display_task_impl(
 
     let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new();
 
-    let mut last_cpu_stats: CpuStats<TOTAL_TASKS, TOTAL_CORES> = CpuStats::new();
+    let mut last_cpu_stats: supren_core::cpu_stats::CpuStats<TOTAL_TASKS, TOTAL_CORES> =
+        supren_core::cpu_stats::CpuStats::new();
 
     renderer.set_descriptor_table(all_setting_descriptors());
 
@@ -197,7 +197,7 @@ async fn display_task_impl(
                 fresh.executor_stats[1].scheduler_overhead_percent,
             );
             *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh.clone());
-            last_cpu_stats = fresh;
+            last_cpu_stats = runtime_cpu_stats_to_core(&fresh);
             true
         } else {
             false
@@ -490,4 +490,37 @@ async fn display_task_impl(
         // monopolizing the executor after a long update or render.
         embassy_time::Timer::after_micros(5).await;
     });
+}
+
+fn runtime_cpu_stats_to_core<const TASKS: usize, const CORES: usize>(
+    stats: &task_runtime::cpu_monitor::CpuStats<TASKS, CORES>,
+) -> supren_core::cpu_stats::CpuStats<TASKS, CORES> {
+    supren_core::cpu_stats::CpuStats {
+        task_stats: core::array::from_fn(|i| {
+            let task = stats.task_stats[i];
+            supren_core::cpu_stats::TaskCpuStats {
+                core: task.core,
+                name: task.name,
+                cpu_percent: task.cpu_percent,
+                run_count: task.run_count,
+                avg_runtime_ticks: task.avg_runtime_ticks,
+                max_runtime_ticks: task.max_runtime_ticks,
+                min_runtime_ticks: task.min_runtime_ticks,
+                missed_deadlines: task.missed_deadlines,
+                max_lateness_ticks: task.max_lateness_ticks,
+                max_poll_ticks: task.max_poll_ticks,
+            }
+        }),
+        executor_stats: core::array::from_fn(|i| {
+            let executor = stats.executor_stats[i];
+            supren_core::cpu_stats::ExecutorTotalStats {
+                core: executor.core,
+                total_cpu_percent: executor.total_cpu_percent,
+                task_ticks: executor.task_ticks,
+                non_task_ticks: executor.non_task_ticks,
+                scheduler_overhead_ticks: executor.scheduler_overhead_ticks,
+                scheduler_overhead_percent: executor.scheduler_overhead_percent,
+            }
+        }),
+    }
 }
