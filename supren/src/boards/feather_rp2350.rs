@@ -219,12 +219,26 @@ extend_registry! {
     }
 }
 
-pub const CORE0_TASK_LEN: usize = 9;
-pub const CORE1_TASK_LEN: usize = 2;
-pub const TOTAL_TASKS: usize = CORE0_TASK_LEN + CORE1_TASK_LEN;
+pub const TOTAL_TASKS: usize = 11;
 pub const TOTAL_CORES: usize = 2;
 
-static mut CORE1_STACK: Stack<4096> = Stack::new();
+// SUPREN: was `Stack<4096>`. Movable Send tasks can run on core1, including
+// DISPLAY, whose game-entry path currently constructs an `ActiveGame` up to
+// ~57 KiB during one poll. Retain room for that temporary, nested render
+// calls, interrupts, and executor frames until game construction is changed
+// to initialize its enum storage in place.
+// A silent stack overflow here (no MPU guard configured) would corrupt
+// adjacent memory unpredictably rather than fault cleanly, which matches
+// the boot-to-boot-random, independent-per-subsystem failures observed:
+// whichever heavy task runs there is whatever gets corrupted. RAM is nowhere near tight enough to excuse 4KB — a
+// release build uses ~235KB of RAM's 512KB, i.e. ~277KB free — so this
+// trades a small, easily-affordable slice of that for a stack big enough
+// that any task in this binary can safely run here. Not a measured figure
+// (no stack-usage profiling tool is wired into this project); a generous,
+// conservative margin chosen specifically because a silent overflow is far
+// worse than spending a bit more RAM. Worth profiling and right-sizing
+// properly later.
+static mut CORE1_STACK: Stack<98304> = Stack::new();
 static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
 // Every candidate instance's interrupt is bound up front. `bind_interrupts!` is a
@@ -459,6 +473,8 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let reset = claim_output!(gpio, d.reset, default 8, Level::High);
 
     // Wrap the pre-configured SM1 with cs/dc/reset + DMA to form PioDisplay.
+    // `init_display()` runs inside boot-pinned `display_task`, serialized
+    // against AUDIO's boot-pinned SD-card init on shared PIO0.
     let dma_ch = dma::Channel::new(p.DMA_CH0, Irqs);
     let disp = PioDisplay::new(disp_sm, dma_ch, dc, cs, reset);
     let inta = claim_input!(gpio, m.inta, default 4, Pull::Up);
@@ -469,39 +485,23 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let rm2_cs = Some(claim_output!(gpio, 10, default 10, Level::High));
     let rm2_reg_on = Some(claim_output!(gpio, 11, default 11, Level::Low));
 
-    spawn_core1(
-        p.CORE1,
-        unsafe { &mut *core::ptr::addr_of_mut!(CORE1_STACK) },
-        move || {
-            let executor = EXECUTOR1.init(Executor::new());
-            executor.run(|spawner| {
-                spawn_all_tasks_core!(
-                    spawner = spawner,
-                    core = 1,
-                    task_count = CORE1_TASK_LEN,
-                    tasks = [
-                        { name = "MAIN_LOOP", task = main_loop_task() },
-                        {
-                            name = "ADC",
-                            task = adc_task(
-                                p.ADC,
-                                p.DMA_CH3,
-                                adc_pin26,
-                                adc_pin27,
-                                adc_pin28,
-                                adc_pin29
-                            )
-                        }
-                    ]
-                );
-            });
-        },
-    );
-
+    // SUPREN: every task is spawned right here, via core0's own Spawner,
+    // entirely BEFORE core1 is started below — including MAIN_LOOP/ADC,
+    // which used to be spawned from inside core1's own closure via a
+    // separate spawn_all_tasks_core! call. Regular (unpinned) tasks get
+    // idle-aware placed across both cores' local run queues at wake time
+    // (see vendored executor's `placement_target`). Non-Send tasks stay
+    // pinned to this executor.
+    //
+    // Spawning everything from one place, to completion, before core1 even
+    // exists removes that race entirely and makes the boot code honestly
+    // reflect the runtime model: core1 is a pure worker for later wakes of
+    // movable tasks. Which physical core actually runs a movable task is
+    // now discovered dynamically (see `task_runtime::trace::core_index_for`
+    // and `TaskHandle::core`) rather than assigned at spawn time.
     spawn_all_tasks_core!(
         spawner = spawner,
-        core = 0,
-        task_count = CORE0_TASK_LEN,
+        task_count = TOTAL_TASKS,
         tasks = [
             {
                 name = "CPU_MONITOR",
@@ -547,7 +547,30 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                     rm2_cs
                 )
             },
+            { name = "MAIN_LOOP", task = main_loop_task() },
+            {
+                name = "ADC",
+                task = adc_task(
+                    p.ADC,
+                    p.DMA_CH3,
+                    adc_pin26,
+                    adc_pin27,
+                    adc_pin28,
+                    adc_pin29
+                )
+            },
         ]
+    );
+
+    // Pure worker: movable Send tasks can be queued here after releasing
+    // their boot pin. Non-Send driver tasks remain on core0.
+    spawn_core1(
+        p.CORE1,
+        unsafe { &mut *core::ptr::addr_of_mut!(CORE1_STACK) },
+        move || {
+            let executor = EXECUTOR1.init(Executor::new());
+            executor.run(|_spawner| {});
+        },
     );
 }
 
@@ -575,10 +598,9 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     crate::tasks::storage::write_boot_mode(supren_core::boot_config::BootMode::Normal).await;
 
     static STORAGE_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("STORAGE", 0);
+        task_runtime::task_handle::TaskHandle::new("STORAGE");
     spawner.spawn(
-        crate::tasks::storage::storage_task(&STORAGE_HANDLE)
-            .expect("Failed to create task"),
+        crate::tasks::storage::storage_task(&STORAGE_HANDLE).expect("Failed to create task"),
     );
 
     // Same SD SPI wiring as the normal audio/file-management path
@@ -603,7 +625,7 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     let sd_cs = Output::new(p.PIN_13, Level::High);
 
     static CDC_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("USB_MSC_CDC", 0);
+        task_runtime::task_handle::TaskHandle::new("USB_MSC_CDC");
     spawner.spawn(
         usb_mass_storage_task(&CDC_HANDLE, p.USB, Irqs, sd_spi, sd_cs)
             .expect("Failed to create task"),
@@ -615,7 +637,7 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     // auto-refresh) must get a fast `Err` rather than hang `dispatch_request`
     // forever waiting on a reply nobody will send.
     static FILE_OP_STUB_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB", 0);
+        task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB");
     spawner.spawn(
         crate::tasks::audio::file_op_stub_task(&FILE_OP_STUB_HANDLE)
             .expect("Failed to create task"),

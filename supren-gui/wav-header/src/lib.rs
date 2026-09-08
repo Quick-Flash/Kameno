@@ -68,7 +68,10 @@ mod tests {
         assert_eq!(riff_len as usize, 36 + pcm.len() * 2);
         assert_eq!(&bytes[8..12], b"WAVE");
         assert_eq!(&bytes[12..16], b"fmt ");
-        assert_eq!(u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]), 16);
+        assert_eq!(
+            u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+            16
+        );
         assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), 1); // PCM
         assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 2); // channels
         assert_eq!(

@@ -69,7 +69,28 @@ pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::
 /// Samples CHANNEL_COUNT ADC channels at TARGET_SAMPLE_RATE_HZ per channel,
 /// then publishes one SAMPLES_PER_AXIS-sample average per channel.
 #[embassy_executor::task]
-pub async fn adc_task(
+#[allow(clippy::manual_async_fn)]
+pub fn adc_task(
+    _handle: &'static TaskHandle,
+    adc_peripheral: Peri<'static, ADC>,
+    dma_peripheral: Peri<'static, DMA_CH3>,
+    pin26: Peri<'static, PIN_26>,
+    pin27: Peri<'static, PIN_27>,
+    pin28: Peri<'static, PIN_28>,
+    pin29: Peri<'static, PIN_29>,
+) -> impl Future<Output = ()> + Send {
+    adc_task_impl(
+        _handle,
+        adc_peripheral,
+        dma_peripheral,
+        pin26,
+        pin27,
+        pin28,
+        pin29,
+    )
+}
+
+async fn adc_task_impl(
     _handle: &'static TaskHandle,
     adc_peripheral: Peri<'static, ADC>,
     dma_peripheral: Peri<'static, DMA_CH3>,
@@ -78,6 +99,9 @@ pub async fn adc_task(
     pin28: Peri<'static, PIN_28>,
     pin29: Peri<'static, PIN_29>,
 ) {
+    // SAFETY: task wrapper return type proves complete future is Send.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+
     // Keep Embassy's ADC setup for peripheral reset and analog pin setup. DMA
     // then runs continuously through the RP2350 PAC because Embassy's public
     // ADC transfer API is finite-buffer only.

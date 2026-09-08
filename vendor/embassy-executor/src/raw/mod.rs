@@ -1,0 +1,978 @@
+//! Raw executor.
+//!
+//! This module exposes "raw" Executor and Task structs for more low level control.
+//!
+//! ## WARNING: here be dragons!
+//!
+//! Using this module requires respecting subtle safety contracts. If you can, prefer using the safe
+//! [executor wrappers](crate::Executor) and the [`embassy_executor::task`](embassy_executor_macros::task) macro, which are fully safe.
+
+mod run_queue;
+
+#[cfg_attr(all(cortex_m, target_has_atomic = "32"), path = "state_atomics_arm.rs")]
+#[cfg_attr(
+    all(not(cortex_m), any(target_has_atomic = "8", target_has_atomic = "32")),
+    path = "state_atomics.rs"
+)]
+#[cfg_attr(
+    not(any(target_has_atomic = "8", target_has_atomic = "32")),
+    path = "state_critical_section.rs"
+)]
+mod state;
+
+#[cfg(feature = "_any_trace")]
+pub mod trace;
+pub(crate) mod util;
+#[cfg_attr(feature = "turbowakers", path = "waker_turbo.rs")]
+mod waker;
+
+#[cfg(feature = "scheduler-deadline")]
+mod deadline;
+
+use core::future::Future;
+use core::marker::PhantomData;
+use core::mem;
+use core::pin::Pin;
+use core::ptr::NonNull;
+#[cfg(not(feature = "platform-avr"))]
+use core::sync::atomic::AtomicPtr;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::task::{Context, Poll, Waker};
+
+#[cfg(feature = "scheduler-deadline")]
+pub(crate) use deadline::Deadline;
+use embassy_executor_timer_queue::TimerQueueItem;
+#[cfg(feature = "platform-avr")]
+use portable_atomic::AtomicPtr;
+
+use self::run_queue::{RunQueue, RunQueueItem};
+use self::state::State;
+use self::util::{SyncUnsafeCell, UninitCell};
+pub use self::waker::task_from_waker;
+use self::waker::try_task_from_waker;
+use super::SpawnToken;
+use crate::{Metadata, SpawnError};
+
+#[unsafe(no_mangle)]
+extern "Rust" fn __embassy_time_queue_item_from_waker(waker: &Waker) -> &'static mut TimerQueueItem {
+    unsafe { task_from_waker(waker).timer_queue_item() }
+}
+
+#[unsafe(no_mangle)]
+extern "Rust" fn __try_embassy_time_queue_item_from_waker(waker: &Waker) -> Option<&'static mut TimerQueueItem> {
+    unsafe { try_task_from_waker(waker).map(|task| task.timer_queue_item()) }
+}
+
+/// Raw task header for use in task pointers.
+///
+/// A task can be in one of the following states:
+///
+/// - Not spawned: the task is ready to spawn.
+/// - `SPAWNED`: the task is currently spawned and may be running.
+/// - `RUN_ENQUEUED`: the task is enqueued to be polled. Note that the task may be `!SPAWNED`.
+///    In this case, the `RUN_ENQUEUED` state will be cleared when the task is next polled, without
+///    polling the task's future.
+///
+/// A task's complete life cycle is as follows:
+///
+/// ```text
+/// ┌────────────┐   ┌────────────────────────┐
+/// │Not spawned │◄─5┤Not spawned|Run enqueued│
+/// │            ├6─►│                        │
+/// └─────┬──────┘   └──────▲─────────────────┘
+///       1                 │
+///       │    ┌────────────┘
+///       │    4
+/// ┌─────▼────┴─────────┐
+/// │Spawned|Run enqueued│
+/// │                    │
+/// └─────┬▲─────────────┘
+///       2│
+///       │3
+/// ┌─────▼┴─────┐
+/// │  Spawned   │
+/// │            │
+/// └────────────┘
+/// ```
+///
+/// Transitions:
+/// - 1: Task is spawned - `AvailableTask::claim -> Executor::spawn`
+/// - 2: During poll - `RunQueue::dequeue_all -> State::run_dequeue`
+/// - 3: Task wakes itself, waker wakes task, or task exits - `Waker::wake -> wake_task -> State::run_enqueue`
+/// - 4: A run-queued task exits - `TaskStorage::poll -> Poll::Ready`
+/// - 5: Task is dequeued. The task's future is not polled, because exiting the task replaces its `poll_fn`.
+/// - 6: A task is waken when it is not spawned - `wake_task -> State::run_enqueue`
+pub(crate) struct TaskHeader {
+    pub(crate) state: State,
+    pub(crate) run_queue_item: RunQueueItem,
+
+    /// SUPREN PATCH: starts `true` for every task and is checked at every
+    /// enqueue (spawn AND wake) to decide which stack a task lands in — see
+    /// `SyncExecutor::enqueue`. A task calls `release_boot_pin()` once it's past
+    /// whatever sensitive, order/timing-dependent hardware setup its first
+    /// poll(s) need to do, to become eligible for real cross-core dispatch.
+    ///
+    /// This exists because "same code, moved outside the task" isn't what
+    /// actually matters for safety here — it's "same *core*, for the
+    /// duration of the sensitive window". Two tasks doing PIO/DMA setup on
+    /// physically different cores at the literal same instant can corrupt
+    /// shared hardware state in a way cooperative single-core interleaving
+    /// never could (a single core executes one instruction at a time, so
+    /// two "concurrent" tasks on it can only ever take turns, never
+    /// literally write a register simultaneously) — confirmed on real
+    /// hardware: DISPLAY's PIO0/SM1 init corrupted against AUDIO's PIO0/SM2
+    /// SD-card init only once both could genuinely run in parallel on two
+    /// cores, despite the exact same code having run safely on a single
+    /// core (via the old AMP-style static dispatch) for the entire rest of
+    /// this project's history.
+    ///
+    /// Defaults `true` (not opt-in) because the race is *at the first poll
+    /// itself* — by the time a task's own code runs at all, the scheduler
+    /// has already committed to some core for that first poll, so a task
+    /// can't retroactively ask to be pinned. Tasks with nothing sensitive
+    /// to protect just call `release_boot_pin()` as their first statement,
+    /// restoring today's free-migration behavior for them immediately.
+    pub(crate) pinned: AtomicBool,
+
+    /// SMP poll ownership. `NOTIFIED` coalesces wakes; `RUNNING` prevents
+    /// another executor from polling this future before current poll ends.
+    poll_state: AtomicU8,
+
+    pub(crate) executor: AtomicPtr<SyncExecutor>,
+    poll_fn: SyncUnsafeCell<Option<unsafe fn(TaskRef)>>,
+
+    /// Integrated timer queue storage. This field should not be accessed outside of the timer queue.
+    pub(crate) timer_queue_item: TimerQueueItem,
+
+    pub(crate) metadata: Metadata,
+
+    #[cfg(feature = "rtos-trace")]
+    all_tasks_next: AtomicPtr<TaskHeader>,
+}
+
+const POLL_STATE_RUNNING: u8 = 1 << 0;
+const POLL_STATE_NOTIFIED: u8 = 1 << 1;
+
+/// SUPREN PATCH: marks the currently-polling task as free to migrate
+/// between cores from now on — see `TaskHeader::pinned`'s doc comment for
+/// why every task starts pinned and must explicitly release itself rather
+/// than the reverse. A task with nothing sensitive to protect should call
+/// this as its very first statement, before doing anything else, to
+/// restore fully dynamic dispatch for itself immediately.
+///
+/// This only ever affects the calling task's own pin state — there is no
+/// way (nor a safety justification) to release a *different* task's pin
+/// from outside it.
+/// # Safety
+///
+/// The calling task's complete future must implement [`Send`]. Releasing
+/// the pin allows later polls to execute on another core.
+pub unsafe fn release_boot_pin() -> impl Future<Output = ()> {
+    core::future::poll_fn(|cx| {
+        let task = task_from_waker(cx.waker());
+        task.header().pinned.store(false, Ordering::Release);
+        core::task::Poll::Ready(())
+    })
+}
+
+/// This is essentially a `&'static TaskStorage<F>` where the type of the future has been erased.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TaskRef {
+    ptr: NonNull<TaskHeader>,
+}
+
+unsafe impl Send for TaskRef where &'static TaskHeader: Send {}
+unsafe impl Sync for TaskRef where &'static TaskHeader: Sync {}
+
+impl TaskRef {
+    fn new<F: Future + 'static>(task: &'static TaskStorage<F>) -> Self {
+        Self {
+            ptr: NonNull::from(task).cast(),
+        }
+    }
+
+    /// Safety: The pointer must have been obtained with `Task::as_ptr`
+    pub(crate) unsafe fn from_ptr(ptr: *const TaskHeader) -> Self {
+        Self {
+            ptr: NonNull::new_unchecked(ptr as *mut TaskHeader),
+        }
+    }
+
+    pub(crate) fn header(self) -> &'static TaskHeader {
+        unsafe { self.ptr.as_ref() }
+    }
+
+    pub(crate) fn metadata(self) -> &'static Metadata {
+        unsafe { &self.ptr.as_ref().metadata }
+    }
+
+    /// Returns a reference to the executor that the task is currently running on.
+    pub unsafe fn executor(self) -> Option<&'static Executor> {
+        let executor = self.header().executor.load(Ordering::Acquire);
+        executor.as_ref().map(|e| Executor::wrap(e))
+    }
+
+    /// Returns a mutable reference to the timer queue item.
+    ///
+    /// Safety
+    ///
+    /// This function must only be called in the context of the integrated timer queue.
+    pub unsafe fn timer_queue_item(mut self) -> &'static mut TimerQueueItem {
+        unsafe { &mut self.ptr.as_mut().timer_queue_item }
+    }
+
+    /// The returned pointer is valid for the entire TaskStorage.
+    pub(crate) fn as_ptr(self) -> *const TaskHeader {
+        self.ptr.as_ptr()
+    }
+
+    /// Returns the task ID.
+    /// This can be used in combination with rtos-trace to match task names with IDs
+    pub fn id(&self) -> u32 {
+        self.as_ptr() as u32
+    }
+}
+
+/// Raw storage in which a task can be spawned.
+///
+/// This struct holds the necessary memory to spawn one task whose future is `F`.
+/// At a given time, the `TaskStorage` may be in spawned or not-spawned state. You
+/// may spawn it with [`TaskStorage::spawn()`], which will fail if it is already spawned.
+///
+/// A `TaskStorage` must live forever, it may not be deallocated even after the task has finished
+/// running. Hence the relevant methods require `&'static self`. It may be reused, however.
+///
+/// Internally, the [embassy_executor::task](embassy_executor_macros::task) macro allocates an array of `TaskStorage`s
+/// in a `static`. The most common reason to use the raw `Task` is to have control of where
+/// the memory for the task is allocated: on the stack, or on the heap with e.g. `Box::leak`, etc.
+
+// repr(C) is needed to guarantee that the Task is located at offset 0
+// This makes it safe to cast between TaskHeader and TaskStorage pointers.
+#[repr(C)]
+pub struct TaskStorage<F: Future + 'static> {
+    raw: TaskHeader,
+    future: UninitCell<F>, // Valid if STATE_SPAWNED
+}
+
+unsafe fn poll_exited(_p: TaskRef) {
+    // Nothing to do, the task is already !SPAWNED and dequeued.
+}
+
+impl<F: Future + 'static> TaskStorage<F> {
+    const NEW: Self = Self::new();
+
+    /// Create a new TaskStorage, in not-spawned state.
+    pub const fn new() -> Self {
+        Self {
+            raw: TaskHeader {
+                state: State::new(),
+                run_queue_item: RunQueueItem::new(),
+                pinned: AtomicBool::new(true),
+                poll_state: AtomicU8::new(0),
+                executor: AtomicPtr::new(core::ptr::null_mut()),
+                // Note: this is lazily initialized so that a static `TaskStorage` will go in `.bss`
+                poll_fn: SyncUnsafeCell::new(None),
+
+                timer_queue_item: TimerQueueItem::new(),
+                metadata: Metadata::new(),
+                #[cfg(feature = "rtos-trace")]
+                all_tasks_next: AtomicPtr::new(core::ptr::null_mut()),
+            },
+            future: UninitCell::uninit(),
+        }
+    }
+
+    /// Try to spawn the task.
+    ///
+    /// The `future` closure constructs the future. It's only called if spawning is
+    /// actually possible. It is a closure instead of a simple `future: F` param to ensure
+    /// the future is constructed in-place, avoiding a temporary copy in the stack thanks to
+    /// NRVO optimizations.
+    ///
+    /// This function will fail if the task is already spawned and has not finished running.
+    /// In this case, the error is delayed: a "poisoned" SpawnToken is returned, which will
+    /// cause [`Spawner::spawn()`](super::Spawner::spawn) to return the error.
+    ///
+    /// Once the task has finished running, you may spawn it again. It is allowed to spawn it
+    /// on a different executor.
+    pub fn spawn(&'static self, future: impl FnOnce() -> F) -> Result<SpawnToken<impl Sized>, SpawnError> {
+        let task = AvailableTask::claim(self);
+        match task {
+            Some(task) => Ok(task.initialize(future)),
+            None => Err(SpawnError::Busy),
+        }
+    }
+
+    unsafe fn poll(p: TaskRef) {
+        let this = &*p.as_ptr().cast::<TaskStorage<F>>();
+
+        let future = Pin::new_unchecked(this.future.as_mut());
+        let waker = waker::from_task(p);
+        let mut cx = Context::from_waker(&waker);
+        match future.poll(&mut cx) {
+            Poll::Ready(_) => {
+                #[cfg(feature = "_any_trace")]
+                let exec_ptr: *const SyncExecutor = this.raw.executor.load(Ordering::Relaxed);
+
+                // As the future has finished and this function will not be called
+                // again, we can safely drop the future here.
+                this.future.drop_in_place();
+
+                // We replace the poll_fn with a despawn function, so that the task is cleaned up
+                // when the executor polls it next.
+                this.raw.poll_fn.set(Some(poll_exited));
+
+                // Make sure we despawn last, so that other threads can only spawn the task
+                // after we're done with it.
+                this.raw.state.despawn();
+
+                #[cfg(feature = "_any_trace")]
+                trace::task_end(exec_ptr, &p);
+            }
+            Poll::Pending => {}
+        }
+
+        // the compiler is emitting a virtual call for waker drop, but we know
+        // it's a noop for our waker.
+        mem::forget(waker);
+    }
+
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    fn _assert_sync(self) {
+        fn assert_sync<T: Sync>(_: T) {}
+
+        assert_sync(self)
+    }
+}
+
+/// An uninitialized [`TaskStorage`].
+pub struct AvailableTask<F: Future + 'static> {
+    task: &'static TaskStorage<F>,
+}
+
+impl<F: Future + 'static> AvailableTask<F> {
+    /// Try to claim a [`TaskStorage`].
+    ///
+    /// This function returns `None` if a task has already been spawned and has not finished running.
+    pub fn claim(task: &'static TaskStorage<F>) -> Option<Self> {
+        task.raw.state.spawn().then(|| Self { task })
+    }
+
+    fn initialize_impl<S>(self, future: impl FnOnce() -> F) -> SpawnToken<S> {
+        unsafe {
+            self.task.raw.metadata.reset();
+            self.task
+                .raw
+                .poll_state
+                .store(POLL_STATE_NOTIFIED, Ordering::Relaxed);
+            self.task.raw.poll_fn.set(Some(TaskStorage::<F>::poll));
+            self.task.future.write_in_place(future);
+
+            let task = TaskRef::new(self.task);
+
+            SpawnToken::new(task)
+        }
+    }
+
+    /// Initialize the [`TaskStorage`] to run the given future.
+    pub fn initialize(self, future: impl FnOnce() -> F) -> SpawnToken<F> {
+        self.initialize_impl::<F>(future)
+    }
+
+    /// Initialize the [`TaskStorage`] to run the given future.
+    ///
+    /// # Safety
+    ///
+    /// `future` must be a closure of the form `move || my_async_fn(args)`, where `my_async_fn`
+    /// is an `async fn`, NOT a hand-written `Future`.
+    #[doc(hidden)]
+    pub unsafe fn __initialize_async_fn<FutFn>(self, future: impl FnOnce() -> F) -> SpawnToken<FutFn> {
+        // When send-spawning a task, we construct the future in this thread, and effectively
+        // "send" it to the executor thread by enqueuing it in its queue. Therefore, in theory,
+        // send-spawning should require the future `F` to be `Send`.
+        //
+        // The problem is this is more restrictive than needed. Once the future is executing,
+        // it is never sent to another thread. It is only sent when spawning. It should be
+        // enough for the task's arguments to be Send. (and in practice it's super easy to
+        // accidentally make your futures !Send, for example by holding an `Rc` or a `&RefCell` across an `.await`.)
+        //
+        // We can do it by sending the task args and constructing the future in the executor thread
+        // on first poll. However, this cannot be done in-place, so it'll waste stack space for a copy
+        // of the args.
+        //
+        // Luckily, an `async fn` future contains just the args when freshly constructed. So, if the
+        // args are Send, it's OK to send a !Send future, as long as we do it before first polling it.
+        //
+        // (Note: this is how the generators are implemented today, it's not officially guaranteed yet,
+        // but it's possible it'll be guaranteed in the future. See zulip thread:
+        // https://rust-lang.zulipchat.com/#narrow/stream/187312-wg-async/topic/.22only.20before.20poll.22.20Send.20futures )
+        //
+        // The `FutFn` captures all the args, so if it's Send, the task can be send-spawned.
+        // This is why we return `SpawnToken<FutFn>` below.
+        //
+        // This ONLY holds for `async fn` futures. The other `spawn` methods can be called directly
+        // by the user, with arbitrary hand-implemented futures. This is why these return `SpawnToken<F>`.
+        self.initialize_impl::<FutFn>(future)
+    }
+}
+
+/// Raw storage that can hold up to N tasks of the same type.
+///
+/// This is essentially a `[TaskStorage<F>; N]`.
+pub struct TaskPool<F: Future + 'static, const N: usize> {
+    pool: [TaskStorage<F>; N],
+}
+
+impl<F: Future + 'static, const N: usize> TaskPool<F, N> {
+    /// Create a new TaskPool, with all tasks in non-spawned state.
+    pub const fn new() -> Self {
+        Self {
+            pool: [TaskStorage::NEW; N],
+        }
+    }
+
+    fn spawn_impl<T>(&'static self, future: impl FnOnce() -> F) -> Result<SpawnToken<T>, SpawnError> {
+        match self.pool.iter().find_map(AvailableTask::claim) {
+            Some(task) => Ok(task.initialize_impl::<T>(future)),
+            None => Err(SpawnError::Busy),
+        }
+    }
+
+    /// Try to spawn a task in the pool.
+    ///
+    /// See [`TaskStorage::spawn()`] for details.
+    ///
+    /// This will loop over the pool and spawn the task in the first storage that
+    /// is currently free. If none is free, a "poisoned" SpawnToken is returned,
+    /// which will cause [`Spawner::spawn()`](super::Spawner::spawn) to return the error.
+    pub fn spawn(&'static self, future: impl FnOnce() -> F) -> Result<SpawnToken<impl Sized>, SpawnError> {
+        self.spawn_impl::<F>(future)
+    }
+
+    /// Like spawn(), but allows the task to be send-spawned if the args are Send even if
+    /// the future is !Send.
+    ///
+    /// Not covered by semver guarantees. DO NOT call this directly. Intended to be used
+    /// by the Embassy macros ONLY.
+    ///
+    /// SAFETY: `future` must be a closure of the form `move || my_async_fn(args)`, where `my_async_fn`
+    /// is an `async fn`, NOT a hand-written `Future`.
+    #[doc(hidden)]
+    pub unsafe fn _spawn_async_fn<FutFn>(&'static self, future: FutFn) -> Result<SpawnToken<impl Sized>, SpawnError>
+    where
+        FutFn: FnOnce() -> F,
+    {
+        // See the comment in AvailableTask::__initialize_async_fn for explanation.
+        self.spawn_impl::<FutFn>(future)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Pender(*mut ());
+
+unsafe impl Send for Pender {}
+unsafe impl Sync for Pender {}
+
+impl Pender {
+    pub(crate) fn pend(self) {
+        unsafe extern "Rust" {
+            fn __pender(context: *mut ());
+        }
+        unsafe { __pender(self.0) };
+    }
+}
+
+/// SUPREN PATCH: cross-executor idle-wake coordination, plus executor
+/// discovery for round-robin placement. Replaces the old
+/// "pend self if the queue was empty" logic — every enqueue now targets a
+/// specific executor (see `SyncExecutor::enqueue`), and this table tracks
+/// that target's idle state. A self-registering table (claim-on-first-sight by
+/// address) rather than a fixed per-core slot, matching how this
+/// project's own `task-runtime` crate tracks per-executor stats —
+/// `MAX_EXECUTORS` comfortably covers real hardware (this project has
+/// exactly 2) with room to spare.
+const MAX_EXECUTORS: usize = 4;
+
+struct IdleSlot {
+    executor: AtomicPtr<SyncExecutor>,
+    idle: AtomicBool,
+    /// True only while this executor is inside one task's poll. Peer may
+    /// steal queued migratable work only during this explicit busy window.
+    polling_task: AtomicBool,
+}
+
+impl IdleSlot {
+    const fn new() -> Self {
+        Self {
+            executor: AtomicPtr::new(core::ptr::null_mut()),
+            idle: AtomicBool::new(false),
+            polling_task: AtomicBool::new(false),
+        }
+    }
+}
+
+static IDLE_TABLE: [IdleSlot; MAX_EXECUTORS] = [const { IdleSlot::new() }; MAX_EXECUTORS];
+
+/// SUPREN TEMP DIAGNOSTIC: snapshot of the idle-wake table's current state
+/// — which executor address (0 = unregistered) sits at each slot, and
+/// whether it's currently marked idle. Used to find out empirically
+/// whether core1 has ever registered itself (slot 1's address becomes
+/// non-zero the moment its `poll()` first runs) and whether it's ever
+/// caught not-idle (meaning it actually ran something). Remove once the
+/// "core1 never gets work" investigation is done.
+pub fn diag_idle_table() -> [(u32, bool); MAX_EXECUTORS] {
+    core::array::from_fn(|i| {
+        let slot = &IDLE_TABLE[i];
+        (
+            slot.executor.load(Ordering::Relaxed) as u32,
+            slot.idle.load(Ordering::Relaxed),
+        )
+    })
+}
+
+fn idle_slot_for(executor: *const SyncExecutor) -> &'static IdleSlot {
+    let ptr = executor.cast_mut();
+    for slot in IDLE_TABLE.iter() {
+        let current = slot.executor.load(Ordering::Relaxed);
+        if current == ptr {
+            return slot;
+        }
+        if current.is_null()
+            && slot
+                .executor
+                .compare_exchange(core::ptr::null_mut(), ptr, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            return slot;
+        }
+    }
+    // Genuinely unreachable for any real system: far more executors than
+    // physical cores would ever exist. Panicking is preferable to silently
+    // leaving an executor nobody can ever wake.
+    panic!("too many executors for the SMP idle-wake table (MAX_EXECUTORS = {})", MAX_EXECUTORS);
+}
+
+/// Marks `executor` idle. Must be called, in order, before the final
+/// race-safe recheck in `SyncExecutor::poll` — see that function's doc
+/// comment for why the ordering matters.
+fn mark_idle(executor: &'static SyncExecutor) {
+    idle_slot_for(executor as *const SyncExecutor).idle.store(true, Ordering::Release);
+}
+
+/// Clears `executor`'s idle flag. Must be called immediately after waking
+/// from `wfe` (by the arch layer, e.g. `platform/cortex_m.rs`) — a woken
+/// executor is by definition no longer idle, regardless of *why* it woke
+/// (a real pend, or any other event/interrupt).
+pub(crate) fn clear_idle(executor: &'static SyncExecutor) {
+    idle_slot_for(executor as *const SyncExecutor).idle.store(false, Ordering::Release);
+}
+
+/// Wakes exactly one executor if it's idle — every enqueue now targets a
+/// specific executor (its own pinned stack, or whichever executor
+/// placement picked for a local-stack push — see `placement_target`
+/// and `SyncExecutor::enqueue`), so there's no need to broadcast to every
+/// idle peer the way an earlier, single-shared-queue iteration of this
+/// design did.
+fn wake_idle(executor: &'static SyncExecutor) {
+    let slot = idle_slot_for(executor as *const SyncExecutor);
+    if slot.idle.swap(false, Ordering::AcqRel) {
+        executor.pender.pend();
+    }
+}
+
+fn set_polling_task(executor: &'static SyncExecutor, polling: bool) {
+    idle_slot_for(executor as *const SyncExecutor)
+        .polling_task
+        .store(polling, Ordering::Release);
+}
+
+/// Picks executor for newly-woken migratable task. Keep last executor when
+/// it is idle, preserving cache and hardware locality. Spill to idle peer
+/// only when last executor is active or already has queued work. If neither
+/// is idle, keep affinity; no reliable queue-depth signal exists.
+///
+/// Idle state is only hint and may change after load. Queue ownership plus
+/// wake protocol keeps stale choices safe.
+///
+/// Only first two slots matter because RP2350 has two cores. Before core1
+/// registers, use available executor or fallback.
+fn placement_target(fallback: &'static SyncExecutor) -> &'static SyncExecutor {
+    let ptr0 = IDLE_TABLE[0].executor.load(Ordering::Acquire);
+    let ptr1 = IDLE_TABLE[1].executor.load(Ordering::Acquire);
+    let fallback_ptr = (fallback as *const SyncExecutor).cast_mut();
+    let idle0 = !ptr0.is_null() && IDLE_TABLE[0].idle.load(Ordering::Acquire);
+    let idle1 = !ptr1.is_null() && IDLE_TABLE[1].idle.load(Ordering::Acquire);
+
+    if (ptr0 == fallback_ptr && idle0) || (ptr1 == fallback_ptr && idle1) {
+        return fallback;
+    }
+
+    let peer = if idle0 && ptr0 != fallback_ptr {
+        ptr0
+    } else if idle1 && ptr1 != fallback_ptr {
+        ptr1
+    } else {
+        return fallback;
+    };
+
+    // SAFETY: pointer came from registered live static executor.
+    unsafe { &*peer }
+}
+
+pub(crate) struct SyncExecutor {
+    run_queue: RunQueue,
+    pender: Pender,
+}
+
+impl SyncExecutor {
+    pub(crate) fn new(pender: Pender) -> Self {
+        Self {
+            run_queue: RunQueue::new(),
+            pender,
+        }
+    }
+
+    /// Enqueue a task in the task queue
+    ///
+    /// # Safety
+    /// - `task` must be a valid pointer to a spawned task.
+    /// - `task` must be set up to run in this executor.
+    /// - `task` must NOT be already enqueued (in this executor or another one).
+    #[inline(always)]
+    unsafe fn enqueue(&'static self, task: TaskRef, l: state::Token) {
+        #[cfg(feature = "_any_trace")]
+        trace::task_ready_begin(self, &task);
+
+        // SUPREN PATCH: still-pinned tasks (see `TaskHeader::pinned`) go
+        // into `self`'s own pinned stack — `self` here is always the
+        // task's home executor (set once at spawn, never changed by a
+        // later wake), which is always core0 since every task spawns via
+        // core0's `Spawner`, so this is exactly the one stack core0's own
+        // `poll()` drains and nothing else ever looks at. Wake exactly
+        // `self`, since only `self` could possibly service it.
+        if task.header().pinned.load(Ordering::Acquire) {
+            unsafe { self.run_queue.enqueue_pinned(task, l) };
+            wake_idle(self);
+            return;
+        }
+
+        // Unpinned: idle-aware placement into *some* executor's `local`
+        // stack (not necessarily `self`'s own). Wake exactly target; only
+        // that executor polls this stack. Cross-queue stealing stays
+        // disabled because it lets IRQ-favored core0 consume work before
+        // core1 wakes.
+        let target = placement_target(self);
+        unsafe { target.run_queue.enqueue_local(task, l) };
+        wake_idle(target);
+    }
+
+    pub(super) unsafe fn spawn(&'static self, task: TaskRef) {
+        task.header()
+            .executor
+            .store((self as *const Self).cast_mut(), Ordering::Release);
+
+        #[cfg(feature = "_any_trace")]
+        trace::task_new(self, &task);
+
+        state::locked(|l| {
+            self.enqueue(task, l);
+        })
+    }
+
+    /// SUPREN PATCH: runs one task, with tracing — factored out since
+    /// `poll` below now has two call sites for this (the main drain loop,
+    /// and the race-window recheck after marking idle).
+    #[inline(always)]
+    unsafe fn run_one(&'static self, p: TaskRef) {
+        let task = p.header();
+
+        let previous = task.poll_state.swap(POLL_STATE_RUNNING, Ordering::AcqRel);
+        if previous & POLL_STATE_RUNNING != 0 {
+            // Defensive fallback. Normal wake routing never queues a running
+            // task, but preserve its pending notification if one appears.
+            task.poll_state
+                .fetch_or(POLL_STATE_NOTIFIED, Ordering::Release);
+            return;
+        }
+
+        // A migratable task belongs to the executor currently polling it.
+        // This keeps `Spawner::for_current_executor`, no-pend wakes, and
+        // completion tracing tied to the physical worker running the task.
+        task.executor
+            .store((self as *const Self).cast_mut(), Ordering::Release);
+
+        // Advertise bounded steal window only after this executor has
+        // claimed actual task work. Merely waking or entering `poll()` is
+        // not enough; that distinction prevents fast core0 from stealing
+        // core1's queue before core1 gets its first scheduling chance.
+        set_polling_task(self, true);
+
+        #[cfg(feature = "_any_trace")]
+        trace::task_exec_begin(self, &p);
+
+        task.poll_fn.get().unwrap_unchecked()(p);
+
+        #[cfg(feature = "_any_trace")]
+        trace::task_exec_end(self, &p);
+
+        set_polling_task(self, false);
+
+        let previous = task
+            .poll_state
+            .fetch_and(!POLL_STATE_RUNNING, Ordering::AcqRel);
+        if previous & POLL_STATE_NOTIFIED != 0 {
+            // Wake arrived during poll. Queue only after poll relinquishes
+            // ownership, preventing simultaneous polls on two cores.
+            task.state.run_enqueue(|l| unsafe { self.enqueue(p, l) });
+        }
+    }
+
+    /// SUPREN PATCH: runs everything currently in `self`'s own queues —
+    /// its pinned stack and its own `local` stack. It does not touch another
+    /// executor's queue.
+    unsafe fn drain_own(&'static self) -> bool {
+        let mut ran = self.run_queue.dequeue_all_pinned(|taskref| unsafe { self.run_one(taskref) });
+
+        if self.run_queue.dequeue_all_local(|taskref| unsafe { self.run_one(taskref) }) {
+            ran = true;
+        }
+
+        ran
+    }
+
+    /// Steal migratable work only from peer currently stuck inside a task
+    /// poll. Never touches pinned queue. Sleeping, waking, and between-task
+    /// peers are not eligible, preventing IRQ-favored core0 starvation.
+    unsafe fn steal_from_polling_peer(&'static self) -> bool {
+        let self_ptr = (self as *const SyncExecutor).cast_mut();
+
+        for slot in IDLE_TABLE.iter().take(2) {
+            let peer_ptr = slot.executor.load(Ordering::Acquire);
+            if peer_ptr.is_null()
+                || peer_ptr == self_ptr
+                || !slot.polling_task.load(Ordering::Acquire)
+            {
+                continue;
+            }
+
+            // SAFETY: registered executor is static. Local transfer stack
+            // supports concurrent producer/consumer take. `run_one` still
+            // enforces exclusive poll ownership per task.
+            let peer = unsafe { &*peer_ptr };
+            if peer
+                .run_queue
+                .dequeue_all_local(|taskref| unsafe { self.run_one(taskref) })
+            {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// # Safety
+    ///
+    /// Same as [`Executor::poll`], plus you must only call this on the thread this executor was created.
+    ///
+    /// Returns `true` if it's safe for the caller to actually sleep (`wfe`)
+    /// — in which case this executor has been marked idle (via
+    /// `mark_idle`), and the caller MUST call `clear_idle(self)` immediately
+    /// after waking, before calling `poll` again. Returns `false` if a task
+    /// was found and run during the idle-recheck below; the caller should
+    /// just call `poll` again immediately rather than sleep.
+    ///
+    /// SUPREN PATCH: executor drains own queues first. Stealing is allowed
+    /// only while peer is already polling another task; sleeping or merely
+    /// waking peer retains its queue and cannot be starved by IRQ-favored
+    /// core0.
+    ///
+    /// The mark-then-recheck sequence closes the classic missed-wakeup
+    /// race: if `mark_idle` happened *after* checking one last time, a task
+    /// enqueued in the gap between that check and the mark would see this
+    /// executor not-yet-idle (so its enqueue's `wake_idle` wouldn't wake
+    /// it) while this executor is about to sleep anyway — a task stuck
+    /// forever with nothing left to wake it. Marking idle *first*, then
+    /// checking its own queues again guarantees
+    /// anything that arrived from that point on is caught either by the
+    /// enqueuing `wake_idle` (sees the flag already set) or by this
+    /// recheck (if it arrived just before that).
+    pub(crate) unsafe fn poll(&'static self) -> bool {
+        #[cfg(feature = "_any_trace")]
+        trace::poll_start(self);
+
+        loop {
+            while unsafe { self.drain_own() } {}
+
+            // Own work exhausted. Rescue work queued behind peer's current
+            // long cooperative poll before sleeping.
+            if unsafe { self.steal_from_polling_peer() } {
+                continue;
+            }
+
+            mark_idle(self);
+
+            let found_own = unsafe { self.drain_own() };
+
+            if found_own {
+                clear_idle(self);
+                continue;
+            }
+
+            break;
+        }
+
+        #[cfg(feature = "_any_trace")]
+        trace::executor_idle(self);
+
+        true
+    }
+}
+
+/// Raw executor.
+///
+/// This is the core of the Embassy executor. It is low-level, requiring manual
+/// handling of wakeups and task polling. If you can, prefer using one of the
+/// [higher level executors](crate::Executor).
+///
+/// The raw executor leaves it up to you to handle wakeups and scheduling:
+///
+/// - To get the executor to do work, call `poll()`. This will poll all queued tasks (all tasks
+///   that "want to run").
+/// - You must supply a pender function, as shown below. The executor will call it to notify you
+///   it has work to do. You must arrange for `poll()` to be called as soon as possible.
+/// - Enabling `arch-xx` features will define a pender function for you. This means that you
+///   are limited to using the executors provided to you by the architecture/platform
+///   implementation. If you need a different executor, you must not enable `arch-xx` features.
+///
+/// The pender can be called from *any* context: any thread, any interrupt priority
+/// level, etc. It may be called synchronously from any `Executor` method call as well.
+/// You must deal with this correctly.
+///
+/// In particular, you must NOT call `poll` directly from the pender callback, as this violates
+/// the requirement for `poll` to not be called reentrantly.
+///
+/// The pender function must be exported with the name `__pender` and have the following signature:
+///
+/// ```rust
+/// #[unsafe(export_name = "__pender")]
+/// fn pender(context: *mut ()) {
+///    // schedule `poll()` to be called
+/// }
+/// ```
+///
+/// The `context` argument is a piece of arbitrary data the executor will pass to the pender.
+/// You can set the `context` when calling [`Executor::new()`]. You can use it to, for example,
+/// differentiate between executors, or to pass a pointer to a callback that should be called.
+#[repr(transparent)]
+pub struct Executor {
+    pub(crate) inner: SyncExecutor,
+
+    _not_sync: PhantomData<*mut ()>,
+}
+
+impl Executor {
+    pub(crate) unsafe fn wrap(inner: &SyncExecutor) -> &Self {
+        mem::transmute(inner)
+    }
+
+    /// Create a new executor.
+    ///
+    /// When the executor has work to do, it will call the pender function and pass `context` to it.
+    ///
+    /// See [`Executor`] docs for details on the pender.
+    pub fn new(context: *mut ()) -> Self {
+        Self {
+            inner: SyncExecutor::new(Pender(context)),
+            _not_sync: PhantomData,
+        }
+    }
+
+    /// Spawn a task in this executor.
+    ///
+    /// # Safety
+    ///
+    /// `task` must be a valid pointer to an initialized but not-already-spawned task.
+    ///
+    /// It is OK to use `unsafe` to call this from a thread that's not the executor thread.
+    /// In this case, the task's Future must be Send. This is because this is effectively
+    /// sending the task to the executor thread.
+    pub(super) unsafe fn spawn(&'static self, task: TaskRef) {
+        self.inner.spawn(task)
+    }
+
+    /// Poll all queued tasks in this executor.
+    ///
+    /// This loops over all tasks that are queued to be polled (i.e. they're
+    /// freshly spawned or they've been woken). Other tasks are not polled.
+    ///
+    /// You must call `poll` after receiving a call to the pender. It is OK
+    /// to call `poll` even when not requested by the pender, but it wastes
+    /// energy.
+    ///
+    /// # Safety
+    ///
+    /// You must NOT call `poll` reentrantly on the same executor.
+    ///
+    /// In particular, note that `poll` may call the pender synchronously. Therefore, you
+    /// must NOT directly call `poll()` from the pender callback. Instead, the callback has to
+    /// somehow schedule for `poll()` to be called later, at a time you know for sure there's
+    /// no `poll()` already running.
+    /// SUPREN PATCH: now returns whether the caller may safely sleep — see
+    /// `SyncExecutor::poll`'s doc comment for the full contract, including
+    /// the required `clear_idle()` call after waking.
+    pub unsafe fn poll(&'static self) -> bool {
+        self.inner.poll()
+    }
+
+    /// SUPREN PATCH: must be called by the arch layer immediately after
+    /// waking from sleep (e.g. `wfe`), before calling `poll` again — see
+    /// `SyncExecutor::poll`'s doc comment.
+    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+    pub(crate) fn clear_idle(&'static self) {
+        clear_idle(&self.inner);
+    }
+
+    /// Get a spawner that spawns tasks in this executor.
+    ///
+    /// It is OK to call this method multiple times to obtain multiple
+    /// `Spawner`s. You may also copy `Spawner`s.
+    pub fn spawner(&'static self) -> super::Spawner {
+        super::Spawner::new(self)
+    }
+
+    /// Get a unique ID for this Executor.
+    pub fn id(&'static self) -> usize {
+        &self.inner as *const SyncExecutor as usize
+    }
+}
+
+/// Wake a task by `TaskRef`.
+///
+/// You can obtain a `TaskRef` from a `Waker` using [`task_from_waker`].
+pub fn wake_task(task: TaskRef) {
+    let header = task.header();
+    let previous = header
+        .poll_state
+        .fetch_or(POLL_STATE_NOTIFIED, Ordering::AcqRel);
+
+    // Already queued, or currently running. Running executor consumes
+    // notification after its poll returns.
+    if previous & (POLL_STATE_RUNNING | POLL_STATE_NOTIFIED) != 0 {
+        return;
+    }
+
+    header.state.run_enqueue(|l| unsafe {
+        let executor = header.executor.load(Ordering::Acquire).as_ref().unwrap_unchecked();
+        executor.enqueue(task, l);
+    });
+}
+
+/// Wake a task by `TaskRef` without calling pend.
+///
+/// You can obtain a `TaskRef` from a `Waker` using [`task_from_waker`].
+pub fn wake_task_no_pend(task: TaskRef) {
+    // SMP ownership handoff needs same notification protocol. Extra pend is
+    // harmless and avoids stranding work on a different executor.
+    wake_task(task);
+}

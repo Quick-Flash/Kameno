@@ -32,7 +32,11 @@ pub fn log_sd_error(error: sdspi::Error) {
             defmt::error!("Audio BFF SD error: register {}", value);
         }
         sdspi::Error::CrcMismatch(card, calculated) => {
-            defmt::error!("Audio BFF SD error: CRC mismatch {} != {}", card, calculated);
+            defmt::error!(
+                "Audio BFF SD error: CRC mismatch {} != {}",
+                card,
+                calculated
+            );
         }
         sdspi::Error::NotInitialized => defmt::error!("Audio BFF SD error: not initialized"),
         sdspi::Error::WriteError => defmt::error!("Audio BFF SD error: write"),

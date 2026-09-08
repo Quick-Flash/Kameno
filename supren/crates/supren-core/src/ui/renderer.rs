@@ -505,7 +505,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let changed = now_playing.status != self.now_playing.status
             || now_playing.shuffle != self.now_playing.shuffle
             || now_playing.name_len != self.now_playing.name_len
-            || now_playing.name[..now_playing.name_len] != self.now_playing.name[..self.now_playing.name_len];
+            || now_playing.name[..now_playing.name_len]
+                != self.now_playing.name[..self.now_playing.name_len];
         self.now_playing = now_playing;
         if changed {
             self.now_playing_dirty = true;
@@ -664,7 +665,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.menu_system.goto_page(MenuState::GamePlay);
                 }
             }
-            (MenuState::Music, MenuAction::FocusTrigger) if self.music_view == MusicView::Browse => {
+            (MenuState::Music, MenuAction::FocusTrigger)
+                if self.music_view == MusicView::Browse =>
+            {
                 let idx = self.menu_anim.selected();
                 let back_idx = self.music_track_count + 1;
                 let shuffle_all_idx = self.music_track_count;
@@ -881,9 +884,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         if count == 0 {
             return PlaybackCommand::ShuffleNext;
         }
-        let current_idx = (0..count).find(|&i| {
-            self.music_track_names[i][..self.music_track_lens[i] as usize] == *current
-        });
+        let current_idx = (0..count)
+            .find(|&i| self.music_track_names[i][..self.music_track_lens[i] as usize] == *current);
         let next_idx = match current_idx {
             Some(i) => (i + 1) % count,
             None => 0,
@@ -963,7 +965,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
-    pub fn update_stick_values(&mut self, values: [u16; 4], normalized: [f32; 4], now_ms: u64) {
+    pub fn update_stick_values(
+        &mut self,
+        values: [u16; 4],
+        normalized: [f32; 4],
+        now_ms: u64,
+    ) -> bool {
         self.stick_values = values;
         self.stick_normalized = normalized;
         if now_ms.saturating_sub(self.last_stick_trail_ms) >= 16 {
@@ -987,9 +994,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         if let Some(ref mut wizard) = self.calib_wizard {
             wizard.update_sticks(values, now_ms);
         }
-        if matches!(self.menu_system.current_page, MenuState::StickInputs) {
-            self.buffer_page_kind = None;
-        }
+
+        matches!(self.menu_system.current_page, MenuState::StickInputs)
     }
 
     pub fn update(&mut self, startup_time_ms: u64, now_ms: u64) {
@@ -1149,7 +1155,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     &mut self.glyph_cache,
                     self.stick_values,
                     self.stick_normalized,
-                    self.stick_trails,
+                    &self.stick_trails,
                     window_y0,
                     window_height,
                 );
@@ -1343,7 +1349,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
         let animating = matches!(
             self.menu_system.current_page,
-            MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect
+            MenuState::Menu
+                | MenuState::Settings
+                | MenuState::Games
+                | MenuState::ProfileSelect
                 | MenuState::SettingsGroup(_)
         ) && self.menu_anim.is_animating();
         if animating {
@@ -1417,9 +1426,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     .unwrap_or((0, DISPLAY_HEIGHT))
             }
             MenuState::About => (title_y0, title_y1),
-            MenuState::MainMenu | MenuState::RawInputs | MenuState::StickInputs => {
-                (0, DISPLAY_HEIGHT)
-            }
+            MenuState::StickInputs => return stick_inputs::dirty_regions(),
+            MenuState::MainMenu | MenuState::RawInputs => (0, DISPLAY_HEIGHT),
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
                 let selected = self.menu_anim.selected();
                 let (pos, bounce) = self.menu_anim.positions_scaled();
@@ -1588,7 +1596,9 @@ mod music_tests {
         r
     }
 
-    fn play_path(command: PlaybackCommand) -> ([u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN], usize) {
+    fn play_path(
+        command: PlaybackCommand,
+    ) -> ([u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN], usize) {
         match command {
             PlaybackCommand::Play { path, path_len, .. } => (path, path_len),
             _ => panic!("expected Play"),

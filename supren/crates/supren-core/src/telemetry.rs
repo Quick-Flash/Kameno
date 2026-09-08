@@ -11,6 +11,11 @@ pub struct SystemTelemetry {
     pub cpu0_load_x10: AtomicU32,
     /// Core 1 total CPU load, scaled ×10.
     pub cpu1_load_x10: AtomicU32,
+    /// Core 0 scheduler-overhead share of `cpu0_load_x10`'s remainder
+    /// (time in the scheduler's own dispatch step, not any task) — scaled ×10.
+    pub scheduler0_overhead_x10: AtomicU32,
+    /// Core 1 scheduler-overhead, scaled ×10.
+    pub scheduler1_overhead_x10: AtomicU32,
 }
 
 impl SystemTelemetry {
@@ -20,6 +25,8 @@ impl SystemTelemetry {
             frame_count: AtomicU32::new(0),
             cpu0_load_x10: AtomicU32::new(0),
             cpu1_load_x10: AtomicU32::new(0),
+            scheduler0_overhead_x10: AtomicU32::new(0),
+            scheduler1_overhead_x10: AtomicU32::new(0),
         }
     }
 
@@ -39,6 +46,14 @@ impl SystemTelemetry {
         self.cpu1_load_x10.load(Ordering::Relaxed)
     }
 
+    pub fn scheduler0_overhead_x10(&self) -> u32 {
+        self.scheduler0_overhead_x10.load(Ordering::Relaxed)
+    }
+
+    pub fn scheduler1_overhead_x10(&self) -> u32 {
+        self.scheduler1_overhead_x10.load(Ordering::Relaxed)
+    }
+
     /// Update CPU load from the cpu_monitor snapshot. `core0_pct` and
     /// `core1_pct` are the `total_cpu_percent` values from `ExecutorTotalStats`.
     pub fn set_cpu_load(&self, core0_pct: f32, core1_pct: f32) {
@@ -47,6 +62,20 @@ impl SystemTelemetry {
             Ordering::Relaxed,
         );
         self.cpu1_load_x10.store(
+            (core1_pct.clamp(0.0, 100.0) * 10.0) as u32,
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Update scheduler-overhead share from the cpu_monitor snapshot.
+    /// `core0_pct`/`core1_pct` are `scheduler_overhead_percent` from
+    /// `ExecutorTotalStats`.
+    pub fn set_scheduler_overhead(&self, core0_pct: f32, core1_pct: f32) {
+        self.scheduler0_overhead_x10.store(
+            (core0_pct.clamp(0.0, 100.0) * 10.0) as u32,
+            Ordering::Relaxed,
+        );
+        self.scheduler1_overhead_x10.store(
             (core1_pct.clamp(0.0, 100.0) * 10.0) as u32,
             Ordering::Relaxed,
         );

@@ -5,8 +5,8 @@
 //! UI version of `main_menu` — see `common`'s module doc for the
 //! shared visual style.
 //!
-//! Displays the same CPU-usage statistics as the standard page (per-core
-//! executor totals, per-task breakdowns) over the menu background
+//! Displays CPU usage as separate per-core totals and aggregate per-task
+//! breakdowns over the menu background
 //! image, but omits the frame counter, target-FPS, and left-button-state
 //! status lines (those are deferred to a later pass).
 
@@ -74,39 +74,14 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
         }
         y += LINE_H;
 
-        for task_stat in cpu_stats.task_stats.iter() {
-            if task_stat.core != executor_stat.core {
-                continue;
-            }
-            if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
-                let mut line: String<48> = String::new();
-                let _ = write!(
-                    line,
-                    "  {:<8} {:>5} {} x{}",
-                    task_stat.name,
-                    task_stat.avg_runtime_ticks,
-                    format_percent(task_stat.cpu_percent),
-                    task_stat.run_count,
-                );
-                supren_render::draw_str_cached_direct(
-                    display,
-                    window_y0,
-                    window_height,
-                    glyph_cache,
-                    FONT_SMALL,
-                    common::FONT_SMALL_ID,
-                    &line,
-                    Point::new(LEFT_X, y),
-                    common::FONT_SMALL_CHAR_W,
-                    TEXT_COLOR,
-                );
-            }
-            y += LINE_H;
-        }
-
         if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
-            let mut line: String<24> = String::new();
-            let _ = write!(line, "  Idle   {:>5}", executor_stat.non_task_ticks);
+            let mut line: String<32> = String::new();
+            let _ = write!(
+                line,
+                "  Sched {}  Idle {:>5}",
+                format_percent(executor_stat.scheduler_overhead_percent),
+                executor_stat.non_task_ticks,
+            );
             supren_render::draw_str_cached_direct(
                 display,
                 window_y0,
@@ -120,7 +95,36 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
                 TEXT_COLOR,
             );
         }
-        y += LINE_H * 2;
+        y += LINE_H;
+    }
+
+    y += LINE_H;
+    for task_stat in cpu_stats.task_stats.iter() {
+        if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+            let mut line: String<48> = String::new();
+            let _ = write!(
+                line,
+                "{:<10} {:>5} {} x{} m{}",
+                task_stat.name,
+                task_stat.avg_runtime_ticks,
+                format_percent(task_stat.cpu_percent),
+                task_stat.run_count,
+                task_stat.missed_deadlines,
+            );
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                FONT_SMALL,
+                common::FONT_SMALL_ID,
+                &line,
+                Point::new(LEFT_X, y),
+                common::FONT_SMALL_CHAR_W,
+                TEXT_COLOR,
+            );
+        }
+        y += LINE_H;
     }
 }
 

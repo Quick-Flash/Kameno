@@ -18,13 +18,17 @@ const TELEMETRY_ID_UPTIME_MS: u16 = 0x8001;
 const TELEMETRY_ID_FRAME_COUNT: u16 = 0x8002;
 const TELEMETRY_ID_CPU0_LOAD_X10: u16 = 0x8005;
 const TELEMETRY_ID_CPU1_LOAD_X10: u16 = 0x8006;
+const TELEMETRY_ID_SCHEDULER0_OVERHEAD_X10: u16 = 0x8007;
+const TELEMETRY_ID_SCHEDULER1_OVERHEAD_X10: u16 = 0x8008;
 
 #[derive(Clone, Debug, Default)]
 pub struct TaskStat {
-    pub core: u8,
     pub name: String,
     pub cpu_pct: f32,
     pub run_count: u32,
+    pub missed_deadlines: u32,
+    pub max_lateness_ticks: u32,
+    pub max_poll_ticks: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -33,6 +37,10 @@ pub struct DeviceTelemetry {
     pub frame_count: u32,
     pub cpu0_pct: f32,
     pub cpu1_pct: f32,
+    /// Share of reporting period spent in core 0's scheduler dispatch.
+    pub scheduler0_overhead_pct: f32,
+    /// Share of reporting period spent in core 1's scheduler dispatch.
+    pub scheduler1_overhead_pct: f32,
 }
 
 /// Open the port, send one `GetAllTelemetryReq`, read the response, close the
@@ -148,24 +156,33 @@ fn read_task_stats_response(port: &mut Box<dyn serialport::SerialPort>) -> Vec<T
     }
 }
 
-// TaskStatFrame payload: [index:1][core:1][cpu_x10:4LE][run_count:4LE][name_len:1][name:N]
+// TaskStatFrame payload:
+// [index:1][core:1][cpu_x10:4LE][run_count:4LE][missed:4LE][max_late:4LE]
+// [max_poll:4LE][name_len:1][name:N]
 fn parse_task_stat_frame(payload: &[u8]) -> Option<TaskStat> {
-    if payload.len() < 11 {
+    if payload.len() < 23 {
         return None;
     }
     // payload[0] is the task index; not stored since Vec order is the index.
-    let core = payload[1];
+    // payload[1] retains last-polled core for wire compatibility. Task CPU
+    // is aggregate across every core, so UI must not present task ownership.
     let cpu_x10 = u32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]);
     let run_count = u32::from_le_bytes([payload[6], payload[7], payload[8], payload[9]]);
-    let name_len = payload[10] as usize;
-    if payload.len() < 11 + name_len {
+    let missed_deadlines = u32::from_le_bytes([payload[10], payload[11], payload[12], payload[13]]);
+    let max_lateness_ticks =
+        u32::from_le_bytes([payload[14], payload[15], payload[16], payload[17]]);
+    let max_poll_ticks = u32::from_le_bytes([payload[18], payload[19], payload[20], payload[21]]);
+    let name_len = payload[22] as usize;
+    if payload.len() < 23 + name_len {
         return None;
     }
-    let name = String::from_utf8_lossy(&payload[11..11 + name_len]).into_owned();
+    let name = String::from_utf8_lossy(&payload[23..23 + name_len]).into_owned();
     Some(TaskStat {
-        core,
         cpu_pct: cpu_x10 as f32 / 10.0,
         run_count,
+        missed_deadlines,
+        max_lateness_ticks,
+        max_poll_ticks,
         name,
     })
 }
@@ -193,6 +210,12 @@ fn parse_value_chunk(payload: &[u8], data: &mut DeviceTelemetry) {
             TELEMETRY_ID_FRAME_COUNT => data.frame_count = raw,
             TELEMETRY_ID_CPU0_LOAD_X10 => data.cpu0_pct = raw as f32 / 10.0,
             TELEMETRY_ID_CPU1_LOAD_X10 => data.cpu1_pct = raw as f32 / 10.0,
+            TELEMETRY_ID_SCHEDULER0_OVERHEAD_X10 => {
+                data.scheduler0_overhead_pct = raw as f32 / 10.0
+            }
+            TELEMETRY_ID_SCHEDULER1_OVERHEAD_X10 => {
+                data.scheduler1_overhead_pct = raw as f32 / 10.0
+            }
             _ => {}
         }
     }

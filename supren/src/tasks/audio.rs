@@ -21,15 +21,19 @@ use crate::boards::get_cached_global_settings;
 use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::sd_init::{SdBus, SdCard, init_sd_card, log_sd_error};
 use crate::tasks::file_ops::{
-    FILE_NAME_MAX_LEN, FileEntryData, FileOpReply, FileOpRequest, FILE_OP_QUEUE, FILE_OP_REPLY,
+    FILE_NAME_MAX_LEN, FILE_OP_QUEUE, FILE_OP_REPLY, FileEntryData, FileOpReply, FileOpRequest,
     MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
 };
 use crate::tasks::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_PATH_MAX_LEN};
 
-type FatFsStorage = block_device_adapters::StreamSlice<block_device_adapters::BufStream<SdCard, 512>>;
-type FatFs =
-    embedded_fatfs::FileSystem<FatFsStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+type FatFsStorage =
+    block_device_adapters::StreamSlice<block_device_adapters::BufStream<SdCard, 512>>;
+type FatFs = embedded_fatfs::FileSystem<
+    FatFsStorage,
+    embedded_fatfs::DefaultTimeProvider,
+    embedded_fatfs::LossyOemCpConverter,
+>;
 
 static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
 
@@ -149,6 +153,8 @@ pub async fn audio_task(
         };
 
     let fs: &'static FatFs = FILESYSTEM.init(filesystem);
+
+    // FAT and audio futures are not proven Send. Keep task boot-pinned.
 
     // `file_op_loop` and `playback_driver_loop` start immediately — USB and
     // the on-device Music page's directory listing must be servable right
@@ -313,12 +319,6 @@ async fn playback_driver_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
         };
     }
 }
-fn path_buf(s: &str) -> ([u8; FILE_PATH_MAX_LEN], usize) {
-    let mut buf = [0u8; FILE_PATH_MAX_LEN];
-    let len = s.len().min(FILE_PATH_MAX_LEN);
-    buf[..len].copy_from_slice(&s.as_bytes()[..len]);
-    (buf, len)
-}
 
 /// Lists `/MUSIC` in a single pass and picks one `.wav`/`.WAV` file
 /// uniformly at random via reservoir sampling — no need to know the file
@@ -361,6 +361,8 @@ async fn pick_random_music_track(fs: &'static FatFs) -> Option<([u8; FILE_PATH_M
 /// `dispatch_request`/`display_task` would `await` a `Signal` nobody will
 /// ever post to and hang forever.
 async fn serve_file_op_errors_forever(handle: &'static TaskHandle) {
+    // Queue future is not proven Send. Keep task boot-pinned.
+
     use embassy_futures::select::{Either, select};
     loop {
         match select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()).await {
@@ -560,10 +562,21 @@ async fn handle_rename(fs: &'static FatFs, old_path: &[u8], new_path: &[u8]) -> 
 }
 
 #[embassy_executor::task]
-pub async fn audio_playback_task(
+#[allow(clippy::manual_async_fn)]
+pub fn audio_playback_task(
+    handle: &'static TaskHandle,
+    i2s: Option<PioI2sRing<'static, PIO1, 0>>,
+) -> impl Future<Output = ()> + Send {
+    audio_playback_task_impl(handle, i2s)
+}
+
+async fn audio_playback_task_impl(
     handle: &'static TaskHandle,
     mut i2s: Option<PioI2sRing<'static, PIO1, 0>>,
 ) {
+    // SAFETY: task wrapper return type proves complete future is Send.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+
     let Some(mut i2s) = i2s.take() else {
         loop {
             handle.update_stats();

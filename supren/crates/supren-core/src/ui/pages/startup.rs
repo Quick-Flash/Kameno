@@ -172,5 +172,4 @@ fn render_strip_inner<D>(
         TOKYO_FG,
     );
     quetzal.draw(display).ok();
-
 }

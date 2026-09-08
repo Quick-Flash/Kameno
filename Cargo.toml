@@ -20,6 +20,15 @@ members = [
 
 [patch.crates-io]
 mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
+# Exact embassy-executor 0.10.0 crates.io source, plus ONE small hand-applied
+# patch to raw/run_queue.rs (see the SUPREN PATCH comment in that file) —
+# fixes the idle WFE never actually sleeping on RP2350. Deliberately NOT a
+# vendor of upstream git HEAD: that was tried and reverted after an
+# unidentified total boot freeze from some other change in that snapshot.
+# embassy-executor-macros/embassy-executor-timer-queue stay on crates-io,
+# unmodified — this vendored copy still depends on them by version, same
+# as the published crate.
+embassy-executor = { path = "vendor/embassy-executor" }
 
 [workspace.package]
 license = "MPL-2.0"

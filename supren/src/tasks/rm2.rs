@@ -29,6 +29,7 @@ static CYW43_STATE: StaticCell<cyw43::State> = StaticCell::new();
 async fn cyw43_runner(
     runner: cyw43::Runner<'static, cyw43::SpiBus<Output<'static>, PioSpi<'static, PIO2, 0>>>,
 ) -> ! {
+    // CYW43 runner future is not Send. Keep task boot-pinned.
     runner.run().await
 }
 
@@ -43,6 +44,8 @@ pub async fn rm2_bluetooth_task(
     power: Option<Output<'static>>,
     cs: Option<Output<'static>>,
 ) {
+    // CYW43 Bluetooth future is not Send. Keep task boot-pinned.
+
     let (Some(pio), Some(dio), Some(clk), Some(dma), Some(power), Some(cs)) =
         (pio, dio, clk, dma, power, cs)
     else {
@@ -118,6 +121,36 @@ pub async fn rm2_bluetooth_task(
         defmt::warn!("RM2 not detected (no response on gSPI), skipping Bluetooth init");
         loop {
             handle.update_stats();
+            // SUPREN TEMP DIAGNOSTIC: dumps every task's last-recorded core
+            // (same dynamic `TaskHandle.core()` field the GUI's telemetry
+            // panel reads — see `core_index_for` in task-runtime's
+            // trace.rs) alongside its run_count. Unlike a snapshot of the
+            // idle-wake table (confounded by whichever core happens to be
+            // running *this* diagnostic loop itself at that instant), this
+            // just reads state written by whichever core last actually ran
+            // each task — clean signal for "has anything ever landed on
+            // core1". Logged from here since this loop is confirmed to
+            // keep running reliably every second. Remove once the
+            // core1-never-gets-work investigation is done.
+            for h in task_runtime::linker::all_task_handles() {
+                defmt::info!(
+                    "task {} core={} run_count={}",
+                    h.name,
+                    h.core(),
+                    h.stats.snapshot().run_count
+                );
+            }
+            // SUPREN TEMP DIAGNOSTIC: raw executor_id claimed by each
+            // SCHEDULER_ACCUMS slot — compare against idle_table's known
+            // addresses to check whether this separate self-registering
+            // table agrees on which address is core0 vs core1. Remove once
+            // the core1-never-labeled investigation is done.
+            for (i, id) in task_runtime::trace::diag_scheduler_accum_ids()
+                .into_iter()
+                .enumerate()
+            {
+                defmt::info!("scheduler_accum[{}] id={:x}", i, id);
+            }
             embassy_time::Timer::after_millis(1_000).await;
         }
     }

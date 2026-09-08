@@ -164,7 +164,11 @@ pub fn convert_mp3_to_wav(path: &Path) -> Result<ConvertedWav, String> {
 /// De-interleaves, resamples every channel to 44,100 Hz via `rubato`'s FFT
 /// resampler, then re-interleaves. Only reached when the source MP3 isn't
 /// already 44.1kHz (a common case — 48kHz MP3s are everywhere).
-fn resample_to_44100(samples: &[f32], channels: usize, source_rate: u32) -> Result<Vec<f32>, String> {
+fn resample_to_44100(
+    samples: &[f32],
+    channels: usize,
+    source_rate: u32,
+) -> Result<Vec<f32>, String> {
     use rubato::{FftFixedIn, Resampler};
 
     let frames = samples.len() / channels;
@@ -303,16 +307,14 @@ pub fn render_convert_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) 
                     .text_sm()
                     .text_color(rgb(0xc9d1d9))
                     .child(file_name)
-                    .child(
-                        div().text_xs().text_color(rgb(0x6b7280)).child(format!(
-                            "{} Hz · {}-bit · {} · {:.1}s · {}",
-                            wav.sample_rate,
-                            wav.bits,
-                            if wav.channels == 1 { "mono" } else { "stereo" },
-                            wav.duration_secs,
-                            super::format_size(bytes_len as u32)
-                        )),
-                    ),
+                    .child(div().text_xs().text_color(rgb(0x6b7280)).child(format!(
+                        "{} Hz · {}-bit · {} · {:.1}s · {}",
+                        wav.sample_rate,
+                        wav.bits,
+                        if wav.channels == 1 { "mono" } else { "stereo" },
+                        wav.duration_secs,
+                        super::format_size(bytes_len as u32)
+                    ))),
             )
             .when_some(saved_to, |el, path| {
                 el.child(
@@ -323,25 +325,22 @@ pub fn render_convert_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) 
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("convert-save-btn")
-                            .px_2()
-                            .py_px()
-                            .rounded_sm()
-                            .text_xs()
-                            .bg(rgb(0x21262d))
-                            .text_color(rgb(0xc9d1d9))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x30363d)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                trigger_save(this, cx);
-                            }))
-                            .child("Save WAV…"),
-                    ),
+                div().flex().gap_2().child(
+                    div()
+                        .id("convert-save-btn")
+                        .px_2()
+                        .py_px()
+                        .rounded_sm()
+                        .text_xs()
+                        .bg(rgb(0x21262d))
+                        .text_color(rgb(0xc9d1d9))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x30363d)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            trigger_save(this, cx);
+                        }))
+                        .child("Save WAV…"),
+                ),
             )
             .into_any_element()
     } else {
@@ -373,7 +372,9 @@ fn trigger_convert(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
     cx.spawn(async move |this, cx| {
         let picked = cx
             .background_spawn(async {
-                rfd::FileDialog::new().add_filter("MP3", &["mp3"]).pick_file()
+                rfd::FileDialog::new()
+                    .add_filter("MP3", &["mp3"])
+                    .pick_file()
             })
             .await;
         let Some(path) = picked else {
@@ -391,7 +392,9 @@ fn trigger_convert(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
         })
         .ok();
 
-        let result = cx.background_spawn(async move { convert_mp3_to_wav(&path) }).await;
+        let result = cx
+            .background_spawn(async move { convert_mp3_to_wav(&path) })
+            .await;
 
         this.update(cx, |panel, cx| {
             if let Some(f) = &mut panel.files {
@@ -413,11 +416,7 @@ fn trigger_convert(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
 }
 
 fn trigger_save(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
-    let Some(wav) = panel
-        .files
-        .as_ref()
-        .and_then(|f| f.convert.result.clone())
-    else {
+    let Some(wav) = panel.files.as_ref().and_then(|f| f.convert.result.clone()) else {
         return;
     };
     cx.spawn(async move |this, cx| {
@@ -425,7 +424,9 @@ fn trigger_save(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
         let bytes = wav.bytes.clone();
         let saved = cx
             .background_spawn(async move {
-                let target = rfd::FileDialog::new().set_file_name(&default_name).save_file()?;
+                let target = rfd::FileDialog::new()
+                    .set_file_name(&default_name)
+                    .save_file()?;
                 std::fs::write(&target, &bytes).ok()?;
                 Some(target.display().to_string())
             })

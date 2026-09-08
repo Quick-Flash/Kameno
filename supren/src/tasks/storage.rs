@@ -133,6 +133,8 @@ static FLASH_QUEUE: Channel<CriticalSectionRawMutex, FlashRequest, FLASH_QUEUE_D
     Channel::new();
 
 pub async fn run_storage_task(handle: &'static TaskHandle) {
+    // sequential-storage future is not Send. Keep task boot-pinned.
+
     use task_runtime::event_task;
     event_task!(handle = handle, {
         let req = FLASH_QUEUE.receive().await;

@@ -22,6 +22,14 @@ const DATA_TOP: i32 = 180;
 const LINE_H: i32 = 32;
 pub const TRAIL_LEN: usize = 30;
 
+pub fn dirty_regions() -> [Option<(i32, i32)>; 3] {
+    [
+        Some((PLOT_Y - 2, PLOT_Y + PLOT_SIZE as i32 + 2)),
+        Some((DATA_TOP - LINE_H, DATA_TOP + 4 * LINE_H)),
+        None,
+    ]
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct TrailPoint {
     pub x: i16,
@@ -35,7 +43,7 @@ pub fn render_strip<D>(
     glyph_cache: &mut common::GlyphCache,
     values: [u16; 4],
     normalized: [f32; 4],
-    trails: [[TrailPoint; TRAIL_LEN]; 2],
+    trails: &[[TrailPoint; TRAIL_LEN]; 2],
     window_y0: i32,
     window_height: i32,
 ) where
@@ -190,7 +198,14 @@ fn draw_plot<BUF>(
         }
         let fade = 48u16.saturating_sub(u16::from(older.age));
         let alpha = (8 + fade * 2).min(110) as u8;
-        blend_line(display, point(newer), point(older), alpha);
+        let newer = point(newer);
+        let older = point(older);
+        let min_y = newer.y.min(older.y) - 1;
+        let max_y = newer.y.max(older.y) + 1;
+        if max_y < 0 || min_y >= display.height() as i32 {
+            continue;
+        }
+        blend_line(display, newer, older, alpha);
     }
 
     let center_style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);

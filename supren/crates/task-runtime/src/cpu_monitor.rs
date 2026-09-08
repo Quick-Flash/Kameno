@@ -8,17 +8,22 @@ use crate::task_handle::TaskHandle;
 use core::array::from_fn;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::Instant;
+use embassy_time::{Duration, Instant};
 
 #[derive(Copy, Clone)]
 pub struct TaskCpuStats {
     pub core: u8,
     pub name: &'static str,
     pub cpu_percent: f32,
+    /// Completed logical iterations normalized to configured report window.
+    /// With current one-second window, this is iterations per second.
     pub run_count: u32,
     pub avg_runtime_ticks: u32,
     pub max_runtime_ticks: u32,
     pub min_runtime_ticks: u32,
+    pub missed_deadlines: u32,
+    pub max_lateness_ticks: u32,
+    pub max_poll_ticks: u32,
 }
 
 impl TaskCpuStats {
@@ -31,6 +36,9 @@ impl TaskCpuStats {
             avg_runtime_ticks: 0,
             max_runtime_ticks: 0,
             min_runtime_ticks: 0,
+            missed_deadlines: 0,
+            max_lateness_ticks: 0,
+            max_poll_ticks: 0,
         }
     }
 }
@@ -38,9 +46,19 @@ impl TaskCpuStats {
 #[derive(Copy, Clone)]
 pub struct ExecutorTotalStats {
     pub core: u8,
+    /// Total active time on this core: task execution plus scheduler overhead.
     pub total_cpu_percent: f32,
     pub task_ticks: u32,
+    /// Time this core was idle, not spent on tasks or scheduler dispatch.
     pub non_task_ticks: u32,
+    /// Time spent in the scheduler's own dispatch step (finding and
+    /// switching to ready tasks) — a subset of what used to be lumped
+    /// into `non_task_ticks`, now broken out.
+    pub scheduler_overhead_ticks: u32,
+    /// `scheduler_overhead_ticks` as a percentage of the reporting period —
+    /// same normalization as `total_cpu_percent`, for callers (telemetry,
+    /// the GUI) that want a percent rather than raw ticks.
+    pub scheduler_overhead_percent: f32,
 }
 
 impl ExecutorTotalStats {
@@ -50,6 +68,8 @@ impl ExecutorTotalStats {
             total_cpu_percent: 0.0,
             task_ticks: 0,
             non_task_ticks: 0,
+            scheduler_overhead_ticks: 0,
+            scheduler_overhead_percent: 0.0,
         }
     }
 }
@@ -69,6 +89,15 @@ impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
     }
 }
 
+fn normalize_run_count(run_count: u32, measured_ticks: u32, report_ticks: u32) -> u32 {
+    let measured_ticks = u64::from(measured_ticks.max(1));
+    let scaled = u64::from(run_count)
+        .saturating_mul(u64::from(report_ticks))
+        .saturating_add(measured_ticks / 2)
+        / measured_ticks;
+    scaled.min(u64::from(u32::MAX)) as u32
+}
+
 #[macro_export]
 macro_rules! define_cpu_monitor_task {
     (
@@ -76,17 +105,20 @@ macro_rules! define_cpu_monitor_task {
         core_count = $core_count:expr
     ) => {
         #[embassy_executor::task]
-        pub async fn cpu_monitor_task(
+        #[allow(clippy::manual_async_fn)]
+        pub fn cpu_monitor_task(
             handle: &'static task_runtime::task_handle::TaskHandle,
             report_interval_usecs: u64,
             cpu_state: &'static Signal<CriticalSectionRawMutex, CpuStats<$task_count, $core_count>>,
-        ) {
-            task_runtime::cpu_monitor::cpu_monitor_task_impl::<$task_count, $core_count>(
-                handle,
-                report_interval_usecs,
-                cpu_state,
-            )
-            .await;
+        ) -> impl core::future::Future<Output = ()> + Send {
+            async move {
+                task_runtime::cpu_monitor::cpu_monitor_task_impl::<$task_count, $core_count>(
+                    handle,
+                    report_interval_usecs,
+                    cpu_state,
+                )
+                .await;
+            }
         }
     };
 }
@@ -96,17 +128,28 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
     report_interval_usecs: u64,
     cpu_state: &'static Signal<CriticalSectionRawMutex, CpuStats<TASKS, CORES>>,
 ) {
+    // Every task starts pinned to its boot core (see `TaskHeader::pinned`'s
+    // doc comment in the vendored embassy-executor); this task touches no
+    // hardware shared with another task's own init, so release immediately.
+    // SAFETY: generated task wrapper requires complete future to be Send.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+
     let mut last_start_time = Instant::now();
+    let report_ticks = Duration::from_micros(report_interval_usecs)
+        .as_ticks()
+        .max(1) as u32;
+    let mut last_scheduler_ticks: [u32; CORES] =
+        from_fn(|core| crate::trace::scheduler_overhead_total_for_core(core as u8));
 
     periodic_task!(handle = handle, interval_us = report_interval_usecs, {
         let period_ticks = last_start_time.elapsed().as_ticks().max(1) as u32;
         last_start_time = Instant::now();
 
-        let mut total_core_run_ticks = [0; CORES];
+        let mut total_core_run_ticks = [0u32; CORES];
 
         let task_stats_array: [TaskCpuStats; TASKS] = from_fn(|task| {
             let task_handle = all_task_handles()[task];
-            let stats = task_handle.stats.snapshot();
+            let stats = task_handle.stats.take_and_reset();
 
             let cpu_percent = (stats.total_runtime_ticks as f32 / period_ticks as f32) * 100.0;
             let avg_runtime_ticks = if stats.run_count > 0 {
@@ -114,33 +157,47 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
             } else {
                 0
             };
+            let run_count = normalize_run_count(stats.run_count, period_ticks, report_ticks);
 
-            total_core_run_ticks[task_handle.core as usize] += stats.total_runtime_ticks;
-
-            unsafe {
-                task_handle.stats.reset();
+            for (core, ticks) in stats.runtime_ticks_by_core.iter().take(CORES).enumerate() {
+                total_core_run_ticks[core] = total_core_run_ticks[core].wrapping_add(*ticks);
             }
 
+            // Retained for current protocol compatibility. CPU totals no
+            // longer use this last-polled-core label.
+            let core = task_handle.core();
+
             TaskCpuStats {
-                core: task_handle.core,
+                core,
                 name: task_handle.name,
                 cpu_percent,
-                run_count: stats.run_count,
+                run_count,
                 avg_runtime_ticks,
                 max_runtime_ticks: stats.max_runtime_ticks,
                 min_runtime_ticks: stats.min_runtime_ticks,
+                missed_deadlines: stats.missed_deadlines,
+                max_lateness_ticks: stats.max_lateness_ticks,
+                max_poll_ticks: stats.max_poll_ticks,
             }
         });
 
         let executor_array: [ExecutorTotalStats; CORES] = from_fn(|core| {
-            let total_cpu_percent =
-                (total_core_run_ticks[core] as f32 / period_ticks as f32) * 100.0;
+            let scheduler_total = crate::trace::scheduler_overhead_total_for_core(core as u8);
+            let scheduler_overhead_ticks = scheduler_total.wrapping_sub(last_scheduler_ticks[core]);
+            last_scheduler_ticks[core] = scheduler_total;
+            let active_ticks = total_core_run_ticks[core].saturating_add(scheduler_overhead_ticks);
+            let total_cpu_percent = (active_ticks as f32 / period_ticks as f32) * 100.0;
+            let non_task_ticks = period_ticks.saturating_sub(active_ticks);
+            let scheduler_overhead_percent =
+                (scheduler_overhead_ticks as f32 / period_ticks as f32) * 100.0;
 
             ExecutorTotalStats {
                 core: core as u8,
                 total_cpu_percent,
                 task_ticks: total_core_run_ticks[core],
-                non_task_ticks: period_ticks.wrapping_sub(total_core_run_ticks[core]),
+                non_task_ticks,
+                scheduler_overhead_ticks,
+                scheduler_overhead_percent,
             }
         });
 
@@ -149,4 +206,16 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
             executor_stats: executor_array,
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_run_count;
+
+    #[test]
+    fn run_count_is_normalized_to_report_window() {
+        assert_eq!(normalize_run_count(985, 985_000, 1_000_000), 1000);
+        assert_eq!(normalize_run_count(1000, 1_000_000, 1_000_000), 1000);
+        assert_eq!(normalize_run_count(1015, 1_015_000, 1_000_000), 1000);
+    }
 }

@@ -7,8 +7,8 @@ use std::io::Write;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::{SchemaEntry, SettingsCmd, SettingsMsg};
 use super::super::SERIAL_BAUD_RATE;
+use super::{SchemaEntry, SettingsCmd, SettingsMsg};
 
 // ── Settings protocol helpers ─────────────────────────────────────────────────
 

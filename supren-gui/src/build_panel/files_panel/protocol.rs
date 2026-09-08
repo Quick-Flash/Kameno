@@ -9,9 +9,9 @@ use std::time::Duration;
 use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, encode_frame};
 use supren_protocol::messages::MessageType;
 
+use super::super::SERIAL_BAUD_RATE;
 use super::super::settings::protocol::{OwnedFrame, read_next_proto_frame};
 use super::{FileEntryUi, FilesCmd, FilesMsg};
-use super::super::SERIAL_BAUD_RATE;
 
 fn error_code_name(code: u8) -> &'static str {
     match code {
@@ -386,7 +386,9 @@ fn delete_path(
     send_frame(port, seq, MessageType::FileDeleteReq, &payload);
 
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
-        Some(f) if f.msg_type == MessageType::FileDeleteResp as u8 && f.payload.first() == Some(&0) => {
+        Some(f)
+            if f.msg_type == MessageType::FileDeleteResp as u8 && f.payload.first() == Some(&0) =>
+        {
             let _ = tx.send(FilesMsg::DeleteDone(path.to_string()));
         }
         Some(f) if f.msg_type == MessageType::Error as u8 => {
@@ -397,9 +399,7 @@ fn delete_path(
             )));
         }
         _ => {
-            let _ = tx.send(FilesMsg::DeleteError(
-                "No response deleting".to_string(),
-            ));
+            let _ = tx.send(FilesMsg::DeleteError("No response deleting".to_string()));
         }
     }
 }
@@ -459,7 +459,9 @@ fn mkdir_path(
     send_frame(port, seq, MessageType::FileMkdirReq, &payload);
 
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
-        Some(f) if f.msg_type == MessageType::FileMkdirResp as u8 && f.payload.first() == Some(&0) => {
+        Some(f)
+            if f.msg_type == MessageType::FileMkdirResp as u8 && f.payload.first() == Some(&0) =>
+        {
             let _ = tx.send(FilesMsg::MkdirDone(path.to_string()));
         }
         Some(f) if f.msg_type == MessageType::Error as u8 => {
@@ -501,7 +503,9 @@ fn rename_path(
     send_frame(port, seq, MessageType::FileRenameReq, &payload);
 
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
-        Some(f) if f.msg_type == MessageType::FileRenameResp as u8 && f.payload.first() == Some(&0) => {
+        Some(f)
+            if f.msg_type == MessageType::FileRenameResp as u8 && f.payload.first() == Some(&0) =>
+        {
             let _ = tx.send(FilesMsg::RenameDone(new_path.to_string()));
         }
         Some(f) if f.msg_type == MessageType::Error as u8 => {
@@ -512,9 +516,7 @@ fn rename_path(
             )));
         }
         _ => {
-            let _ = tx.send(FilesMsg::RenameError(
-                "No response renaming".to_string(),
-            ));
+            let _ = tx.send(FilesMsg::RenameError("No response renaming".to_string()));
         }
     }
 }

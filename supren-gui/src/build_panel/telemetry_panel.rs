@@ -8,8 +8,8 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, *};
 
-use super::{BuildPanel, SERIAL_BAUD_RATE};
 use super::telemetry::{DeviceTelemetry, TaskStat, request_task_stats, request_telemetry};
+use super::{BuildPanel, SERIAL_BAUD_RATE};
 
 pub enum TelemetryStatus {
     Connecting,
@@ -275,7 +275,16 @@ pub fn render_telemetry_content(
                         .gap_3()
                         .child(div().text_xs().text_color(rgb(0x6b7280)).child("CPU LOAD"))
                         .child(cpu_bar_row("Core 0", data.cpu0_pct))
-                        .child(cpu_bar_row("Core 1", data.cpu1_pct)),
+                        .child(cpu_bar_row("Core 1", data.cpu1_pct))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x6b7280))
+                                .pt_2()
+                                .child("SCHEDULER OVERHEAD"),
+                        )
+                        .child(cpu_bar_row("Sched 0", data.scheduler0_overhead_pct))
+                        .child(cpu_bar_row("Sched 1", data.scheduler1_overhead_pct)),
                 )
                 // ── Per-task breakdown ───────────────────────────────────────
                 .when(!tasks.is_empty(), |el| {
@@ -298,8 +307,14 @@ pub fn render_telemetry_content(
                                     ),
                             )
                             .children(tasks.into_iter().map(|t| {
-                                let label = format!("C{}  {}", t.core, t.name);
-                                task_bar_row(label, t.cpu_pct, t.run_count)
+                                task_bar_row(
+                                    t.name,
+                                    t.cpu_pct,
+                                    t.run_count,
+                                    t.missed_deadlines,
+                                    t.max_lateness_ticks,
+                                    t.max_poll_ticks,
+                                )
                             })),
                     )
                 }),
@@ -328,7 +343,14 @@ fn stat_card(label: &'static str, value: impl Into<SharedString>) -> impl IntoEl
         )
 }
 
-fn task_bar_row(label: String, pct: f32, run_count: u32) -> impl IntoElement {
+fn task_bar_row(
+    label: String,
+    pct: f32,
+    run_count: u32,
+    missed_deadlines: u32,
+    max_lateness_ticks: u32,
+    max_poll_ticks: u32,
+) -> impl IntoElement {
     let p = pct.clamp(0.0, 100.0);
     let bar_color = if p > 85.0 {
         rgb(0xf87171)
@@ -374,12 +396,15 @@ fn task_bar_row(label: String, pct: f32, run_count: u32) -> impl IntoElement {
         )
         .child(
             div()
-                .w(px(52.))
+                .w(px(210.))
                 .text_right()
                 .text_xs()
                 .font_family("monospace")
                 .text_color(rgb(0x484f58))
-                .child(format!("×{}", run_count)),
+                .child(format!(
+                    "×{} m{} late:{}t poll:{}t",
+                    run_count, missed_deadlines, max_lateness_ticks, max_poll_ticks
+                )),
         )
 }
 

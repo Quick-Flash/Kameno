@@ -286,7 +286,12 @@ pub fn render_files_content(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
                 .flex()
                 .gap_1()
                 .child(sub_tab_btn(sub_tab, FilesSubTab::Browse, "Browse", cx))
-                .child(sub_tab_btn(sub_tab, FilesSubTab::Convert, "Convert MP3", cx)),
+                .child(sub_tab_btn(
+                    sub_tab,
+                    FilesSubTab::Convert,
+                    "Convert MP3",
+                    cx,
+                )),
         )
         .child(div().flex_1())
         .when_some(state.last_error.clone(), |el, err| {
@@ -297,7 +302,10 @@ pub fn render_files_content(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
         FilesSubTab::Browse => render_browse_tab(panel, cx),
         FilesSubTab::Convert => convert::render_convert_tab(panel, cx),
     };
-    let has_rename_prompt = panel.files.as_ref().is_some_and(|f| f.rename_prompt.is_some());
+    let has_rename_prompt = panel
+        .files
+        .as_ref()
+        .is_some_and(|f| f.rename_prompt.is_some());
 
     let content = div()
         .flex_1()
@@ -402,7 +410,13 @@ fn render_browse_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) -> An
             so_far.push('/');
         }
         so_far.push_str(seg);
-        crumb_children.push(div().text_xs().text_color(rgb(0x484f58)).child("/").into_any_element());
+        crumb_children.push(
+            div()
+                .text_xs()
+                .text_color(rgb(0x484f58))
+                .child("/")
+                .into_any_element(),
+        );
         crumb_children.push(breadcrumb_seg(seg, so_far.clone(), cx));
     }
 
@@ -757,4 +771,3 @@ fn parent_path(path: &str) -> String {
         .map(|(parent, _)| parent.to_string())
         .unwrap_or_default()
 }
-

@@ -46,11 +46,7 @@ unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
     unsafe {
         core::arch::asm!("cpsid i", options(nomem, nostack));
     }
-    defmt::error!(
-        "HARDFAULT pc=0x{:08x} lr=0x{:08x}",
-        frame.pc(),
-        frame.lr()
-    );
+    defmt::error!("HARDFAULT pc=0x{:08x} lr=0x{:08x}", frame.pc(), frame.lr());
     loop {
         core::hint::spin_loop();
     }

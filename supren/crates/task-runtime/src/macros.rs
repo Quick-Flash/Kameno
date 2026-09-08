@@ -21,11 +21,21 @@ pub fn advance_deadline(
     deadline: embassy_time::Instant,
     interval: embassy_time::Duration,
 ) -> embassy_time::Instant {
+    advance_deadline_with_misses(deadline, interval).0
+}
+
+pub fn advance_deadline_with_misses(
+    deadline: embassy_time::Instant,
+    interval: embassy_time::Duration,
+) -> (embassy_time::Instant, u32) {
     let now = embassy_time::Instant::now();
     let interval_ticks = interval.as_ticks().max(1);
     let elapsed_ticks = now.as_ticks().saturating_sub(deadline.as_ticks());
     let periods = 1 + elapsed_ticks.saturating_sub(interval_ticks) / interval_ticks;
-    deadline + interval * periods as u32
+    (
+        deadline + interval * periods as u32,
+        periods.saturating_sub(1).min(u64::from(u32::MAX)) as u32,
+    )
 }
 
 /// Periodic task that runs at a fixed loop rate.
@@ -64,8 +74,15 @@ macro_rules! periodic_task {
             $body
             $handle.update_stats();
 
-            next_deadline = $crate::macros::advance_deadline(next_deadline, interval);
+            let (advanced_deadline, missed) =
+                $crate::macros::advance_deadline_with_misses(next_deadline, interval);
+            next_deadline = advanced_deadline;
             embassy_time::Timer::at(next_deadline).await;
+            let lateness = embassy_time::Instant::now()
+                .as_ticks()
+                .saturating_sub(next_deadline.as_ticks())
+                .min(u64::from(u32::MAX)) as u32;
+            $handle.record_deadline_result(missed, lateness);
         }
     }};
 }
@@ -88,17 +105,17 @@ macro_rules! event_task {
 macro_rules! spawn_task {
     (
         spawner = $spawner:expr,
-        core = $core:expr,
         name = $name:expr,
         task = $task_fn:ident ( $( $args:expr ),* $(,)? )
     ) => {{
         static TASK_HANDLE: $crate::task_handle::TaskHandle =
-            $crate::task_handle::TaskHandle::new($name, $core);
+            $crate::task_handle::TaskHandle::new($name);
 
         let task = $task_fn(&TASK_HANDLE, $( $args ),* ).expect("Failed to create task");
         let task_id = task.id();
 
         unsafe { TASK_HANDLE.set_task_id(task_id); }
+        $crate::trace::register_task_handle(task_id, &TASK_HANDLE);
         $spawner.spawn(task);
 
         #[used]
@@ -117,7 +134,6 @@ macro_rules! __count_tasks {
 macro_rules! spawn_all_tasks_core {
     (
         spawner = $spawner:expr,
-        core = $core:expr,
         task_count = $task_count:expr,
         tasks = [
             $(
@@ -133,7 +149,6 @@ macro_rules! spawn_all_tasks_core {
         $(
             spawn_task!(
                 spawner = $spawner,
-                core = $core,
                 name = $name,
                 task = $task_fn($($args),*)
             );

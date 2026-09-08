@@ -14,12 +14,23 @@ pub static LED_COLOR: Signal<CriticalSectionRawMutex, LedColor> = Signal::new();
 pub static LED_BRIGHTNESS: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
 #[embassy_executor::task]
-pub async fn neopixel_task(handle: &'static TaskHandle, mut ws2812: AnyWs2812) {
+#[allow(clippy::manual_async_fn)]
+pub fn neopixel_task(
+    handle: &'static TaskHandle,
+    ws2812: AnyWs2812,
+) -> impl Future<Output = ()> + Send {
+    neopixel_task_impl(handle, ws2812)
+}
+
+async fn neopixel_task_impl(handle: &'static TaskHandle, mut ws2812: AnyWs2812) {
     let mut brightness: u8 = 25;
     let mut current_color = LedColor::Red;
 
     let mut data = [RGB8::default(); 1];
     ws2812.write(&data).await;
+    // SAFETY: task wrapper return type proves complete future is Send. Keep
+    // first PIO write serialized with other boot-pinned PIO0 initialization.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
 
     event_task!(handle = handle, {
         match select(LED_COLOR.wait(), LED_BRIGHTNESS.wait()).await {

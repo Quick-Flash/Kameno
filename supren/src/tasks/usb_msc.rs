@@ -228,7 +228,11 @@ pub async fn run<'d, D: Driver<'d>>(
         )
         .await;
 
-        let status = if sense.key == SENSE_NO_SENSE { 0u8 } else { 1u8 };
+        let status = if sense.key == SENSE_NO_SENSE {
+            0u8
+        } else {
+            1u8
+        };
         let residue = data_len.saturating_sub(transferred) as u32;
         send_csw(class, tag, residue, status).await;
     }
@@ -247,7 +251,12 @@ impl ToFixed for &[u8] {
     }
 }
 
-async fn send_csw<'d, D: Driver<'d>>(class: &mut MscClass<'d, D>, tag: u32, residue: u32, status: u8) {
+async fn send_csw<'d, D: Driver<'d>>(
+    class: &mut MscClass<'d, D>,
+    tag: u32,
+    residue: u32,
+    status: u8,
+) {
     let mut csw = [0u8; CSW_LEN];
     csw[0..4].copy_from_slice(&CSW_SIGNATURE.to_le_bytes());
     csw[4..8].copy_from_slice(&tag.to_le_bytes());

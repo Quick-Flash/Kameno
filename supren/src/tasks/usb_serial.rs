@@ -12,9 +12,10 @@ use task_runtime::task_handle::TaskHandle;
 
 use supren_protocol::{
     codec::{
-        decode_request, encode_enter_mass_storage_resp, encode_error, encode_exit_mass_storage_resp,
-        encode_file_entry, encode_file_list_done, encode_file_status_resp, encode_list_subs_resp,
-        encode_reset_all_resp, encode_sub_resp, encode_sync_resp,
+        decode_request, encode_enter_mass_storage_resp, encode_error,
+        encode_exit_mass_storage_resp, encode_file_entry, encode_file_list_done,
+        encode_file_status_resp, encode_list_subs_resp, encode_reset_all_resp, encode_sub_resp,
+        encode_sync_resp,
     },
     frame::{CobsDecoder, MAX_FRAME_SIZE, decode_frame},
     messages::{ErrorCode, MessageType},
@@ -27,7 +28,7 @@ use supren_protocol::{
 use embassy_time::Instant;
 
 use crate::protocol_handler::{SuprenApp, send_all_instances, send_all_telemetry, send_task_stats};
-use crate::tasks::file_ops::{FileOpReply, FileOpRequest, FILE_OP_QUEUE, FILE_OP_REPLY};
+use crate::tasks::file_ops::{FILE_OP_QUEUE, FILE_OP_REPLY, FileOpReply, FileOpRequest};
 
 // ── CDC ACM transport wrapper ─────────────────────────────────────────────────
 
@@ -102,6 +103,8 @@ pub async fn usb_task_impl<USB, IRQ>(
             InterruptHandler<USB>,
         >,
 {
+    // USB future is not Send. Keep task boot-pinned.
+
     // Delay USB initialization to avoid UI freeze on RP2350.
     // 100ms crashes, 101ms works — 200ms provides a safe margin.
     embassy_time::Timer::after_millis(200).await;
@@ -209,6 +212,8 @@ pub async fn usb_task_mass_storage_impl<USB, IRQ>(
         64,
     );
     let mut usb = builder.build();
+
+    // USB and FAT futures are not Send. Keep task boot-pinned.
 
     let usb_fut = usb.run();
     let serial_fut = run_protocol(cdc_handle, cdc_class);
@@ -336,7 +341,14 @@ async fn send_file_error<T: FrameTransport>(
     let mut err_buf = [0u8; 8];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
     let n = encode_error(code as u8, None, &mut err_buf);
-    send_frame(transport, MessageType::Error, seq, &err_buf[..n], &mut out_buf).await
+    send_frame(
+        transport,
+        MessageType::Error,
+        seq,
+        &err_buf[..n],
+        &mut out_buf,
+    )
+    .await
 }
 
 // ── Request dispatch ──────────────────────────────────────────────────────────
@@ -487,7 +499,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                 _ => {}
             }
         }
-
 
         Request::FileDelete { path, path_len } => {
             FILE_OP_QUEUE

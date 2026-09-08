@@ -349,8 +349,7 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
             }
             let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
             path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
-            let start_index =
-                u16::from_le_bytes([payload[1 + path_len], payload[2 + path_len]]);
+            let start_index = u16::from_le_bytes([payload[1 + path_len], payload[2 + path_len]]);
             Some(Request::FileList {
                 path,
                 path_len,
@@ -618,15 +617,20 @@ pub fn encode_event(id: u16, value: &[u8], buf: &mut [u8; EVENT_MAX_SIZE]) -> us
     3 + len
 }
 
-/// Max payload for a single `TaskStatFrame` (11-byte header + up to 64-byte name).
-pub const TASK_STAT_FRAME_MAX_SIZE: usize = 75;
+/// Max payload for a single `TaskStatFrame` (23-byte header + up to 64-byte name).
+pub const TASK_STAT_FRAME_MAX_SIZE: usize = 87;
 
-/// Encode TASK_STAT_FRAME: [index:1][core:1][cpu_x10:4LE][run_count:4LE][name_len:1][name:N]
+/// Encode TASK_STAT_FRAME:
+/// [index:1][core:1][cpu_x10:4LE][run_count:4LE][missed:4LE][max_late:4LE]
+/// [max_poll:4LE][name_len:1][name:N]
 pub fn encode_task_stat_frame(
     index: u8,
     core: u8,
     cpu_x10: u32,
     run_count: u32,
+    missed_deadlines: u32,
+    max_lateness_ticks: u32,
+    max_poll_ticks: u32,
     name: &str,
     buf: &mut [u8],
 ) -> usize {
@@ -634,11 +638,14 @@ pub fn encode_task_stat_frame(
     buf[1] = core;
     buf[2..6].copy_from_slice(&cpu_x10.to_le_bytes());
     buf[6..10].copy_from_slice(&run_count.to_le_bytes());
+    buf[10..14].copy_from_slice(&missed_deadlines.to_le_bytes());
+    buf[14..18].copy_from_slice(&max_lateness_ticks.to_le_bytes());
+    buf[18..22].copy_from_slice(&max_poll_ticks.to_le_bytes());
     let name_bytes = name.as_bytes();
     let name_len = name_bytes.len().min(64) as u8;
-    buf[10] = name_len;
-    buf[11..11 + name_len as usize].copy_from_slice(&name_bytes[..name_len as usize]);
-    11 + name_len as usize
+    buf[22] = name_len;
+    buf[23..23 + name_len as usize].copy_from_slice(&name_bytes[..name_len as usize]);
+    23 + name_len as usize
 }
 
 /// Max payload for a single `FileEntry` frame: index(2)+is_dir(1)+size(4)+name_len(1)+name(N).

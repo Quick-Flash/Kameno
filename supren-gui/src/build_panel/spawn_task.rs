@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext, Context, ScrollHandle};
 use supren_build::read_memory_summary;
 
-use super::{BuildPanel, SERIAL_BAUD_RATE};
 use super::build_options::{BuildProfile, DefmtTransport};
 use super::helpers::{
     clean_log_line, is_at_bottom, is_firmware_build, parse_defmt_table, project_root,
 };
 use super::task_tab::{MAX_TABS, Msg, TaskStatus, TaskTab};
+use super::{BuildPanel, SERIAL_BAUD_RATE};
 
 pub fn spawn_task(
     panel: &mut BuildPanel,

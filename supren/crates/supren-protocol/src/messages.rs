@@ -97,7 +97,6 @@ pub enum MessageType {
     /// Payload: [status:u8]
     FileDeleteResp = 0xBC,
     // 0xBE-0xBF reserved for future file-management messages.
-
     /// Reboot into mass-storage boot mode: the SD card mounts as a normal
     /// USB drive on the host. No payload.
     EnterMassStorageReq = 0xD0,

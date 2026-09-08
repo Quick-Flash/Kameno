@@ -157,7 +157,8 @@ mod tests {
 
     #[test]
     fn with_boot_mode_round_trips_and_stays_valid() {
-        let cfg = BootConfig::from_preset(OverclockPreset::Mhz200).with_boot_mode(BootMode::MassStorage);
+        let cfg =
+            BootConfig::from_preset(OverclockPreset::Mhz200).with_boot_mode(BootMode::MassStorage);
         assert!(cfg.is_valid());
         assert_eq!(cfg.boot_mode(), BootMode::MassStorage);
         // Preset fields must survive the boot-mode write untouched.

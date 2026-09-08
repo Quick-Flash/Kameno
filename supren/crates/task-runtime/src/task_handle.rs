@@ -2,64 +2,90 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::trace::TaskCpuAccum;
+use crate::trace::{MAX_CORES, TaskCpuAccum};
 use core::cell::UnsafeCell;
-use core::cmp::{max, min};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+/// Sentinel for `TaskHandle::core`: this task hasn't executed yet, so no
+/// physical core has been observed for it.
+pub const CORE_UNKNOWN: u8 = u8::MAX;
 
 pub struct TaskStatsSnapshot {
     pub total_runtime_ticks: u32,
+    pub runtime_ticks_by_core: [u32; MAX_CORES],
     pub run_count: u32,
     pub max_runtime_ticks: u32,
     pub min_runtime_ticks: u32,
+    pub missed_deadlines: u32,
+    pub max_lateness_ticks: u32,
+    pub max_poll_ticks: u32,
 }
 
 pub struct TaskStats {
-    pub total_runtime_ticks: UnsafeCell<u32>,
-    pub run_count: UnsafeCell<u32>,
-    pub max_runtime_ticks: UnsafeCell<u32>,
-    pub min_runtime_ticks: UnsafeCell<u32>,
+    runtime_ticks_by_core: [AtomicU32; MAX_CORES],
+    run_count: AtomicU32,
+    max_runtime_ticks: AtomicU32,
+    min_runtime_ticks: AtomicU32,
+    missed_deadlines: AtomicU32,
+    max_lateness_ticks: AtomicU32,
+    max_poll_ticks: AtomicU32,
 }
-
-unsafe impl Sync for TaskStats {}
 
 impl TaskStats {
     pub const fn new() -> Self {
         Self {
-            total_runtime_ticks: UnsafeCell::new(0),
-            run_count: UnsafeCell::new(0),
-            max_runtime_ticks: UnsafeCell::new(0),
-            min_runtime_ticks: UnsafeCell::new(u32::MAX),
+            runtime_ticks_by_core: [const { AtomicU32::new(0) }; MAX_CORES],
+            run_count: AtomicU32::new(0),
+            max_runtime_ticks: AtomicU32::new(0),
+            min_runtime_ticks: AtomicU32::new(u32::MAX),
+            missed_deadlines: AtomicU32::new(0),
+            max_lateness_ticks: AtomicU32::new(0),
+            max_poll_ticks: AtomicU32::new(0),
         }
     }
 
     #[inline]
-    pub unsafe fn reset(&self) {
-        unsafe {
-            *self.total_runtime_ticks.get() = 0;
-            *self.run_count.get() = 0;
-            *self.max_runtime_ticks.get() = 0;
-            *self.min_runtime_ticks.get() = u32::MAX;
+    pub fn take_and_reset(&self) -> TaskStatsSnapshot {
+        let runtime_ticks_by_core = core::array::from_fn(|core| {
+            self.runtime_ticks_by_core[core].swap(0, Ordering::Relaxed)
+        });
+        TaskStatsSnapshot {
+            total_runtime_ticks: runtime_ticks_by_core.iter().copied().sum(),
+            runtime_ticks_by_core,
+            run_count: self.run_count.swap(0, Ordering::Relaxed),
+            max_runtime_ticks: self.max_runtime_ticks.swap(0, Ordering::Relaxed),
+            min_runtime_ticks: self.min_runtime_ticks.swap(u32::MAX, Ordering::Relaxed),
+            missed_deadlines: self.missed_deadlines.swap(0, Ordering::Relaxed),
+            max_lateness_ticks: self.max_lateness_ticks.swap(0, Ordering::Relaxed),
+            max_poll_ticks: self.max_poll_ticks.swap(0, Ordering::Relaxed),
         }
     }
 
     #[inline]
     pub fn snapshot(&self) -> TaskStatsSnapshot {
-        // Relaxed consistency: accepts potential torn reads for monitoring purposes.
-        // Stats are reset periodically, so inconsistencies are short-lived and acceptable.
-        unsafe {
-            TaskStatsSnapshot {
-                total_runtime_ticks: *self.total_runtime_ticks.get(),
-                run_count: *self.run_count.get(),
-                max_runtime_ticks: *self.max_runtime_ticks.get(),
-                min_runtime_ticks: *self.min_runtime_ticks.get(),
-            }
+        let runtime_ticks_by_core =
+            core::array::from_fn(|core| self.runtime_ticks_by_core[core].load(Ordering::Relaxed));
+        TaskStatsSnapshot {
+            total_runtime_ticks: runtime_ticks_by_core.iter().copied().sum(),
+            runtime_ticks_by_core,
+            run_count: self.run_count.load(Ordering::Relaxed),
+            max_runtime_ticks: self.max_runtime_ticks.load(Ordering::Relaxed),
+            min_runtime_ticks: self.min_runtime_ticks.load(Ordering::Relaxed),
+            missed_deadlines: self.missed_deadlines.load(Ordering::Relaxed),
+            max_lateness_ticks: self.max_lateness_ticks.load(Ordering::Relaxed),
+            max_poll_ticks: self.max_poll_ticks.load(Ordering::Relaxed),
         }
     }
 }
 
 pub struct TaskHandle {
     pub name: &'static str,
-    pub core: u8,
+    /// Which physical core last ran this task — discovered dynamically from
+    /// the trace hooks (see `trace::core_index_for`), not assigned at spawn
+    /// time. With the run queue shared across cores, a task's spawn-time
+    /// "home" no longer determines where it actually executes, so a static
+    /// label here would just be fiction; `CORE_UNKNOWN` until its first poll.
+    pub core: AtomicU8,
     pub task_id: UnsafeCell<u32>,
     pub stats: TaskStats,
     pub cpu_accum: TaskCpuAccum,
@@ -68,29 +94,51 @@ pub struct TaskHandle {
 unsafe impl Sync for TaskHandle {}
 
 impl TaskHandle {
-    pub const fn new(name: &'static str, core: u8) -> Self {
+    pub const fn new(name: &'static str) -> Self {
         Self {
             name,
-            core,
+            core: AtomicU8::new(CORE_UNKNOWN),
             task_id: UnsafeCell::new(0),
             stats: TaskStats::new(),
             cpu_accum: TaskCpuAccum::new(),
         }
     }
 
+    #[inline]
+    pub fn core(&self) -> u8 {
+        self.core.load(Ordering::Relaxed)
+    }
+
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
     pub fn update_stats(&self) {
-        unsafe {
-            let cpu_ticks = self.cpu_accum.take_and_reset();
+        let cpu_ticks_by_core = self.cpu_accum.take_and_reset();
+        let max_poll_ticks = self.cpu_accum.take_max_poll_and_reset();
+        let cpu_ticks = cpu_ticks_by_core.iter().copied().sum();
 
-            *self.stats.total_runtime_ticks.get() += cpu_ticks;
-            *self.stats.run_count.get() += 1;
-            *self.stats.max_runtime_ticks.get() =
-                max(cpu_ticks, *self.stats.max_runtime_ticks.get());
-            *self.stats.min_runtime_ticks.get() =
-                min(cpu_ticks, *self.stats.min_runtime_ticks.get());
+        for (core, ticks) in cpu_ticks_by_core.into_iter().enumerate() {
+            self.stats.runtime_ticks_by_core[core].fetch_add(ticks, Ordering::Relaxed);
         }
+        self.stats.run_count.fetch_add(1, Ordering::Relaxed);
+        self.stats
+            .max_runtime_ticks
+            .fetch_max(cpu_ticks, Ordering::Relaxed);
+        self.stats
+            .min_runtime_ticks
+            .fetch_min(cpu_ticks, Ordering::Relaxed);
+        self.stats
+            .max_poll_ticks
+            .fetch_max(max_poll_ticks, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn record_deadline_result(&self, missed: u32, lateness_ticks: u32) {
+        self.stats
+            .missed_deadlines
+            .fetch_add(missed, Ordering::Relaxed);
+        self.stats
+            .max_lateness_ticks
+            .fetch_max(lateness_ticks, Ordering::Relaxed);
     }
 
     #[inline(never)]
@@ -103,5 +151,37 @@ impl TaskHandle {
         unsafe {
             *self.task_id.get() = id;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TaskHandle;
+
+    #[test]
+    fn runtime_is_retained_per_core_and_reset_without_loss() {
+        let handle = TaskHandle::new("TEST");
+
+        handle.cpu_accum.exec_begin(10);
+        handle.cpu_accum.exec_end(30, 0);
+        handle.cpu_accum.exec_begin(50);
+        handle.cpu_accum.exec_end(80, 1);
+        handle.update_stats();
+
+        let stats = handle.stats.take_and_reset();
+        assert_eq!(stats.runtime_ticks_by_core[0], 20);
+        assert_eq!(stats.runtime_ticks_by_core[1], 30);
+        assert_eq!(stats.total_runtime_ticks, 50);
+        assert_eq!(stats.run_count, 1);
+        assert_eq!(stats.max_runtime_ticks, 50);
+        assert_eq!(stats.min_runtime_ticks, 50);
+        assert_eq!(stats.missed_deadlines, 0);
+        assert_eq!(stats.max_lateness_ticks, 0);
+        assert_eq!(stats.max_poll_ticks, 30);
+
+        let reset = handle.stats.take_and_reset();
+        assert_eq!(reset.runtime_ticks_by_core, [0; 4]);
+        assert_eq!(reset.total_runtime_ticks, 0);
+        assert_eq!(reset.run_count, 0);
     }
 }

@@ -29,7 +29,19 @@ pub static RAW_IO: Channel<CriticalSectionRawMutex, u64, 8> = Channel::new();
 /// the stored hardware settings) and handed in already type-erased, so this task is
 /// not generic over the pin set.
 #[embassy_executor::task]
-pub async fn mcp23017_task(
+#[allow(clippy::manual_async_fn)]
+pub fn mcp23017_task(
+    handle: &'static TaskHandle,
+    i2c: AnyI2c,
+    inta_pin: Input<'static>,
+    intb_pin: Input<'static>,
+    inta2_pin: Input<'static>,
+    intb2_pin: Input<'static>,
+) -> impl Future<Output = ()> + Send {
+    mcp23017_task_impl(handle, i2c, inta_pin, intb_pin, inta2_pin, intb2_pin)
+}
+
+async fn mcp23017_task_impl(
     handle: &'static TaskHandle,
     i2c: AnyI2c,
     mut inta_pin: Input<'static>,
@@ -37,6 +49,9 @@ pub async fn mcp23017_task(
     mut inta2_pin: Input<'static>,
     mut intb2_pin: Input<'static>,
 ) {
+    // SAFETY: task wrapper return type proves complete future is Send.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+
     let mut expander = Mcp23017::new_default(i2c);
 
     let mut mcp1_exists = false;

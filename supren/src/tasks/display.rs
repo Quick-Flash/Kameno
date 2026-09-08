@@ -14,9 +14,9 @@ use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::playback::{NOW_PLAYING, PLAYBACK_CONTROL};
 use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
+use core::future::Future;
 use core::sync::atomic::Ordering;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
-use embassy_time::Delay;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::renderer::UiRenderer;
@@ -33,8 +33,8 @@ use task_runtime::task_handle::TaskHandle;
 // the idle buffer while strip N-1 streams out over SPI/DMA.
 // `STRIP_HEIGHT` is a tunable choice, not a load-bearing constant —
 // 320 % STRIP_HEIGHT must equal 0 for even division. 32 rows = 10 strips
-// per frame, balancing render-per-strip cost (especially for games that
-// redraw every strip) against buffer RAM (2 × 240 × 80 × 2 = 75 KB).
+// per frame. Smaller strips reduce cooperative poll latency but measured
+// 29fps versus 42fps, so scheduler work stealing handles latency instead.
 const STRIP_HEIGHT: usize = 32;
 const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
 type AboutStrip = supren_render::StripBuffer<
@@ -73,14 +73,25 @@ pub fn backlight_config(brightness: u8) -> PwmConfig {
 /// type-erased, so this task is not generic over the pin set. The backlight
 /// brightness is driven from the `backlight` global setting on cache changes.
 #[embassy_executor::task]
-pub async fn display_task(
+#[allow(clippy::manual_async_fn)]
+pub fn display_task(
+    handle: &'static TaskHandle,
+    disp: PioDisplay,
+    backlight: Pwm<'static>,
+) -> impl Future<Output = ()> + Send {
+    display_task_impl(handle, disp, backlight)
+}
+
+async fn display_task_impl(
     handle: &'static TaskHandle,
     mut disp: PioDisplay,
     mut backlight: Pwm<'static>,
 ) {
-    let mut delay = Delay;
-
+    let mut delay = embassy_time::Delay;
     disp.init_display(&mut delay).await;
+    // SAFETY: wrapper return type proves complete future is Send. Core1 stack
+    // includes margin above display's current ~57 KiB game-entry temporary.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
 
     // SAFETY: these statics are exclusively owned by this task — it's the
     // only place STRIP_BUF_A/STRIP_BUF_B are named, and the task never yields
@@ -166,18 +177,24 @@ pub async fn display_task(
             }
         }
 
-        if let Some(stick_values) = STICK_VALUES.try_take() {
+        let stick_values_updated = if let Some(stick_values) = STICK_VALUES.try_take() {
             renderer.update_stick_values(
                 stick_values.values,
                 stick_values.normalized,
                 embassy_time::Instant::now().as_millis(),
-            );
-        }
+            )
+        } else {
+            false
+        };
 
         let cpu_stats_updated = if let Some(fresh) = CPU_STATE.try_take() {
             supren_core::telemetry::SYSTEM_TELEMETRY.set_cpu_load(
                 fresh.executor_stats[0].total_cpu_percent,
                 fresh.executor_stats[1].total_cpu_percent,
+            );
+            supren_core::telemetry::SYSTEM_TELEMETRY.set_scheduler_overhead(
+                fresh.executor_stats[0].scheduler_overhead_percent,
+                fresh.executor_stats[1].scheduler_overhead_percent,
             );
             *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh.clone());
             last_cpu_stats = fresh;
@@ -351,6 +368,7 @@ pub async fn display_task(
             || input_received
             || cache_changed
             || cpu_stats_updated
+            || stick_values_updated
             || blink_dirty
             || strip_bench
         {
@@ -412,9 +430,6 @@ pub async fn display_task(
                     .await;
                     prev_sent = Some(strip_bytes);
                     cur_is_a = !cur_is_a;
-                    // Keep display non-ready briefly so other ready tasks run.
-                    // `yield_now` can immediately select this task again.
-                    embassy_time::Timer::after_micros(5).await;
                 }
                 if let Some(last_bytes) = prev_sent {
                     let last_buf: &AboutStrip = if cur_is_a {

@@ -225,6 +225,9 @@ pub async fn send_task_stats<T: FrameTransport>(transport: &mut T, seq: u8) -> R
             task.core,
             (task.cpu_percent.clamp(0.0, 100.0) * 10.0) as u32,
             task.run_count,
+            task.missed_deadlines,
+            task.max_lateness_ticks,
+            task.max_poll_ticks,
             task.name,
             &mut payload_buf,
         );
@@ -257,18 +260,27 @@ const TELEMETRY_ID_FRAME_COUNT: u16 = 0x8002;
 const TELEMETRY_ID_CPU0_LOAD_X10: u16 = 0x8005;
 /// Core 1 total CPU load, u32 scaled ×10.
 const TELEMETRY_ID_CPU1_LOAD_X10: u16 = 0x8006;
+/// Core 0 scheduler-dispatch overhead, u32 scaled ×10 — a share of
+/// core 0's non-task time spent finding/switching tasks rather than idle.
+const TELEMETRY_ID_SCHEDULER0_OVERHEAD_X10: u16 = 0x8007;
+/// Core 1 scheduler-dispatch overhead, u32 scaled ×10.
+const TELEMETRY_ID_SCHEDULER1_OVERHEAD_X10: u16 = 0x8008;
 
 pub async fn send_all_telemetry<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
     let uptime = SYSTEM_TELEMETRY.uptime_ms().to_le_bytes();
     let frame_count = SYSTEM_TELEMETRY.frame_count().to_le_bytes();
     let cpu0 = SYSTEM_TELEMETRY.cpu0_load_x10().to_le_bytes();
     let cpu1 = SYSTEM_TELEMETRY.cpu1_load_x10().to_le_bytes();
+    let scheduler0 = SYSTEM_TELEMETRY.scheduler0_overhead_x10().to_le_bytes();
+    let scheduler1 = SYSTEM_TELEMETRY.scheduler1_overhead_x10().to_le_bytes();
 
-    let pairs: [(u16, &[u8]); 4] = [
+    let pairs: [(u16, &[u8]); 6] = [
         (TELEMETRY_ID_UPTIME_MS, &uptime),
         (TELEMETRY_ID_FRAME_COUNT, &frame_count),
         (TELEMETRY_ID_CPU0_LOAD_X10, &cpu0),
         (TELEMETRY_ID_CPU1_LOAD_X10, &cpu1),
+        (TELEMETRY_ID_SCHEDULER0_OVERHEAD_X10, &scheduler0),
+        (TELEMETRY_ID_SCHEDULER1_OVERHEAD_X10, &scheduler1),
     ];
 
     let mut payload_buf = [0u8; VALUE_CHUNK_MAX_SIZE];
