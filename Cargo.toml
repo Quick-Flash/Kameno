@@ -60,6 +60,14 @@ strip = true
 overflow-checks = false
 panic = "immediate-abort"
 
+# Same generated firmware as release, but retain ELF symbols needed by
+# probe-rs to decode defmt RTT metadata and produce useful backtraces.
+# Production UF2 builds continue using stripped `release` profile above.
+[profile.probe-release]
+inherits = "release"
+debug = 2
+strip = false
+
 # GUI release: inherits firmware release settings but uses abort (not immediate-abort)
 # because host builds can't use immediate-abort without recompiling core via -Z build-std.
 [profile.gui-release]

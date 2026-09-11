@@ -91,7 +91,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
     }
 
     /// Start DMA from ring. Caller must keep ring allocated and exclusively
-    /// owned by this DMA stream until `stop` returns.
+    /// owned by this DMA stream until `stop` returns `true`.
     pub unsafe fn start(&mut self, ring: *const u32, ring_len: usize) {
         assert!(ring_len.is_power_of_two());
         let regs = self.dma.regs();
@@ -114,6 +114,10 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             w.set_data_size(pac::dma::vals::DataSize::SIZE_WORD);
             w.set_incr_read(true);
             w.set_incr_write(false);
+            // RP DMA disables chaining by pointing CHAIN_TO back at this
+            // channel. Its reset value is zero, which would make DMA_CH5
+            // trigger DMA_CH0 if this transfer completes.
+            w.set_chain_to(self.dma_number);
             w.set_ring_size((ring_len * 4).trailing_zeros() as u8);
             w.set_ring_sel(false);
             // Nothing awaits this channel's completion (no `Transfer` future),
@@ -166,7 +170,8 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
     ///   mid-instruction with a stale bit-shift counter and leftover FIFO
     ///   contents from the *previous* track. `clear_fifos` + `restart`
     ///   put it back in a clean state instead.
-    pub fn stop(&mut self) {
+    #[must_use]
+    pub fn stop(&mut self) -> bool {
         self.sm.set_enable(false);
 
         pac::DMA
@@ -178,7 +183,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             spins_remaining -= 1;
             if spins_remaining == 0 {
                 defmt::warn!("Audio I2S DMA channel still BUSY after stop() spin-wait budget");
-                break;
+                return false;
             }
             core::hint::spin_loop();
         }
@@ -211,5 +216,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         unsafe {
             self.sm.exec_instr(0x0800);
         }
+
+        true
     }
 }

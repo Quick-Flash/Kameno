@@ -190,12 +190,12 @@ const TASKS: &[Task] = &[
     },
     Task {
         command: "run-probe-debug",
-        label: "Flash + RTT debug via probe (debug)",
+        label: "Flash + RTT via probe-rs 0.31.0 (debug)",
         handler: run_probe_debug,
     },
     Task {
         command: "run-probe-release",
-        label: "Flash + RTT debug via probe (release)",
+        label: "Flash + RTT via probe-rs 0.31.0 (release)",
         handler: run_probe_release,
     },
     Task {

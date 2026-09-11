@@ -1,379 +1,417 @@
-# Embassy SMP Scheduler Plan
+# Embassy SMP Scheduler And Preemption Plan
+
+## Objective
+
+Keep working dual-core SMP worker scheduler. Add one small, core-affine
+interrupt executor for audio service. Measure result before adding more
+priority levels, directed cross-core wakes, or scheduler state machinery.
+
+SMP and preemption solve different problems:
+
+- SMP lets ready worker tasks run on either core between polls.
+- Interrupt executor bounds latency when both workers are inside long polls.
+- Neither provides time slicing. Worker futures must still yield.
+
+## Current Baseline
+
+Current firmware already has:
+
+- One thread-mode worker executor on each RP2350 core.
+- Per-worker pinned and migratable queues.
+- Wake-time idle-aware placement.
+- Work stealing while peer runs long poll.
+- Atomic exclusion preventing concurrent polls of one task.
+- Boot pinning for sensitive hardware initialization.
+- Migratable audio producer and I2S playback tasks after audited setup.
+- Stable audio under current hardware stress testing.
+
+Plan does not replace those mechanisms unless tests expose defect.
 
 ## Goals
 
-- Run one normal worker executor on each RP2350 core.
-- Let normal migratable tasks run on either core and migrate only between polls.
-- Run latency-critical driver work in interrupt executors that preempt normal workers.
-- Keep common scheduling path core-local.
-- Avoid global ready queue and continuously contended scheduler lock.
-- Send cross-core notifications only when work crosses core boundary.
-- Preserve exactly one polling owner for every task.
-- Support audited core-neutral futures without requiring Rust `Send` at scheduler boundary.
+1. Give I2S ring service bounded wake-to-poll latency under full display and
+   application load.
+2. Keep SD, FAT, WAV parsing, UI, USB, and logging in worker context.
+3. Preserve exactly one poll owner for each worker task.
+4. Keep interrupt tasks core-affine.
+5. Make physical core and executor class explicit.
+6. Measure interrupt duration, worker starvation, stack use, deadline misses,
+   and scheduler overhead.
+7. Add further preemptive tasks only after measured benefit.
 
-## Target Architecture
+## Non-Goals
+
+- No general priority scheduler.
+- No time slicing.
+- No interrupt-task migration.
+- No scheduler cancellation API.
+- No packed task-state rewrite without failing evidence from current state.
+- No SIO FIFO protocol while `SEV` or one local SWI meets latency target.
+- No blanket permission to migrate arbitrary `!Send` futures.
+- No second interrupt executor during first audio experiment.
+
+## Target Architecture: First Slice
 
 ```text
 Core 0                                      Core 1
-+------------------------+                 +------------------------+
-| High IRQ Executor      |                 | High IRQ Executor      |
-| audio/ADC/critical I/O |                 | critical I/O           |
-+------------------------+                 +------------------------+
-| Worker Executor        |<--------------->| Worker Executor        |
-| normal ready queue     | migration/IPI   | normal ready queue     |
-+------------------------+                 +------------------------+
-             \                              /
-              +---- shared task storage ----+
++--------------------------------+          +-----------------------------+
+| SWI_IRQ_0 Interrupt Executor   |          | Worker Executor             |
+| audio_i2s_service_task         |          | migratable + affine queues  |
++--------------------------------+          +-----------------------------+
+| Worker Executor                |<-------->|
+| migratable + affine queues     | placement/stealing
++--------------------------------+
+
+Worker audio producer
+    |
+    | static SPSC audio blocks
+    v
+Core-0 audio I2S service
+    |
+    | bounded ring writes / DMA state
+    v
+PIO1 + DMA_CH5
 ```
 
-High IRQ executors preempt worker executors. Worker tasks migrate between cores only between polls. Scheduler uses no periodic time slicing.
+Core 0 owns initial interrupt executor because I2S/DMA setup and interrupt
+routing already originate there. This avoids cross-core IRQ handoff in first
+experiment. Worker tasks remain free to migrate.
 
-## Executor Identity
+## Explicit Executor Identity
 
-Replace self-discovered executor table with explicit configuration:
+Replace address/registration-order core discovery with explicit metadata:
 
 ```rust
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum ExecutorClass {
     Worker,
     Interrupt { priority: u8 },
 }
 
+#[derive(Clone, Copy)]
 pub struct ExecutorConfig {
-    pub core: CoreId,
+    pub core: u8,
     pub class: ExecutorClass,
 }
 ```
 
-Use fixed registry:
+Initial fixed instances:
 
 ```text
 WORKERS[0]
 WORKERS[1]
-IRQ_EXECUTORS[0][priority]
-IRQ_EXECUTORS[1][priority]
+AUDIO_IRQ_EXECUTOR(core=0, irq=SWI_IRQ_0, priority=P0)
 ```
 
-Worker scheduler may inspect only `WORKERS`. Interrupt executor drains only its own queue. Executor address and first-poll order must not determine core identity.
+Rules:
 
-## Task Policy
+- Worker placement and stealing inspect `WORKERS` only.
+- Interrupt executor drains only its own queue.
+- Worker never drains interrupt queue.
+- Interrupt executor never drains worker queue.
+- Core identity never depends on executor address or startup order.
+
+Identity change must preserve current scheduling behavior before audio moves.
+
+## Task Policies
 
 ```rust
 pub enum TaskPolicy {
     WorkerMigratable,
-    WorkerAffine(CoreId),
-    InterruptAffine {
-        core: CoreId,
-        priority: u8,
-    },
+    WorkerAffine { core: u8 },
+    InterruptAffine { core: u8, priority: u8 },
 }
 ```
 
-Possible later extension:
-
-```rust
-InterruptMigratable {
-    affinity: CoreMask,
-    priority: u8,
-}
-```
-
-Do not implement interrupt-task migration initially. IRQ ownership transfer requires peripheral quiescence, pending IRQ handoff, waker replacement, and old-core ISR exclusion.
-
-## Task State
-
-Pack scheduler state into one `AtomicU32` where practical:
+Initial assignments:
 
 ```text
-SPAWNED
-QUEUED
-RUNNING
-NOTIFIED
-OWNER_CORE
-TASK_CLASS
+audio_i2s_service_task  InterruptAffine(core=0, P0)
+audio_task              WorkerMigratable after boot setup
+display_task            WorkerMigratable after boot setup
+adc_task                WorkerMigratable
+main_loop_task          WorkerMigratable
+USB/RM2/storage         unchanged until separate audits
 ```
 
-Normal execution:
+`Future: Send` remains default migration requirement. Audited `!Send` migration
+stays local to task-specific wrappers with safety rationale beside wrapper.
+Do not add general `spawn_migratable_unchecked()` API yet.
 
-```text
-WAITING(C0)
-    | wake
-    v
-READY(C0, queued in Q0)
-    | poll claim
-    v
-RUNNING(C0)
-    | Pending
-    v
-WAITING(C0)
-```
+## Audio Split
 
-Migration:
+### Worker Producer
 
-```text
-READY(C0/Q0)
-    | core1 removes queue reference
-    | ownership CAS + Release/Acquire
-    v
-READY(C1/Q1)
-```
+Existing audio producer keeps:
 
-Only queued tasks migrate. Running tasks never migrate. Wake during `RUNNING` sets `NOTIFIED`; poll completion requeues task on current owner. This prevents simultaneous polling.
+- SD and FAT access.
+- WAV parsing and sample conversion.
+- Volume scaling.
+- Track selection and file operations.
+- Filling static audio blocks.
 
-Task completion and cancellation must obey same ownership protocol. Current owner performs future drop only after no queued or transferring reference can remain.
+Producer publishes complete blocks through static SPSC queue. Producer never
+touches live DMA cursor after service starts.
 
-## Migration Safety
+### Interrupt Service
 
-Arbitrary `!Send` migration is unsound. Exclusive ownership prevents concurrent access but does not fix core-affine pointers, ISR state, peripheral assumptions, or core-local critical sections. Rust `Send` means ownership may safely cross thread or core boundary.
+New `audio_i2s_service_task` does only:
 
-Expose three paths:
+1. Read DMA cursor.
+2. Consume at most one bounded block fragment.
+3. Copy at most `AUDIO_IRQ_COPY_WORDS` into I2S ring.
+4. Advance atomic/SPSC indices.
+5. Advance start, drain, or stop state by one non-blocking step.
+6. Update atomic counters.
+7. Await next timer or producer notification.
+
+Initial bound:
 
 ```rust
-spawn_local(task)                   // !Send allowed, core-affine
-spawn_migratable(task)              // Future: Send
-unsafe spawn_migratable_unchecked() // audited migration contract
+const AUDIO_IRQ_PERIOD_US: u64 = 1_000;
+const AUDIO_IRQ_COPY_WORDS: usize = 64;
 ```
 
-Optional project-specific marker:
+44.1 kHz stereo packed into one `u32` consumes about 45 words per millisecond.
+64-word service bound provides margin while keeping poll short. Change only from
+measurements.
+
+### Forbidden In Interrupt Context
+
+- FAT or SD operations.
+- Allocation.
+- Formatting or logging.
+- Floating-point processing.
+- Unbounded loops.
+- Busy-waiting for DMA.
+- Async mutex shared with worker tasks.
+- Waiting for worker result needed to finish current poll.
+- Future drop that blocks or spins.
+
+### DMA Stop Refactor
+
+Current `PioI2sRing::stop()` may spin while DMA abort completes. Interrupt task
+must use non-blocking state transitions instead:
 
 ```rust
-pub unsafe trait CoreMigratable {}
+fn begin_stop(&mut self);
+fn stop_complete(&self) -> bool;
+fn finish_stop(&mut self); // valid only after stop_complete()
 ```
 
-Marker permits audited `!Send` futures after dependencies become core-neutral. Scheduler protocol proves exclusive access. Marker implementation proves future contents tolerate core transfer.
+Interrupt task checks completion once per activation. It never clears FIFO,
+restarts PIO, or reuses ring until DMA reports idle.
 
-Audit each migratable driver for:
+## SPSC Audio Queue
 
-- Core-local interrupt tokens.
-- IRQ and waker routing.
-- Pointers into core-local storage.
-- Non-atomic state shared with ISR.
-- Critical-section assumptions tied to current core.
-- Peripheral access that assumes fixed CPU ownership.
-- Cancellation and drop behavior after migration.
+Use fixed static storage. One worker producer, one core-affine interrupt
+consumer.
 
-## Queues And Placement
+Required properties:
 
-Each worker owns one normal ready queue. Each interrupt executor owns separate high-priority queue. No interrupt executor may inspect or steal worker work.
+- Producer publishes fully initialized block with Release store.
+- Consumer observes published block with Acquire load.
+- Consumer releases slot only after final sample copy.
+- Producer never overwrites owned consumer slot.
+- Queue contains end-of-stream descriptor; no special shared side channel.
+- Queue-full behavior remains worker await, never IRQ spin.
+- Queue-empty behavior remains silence/underrun accounting, never stale replay.
 
-Worker placement policy:
+Start with two slots. Increase only when measured SD latency requires it.
 
-1. Keep task on current owner while owner is idle or lightly loaded.
-2. Let idle peer steal queued migratable work from busy worker.
-3. Never steal affine tasks.
-4. Never migrate running tasks.
-5. Transfer batches when useful to amortize synchronization and IPI cost.
-6. Prefer previous core after wake to preserve cache locality.
+## Worker Scheduler Invariants
 
-Queue links remain intrusive. Every task may occupy at most one queue at once.
+Keep current state layout until model tests find defect. Required behavior:
+
+- At most one core polls one task.
+- Accepted wake eventually produces poll unless task completes.
+- Task occupies at most one intrusive queue link.
+- Running task never migrates.
+- Affine task never runs on other core.
+- Wake during poll records notification and requeues after poll ownership ends.
+- Sleeping worker cannot miss empty-to-nonempty transition.
+- Interrupt executor cannot steal or receive worker task.
+
+Clarify core fields in code and telemetry:
+
+```text
+home_core      affine spawn location
+last_core      core that most recently polled task
+queued_core    queue currently containing task, valid only while queued
+```
+
+Do not overload one `OWNER_CORE` field with all three meanings.
 
 ## Wake Path
 
-Local wake:
+First slice keeps current worker wake mechanism.
+
+Interrupt task wake:
 
 ```text
-state transition -> local queue push -> SEV/local pend
+timer/producer wake
+    -> enqueue interrupt task
+    -> pend core-0 SWI_IRQ_0
+    -> interrupt executor polls bounded task
 ```
 
-Remote wake:
+Directed SIO BELL wake becomes separate optimization only when measurements
+show broadcast `SEV` or current pender contributes meaningful overhead or
+latency. Prefer RP2350 BELL over tokenized FIFO because BELL is intended for
+core notification and does not consume shared FIFO message namespace.
+
+## Stack Rule
+
+Interrupt executor preempts worker on same physical stack. Required budget:
 
 ```text
-state transition -> target queue push
-empty-to-nonempty -> SIO FIFO/BELL token -> target core pends SWI
+maximum worker poll stack
++ maximum nested hardware ISR stack
++ maximum audio interrupt poll stack
++ guard margin
 ```
 
-Send remote IPI only on empty-to-nonempty transition. Coalesce repeated wakes. Partition FIFO token namespace so scheduler tokens cannot collide with unrelated users. Embassy PR #4656 provides useful FIFO-handler injection mechanism.
+Measure high-water marks on both cores before enabling audio executor. Keep at
+least 8 KiB observed margin during stress run. Any nested priority addition
+requires new combined measurement.
 
-## Priority Model
+## Telemetry
 
-Initial priority classes:
+Add counters before behavior change:
 
-```text
-P0 highest: audio DMA refill
-P1: ADC completion, strict radio timing
-Thread mode: USB, display, decoding, storage, UI, telemetry
-```
-
-Interrupt task constraints:
-
-- Target poll budget below 10-50 us.
-- No filesystem operations.
-- No allocation.
-- No logging in critical path.
-- No blocking DMA waits.
-- No floating-point work unless measured and accepted.
-- No cross-core lock held across `.await`.
-- Move descriptors through static SPSC rings.
-- Batch downstream wakes.
-- Reserve enough buffers that high-priority consumer never depends immediately on normal producer.
-
-Interrupt executor may preempt worker future at instruction boundary. Embassy futures remain cooperative within same priority level.
-
-## Required Fork Changes
-
-Current fork already provides per-executor queues, atomic poll exclusion, wake-time placement, stealing, and interrupt executor support. Required changes:
-
-1. Replace dynamic executor discovery with explicit core and class registration.
-2. Split worker polling from interrupt polling.
-3. Restrict placement and stealing to worker executors.
-4. Add directed local and cross-core pender implementations.
-5. Replace boot-pin boolean with explicit task policy and owner.
-6. Consolidate poll ownership and notification state where possible.
-7. Make tracing record physical core, executor class, priority, and task.
-8. Define cancellation, completion, and drop ownership transitions.
-9. Add migration-safe spawning APIs.
-10. Add host-side concurrency model tests and hardware latency metrics.
-
-Primary files:
-
-- `vendor/embassy-executor/src/raw/mod.rs`
-- `vendor/embassy-executor/src/raw/run_queue.rs`
-- `vendor/embassy-executor/src/platform/cortex_m.rs`
-- `supren/crates/task-runtime/src/macros.rs`
-- `supren/crates/task-runtime/src/trace.rs`
-- `supren/src/boards/feather_rp2350.rs`
-
-## Validation
-
-Host-side scheduler model must exercise randomized operation ordering:
-
-- Wake before, during, and after poll.
-- Wake during migration.
-- Concurrent duplicate wakes.
-- Steal while source core polls another task.
-- Cancellation before and during migration.
-- Completion with pending wake.
-- Remote wake while target enters sleep.
-- Queue empty-to-nonempty races.
-- Executor startup-order variation.
-
-Required invariants:
-
-- At most one core polls one task.
-- Every accepted wake eventually causes poll unless task completes or cancels.
-- Task exists in at most one queue.
-- Running task never migrates.
-- Affine task never changes owner.
-- Drop occurs once under exclusive ownership.
-- Interrupt executor never runs worker task.
-- Worker executor never runs interrupt task.
-
-Hardware telemetry:
-
-- Audio underrun count.
-- Wake-to-poll latency by priority.
-- Maximum poll duration by task.
+- Audio underruns.
+- Audio service activations.
+- Maximum audio service duration.
+- Maximum audio wake-to-poll latency.
+- Maximum worker poll duration per task.
 - Deadline miss count and maximum lateness.
 - Scheduler cycles per core.
-- Cross-core wake count.
-- Migration and steal count.
-- IRQ executor runtime and maximum uninterrupted duration.
+- Task migration count.
+- Work-steal count.
+- Interrupt executor total runtime.
+- Worker run counts/rates.
+- DMA stop requests and delayed completions.
 - Core stack high-water marks.
 
-## Implementation Plan
+IRQ path writes atomics only. Worker telemetry formats and displays snapshots.
 
-### Phase 1: Baseline Metrics
+## Stress Workload
 
-Estimated work: 1-2 days.
+Repeatable hardware test:
 
-- Record current audio underruns, latency, maximum poll duration, migrations, and scheduler cost.
-- Create repeatable audio/display/storage stress workload.
-- Keep current scheduler available behind feature flag for comparison.
+1. Continuous 44.1 kHz stereo WAV playback.
+2. Rapid track changes every 2-5 seconds.
+3. Stick-input screen with worst measured display cost.
+4. ADC and MCP tasks at production rates.
+5. USB telemetry polling and file listing during playback.
+6. RM2/Bluetooth active when hardware present.
+7. At least 30 minutes per comparison build; two-hour final soak.
+
+Capture same telemetry for baseline and interrupt-executor firmware.
+
+## Acceptance Gates
+
+Audio interrupt slice lands only if all gates pass:
+
+- Zero crashes during two-hour final soak.
+- Zero concurrent-poll invariant violations.
+- Zero stale-ring reuse events.
+- Audio service maximum poll duration below 50 us.
+- Audio wake-to-poll maximum below 250 us under stress.
+- Zero audio underruns after initial stream start.
+- ADC, MCP, and audio producer rates regress less than 1%.
+- Display frame rate regresses less than 1 FPS.
+- Scheduler overhead increases less than 1 percentage point per core.
+- At least 8 KiB measured stack margin on each core.
+
+If latency improves but another gate fails, fix measured failure. Do not add
+second priority executor or scheduler rewrite.
+
+## Implementation Phases
+
+### Phase 1: Instrument Current Firmware
+
+- Add telemetry listed above.
+- Add stack high-water instrumentation.
+- Add repeatable stress procedure and capture baseline.
+- No scheduling behavior change.
+
+Gate: baseline report checked into `docs/`.
 
 ### Phase 2: Explicit Executor Identity
 
-Estimated work: 2-4 days.
+- Add explicit worker core/class configuration.
+- Remove address and first-registration identity inference.
+- Keep current queues, placement, stealing, and boot pins unchanged.
+- Update trace records.
 
-- Add `CoreId`, `ExecutorClass`, and explicit registration.
-- Remove first-observed-address core assignment.
-- Update tracing and diagnostics.
-- Preserve current scheduling behavior.
+Gate: same stress results within normal run-to-run variance.
 
-### Phase 3: Separate Poll Paths
+### Phase 3: Worker Model Tests
 
-Estimated work: 2-3 days.
+- Extract state transitions into host-testable model where needed.
+- Test wake before/during/after poll.
+- Test duplicate concurrent wakes.
+- Test steal while peer polls.
+- Test sleep-entry wake race.
+- Test startup-order variation.
+- Assert invariants listed above.
 
-- Add `poll_worker()` with placement, idle tracking, and stealing.
-- Add `poll_interrupt()` that drains only own queue.
-- Prevent interrupt executors from entering worker registry.
-- Add executor-class assertions and tests.
+Gate: randomized stress model completes without invariant failure.
 
-### Phase 4: Ownership State Machine
+### Phase 4: Core-0 Interrupt Executor Skeleton
 
-Estimated work: 4-7 days.
+- Bind `SWI_IRQ_0` on core 0.
+- Register executor explicitly as `Interrupt { priority: P0 }`.
+- Spawn test task that increments counter and immediately awaits.
+- Verify worker placement and stealing never inspect IRQ executor.
+- Measure empty and active interrupt cost.
 
-- Introduce explicit task owner and policy.
-- Combine queued, running, and notified transitions.
-- Implement ownership transfer with Release/Acquire ordering.
-- Define cancellation, completion, and drop transitions.
-- Build randomized host-side interleaving tests.
+Gate: no workload task moved yet; overhead and stack within acceptance limits.
 
-### Phase 5: Directed Cross-Core Wake
+### Phase 5: Non-Blocking Audio Service
 
-Estimated work: 3-5 days.
+- Replace blocking I2S stop with begin/check/finish state machine.
+- Add static two-slot SPSC audio queue.
+- Split I2S ring maintenance from SD/FAT producer.
+- Move only bounded service into interrupt executor.
+- Remove logging from service path.
 
-- Integrate RP2350 SIO FIFO or BELL handler.
-- Define scheduler token namespace.
-- Pend target-core SWI.
-- Coalesce remote wakes on queue transition.
-- Test sleep-entry and remote-wake races.
+Gate: all audio acceptance gates pass against Phase 1 baseline.
 
-### Phase 6: Audio Priority Proof
+### Phase 6: Decide Next Work From Measurements
 
-Estimated work: 3-5 days.
+Possible outcomes:
 
-- Add one high-priority interrupt executor.
-- Split audio path into tiny DMA service and normal decode/storage producer.
-- Connect both sides through static SPSC descriptor ring.
-- Measure underruns, IRQ runtime, worker starvation, and stack use.
+- Keep one audio interrupt executor and stop.
+- Move minimal ADC DMA bookkeeping into same or separate affine executor if ADC
+  latency remains outside budget.
+- Add core-1 interrupt executor only when core-1 workload needs preemption.
+- Add directed BELL wake only when wake cost remains material.
+- Revisit worker ownership state only when tests expose defect or measurable
+  atomic cost.
 
-### Phase 7: Dual-Core Priority Layer
+No outcome is automatic.
 
-Estimated work: 3-5 days.
+## Delivery Rules
 
-- Add high-priority executor on each core.
-- Assign hardware IRQ ownership explicitly.
-- Audit shared locks for priority inversion and cross-core safety.
-- Add physical-core and priority tracing.
+- One behavior change per commit.
+- Firmware builds and boots after every phase.
+- Keep rollback through commits; no permanent dual-scheduler feature matrix.
+- Safety rationale sits beside every audited `!Send` wrapper.
+- Hardware-affine endpoint stays affine unless migration has measured benefit.
+- New interrupt task needs written poll bound and forbidden-operation audit.
+- Optimization follows measurement.
 
-### Phase 8: Worker Migration
+## First Implementation Slice
 
-Estimated work: 3-5 days.
+Implement Phase 1 only:
 
-- Enable sticky owner placement.
-- Add idle-peer batch stealing.
-- Start with Rust `Send` tasks only.
-- Measure migration benefit against atomic and cache cost.
+1. Audio underrun counter.
+2. Per-task maximum poll duration.
+3. Migration and steal counters.
+4. DMA delayed-stop counter.
+5. Core stack high-water marks.
+6. Baseline stress report.
 
-### Phase 9: Core-Neutral Driver Audit
-
-Estimated work: 1-2 weeks.
-
-- Remove core-local waker and interrupt assumptions.
-- Route peripheral events to current task owner where migration has value.
-- Replace local-only shared state with atomics or cross-core-safe locks.
-- Implement `CoreMigratable` only for individually proven futures.
-- Keep hardware endpoint tasks affine until migration provides measured benefit.
-
-### Phase 10: Optimization
-
-Estimated work: 3-5 days.
-
-- Remove redundant atomic operations using measured traces and proven invariants.
-- Tune steal batch size and IPI coalescing.
-- Reduce task-header size.
-- Re-run stress workload and compare against Phase 1 baseline.
-
-## Delivery Gates
-
-Each phase must keep firmware buildable and preserve rollback path.
-
-1. Executor identity lands without behavior change.
-2. Interrupt polling isolation lands before any interrupt task starts.
-3. Ownership model passes host stress tests before worker migration enables.
-4. Audio priority proof shows lower worst-case latency without worker starvation.
-5. Dual-core migration enables only after directed wake path proves reliable.
-6. `CoreMigratable` implementations require written safety rationale beside implementation.
-
-Expected total work: 4-7 weeks for robust scheduler plus driver conversion. First meaningful audio preemption proof: roughly two weeks including scheduler foundation.
-
-Best first implementation slice: explicit executor classes, separate poll paths, then one audio SWI executor. This removes current architectural blocker while limiting initial migration risk.
+Then implement explicit executor identity without changing scheduling behavior.

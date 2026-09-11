@@ -4,6 +4,9 @@
 
 //! Async SD-card access through the Audio BFF.
 
+use core::pin::Pin;
+use core::task::{Context, Poll};
+
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::PIO1;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -36,6 +39,32 @@ type FatFs = embedded_fatfs::FileSystem<
 >;
 
 static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
+
+/// Marks only audio producer future migratable after manual ownership audit.
+///
+/// `embedded-fatfs` and Embassy PIO SPI futures are `!Send`: FAT uses
+/// `RefCell`, while SPI futures retain raw pointers across DMA awaits. Here:
+///
+/// - task storage is static, so retained pointers never move;
+/// - executor permits one poll on one core at a time;
+/// - `FILESYSTEM` is private to this task;
+/// - every FAT/SD operation is serialized by cross-core `SD_ACCESS`.
+///
+/// Those constraints make core-to-core poll handoff safe despite libraries
+/// lacking `Send` implementations. Keep wrapper private and audio-specific.
+struct AudioSmpFuture<F>(F);
+
+// SAFETY: invariants above apply to sole construction site in `audio_task`.
+unsafe impl<F> Send for AudioSmpFuture<F> {}
+
+impl<F: Future> Future for AudioSmpFuture<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: projecting pinned wrapper to its only field never moves it.
+        unsafe { self.map_unchecked_mut(|wrapper| &mut wrapper.0) }.poll(cx)
+    }
+}
 
 /// Guards every touch of `fs` (the shared `&'static FatFs`). `file_op_loop`
 /// (USB/Music-list directory operations) and the playback loop (opening and
@@ -90,19 +119,28 @@ static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 1> = Channel::n
 
 /// Initialize SD and mount FAT filesystem without blocking core 0.
 #[embassy_executor::task]
-pub async fn audio_task(
+#[allow(clippy::manual_async_fn)]
+pub fn audio_task(
+    handle: &'static TaskHandle,
+    spi: Option<SdBus>,
+    cs: Option<Output<'static>>,
+) -> impl Future<Output = ()> + Send {
+    AudioSmpFuture(audio_task_impl(handle, spi, cs))
+}
+
+async fn audio_task_impl(
     handle: &'static TaskHandle,
     spi: Option<SdBus>,
     cs: Option<Output<'static>>,
 ) {
     Timer::after_secs(3).await;
     let (Some(spi), Some(cs)) = (spi, cs) else {
-        return serve_file_op_errors_forever(handle).await;
+        return release_audio_pin_and_serve_errors(handle).await;
     };
 
     defmt::info!("Audio BFF task started");
     let Ok((card, _size)) = init_sd_card(spi, cs).await else {
-        return serve_file_op_errors_forever(handle).await;
+        return release_audio_pin_and_serve_errors(handle).await;
     };
 
     let storage = block_device_adapters::BufStream::<_, 512>::new(card);
@@ -127,19 +165,19 @@ pub async fn audio_task(
                 }
                 _ => defmt::error!("Audio BFF MBR parse failed"),
             }
-            return serve_file_op_errors_forever(handle).await;
+            return release_audio_pin_and_serve_errors(handle).await;
         }
     };
     let Some((partition_index, _)) = mbr.iter_used().find(|(_, partition)| partition.is_fat())
     else {
         defmt::error!("Audio BFF no FAT partition found");
-        return serve_file_op_errors_forever(handle).await;
+        return release_audio_pin_and_serve_errors(handle).await;
     };
     let storage = match mbr.into_partition(partition_index).await {
         Ok(storage) => storage,
         Err(_) => {
             defmt::error!("Audio BFF FAT partition open failed");
-            return serve_file_op_errors_forever(handle).await;
+            return release_audio_pin_and_serve_errors(handle).await;
         }
     };
     let filesystem =
@@ -148,19 +186,28 @@ pub async fn audio_task(
             Err(error) => {
                 let _ = error;
                 defmt::error!("Audio BFF FAT mount failed");
-                return serve_file_op_errors_forever(handle).await;
+                return release_audio_pin_and_serve_errors(handle).await;
             }
         };
 
     let fs: &'static FatFs = FILESYSTEM.init(filesystem);
 
-    // FAT and audio futures are not proven Send. Keep task boot-pinned.
+    // Shared PIO0/SD initialization stays serialized on boot core. From here,
+    // AudioSmpFuture invariants permit scheduler migration between polls.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
 
     // `file_op_loop` and `playback_driver_loop` start immediately — USB and
     // the on-device Music page's directory listing must be servable right
     // away, not only once STARTUP.WAV finishes (playback_driver_loop plays
     // it as its own first "track", below).
     embassy_futures::join::join(file_op_loop(fs, handle), playback_driver_loop(fs, handle)).await;
+}
+
+async fn release_audio_pin_and_serve_errors(handle: &'static TaskHandle) {
+    // SAFETY: caller runs inside AudioSmpFuture. Failed initialization has
+    // dropped partial SD/FAT state, leaving only cross-core queue futures.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    serve_file_op_errors_forever(handle).await;
 }
 
 async fn file_op_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
@@ -562,14 +609,23 @@ async fn handle_rename(fs: &'static FatFs, old_path: &[u8], new_path: &[u8]) -> 
 }
 
 #[embassy_executor::task]
-pub async fn audio_playback_task(
+#[allow(clippy::manual_async_fn)]
+pub fn audio_playback_task(
     handle: &'static TaskHandle,
     i2s: Option<PioI2sRing<'static, PIO1, 0>>,
+) -> impl Future<Output = ()> + Send {
+    audio_playback_task_impl(handle, i2s)
+}
+
+async fn audio_playback_task_impl(
+    handle: &'static TaskHandle,
+    mut i2s: Option<PioI2sRing<'static, PIO1, 0>>,
 ) {
-    // Keep I2S/DMA playback pinned to the spawning core. This task owns raw
-    // DMA/PIO control plus a DMA-visible static ring; moving its future between
-    // cores made audio crash-prone after SMP.
-    let mut i2s = i2s;
+    // SAFETY: wrapper return type proves complete future is Send. DMA owns
+    // ring reads between polls; task remains sole CPU owner of ring writes
+    // regardless of which core polls it.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+
     let Some(mut i2s) = i2s.take() else {
         loop {
             handle.update_stats();
@@ -732,7 +788,13 @@ pub async fn audio_playback_task(
         });
 
         if started {
-            i2s.stop();
+            // Never clear or reuse ring while aborted DMA still reports
+            // BUSY. A delayed abort is recoverable; concurrent ring reuse is
+            // memory corruption.
+            while !i2s.stop() {
+                handle.update_stats();
+                Timer::after_millis(1).await;
+            }
         }
     }
 }

@@ -2,9 +2,9 @@
 xtask = "run --package xtask --"
 
 [target.thumbv8m.main-none-eabihf]
-# Used by `cargo xtask run-probe-debug`/`run-probe-release` (via `cargo run`),
-# not by the UF2/BOOTSEL `deploy` path. Firmware runs on the RP235x ARM core.
-runner = "probe-rs run --chip RP235x"
+# probe-rs 0.31.0 is required. Version 0.32.x loses SWD while flashing this
+# 2+ MiB RP235x image. supren-build checks version before using this runner.
+runner = "probe-rs run --chip RP235x --speed 4000 --disable-double-buffering --preverify"
 rustflags = [
     "-C", "link-arg=-Tlink.x",
     "-C", "link-arg=-Tdefmt.x",

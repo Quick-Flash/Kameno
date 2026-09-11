@@ -9,6 +9,10 @@ Supren comes from Esperanto meaning upwards.
   - Install elf2uf2-rs the repo lives at https://github.com/JoNil/elf2uf2-rs
   - This is still a WIP tool and we are using a specific commit, TODO when it has a new release move to the release version
   - `cargo install elf2uf2-rs --git https://github.com/JoNil/elf2uf2-rs --rev f14bf2d981772cd9fbe5bac33b685719caac1add --force`
+- probe-rs 0.31.0
+  - Version 0.32.x loses SWD partway through flashing current 2+ MiB RP235x
+    image. Keep this pin until regression is fixed upstream.
+  - `cargo install probe-rs-tools --version 0.31.0 --locked`
 - imagemagick (optional)
   - used to turn PNG into raw files, run the below example command
   - `convert quetzalcoatlus.png -depth 1 gray:quetzalcoatlus.raw`
@@ -27,6 +31,24 @@ Detailed controller wiring plan: [docs/hardware-wiring.md](docs/hardware-wiring.
 - Built using cargo xtask
   - `cargo xtask` Opens a menu that gives you a few build options
   - You can skip the menu by doing something like `cargo xtask build-release`
+  - `cargo xtask run-probe-debug` builds and flashes debug firmware, then shows
+    defmt RTT output through probe-rs 0.31.0.
+  - `cargo xtask run-probe-release` performs the same flow using optimized
+    firmware with symbols retained for defmt and backtraces.
+
+### Debug Probe flashing
+
+Use probe-rs 0.31.0 for RP235x flashing. Version 0.32.x consistently loses SWD
+partway through current firmware image. xtask checks exact version before
+building or touching target flash and prints installation command on mismatch.
+
+Install required version:
+
+```sh
+cargo install probe-rs-tools --version 0.31.0 --locked
+```
+
+Do not upgrade probe-rs independently without retesting a full release flash.
 
 ### TODO:
 - [ ] Better build scripts (don't need to specify thumbv8, etc)
@@ -35,7 +57,7 @@ Detailed controller wiring plan: [docs/hardware-wiring.md](docs/hardware-wiring.
   - [x] Combine building and running picotool
   - [ ] Automatically flash if possible
     - [x] Automatically copy the .uf2 file
-    - [ ] Automatically flash via debugger probe
+    - [x] Automatically flash via debugger probe
   - [x] Show memory usage on compile like PX4/Betaflight
     - [x] Use less hardcoding for the PERSISTENT_FLASH estimated size (look in storage.rs)
 - [x] Buttons and switch support

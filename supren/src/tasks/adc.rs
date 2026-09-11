@@ -141,11 +141,9 @@ async fn adc_task_impl(
 
     // DMA_CH3: ADC FIFO -> aligned 2048-byte ring. ENDLESS never decrements
     // the count and never triggers another channel; ring_size wraps the
-    // write address. CHAIN_TO + TRIGGER_SELF was tried first, but RP2350
-    // errata E5 means any CHAIN_TO left configured in the system (even on
-    // an unrelated channel like this one, never itself aborted) can corrupt
-    // the cyw43 Wi-Fi/BT driver's own DMA/PIO transfers — this board runs
-    // RM2/cyw43 continuously alongside this ring.
+    // write address. RP DMA disables chaining by pointing CHAIN_TO back at
+    // this channel. Leaving its reset value of zero would trigger DMA_CH0 if
+    // this transfer ever completed.
     dma_regs.read_addr().write_value(adc.fifo().as_ptr() as u32);
     dma_regs
         .write_addr()
@@ -159,6 +157,7 @@ async fn adc_task_impl(
         w.set_data_size(DataSize::SIZE_HALFWORD);
         w.set_incr_read(false);
         w.set_incr_write(true);
+        w.set_chain_to(3);
         w.set_ring_size(RING_BYTES.trailing_zeros() as u8);
         w.set_ring_sel(true);
         w.set_bswap(false);

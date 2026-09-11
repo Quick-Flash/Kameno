@@ -127,13 +127,36 @@ pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), D
     Ok(())
 }
 
-/// Flashes over SWD and attaches an RTT log/debug session via `probe-rs`,
-/// using the `runner` configured for this target in `.cargo/config.toml`.
-/// Always builds with `defmt-rtt-transport` — RTT is what `probe-rs run`
-/// reads, and it's also the transport that survives a hang or panic (unlike
-/// `defmt-over-usb`, which dies with the USB stack the moment firmware
-/// stops servicing it), so there's no reason to pick anything else here.
+fn require_probe_rs_031(project_root: &Path) -> Result<(), DynError> {
+    let output = Command::new("probe-rs")
+        .arg("--version")
+        .current_dir(project_root)
+        .output()
+        .map_err(|error| {
+            format!(
+                "probe-rs 0.31.0 is required; install it with \
+                 `cargo install probe-rs-tools --version 0.31.0 --locked`: {error}"
+            )
+        })?;
+
+    let version = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || !version.starts_with("probe-rs 0.31.0 ") {
+        return Err(format!(
+            "probe-rs 0.31.0 is required; found `{}`. Install it with \
+             `cargo install probe-rs-tools --version 0.31.0 --locked`",
+            version.trim()
+        )
+        .into());
+    }
+
+    Ok(())
+}
+
+/// Flashes over SWD and attaches an RTT session through probe-rs 0.31.0.
+/// Version 0.32.x loses SWD partway through this 2+ MiB RP235x image.
 pub fn run_probe(project_root: &Path, release: bool) -> Result<(), DynError> {
+    require_probe_rs_031(project_root)?;
+
     let mut run_args = vec![
         "run".to_string(),
         "-Z".to_string(),
@@ -147,13 +170,14 @@ pub fn run_probe(project_root: &Path, release: bool) -> Result<(), DynError> {
         "board-feather-rp2350,defmt-rtt-transport".to_string(),
     ];
     if release {
-        run_args.push("--release".to_string());
+        run_args.push("--profile".to_string());
+        run_args.push("probe-release".to_string());
     }
 
     // See build()'s identical comment: DEFMT_LOG unset means defmt 1.0
     // compiles info!/debug!/trace! to no-ops.
     run_command("cargo", run_args, project_root, &[("DEFMT_LOG", "info")])?;
-    println!("✓ Flashed via probe-rs, RTT session ended");
+    println!("✓ Flashed via probe-rs 0.31.0, RTT session ended");
 
     Ok(())
 }
