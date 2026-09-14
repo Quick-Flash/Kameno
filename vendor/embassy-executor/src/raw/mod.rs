@@ -36,7 +36,7 @@ use core::pin::Pin;
 use core::ptr::NonNull;
 #[cfg(not(feature = "platform-avr"))]
 use core::sync::atomic::AtomicPtr;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use core::task::{Context, Poll, Waker};
 
 #[cfg(feature = "scheduler-deadline")]
@@ -54,12 +54,16 @@ use super::SpawnToken;
 use crate::{Metadata, SpawnError};
 
 #[unsafe(no_mangle)]
-extern "Rust" fn __embassy_time_queue_item_from_waker(waker: &Waker) -> &'static mut TimerQueueItem {
+extern "Rust" fn __embassy_time_queue_item_from_waker(
+    waker: &Waker,
+) -> &'static mut TimerQueueItem {
     unsafe { task_from_waker(waker).timer_queue_item() }
 }
 
 #[unsafe(no_mangle)]
-extern "Rust" fn __try_embassy_time_queue_item_from_waker(waker: &Waker) -> Option<&'static mut TimerQueueItem> {
+extern "Rust" fn __try_embassy_time_queue_item_from_waker(
+    waker: &Waker,
+) -> Option<&'static mut TimerQueueItem> {
     unsafe { try_task_from_waker(waker).map(|task| task.timer_queue_item()) }
 }
 
@@ -152,6 +156,36 @@ pub(crate) struct TaskHeader {
 
 const POLL_STATE_RUNNING: u8 = 1 << 0;
 const POLL_STATE_NOTIFIED: u8 = 1 << 1;
+
+/// Claims exclusive poll ownership while consuming notification which caused
+/// this queue entry. `false` means another worker already owns current poll;
+/// notification remains recorded for that worker to enqueue after it yields.
+#[inline(always)]
+fn try_begin_poll(state: &AtomicU8) -> bool {
+    let previous = state.swap(POLL_STATE_RUNNING, Ordering::AcqRel);
+    if previous & POLL_STATE_RUNNING == 0 {
+        true
+    } else {
+        state.fetch_or(POLL_STATE_NOTIFIED, Ordering::Release);
+        false
+    }
+}
+
+/// Releases poll ownership. Returns whether wake arrived during poll and task
+/// therefore needs another queue entry.
+#[inline(always)]
+fn finish_poll(state: &AtomicU8) -> bool {
+    state.fetch_and(!POLL_STATE_RUNNING, Ordering::AcqRel) & POLL_STATE_NOTIFIED != 0
+}
+
+/// Records wake. Returns whether caller owns idle-to-notified transition and
+/// therefore must create queue entry.
+#[inline(always)]
+fn notify_task(state: &AtomicU8) -> bool {
+    state.fetch_or(POLL_STATE_NOTIFIED, Ordering::AcqRel)
+        & (POLL_STATE_RUNNING | POLL_STATE_NOTIFIED)
+        == 0
+}
 
 /// SUPREN PATCH: marks the currently-polling task as free to migrate
 /// between cores from now on — see `TaskHeader::pinned`'s doc comment for
@@ -295,7 +329,10 @@ impl<F: Future + 'static> TaskStorage<F> {
     ///
     /// Once the task has finished running, you may spawn it again. It is allowed to spawn it
     /// on a different executor.
-    pub fn spawn(&'static self, future: impl FnOnce() -> F) -> Result<SpawnToken<impl Sized>, SpawnError> {
+    pub fn spawn(
+        &'static self,
+        future: impl FnOnce() -> F,
+    ) -> Result<SpawnToken<impl Sized>, SpawnError> {
         let task = AvailableTask::claim(self);
         match task {
             Some(task) => Ok(task.initialize(future)),
@@ -387,7 +424,10 @@ impl<F: Future + 'static> AvailableTask<F> {
     /// `future` must be a closure of the form `move || my_async_fn(args)`, where `my_async_fn`
     /// is an `async fn`, NOT a hand-written `Future`.
     #[doc(hidden)]
-    pub unsafe fn __initialize_async_fn<FutFn>(self, future: impl FnOnce() -> F) -> SpawnToken<FutFn> {
+    pub unsafe fn __initialize_async_fn<FutFn>(
+        self,
+        future: impl FnOnce() -> F,
+    ) -> SpawnToken<FutFn> {
         // When send-spawning a task, we construct the future in this thread, and effectively
         // "send" it to the executor thread by enqueuing it in its queue. Therefore, in theory,
         // send-spawning should require the future `F` to be `Send`.
@@ -432,7 +472,10 @@ impl<F: Future + 'static, const N: usize> TaskPool<F, N> {
         }
     }
 
-    fn spawn_impl<T>(&'static self, future: impl FnOnce() -> F) -> Result<SpawnToken<T>, SpawnError> {
+    fn spawn_impl<T>(
+        &'static self,
+        future: impl FnOnce() -> F,
+    ) -> Result<SpawnToken<T>, SpawnError> {
         match self.pool.iter().find_map(AvailableTask::claim) {
             Some(task) => Ok(task.initialize_impl::<T>(future)),
             None => Err(SpawnError::Busy),
@@ -446,7 +489,10 @@ impl<F: Future + 'static, const N: usize> TaskPool<F, N> {
     /// This will loop over the pool and spawn the task in the first storage that
     /// is currently free. If none is free, a "poisoned" SpawnToken is returned,
     /// which will cause [`Spawner::spawn()`](super::Spawner::spawn) to return the error.
-    pub fn spawn(&'static self, future: impl FnOnce() -> F) -> Result<SpawnToken<impl Sized>, SpawnError> {
+    pub fn spawn(
+        &'static self,
+        future: impl FnOnce() -> F,
+    ) -> Result<SpawnToken<impl Sized>, SpawnError> {
         self.spawn_impl::<F>(future)
     }
 
@@ -459,7 +505,10 @@ impl<F: Future + 'static, const N: usize> TaskPool<F, N> {
     /// SAFETY: `future` must be a closure of the form `move || my_async_fn(args)`, where `my_async_fn`
     /// is an `async fn`, NOT a hand-written `Future`.
     #[doc(hidden)]
-    pub unsafe fn _spawn_async_fn<FutFn>(&'static self, future: FutFn) -> Result<SpawnToken<impl Sized>, SpawnError>
+    pub unsafe fn _spawn_async_fn<FutFn>(
+        &'static self,
+        future: FutFn,
+    ) -> Result<SpawnToken<impl Sized>, SpawnError>
     where
         FutFn: FnOnce() -> F,
     {
@@ -483,15 +532,9 @@ impl Pender {
     }
 }
 
-/// SUPREN PATCH: cross-executor idle-wake coordination, plus executor
-/// discovery for round-robin placement. Replaces the old
-/// "pend self if the queue was empty" logic — every enqueue now targets a
-/// specific executor (see `SyncExecutor::enqueue`), and this table tracks
-/// that target's idle state. A self-registering table (claim-on-first-sight by
-/// address) rather than a fixed per-core slot, matching how this
-/// project's own `task-runtime` crate tracks per-executor stats —
-/// `MAX_EXECUTORS` comfortably covers real hardware (this project has
-/// exactly 2) with room to spare.
+/// SUPREN PATCH: cross-executor idle-wake coordination plus explicit worker
+/// identity. Each physical core owns one fixed slot. Every enqueue targets
+/// one registered worker; table tracks target idle state.
 const MAX_EXECUTORS: usize = 4;
 
 struct IdleSlot {
@@ -500,6 +543,12 @@ struct IdleSlot {
     /// True only while this executor is inside one task's poll. Peer may
     /// steal queued migratable work only during this explicit busy window.
     polling_task: AtomicBool,
+    /// Tasks whose polling executor changed to this executor. This executor
+    /// is sole writer; telemetry may read concurrently.
+    migrations_in: AtomicU32,
+    /// Tasks removed from a busy peer's migratable queue by this executor.
+    /// This executor is sole writer; telemetry may read concurrently.
+    tasks_stolen: AtomicU32,
 }
 
 impl IdleSlot {
@@ -508,56 +557,92 @@ impl IdleSlot {
             executor: AtomicPtr::new(core::ptr::null_mut()),
             idle: AtomicBool::new(false),
             polling_task: AtomicBool::new(false),
+            migrations_in: AtomicU32::new(0),
+            tasks_stolen: AtomicU32::new(0),
         }
     }
 }
 
 static IDLE_TABLE: [IdleSlot; MAX_EXECUTORS] = [const { IdleSlot::new() }; MAX_EXECUTORS];
 
-/// SUPREN TEMP DIAGNOSTIC: snapshot of the idle-wake table's current state
-/// — which executor address (0 = unregistered) sits at each slot, and
-/// whether it's currently marked idle. Used to find out empirically
-/// whether core1 has ever registered itself (slot 1's address becomes
-/// non-zero the moment its `poll()` first runs) and whether it's ever
-/// caught not-idle (meaning it actually ran something). Remove once the
-/// "core1 never gets work" investigation is done.
-pub fn diag_idle_table() -> [(u32, bool); MAX_EXECUTORS] {
-    core::array::from_fn(|i| {
-        let slot = &IDLE_TABLE[i];
-        (
-            slot.executor.load(Ordering::Relaxed) as u32,
-            slot.idle.load(Ordering::Relaxed),
-        )
-    })
+/// Monotonic SMP scheduler counters for one explicitly assigned worker.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SmpExecutorStats {
+    /// Tasks whose polling executor changed to this worker.
+    pub migrations_in: u32,
+    /// Tasks this worker stole from a busy peer's migratable queue.
+    pub tasks_stolen: u32,
+}
+
+/// Read monotonic SMP scheduler counters for one physical core.
+pub fn smp_executor_stats(executor_index: usize) -> SmpExecutorStats {
+    let Some(slot) = IDLE_TABLE.get(executor_index) else {
+        return SmpExecutorStats::default();
+    };
+
+    SmpExecutorStats {
+        migrations_in: slot.migrations_in.load(Ordering::Relaxed),
+        tasks_stolen: slot.tasks_stolen.load(Ordering::Relaxed),
+    }
+}
+
+#[inline]
+fn record_migration(executor: &'static SyncExecutor) {
+    let counter = &idle_slot_for(executor as *const SyncExecutor).migrations_in;
+    let current = counter.load(Ordering::Relaxed);
+    counter.store(current.wrapping_add(1), Ordering::Relaxed);
+}
+
+#[inline]
+fn record_steal(executor: &'static SyncExecutor) {
+    let counter = &idle_slot_for(executor as *const SyncExecutor).tasks_stolen;
+    let current = counter.load(Ordering::Relaxed);
+    counter.store(current.wrapping_add(1), Ordering::Relaxed);
 }
 
 fn idle_slot_for(executor: *const SyncExecutor) -> &'static IdleSlot {
+    let executor_ref = unsafe { &*executor };
+    let core = executor_ref
+        .worker_core
+        .expect("affine executor has no worker slot") as usize;
+    let slot = IDLE_TABLE
+        .get(core)
+        .unwrap_or_else(|| panic!("executor core {} exceeds MAX_EXECUTORS", core));
     let ptr = executor.cast_mut();
-    for slot in IDLE_TABLE.iter() {
-        let current = slot.executor.load(Ordering::Relaxed);
-        if current == ptr {
-            return slot;
-        }
-        if current.is_null()
-            && slot
-                .executor
-                .compare_exchange(core::ptr::null_mut(), ptr, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-        {
-            return slot;
-        }
+    let current = slot.executor.load(Ordering::Acquire);
+    if current == ptr {
+        return slot;
     }
-    // Genuinely unreachable for any real system: far more executors than
-    // physical cores would ever exist. Panicking is preferable to silently
-    // leaving an executor nobody can ever wake.
-    panic!("too many executors for the SMP idle-wake table (MAX_EXECUTORS = {})", MAX_EXECUTORS);
+    if current.is_null()
+        && slot
+            .executor
+            .compare_exchange(
+                core::ptr::null_mut(),
+                ptr,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    {
+        return slot;
+    }
+    panic!("multiple worker executors declared for core {}", core);
+}
+
+/// Return declared physical core for registered worker executor address.
+pub fn worker_core_for_executor(executor_id: u32) -> Option<u8> {
+    IDLE_TABLE.iter().enumerate().find_map(|(core, slot)| {
+        (slot.executor.load(Ordering::Acquire) as u32 == executor_id).then_some(core as u8)
+    })
 }
 
 /// Marks `executor` idle. Must be called, in order, before the final
 /// race-safe recheck in `SyncExecutor::poll` — see that function's doc
 /// comment for why the ordering matters.
 fn mark_idle(executor: &'static SyncExecutor) {
-    idle_slot_for(executor as *const SyncExecutor).idle.store(true, Ordering::Release);
+    idle_slot_for(executor as *const SyncExecutor)
+        .idle
+        .store(true, Ordering::Release);
 }
 
 /// Clears `executor`'s idle flag. Must be called immediately after waking
@@ -565,7 +650,12 @@ fn mark_idle(executor: &'static SyncExecutor) {
 /// executor is by definition no longer idle, regardless of *why* it woke
 /// (a real pend, or any other event/interrupt).
 pub(crate) fn clear_idle(executor: &'static SyncExecutor) {
-    idle_slot_for(executor as *const SyncExecutor).idle.store(false, Ordering::Release);
+    if executor.worker_core.is_none() {
+        return;
+    }
+    idle_slot_for(executor as *const SyncExecutor)
+        .idle
+        .store(false, Ordering::Release);
 }
 
 /// Wakes exactly one executor if it's idle — every enqueue now targets a
@@ -587,10 +677,10 @@ fn set_polling_task(executor: &'static SyncExecutor, polling: bool) {
         .store(polling, Ordering::Release);
 }
 
-/// Picks executor for newly-woken migratable task. Keep last executor when
-/// it is idle, preserving cache and hardware locality. Spill to idle peer
-/// only when last executor is active or already has queued work. If neither
-/// is idle, keep affinity; no reliable queue-depth signal exists.
+/// Picks executor for newly-woken migratable task. Keep last executor unless
+/// it is currently inside another task poll and peer is idle. An executor
+/// between polls can service its own wake promptly; moving work during that
+/// short scheduler window causes cache churn without useful parallelism.
 ///
 /// Idle state is only hint and may change after load. Queue ownership plus
 /// wake protocol keeps stale choices safe.
@@ -603,11 +693,9 @@ fn placement_target(fallback: &'static SyncExecutor) -> &'static SyncExecutor {
     let fallback_ptr = (fallback as *const SyncExecutor).cast_mut();
     let idle0 = !ptr0.is_null() && IDLE_TABLE[0].idle.load(Ordering::Acquire);
     let idle1 = !ptr1.is_null() && IDLE_TABLE[1].idle.load(Ordering::Acquire);
-
-    if (ptr0 == fallback_ptr && idle0) || (ptr1 == fallback_ptr && idle1) {
-        return fallback;
-    }
-
+    // A sleeping peer should receive migratable work immediately. Waiting
+    // for fallback to be inside another poll leaves core 1 idle whenever
+    // core 0's workload consists mostly of timer-driven tasks.
     let peer = if idle0 && ptr0 != fallback_ptr {
         ptr0
     } else if idle1 && ptr1 != fallback_ptr {
@@ -623,13 +711,19 @@ fn placement_target(fallback: &'static SyncExecutor) -> &'static SyncExecutor {
 pub(crate) struct SyncExecutor {
     run_queue: RunQueue,
     pender: Pender,
+    // None: private affine executor, excluded from SMP placement/stealing.
+    worker_core: Option<u8>,
 }
 
 impl SyncExecutor {
-    pub(crate) fn new(pender: Pender) -> Self {
+    pub(crate) fn new(pender: Pender, worker_core: Option<u8>) -> Self {
+        if let Some(core) = worker_core {
+            assert!((core as usize) < MAX_EXECUTORS);
+        }
         Self {
             run_queue: RunQueue::new(),
             pender,
+            worker_core,
         }
     }
 
@@ -643,6 +737,15 @@ impl SyncExecutor {
     unsafe fn enqueue(&'static self, task: TaskRef, l: state::Token) {
         #[cfg(feature = "_any_trace")]
         trace::task_ready_begin(self, &task);
+
+        // Affine executors always retain their own tasks, even if a shared
+        // task implementation releases its boot pin. Pend every enqueue:
+        // interrupt executors have no worker idle/sleep handshake.
+        if self.worker_core.is_none() {
+            unsafe { self.run_queue.enqueue_pinned(task, l) };
+            self.pender.pend();
+            return;
+        }
 
         // SUPREN PATCH: still-pinned tasks (see `TaskHeader::pinned`) go
         // into `self`'s own pinned stack — `self` here is always the
@@ -687,26 +790,30 @@ impl SyncExecutor {
     unsafe fn run_one(&'static self, p: TaskRef) {
         let task = p.header();
 
-        let previous = task.poll_state.swap(POLL_STATE_RUNNING, Ordering::AcqRel);
-        if previous & POLL_STATE_RUNNING != 0 {
-            // Defensive fallback. Normal wake routing never queues a running
-            // task, but preserve its pending notification if one appears.
-            task.poll_state
-                .fetch_or(POLL_STATE_NOTIFIED, Ordering::Release);
+        if !try_begin_poll(&task.poll_state) {
             return;
         }
 
         // A migratable task belongs to the executor currently polling it.
         // This keeps `Spawner::for_current_executor`, no-pend wakes, and
         // completion tracing tied to the physical worker running the task.
-        task.executor
-            .store((self as *const Self).cast_mut(), Ordering::Release);
+        let self_ptr = (self as *const Self).cast_mut();
+        let previous_executor = task.executor.load(Ordering::Acquire);
+        task.executor.store(self_ptr, Ordering::Release);
+        if self.worker_core.is_some()
+            && previous_executor != self_ptr
+            && !task.pinned.load(Ordering::Acquire)
+        {
+            record_migration(self);
+        }
 
         // Advertise bounded steal window only after this executor has
         // claimed actual task work. Merely waking or entering `poll()` is
         // not enough; that distinction prevents fast core0 from stealing
         // core1's queue before core1 gets its first scheduling chance.
-        set_polling_task(self, true);
+        if self.worker_core.is_some() {
+            set_polling_task(self, true);
+        }
 
         #[cfg(feature = "_any_trace")]
         trace::task_exec_begin(self, &p);
@@ -716,12 +823,11 @@ impl SyncExecutor {
         #[cfg(feature = "_any_trace")]
         trace::task_exec_end(self, &p);
 
-        set_polling_task(self, false);
+        if self.worker_core.is_some() {
+            set_polling_task(self, false);
+        }
 
-        let previous = task
-            .poll_state
-            .fetch_and(!POLL_STATE_RUNNING, Ordering::AcqRel);
-        if previous & POLL_STATE_NOTIFIED != 0 {
+        if finish_poll(&task.poll_state) {
             // Wake arrived during poll. Queue only after poll relinquishes
             // ownership, preventing simultaneous polls on two cores.
             task.state.run_enqueue(|l| unsafe { self.enqueue(p, l) });
@@ -732,9 +838,14 @@ impl SyncExecutor {
     /// its pinned stack and its own `local` stack. It does not touch another
     /// executor's queue.
     unsafe fn drain_own(&'static self) -> bool {
-        let mut ran = self.run_queue.dequeue_all_pinned(|taskref| unsafe { self.run_one(taskref) });
+        let mut ran = self
+            .run_queue
+            .dequeue_all_pinned(|taskref| unsafe { self.run_one(taskref) });
 
-        if self.run_queue.dequeue_all_local(|taskref| unsafe { self.run_one(taskref) }) {
+        if self
+            .run_queue
+            .dequeue_all_local(|taskref| unsafe { self.run_one(taskref) })
+        {
             ran = true;
         }
 
@@ -760,10 +871,10 @@ impl SyncExecutor {
             // supports concurrent producer/consumer take. `run_one` still
             // enforces exclusive poll ownership per task.
             let peer = unsafe { &*peer_ptr };
-            if peer
-                .run_queue
-                .dequeue_all_local(|taskref| unsafe { self.run_one(taskref) })
-            {
+            if peer.run_queue.dequeue_all_local(|taskref| {
+                record_steal(self);
+                unsafe { self.run_one(taskref) };
+            }) {
                 return true;
             }
         }
@@ -798,6 +909,23 @@ impl SyncExecutor {
     /// enqueuing `wake_idle` (sees the flag already set) or by this
     /// recheck (if it arrived just before that).
     pub(crate) unsafe fn poll(&'static self) -> bool {
+        if self.worker_core.is_none() {
+            #[cfg(feature = "_any_trace")]
+            trace::poll_start(self);
+
+            // One detached batch per interrupt entry. A self-wake queues a
+            // later batch and pends another interrupt; never drain forever
+            // or steal potentially unbounded worker polls into this context.
+            unsafe { self.drain_own() };
+
+            #[cfg(feature = "_any_trace")]
+            trace::executor_idle(self);
+            return false;
+        }
+        // Register in declared physical-core slot before trace hooks use
+        // executor address to resolve core identity.
+        idle_slot_for(self as *const SyncExecutor);
+
         #[cfg(feature = "_any_trace")]
         trace::poll_start(self);
 
@@ -880,10 +1008,22 @@ impl Executor {
     ///
     /// When the executor has work to do, it will call the pender function and pass `context` to it.
     ///
+    /// Tasks remain affine to this executor. Each `poll` handles one ready
+    /// batch; queued self-wakes pend a later call. Use `new_for_core` for an
+    /// SMP worker with placement and stealing.
+    ///
     /// See [`Executor`] docs for details on the pender.
     pub fn new(context: *mut ()) -> Self {
         Self {
-            inner: SyncExecutor::new(Pender(context)),
+            inner: SyncExecutor::new(Pender(context), None),
+            _not_sync: PhantomData,
+        }
+    }
+
+    /// Create worker executor assigned to explicit physical core.
+    pub fn new_for_core(context: *mut (), core: u8) -> Self {
+        Self {
+            inner: SyncExecutor::new(Pender(context), Some(core)),
             _not_sync: PhantomData,
         }
     }
@@ -921,6 +1061,8 @@ impl Executor {
     /// SUPREN PATCH: now returns whether the caller may safely sleep — see
     /// `SyncExecutor::poll`'s doc comment for the full contract, including
     /// the required `clear_idle()` call after waking.
+    /// Affine executors always return `false`; their pender schedules each
+    /// batch directly, without the SMP worker idle handshake.
     pub unsafe fn poll(&'static self) -> bool {
         self.inner.poll()
     }
@@ -929,7 +1071,7 @@ impl Executor {
     /// waking from sleep (e.g. `wfe`), before calling `poll` again — see
     /// `SyncExecutor::poll`'s doc comment.
     #[cfg_attr(not(target_os = "none"), allow(dead_code))]
-    pub(crate) fn clear_idle(&'static self) {
+    pub fn clear_idle(&'static self) {
         clear_idle(&self.inner);
     }
 
@@ -952,18 +1094,16 @@ impl Executor {
 /// You can obtain a `TaskRef` from a `Waker` using [`task_from_waker`].
 pub fn wake_task(task: TaskRef) {
     let header = task.header();
-    let previous = header
-        .poll_state
-        .fetch_or(POLL_STATE_NOTIFIED, Ordering::AcqRel);
-
-    // Already queued, or currently running. Running executor consumes
-    // notification after its poll returns.
-    if previous & (POLL_STATE_RUNNING | POLL_STATE_NOTIFIED) != 0 {
+    if !notify_task(&header.poll_state) {
         return;
     }
 
     header.state.run_enqueue(|l| unsafe {
-        let executor = header.executor.load(Ordering::Acquire).as_ref().unwrap_unchecked();
+        let executor = header
+            .executor
+            .load(Ordering::Acquire)
+            .as_ref()
+            .unwrap_unchecked();
         executor.enqueue(task, l);
     });
 }
@@ -975,4 +1115,86 @@ pub fn wake_task_no_pend(task: TaskRef) {
     // SMP ownership handoff needs same notification protocol. Extra pend is
     // harmless and avoids stranding work on a different executor.
     wake_task(task);
+}
+
+#[cfg(test)]
+mod poll_state_tests {
+    extern crate std;
+
+    use core::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    use super::{
+        POLL_STATE_NOTIFIED, POLL_STATE_RUNNING, finish_poll, notify_task, try_begin_poll,
+    };
+
+    #[test]
+    fn wake_before_poll_creates_one_queue_entry() {
+        let state = AtomicU8::new(0);
+
+        assert!(notify_task(&state));
+        assert!(!notify_task(&state));
+        assert_eq!(state.load(Ordering::Acquire), POLL_STATE_NOTIFIED);
+
+        assert!(try_begin_poll(&state));
+        assert_eq!(state.load(Ordering::Acquire), POLL_STATE_RUNNING);
+        assert!(!finish_poll(&state));
+        assert_eq!(state.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn wake_during_poll_requeues_after_owner_finishes() {
+        let state = AtomicU8::new(POLL_STATE_NOTIFIED);
+
+        assert!(try_begin_poll(&state));
+        assert!(!notify_task(&state));
+        assert_eq!(
+            state.load(Ordering::Acquire),
+            POLL_STATE_RUNNING | POLL_STATE_NOTIFIED
+        );
+
+        assert!(finish_poll(&state));
+        assert_eq!(state.load(Ordering::Acquire), POLL_STATE_NOTIFIED);
+        assert!(try_begin_poll(&state));
+    }
+
+    #[test]
+    fn competing_poll_preserves_notification_for_owner() {
+        let state = AtomicU8::new(POLL_STATE_RUNNING);
+
+        assert!(!try_begin_poll(&state));
+        assert_eq!(
+            state.load(Ordering::Acquire),
+            POLL_STATE_RUNNING | POLL_STATE_NOTIFIED
+        );
+        assert!(finish_poll(&state));
+    }
+
+    #[test]
+    fn concurrent_duplicate_wakes_have_one_queue_owner() {
+        const THREADS: usize = 8;
+
+        let state = Arc::new(AtomicU8::new(0));
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let mut handles = std::vec::Vec::new();
+
+        for _ in 0..THREADS {
+            let state = Arc::clone(&state);
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                notify_task(&state)
+            }));
+        }
+
+        let queue_owners = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|owns_queue| *owns_queue)
+            .count();
+
+        assert_eq!(queue_owners, 1);
+        assert_eq!(state.load(Ordering::Acquire), POLL_STATE_NOTIFIED);
+    }
 }

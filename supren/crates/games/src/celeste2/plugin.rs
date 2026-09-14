@@ -28,6 +28,7 @@ impl CoreGame for Celeste2Game {
         Celeste2Game::new(0)
     }
 
+    #[inline(never)]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         // Gameplay button latching — same PICO-8 layout as Celeste 1,
         // applied to `Pico8` next tick (see `renderer.rs`'s `update()`).

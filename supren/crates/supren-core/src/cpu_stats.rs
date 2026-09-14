@@ -14,6 +14,7 @@ pub struct TaskCpuStats {
     pub missed_deadlines: u32,
     pub max_lateness_ticks: u32,
     pub max_poll_ticks: u32,
+    pub migrations: u32,
 }
 
 impl TaskCpuStats {
@@ -29,6 +30,7 @@ impl TaskCpuStats {
             missed_deadlines: 0,
             max_lateness_ticks: 0,
             max_poll_ticks: 0,
+            migrations: 0,
         }
     }
 }
@@ -47,6 +49,8 @@ pub struct ExecutorTotalStats {
     pub non_task_ticks: u32,
     pub scheduler_overhead_ticks: u32,
     pub scheduler_overhead_percent: f32,
+    pub migrations_in: u32,
+    pub tasks_stolen: u32,
 }
 
 impl ExecutorTotalStats {
@@ -58,6 +62,8 @@ impl ExecutorTotalStats {
             non_task_ticks: 0,
             scheduler_overhead_ticks: 0,
             scheduler_overhead_percent: 0.0,
+            migrations_in: 0,
+            tasks_stolen: 0,
         }
     }
 }
@@ -72,6 +78,9 @@ impl Default for ExecutorTotalStats {
 pub struct CpuStats<const TASKS: usize, const CORES: usize> {
     pub task_stats: [TaskCpuStats; TASKS],
     pub executor_stats: [ExecutorTotalStats; CORES],
+    pub audio_underruns: u32,
+    pub dma_delayed_stops: u32,
+    pub adc_dma_overruns: u32,
 }
 
 impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
@@ -79,6 +88,9 @@ impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
         Self {
             task_stats: [TaskCpuStats::new(); TASKS],
             executor_stats: [ExecutorTotalStats::new(); CORES],
+            audio_underruns: 0,
+            dma_delayed_stops: 0,
+            adc_dma_overruns: 0,
         }
     }
 }

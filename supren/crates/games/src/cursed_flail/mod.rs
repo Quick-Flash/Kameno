@@ -32,6 +32,16 @@ pub struct CursedFlailLive {
 }
 
 impl CursedFlailLive {
+    pub unsafe fn init_session(destination: *mut Self, seed: u64) {
+        unsafe {
+            CursedFlailGame::init_in_place(core::ptr::addr_of_mut!((*destination).game), seed);
+            core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
+            core::ptr::addr_of_mut!((*destination).controls).write(GameControls::default());
+            core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+            core::ptr::addr_of_mut!((*destination).stamp).write(0);
+        }
+    }
+
     pub fn new(seed: u64) -> Self {
         Self {
             game: CursedFlailGame::new(seed),
@@ -451,6 +461,10 @@ impl GamePlugin for CursedFlailLive {
 
     fn new_session(ctx: SessionContext, _data: &GameData<Self>) -> Self {
         Self::new(ctx.seed)
+    }
+
+    unsafe fn init_session(destination: *mut Self, ctx: SessionContext, _data: &GameData<Self>) {
+        unsafe { CursedFlailLive::init_session(destination, ctx.seed) };
     }
 
     fn handle_input(

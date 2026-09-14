@@ -208,6 +208,110 @@ pub enum ObjectState {
 }
 
 impl CryomancerGame {
+    #[inline(never)]
+    pub unsafe fn init_in_place(destination: *mut Self, save: &super::CryomancerSaveData) {
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).mode).write(GameMode::Title);
+            core::ptr::addr_of_mut!((*destination).level).write(1);
+            core::ptr::addr_of_mut!((*destination).level_max).write(save.level_max());
+            core::ptr::addr_of_mut!((*destination).frame).write(0);
+            core::ptr::addr_of_mut!((*destination).quake).write(0);
+            core::ptr::addr_of_mut!((*destination).level_actions).write(0);
+            for field in [
+                core::ptr::addr_of_mut!((*destination).player_x),
+                core::ptr::addr_of_mut!((*destination).player_y),
+                core::ptr::addr_of_mut!((*destination).player_target_x),
+                core::ptr::addr_of_mut!((*destination).player_target_y),
+            ] {
+                field.write(0);
+            }
+            for field in [
+                core::ptr::addr_of_mut!((*destination).player_px),
+                core::ptr::addr_of_mut!((*destination).player_py),
+                core::ptr::addr_of_mut!((*destination).player_target_px),
+                core::ptr::addr_of_mut!((*destination).player_target_py),
+                core::ptr::addr_of_mut!((*destination).player_move_sub),
+            ] {
+                field.write(0);
+            }
+            core::ptr::addr_of_mut!((*destination).player_move_active).write(false);
+            core::ptr::addr_of_mut!((*destination).player_frame).write(0);
+            core::ptr::addr_of_mut!((*destination).facing).write(2);
+            core::ptr::addr_of_mut!((*destination).player_state).write(PlayerState::Start);
+            core::ptr::addr_of_mut!((*destination).player_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).player_down).write(false);
+            core::ptr::addr_of_mut!((*destination).magic_ready).write(false);
+            core::ptr::addr_of_mut!((*destination).level_undoable).write(true);
+            core::ptr::addr_of_mut!((*destination).level_complete).write(false);
+            core::ptr::addr_of_mut!((*destination).new_best).write(false);
+            core::ptr::addr_of_mut!((*destination).level_saved).write(false);
+            core::ptr::addr_of_mut!((*destination).game_pose).write(false);
+            for i in 0..GRID_LEN {
+                core::ptr::addr_of_mut!((*destination).map[i]).write(0);
+                core::ptr::addr_of_mut!((*destination).initial_map[i]).write(0);
+            }
+            for i in 0..8 {
+                core::ptr::addr_of_mut!((*destination).enemies[i]).write(Enemy::EMPTY);
+            }
+            core::ptr::addr_of_mut!((*destination).enemy_count).write(0);
+            core::ptr::addr_of_mut!((*destination).enemy_alive).write(0);
+            core::ptr::addr_of_mut!((*destination).object_state).write(ObjectState::Hidden);
+            core::ptr::addr_of_mut!((*destination).object_x).write(0);
+            core::ptr::addr_of_mut!((*destination).object_y).write(0);
+            core::ptr::addr_of_mut!((*destination).object_dx).write(0);
+            core::ptr::addr_of_mut!((*destination).object_dy).write(0);
+            for field in [
+                core::ptr::addr_of_mut!((*destination).object_px),
+                core::ptr::addr_of_mut!((*destination).object_py),
+                core::ptr::addr_of_mut!((*destination).object_src_px),
+                core::ptr::addr_of_mut!((*destination).object_src_py),
+            ] {
+                field.write(0);
+            }
+            core::ptr::addr_of_mut!((*destination).object_is_ice).write(true);
+            core::ptr::addr_of_mut!((*destination).object_timer).write(0);
+            core::ptr::addr_of_mut!((*destination).boss_life).write(3);
+            core::ptr::addr_of_mut!((*destination).boss_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).boss_timer).write(180);
+            core::ptr::addr_of_mut!((*destination).boss_attack_x).write(0);
+            core::ptr::addr_of_mut!((*destination).boss_attack_y).write(0);
+            core::ptr::addr_of_mut!((*destination).stamp).write(0);
+            core::ptr::addr_of_mut!((*destination).animated_frame).write(u32::MAX);
+            core::ptr::addr_of_mut!((*destination).animate_this_draw).write(true);
+            core::ptr::addr_of_mut!((*destination).buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).prev_buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).undo).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).undo_cells).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).undo_recording).write(true);
+            core::ptr::addr_of_mut!((*destination).undo_pending).write(false);
+            for i in 0..16 {
+                core::ptr::addr_of_mut!((*destination).miss_particles[i]).write(Particle::EMPTY);
+            }
+            for i in 0..8 {
+                core::ptr::addr_of_mut!((*destination).steam_particles[i]).write(Particle::EMPTY);
+            }
+            for i in 0..34 {
+                core::ptr::addr_of_mut!((*destination).snow_particles[i]).write(Particle::EMPTY);
+            }
+            core::ptr::addr_of_mut!((*destination).rng).write(0x1357_9bdf);
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).pending_music).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).long_shot).write(false);
+            core::ptr::addr_of_mut!((*destination).ball_offscreen).write(false);
+            for i in 0..5 {
+                core::ptr::addr_of_mut!((*destination).achievement_flags[i]).write(false);
+            }
+            core::ptr::addr_of_mut!((*destination).total_actions).write(0);
+            for i in 0..LEVEL_COUNT {
+                core::ptr::addr_of_mut!((*destination).completed[i]).write(false);
+                core::ptr::addr_of_mut!((*destination).best_actions[i]).write(0);
+            }
+            core::ptr::addr_of_mut!((*destination).popup_id).write(0);
+            core::ptr::addr_of_mut!((*destination).popup_timer).write(0);
+            (*destination).init_snow(save.completed_levels());
+        }
+    }
+
     pub fn new(save: &super::CryomancerSaveData) -> Self {
         let mut game = Self {
             mode: GameMode::Title,

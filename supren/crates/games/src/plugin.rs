@@ -21,6 +21,57 @@ use crate::GameId;
 use crate::input::{ButtonAction, EncoderAction, RawButtons};
 use crate::scores::ScoreEntry;
 
+/// Storage for a session initialized after its enum variant reaches final
+/// storage. The flag keeps a failed constructor safe to drop or replace.
+pub(crate) struct SessionSlot<G> {
+    value: core::mem::MaybeUninit<G>,
+    initialized: bool,
+}
+
+impl<G: GamePlugin> SessionSlot<G> {
+    pub(crate) const fn empty() -> Self {
+        Self {
+            value: core::mem::MaybeUninit::uninit(),
+            initialized: false,
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn initialize(&mut self, ctx: SessionContext, data: &GameData<G>) {
+        assert!(!self.initialized);
+        // SAFETY: slot owns aligned storage and holds no live G yet. The
+        // constructor's contract guarantees a fully valid G on return.
+        unsafe { G::init_session(self.value.as_mut_ptr(), ctx, data) };
+        self.initialized = true;
+    }
+}
+
+impl<G> core::ops::Deref for SessionSlot<G> {
+    type Target = G;
+    fn deref(&self) -> &G {
+        assert!(self.initialized);
+        // SAFETY: initialized is set only after construction succeeds.
+        unsafe { self.value.assume_init_ref() }
+    }
+}
+
+impl<G> core::ops::DerefMut for SessionSlot<G> {
+    fn deref_mut(&mut self) -> &mut G {
+        assert!(self.initialized);
+        // SAFETY: initialized value, accessed through exclusive slot borrow.
+        unsafe { self.value.assume_init_mut() }
+    }
+}
+
+impl<G> Drop for SessionSlot<G> {
+    fn drop(&mut self) {
+        if self.initialized {
+            // SAFETY: value is initialized and dropped exactly once.
+            unsafe { self.value.assume_init_drop() };
+        }
+    }
+}
+
 // ── Types fed into / returned from the trait ────────────────────────
 
 /// Controls fed to the game each frame, mirroring UIControls but owned
@@ -375,6 +426,19 @@ pub trait GamePlugin: Sized {
     /// Called by `enter_game` when the user enters this game.
     fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self;
 
+    /// Initialize a session in host-owned storage. Large sessions override
+    /// this to initialize fields separately without a whole-session temporary.
+    ///
+    /// # Safety
+    /// Caller provides valid, aligned, writable storage for Self containing no
+    /// live value. Implementation must initialize every field before returning
+    /// and must not form references to uninitialized fields. If it unwinds,
+    /// implementation must clean up any partially initialized owned resources.
+    #[inline(never)]
+    unsafe fn init_session(destination: *mut Self, ctx: SessionContext, data: &GameData<Self>) {
+        unsafe { destination.write(Self::new_session(ctx, data)) };
+    }
+
     /// Optional post-construction hook — called once after `new_session`
     /// for games that need a separate start step (replaces the Balmung
     /// special-case in the old `enter_game`).
@@ -460,5 +524,88 @@ pub trait GamePlugin: Sized {
     fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
         let _ = (buf, data);
         false
+    }
+}
+
+#[cfg(test)]
+mod session_storage_tests {
+    extern crate std;
+    use super::*;
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    struct Tracked(&'static AtomicU32);
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    impl GamePlugin for Tracked {
+        const DISPLAY_NAME: &'static str = "test";
+        const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
+            header: b"",
+            sub_unit: "",
+            show_level: false,
+        };
+        const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+        type Options = ();
+        type Scores = ();
+        type Save = Option<&'static AtomicU32>;
+        fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self {
+            assert_ne!(ctx.seed, u64::MAX, "constructor failure");
+            Self(data.save.unwrap())
+        }
+        fn handle_input(
+            &mut self,
+            _: &GameControls,
+            _: &mut GameData<Self>,
+        ) -> (bool, GameRequest) {
+            (false, GameRequest::None)
+        }
+        fn tick(&mut self, _: u64, _: &mut GameData<Self>) -> GameRequest {
+            GameRequest::None
+        }
+        fn is_frozen(&self) -> bool {
+            false
+        }
+        fn visual_key(&self, _: u64) -> u64 {
+            0
+        }
+        fn stamp(&self) -> u32 {
+            0
+        }
+    }
+
+    #[test]
+    fn session_storage_drops_only_completed_construction() {
+        static DROPS: AtomicU32 = AtomicU32::new(0);
+        let data = GameData::<Tracked> {
+            save: Some(&DROPS),
+            ..Default::default()
+        };
+        drop(SessionSlot::<Tracked>::empty());
+        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+
+        let mut slot = SessionSlot::<Tracked>::empty();
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            slot.initialize(
+                SessionContext {
+                    now_ms: 0,
+                    seed: u64::MAX,
+                },
+                &data,
+            );
+        }));
+        assert!(failed.is_err());
+        assert!(!slot.initialized);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+
+        slot.initialize(SessionContext { now_ms: 0, seed: 0 }, &data);
+        let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            slot.initialize(SessionContext { now_ms: 0, seed: 0 }, &data);
+        }));
+        assert!(second.is_err());
+        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+        drop(slot);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 1);
     }
 }

@@ -218,7 +218,7 @@ mod tests {
     /// This test makes that size visible so it can't grow unnoticed.
     #[test]
     fn active_game_size_is_known_and_bounded() {
-        let size = core::mem::size_of::<super::ActiveGame>();
+        let size = super::ACTIVE_GAME_STORAGE_BYTES;
         let limit = 57 * 1024;
         assert!(
             size <= limit,

@@ -714,6 +714,15 @@ pub struct EntityPool {
 }
 
 impl EntityPool {
+    pub unsafe fn init(destination: *mut Self) {
+        unsafe {
+            for i in 0..MAX_ENTITIES {
+                core::ptr::addr_of_mut!((*destination).slots[i]).write(None);
+            }
+            core::ptr::addr_of_mut!((*destination).len).write(0);
+        }
+    }
+
     pub const fn new() -> Self {
         Self {
             slots: [None; MAX_ENTITIES],

@@ -122,6 +122,20 @@ pub struct World {
 }
 
 impl World {
+    /// Initialize world directly in caller-owned storage. This avoids a
+    /// temporary 40+ KiB `World` while starting a game session.
+    pub unsafe fn init(destination: *mut Self) {
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).live_map).write(*data::TILEMAP_DATA);
+            core::ptr::addr_of_mut!((*destination).special_sprite).write([0; MAP_LEN]);
+            core::ptr::addr_of_mut!((*destination).special_present).write([0; MAP_LEN / 8]);
+            core::ptr::addr_of_mut!((*destination).room_tile_x).write(0);
+            core::ptr::addr_of_mut!((*destination).room_tile_y).write(48);
+            core::ptr::addr_of_mut!((*destination).attack_pools).write(None);
+            (*destination).precompute_special_tiles();
+        }
+    }
+
     pub fn new() -> Self {
         let mut w = Self {
             live_map: *data::TILEMAP_DATA,

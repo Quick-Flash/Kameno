@@ -129,6 +129,25 @@ struct PreparedDraw {
 }
 
 impl BalmungLive {
+    pub unsafe fn init_session(destination: *mut Self, save: &BalmungSaveData, seed: u64) {
+        unsafe {
+            renderer::Tic80State::init_in_place(core::ptr::addr_of_mut!((*destination).tic_state));
+            game::GameSession::init_in_place(
+                core::ptr::addr_of_mut!((*destination).session),
+                *save,
+                seed,
+            );
+            core::ptr::addr_of_mut!((*destination).buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).last_saved).write(*save);
+            core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+            core::ptr::addr_of_mut!((*destination).dirty_state).write([None, None]);
+            core::ptr::addr_of_mut!((*destination).prepared_draw).write(None);
+            core::ptr::addr_of_mut!((*destination).prepared_pending).write(false);
+            core::ptr::addr_of_mut!((*destination).map_rendered_timer).write(None);
+            core::ptr::addr_of_mut!((*destination).tick_stamp).write(0);
+        }
+    }
+
     /// Constructs `Self` as one struct-literal *tail expression* — no
     /// named local, no `.start()` call inside. `Self` is ~49 KB
     /// (`Tic80State` alone owns a ~32 KB mutable copy of the world map,
@@ -865,6 +884,14 @@ impl crate::plugin::GamePlugin for BalmungLive {
         data: &crate::plugin::GameData<Self>,
     ) -> Self {
         BalmungLive::new(&data.save, ctx.now_ms)
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) {
+        unsafe { BalmungLive::init_session(destination, &data.save, ctx.now_ms) };
     }
 
     fn post_start(&mut self) {

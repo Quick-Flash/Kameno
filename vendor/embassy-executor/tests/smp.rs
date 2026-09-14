@@ -1,0 +1,108 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use std::future::{Future, poll_fn};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
+
+use embassy_executor::raw::{Executor, TaskStorage, release_boot_pin, smp_executor_stats};
+
+#[unsafe(export_name = "__pender")]
+fn pender(context: *mut ()) {
+    // Every test executor owns a leaked atomic counter as its context.
+    unsafe { &*context.cast::<AtomicUsize>() }.fetch_add(1, Ordering::Relaxed);
+}
+
+fn executor(core: Option<u8>) -> (&'static Executor, &'static AtomicUsize) {
+    let pends = Box::leak(Box::new(AtomicUsize::new(0)));
+    let context = std::ptr::from_mut(pends).cast();
+    let executor = match core {
+        Some(core) => Executor::new_for_core(context, core),
+        None => Executor::new(context),
+    };
+    (Box::leak(Box::new(executor)), pends)
+}
+
+fn spawn(executor: &'static Executor, future: impl Future<Output = ()> + 'static) {
+    let storage = Box::leak(Box::new(TaskStorage::new()));
+    executor
+        .spawner()
+        .spawn(storage.spawn(move || future).unwrap());
+}
+
+// One scenario owns the process-wide worker registry. Affine executors can
+// coexist with both workers, retain released tasks, and never steal from them.
+#[test]
+fn affine_executors_are_isolated_from_smp_workers() {
+    let (worker0, _) = executor(Some(0));
+    let (worker1, _) = executor(Some(1));
+    let (medium, pends) = executor(None);
+    let (high, _) = executor(None);
+    unsafe {
+        worker1.poll(); // Reverse startup order remains valid.
+        worker0.poll();
+        medium.poll();
+        high.poll();
+    }
+
+    let irq_polls = Arc::new(AtomicUsize::new(0));
+    let count = irq_polls.clone();
+    spawn(medium, async move {
+        unsafe { release_boot_pin().await };
+        poll_fn(|cx| {
+            count.fetch_add(1, Ordering::Relaxed);
+            cx.waker().wake_by_ref();
+            cx.waker().wake_by_ref();
+            Poll::<()>::Pending
+        })
+        .await;
+    });
+    assert_eq!(pends.load(Ordering::Relaxed), 1);
+    unsafe { medium.poll() };
+    assert_eq!(irq_polls.load(Ordering::Relaxed), 1);
+    assert_eq!(pends.load(Ordering::Relaxed), 2);
+    unsafe {
+        worker0.poll();
+        worker1.poll();
+        high.poll();
+    }
+    assert_eq!(irq_polls.load(Ordering::Relaxed), 1);
+    unsafe { medium.poll() };
+    assert_eq!(irq_polls.load(Ordering::Relaxed), 2);
+    assert_eq!(pends.load(Ordering::Relaxed), 3);
+
+    let worker_polls = Arc::new(AtomicUsize::new(0));
+    let wake = Arc::new(Mutex::new(None::<Waker>));
+    let count = worker_polls.clone();
+    let saved = wake.clone();
+    spawn(worker0, async move {
+        unsafe { release_boot_pin().await };
+        poll_fn(|cx| {
+            count.fetch_add(1, Ordering::Relaxed);
+            *saved.lock().unwrap() = Some(cx.waker().clone());
+            Poll::<()>::Pending
+        })
+        .await;
+    });
+    unsafe { worker0.poll() };
+    assert_eq!(worker_polls.load(Ordering::Relaxed), 1);
+
+    let count = worker_polls.clone();
+    spawn(worker0, async move {
+        // Worker0 is now busy. Keep worker1 non-idle so wake placement
+        // leaves queued work behind worker0's current poll.
+        spawn(worker1, async {});
+        wake.lock().unwrap().as_ref().unwrap().wake_by_ref();
+        unsafe { high.poll() };
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        // A real peer worker can still steal that exact queued task.
+        unsafe { worker1.poll() };
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+    });
+    unsafe { worker0.poll() };
+    assert_eq!(smp_executor_stats(1).tasks_stolen, 1);
+    assert_eq!(smp_executor_stats(1).migrations_in, 1);
+    assert_eq!(irq_polls.load(Ordering::Relaxed), 2);
+}

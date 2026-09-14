@@ -66,6 +66,14 @@ impl Default for CelesteLive {
 }
 
 impl CelesteLive {
+    pub unsafe fn init_session(destination: *mut Self, seed: u32) {
+        unsafe {
+            (*destination).game.reset(seed);
+            init_game(&mut (*destination).game);
+            core::ptr::addr_of_mut!((*destination).paused).write(false);
+        }
+    }
+
     pub fn new(seed: u32) -> Self {
         let mut game = CelesteGame::new(seed);
         init_game(&mut game);
@@ -93,6 +101,7 @@ impl CelesteLive {
 
     // ── Input ────────────────────────────────────────────────────────
 
+    #[inline(never)]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut CelestePersisted) -> UpdateOutput {
         let (redraw, request) = if self.game.save_ui.is_some() {
             (true, self.input_save_ui(c, p))
@@ -106,6 +115,7 @@ impl CelesteLive {
         UpdateOutput { redraw, request }
     }
 
+    #[inline(never)]
     fn input_play(&mut self, c: &GameControls) -> (bool, HostRequest) {
         if c.start == ButtonAction::Pressed {
             self.paused = true;
@@ -115,18 +125,20 @@ impl CelesteLive {
         (changed, HostRequest::None)
     }
 
+    #[inline(never)]
     fn input_title(&mut self, c: &GameControls) -> HostRequest {
-        let mut pico8 = self.game.pico8;
-        let (_changed, req) = {
-            let mut screen = Pico8Screen::state_only(&mut pico8).with_map(
+        let game = &mut self.game as *mut CelesteGame;
+        let (_changed, req) = unsafe {
+            // SAFETY: `title_input` uses PICO-8 state only through screen;
+            // game fields and `pico8` are disjoint.
+            let mut screen = Pico8Screen::state_only(&mut (*game).pico8).with_map(
                 data::TILEMAP_DATA,
                 data::TILE_FLAGS,
                 data::MAP_W as i32,
                 data::MAP_H as i32,
             );
-            self.game.title_input(c, &mut screen)
+            (*game).title_input(c, &mut screen)
         };
-        self.game.pico8 = pico8;
         match req {
             GameRequest::Quit => HostRequest::Quit,
             GameRequest::OpenSaveUi(mode) => {
@@ -138,6 +150,7 @@ impl CelesteLive {
         }
     }
 
+    #[inline(never)]
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         if c.back == ButtonAction::Pressed {
             self.paused = false;
@@ -150,9 +163,8 @@ impl CelesteLive {
         match req {
             GameRequest::Resume => self.paused = false,
             GameRequest::Restart => {
-                let mut game = CelesteGame::new(c.now_ms as u32);
-                init_game(&mut game);
-                self.game = game;
+                self.game.reset(c.now_ms as u32);
+                init_game(&mut self.game);
                 self.paused = false;
             }
             GameRequest::OpenSaveUi(mode) => {
@@ -164,6 +176,7 @@ impl CelesteLive {
         HostRequest::None
     }
 
+    #[inline(never)]
     fn input_save_ui(&mut self, c: &GameControls, p: &mut CelestePersisted) -> HostRequest {
         let Some(mode) = self.game.save_ui else {
             return HostRequest::None;
@@ -200,9 +213,9 @@ impl CelesteLive {
     }
 
     fn load_checkpoint(&mut self, seed: u32, cp: CelesteCheckpoint) {
-        let mut game = CelesteGame::new(seed);
+        self.game.reset(seed);
         {
-            let mut pico8 = game.pico8;
+            let mut pico8 = self.game.pico8;
             {
                 let mut screen = Pico8Screen::state_only(&mut pico8).with_map(
                     data::TILEMAP_DATA,
@@ -210,12 +223,11 @@ impl CelesteLive {
                     data::MAP_W as i32,
                     data::MAP_H as i32,
                 );
-                game.init(&mut screen);
-                game.load_checkpoint(&cp, &mut screen);
+                self.game.init(&mut screen);
+                self.game.load_checkpoint(&cp, &mut screen);
             }
-            game.pico8 = pico8;
+            self.game.pico8 = pico8;
         }
-        self.game = game;
         self.paused = false;
     }
 
@@ -307,6 +319,14 @@ impl crate::plugin::GamePlugin for CelesteLive {
         _data: &crate::plugin::GameData<Self>,
     ) -> Self {
         CelesteLive::new(ctx.now_ms as u32)
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) {
+        unsafe { CelesteLive::init_session(destination, ctx.now_ms as u32) };
     }
 
     fn handle_input(

@@ -117,12 +117,28 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
 
     let variant_names: Vec<&Ident> = games.iter().map(|g| &g.name).collect();
     let live_types: Vec<&Path> = games.iter().map(|g| &g.live_type).collect();
+    let tick_helpers: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("tick_{}", camel_to_snake(&g.name.to_string())))
+        .collect();
+    let input_helpers: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("handle_input_{}", camel_to_snake(&g.name.to_string())))
+        .collect();
+    let draw_helpers: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("draw_{}", camel_to_snake(&g.name.to_string())))
+        .collect();
     let indices: Vec<usize> = (0..count).collect();
 
     // snake_case field names for PersistedGames (e.g. `uncle_worm`, `game2048`)
     let field_names: Vec<Ident> = games
         .iter()
         .map(|g| Ident::new(&camel_to_snake(&g.name.to_string()), g.name.span()))
+        .collect();
+    let constructor_names: Vec<Ident> = games
+        .iter()
+        .map(|g| format_ident!("construct_{}", camel_to_snake(&g.name.to_string())))
         .collect();
 
     // UPPER_SNAKE flash key constant identifiers (three per game)
@@ -342,8 +358,12 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
         #[allow(clippy::large_enum_variant)]
         enum ActiveGame {
             None,
-            #(#variant_names(#live_types),)*
+            #(#variant_names(crate::plugin::SessionSlot<#live_types>),)*
         }
+
+        /// Bytes occupied by active-game enum. Firmware uses this to keep
+        /// worker-stack sizing tied to current largest game session.
+        pub const ACTIVE_GAME_STORAGE_BYTES: usize = core::mem::size_of::<ActiveGame>();
 
         impl ActiveGame {
             /// Monotonic frame counter from the live session, or 0 if idle.
@@ -386,6 +406,63 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
         }
 
         impl GamesHost {
+            #(
+                #[inline(never)]
+                fn #constructor_names(
+                    destination: *mut ActiveGame,
+                    ctx: crate::plugin::SessionContext,
+                    data: &crate::plugin::GameData<#live_types>,
+                ) {
+                    // Install empty storage first. Construct session through
+                    // its final payload address, never as an enum temporary.
+                    // SAFETY: sole caller replaced previous value with None.
+                    unsafe {
+                        destination.write(ActiveGame::#variant_names(crate::plugin::SessionSlot::empty()));
+                        let ActiveGame::#variant_names(slot) = &mut *destination else { unreachable!() };
+                        slot.initialize(ctx, data);
+                    }
+                }
+            )*
+
+            // Keep each game poll in its own frame. Otherwise LLVM can merge
+            // every game's locals into this enum-dispatch frame.
+            #(
+                #[inline(never)]
+                fn #tick_helpers(
+                    live: &mut crate::plugin::SessionSlot<#live_types>,
+                    now_ms: u64,
+                    data: &mut crate::plugin::GameData<#live_types>,
+                ) -> crate::plugin::GameRequest {
+                    <#live_types as crate::plugin::GamePlugin>::tick(live, now_ms, data)
+                }
+
+                #[inline(never)]
+                fn #input_helpers(
+                    live: &mut crate::plugin::SessionSlot<#live_types>,
+                    c: &crate::plugin::GameControls,
+                    data: &mut crate::plugin::GameData<#live_types>,
+                ) -> (bool, crate::plugin::GameRequest) {
+                    <#live_types as crate::plugin::GamePlugin>::handle_input(live, c, data)
+                }
+
+                #[inline(never)]
+                fn #draw_helpers<D>(
+                    live: &mut crate::plugin::SessionSlot<#live_types>,
+                    target: &mut D,
+                    needs_full: bool,
+                    back_idx: usize,
+                    data: &crate::plugin::GameData<#live_types>,
+                ) -> bool
+                where
+                    D: embedded_graphics::draw_target::DrawTarget<
+                            Color = embedded_graphics::pixelcolor::Rgb565,
+                        > + supren_render::RawPixelBytes,
+                {
+                    <#live_types as crate::plugin::GamePlugin>::draw(
+                        live, target, needs_full, back_idx, data)
+                }
+            )*
+
             /// Create a new, idle host.
             pub fn new() -> Self {
                 Self::default()
@@ -468,18 +545,18 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 if self.active_game == Some(game) {
                     return;
                 }
-                self.active_game = Some(game);
                 let ctx = crate::plugin::SessionContext { now_ms, seed: now_ms };
-                self.active = match game {
+                self.active = ActiveGame::None;
+                match game {
                     #(
-                        GameId::#variant_names => ActiveGame::#variant_names(
-                            <#live_types as crate::plugin::GamePlugin>::new_session(
-                                ctx,
-                                &self.persisted.#field_names,
-                            ),
+                        GameId::#variant_names => Self::#constructor_names(
+                            core::ptr::addr_of_mut!(self.active),
+                            ctx,
+                            &self.persisted.#field_names,
                         ),
                     )*
-                };
+                }
+                self.active_game = Some(game);
                 // Run optional post-construction hooks (e.g. Balmung's `start()`).
                 match &mut self.active {
                     ActiveGame::None => {}
@@ -492,6 +569,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             }
 
             /// Leave the current game (renderer navigated away).
+            #[inline(never)]
             pub fn leave_game(&mut self) {
                 self.active_game = None;
                 self.active = ActiveGame::None;
@@ -570,6 +648,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
 
 
             /// Map controls to the active game's input handler.
+            #[inline(never)]
             pub fn handle_input(
                 &mut self,
                 c: &crate::plugin::GameControls,
@@ -581,8 +660,8 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                     },
                     #(
                         ActiveGame::#variant_names(live) => {
-                            let (redraw, req) = <#live_types as crate::plugin::GamePlugin>
-                                ::handle_input(live, c, &mut self.persisted.#field_names);
+                            let (redraw, req) = Self::#input_helpers(
+                                live, c, &mut self.persisted.#field_names);
                             let request = match req {
                                 crate::plugin::GameRequest::Quit =>
                                     crate::host::HostRequest::Quit,
@@ -599,17 +678,14 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             }
 
             /// Advance time-based state for the active game.
+            #[inline(never)]
             pub fn tick(&mut self, now_ms: u64) -> crate::host::HostRequest {
                 let stamp_before = self.active.game_stamp();
                 let req = match &mut self.active {
                     ActiveGame::None => crate::plugin::GameRequest::None,
                     #(
                         ActiveGame::#variant_names(live) => {
-                            <#live_types as crate::plugin::GamePlugin>::tick(
-                                live,
-                                now_ms,
-                                &mut self.persisted.#field_names,
-                            )
+                            Self::#tick_helpers(live, now_ms, &mut self.persisted.#field_names)
                         }
                     )*
                 };
@@ -626,6 +702,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             /// Render the active game via the embedded-graphics `DrawTarget` path.
             /// Returns `true` if the draw was handled, `false` if no game is active
             /// (the caller should fall back to raw-framebuffer rendering instead).
+            #[inline(never)]
             pub fn draw<D>(
                 &mut self,
                 target: &mut D,
@@ -641,11 +718,8 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                     ActiveGame::None => false,
                     #(
                         ActiveGame::#variant_names(live) => {
-                            <#live_types as crate::plugin::GamePlugin>::draw(
-                                live,
-                                target,
-                                needs_full,
-                                back_idx,
+                            Self::#draw_helpers(
+                                live, target, needs_full, back_idx,
                                 &self.persisted.#field_names,
                             )
                         }

@@ -176,6 +176,32 @@ impl SearchState {
         }
     }
 
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: caller supplies aligned, uninitialized SearchState storage.
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).pv).write([None; 64]);
+            core::ptr::addr_of_mut!((*destination).position).write(None);
+            core::ptr::addr_of_mut!((*destination).depth).write(0);
+            core::ptr::addr_of_mut!((*destination).depth_limit).write(3);
+            core::ptr::addr_of_mut!((*destination).root_moves).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).root_index).write(0);
+            core::ptr::addr_of_mut!((*destination).root_initialized).write(false);
+            core::ptr::addr_of_mut!((*destination).root_alpha).write(-32_767);
+            core::ptr::addr_of_mut!((*destination).root_best).write(None);
+            core::ptr::addr_of_mut!((*destination).root_best_value).write(-32_767);
+            core::ptr::addr_of_mut!((*destination).root_ply).write(0);
+            core::ptr::addr_of_mut!((*destination).avoid).write(None);
+            core::ptr::addr_of_mut!((*destination).repeated_positions).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).rng).write(Pico8Rng::new());
+            core::ptr::addr_of_mut!((*destination).node_budget).write(4096);
+            core::ptr::addr_of_mut!((*destination).nodes_used).write(0);
+            core::ptr::addr_of_mut!((*destination).deadline).write(None);
+            core::ptr::addr_of_mut!((*destination).leaf1).write(0);
+            core::ptr::addr_of_mut!((*destination).leaf2).write(0);
+            core::ptr::addr_of_mut!((*destination).bestmove).write(None);
+        }
+    }
+
     fn addleaf(&mut self) {
         self.nodes_used = self.nodes_used.saturating_add(1);
         self.leaf1 += 1;
@@ -271,6 +297,7 @@ impl SearchState {
         alpha
     }
 
+    #[inline(never)]
     fn alphabeta(
         &mut self,
         pos: &mut Position,
@@ -329,6 +356,7 @@ impl SearchState {
     }
 
     /// Lua `getbestmove()` at source depth 3.
+    #[inline(never)]
     pub fn begin(
         &mut self,
         board: &Position,
@@ -354,22 +382,83 @@ impl SearchState {
         self.rng.srand(seed);
     }
 
+    #[inline(never)]
+    fn depth_zero(&mut self, pos: &mut Position, mailbox: &Mailbox) -> bool {
+        self.nodes_used = 0;
+        let _ = self.alphabeta(pos, mailbox, 0, -32_767, 32_767);
+        self.depth = 1;
+        self.depth > self.depth_limit
+    }
+
+    #[inline(never)]
+    fn initialize_root(&mut self, pos: &mut Position, mailbox: &Mailbox) {
+        let mut root_moves = Vec::new();
+        let side = pos.side;
+        engine::getallmoves(pos, mailbox, &mut root_moves, side, false);
+        engine::purgebadmoves(pos, mailbox, &mut root_moves);
+        self.awardpv(&mut root_moves, pos.poskey);
+        self.root_moves = root_moves;
+        self.root_index = 0;
+        self.root_alpha = -32_767;
+        self.root_best = None;
+        self.root_best_value = -32_767;
+        self.root_initialized = true;
+    }
+
+    #[inline(never)]
+    fn process_root_move(&mut self, pos: &mut Position, mailbox: &Mailbox) {
+        let mut root_moves = core::mem::take(&mut self.root_moves);
+        let root_len = root_moves.len();
+        let mov = self.picknextmove(&mut root_moves, self.root_index);
+        self.root_moves = root_moves;
+        let avoid = self
+            .avoid
+            .filter(|_| pos.history.len() as u16 == self.root_ply);
+        if !(root_len > 1 && avoid.is_some_and(|(from, to)| mov.from == from && mov.to == to)) {
+            engine::makemove(pos, mov);
+            let repeated = self.repeated_positions.contains(&pos.poskey);
+            let value = if repeated {
+                -MATE + 1
+            } else {
+                let value =
+                    -self.alphabeta(pos, mailbox, self.depth - 1, -32_767, -self.root_alpha);
+                engine::takemove(pos);
+                value
+            };
+            if repeated {
+                engine::takemove(pos);
+            }
+            if value > self.root_best_value {
+                self.root_best_value = value;
+                self.root_best = Some(mov);
+            }
+            if value > self.root_alpha {
+                self.root_alpha = value;
+            }
+        }
+        self.root_index += 1;
+    }
+
     /// Runs one iterative-deepening pass. Returns true when search is done.
+    #[inline(never)]
     pub fn step(&mut self, mailbox: &Mailbox) -> bool {
         self.deadline = Some(Instant::now() + SEARCH_SLICE);
-        let Some(mut pos) = self.position.take() else {
+        let Some(pos_ptr) = self.position.as_mut().map(|pos| pos as *mut Position) else {
             return true;
+        };
+        // Keep persistent position in its Option storage. Moving this ~6 KiB
+        // value into a local inflated every poll's task-stack frame.
+        let pos = unsafe {
+            // SAFETY: position remains present until all uses finish below.
+            &mut *pos_ptr
         };
 
         // Depth zero evaluates current position only. Root move expansion
         // starts at depth one, matching original iterative deepening.
         if self.depth == 0 {
-            self.nodes_used = 0;
-            let _ = self.alphabeta(&mut pos, mailbox, 0, -32_767, 32_767);
-            self.depth = 1;
-            let done = self.depth > self.depth_limit;
-            if !done {
-                self.position = Some(pos);
+            let done = self.depth_zero(pos, mailbox);
+            if done {
+                self.position = None;
             }
             return done;
         }
@@ -377,59 +466,14 @@ impl SearchState {
         self.nodes_used = 0;
 
         if !self.root_initialized {
-            let mut root_moves = Vec::new();
-            let side = pos.side;
-            engine::getallmoves(&mut pos, mailbox, &mut root_moves, side, false);
-            engine::purgebadmoves(&mut pos, mailbox, &mut root_moves);
-            self.awardpv(&mut root_moves, pos.poskey);
-            self.root_moves = root_moves;
-            self.root_index = 0;
-            self.root_alpha = -32_767;
-            self.root_best = None;
-            self.root_best_value = -32_767;
-            self.root_initialized = true;
+            self.initialize_root(pos, mailbox);
         }
 
         while self.root_index < self.root_moves.len() && !self.budget_exhausted() {
-            let mut root_moves = core::mem::take(&mut self.root_moves);
-            let root_len = root_moves.len();
-            let mov = self.picknextmove(&mut root_moves, self.root_index);
-            self.root_moves = root_moves;
-            let avoid = self
-                .avoid
-                .filter(|_| pos.history.len() as u16 == self.root_ply);
-            if !(root_len > 1 && avoid.is_some_and(|(from, to)| mov.from == from && mov.to == to)) {
-                engine::makemove(&mut pos, mov);
-                let repeated = self.repeated_positions.contains(&pos.poskey);
-                let value = if repeated {
-                    -MATE + 1
-                } else {
-                    let value = -self.alphabeta(
-                        &mut pos,
-                        mailbox,
-                        self.depth - 1,
-                        -32_767,
-                        -self.root_alpha,
-                    );
-                    engine::takemove(&mut pos);
-                    value
-                };
-                if repeated {
-                    engine::takemove(&mut pos);
-                }
-                if value > self.root_best_value {
-                    self.root_best_value = value;
-                    self.root_best = Some(mov);
-                }
-                if value > self.root_alpha {
-                    self.root_alpha = value;
-                }
-            }
-            self.root_index += 1;
+            self.process_root_move(pos, mailbox);
         }
 
         if self.root_index < self.root_moves.len() {
-            self.position = Some(pos);
             return false;
         }
 
@@ -440,8 +484,8 @@ impl SearchState {
         self.depth += 1;
         self.root_initialized = false;
         let done = self.depth > self.depth_limit;
-        if !done {
-            self.position = Some(pos);
+        if done {
+            self.position = None;
         }
         done
     }
@@ -450,17 +494,20 @@ impl SearchState {
         self.position.is_some()
     }
 
+    #[inline(never)]
     pub fn random_move(&mut self, board: &Position, mailbox: &Mailbox) -> Option<Move> {
-        let mut pos = board.clone_position();
+        let pos = self.position.get_or_insert_with(|| board.clone());
         let mut moves = Vec::new();
-        engine::getallmoves(&mut pos, mailbox, &mut moves, board.side, false);
-        engine::purgebadmoves(&mut pos, mailbox, &mut moves);
+        engine::getallmoves(pos, mailbox, &mut moves, board.side, false);
+        engine::purgebadmoves(pos, mailbox, &mut moves);
         if moves.is_empty() {
             return None;
         }
-        moves
+        let result = moves
             .get(self.rng.random(moves.len() as u32) as usize)
-            .copied()
+            .copied();
+        self.position = None;
+        result
     }
 
     pub fn getbestmove(&mut self, board: &Position, mailbox: &Mailbox) -> Option<Move> {

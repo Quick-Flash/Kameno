@@ -176,7 +176,9 @@ pub struct CheckmateGame {
     pub selani: u8,
     pub seloffset: i8,
     pub seloffset2: i8,
-    pub animation_board: Option<Position>,
+    /// Persistent scratch board for move/start animations. Keeping this
+    /// resident avoids cloning a full Position onto the task stack.
+    pub animation_board: Position,
     pub animations: Vec<Animation, 32>,
     animation_to: Option<(i8, i8)>,
     pub big_text: Vec<BigText, 4>,
@@ -232,13 +234,69 @@ impl CheckmateGame {
             selani: 0,
             seloffset: 0,
             seloffset2: 0,
-            animation_board: None,
+            animation_board: Position::new(),
             animations: Vec::new(),
             animation_to: None,
             big_text: Vec::new(),
         };
         game.show_logo();
         game
+    }
+
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: caller supplies aligned, uninitialized game storage.
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).mailbox).write(Mailbox::new());
+            Position::init(core::ptr::addr_of_mut!((*destination).board));
+            SearchState::init(core::ptr::addr_of_mut!((*destination).search));
+            core::ptr::addr_of_mut!((*destination).animation_rng).write(opening_animation_rng());
+            core::ptr::addr_of_mut!((*destination).phase).write(GamePhase::Logo);
+            core::ptr::addr_of_mut!((*destination).ui_mode).write(UiMode::Select);
+            core::ptr::addr_of_mut!((*destination).white_cpu).write(false);
+            core::ptr::addr_of_mut!((*destination).black_cpu).write(true);
+            core::ptr::addr_of_mut!((*destination).white_difficulty).write(CpuDifficulty::Hard);
+            core::ptr::addr_of_mut!((*destination).black_difficulty).write(CpuDifficulty::Hard);
+            core::ptr::addr_of_mut!((*destination).held).write(0);
+            core::ptr::addr_of_mut!((*destination).previous).write(0);
+            core::ptr::addr_of_mut!((*destination).repeated).write(0);
+            core::ptr::addr_of_mut!((*destination).frame).write(0);
+            core::ptr::addr_of_mut!((*destination).fade_perc).write(0.0);
+            core::ptr::addr_of_mut!((*destination).whiteout).write(0);
+            core::ptr::addr_of_mut!((*destination).logo_y).write(-300);
+            core::ptr::addr_of_mut!((*destination).menu_scroll_x).write(0);
+            core::ptr::addr_of_mut!((*destination).menu_scroll_y).write(0);
+            core::ptr::addr_of_mut!((*destination).cursor_x).write(3);
+            core::ptr::addr_of_mut!((*destination).cursor_y).write(3);
+            core::ptr::addr_of_mut!((*destination).selected_x).write(3);
+            core::ptr::addr_of_mut!((*destination).selected_y).write(3);
+            core::ptr::addr_of_mut!((*destination).movedots).write([0; BOARD_CELLS]);
+            core::ptr::addr_of_mut!((*destination).moves_dirty).write(true);
+            core::ptr::addr_of_mut!((*destination).check).write(false);
+            core::ptr::addr_of_mut!((*destination).info_text).write(String::new());
+            core::ptr::addr_of_mut!((*destination).info_display).write(String::new());
+            core::ptr::addr_of_mut!((*destination).cpu_move).write(None);
+            core::ptr::addr_of_mut!((*destination).last_move).write(None);
+            core::ptr::addr_of_mut!((*destination).cpu_target).write(None);
+            core::ptr::addr_of_mut!((*destination).cpu_target_destination).write(false);
+            core::ptr::addr_of_mut!((*destination).cpu_in_promotion).write(false);
+            core::ptr::addr_of_mut!((*destination).cpu_searching).write(false);
+            core::ptr::addr_of_mut!((*destination).cpu_last_move).write(None);
+            core::ptr::addr_of_mut!((*destination).cpu_repeat_count).write(0);
+            core::ptr::addr_of_mut!((*destination).recent_positions).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).cpu_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).game_menu_selection).write(0);
+            core::ptr::addr_of_mut!((*destination).game_menu_height).write(0);
+            core::ptr::addr_of_mut!((*destination).promotion_selection).write(1);
+            core::ptr::addr_of_mut!((*destination).promotion_height).write(0);
+            core::ptr::addr_of_mut!((*destination).selani).write(0);
+            core::ptr::addr_of_mut!((*destination).seloffset).write(0);
+            core::ptr::addr_of_mut!((*destination).seloffset2).write(0);
+            Position::init(core::ptr::addr_of_mut!((*destination).animation_board));
+            core::ptr::addr_of_mut!((*destination).animations).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).animation_to).write(None);
+            core::ptr::addr_of_mut!((*destination).big_text).write(Vec::new());
+            (*destination).show_logo();
+        }
     }
 
     pub fn show_logo(&mut self) {
@@ -267,7 +325,7 @@ impl CheckmateGame {
         self.fadeout();
         self.phase = GamePhase::Game;
         self.ui_mode = UiMode::Select;
-        self.board = Position::new();
+        self.board.reset();
         engine::startboard_classic(&mut self.board, &self.mailbox);
         self.cursor_x = 3;
         self.cursor_y = 3;
@@ -438,10 +496,8 @@ impl CheckmateGame {
             self.mailbox.mailbox120x[mov.to],
             self.mailbox.mailbox120y[mov.to],
         ));
-        self.animation_board = Some(self.board.clone_position());
-        if let Some(board) = self.animation_board.as_mut() {
-            engine::makemove(board, mov);
-        }
+        self.animation_board.clone_from(&self.board);
+        engine::makemove(&mut self.animation_board, mov);
         self.animations.clear();
         let piece = self.board.piece120[mov.from];
         let color = self.board.color120[mov.from];
@@ -492,15 +548,17 @@ impl CheckmateGame {
         self.clear_movedots();
     }
 
+    #[inline(never)]
     fn start_animation(&mut self) {
         self.ui_mode = UiMode::Animation;
         self.animation_to = Some((self.cursor_x, self.cursor_y));
-        self.animation_board = Some(self.board.clone_position());
-        self.board = Position::new();
+        self.animation_board.clone_from(&self.board);
+        self.board.reset();
         self.animations.clear();
         let mut white = 0i16;
         let mut black = 0i16;
-        if let Some(source) = self.animation_board.as_ref() {
+        {
+            let source = &self.animation_board;
             for loc in 21..=98 {
                 if source.piece120[loc] <= 0 {
                     continue;
@@ -554,9 +612,7 @@ impl CheckmateGame {
     }
 
     fn finish_animation(&mut self) {
-        if let Some(board) = self.animation_board.take() {
-            self.board = board;
-        }
+        core::mem::swap(&mut self.board, &mut self.animation_board);
         if self.recent_positions.len() == 16 {
             self.recent_positions.remove(0);
         }
@@ -585,6 +641,7 @@ impl CheckmateGame {
         self.winconditions();
     }
 
+    #[inline(never)]
     fn update_human(&mut self) {
         let mut next_x = self.cursor_x;
         let mut next_y = self.cursor_y;
@@ -689,6 +746,7 @@ impl CheckmateGame {
         }
     }
 
+    #[inline(never)]
     fn update_cpu(&mut self) {
         if self.cpu_wait > 0 {
             self.cpu_wait -= 1;
@@ -1061,6 +1119,7 @@ impl CheckmateGame {
     }
 
     /// Cart `update_game()` core dispatch.
+    #[inline(never)]
     pub fn update_game(&mut self) {
         if self.phase != GamePhase::Game {
             return;
@@ -1094,6 +1153,7 @@ impl CheckmateGame {
         self.regenerate_moves();
     }
 
+    #[inline(never)]
     pub fn tick(&mut self) {
         self.frame = self.frame.wrapping_add(1);
         self.update_cursor_animation();

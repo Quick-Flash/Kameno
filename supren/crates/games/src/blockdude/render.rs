@@ -56,6 +56,14 @@ const TILE_MAX_COMMANDS: usize = 340;
 const SOLVED_MAX_COMMANDS: usize = 720;
 const CONTROLS_MAX_COMMANDS: usize = 1400;
 
+const CONTROLS_ROWS: [(&str, &str); 5] = [
+    ("LEFT / RIGHT", "walk / climb"),
+    ("UP", "forward"),
+    ("DOWN", "grab / drop"),
+    ("WHEEL", "undo / redo"),
+    ("HOLD CTR", "pause"),
+];
+
 #[inline]
 fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
     target
@@ -81,6 +89,7 @@ fn camera(g: &BlockDude) -> (i32, i32) {
     (cx, cy)
 }
 
+#[inline(never)]
 fn draw_hud<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -120,6 +129,7 @@ where
     .ok();
 }
 
+#[inline(never)]
 fn draw_solved<D>(target: &mut D, g: &BlockDude)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -160,17 +170,22 @@ where
 
 /// The controls legend, shown until the player makes their first move on a
 /// level (so we always learn the buttons, without eating board space in play).
+#[inline(never)]
 fn draw_controls<D>(target: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    const ROWS: [(&str, &str); 5] = [
-        ("LEFT / RIGHT", "walk / climb"),
-        ("UP", "forward"),
-        ("DOWN", "grab / drop"),
-        ("WHEEL", "undo / redo"),
-        ("HOLD CTR", "pause"),
-    ];
+    draw_controls_header(target);
+    for row in 0..CONTROLS_ROWS.len() {
+        draw_controls_row(target, row);
+    }
+}
+
+#[inline(never)]
+fn draw_controls_header<D>(target: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     let (pw, ph): (u32, u32) = (210, 116);
     let px = (SCREEN_W - pw as i32) / 2;
     let py = BOARD_Y + (BOARD_H - ph as i32) / 2;
@@ -193,20 +208,30 @@ where
     )
     .draw(target)
     .ok();
+}
+
+#[inline(never)]
+fn draw_controls_row<D>(target: &mut D, row: usize)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let (pw, ph): (u32, u32) = (210, 116);
+    let px = (SCREEN_W - pw as i32) / 2;
+    let py = BOARD_Y + (BOARD_H - ph as i32) / 2;
     let key = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
     let act = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
-    for (i, (k, a)) in ROWS.iter().enumerate() {
-        let y = py + 34 + i as i32 * 15;
-        Text::with_alignment(k, Point::new(px + 12, y), key, Alignment::Left)
-            .draw(target)
-            .ok();
-        Text::with_alignment(a, Point::new(px + pw as i32 - 12, y), act, Alignment::Right)
-            .draw(target)
-            .ok();
-    }
+    let (k, a) = CONTROLS_ROWS[row];
+    let y = py + 34 + row as i32 * 15;
+    Text::with_alignment(k, Point::new(px + 12, y), key, Alignment::Left)
+        .draw(target)
+        .ok();
+    Text::with_alignment(a, Point::new(px + pw as i32 - 12, y), act, Alignment::Right)
+        .draw(target)
+        .ok();
 }
 
 /// Full page draw — HUD, the visible slice of the tile map, and the dude.
+#[inline(never)]
 pub fn render<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,

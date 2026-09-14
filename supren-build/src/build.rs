@@ -9,6 +9,79 @@ use std::process::{Command, Stdio};
 pub type DynError = Box<dyn std::error::Error>;
 
 const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
+/// Target for one synchronous function frame on either executor core.
+///
+/// This is a progress target, not executor stack size. Async future storage
+/// and static game storage do not count here. Keep report non-fatal while
+/// large frames are being removed incrementally.
+const STACK_FRAME_GOAL_BYTES: usize = 8 * 1024;
+
+fn report_stack_frames(elf_path: &Path) {
+    let output = match Command::new("llvm-objdump")
+        .args(["-d", "--demangle"])
+        .arg(elf_path)
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => {
+            println!("  (llvm-objdump unavailable; stack report skipped)");
+            return;
+        }
+    };
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut symbol = "<unknown>";
+    let mut frames = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let is_symbol_line = trimmed.split_whitespace().next().is_some_and(|word| {
+            word.trim_end_matches(':')
+                .chars()
+                .all(|c| c.is_ascii_hexdigit())
+        });
+        if is_symbol_line
+            && let Some(start) = line.find('<')
+            && let Some(end) = line[start..].find(">:")
+        {
+            symbol = &line[start..start + end + 1];
+        }
+        let Some(marker) = line.find("sub.w") else {
+            continue;
+        };
+        let Some(operands) = line[marker + "sub.w".len()..]
+            .trim_start()
+            .strip_prefix("sp, sp, #0x")
+        else {
+            continue;
+        };
+        let digits = operands;
+        let hex = digits.split_whitespace().next().unwrap_or_default();
+        if let Ok(bytes) = usize::from_str_radix(hex, 16) {
+            let address = line.split(':').next().unwrap_or_default().trim();
+            frames.push((bytes, address.to_string(), symbol.to_string()));
+        }
+    }
+    frames.sort_by_key(|(bytes, _, _)| std::cmp::Reverse(*bytes));
+    let over_goal = frames
+        .iter()
+        .filter(|(bytes, _, _)| *bytes > STACK_FRAME_GOAL_BYTES)
+        .count();
+    let max_frame = frames.first().map_or(0, |(bytes, _, _)| *bytes);
+    println!(
+        "Stack frame report (explicit sp reservations; goal <= {} bytes):",
+        STACK_FRAME_GOAL_BYTES
+    );
+    println!("  max frame: {} bytes", max_frame);
+    println!("  {} frames over goal", over_goal);
+    for (bytes, address, symbol) in frames.into_iter().take(20) {
+        let marker = if bytes > STACK_FRAME_GOAL_BYTES {
+            " OVER"
+        } else {
+            ""
+        };
+        println!("  {:>6} bytes {:>10}{} {}", bytes, address, marker, symbol);
+    }
+}
 
 pub fn run_command<I, S>(
     program: &str,
@@ -109,6 +182,8 @@ pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), D
         .join("supren");
 
     let uf2_output = project_root.join("supren.uf2");
+
+    report_stack_frames(&elf_path);
 
     run_command(
         "elf2uf2-rs",
@@ -391,6 +466,22 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
 }
 
 pub fn test(project_root: &Path) -> Result<(), DynError> {
+    println!("▶ Running tests on embassy-executor...");
+    run_command(
+        "cargo",
+        [
+            "test",
+            "--manifest-path",
+            "vendor/embassy-executor/Cargo.toml",
+            "--features",
+            "platform-std",
+            "--lib",
+            "--test",
+            "smp",
+        ],
+        project_root,
+        &[],
+    )?;
     println!("▶ Running tests on supren-build...");
     run_command("cargo", ["test", "-p", "supren-build"], project_root, &[])?;
 

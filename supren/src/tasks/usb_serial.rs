@@ -655,6 +655,21 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             cortex_m::peripheral::SCB::sys_reset();
         }
 
+        Request::StartCalibration { target } => {
+            let mut payload_buf = [0u8; 4];
+            let mut out_buf = [0u8; MAX_FRAME_SIZE];
+            let n = encode_file_status_resp(0, &mut payload_buf);
+            send_frame(
+                transport,
+                MessageType::StartCalibrationResp,
+                seq,
+                &payload_buf[..n],
+                &mut out_buf,
+            )
+            .await?;
+            crate::tasks::display::CALIBRATION_REQUEST.signal(target);
+        }
+
         // ── Single request/response (generic) ────────────────────────────────
         other => {
             let is_write = matches!(

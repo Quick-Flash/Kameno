@@ -315,6 +315,65 @@ pub struct GameSession {
 }
 
 impl GameSession {
+    pub unsafe fn init_in_place(destination: *mut Self, save: BalmungSaveData, seed: u64) {
+        let mut player = player_new(0.0, 0.0);
+        player.spawnx = save.spawn_x as i32;
+        player.spawny = save.spawn_y as i32;
+        player.maxhealth = save.max_health as i32;
+        player.maxstamina = save.max_stamina as f32;
+        player.attackpower = save.attack_power as i32;
+        player.curse = save.curse as i32;
+        let px = player.spawnx as f32 * 8.0 + 4.0;
+        let py = player.spawny as f32 * 8.0 + 4.0;
+        player_respawn_reset(&mut player, px, py);
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).player).write(player);
+            for i in 0..MAX_MOBS {
+                let mut mob = Mob::new(MobKind::Tree, 0.0, 0.0);
+                mob.delete = true;
+                core::ptr::addr_of_mut!((*destination).mobs[i]).write(mob);
+            }
+            for i in 0..MAX_PROJECTILES {
+                core::ptr::addr_of_mut!((*destination).projectiles[i]).write(None);
+            }
+            for i in 0..MAX_EFFECTS {
+                core::ptr::addr_of_mut!((*destination).effects[i]).write(None);
+            }
+            core::ptr::addr_of_mut!((*destination).camera).write(Camera::new(px, py));
+            core::ptr::addr_of_mut!((*destination).rng).write(XorShift64::new(seed));
+            core::ptr::addr_of_mut!((*destination).frame).write(0);
+            core::ptr::addr_of_mut!((*destination).money).write(save.money);
+            core::ptr::addr_of_mut!((*destination).deaths).write(save.deaths);
+            core::ptr::addr_of_mut!((*destination).save).write(save);
+            core::ptr::addr_of_mut!((*destination).hregen).write(0);
+            core::ptr::addr_of_mut!((*destination).sregen).write(0);
+            core::ptr::addr_of_mut!((*destination).fade).write(255);
+            core::ptr::addr_of_mut!((*destination).fading).write(false);
+            core::ptr::addr_of_mut!((*destination).cutscene).write(0);
+            core::ptr::addr_of_mut!((*destination).cutscene_bars).write(0.0);
+            core::ptr::addr_of_mut!((*destination).dialog).write(None);
+            core::ptr::addr_of_mut!((*destination).global_hitpause).write(0);
+            core::ptr::addr_of_mut!((*destination).boss).write(None);
+            core::ptr::addr_of_mut!((*destination).met_demon).write(false);
+            core::ptr::addr_of_mut!((*destination).state).write(GameState::Splash);
+            core::ptr::addr_of_mut!((*destination).menu_item).write(0);
+            core::ptr::addr_of_mut!((*destination).menu_title).write(true);
+            core::ptr::addr_of_mut!((*destination).state_timer).write(0);
+            core::ptr::addr_of_mut!((*destination).completion_pct).write(0.0);
+            core::ptr::addr_of_mut!((*destination).healthbar)
+                .write(HudBar::new(5, 5, 6).with_bright_fill(255, 25, 25));
+            core::ptr::addr_of_mut!((*destination).staminabar).write(HudBar::new(5, 11, 11));
+            core::ptr::addr_of_mut!((*destination).bossbar)
+                .write(HudBar::new(5, 120, 6).with_bright_fill(255, 25, 25));
+            core::ptr::addr_of_mut!((*destination).last_draw_timings).write(Default::default());
+            for i in 0..MAX_MOBS {
+                core::ptr::addr_of_mut!((*destination).draw_order[i]).write(0);
+            }
+            core::ptr::addr_of_mut!((*destination).draw_order_len).write(0);
+            core::ptr::addr_of_mut!((*destination).draw_order_frame).write(u64::MAX);
+        }
+    }
+
     /// balmung.lua:2858-2885 `LoadGame`'s field-copy half (spawn/health/
     /// stamina/attack/curse/deaths/money from a save) plus
     /// `RespawnPlayer`'s reset — matching what the caller (`mod.rs`)

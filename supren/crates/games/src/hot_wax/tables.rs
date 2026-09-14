@@ -16,6 +16,11 @@
 //! drift from the actual `gfx.bin`/`map.bin`.
 
 use super::screen::{SpriteFlagsRam, sget};
+use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+static CIRCLE_FB_BUSY: AtomicBool = AtomicBool::new(false);
+static mut CIRCLE_FB: MaybeUninit<super::screen::IndexedFb> = MaybeUninit::uninit();
 
 // ── ColorTables (init_colors, hot_wax.p8:1994-2018) ─────────────────
 
@@ -114,15 +119,27 @@ impl CircleTables {
     /// itself actually draws — computing the half-widths independently
     /// (e.g. from the raw math) would risk exactly that kind of drift if
     /// `circfill`'s algorithm ever changes.
+    #[inline(never)]
     pub fn build(lit: &[u8; 16]) -> Self {
         use super::screen::{HotWaxScreen, HotWaxState, IndexedFb};
 
         let mut circles = [[0i32; 33]; 33];
-        let mut fb = IndexedFb::new();
+        while CIRCLE_FB_BUSY
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        let fb = unsafe {
+            // SAFETY: atomic guard gives this call exclusive access.
+            let slot = core::ptr::addr_of_mut!(CIRCLE_FB);
+            (*slot).write(IndexedFb::new());
+            &mut *(*slot).as_mut_ptr()
+        };
         let mut state = HotWaxState::new();
         static EMPTY_GFX: [u8; 8192] = [0u8; 8192];
         for r in 1..=32i32 {
-            let mut screen = HotWaxScreen::new(&mut fb, &mut state, &EMPTY_GFX);
+            let mut screen = HotWaxScreen::new(fb, &mut state, &EMPTY_GFX);
             screen.cls(0);
             screen.circfill(r, r, r, 1);
             for y in 0..=r {
@@ -134,6 +151,8 @@ impl CircleTables {
                 }
             }
         }
+
+        CIRCLE_FB_BUSY.store(false, Ordering::Release);
 
         let mut light0 = [0u8; 256];
         let mut light1 = [0u8; 256];

@@ -298,6 +298,7 @@ mod render_impl {
     use embedded_graphics::prelude::Point;
 
     impl BlockDudeLive {
+        #[inline(never)]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,

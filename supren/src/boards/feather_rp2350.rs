@@ -2,13 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embassy_executor::{Executor, Spawner};
+use embassy_executor::Spawner;
+use embassy_rp::executor::{Executor, InterruptExecutor};
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::i2c::{Config as I2cConfig, I2c};
 use embassy_rp::multicore::{Stack, spawn_core1};
 // Only types named directly (in `bind_interrupts!` and the neopixel/usb task macros)
 // are imported here. The runtime pin matches reach pins as fields of `p`
 // (`p.PIN_22`, `p.SPI0`, …), which needs no type import.
+use embassy_rp::interrupt::InterruptExt;
 use embassy_rp::peripherals::{
     DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, DMA_CH5, DMA_CH6, DMA_CH7, I2C0, I2C1, PIO0, PIO1,
     PIO2, USB,
@@ -17,7 +19,7 @@ use embassy_rp::pio::Pio;
 use embassy_rp::pio_programs::spi::Spi as PioSpi;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
 use embassy_rp::pwm::Pwm;
-use embassy_rp::{bind_interrupts, dma, i2c, usb};
+use embassy_rp::{bind_interrupts, dma, i2c, interrupt, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use static_cell::StaticCell;
@@ -47,12 +49,13 @@ use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
 use crate::tasks::adc::adc_task;
-use crate::tasks::audio::{audio_playback_task, audio_task};
+use crate::tasks::audio::{audio_playback_task, audio_sd_client_task};
 use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::rm2::rm2_bluetooth_task;
+use crate::tasks::sd_card::sd_card_task;
 use crate::tasks::storage::storage_task;
 use crate::ws2812_take_pin;
 use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
@@ -219,27 +222,36 @@ extend_registry! {
     }
 }
 
-pub const TOTAL_TASKS: usize = 11;
+pub const TOTAL_TASKS: usize = 12;
 pub const TOTAL_CORES: usize = 2;
 
+const CORE1_STACK_SIZE: usize = 128 * 1024;
+const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;
+
+// Generated game constructors are kept out of `enter_game` and write through
+// a destination pointer, so entry itself stays small. Individual constructors
+// can still need close to two active-game-sized temporaries while assembling a
+// large session. Reject growth that consumes core1's constructor/ISR reserve.
+const _: () = assert!(
+    CORE1_STACK_SIZE
+        >= supren_games::host::ACTIVE_GAME_STORAGE_BYTES * 2 + GAME_ENTRY_STACK_RESERVE
+);
+
 // SUPREN: was `Stack<4096>`. Movable Send tasks can run on core1, including
-// DISPLAY, whose game-entry path currently constructs an `ActiveGame` up to
-// ~57 KiB during one poll. Retain room for that temporary, nested render
-// calls, interrupts, and executor frames until game construction is changed
-// to initialize its enum storage in place.
-// A silent stack overflow here (no MPU guard configured) would corrupt
-// adjacent memory unpredictably rather than fault cleanly, which matches
-// the boot-to-boot-random, independent-per-subsystem failures observed:
-// whichever heavy task runs there is whatever gets corrupted. RAM is nowhere near tight enough to excuse 4KB — a
-// release build uses ~235KB of RAM's 512KB, i.e. ~277KB free — so this
-// trades a small, easily-affordable slice of that for a stack big enough
-// that any task in this binary can safely run here. Not a measured figure
-// (no stack-usage profiling tool is wired into this project); a generous,
-// conservative margin chosen specifically because a silent overflow is far
-// worse than spending a bit more RAM. Worth profiling and right-sizing
-// properly later.
-static mut CORE1_STACK: Stack<98304> = Stack::new();
+// DISPLAY, whose selected game constructor can transiently retain multiple
+// large session values. Retain room for constructor frames and ISRs.
+// Compile-time guard above keeps stack size coupled to active-game storage.
+static mut CORE1_STACK: Stack<CORE1_STACK_SIZE> = Stack::new();
 static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
+static ADC_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+
+struct AdcExecutorInterrupt;
+
+impl interrupt::typelevel::Handler<interrupt::typelevel::SWI_IRQ_0> for AdcExecutorInterrupt {
+    unsafe fn on_interrupt() {
+        unsafe { ADC_EXECUTOR.on_interrupt() };
+    }
+}
 
 // Every candidate instance's interrupt is bound up front. `bind_interrupts!` is a
 // link-time manifest of vectors → handlers (instance-level, never pin-level); binding
@@ -254,6 +266,7 @@ bind_interrupts!(pub struct Irqs {
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>, dma::InterruptHandler<DMA_CH5>, dma::InterruptHandler<DMA_CH6>, dma::InterruptHandler<DMA_CH7>;
     ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
+    SWI_IRQ_0 => AdcExecutorInterrupt;
 });
 
 define_cpu_monitor_task!(task_count = TOTAL_TASKS, core_count = TOTAL_CORES);
@@ -485,10 +498,8 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let rm2_cs = Some(claim_output!(gpio, 10, default 10, Level::High));
     let rm2_reg_on = Some(claim_output!(gpio, 11, default 11, Level::Low));
 
-    // SUPREN: every task is spawned right here, via core0's own Spawner,
-    // entirely BEFORE core1 is started below — including MAIN_LOOP/ADC,
-    // which used to be spawned from inside core1's own closure via a
-    // separate spawn_all_tasks_core! call. Regular (unpinned) tasks get
+    // SUPREN: normal tasks are spawned right here, via core0's own Spawner,
+    // entirely BEFORE core1 is started below. Regular (unpinned) tasks get
     // idle-aware placed across both cores' local run queues at wake time
     // (see vendored executor's `placement_target`). Non-Send tasks stay
     // pinned to this executor.
@@ -496,12 +507,13 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // Spawning everything from one place, to completion, before core1 even
     // exists removes that race entirely and makes the boot code honestly
     // reflect the runtime model: core1 is a pure worker for later wakes of
-    // movable tasks. Which physical core actually runs a movable task is
+    // movable tasks. ADC remains explicitly registered so its timing and
+    // overrun counters stay visible in telemetry. Which physical core actually runs a movable task is
     // now discovered dynamically (see `task_runtime::trace::core_index_for`
     // and `TaskHandle::core`) rather than assigned at spawn time.
     spawn_all_tasks_core!(
         spawner = spawner,
-        task_count = TOTAL_TASKS,
+        task_count = TOTAL_TASKS - 2,
         tasks = [
             {
                 name = "CPU_MONITOR",
@@ -520,12 +532,12 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 task = neopixel_task(ws2812)
             },
             {
-                name = "AUDIO",
-                task = audio_task(sd_spi, audio_cs)
-            },
-            {
                 name = "AUDIO_PLAYBACK",
                 task = audio_playback_task(i2s)
+            },
+            {
+                name = "AUDIO_SD_CLIENT",
+                task = audio_sd_client_task()
             },
             {
                 name = "USB",
@@ -548,17 +560,6 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 )
             },
             { name = "MAIN_LOOP", task = main_loop_task() },
-            {
-                name = "ADC",
-                task = adc_task(
-                    p.ADC,
-                    p.DMA_CH3,
-                    adc_pin26,
-                    adc_pin27,
-                    adc_pin28,
-                    adc_pin29
-                )
-            },
         ]
     );
 
@@ -568,8 +569,21 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
         p.CORE1,
         unsafe { &mut *core::ptr::addr_of_mut!(CORE1_STACK) },
         move || {
-            let executor = EXECUTOR1.init(Executor::new());
-            executor.run(|_spawner| {});
+            interrupt::SWI_IRQ_0.set_priority(interrupt::Priority::P1);
+            let adc_spawner = ADC_EXECUTOR.start(interrupt::SWI_IRQ_0);
+            task_runtime::spawn_task!(
+                spawner = adc_spawner,
+                name = "ADC",
+                task = adc_task(p.ADC, p.DMA_CH3, adc_pin26, adc_pin27, adc_pin28, adc_pin29)
+            );
+            let executor = EXECUTOR1.init(Executor::new_for_core(1));
+            executor.run(|spawner| {
+                task_runtime::spawn_task!(
+                    spawner = spawner,
+                    name = "SD_CARD",
+                    task = sd_card_task(sd_spi, audio_cs)
+                );
+            });
         },
     );
 }
@@ -639,7 +653,7 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     static FILE_OP_STUB_HANDLE: task_runtime::task_handle::TaskHandle =
         task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB");
     spawner.spawn(
-        crate::tasks::audio::file_op_stub_task(&FILE_OP_STUB_HANDLE)
+        crate::tasks::sd_card::file_op_stub_task(&FILE_OP_STUB_HANDLE)
             .expect("Failed to create task"),
     );
 }

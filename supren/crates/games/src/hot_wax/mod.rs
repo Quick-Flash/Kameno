@@ -82,26 +82,23 @@ impl HotWaxLive {
     pub fn new(seed: u64) -> Self {
         let map_ram = MapRam::from_rom(data::MAP_ROM);
         let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
-        // Order matches real `_init()`: init_colors, then init_circles
-        // (needs LIT), then init_pieces (needs CVAL/LIT and mutates
-        // flags_ram) — see `hot_wax.p8:19-30`.
         let colors = ColorTables::build(data::GFX_DATA);
         let circles = CircleTables::build(&colors.lit);
         let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
-        let game = HotWaxGame::new(map_ram, flags_ram, colors, circles, pieces, seed);
-        Self {
+        let live = Self {
             fb: IndexedFb::new(),
             state: HotWaxState::new(),
             flames: GfxFlames::new(),
             map_cache: MapBoardCache::new(),
-            game,
+            game: HotWaxGame::new(map_ram, flags_ram, colors, circles, pieces, seed),
             ui_score: 0.0,
             high_score_display: 0.0,
             game_over_score_saved: false,
             latest_controls: crate::plugin::GameControls::default(),
             next_tick_ms: None,
             stamp: 0,
-        }
+        };
+        live
     }
 
     /// `run()` (`hot_wax.p8:1487`) — restarts the cart. PICO-8 never
@@ -116,7 +113,19 @@ impl HotWaxLive {
         let circles = CircleTables::build(&colors.lit);
         let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
         let rng = self.game.rng;
-        self.game = HotWaxGame::new_with_rng(map_ram, flags_ram, colors, circles, pieces, rng);
+        unsafe {
+            core::ptr::drop_in_place(core::ptr::addr_of_mut!(self.game));
+            HotWaxGame::init_unstarted(
+                core::ptr::addr_of_mut!(self.game),
+                map_ram,
+                flags_ram,
+                colors,
+                circles,
+                pieces,
+                rng,
+            );
+        }
+        self.game.start();
         self.ui_score = 0.0;
         self.game_over_score_saved = false;
     }
@@ -223,6 +232,35 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         _data: &crate::plugin::GameData<Self>,
     ) -> Self {
         HotWaxLive::new(ctx.seed)
+    }
+
+    fn post_start(&mut self) {
+        self.game.start();
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) {
+        let mut rng = crate::pico8::math::Pico8Rng::new();
+        rng.srand(ctx.seed as u32);
+        // SAFETY: caller provides uninitialized Self storage. Write every
+        // field without making a reference to the incomplete session. Fields
+        // own no drop resources, so partial initialization needs no cleanup.
+        unsafe {
+            HotWaxGame::init_from_rom(core::ptr::addr_of_mut!((*destination).game), rng);
+            core::ptr::addr_of_mut!((*destination).fb).write(IndexedFb::new());
+            core::ptr::addr_of_mut!((*destination).state).write(HotWaxState::new());
+            core::ptr::addr_of_mut!((*destination).flames).write(GfxFlames::new());
+            core::ptr::addr_of_mut!((*destination).map_cache).write(MapBoardCache::new());
+            core::ptr::addr_of_mut!((*destination).ui_score).write(0.0);
+            core::ptr::addr_of_mut!((*destination).high_score_display).write(0.0);
+            core::ptr::addr_of_mut!((*destination).game_over_score_saved).write(false);
+            core::ptr::addr_of_mut!((*destination).latest_controls).write(Default::default());
+            core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+            core::ptr::addr_of_mut!((*destination).stamp).write(0);
+        }
     }
 
     fn handle_input(
@@ -336,6 +374,35 @@ impl crate::plugin::GamePlugin for HotWaxLive {
 mod tests {
     use super::*;
     use crate::plugin::GameData;
+
+    #[test]
+    fn in_place_session_matches_value_constructor_through_frames() {
+        use crate::plugin::{GamePlugin, SessionContext, SessionSlot};
+        let mut direct = HotWaxLive::new(42);
+        let mut placed = SessionSlot::<HotWaxLive>::empty();
+        let mut direct_data = GameData::default();
+        let mut placed_data = GameData::default();
+        placed.initialize(
+            SessionContext {
+                now_ms: 0,
+                seed: 42,
+            },
+            &placed_data,
+        );
+        placed.post_start();
+        for frame in 0..30 {
+            direct.tick(frame * 33, &mut direct_data);
+            placed.tick(frame * 33, &mut placed_data);
+            direct.prepare_draw();
+            placed.prepare_draw();
+            assert_eq!(direct.stamp, placed.stamp);
+            for y in 0..screen::H {
+                for x in 0..screen::W {
+                    assert_eq!(direct.fb.get(x, y), placed.fb.get(x, y));
+                }
+            }
+        }
+    }
 
     #[test]
     fn maybe_save_final_score_writes_exactly_once_on_the_game_over_edge() {

@@ -17,11 +17,14 @@ use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::future::Future;
 use core::sync::atomic::Ordering;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
 use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
+use supren_protocol::messages::CalibrationTarget;
 use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
 use task_runtime::task_handle::TaskHandle;
@@ -43,6 +46,8 @@ type AboutStrip = supren_render::StripBuffer<
 >;
 static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
+
+pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
 
 // ── Backlight PWM dimming ─────────────────────────────────────────────────
 /// PWM `top` (counter wrap). Duty = `compare_b / (top + 1)`; a compare of
@@ -149,6 +154,14 @@ async fn display_task_impl(
     let mut tick_render_sample_count: u32 = 0;
 
     event_task!(handle = handle, {
+        if let Some(target) = CALIBRATION_REQUEST.try_take() {
+            match target {
+                CalibrationTarget::Buttons => renderer.start_button_calibration(),
+                CalibrationTarget::Sticks => renderer.start_stick_calibration(),
+            }
+            input_received = true;
+        }
+
         // Wait for the next frame deadline, applying button/raw-IO input to
         // the menu system as soon as it arrives. Only the render itself is
         // gated to `next_deadline` — input is never delayed by the frame
@@ -495,6 +508,7 @@ async fn display_task_impl(
 fn runtime_cpu_stats_to_core<const TASKS: usize, const CORES: usize>(
     stats: &task_runtime::cpu_monitor::CpuStats<TASKS, CORES>,
 ) -> supren_core::cpu_stats::CpuStats<TASKS, CORES> {
+    let audio_health = crate::tasks::audio::audio_health_stats();
     supren_core::cpu_stats::CpuStats {
         task_stats: core::array::from_fn(|i| {
             let task = stats.task_stats[i];
@@ -509,6 +523,7 @@ fn runtime_cpu_stats_to_core<const TASKS: usize, const CORES: usize>(
                 missed_deadlines: task.missed_deadlines,
                 max_lateness_ticks: task.max_lateness_ticks,
                 max_poll_ticks: task.max_poll_ticks,
+                migrations: task.migrations,
             }
         }),
         executor_stats: core::array::from_fn(|i| {
@@ -520,7 +535,12 @@ fn runtime_cpu_stats_to_core<const TASKS: usize, const CORES: usize>(
                 non_task_ticks: executor.non_task_ticks,
                 scheduler_overhead_ticks: executor.scheduler_overhead_ticks,
                 scheduler_overhead_percent: executor.scheduler_overhead_percent,
+                migrations_in: executor.migrations_in,
+                tasks_stolen: executor.tasks_stolen,
             }
         }),
+        audio_underruns: audio_health.underruns,
+        dma_delayed_stops: audio_health.delayed_stops,
+        adc_dma_overruns: crate::tasks::adc::adc_dma_overruns(),
     }
 }

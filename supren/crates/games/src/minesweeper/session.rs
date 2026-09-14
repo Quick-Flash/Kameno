@@ -307,6 +307,7 @@ mod render_impl {
     use embedded_graphics::prelude::Point;
 
     impl MinesweeperLive {
+        #[inline(never)]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -336,6 +337,7 @@ mod render_impl {
             }
         }
 
+        #[inline(never)]
         fn draw_gameplay<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,

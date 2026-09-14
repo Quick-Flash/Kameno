@@ -52,6 +52,36 @@ pub struct JustOneBossLive {
 }
 
 impl JustOneBossLive {
+    /// Initialize large fixed pools in final host-owned storage.
+    pub unsafe fn init_session(
+        destination: *mut Self,
+        now_ms: u64,
+        persisted: &JustOneBossPersisted,
+    ) {
+        unsafe {
+            JustOneBossGame::init_base(core::ptr::addr_of_mut!((*destination).game), now_ms as u32);
+            let game = &mut (*destination).game;
+            let unlocked = if let Some(best) = persisted
+                .scores
+                .entries
+                .iter()
+                .find(|entry| entry.score > 0)
+            {
+                game.best_score = (best.score / 100) as i32;
+                game.best_time_seconds = best.lines as i32;
+                true
+            } else {
+                false
+            };
+            game.game_init();
+            core::ptr::addr_of_mut!((*destination).paused).write(false);
+            core::ptr::addr_of_mut!((*destination).title_nav).write(MenuNav::new());
+            core::ptr::addr_of_mut!((*destination).intro_enabled).write(!unlocked);
+            core::ptr::addr_of_mut!((*destination).want_hard_mode).write(false);
+            core::ptr::addr_of_mut!((*destination).showing_scores).write(false);
+        }
+    }
+
     pub fn new(now_ms: u64, persisted: &JustOneBossPersisted) -> Self {
         let mut game = JustOneBossGame::new(now_ms as u32);
         let mut unlocked = false;
@@ -302,6 +332,18 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
             pending_score: None,
         };
         JustOneBossLive::new(ctx.now_ms, &p)
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) {
+        let p = JustOneBossPersisted {
+            scores: data.scores,
+            pending_score: None,
+        };
+        unsafe { JustOneBossLive::init_session(destination, ctx.now_ms, &p) };
     }
 
     fn handle_input(

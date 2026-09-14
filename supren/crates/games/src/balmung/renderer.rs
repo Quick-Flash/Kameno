@@ -95,6 +95,26 @@ pub(crate) fn rgb565_from_bytes(r: u8, g: u8, b: u8) -> u16 {
 }
 
 impl Tic80State {
+    pub unsafe fn init_in_place(destination: *mut Self) {
+        unsafe {
+            for (i, value) in data::MAP_DATA.iter().enumerate() {
+                core::ptr::addr_of_mut!((*destination).map[i]).write(*value);
+            }
+            core::ptr::addr_of_mut!((*destination).buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).prev_buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).frame).write(0);
+            core::ptr::addr_of_mut!((*destination).map_revision).write(0);
+            for (i, &(r, g, b)) in data::PALETTE_RGB888.iter().enumerate() {
+                core::ptr::addr_of_mut!((*destination).palette_bytes[i * 3]).write(r);
+                core::ptr::addr_of_mut!((*destination).palette_bytes[i * 3 + 1]).write(g);
+                core::ptr::addr_of_mut!((*destination).palette_bytes[i * 3 + 2]).write(b);
+                let rgb = rgb565_from_bytes(r, g, b);
+                core::ptr::addr_of_mut!((*destination).palette_rgb565[i]).write(rgb);
+                core::ptr::addr_of_mut!((*destination).palette_rgb565_be[i]).write(rgb.to_be());
+            }
+        }
+    }
+
     pub fn new() -> Self {
         let mut palette_bytes = [0u8; 48];
         let mut palette_rgb565 = [0u16; 16];

@@ -106,6 +106,10 @@ pub enum MessageType {
     ExitMassStorageReq = 0xD2,
     /// Payload: [status:u8]. Sent just before the device self-resets.
     ExitMassStorageResp = 0xD3,
+    /// Open on-device input calibration. Payload: [target:u8].
+    StartCalibrationReq = 0xD4,
+    /// Payload: [status:u8].
+    StartCalibrationResp = 0xD5,
 
     Error = 0xFF,
 }
@@ -164,6 +168,8 @@ impl MessageType {
             0xD1 => Some(Self::EnterMassStorageResp),
             0xD2 => Some(Self::ExitMassStorageReq),
             0xD3 => Some(Self::ExitMassStorageResp),
+            0xD4 => Some(Self::StartCalibrationReq),
+            0xD5 => Some(Self::StartCalibrationResp),
             0xFF => Some(Self::Error),
             _ => None,
         }
@@ -237,6 +243,26 @@ pub enum Request {
     },
     EnterMassStorage,
     ExitMassStorage,
+    StartCalibration {
+        target: CalibrationTarget,
+    },
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalibrationTarget {
+    Buttons = 0,
+    Sticks = 1,
+}
+
+impl CalibrationTarget {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Buttons),
+            1 => Some(Self::Sticks),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]

@@ -5,6 +5,7 @@
 #![no_std]
 
 pub mod app;
+pub mod audio_codec;
 pub mod boot_config;
 pub mod cpu_stats;
 pub mod io;

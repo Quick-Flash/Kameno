@@ -4,7 +4,7 @@
 
 //! Core-1 analog stick sampler.
 
-use core::sync::atomic::{Ordering, compiler_fence};
+use core::sync::atomic::{AtomicU32, Ordering, compiler_fence};
 use embassy_rp::Peri;
 use embassy_rp::adc::{Adc, Channel, Config};
 use embassy_rp::dma;
@@ -12,6 +12,7 @@ use embassy_rp::pac;
 use embassy_rp::peripherals::{ADC, DMA_CH3, PIN_26, PIN_27, PIN_28, PIN_29};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
+use embassy_time::Instant;
 use pac::dma::vals::{DataSize, TransCountMode, TreqSel};
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
@@ -65,6 +66,17 @@ pub struct StickValues {
 
 #[allow(dead_code)]
 pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::new();
+
+static ADC_DMA_OVERRUNS: AtomicU32 = AtomicU32::new(0);
+
+pub fn adc_dma_overruns() -> u32 {
+    ADC_DMA_OVERRUNS.load(Ordering::Relaxed)
+}
+
+fn newest_complete_block_start(produced: usize) -> usize {
+    let completed_end = produced & !(BLOCK_SAMPLES - 1);
+    completed_end.wrapping_sub(BLOCK_SAMPLES) & RING_MASK
+}
 
 /// Samples CHANNEL_COUNT ADC channels at TARGET_SAMPLE_RATE_HZ per channel,
 /// then publishes one SAMPLES_PER_AXIS-sample average per channel.
@@ -168,13 +180,45 @@ async fn adc_task_impl(
 
     let ring_base = ring.0.as_ptr() as usize;
     let mut consumed = 0usize;
+    let mut last_produced = 0usize;
+    let mut last_observed_at = Instant::now();
+    // One complete block arrives every millisecond. The ADC task now runs on
+    // its high-priority RP interrupt executor, so timer polling need not wake
+    // four times per block and inflate scheduler load.
     periodic_task!(handle = _handle, interval_us = 1000, {
         // DMA write address points at next destination. Acquire fence keeps
         // CPU reads after DMA writes visible on the bus.
         compiler_fence(Ordering::Acquire);
         let write_addr = dma.write_addr() as usize;
         let produced = (write_addr.wrapping_sub(ring_base) & (RING_BYTES - 1)) / 2;
-        let available = produced.wrapping_sub(consumed) & RING_MASK;
+        let now = Instant::now();
+        let advanced = produced.wrapping_sub(last_produced) & RING_MASK;
+        let unread_before = last_produced.wrapping_sub(consumed) & RING_MASK;
+        let free_before = RING_SAMPLES - unread_before - 1;
+        let full_ring_us = (RING_SAMPLES as u64 * 1_000_000)
+            .div_ceil(u64::from(TARGET_SAMPLE_RATE_HZ) * CHANNEL_COUNT as u64);
+
+        if now.duration_since(last_observed_at).as_micros() >= full_ring_us
+            || advanced > free_before
+        {
+            ADC_DMA_OVERRUNS.fetch_add(1, Ordering::Relaxed);
+            // DMA has overwritten unread samples. Resume from newest complete
+            // block; old modulo cursor no longer identifies valid history.
+            consumed = newest_complete_block_start(produced);
+        }
+        last_produced = produced;
+        last_observed_at = now;
+
+        let mut available = produced.wrapping_sub(consumed) & RING_MASK;
+
+        // Stick state wants newest complete average. After one delayed poll,
+        // consuming one old block per 1 ms tick can never catch 1 ms/block
+        // producer, permanently spending ring headroom. Drop stale complete
+        // blocks and resume at newest one; partial DMA block remains untouched.
+        if available >= BLOCK_SAMPLES * 2 {
+            consumed = newest_complete_block_start(produced);
+            available = BLOCK_SAMPLES;
+        }
 
         if available >= BLOCK_SAMPLES {
             let mut sums = [0u32; CHANNEL_COUNT];

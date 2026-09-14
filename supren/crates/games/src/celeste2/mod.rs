@@ -523,6 +523,70 @@ pub struct Celeste2Game {
 }
 
 impl Celeste2Game {
+    /// Initialize directly in host-owned storage. Array fields are written
+    /// element-by-element so constructor startup does not reserve a full
+    /// game-sized stack temporary.
+    #[inline(never)]
+    pub unsafe fn init_in_place(destination: *mut Self, seed: u32) {
+        let mut rng = Pico8Rng::new();
+        rng.srand(seed);
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).rng).write(rng);
+            core::ptr::addr_of_mut!((*destination).level_index).write(0);
+            core::ptr::addr_of_mut!((*destination).level_checkpoint).write(-1);
+            core::ptr::addr_of_mut!((*destination).freeze_time).write(0);
+            core::ptr::addr_of_mut!((*destination).frames).write(0);
+            core::ptr::addr_of_mut!((*destination).seconds).write(0);
+            core::ptr::addr_of_mut!((*destination).minutes).write(0);
+            core::ptr::addr_of_mut!((*destination).shake).write(0);
+            core::ptr::addr_of_mut!((*destination).sfx_timer).write(0);
+            core::ptr::addr_of_mut!((*destination).infade).write(0);
+            core::ptr::addr_of_mut!((*destination).berry_count).write(0);
+            core::ptr::addr_of_mut!((*destination).death_count).write(0);
+            core::ptr::addr_of_mut!((*destination).show_score).write(0);
+            for i in 0..MAX_BERRIES {
+                core::ptr::addr_of_mut!((*destination).collected[i]).write(-1);
+            }
+            core::ptr::addr_of_mut!((*destination).collected_count).write(0);
+            core::ptr::addr_of_mut!((*destination).camera_x).write(0.0);
+            core::ptr::addr_of_mut!((*destination).camera_y).write(0.0);
+            core::ptr::addr_of_mut!((*destination).camera_target_x).write(0.0);
+            core::ptr::addr_of_mut!((*destination).camera_target_y).write(0.0);
+            core::ptr::addr_of_mut!((*destination).c_offset).write(0.0);
+            core::ptr::addr_of_mut!((*destination).c_flag).write(false);
+            core::ptr::addr_of_mut!((*destination).have_grapple).write(false);
+            core::ptr::addr_of_mut!((*destination).titlescreen_flash).write(-100);
+            core::ptr::addr_of_mut!((*destination).current_music).write(-1);
+            core::ptr::addr_of_mut!((*destination).title_sel).write(0);
+            core::ptr::addr_of_mut!((*destination).pause_sel).write(0);
+            core::ptr::addr_of_mut!((*destination).save_ui).write(None);
+            core::ptr::addr_of_mut!((*destination).save_sel).write(0);
+            core::ptr::addr_of_mut!((*destination).level_intro).write(0);
+            core::ptr::addr_of_mut!((*destination).input).write(InputState::new());
+            core::ptr::addr_of_mut!((*destination).buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).pico8)
+                .write(crate::pico8::renderer::Pico8State::new());
+            for i in 0..MAX_SNOW {
+                core::ptr::addr_of_mut!((*destination).snow[i]).write(Snow::const_default());
+            }
+            for i in 0..MAX_CLOUDS {
+                core::ptr::addr_of_mut!((*destination).clouds[i]).write(Cloud::const_default());
+            }
+            for i in 0..MAX_OBJECTS {
+                core::ptr::addr_of_mut!((*destination).objects[i]).write(Object::const_default());
+            }
+            core::ptr::addr_of_mut!((*destination).player).write(PlayerExtra::const_default());
+            for i in 0..data::MAX_MAP_SIZE {
+                core::ptr::addr_of_mut!((*destination).level_map[i]).write(0);
+            }
+            core::ptr::addr_of_mut!((*destination).level_map_len).write(0);
+            core::ptr::addr_of_mut!((*destination).total_frames).write(0);
+            core::ptr::addr_of_mut!((*destination).shake_cam_x).write(0);
+            core::ptr::addr_of_mut!((*destination).shake_cam_y).write(0);
+            core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+        }
+    }
+
     /// Create a new game instance. Call `init()` next.
     #[inline(never)]
     pub fn new(seed: u32) -> Self {

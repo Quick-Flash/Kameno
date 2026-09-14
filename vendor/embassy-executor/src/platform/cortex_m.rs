@@ -1,3 +1,5 @@
+// RP2350 multicore executor provides shared `__pender`.
+#[cfg(any())]
 #[unsafe(export_name = "__pender")]
 #[cfg(any(feature = "executor-thread", feature = "executor-interrupt"))]
 fn __pender(context: *mut ()) {
@@ -73,8 +75,13 @@ mod thread {
     impl Executor {
         /// Create a new Executor.
         pub fn new() -> Self {
+            Self::new_for_core(0)
+        }
+
+        /// Create thread-mode executor assigned to explicit physical core.
+        pub fn new_for_core(core: u8) -> Self {
             Self {
-                inner: raw::Executor::new(THREAD_PENDER as *mut ()),
+                inner: raw::Executor::new_for_core(THREAD_PENDER as *mut (), core),
                 not_send: PhantomData,
             }
         }
@@ -178,18 +185,8 @@ mod interrupt {
         /// - You must not call this before calling `start()`.
         pub unsafe fn on_interrupt(&'static self) {
             let executor = unsafe { (&*self.executor.get()).assume_init_ref() };
-            // SUPREN PATCH: `poll()` now marks this executor idle as part
-            // of its race-safe check for more work (see `SyncExecutor::poll`'s
-            // doc comment) and returns `true` when it did — the thread-mode
-            // loop above pairs that with `wfe` + `clear_idle()`, but an
-            // interrupt executor never sleeps; it just returns here and
-            // waits for the next real interrupt. Without clearing it here
-            // too, the flag would stay stuck set forever after the first
-            // call, and every future enqueue anywhere would needlessly
-            // re-pend this executor via `wake_idle_peers`.
-            if executor.poll() {
-                executor.clear_idle();
-            }
+            // Private affine batch; no worker idle registration or stealing.
+            executor.poll();
         }
 
         /// Start the executor.

@@ -128,6 +128,55 @@ pub struct JustOneBossGame {
 }
 
 impl JustOneBossGame {
+    /// Initialize base state directly in caller-owned session storage.
+    /// Runtime construction must not materialize this large fixed-pool game
+    /// as a stack temporary.
+    #[inline(never)]
+    pub unsafe fn init_base(destination: *mut Self, seed: u32) {
+        let mut rng = Pico8Rng::new();
+        rng.srand(seed);
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).rng).write(rng);
+            core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
+            EntityPool::init(core::ptr::addr_of_mut!((*destination).entities));
+            PromisePool::init(core::ptr::addr_of_mut!((*destination).promises));
+            core::ptr::addr_of_mut!((*destination).player).write(None);
+            core::ptr::addr_of_mut!((*destination).player_health).write(None);
+            core::ptr::addr_of_mut!((*destination).player_reflection).write(None);
+            core::ptr::addr_of_mut!((*destination).player_figment).write(None);
+            core::ptr::addr_of_mut!((*destination).boss).write(None);
+            core::ptr::addr_of_mut!((*destination).boss_health).write(None);
+            core::ptr::addr_of_mut!((*destination).boss_reflection).write(None);
+            core::ptr::addr_of_mut!((*destination).curtains).write(None);
+            core::ptr::addr_of_mut!((*destination).title_screen).write(None);
+            core::ptr::addr_of_mut!((*destination).total_frames).write(0);
+            core::ptr::addr_of_mut!((*destination).next_frame_ms).write(None);
+            core::ptr::addr_of_mut!((*destination).scene_frame).write(0);
+            core::ptr::addr_of_mut!((*destination).freeze_frames).write(0);
+            core::ptr::addr_of_mut!((*destination).screen_shake_frames).write(0);
+            core::ptr::addr_of_mut!((*destination).timer_seconds).write(0);
+            core::ptr::addr_of_mut!((*destination).rainbow_color).write(8);
+            core::ptr::addr_of_mut!((*destination).boss_phase).write(0);
+            core::ptr::addr_of_mut!((*destination).score).write(0);
+            core::ptr::addr_of_mut!((*destination).score_mult).write(0);
+            core::ptr::addr_of_mut!((*destination).is_paused).write(false);
+            core::ptr::addr_of_mut!((*destination).hard_mode).write(false);
+            core::ptr::addr_of_mut!((*destination).score_data_index).write(0);
+            core::ptr::addr_of_mut!((*destination).time_data_index).write(1);
+            core::ptr::addr_of_mut!((*destination).buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).prev_buttons).write(0);
+            core::ptr::addr_of_mut!((*destination).game_over).write(false);
+            core::ptr::addr_of_mut!((*destination).game_over_score_taken).write(false);
+            core::ptr::addr_of_mut!((*destination).victory_score_taken).write(false);
+            core::ptr::addr_of_mut!((*destination).best_score).write(0);
+            core::ptr::addr_of_mut!((*destination).best_time_seconds).write(0);
+            core::ptr::addr_of_mut!((*destination).starting_phase).write(0);
+            core::ptr::addr_of_mut!((*destination).conjure_flowers_counter).write(1);
+            core::ptr::addr_of_mut!((*destination).next_reflection_color).write(1);
+            core::ptr::addr_of_mut!((*destination).pending_magic_tile).write(None);
+        }
+    }
+
     /// Create a new game with the given RNG seed.
     pub fn new(seed: u32) -> Self {
         let mut rng = Pico8Rng::new();

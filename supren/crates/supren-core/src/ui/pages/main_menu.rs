@@ -51,7 +51,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
 
     for executor_stat in cpu_stats.executor_stats.iter() {
         if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
-            let mut line: String<48> = String::new();
+            let mut line: String<32> = String::new();
             let _ = write!(
                 line,
                 "CORE {}  {:>6} {}",
@@ -96,7 +96,69 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             );
         }
         y += LINE_H;
+
+        if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+            let mut line: String<48> = String::new();
+            let _ = write!(
+                line,
+                "  Migrate {:>5} Steal {:>5}",
+                executor_stat.migrations_in, executor_stat.tasks_stolen,
+            );
+            supren_render::draw_str_cached_direct(
+                display,
+                window_y0,
+                window_height,
+                glyph_cache,
+                FONT_SMALL,
+                common::FONT_SMALL_ID,
+                &line,
+                Point::new(LEFT_X, y),
+                common::FONT_SMALL_CHAR_W,
+                TEXT_COLOR,
+            );
+        }
+        y += LINE_H;
     }
+
+    if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+        let mut line: String<32> = String::new();
+        let _ = write!(
+            line,
+            "Audio U{} D{}",
+            cpu_stats.audio_underruns, cpu_stats.dma_delayed_stops,
+        );
+        supren_render::draw_str_cached_direct(
+            display,
+            window_y0,
+            window_height,
+            glyph_cache,
+            FONT_SMALL,
+            common::FONT_SMALL_ID,
+            &line,
+            Point::new(LEFT_X, y),
+            common::FONT_SMALL_CHAR_W,
+            TEXT_COLOR,
+        );
+    }
+    y += LINE_H;
+
+    if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
+        let mut line: String<32> = String::new();
+        let _ = write!(line, "ADC Overrun {}", cpu_stats.adc_dma_overruns);
+        supren_render::draw_str_cached_direct(
+            display,
+            window_y0,
+            window_height,
+            glyph_cache,
+            FONT_SMALL,
+            common::FONT_SMALL_ID,
+            &line,
+            Point::new(LEFT_X, y),
+            common::FONT_SMALL_CHAR_W,
+            TEXT_COLOR,
+        );
+    }
+    y += LINE_H;
 
     y += LINE_H;
     for task_stat in cpu_stats.task_stats.iter() {
@@ -104,12 +166,13 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             let mut line: String<48> = String::new();
             let _ = write!(
                 line,
-                "{:<10} {:>5} {} x{} m{}",
+                "{:<10} {:>5} {} x{} m{} g{}",
                 task_stat.name,
                 task_stat.avg_runtime_ticks,
                 format_percent(task_stat.cpu_percent),
                 task_stat.run_count,
                 task_stat.missed_deadlines,
+                task_stat.migrations,
             );
             supren_render::draw_str_cached_direct(
                 display,

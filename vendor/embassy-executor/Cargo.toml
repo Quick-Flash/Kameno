@@ -546,6 +546,10 @@ path = "tests/test.rs"
 name = "ui"
 path = "tests/ui.rs"
 
+[[test]]
+name = "smp"
+path = "tests/smp.rs"
+
 [dependencies.aarch32-cpu]
 version = "0.1"
 optional = true

@@ -58,6 +58,7 @@ const OVERLAY_MAX_COMMANDS: usize = 1100;
 /// after a cursor move. `now_ms` drives the live timer in the HUD.
 /// `show_overlay` controls whether the end-of-game panel is drawn; when false
 /// the HUD becomes a colored status bar and the board is fully visible.
+#[inline(never)]
 pub fn render<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
@@ -74,6 +75,7 @@ where
     }
 }
 
+#[inline(never)]
 pub fn render_hud<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
     D: RawPixelBytes,
@@ -131,6 +133,7 @@ where
     });
 }
 
+#[inline(never)]
 fn render_board<D>(target: &mut D, m: &Minesweeper)
 where
     D: RawPixelBytes,

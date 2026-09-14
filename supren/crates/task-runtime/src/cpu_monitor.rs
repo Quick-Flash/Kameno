@@ -24,6 +24,7 @@ pub struct TaskCpuStats {
     pub missed_deadlines: u32,
     pub max_lateness_ticks: u32,
     pub max_poll_ticks: u32,
+    pub migrations: u32,
 }
 
 impl TaskCpuStats {
@@ -39,6 +40,7 @@ impl TaskCpuStats {
             missed_deadlines: 0,
             max_lateness_ticks: 0,
             max_poll_ticks: 0,
+            migrations: 0,
         }
     }
 }
@@ -59,6 +61,10 @@ pub struct ExecutorTotalStats {
     /// same normalization as `total_cpu_percent`, for callers (telemetry,
     /// the GUI) that want a percent rather than raw ticks.
     pub scheduler_overhead_percent: f32,
+    /// Tasks per report window whose polling executor changed to this core.
+    pub migrations_in: u32,
+    /// Tasks per report window stolen from a busy peer by this core.
+    pub tasks_stolen: u32,
 }
 
 impl ExecutorTotalStats {
@@ -70,7 +76,15 @@ impl ExecutorTotalStats {
             non_task_ticks: 0,
             scheduler_overhead_ticks: 0,
             scheduler_overhead_percent: 0.0,
+            migrations_in: 0,
+            tasks_stolen: 0,
         }
+    }
+}
+
+impl Default for ExecutorTotalStats {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -86,6 +100,12 @@ impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
             task_stats: [TaskCpuStats::new(); TASKS],
             executor_stats: [ExecutorTotalStats::new(); CORES],
         }
+    }
+}
+
+impl<const TASKS: usize, const CORES: usize> Default for CpuStats<TASKS, CORES> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -140,6 +160,8 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
         .max(1) as u32;
     let mut last_scheduler_ticks: [u32; CORES] =
         from_fn(|core| crate::trace::scheduler_overhead_total_for_core(core as u8));
+    let mut last_smp_stats: [embassy_executor::raw::SmpExecutorStats; CORES] =
+        from_fn(embassy_executor::raw::smp_executor_stats);
 
     periodic_task!(handle = handle, interval_us = report_interval_usecs, {
         let period_ticks = last_start_time.elapsed().as_ticks().max(1) as u32;
@@ -152,11 +174,10 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
             let stats = task_handle.stats.take_and_reset();
 
             let cpu_percent = (stats.total_runtime_ticks as f32 / period_ticks as f32) * 100.0;
-            let avg_runtime_ticks = if stats.run_count > 0 {
-                stats.total_runtime_ticks / stats.run_count
-            } else {
-                0
-            };
+            let avg_runtime_ticks = stats
+                .total_runtime_ticks
+                .checked_div(stats.run_count)
+                .unwrap_or(0);
             let run_count = normalize_run_count(stats.run_count, period_ticks, report_ticks);
 
             for (core, ticks) in stats.runtime_ticks_by_core.iter().take(CORES).enumerate() {
@@ -178,6 +199,7 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
                 missed_deadlines: stats.missed_deadlines,
                 max_lateness_ticks: stats.max_lateness_ticks,
                 max_poll_ticks: stats.max_poll_ticks,
+                migrations: normalize_run_count(stats.migrations, period_ticks, report_ticks),
             }
         });
 
@@ -190,6 +212,22 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
             let non_task_ticks = period_ticks.saturating_sub(active_ticks);
             let scheduler_overhead_percent =
                 (scheduler_overhead_ticks as f32 / period_ticks as f32) * 100.0;
+            let smp_total = embassy_executor::raw::smp_executor_stats(core);
+            let migrations_in = normalize_run_count(
+                smp_total
+                    .migrations_in
+                    .wrapping_sub(last_smp_stats[core].migrations_in),
+                period_ticks,
+                report_ticks,
+            );
+            let tasks_stolen = normalize_run_count(
+                smp_total
+                    .tasks_stolen
+                    .wrapping_sub(last_smp_stats[core].tasks_stolen),
+                period_ticks,
+                report_ticks,
+            );
+            last_smp_stats[core] = smp_total;
 
             ExecutorTotalStats {
                 core: core as u8,
@@ -198,6 +236,8 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
                 non_task_ticks,
                 scheduler_overhead_ticks,
                 scheduler_overhead_percent,
+                migrations_in,
+                tasks_stolen,
             }
         });
 

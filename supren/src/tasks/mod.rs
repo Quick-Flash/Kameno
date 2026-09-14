@@ -11,6 +11,7 @@ pub mod mcp23017;
 pub mod neopixel;
 pub mod playback;
 pub mod rm2;
+pub mod sd_card;
 pub mod storage;
 pub mod usb_msc;
 pub mod usb_serial;

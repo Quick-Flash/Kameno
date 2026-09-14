@@ -423,6 +423,30 @@ pub fn run_settings_protocol(
                     }
                 }
             }
+            Ok(SettingsCmd::StartCalibration(target)) => {
+                let payload = [target as u8];
+                send_frame!(MessageType::StartCalibrationReq, &payload);
+                match read_next_proto_frame(
+                    &mut port,
+                    &mut cobs,
+                    &mut buf,
+                    Duration::from_secs(2),
+                    &rx,
+                ) {
+                    Some(f) if f.msg_type == MessageType::StartCalibrationResp as u8 => {
+                        let _ = tx.send(SettingsMsg::CalibrationStarted);
+                    }
+                    Some(f) if f.msg_type == MessageType::Error as u8 => {
+                        let code = f.payload.first().copied().unwrap_or(0);
+                        let _ = tx.send(SettingsMsg::Error(format!("Error code {code}")));
+                    }
+                    _ => {
+                        let _ = tx.send(SettingsMsg::Error(
+                            "Calibration command received no response".to_string(),
+                        ));
+                    }
+                }
+            }
             Err(mpsc::TryRecvError::Empty) => {
                 std::thread::sleep(Duration::from_millis(20));
             }

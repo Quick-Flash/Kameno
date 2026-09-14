@@ -217,6 +217,47 @@ const ENDING_LINES: [cutscenes::CutsceneLine; 8] = [
 ];
 
 impl FissureBladeGame {
+    /// Initialize directly in host-owned session storage. Keep large arrays
+    /// out of the constructor stack; only this storage boundary is unsafe.
+    #[inline(never)]
+    pub unsafe fn init(destination: *mut Self, _save: FissureBladeSaveData) {
+        let save = FissureBladeSaveData::new_game();
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).save).write(save);
+            core::ptr::addr_of_mut!((*destination).stamp).write(0);
+            core::ptr::addr_of_mut!((*destination).difficulty).write(Difficulty::Normal);
+            core::ptr::addr_of_mut!((*destination).pause_menu).write(PauseMenu::Closed);
+            core::ptr::addr_of_mut!((*destination).rng).write(Pico8Rng {
+                lo: 0x3141,
+                hi: 0x5926,
+            });
+            World::init(core::ptr::addr_of_mut!((*destination).world));
+            EntityPool::init(core::ptr::addr_of_mut!((*destination).pool));
+            core::ptr::addr_of_mut!((*destination).col_state).write(CollisionState::new());
+            core::ptr::addr_of_mut!((*destination).player_idx).write(None);
+            core::ptr::addr_of_mut!((*destination).player_data).write(None);
+            core::ptr::addr_of_mut!((*destination).held_bits).write(0);
+            core::ptr::addr_of_mut!((*destination).prev_held).write(0);
+            core::ptr::addr_of_mut!((*destination).camera).write(CameraFx::new());
+            ParticlePool::init(core::ptr::addr_of_mut!((*destination).particle_pool));
+            TrailPool::init(core::ptr::addr_of_mut!((*destination).trail_pool));
+            core::ptr::addr_of_mut!((*destination).freeze_time).write(0);
+            core::ptr::addr_of_mut!((*destination).game_time).write(0);
+            core::ptr::addr_of_mut!((*destination).boss_lag_hp).write(0.0);
+            core::ptr::addr_of_mut!((*destination).current_boss_pos).write((64.0, 0.0));
+            core::ptr::addr_of_mut!((*destination).player_lag_hp).write(save.current_hp as f32);
+            core::ptr::addr_of_mut!((*destination).bg_color).write(-1);
+            core::ptr::addr_of_mut!((*destination).load_level).write(true);
+            core::ptr::addr_of_mut!((*destination).next_room).write(None);
+            core::ptr::addr_of_mut!((*destination).boss).write(ActiveBoss::None);
+            core::ptr::addr_of_mut!((*destination).cutscene).write(None);
+            core::ptr::addr_of_mut!((*destination).cutscene_action).write(None);
+            core::ptr::addr_of_mut!((*destination).next_entry).write(None);
+            core::ptr::addr_of_mut!((*destination).ending_montage).write(None);
+            core::ptr::addr_of_mut!((*destination).title_screen).write(true);
+        }
+    }
+
     pub fn new(_save: FissureBladeSaveData) -> Self {
         // `main.lua` calls `reset_plr_stats()` from `_init()` every launch.
         // Ignore host persistence: this cart has no persistent save system.
@@ -372,6 +413,7 @@ impl FissureBladeGame {
     }
 
     /// Source `ending_cutscene`'s independent `cool_cutscene` coroutine.
+    #[inline(never)]
     fn tick_ending_montage(&mut self) {
         let Some(mut montage) = self.ending_montage else {
             return;
@@ -434,6 +476,7 @@ impl FissureBladeGame {
 
     // ── Per-frame tick ──────────────────────────────────────────────
 
+    #[inline(never)]
     pub fn tick_frame(&mut self) {
         if self.pause_menu != PauseMenu::Closed {
             return;
@@ -457,8 +500,8 @@ impl FissureBladeGame {
             self.boss = ActiveBoss::None;
             self.cutscene = None;
             self.col_state = CollisionState::new();
-            self.particle_pool = ParticlePool::new();
-            self.trail_pool = TrailPool::new();
+            self.particle_pool.reset();
+            self.trail_pool.reset();
             let (player, room_events) = self.world.load_room(&mut self.pool, rx, ry, ex, ey);
             self.player_idx = player.map(|(idx, _)| idx);
             self.player_data = player.map(|(_, pd)| pd);
@@ -506,7 +549,12 @@ impl FissureBladeGame {
                             self.next_entry = Some((64.0, 64.0));
                         }
                         CutsceneAction::RestartGame => {
-                            *self = Self::new(FissureBladeSaveData::new_game());
+                            // Reinitialize final storage directly. A value
+                            // assignment would create another full game
+                            // temporary on this frame's stack.
+                            unsafe {
+                                Self::init(self as *mut Self, FissureBladeSaveData::new_game())
+                            };
                         }
                     }
                 }
@@ -587,6 +635,7 @@ impl FissureBladeGame {
         self.rng = rng;
     }
 
+    #[inline(never)]
     fn tick_player(&mut self, buttons: Buttons) -> PlayerFrameEvents {
         let Some(player_idx) = self.player_idx else {
             return PlayerFrameEvents::default();
@@ -614,6 +663,7 @@ impl FissureBladeGame {
         )
     }
 
+    #[inline(never)]
     fn apply_player_events(&mut self, ev: PlayerFrameEvents) {
         if let Some(ft) = ev.freeze_time {
             self.freeze_time = self.freeze_time.max(ft);
@@ -671,6 +721,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[inline(never)]
     fn tick_attack_entities(&mut self) {
         let count = self.pool.next_index();
         for idx in 0..count {
@@ -689,6 +740,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[inline(never)]
     fn tick_dynamic_attack_entities(&mut self) {
         let count = self.pool.next_index();
         for idx in 0..count {
@@ -723,6 +775,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[inline(never)]
     fn tick_boss_update(&mut self) {
         let mut boss = core::mem::replace(&mut self.boss, ActiveBoss::None);
         match &mut boss {
@@ -757,6 +810,7 @@ impl FissureBladeGame {
         self.sync_current_boss_pos();
     }
 
+    #[inline(never)]
     fn tick_boss_attacks(&mut self) {
         let player_pos = self.player_pos().unwrap_or((64.0, 64.0));
         let Some(pools) = self.world.attack_pools else {
@@ -973,6 +1027,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[inline(never)]
     fn tick_body_blocks(&mut self) {
         let count = self.pool.next_index();
         for idx in 0..count {
@@ -986,6 +1041,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[inline(never)]
     fn tick_physics(&mut self) {
         let live_map = *self.world.live_map();
         let rtx = self.world.room_tile_x;
@@ -1000,6 +1056,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[inline(never)]
     fn process_collisions(
         &mut self,
         events: &heapless::Vec<CollisionEvent, { entity::MAX_COLLISION_EVENTS }>,
@@ -1519,6 +1576,17 @@ pub struct FissureBladeLive {
 }
 
 impl FissureBladeLive {
+    /// Initialize in host-owned storage, avoiding a full game temporary.
+    pub unsafe fn init_session(destination: *mut Self, save: &FissureBladeSaveData) {
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
+            FissureBladeGame::init(core::ptr::addr_of_mut!((*destination).game), *save);
+            let game_save = (*destination).game.save;
+            core::ptr::addr_of_mut!((*destination).last_saved).write(game_save);
+            core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+        }
+    }
+
     pub fn new(save: &FissureBladeSaveData) -> Self {
         let game = FissureBladeGame::new(*save);
         Self {
@@ -1659,6 +1727,7 @@ impl FissureBladeLive {
     /// runs at PICO-8's default 30 Hz — matches Celeste/PicoZelda's own
     /// `FRAME_MS`, not Blood Moon's 60 Hz (that cart explicitly overrides
     /// the rate; this one doesn't).
+    #[inline(never)]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 33;
         const MAX_CATCHUP_FRAMES: u8 = 4;
@@ -1904,6 +1973,14 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
     ) -> Self {
         let _ = ctx;
         FissureBladeLive::new(&data.save)
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        _ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) {
+        unsafe { FissureBladeLive::init_session(destination, &data.save) };
     }
 
     fn handle_input(

@@ -283,6 +283,16 @@ impl Default for PromisePool {
 }
 
 impl PromisePool {
+    pub unsafe fn init(destination: *mut Self) {
+        unsafe {
+            for i in 0..POOL_SIZE {
+                core::ptr::addr_of_mut!((*destination).slots[i]).write(None);
+                core::ptr::addr_of_mut!((*destination).waiting[i]).write(None);
+            }
+            core::ptr::addr_of_mut!((*destination).waiting_count).write(0);
+        }
+    }
+
     pub const fn new() -> Self {
         Self {
             slots: [None; POOL_SIZE],

@@ -54,6 +54,15 @@ pub fn float_to_i16_interleaved(samples: &[f32]) -> Vec<i16> {
         .collect()
 }
 
+/// Average interleaved stereo samples into mono. Averaging instead of summing
+/// keeps full-scale correlated channels inside input range.
+pub fn stereo_to_mono(samples: &[f32]) -> Vec<f32> {
+    samples
+        .chunks_exact(2)
+        .map(|frame| (frame[0] + frame[1]) * 0.5)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +118,12 @@ mod tests {
         assert_eq!(pcm[1], i16::MAX);
         assert_eq!(pcm[3], i16::MAX); // clamped from 2.0
         assert_eq!(pcm[4], -i16::MAX); // clamped from -2.0
+    }
+
+    #[test]
+    fn stereo_downmix_averages_each_frame() {
+        let stereo = [1.0, 1.0, 1.0, -1.0, -0.5, 0.5];
+
+        assert_eq!(stereo_to_mono(&stereo), [1.0, 0.0, 0.0]);
     }
 }

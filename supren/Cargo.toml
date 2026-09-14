@@ -26,7 +26,6 @@ defmt-rtt = { version = "1.1.0", optional = true }
 embassy-executor = { version = "0.10.0", features = [
     "platform-cortex-m",
     "executor-thread",
-    "executor-interrupt",
     "defmt",
     "trace",
 ] }
@@ -41,6 +40,8 @@ embassy-rp = { version = "0.10.0", features = [
     "rom-func-cache",
     "intrinsics",
     "rom-v2-intrinsics",
+    "executor-thread",
+    "executor-interrupt",
 ] }
 embassy-sync = { workspace = true }
 embassy-futures = "0.1.2"

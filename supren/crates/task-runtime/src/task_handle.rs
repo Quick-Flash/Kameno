@@ -19,6 +19,7 @@ pub struct TaskStatsSnapshot {
     pub missed_deadlines: u32,
     pub max_lateness_ticks: u32,
     pub max_poll_ticks: u32,
+    pub migrations: u32,
 }
 
 pub struct TaskStats {
@@ -29,6 +30,7 @@ pub struct TaskStats {
     missed_deadlines: AtomicU32,
     max_lateness_ticks: AtomicU32,
     max_poll_ticks: AtomicU32,
+    migrations: AtomicU32,
 }
 
 impl TaskStats {
@@ -41,6 +43,7 @@ impl TaskStats {
             missed_deadlines: AtomicU32::new(0),
             max_lateness_ticks: AtomicU32::new(0),
             max_poll_ticks: AtomicU32::new(0),
+            migrations: AtomicU32::new(0),
         }
     }
 
@@ -58,6 +61,7 @@ impl TaskStats {
             missed_deadlines: self.missed_deadlines.swap(0, Ordering::Relaxed),
             max_lateness_ticks: self.max_lateness_ticks.swap(0, Ordering::Relaxed),
             max_poll_ticks: self.max_poll_ticks.swap(0, Ordering::Relaxed),
+            migrations: self.migrations.swap(0, Ordering::Relaxed),
         }
     }
 
@@ -74,7 +78,14 @@ impl TaskStats {
             missed_deadlines: self.missed_deadlines.load(Ordering::Relaxed),
             max_lateness_ticks: self.max_lateness_ticks.load(Ordering::Relaxed),
             max_poll_ticks: self.max_poll_ticks.load(Ordering::Relaxed),
+            migrations: self.migrations.load(Ordering::Relaxed),
         }
+    }
+}
+
+impl Default for TaskStats {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -114,6 +125,7 @@ impl TaskHandle {
     pub fn update_stats(&self) {
         let cpu_ticks_by_core = self.cpu_accum.take_and_reset();
         let max_poll_ticks = self.cpu_accum.take_max_poll_and_reset();
+        let migrations = self.cpu_accum.take_migrations_and_reset();
         let cpu_ticks = cpu_ticks_by_core.iter().copied().sum();
 
         for (core, ticks) in cpu_ticks_by_core.into_iter().enumerate() {
@@ -129,6 +141,9 @@ impl TaskHandle {
         self.stats
             .max_poll_ticks
             .fetch_max(max_poll_ticks, Ordering::Relaxed);
+        self.stats
+            .migrations
+            .fetch_add(migrations, Ordering::Relaxed);
     }
 
     #[inline]
@@ -147,6 +162,9 @@ impl TaskHandle {
         unsafe { *self.task_id.get() }
     }
 
+    /// # Safety
+    ///
+    /// Call once during task creation, before any concurrent `task_id` read.
     pub unsafe fn set_task_id(&self, id: u32) {
         unsafe {
             *self.task_id.get() = id;
@@ -178,6 +196,7 @@ mod tests {
         assert_eq!(stats.missed_deadlines, 0);
         assert_eq!(stats.max_lateness_ticks, 0);
         assert_eq!(stats.max_poll_ticks, 30);
+        assert_eq!(stats.migrations, 0);
 
         let reset = handle.stats.take_and_reset();
         assert_eq!(reset.runtime_ticks_by_core, [0; 4]);

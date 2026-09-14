@@ -58,6 +58,7 @@ pub enum SettingsMsg {
     AllInstancesDone,
     SetInstanceOk(u8, u16),
     SetInstanceErr(u8, u16, String),
+    CalibrationStarted,
     Error(String),
     Done,
 }
@@ -66,6 +67,7 @@ pub enum SettingsCmd {
     Set(u16, Vec<u8>),
     /// Write directly to a specific instance slot without changing the active selection.
     SetInstance(u8, u16, Vec<u8>),
+    StartCalibration(supren_protocol::messages::CalibrationTarget),
 }
 
 pub struct SettingsState {

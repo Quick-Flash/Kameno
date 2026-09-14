@@ -2,9 +2,36 @@
 
 ## Objective
 
-Keep working dual-core SMP worker scheduler. Add one small, core-affine
-interrupt executor for audio service. Measure result before adding more
-priority levels, directed cross-core wakes, or scheduler state machinery.
+Keep working dual-core SMP worker scheduler. Add two small, core-affine
+interrupt executors: medium priority for ADC ring service, high priority for
+audio hardware service. Implement and measure ADC first because ADC overruns
+remain reproducible under display/game load. Audio moves after ADC validation.
+
+### Current implementation checkpoint
+
+- Worker core identity is explicit through `new_for_core`.
+- Raw `Executor::new` creates a private affine executor. Interrupt executors
+  use this path and never register in worker idle slots, accept stolen work,
+  or send their own tasks through worker placement, even after boot-pin release.
+- Affine polling consumes one ready batch. Self-wakes pend a subsequent batch.
+  This does not bound an individual task poll or prevent repeated IRQ entries;
+  interrupt tasks must still have bounded work and event-driven waits.
+- `cargo xtask test` includes poll ownership tests plus two affine executors sharing
+  a process with both workers, reverse worker startup, duplicate/self wakes,
+  affinity after boot-pin release, and stealing from a busy worker.
+- No hardware task has moved yet. Stack high-water measurement, nested CPU
+  accounting, and cross-core interrupt wake routing remain prerequisites.
+
+### ADC first slice
+
+ADC currently uses endless DMA into a four-block circular buffer. It needs no
+per-block DMA rearm. Medium service must copy the newest complete block into
+CPU-owned storage before DMA wraps; publishing a ring index alone does not
+protect samples from overwrite during a delayed worker poll. Filtering,
+calibration, normalization, settings access, and logging stay in worker code.
+Use bounded handoff and distinguish DMA loss from intentional stale-block drops.
+
+The audio-specific design below describes the subsequent high-priority slice.
 
 SMP and preemption solve different problems:
 
@@ -27,6 +54,28 @@ Current firmware already has:
 
 Plan does not replace those mechanisms unless tests expose defect.
 
+### Current Task Migration Audit
+
+```text
+Task                         Current policy
+main_loop                    migratable from first poll
+cpu_monitor                  migratable from first poll
+adc                          migratable after ADC/DMA setup
+display                      migratable after display/PIO setup
+mcp23017                     migratable after I2C setup
+neopixel                     migratable after first PIO write
+audio producer               migratable after SD/FAT setup via audited Send wrapper
+audio playback               migratable from first poll; complete future is Send
+USB / USB mass storage       affine; complete USB/FAT futures are !Send
+storage                      affine; sequential-storage future is !Send
+RM2 runner / Bluetooth       affine; CYW43 futures are !Send
+```
+
+Affine driver owners do not prevent SMP. They reserve only their own polls.
+Making them migratable requires splitting driver ownership from migratable
+request processing or making upstream futures `Send`; scheduler cannot safely
+erase `!Send`.
+
 ## Goals
 
 1. Give I2S ring service bounded wake-to-poll latency under full display and
@@ -48,7 +97,7 @@ Plan does not replace those mechanisms unless tests expose defect.
 - No packed task-state rewrite without failing evidence from current state.
 - No SIO FIFO protocol while `SEV` or one local SWI meets latency target.
 - No blanket permission to migrate arbitrary `!Send` futures.
-- No second interrupt executor during first audio experiment.
+- Validate medium ADC service before enabling high audio service.
 
 ## Target Architecture: First Slice
 
@@ -262,16 +311,38 @@ core notification and does not consume shared FIFO message namespace.
 
 ## Stack Rule
 
+### Game storage work before preemption
+
+Game stack reduction uses final-storage construction and reusable game-owned
+workspace. Do not reduce chess search depth as a substitute for fixing storage.
+
+- `ActiveGame` now holds initialized/uninitialized session slots. Host installs
+  the variant first, then calls `GamePlugin::init_session` at the final payload
+  address. Failed construction never exposes or drops an uninitialized game.
+- Existing games retain their value constructors through the default hook.
+  These still require conversion and must not be assumed low-stack.
+- Hot Wax is first field-wise conversion, including its nested game state.
+  Release ARM constructor frame is approximately 23 KiB; table and scratch
+  constructors still dominate. This is progress, not the final stack budget.
+- Next: initialize remaining large Hot Wax tables/scratch in their fields,
+  then convert other large session constructors through the same hook.
+- Runtime workspace is separate work: chess still allocates move lists during
+  recursive search and moves its position out of stored state. Convert to
+  borrowed persistent state and an explicit resumable search workspace.
+- Keep current core stacks until constructor and runtime call-chain usage,
+  including nested interrupts, has been measured on hardware.
+
 Interrupt executor preempts worker on same physical stack. Required budget:
 
 ```text
 maximum worker poll stack
 + maximum nested hardware ISR stack
++ maximum ADC interrupt poll stack
 + maximum audio interrupt poll stack
 + guard margin
 ```
 
-Measure high-water marks on both cores before enabling audio executor. Keep at
+Measure high-water marks on both cores before enabling ADC executor. Keep at
 least 8 KiB observed margin during stress run. Any nested priority addition
 requires new combined measurement.
 
@@ -280,6 +351,7 @@ requires new combined measurement.
 Add counters before behavior change:
 
 - Audio underruns.
+- ADC DMA overruns.
 - Audio service activations.
 - Maximum audio service duration.
 - Maximum audio wake-to-poll latency.
@@ -294,6 +366,51 @@ Add counters before behavior change:
 - Core stack high-water marks.
 
 IRQ path writes atomics only. Worker telemetry formats and displays snapshots.
+
+Counter definitions:
+
+- `Migrate` increments on destination core when task's polling executor differs
+  from executor used for its previous poll.
+- Task-line `g` shows same migration rate for that task only.
+- `Steal` increments on thief core for each task removed from busy peer's
+  migratable queue.
+- Both values shown on CPU page are rates normalized to one-second report
+  window, matching task run counts.
+- `Audio U` is cumulative. It increments once per stream when DMA cursor
+  reaches or crosses producer cursor.
+- `StopD` is cumulative. It increments once per DMA stop operation requiring
+  another activation after spin-wait budget expires.
+- `ADC Overrun` is cumulative. It increments when DMA overwrites unread ADC
+  samples, then consumer resynchronizes to newest complete block.
+
+Initial heavy-load observation:
+
+- About 400 migrations per second into each core.
+- About 60-70 stolen tasks per second on each core.
+- Audio and display task migrations exceeded logical iteration rates because
+  each iteration contains several await boundaries.
+- Audio underruns and delayed DMA stops remained zero.
+- ADC DMA occasionally overran its four-millisecond ring.
+
+Most migrations were therefore eager wake placement, not work stealing. Worker
+placement now retains previous core unless that core is inside another task
+poll and peer is idle. This keeps long-poll rescue while reducing cache churn.
+
+Game-entry regression investigation:
+
+- Stack-paint instrumentation plus explicit worker identity first landed in
+  same untested build; entering any game then crashed.
+- Removing stack painting alone did not restore game entry.
+- Reverting explicit worker identity and increasing core1 stack from 96 KiB
+  to 128 KiB restored game entry.
+- Root cause remains unisolated because last recovery changed two variables.
+  Current working build stays fixed while debugger capture becomes available.
+- Current A/B build reapplies explicit identity with 128 KiB stack unchanged
+  and stack painting disabled. If games remain stable, 96 KiB stack was
+  insufficient. If crashes return, executor-identity implementation is faulty.
+- Core1 stack now has compile-time guard requiring room for two current
+  `ActiveGame` values plus 8 KiB constructor/ISR reserve. Game-session growth
+  fails firmware build instead of silently invalidating stack assumption.
 
 ## Stress Workload
 
@@ -324,24 +441,26 @@ Audio interrupt slice lands only if all gates pass:
 - Scheduler overhead increases less than 1 percentage point per core.
 - At least 8 KiB measured stack margin on each core.
 
-If latency improves but another gate fails, fix measured failure. Do not add
-second priority executor or scheduler rewrite.
+If latency improves but another gate fails, fix measured failure before enabling
+the next priority executor.
 
 ## Implementation Phases
 
 ### Phase 1: Instrument Current Firmware
 
-- Add telemetry listed above.
-- Add stack high-water instrumentation.
-- Add repeatable stress procedure and capture baseline.
+- [x] Add worker, audio-ring, ADC, migration, and steal telemetry.
+- [ ] Add interrupt-only telemetry with interrupt executor skeleton.
+- [ ] Add stack high-water instrumentation without touching live executor stacks.
+- [ ] Add repeatable stress procedure and capture baseline.
 - No scheduling behavior change.
 
 Gate: baseline report checked into `docs/`.
 
 ### Phase 2: Explicit Executor Identity
 
-- Add explicit worker core/class configuration.
-- Remove address and first-registration identity inference.
+- [x] Add explicit worker core configuration without changing worker behavior.
+- [x] Remove address and first-registration core identity inference.
+- [x] Separate affine executors from SMP worker registry, placement, and stealing.
 - Keep current queues, placement, stealing, and boot pins unchanged.
 - Update trace records.
 
@@ -349,13 +468,20 @@ Gate: same stress results within normal run-to-run variance.
 
 ### Phase 3: Worker Model Tests
 
-- Extract state transitions into host-testable model where needed.
-- Test wake before/during/after poll.
-- Test duplicate concurrent wakes.
-- Test steal while peer polls.
-- Test sleep-entry wake race.
-- Test startup-order variation.
-- Assert invariants listed above.
+- [x] Extract production poll ownership transitions into testable helpers.
+- [x] Test wake before/during/after poll.
+- [x] Test duplicate concurrent wakes.
+- [x] Test competing poll preserves notification for current owner.
+- [x] Test steal while peer polls, with affine executor unable to steal same work.
+- [ ] Test sleep-entry wake race.
+- [x] Test reverse worker startup with two affine executors on same process.
+- [ ] Assert queue-link, affinity, and eventual-poll invariants in model.
+
+Run completed ownership tests as part of the standard suite:
+
+```sh
+cargo xtask test
+```
 
 Gate: randomized stress model completes without invariant failure.
 
@@ -407,11 +533,12 @@ No outcome is automatic.
 
 Implement Phase 1 only:
 
-1. Audio underrun counter.
-2. Per-task maximum poll duration.
-3. Migration and steal counters.
-4. DMA delayed-stop counter.
-5. Core stack high-water marks.
-6. Baseline stress report.
+1. [x] Audio underrun counter.
+2. [x] Per-task maximum poll duration.
+3. [x] Migration and steal counters.
+4. [x] DMA delayed-stop counter.
+5. [x] ADC DMA-overrun counter and recovery.
+6. [ ] Core stack high-water marks.
+7. [ ] Baseline stress report.
 
 Then implement explicit executor identity without changing scheduling behavior.

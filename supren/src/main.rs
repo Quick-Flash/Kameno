@@ -36,7 +36,10 @@ use tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
 
 pub use boards::{CPU_STATE, Irqs, TOTAL_CORES, TOTAL_TASKS};
 
-#[embassy_executor::main]
+#[embassy_executor::main(
+    executor = "embassy_rp::executor::Executor",
+    entry = "cortex_m_rt::entry"
+)]
 async fn main(spawner: Spawner) {
     // Read overclock preset from fixed flash before embassy clock init.
     let boot_cfg = boot_config::read_boot_config();

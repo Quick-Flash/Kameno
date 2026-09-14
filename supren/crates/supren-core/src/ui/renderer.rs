@@ -440,6 +440,18 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.calibration_center = center;
     }
 
+    pub fn start_button_calibration(&mut self) {
+        self.calib_wizard = None;
+        self.buffer_page_kind = None;
+        self.menu_system.goto_page(MenuState::ButtonCalibration);
+    }
+
+    pub fn start_stick_calibration(&mut self) {
+        self.calib_wizard = None;
+        self.buffer_page_kind = None;
+        self.menu_system.goto_page(MenuState::StickCalibration);
+    }
+
     pub fn update_settings_snapshot(
         &mut self,
         gs: GlobalSettings,

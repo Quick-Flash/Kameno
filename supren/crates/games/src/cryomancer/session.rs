@@ -22,6 +22,17 @@ pub struct CryomancerLive {
 }
 
 impl CryomancerLive {
+    pub unsafe fn init_session(destination: *mut Self, save: &CryomancerSaveData) {
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
+            CryomancerGame::init_in_place(core::ptr::addr_of_mut!((*destination).game), save);
+            core::ptr::addr_of_mut!((*destination).save).write(*save);
+            core::ptr::addr_of_mut!((*destination).save_dirty).write(false);
+            core::ptr::addr_of_mut!((*destination).last_tick_ms).write(None);
+            core::ptr::addr_of_mut!((*destination).tick_accum).write(0);
+        }
+    }
+
     pub fn new(save: &CryomancerSaveData) -> Self {
         Self {
             pico8: Pico8State::new(),
@@ -147,6 +158,14 @@ impl crate::plugin::GamePlugin for CryomancerLive {
     ) -> Self {
         let _ = ctx;
         CryomancerLive::new(&data.save)
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        _ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) {
+        unsafe { CryomancerLive::init_session(destination, &data.save) };
     }
 
     fn handle_input(

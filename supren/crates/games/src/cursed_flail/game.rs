@@ -196,6 +196,72 @@ pub struct CursedFlailGame {
 }
 
 impl CursedFlailGame {
+    #[inline(never)]
+    pub unsafe fn init_in_place(destination: *mut Self, seed: u64) {
+        let mut rng = crate::pico8::math::Pico8Rng::new();
+        rng.srand(seed as u32);
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).map).write(MapRam::from_rom());
+            core::ptr::addr_of_mut!((*destination).room).write(ROOMS[0]);
+            core::ptr::addr_of_mut!((*destination).player).write(Player {
+                x: 0.0,
+                y: 0.0,
+                speed: 1.25,
+                jump: 0.0,
+                dj: 0.0,
+                jump_wait: 0,
+                dir: 1,
+                moving: false,
+                sprite: 34,
+                frame: 0.0,
+            });
+            core::ptr::addr_of_mut!((*destination).flail).write(Flail {
+                x: 0.0,
+                y: 0.0,
+                tx: 0.0,
+                ty: 0.0,
+                lx: 0.0,
+                ly: 0.0,
+                timer: 0,
+                timer_max: 25,
+                launch: 0,
+                mood: 0,
+                fall: 0,
+                distance: 0.0,
+            });
+            core::ptr::addr_of_mut!((*destination).show_flail).write(false);
+            core::ptr::addr_of_mut!((*destination).show_controls).write(true);
+            core::ptr::addr_of_mut!((*destination).show_title).write(false);
+            core::ptr::addr_of_mut!((*destination).ending).write(false);
+            core::ptr::addr_of_mut!((*destination).idle).write(0);
+            core::ptr::addr_of_mut!((*destination).transition).write(30);
+            core::ptr::addr_of_mut!((*destination).transition_x).write(64.0);
+            core::ptr::addr_of_mut!((*destination).transition_y).write(52.0);
+            core::ptr::addr_of_mut!((*destination).respawning).write(false);
+            core::ptr::addr_of_mut!((*destination).advancing).write(false);
+            core::ptr::addr_of_mut!((*destination).player_death).write(false);
+            core::ptr::addr_of_mut!((*destination).flail_death).write(false);
+            core::ptr::addr_of_mut!((*destination).death_type).write(0);
+            core::ptr::addr_of_mut!((*destination).shake).write(0.0);
+            core::ptr::addr_of_mut!((*destination).camera_x).write(0.0);
+            core::ptr::addr_of_mut!((*destination).camera_y).write(0.0);
+            core::ptr::addr_of_mut!((*destination).title_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).intro_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).logo_wait).write(80);
+            core::ptr::addr_of_mut!((*destination).tip1_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).tip2_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).tip3_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).switch_wait).write(0);
+            core::ptr::addr_of_mut!((*destination).boss_start).write(false);
+            core::ptr::addr_of_mut!((*destination).has_enemies).write(false);
+            core::ptr::addr_of_mut!((*destination).actors).write(heapless::Vec::new());
+            core::ptr::addr_of_mut!((*destination).parts).write(heapless::Vec::new());
+            core::ptr::addr_of_mut!((*destination).overparts).write(heapless::Vec::new());
+            core::ptr::addr_of_mut!((*destination).rng).write(rng);
+            (*destination).load_room(false);
+        }
+    }
+
     pub fn new(seed: u64) -> Self {
         let mut rng = crate::pico8::math::Pico8Rng::new();
         rng.srand(seed as u32);
@@ -260,6 +326,19 @@ impl CursedFlailGame {
         };
         game.load_room(false);
         game
+    }
+
+    /// Restart without constructing a full game temporary on task stack.
+    fn restart_preserving_rng(&mut self) {
+        let rng = self.rng;
+        let destination = self as *mut Self;
+        unsafe {
+            // SAFETY: all fields are initialized; game owns only heapless
+            // vectors, which are safely dropped before in-place rebuild.
+            core::ptr::drop_in_place(destination);
+            Self::init_in_place(destination, 0);
+        }
+        self.rng = rng;
     }
 
     pub fn load_room(&mut self, next: bool) {
@@ -411,14 +490,70 @@ impl CursedFlailGame {
         self.transition_y = self.player.y - 4.0;
     }
 
+    #[inline(never)]
+    fn update_transition(&mut self) {
+        if self.death_type == 1 {
+            let distance =
+                Self::distance(self.player.x, self.player.y, self.flail.x, self.flail.y).max(1.0);
+            let xstep = 2.0 * (self.flail.x - self.player.x) / distance;
+            let ystep = 2.0 * (self.flail.y - self.player.y) / distance;
+            if self.player_death {
+                self.player.sprite = if self.transition < 50 {
+                    27
+                } else if self.transition < 55 {
+                    23
+                } else {
+                    22
+                };
+                let px = self.player.x - 1.0;
+                let py = self.player.y - 1.0;
+                let target_x = (px as i32).div_euclid(8) * 8 + 4;
+                let target_y = (py as i32).div_euclid(8) * 8 + 6;
+                self.player.x -= (px - target_x as f32) / 2.0;
+                self.player.y -= (py - target_y as f32) / 2.0;
+                let (dx, dy, _) =
+                    self.check_move(self.flail.x, self.flail.y, -xstep, -ystep, 7.5, 7.5);
+                self.flail.x += dx;
+                self.flail.y += dy;
+            }
+            if self.flail_death {
+                self.flail.fall = if self.transition < 50 {
+                    3
+                } else if self.transition < 55 {
+                    2
+                } else {
+                    1
+                };
+                let fx = self.flail.x - 1.0;
+                let fy = self.flail.y - 1.0;
+                let target_x = (fx as i32).div_euclid(8) * 8 + 4;
+                let target_y = (fy as i32).div_euclid(8) * 8 + 5;
+                self.flail.x -= (fx - target_x as f32) / 2.0;
+                self.flail.y -= (fy - target_y as f32) / 2.0;
+                let (dx, dy, _) =
+                    self.check_move(self.player.x, self.player.y - 1.0, xstep, ystep, 6.0, 4.0);
+                self.player.x += dx;
+                self.player.y += dy;
+            }
+        }
+        self.transition -= 1;
+        if self.transition == 30 {
+            self.load_room(!self.respawning);
+            self.transition_x = self.player.x;
+            self.transition_y = self.player.y - 4.0;
+        } else if self.transition <= 0 {
+            self.respawning = false;
+            self.advancing = false;
+        }
+    }
+
+    #[inline(never)]
     pub fn update(&mut self, c: &GameControls) {
         if self.ending {
             if self.logo_wait < 120 {
                 self.logo_wait += 1;
             } else if Self::button(c.raw, c.a, c.raw.a) || Self::button(c.raw, c.b, c.raw.b) {
-                let rng = self.rng;
-                *self = Self::new(0);
-                self.rng = rng;
+                self.restart_preserving_rng();
             }
             return;
         }
@@ -456,60 +591,7 @@ impl CursedFlailGame {
         super::actors::update_particles(self);
 
         if self.transition > 0 {
-            if self.death_type == 1 {
-                let distance =
-                    Self::distance(self.player.x, self.player.y, self.flail.x, self.flail.y)
-                        .max(1.0);
-                let xstep = 2.0 * (self.flail.x - self.player.x) / distance;
-                let ystep = 2.0 * (self.flail.y - self.player.y) / distance;
-                if self.player_death {
-                    self.player.sprite = if self.transition < 50 {
-                        27
-                    } else if self.transition < 55 {
-                        23
-                    } else {
-                        22
-                    };
-                    let px = self.player.x - 1.0;
-                    let py = self.player.y - 1.0;
-                    let target_x = (px as i32).div_euclid(8) * 8 + 4;
-                    let target_y = (py as i32).div_euclid(8) * 8 + 6;
-                    self.player.x -= (px - target_x as f32) / 2.0;
-                    self.player.y -= (py - target_y as f32) / 2.0;
-                    let (dx, dy, _) =
-                        self.check_move(self.flail.x, self.flail.y, -xstep, -ystep, 7.5, 7.5);
-                    self.flail.x += dx;
-                    self.flail.y += dy;
-                }
-                if self.flail_death {
-                    self.flail.fall = if self.transition < 50 {
-                        3
-                    } else if self.transition < 55 {
-                        2
-                    } else {
-                        1
-                    };
-                    let fx = self.flail.x - 1.0;
-                    let fy = self.flail.y - 1.0;
-                    let target_x = (fx as i32).div_euclid(8) * 8 + 4;
-                    let target_y = (fy as i32).div_euclid(8) * 8 + 5;
-                    self.flail.x -= (fx - target_x as f32) / 2.0;
-                    self.flail.y -= (fy - target_y as f32) / 2.0;
-                    let (dx, dy, _) =
-                        self.check_move(self.player.x, self.player.y - 1.0, xstep, ystep, 6.0, 4.0);
-                    self.player.x += dx;
-                    self.player.y += dy;
-                }
-            }
-            self.transition -= 1;
-            if self.transition == 30 {
-                self.load_room(!self.respawning);
-                self.transition_x = self.player.x;
-                self.transition_y = self.player.y - 4.0;
-            } else if self.transition <= 0 {
-                self.respawning = false;
-                self.advancing = false;
-            }
+            self.update_transition();
             return;
         }
 

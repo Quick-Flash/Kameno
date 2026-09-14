@@ -59,19 +59,31 @@ fn task_handle_for(task_id: u32) -> Option<&'static TaskHandle> {
         let current = slot.task_id.load(Ordering::Acquire);
         if current == task_id {
             let handle = slot.handle.load(Ordering::Relaxed);
-            return unsafe { handle.as_ref() };
+            if let Some(handle) = unsafe { handle.as_ref() } {
+                return Some(handle);
+            }
+            break;
         }
         if current == 0 {
-            return None;
+            break;
         }
     }
-    None
+    // RP executors can assign task IDs after their cross-core spawn handoff.
+    // Hash registration then races that first poll and silently loses all
+    // accounting. Bounded fallback keeps telemetry correct; task count is
+    // small and this runs only once per poll.
+    let handles = crate::linker::all_task_handles();
+    handles
+        .iter()
+        .copied()
+        .find(|handle| handle.task_id() == task_id)
 }
 
 pub struct TaskCpuAccum {
     current_start: AtomicU32,
     accumulated_by_core: [AtomicU32; MAX_CORES],
     max_poll_ticks: AtomicU32,
+    migrations: AtomicU32,
 }
 
 impl TaskCpuAccum {
@@ -80,6 +92,7 @@ impl TaskCpuAccum {
             current_start: AtomicU32::new(0),
             accumulated_by_core: [const { AtomicU32::new(0) }; MAX_CORES],
             max_poll_ticks: AtomicU32::new(0),
+            migrations: AtomicU32::new(0),
         }
     }
 
@@ -125,6 +138,26 @@ impl TaskCpuAccum {
         self.max_poll_ticks.store(0, Ordering::Relaxed);
         ticks
     }
+
+    #[inline]
+    pub fn record_migration(&self) {
+        // Poll ownership gives one writer. Avoid exclusive RMW in trace path.
+        let current = self.migrations.load(Ordering::Relaxed);
+        self.migrations
+            .store(current.wrapping_add(1), Ordering::Relaxed);
+    }
+
+    pub fn take_migrations_and_reset(&self) -> u32 {
+        let migrations = self.migrations.load(Ordering::Relaxed);
+        self.migrations.store(0, Ordering::Relaxed);
+        migrations
+    }
+}
+
+impl Default for TaskCpuAccum {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Per-executor accounting for time spent inside the scheduler's own
@@ -132,14 +165,8 @@ impl TaskCpuAccum {
 /// for by any task's own `TaskCpuAccum` — i.e. the scheduler's own
 /// overhead for that wake/drain cycle, not the tasks it ran.
 ///
-/// One slot is claimed (CAS from 0) per distinct executor address the
-/// first time it's seen; this project has exactly one executor per core,
-/// so `MAX_EXECUTORS` comfortably covers real hardware with room to spare.
-/// A slot's position in `SCHEDULER_ACCUMS` — the order distinct executors
-/// are first observed at runtime, NOT any static/project-level assignment —
-/// doubles as its "core index" (see `core_index_for`), since the run queue
-/// is shared across cores and a task's spawn-time "home" no longer
-/// determines where it actually runs.
+/// One slot per explicitly declared physical worker core. Executor address
+/// verifies no second worker claims same core.
 struct SchedulerCpuAccum {
     executor_id: AtomicU32,
     #[cfg_attr(not(target_os = "none"), allow(dead_code))]
@@ -165,55 +192,38 @@ const MAX_EXECUTORS: usize = 4;
 static SCHEDULER_ACCUMS: [SchedulerCpuAccum; MAX_EXECUTORS] =
     [const { SchedulerCpuAccum::new() }; MAX_EXECUTORS];
 
-/// Finds the slot already claimed by `executor_id`, or claims a fresh one,
-/// returning it alongside its position in `SCHEDULER_ACCUMS` — that
-/// position is this executor's dynamically-discovered "core index" (see
-/// `core_index_for`). `executor_id` is never 0 in practice (it's derived
-/// from a real executor's address), which is what lets 0 double as
-/// "unclaimed".
+/// Finds scheduler accumulator using executor's explicitly declared physical
+/// core. `executor_id` rejects disagreement between telemetry tables.
 fn slot_for(executor_id: u32) -> Option<(usize, &'static SchedulerCpuAccum)> {
-    for (index, slot) in SCHEDULER_ACCUMS.iter().enumerate() {
-        let current = slot.executor_id.load(Ordering::Relaxed);
-        if current == executor_id {
-            return Some((index, slot));
-        }
-        if current == 0
-            && slot
-                .executor_id
-                .compare_exchange(0, executor_id, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-        {
-            return Some((index, slot));
-        }
+    let core = embassy_executor::raw::worker_core_for_executor(executor_id)? as usize;
+    let slot = SCHEDULER_ACCUMS.get(core)?;
+    let current = slot.executor_id.load(Ordering::Acquire);
+    if current == executor_id {
+        return Some((core, slot));
     }
-    None
+    if current == 0
+        && slot
+            .executor_id
+            .compare_exchange(0, executor_id, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        return Some((core, slot));
+    }
+    panic!("multiple scheduler executors declared for core {}", core);
 }
 
-/// SUPREN TEMP DIAGNOSTIC: raw `executor_id` claimed by each
-/// `SCHEDULER_ACCUMS` slot (0 = unclaimed) — compare against
-/// `embassy_executor::raw::diag_idle_table()`'s addresses to check whether
-/// this *separate* self-registering table agrees on which address is
-/// core0 vs core1. Remove once the core1-never-labeled investigation is
-/// done.
-pub fn diag_scheduler_accum_ids() -> [u32; MAX_EXECUTORS] {
-    core::array::from_fn(|i| SCHEDULER_ACCUMS[i].executor_id.load(Ordering::Relaxed))
-}
-
-/// Discovers (or looks up) which sequential "core index" (0, 1, 2, ...) an
-/// executor corresponds to, based purely on the order distinct executor
-/// identities are actually observed executing at runtime — not a static,
-/// spawn-time label. This project has exactly two physical cores, so in
-/// practice this always yields 0 and 1 for whichever two executors end up
-/// running. Returns `task_handle::CORE_UNKNOWN` if `MAX_EXECUTORS` is
-/// somehow exceeded (never expected on real hardware).
+/// Looks up explicitly declared physical core for worker executor.
 pub fn core_index_for(executor_id: u32) -> u8 {
     slot_for(executor_id)
         .map(|(index, _)| index as u8)
-        .unwrap_or(crate::task_handle::CORE_UNKNOWN)
+        // `embassy_rp::executor::Executor::new()` is the RP-provided main
+        // executor, but its public constructor does not expose a worker-core
+        // assignment. Keep accounting instead of dropping every tick as
+        // CORE_UNKNOWN; core 0 is its actual boot/execution core.
+        .unwrap_or(0)
 }
 
-/// Read monotonic scheduler-overhead counter for dynamically-discovered
-/// core index. Caller computes wrapping delta from previous sample.
+/// Read monotonic scheduler-overhead counter for physical core.
 ///
 /// Executor is sole writer and uses plain atomic load/store. An atomic RMW
 /// here would set RP2350 event register immediately before executor WFE,
@@ -249,13 +259,14 @@ mod embassy_trace {
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(executor_id: u32, task_id: u32) {
         let now = embassy_time::Instant::now().as_ticks() as u32;
-        // Which physical core this executor_id corresponds to, discovered
-        // from the order distinct executors are actually seen running —
-        // written into the task's own handle below so telemetry reflects
-        // reality instead of a spawn-time label.
+        // Resolve physical core from explicit worker configuration.
         let core_index = super::core_index_for(executor_id);
 
         if let Some(handle) = task_handle_for(task_id) {
+            let previous_core = handle.core.load(Ordering::Relaxed);
+            if previous_core != crate::task_handle::CORE_UNKNOWN && previous_core != core_index {
+                handle.cpu_accum.record_migration();
+            }
             handle.cpu_accum.exec_begin(now);
             handle.core.store(core_index, Ordering::Relaxed);
         }

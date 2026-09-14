@@ -17,6 +17,7 @@ members = [
     "xtask",
     "vendor/mathjax-svg-rs",
 ]
+exclude = ["vendor/embassy-executor"]
 
 [patch.crates-io]
 mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
@@ -29,6 +30,7 @@ mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
 # unmodified — this vendored copy still depends on them by version, same
 # as the published crate.
 embassy-executor = { path = "vendor/embassy-executor" }
+embassy-rp = { path = "vendor/embassy-rp" }
 
 [workspace.package]
 license = "MPL-2.0"

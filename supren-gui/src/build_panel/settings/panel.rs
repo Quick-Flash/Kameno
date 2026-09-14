@@ -213,6 +213,9 @@ pub fn open_settings_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
                             state.pending_instance.remove(&(instance_idx, id));
                             state.last_error = Some(msg);
                         }
+                        SettingsMsg::CalibrationStarted => {
+                            state.last_error = None;
+                        }
                         SettingsMsg::Error(msg) => {
                             state.status = SettingsStatus::Error(msg);
                         }
@@ -266,6 +269,48 @@ pub fn render_settings_content(panel: &mut BuildPanel, cx: &mut Context<BuildPan
         .border_b_1()
         .border_color(rgb(0x21262d))
         .child(div().text_sm().text_color(rgb(0xc9d1d9)).child("Settings"))
+        .when(is_ready, |el| {
+            el.child(
+                div()
+                    .id("settings-calibrate-buttons")
+                    .px_2()
+                    .py_px()
+                    .rounded_sm()
+                    .text_xs()
+                    .bg(rgb(0x21262d))
+                    .text_color(rgb(0xc9d1d9))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x30363d)))
+                    .on_click(cx.listener(|this, _, _, _| {
+                        if let Some(s) = &this.settings {
+                            let _ = s.cmd_tx.try_send(SettingsCmd::StartCalibration(
+                                supren_protocol::messages::CalibrationTarget::Buttons,
+                            ));
+                        }
+                    }))
+                    .child("Calibrate Buttons"),
+            )
+            .child(
+                div()
+                    .id("settings-calibrate-sticks")
+                    .px_2()
+                    .py_px()
+                    .rounded_sm()
+                    .text_xs()
+                    .bg(rgb(0x21262d))
+                    .text_color(rgb(0xc9d1d9))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x30363d)))
+                    .on_click(cx.listener(|this, _, _, _| {
+                        if let Some(s) = &this.settings {
+                            let _ = s.cmd_tx.try_send(SettingsCmd::StartCalibration(
+                                supren_protocol::messages::CalibrationTarget::Sticks,
+                            ));
+                        }
+                    }))
+                    .child("Calibrate Sticks"),
+            )
+        })
         .child(div().flex_1())
         .when_some(last_err, |el, err| {
             el.child(div().text_xs().text_color(rgb(0xf87171)).child(err))

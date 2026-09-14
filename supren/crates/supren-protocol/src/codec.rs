@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::messages::{MessageType, Request};
+use crate::messages::{CalibrationTarget, MessageType, Request};
 
 #[cfg(test)]
 mod tests {
@@ -191,6 +191,24 @@ mod tests {
         payload.extend_from_slice(old_path);
         payload.push(10u8); // claims a 10-byte new_path that isn't there
         assert!(decode_request(MessageType::FileRenameReq as u8, &payload).is_none());
+    }
+
+    #[test]
+    fn test_decode_start_calibration_req() {
+        assert!(matches!(
+            decode_request(MessageType::StartCalibrationReq as u8, &[0]),
+            Some(Request::StartCalibration {
+                target: CalibrationTarget::Buttons
+            })
+        ));
+        assert!(matches!(
+            decode_request(MessageType::StartCalibrationReq as u8, &[1]),
+            Some(Request::StartCalibration {
+                target: CalibrationTarget::Sticks
+            })
+        ));
+        assert!(decode_request(MessageType::StartCalibrationReq as u8, &[]).is_none());
+        assert!(decode_request(MessageType::StartCalibrationReq as u8, &[2]).is_none());
     }
 }
 
@@ -416,6 +434,9 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         }
         MessageType::EnterMassStorageReq => Some(Request::EnterMassStorage),
         MessageType::ExitMassStorageReq => Some(Request::ExitMassStorage),
+        MessageType::StartCalibrationReq => Some(Request::StartCalibration {
+            target: CalibrationTarget::from_u8(*payload.first()?)?,
+        }),
         _ => None,
     }
 }

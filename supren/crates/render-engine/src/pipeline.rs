@@ -38,6 +38,40 @@ use crate::draw_target::CommandSink;
 use crate::raw_pixels::RawPixelBytes;
 use crate::strip::render_strip;
 
+const SCRATCH_BYTES: usize = 48 * 1024;
+
+#[repr(align(8))]
+struct ScratchStorage([core::mem::MaybeUninit<u8>; SCRATCH_BYTES]);
+
+static mut SCRATCH: ScratchStorage =
+    ScratchStorage([core::mem::MaybeUninit::uninit(); SCRATCH_BYTES]);
+static SCRATCH_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+struct ScratchGuard;
+
+impl ScratchGuard {
+    fn acquire() -> Self {
+        while SCRATCH_BUSY
+            .compare_exchange(
+                false,
+                true,
+                core::sync::atomic::Ordering::Acquire,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for ScratchGuard {
+    fn drop(&mut self) {
+        SCRATCH_BUSY.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Draws through `draw` into a fresh command list, then rasterizes every
 /// command directly into `display`'s existing raw framebuffer bytes via
 /// the strip renderer, treating the whole screen as a single "strip"
@@ -56,6 +90,7 @@ use crate::strip::render_strip;
 /// position — everything else (command commands still carry their real,
 /// full-screen coordinates; only what gets rasterized changes) is
 /// unchanged.
+#[inline(never)]
 pub fn render_via_commands<D, const N: usize>(
     display: &mut D,
     width: i32,
@@ -77,6 +112,7 @@ pub fn render_via_commands<D, const N: usize>(
 /// `display` actually is (a small `StripBuffer`, most commonly) — passing
 /// a `window_height` larger than `display`'s real capacity is a caller
 /// bug, not something this fn can check generically.
+#[inline(never)]
 pub fn render_via_commands_windowed<D, const N: usize>(
     display: &mut D,
     width: i32,
@@ -87,15 +123,27 @@ pub fn render_via_commands_windowed<D, const N: usize>(
 ) where
     D: RawPixelBytes,
 {
-    let mut sink = CommandSink::<N>::new(width as u32, full_height as u32);
-    draw(&mut sink);
-    render_strip(
-        &sink.commands,
-        window_y0,
-        width,
-        window_height,
-        display.as_mut_rgb565_bytes(),
-    );
+    assert!(core::mem::size_of::<CommandSink<'static, N>>() <= SCRATCH_BYTES);
+    let _guard = ScratchGuard::acquire();
+    // SAFETY: guard gives exclusive access to scratch arena. CommandSink is
+    // initialized before use and dropped before guard releases. DrawCommand
+    // borrows cannot escape `draw`, so shortening `'static` to this call is
+    // sound.
+    unsafe {
+        let sink_ptr =
+            core::ptr::addr_of_mut!(SCRATCH.0) as *mut u8 as *mut CommandSink<'static, N>;
+        core::ptr::write(sink_ptr, CommandSink::new(width as u32, full_height as u32));
+        let sink: &mut CommandSink<'_, N> = core::mem::transmute(&mut *sink_ptr);
+        draw(sink);
+        render_strip(
+            &sink.commands,
+            window_y0,
+            width,
+            window_height,
+            display.as_mut_rgb565_bytes(),
+        );
+        core::ptr::drop_in_place(sink_ptr);
+    }
 }
 
 /// Renders `draw` (expected to call an `embedded_graphics` drawable's

@@ -60,9 +60,23 @@ pub struct ParticlePool {
 }
 
 impl ParticlePool {
+    pub unsafe fn init(destination: *mut Self) {
+        unsafe {
+            for i in 0..PARTICLE_POOL_SIZE {
+                core::ptr::addr_of_mut!((*destination).pool[i]).write(Particle::default());
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             pool: [Particle::default(); PARTICLE_POOL_SIZE],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        for particle in &mut self.pool {
+            *particle = Particle::default();
         }
     }
 
@@ -228,9 +242,23 @@ pub struct TrailPool {
 }
 
 impl TrailPool {
+    pub unsafe fn init(destination: *mut Self) {
+        unsafe {
+            for i in 0..TRAIL_POOL_SIZE {
+                core::ptr::addr_of_mut!((*destination).pool[i]).write(Trail::default());
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             pool: [Trail::default(); TRAIL_POOL_SIZE],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        for trail in &mut self.pool {
+            *trail = Trail::default();
         }
     }
 

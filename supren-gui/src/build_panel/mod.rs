@@ -69,6 +69,8 @@ pub struct BuildPanel {
     pub(crate) telemetry_panel: Option<telemetry_panel::TelemetryPanelState>,
     /// Live Files (SD card browse/upload/delete) panel state (Some while open).
     pub(crate) files: Option<files_panel::FilesPanelState>,
+    /// Host-only MP3 conversion tool. Does not require a connected device.
+    pub(crate) audio_converter: Option<files_panel::convert::ConvertToolState>,
     /// Set for the duration of one background telemetry poll's actual I/O
     /// (open port, exchange frames, close), not just while the *decision*
     /// to poll is being made. The poller's "is the port free?" check and
@@ -105,6 +107,7 @@ impl BuildPanel {
             device_telemetry: None,
             telemetry_panel: None,
             files: None,
+            audio_converter: None,
             telemetry_poll_in_flight: false,
         }
     }
@@ -218,19 +221,37 @@ impl BuildPanel {
     }
 
     fn open_serial_monitor(&mut self, cx: &mut Context<Self>) {
+        self.audio_converter = None;
         spawn_task::open_serial_monitor(self, cx);
     }
 
     fn open_settings_panel(&mut self, cx: &mut Context<Self>) {
+        self.audio_converter = None;
         settings::panel::open_settings_panel(self, cx);
     }
 
     fn open_telemetry_panel(&mut self, cx: &mut Context<Self>) {
+        self.audio_converter = None;
         telemetry_panel::open_telemetry_panel(self, cx);
     }
 
     fn open_files_panel(&mut self, cx: &mut Context<Self>) {
+        self.audio_converter = None;
         files_panel::open_files_panel(self, cx);
+    }
+
+    fn toggle_audio_converter(&mut self) {
+        if self.audio_converter.is_some() {
+            self.audio_converter = None;
+            return;
+        }
+        if let Some(tx) = self.monitor_stop_tx.take() {
+            let _ = tx.try_send(());
+        }
+        self.settings = None;
+        telemetry_panel::close_telemetry_panel(self);
+        files_panel::close_files_panel(self);
+        self.audio_converter = Some(files_panel::convert::ConvertToolState::default());
     }
 
     fn render_settings_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -243,6 +264,10 @@ impl BuildPanel {
 
     fn render_files_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         files_panel::render_files_content(self, cx)
+    }
+
+    fn render_audio_converter(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        files_panel::convert::render_convert_tool(self, cx)
     }
 }
 
@@ -269,6 +294,7 @@ impl Render for BuildPanel {
         } else {
             self.active_tab.min(self.tabs.len() - 1)
         };
+        let audio_converter_open = self.audio_converter.is_some();
 
         // ── Sidebar ───────────────────────────────────────────────────────────
         let sidebar = div()
@@ -432,6 +458,31 @@ impl Render for BuildPanel {
                                 }),
                         )
                     })
+                    .child(
+                        div()
+                            .id("audio-converter-btn")
+                            .w_full()
+                            .px_3()
+                            .py_1p5()
+                            .rounded_md()
+                            .text_sm()
+                            .text_color(rgb(0xffffff))
+                            .when(audio_converter_open, |el| el.bg(rgb(0x9a6700)))
+                            .when(!audio_converter_open, |el| {
+                                el.bg(rgb(0x6e4c00))
+                                    .hover(|s| s.bg(rgb(0x9a6700)))
+                                    .cursor_pointer()
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_audio_converter();
+                                cx.notify();
+                            }))
+                            .child(if audio_converter_open {
+                                "Close Audio Converter"
+                            } else {
+                                "Audio Converter"
+                            }),
+                    )
                     // Flash Now button — only in BOOTSEL mode
                     .when(matches!(device_status, DeviceStatus::Bootsel), |el| {
                         el.child(
@@ -828,6 +879,8 @@ impl Render for BuildPanel {
             self.render_settings_content(cx)
         } else if self.files.is_some() {
             self.render_files_content(cx)
+        } else if self.audio_converter.is_some() {
+            self.render_audio_converter(cx)
         } else if self.tabs.is_empty() {
             div()
                 .flex_1()

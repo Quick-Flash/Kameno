@@ -140,6 +140,19 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
         live
     }
 
+    unsafe fn init_session(
+        destination: *mut Self,
+        ctx: crate::plugin::SessionContext,
+        _data: &crate::plugin::GameData<Self>,
+    ) {
+        unsafe {
+            CheckmateGame::init(core::ptr::addr_of_mut!((*destination).game));
+            (*destination).game.reseed(ctx.seed as u32);
+            core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
+            core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+        }
+    }
+
     fn handle_input(
         &mut self,
         c: &GameControls,

@@ -127,6 +127,55 @@ impl Position {
         pos
     }
 
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: caller supplies aligned, uninitialized Position storage.
+        // Every field is written before return; no field owns Drop resources.
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).king_w).write(0);
+            core::ptr::addr_of_mut!((*destination).king_b).write(0);
+            core::ptr::addr_of_mut!((*destination).piece120).write([T_OFFBOARD; 120]);
+            core::ptr::addr_of_mut!((*destination).color120).write([T_OFFBOARD; 120]);
+            core::ptr::addr_of_mut!((*destination).enpas).write(-1);
+            core::ptr::addr_of_mut!((*destination).castleperm).write(WKCP | WQCP | BKCP | BQCP);
+            core::ptr::addr_of_mut!((*destination).cancastle).write(-1);
+            core::ptr::addr_of_mut!((*destination).fiftymove).write(0);
+            core::ptr::addr_of_mut!((*destination).ply).write(0);
+            core::ptr::addr_of_mut!((*destination).poskey).write(0);
+            core::ptr::addr_of_mut!((*destination).piecekeys).write(genkeys());
+            core::ptr::addr_of_mut!((*destination).side).write(T_WHITE);
+            core::ptr::addr_of_mut!((*destination).history).write(Vec::new());
+            let mailbox = Mailbox::new();
+            for &loc in &mailbox.mailbox64 {
+                (*destination).piece120[loc] = T_EMPTY;
+                (*destination).color120[loc] = T_EMPTY;
+            }
+        }
+    }
+
+    /// Reset existing storage without constructing a second full Position on
+    /// the caller's stack.
+    #[inline(never)]
+    pub fn reset(&mut self) {
+        self.king_w = 0;
+        self.king_b = 0;
+        self.piece120 = [T_OFFBOARD; 120];
+        self.color120 = [T_OFFBOARD; 120];
+        self.enpas = -1;
+        self.castleperm = WKCP | WQCP | BKCP | BQCP;
+        self.cancastle = -1;
+        self.fiftymove = 0;
+        self.ply = 0;
+        self.poskey = 0;
+        self.piecekeys = genkeys();
+        self.side = T_WHITE;
+        self.history.clear();
+        let mailbox = Mailbox::new();
+        for &loc in &mailbox.mailbox64 {
+            self.piece120[loc] = T_EMPTY;
+            self.color120[loc] = T_EMPTY;
+        }
+    }
+
     /// Lua `clonepos()`.
     pub fn clone_position(&self) -> Self {
         self.clone()
@@ -140,6 +189,7 @@ impl Default for Position {
 }
 
 /// Lua `startboard_classic()`.
+#[inline(never)]
 pub fn startboard_classic(pos: &mut Position, mailbox: &Mailbox) {
     let backrow = [
         T_ROOK, T_KNIGHT, T_BISHOP, T_QUEEN, T_KING, T_BISHOP, T_KNIGHT, T_ROOK,
@@ -270,6 +320,7 @@ fn addpromos(list: &mut Vec<Move, MAX_MOVES>, from: usize, to: usize, kind: i8, 
 }
 
 /// Lua `piecemoves()`.
+#[inline(never)]
 pub fn piecemoves(
     pos: &mut Position,
     mailbox: &Mailbox,
@@ -574,6 +625,7 @@ pub fn ismate(pos: &mut Position, mailbox: &Mailbox) -> bool {
     true
 }
 
+#[inline(never)]
 pub fn purgebadmoves(pos: &mut Position, _mailbox: &Mailbox, moves: &mut Vec<Move, MAX_MOVES>) {
     let mut kept = Vec::new();
     for mov in moves.iter().copied() {

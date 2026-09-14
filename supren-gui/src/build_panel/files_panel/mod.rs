@@ -15,12 +15,6 @@ use super::BuildPanel;
 use crate::build_panel::text_prompt::{self, TextPromptState};
 use crate::scrollbar::{Scrollbar, ScrollbarShow};
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum FilesSubTab {
-    Browse,
-    Convert,
-}
-
 #[derive(Clone, PartialEq)]
 pub enum FilesStatus {
     Connecting,
@@ -71,7 +65,6 @@ pub enum FilesMsg {
 }
 
 pub struct FilesPanelState {
-    pub sub_tab: FilesSubTab,
     pub status: FilesStatus,
     pub current_path: String,
     pub entries: Vec<FileEntryUi>,
@@ -80,7 +73,6 @@ pub struct FilesPanelState {
     pub scroll: ScrollHandle,
     pub last_error: Option<String>,
     pub mass_storage_notice: Option<String>,
-    pub convert: convert::ConvertToolState,
     /// Full old path being renamed, alongside the open prompt dialog.
     pub rename_prompt: Option<(String, TextPromptState)>,
 }
@@ -119,7 +111,6 @@ pub fn open_files_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
     let msg_rx = std::sync::Arc::new(std::sync::Mutex::new(msg_rx));
 
     panel.files = Some(FilesPanelState {
-        sub_tab: FilesSubTab::Browse,
         status: FilesStatus::Connecting,
         current_path: String::new(),
         entries: Vec::new(),
@@ -128,7 +119,6 @@ pub fn open_files_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
         scroll: ScrollHandle::new(),
         last_error: None,
         mass_storage_notice: None,
-        convert: convert::ConvertToolState::default(),
         rename_prompt: None,
     });
     cx.notify();
@@ -269,7 +259,6 @@ pub fn render_files_content(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
     let Some(state) = &panel.files else {
         return div().into_any_element();
     };
-    let sub_tab = state.sub_tab;
 
     let toolbar = div()
         .flex()
@@ -281,27 +270,12 @@ pub fn render_files_content(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
         .border_b_1()
         .border_color(rgb(0x21262d))
         .child(div().text_sm().text_color(rgb(0xc9d1d9)).child("Files"))
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(sub_tab_btn(sub_tab, FilesSubTab::Browse, "Browse", cx))
-                .child(sub_tab_btn(
-                    sub_tab,
-                    FilesSubTab::Convert,
-                    "Convert MP3",
-                    cx,
-                )),
-        )
         .child(div().flex_1())
         .when_some(state.last_error.clone(), |el, err| {
             el.child(div().text_xs().text_color(rgb(0xf87171)).child(err))
         });
 
-    let body = match sub_tab {
-        FilesSubTab::Browse => render_browse_tab(panel, cx),
-        FilesSubTab::Convert => convert::render_convert_tab(panel, cx),
-    };
+    let body = render_browse_tab(panel, cx);
     let has_rename_prompt = panel
         .files
         .as_ref()
@@ -350,35 +324,6 @@ pub fn render_files_content(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
             }
         },
     )
-}
-
-fn sub_tab_btn(
-    current: FilesSubTab,
-    tab: FilesSubTab,
-    label: &'static str,
-    cx: &mut Context<BuildPanel>,
-) -> AnyElement {
-    let active = current == tab;
-    div()
-        .id(ElementId::Name(label.into()))
-        .px_2()
-        .py_px()
-        .rounded_sm()
-        .text_xs()
-        .cursor_pointer()
-        .when(active, |el| el.bg(rgb(0x1f6feb)).text_color(rgb(0xffffff)))
-        .when(!active, |el| {
-            el.text_color(rgb(0x8b949e))
-                .hover(|s| s.bg(rgb(0x21262d)).text_color(rgb(0xc9d1d9)))
-        })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(f) = &mut this.files {
-                f.sub_tab = tab;
-            }
-            cx.notify();
-        }))
-        .child(label)
-        .into_any_element()
 }
 
 fn render_browse_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) -> AnyElement {

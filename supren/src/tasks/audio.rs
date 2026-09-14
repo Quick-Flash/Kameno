@@ -2,85 +2,24 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Async SD-card access through the Audio BFF.
+//! Audio decode client and I2S playback.
 
-use core::pin::Pin;
-use core::task::{Context, Poll};
+use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::PIO1;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_sync::mutex::Mutex;
 use embassy_time::{Instant, Timer};
-use embedded_io_async::{Read, Seek, SeekFrom};
-use static_cell::StaticCell;
-use supren_games::rng::{RandomGenerator, XorShift64};
-use supren_protocol::messages::ErrorCode;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
 use crate::boards::get_cached_global_settings;
 use crate::driver::pio_i2s::PioI2sRing;
-use crate::driver::sd_init::{SdBus, SdCard, init_sd_card, log_sd_error};
-use crate::tasks::file_ops::{
-    FILE_NAME_MAX_LEN, FILE_OP_QUEUE, FILE_OP_REPLY, FileEntryData, FileOpReply, FileOpRequest,
-    MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
-};
 use crate::tasks::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
-use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_PATH_MAX_LEN};
-
-type FatFsStorage =
-    block_device_adapters::StreamSlice<block_device_adapters::BufStream<SdCard, 512>>;
-type FatFs = embedded_fatfs::FileSystem<
-    FatFsStorage,
-    embedded_fatfs::DefaultTimeProvider,
-    embedded_fatfs::LossyOemCpConverter,
->;
-
-static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
-
-/// Marks only audio producer future migratable after manual ownership audit.
-///
-/// `embedded-fatfs` and Embassy PIO SPI futures are `!Send`: FAT uses
-/// `RefCell`, while SPI futures retain raw pointers across DMA awaits. Here:
-///
-/// - task storage is static, so retained pointers never move;
-/// - executor permits one poll on one core at a time;
-/// - `FILESYSTEM` is private to this task;
-/// - every FAT/SD operation is serialized by cross-core `SD_ACCESS`.
-///
-/// Those constraints make core-to-core poll handoff safe despite libraries
-/// lacking `Send` implementations. Keep wrapper private and audio-specific.
-struct AudioSmpFuture<F>(F);
-
-// SAFETY: invariants above apply to sole construction site in `audio_task`.
-unsafe impl<F> Send for AudioSmpFuture<F> {}
-
-impl<F: Future> Future for AudioSmpFuture<F> {
-    type Output = F::Output;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        // SAFETY: projecting pinned wrapper to its only field never moves it.
-        unsafe { self.map_unchecked_mut(|wrapper| &mut wrapper.0) }.poll(cx)
-    }
-}
-
-/// Guards every touch of `fs` (the shared `&'static FatFs`). `file_op_loop`
-/// (USB/Music-list directory operations) and the playback loop (opening and
-/// reading track files) run as two independently-polled futures joined
-/// together — without this, their `.await` points can interleave, meaning
-/// two logically separate SD command sequences can end up interleaved on
-/// the wire. SD-over-SPI is a strict command/response protocol: one command
-/// must fully complete, including its response/data phase, before the next
-/// begins. `embedded_fatfs`/`sdspi` assume a single sequential caller, not
-/// two concurrent streams — interleaving them is a real way to corrupt
-/// communication with the card and wedge it, not just a theoretical
-/// concern. Held only around each individual logical SD operation (a
-/// directory listing, opening a file, one chunk read — never a whole
-/// track), so a Music-list-while-playing request only waits for the
-/// current chunk to finish, not the whole song.
-static SD_ACCESS: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
+use crate::tasks::sd_card::{
+    PLAYBACK_REPLIES, PLAYBACK_REQUESTS, SdPlaybackReply, SdPlaybackRequest,
+};
+use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 
 // Smaller/shallower than they need to be for steady-state throughput —
 // deliberately, to bound how much audio can be buffered ahead of
@@ -117,495 +56,200 @@ impl AudioChunk {
 
 static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 1> = Channel::new();
 
-/// Initialize SD and mount FAT filesystem without blocking core 0.
+const AUDIO_SAMPLE_RATE: u64 = 44_100;
+// 256-frame chunks last 5.8 ms; DMA ring lasts 11.6 ms. Servicing every
+// 2 ms keeps multiple refill chances per chunk while halving timer wakes.
+const PLAYBACK_SERVICE_INTERVAL_US: u64 = 2_000;
+
+static AUDIO_UNDERRUNS: AtomicU32 = AtomicU32::new(0);
+static DMA_DELAYED_STOPS: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Clone, Copy)]
+pub struct AudioHealthStats {
+    pub underruns: u32,
+    pub delayed_stops: u32,
+}
+
+pub fn audio_health_stats() -> AudioHealthStats {
+    AudioHealthStats {
+        underruns: AUDIO_UNDERRUNS.load(Ordering::Relaxed),
+        delayed_stops: DMA_DELAYED_STOPS.load(Ordering::Relaxed),
+    }
+}
+
+fn dma_reader_crossed_writer(
+    previous_read: usize,
+    current_read: usize,
+    write_position: usize,
+    elapsed_us: u64,
+) -> bool {
+    let ring_mask = I2S_RING_WORDS - 1;
+    let full_ring_us = (I2S_RING_WORDS as u64 * 1_000_000).div_ceil(AUDIO_SAMPLE_RATE);
+    if elapsed_us >= full_ring_us {
+        return true;
+    }
+
+    let advanced = current_read.wrapping_sub(previous_read) & ring_mask;
+    let available = write_position.wrapping_sub(previous_read) & ring_mask;
+    advanced > 0 && (available == 0 || advanced >= available)
+}
+
+/// Permanent playback client. SD ownership lives in `sd_card_task`; this task
+/// converts bounded PCM replies into I2S chunks and owns playback state.
 #[embassy_executor::task]
-#[allow(clippy::manual_async_fn)]
-pub fn audio_task(
-    handle: &'static TaskHandle,
-    spi: Option<SdBus>,
-    cs: Option<Output<'static>>,
-) -> impl Future<Output = ()> + Send {
-    AudioSmpFuture(audio_task_impl(handle, spi, cs))
-}
-
-async fn audio_task_impl(
-    handle: &'static TaskHandle,
-    spi: Option<SdBus>,
-    cs: Option<Output<'static>>,
-) {
-    Timer::after_secs(3).await;
-    let (Some(spi), Some(cs)) = (spi, cs) else {
-        return release_audio_pin_and_serve_errors(handle).await;
-    };
-
-    defmt::info!("Audio BFF task started");
-    let Ok((card, _size)) = init_sd_card(spi, cs).await else {
-        return release_audio_pin_and_serve_errors(handle).await;
-    };
-
-    let storage = block_device_adapters::BufStream::<_, 512>::new(card);
-    let mbr = match embedded_partitions::mbr::Mbr::new(storage).await {
-        Ok(mbr) => mbr,
-        Err(error) => {
-            match error {
-                embedded_partitions::mbr::Error::InvalidBootSignature { found } => {
-                    defmt::error!(
-                        "Audio BFF MBR signature invalid: {:02x} {:02x}",
-                        found[0],
-                        found[1]
-                    );
-                }
-                embedded_partitions::mbr::Error::DiskTooSmall => {
-                    defmt::error!("Audio BFF MBR disk too small");
-                }
-                embedded_partitions::mbr::Error::Io(block_device_adapters::BufStreamError::Io(
-                    error,
-                )) => {
-                    log_sd_error(error);
-                }
-                _ => defmt::error!("Audio BFF MBR parse failed"),
-            }
-            return release_audio_pin_and_serve_errors(handle).await;
-        }
-    };
-    let Some((partition_index, _)) = mbr.iter_used().find(|(_, partition)| partition.is_fat())
-    else {
-        defmt::error!("Audio BFF no FAT partition found");
-        return release_audio_pin_and_serve_errors(handle).await;
-    };
-    let storage = match mbr.into_partition(partition_index).await {
-        Ok(storage) => storage,
-        Err(_) => {
-            defmt::error!("Audio BFF FAT partition open failed");
-            return release_audio_pin_and_serve_errors(handle).await;
-        }
-    };
-    let filesystem =
-        match embedded_fatfs::FileSystem::new(storage, embedded_fatfs::FsOptions::new()).await {
-            Ok(filesystem) => filesystem,
-            Err(error) => {
-                let _ = error;
-                defmt::error!("Audio BFF FAT mount failed");
-                return release_audio_pin_and_serve_errors(handle).await;
-            }
-        };
-
-    let fs: &'static FatFs = FILESYSTEM.init(filesystem);
-
-    // Shared PIO0/SD initialization stays serialized on boot core. From here,
-    // AudioSmpFuture invariants permit scheduler migration between polls.
-    unsafe { embassy_executor::raw::release_boot_pin().await };
-
-    // `file_op_loop` and `playback_driver_loop` start immediately — USB and
-    // the on-device Music page's directory listing must be servable right
-    // away, not only once STARTUP.WAV finishes (playback_driver_loop plays
-    // it as its own first "track", below).
-    embassy_futures::join::join(file_op_loop(fs, handle), playback_driver_loop(fs, handle)).await;
-}
-
-async fn release_audio_pin_and_serve_errors(handle: &'static TaskHandle) {
-    // SAFETY: caller runs inside AudioSmpFuture. Failed initialization has
-    // dropped partial SD/FAT state, leaving only cross-core queue futures.
-    unsafe { embassy_executor::raw::release_boot_pin().await };
-    serve_file_op_errors_forever(handle).await;
-}
-
-async fn file_op_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
-    use embassy_futures::select::{Either, select};
-    loop {
-        match select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()).await {
-            Either::First(request) => {
-                let reply = {
-                    let _guard = SD_ACCESS.lock().await;
-                    handle_file_op(fs, request).await
-                };
-                FILE_OP_REPLY.signal(reply);
-            }
-            Either::Second(()) => {
-                let reply = {
-                    let _guard = SD_ACCESS.lock().await;
-                    handle_list(fs, b"MUSIC", 0).await
-                };
-                MUSIC_LIST_REPLY.signal(reply);
-            }
-        }
-        handle.update_stats();
-    }
-}
-
-/// Drives the music player: waits for a `PlaybackCommand`, opens/streams
-/// tracks, and reacts to the next command once the current one settles —
-/// merged into one function (rather than a separate per-command dispatcher
-/// plus a separate `run_track`/`handle_play` layer) specifically to keep
-/// the async call chain shallow. Every level of `async fn` nesting adds a
-/// real stack frame during the synchronous portion of a poll (until the
-/// next `.await` suspends it), on top of `stream_wav`'s own ~12KB of local
-/// buffers, on the one stack this whole executor shares with every ISR —
-/// fewer levels here is a real, if hard to measure precisely without
-/// on-device tooling, margin improvement.
-///
-/// A command found mid-stream (via `stream_wav`'s `try_take()` checkpoint)
-/// is `PlayOutcome::Interrupted` with the command already consumed — it's
-/// dispatched immediately in the next loop iteration rather than going back
-/// to `PLAYBACK_CONTROL.wait()`, so nothing is ever lost or read twice.
-async fn playback_driver_loop(fs: &'static FatFs, handle: &'static TaskHandle) {
-    let mut shuffle = false;
-
-    // Play STARTUP.WAV as this loop's own first "track," through the exact
-    // same path/interrupt machinery as any user-selected one — the only
-    // place that ever drives `stream_wav`, so a user selecting a real song
-    // while STARTUP.WAV is still playing cleanly interrupts it via the
-    // normal `PLAYBACK_CONTROL` checkpoint instead of two independent
-    // streams racing to feed `AUDIO_QUEUE` at once.
-    let mut startup_path = [0u8; FILE_PATH_MAX_LEN];
-    let startup_name = b"STARTUP.WAV";
-    startup_path[..startup_name.len()].copy_from_slice(startup_name);
-    let mut command = PlaybackCommand::Play {
-        path: startup_path,
-        path_len: startup_name.len(),
-        shuffle: false,
-    };
-
-    loop {
-        let (mut path_buf, mut path_len) = match command {
-            PlaybackCommand::Stop => {
-                NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                command = PLAYBACK_CONTROL.wait().await;
-                continue;
-            }
-            PlaybackCommand::SetShuffle(s) => {
-                shuffle = s;
-                NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                command = PLAYBACK_CONTROL.wait().await;
-                continue;
-            }
-            PlaybackCommand::ShuffleNext => {
-                shuffle = true;
-                match pick_random_music_track(fs).await {
-                    Some(picked) => picked,
-                    None => {
-                        NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                        command = PLAYBACK_CONTROL.wait().await;
-                        continue;
-                    }
-                }
-            }
-            PlaybackCommand::Play {
-                path,
-                path_len,
-                shuffle: s,
-            } => {
-                shuffle = s;
-                (path, path_len)
-            }
-        };
-
-        // Plays `path_buf[..path_len]`, and — while `shuffle` stays true —
-        // every track after it that ends naturally, until something
-        // interrupts the stream or playback genuinely stops.
-        command = loop {
-            let Ok(path_str) = core::str::from_utf8(&path_buf[..path_len]) else {
-                NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                break PLAYBACK_CONTROL.wait().await;
-            };
-            // `path_buf` is the full "MUSIC/name.wav" path; `NowPlaying`
-            // holds just the bare name so it can be name-matched against
-            // `UiRenderer`'s track list (which never sees the "MUSIC/"
-            // prefix at all).
-            let bare_name = match path_buf[..path_len].iter().rposition(|&b| b == b'/') {
-                Some(slash) => &path_buf[slash + 1..path_len],
-                None => &path_buf[..path_len],
-            };
-            NOW_PLAYING.signal(NowPlaying::playing(bare_name, shuffle));
-
-            let open_result = {
-                let _guard = SD_ACCESS.lock().await;
-                fs.root_dir().open_file(path_str).await
-            };
-            let outcome = match open_result {
-                Ok(mut file) => {
-                    defmt::info!("Audio BFF file found");
-                    let outcome = stream_wav(&mut file, &mut shuffle, handle).await;
-                    match &outcome {
-                        PlayOutcome::Done => defmt::info!("Audio BFF WAV playback complete"),
-                        PlayOutcome::Failed => defmt::warn!("Audio BFF WAV playback failed"),
-                        PlayOutcome::Interrupted(_) => {
-                            defmt::info!("Audio BFF WAV playback interrupted")
-                        }
-                    }
-                    outcome
-                }
-                Err(error) => {
-                    let _ = error;
-                    defmt::warn!("Audio BFF file missing");
-                    PlayOutcome::Failed
-                }
-            };
-            // Always exactly one end-of-stream sentinel per track, however
-            // it stopped — audio_playback_task relies on this and needs no
-            // awareness of why a track ended.
-            AUDIO_QUEUE.send(AudioChunk::end()).await;
-
-            match outcome {
-                PlayOutcome::Done if shuffle => match pick_random_music_track(fs).await {
-                    Some((next_path, next_len)) => {
-                        path_buf = next_path;
-                        path_len = next_len;
-                    }
-                    None => {
-                        NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                        break PLAYBACK_CONTROL.wait().await;
-                    }
-                },
-                PlayOutcome::Done | PlayOutcome::Failed => {
-                    NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                    break PLAYBACK_CONTROL.wait().await;
-                }
-                PlayOutcome::Interrupted(next_command) => break next_command,
-            }
-        };
-    }
-}
-
-/// Lists `/MUSIC` in a single pass and picks one `.wav`/`.WAV` file
-/// uniformly at random via reservoir sampling — no need to know the file
-/// count upfront, no unbounded buffer to hold every name.
-async fn pick_random_music_track(fs: &'static FatFs) -> Option<([u8; FILE_PATH_MAX_LEN], usize)> {
-    let _guard = SD_ACCESS.lock().await;
-    let dir = fs.root_dir().open_dir("MUSIC").await.ok()?;
-    let mut iter = dir.iter();
-    let mut rng = XorShift64::new(Instant::now().as_micros());
-    let mut count: usize = 0;
-    let mut chosen: Option<([u8; FILE_NAME_MAX_LEN], usize)> = None;
-
-    while let Some(entry) = iter.next().await {
-        let Ok(entry) = entry else { continue };
-        if entry.is_dir() {
-            continue;
-        }
-        let mut name = [0u8; FILE_NAME_MAX_LEN];
-        let name_len = entry_name_into(&entry, &mut name);
-        if name_len < 4 || !name[name_len - 4..name_len].eq_ignore_ascii_case(b".wav") {
-            continue;
-        }
-        count += 1;
-        if rng.bounded(count) == 0 {
-            chosen = Some((name, name_len));
-        }
-    }
-
-    let (name, name_len) = chosen?;
+pub async fn audio_sd_client_task(handle: &'static TaskHandle) {
     let mut path = [0u8; FILE_PATH_MAX_LEN];
-    let prefix = b"MUSIC/";
-    path[..prefix.len()].copy_from_slice(prefix);
-    path[prefix.len()..prefix.len() + name_len].copy_from_slice(&name[..name_len]);
-    Some((path, prefix.len() + name_len))
-}
-
-/// Reached when the SD card never mounted (missing hardware or a real
-/// failure logged above). Any USB file request or Music-list request must
-/// still get an `Err` reply — otherwise, once the protocol is wired up,
-/// `dispatch_request`/`display_task` would `await` a `Signal` nobody will
-/// ever post to and hang forever.
-async fn serve_file_op_errors_forever(handle: &'static TaskHandle) {
-    // Queue future is not proven Send. Keep task boot-pinned.
-
-    use embassy_futures::select::{Either, select};
+    let name = b"STARTUP.WAV";
+    path[..name.len()].copy_from_slice(name);
+    let mut path_len = name.len();
+    PLAYBACK_REQUESTS
+        .send(SdPlaybackRequest::Open { path, path_len })
+        .await;
+    let mut channels = match PLAYBACK_REPLIES.receive().await {
+        SdPlaybackReply::Opened { channels, .. } => channels as usize,
+        _ => 0,
+    };
+    signal_now_playing(&path, path_len, false);
+    let mut stopped = false;
+    let mut shuffle = false;
     loop {
-        match select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()).await {
-            Either::First(_) => FILE_OP_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
-            Either::Second(_) => {
-                MUSIC_LIST_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed))
+        let command = if stopped {
+            Some(PLAYBACK_CONTROL.wait().await)
+        } else {
+            PLAYBACK_CONTROL.try_take()
+        };
+        if let Some(command) = command {
+            match command {
+                PlaybackCommand::Play {
+                    path: next,
+                    path_len: next_len,
+                    shuffle: next_shuffle,
+                } => {
+                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
+                    let _ = PLAYBACK_REPLIES.receive().await;
+                    path = next;
+                    path_len = next_len;
+                    shuffle = next_shuffle;
+                    PLAYBACK_REQUESTS
+                        .send(SdPlaybackRequest::Open {
+                            path,
+                            path_len: next_len,
+                        })
+                        .await;
+                    channels = match PLAYBACK_REPLIES.receive().await {
+                        SdPlaybackReply::Opened { channels, .. } => channels as usize,
+                        _ => 0,
+                    };
+                    stopped = false;
+                    signal_now_playing(&path, path_len, shuffle);
+                    AUDIO_QUEUE.send(AudioChunk::end()).await;
+                    continue;
+                }
+                PlaybackCommand::Stop => {
+                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
+                    let _ = PLAYBACK_REPLIES.receive().await;
+                    AUDIO_QUEUE.send(AudioChunk::end()).await;
+                    NOW_PLAYING.signal(NowPlaying::stopped(false));
+                    stopped = true;
+                    Timer::after_millis(10).await;
+                    continue;
+                }
+                PlaybackCommand::SetShuffle(value) => shuffle = value,
+                PlaybackCommand::ShuffleNext => {
+                    shuffle = true;
+                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::ShuffleNext).await;
+                    if let SdPlaybackReply::Track {
+                        path: next,
+                        path_len: next_len,
+                    } = PLAYBACK_REPLIES.receive().await
+                    {
+                        PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
+                        let _ = PLAYBACK_REPLIES.receive().await;
+                        path = next;
+                        path_len = next_len;
+                        PLAYBACK_REQUESTS
+                            .send(SdPlaybackRequest::Open { path, path_len })
+                            .await;
+                        channels = match PLAYBACK_REPLIES.receive().await {
+                            SdPlaybackReply::Opened { channels, .. } => channels as usize,
+                            _ => 0,
+                        };
+                        stopped = false;
+                        AUDIO_QUEUE.send(AudioChunk::end()).await;
+                    }
+                    continue;
+                }
             }
+        }
+        PLAYBACK_REQUESTS.send(SdPlaybackRequest::Read).await;
+        match PLAYBACK_REPLIES.receive().await {
+            SdPlaybackReply::Data { bytes, end, data } if channels == 1 || channels == 2 => {
+                let chunk =
+                    pcm_to_chunk(&data, bytes, channels, get_cached_global_settings().volume);
+                AUDIO_QUEUE.send(chunk).await;
+                if end {
+                    AUDIO_QUEUE.send(AudioChunk::end()).await;
+                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
+                    let _ = PLAYBACK_REPLIES.receive().await;
+                    if shuffle {
+                        PLAYBACK_REQUESTS.send(SdPlaybackRequest::ShuffleNext).await;
+                        if let SdPlaybackReply::Track {
+                            path: next,
+                            path_len: next_len,
+                        } = PLAYBACK_REPLIES.receive().await
+                        {
+                            path = next;
+                            path_len = next_len;
+                            PLAYBACK_REQUESTS
+                                .send(SdPlaybackRequest::Open { path, path_len })
+                                .await;
+                            channels = match PLAYBACK_REPLIES.receive().await {
+                                SdPlaybackReply::Opened { channels, .. } => channels as usize,
+                                _ => 0,
+                            };
+                            signal_now_playing(&path, path_len, shuffle);
+                        }
+                    } else {
+                        NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
+                        stopped = true;
+                    }
+                }
+            }
+            SdPlaybackReply::Data { .. } | SdPlaybackReply::Failed => {
+                PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
+                let _ = PLAYBACK_REPLIES.receive().await;
+                Timer::after_secs(1).await;
+            }
+            _ => {}
         }
         handle.update_stats();
-        Timer::after_secs(1).await;
     }
 }
 
-/// Same fallback as `audio_task`'s own SD-mount-failure path, spawned
-/// standalone by boot modes (mass storage) that never spawn `audio_task` at
-/// all — the SD card's FAT layer isn't mounted in those modes, so any
-/// FileList/Delete/Mkdir/Rename that arrives over the CDC channel must fail
-/// fast instead of hanging `dispatch_request` (and with it the whole USB
-/// task, including any request that would otherwise follow) on a reply
-/// nobody will ever send.
-#[embassy_executor::task]
-pub async fn file_op_stub_task(handle: &'static TaskHandle) {
-    serve_file_op_errors_forever(handle).await;
+fn signal_now_playing(path: &[u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: bool) {
+    let start = path[..path_len]
+        .iter()
+        .rposition(|&byte| byte == b'/')
+        .map_or(0, |index| index + 1);
+    NOW_PLAYING.signal(NowPlaying::playing(&path[start..path_len], shuffle));
 }
 
-/// Why `handle_play`/`stream_wav` stopped: the file finished or failed
-/// normally, or a new `PlaybackCommand` interrupted it mid-stream (found via
-/// `stream_wav`'s `PLAYBACK_CONTROL.try_take()` checkpoint) — carried along
-/// so the caller can dispatch it immediately instead of losing it.
-enum PlayOutcome {
-    Done,
-    Failed,
-    Interrupted(PlaybackCommand),
-}
-
-async fn handle_file_op(fs: &'static FatFs, req: FileOpRequest) -> FileOpReply {
-    match req {
-        FileOpRequest::List {
-            path,
-            path_len,
-            start_index,
-        } => handle_list(fs, &path[..path_len], start_index).await,
-        FileOpRequest::Delete { path, path_len } => handle_delete(fs, &path[..path_len]).await,
-        FileOpRequest::Mkdir { path, path_len } => handle_mkdir(fs, &path[..path_len]).await,
-        FileOpRequest::Rename {
-            old_path,
-            old_path_len,
-            new_path,
-            new_path_len,
-        } => handle_rename(fs, &old_path[..old_path_len], &new_path[..new_path_len]).await,
-    }
-}
-
-async fn handle_mkdir(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
-    let Ok(path_str) = core::str::from_utf8(path) else {
-        return FileOpReply::Err(ErrorCode::PathTooLong);
-    };
-    match fs.root_dir().create_dir(path_str).await {
-        Ok(_) => FileOpReply::Ok,
-        Err(embedded_fatfs::Error::NotEnoughSpace) => FileOpReply::Err(ErrorCode::DiskFull),
-        Err(embedded_fatfs::Error::InvalidFileNameLength)
-        | Err(embedded_fatfs::Error::UnsupportedFileNameCharacter) => {
-            FileOpReply::Err(ErrorCode::PathTooLong)
-        }
-        Err(_) => FileOpReply::Err(ErrorCode::StorageFailed),
-    }
-}
-
-async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u16) -> FileOpReply {
-    let Ok(path) = core::str::from_utf8(path) else {
-        return FileOpReply::Err(ErrorCode::PathTooLong);
-    };
-    let dir = if path.is_empty() {
-        fs.root_dir()
-    } else {
-        match fs.root_dir().open_dir(path).await {
-            Ok(dir) => dir,
-            Err(embedded_fatfs::Error::NotFound) => {
-                return FileOpReply::Err(ErrorCode::FileNotFound);
-            }
-            Err(_) => return FileOpReply::Err(ErrorCode::StorageFailed),
-        }
-    };
-
-    let mut iter = dir.iter();
-    let mut index: u16 = 0;
-    let mut entries: heapless::Vec<FileEntryData, FILE_LIST_PAGE_MAX> = heapless::Vec::new();
-    let mut has_more = false;
-
-    while let Some(entry) = iter.next().await {
-        let Ok(entry) = entry else {
-            return FileOpReply::Err(ErrorCode::StorageFailed);
-        };
-        // "." and "..": same skip `Dir::is_empty` applies internally.
-        let short_name = entry.short_file_name_as_bytes();
-        if short_name == b"." || short_name == b".." {
-            continue;
-        }
-        if index < start_index {
-            index += 1;
-            continue;
-        }
-        if entries.len() == FILE_LIST_PAGE_MAX {
-            has_more = true;
-            break;
-        }
-
-        let mut name = [0u8; FILE_NAME_MAX_LEN];
-        let name_len = entry_name_into(&entry, &mut name);
-        let _ = entries.push(FileEntryData {
-            index,
-            is_dir: entry.is_dir(),
-            size: entry.len() as u32,
-            name,
-            name_len,
-        });
-        index += 1;
-    }
-
-    FileOpReply::List {
-        entries,
-        has_more,
-        next_start_index: index,
-    }
-}
-
-/// Builds a UTF-8 name from a directory entry's long file name (UCS-2),
-/// falling back to the short 8.3 name when no LFN is present — both
-/// alloc-free, since this crate is built `features = ["lfn"]` without
-/// `alloc`, so the convenient `DirEntry::file_name() -> String` helper is
-/// unavailable here.
-fn entry_name_into<IO, TP, OCC>(
-    entry: &embedded_fatfs::DirEntry<'_, IO, TP, OCC>,
-    out: &mut [u8; FILE_NAME_MAX_LEN],
-) -> usize
-where
-    IO: embedded_fatfs::ReadWriteSeek,
-    OCC: embedded_fatfs::OemCpConverter,
-{
-    if let Some(ucs2) = entry.long_file_name_as_ucs2_units() {
-        let mut len = 0;
-        for ch in char::decode_utf16(ucs2.iter().copied()) {
-            let ch = ch.unwrap_or('\u{FFFD}');
-            let mut ch_buf = [0u8; 4];
-            let s = ch.encode_utf8(&mut ch_buf);
-            if len + s.len() > out.len() {
-                break;
-            }
-            out[len..len + s.len()].copy_from_slice(s.as_bytes());
-            len += s.len();
-        }
-        return len;
-    }
-    let short = entry.short_file_name_as_bytes();
-    let len = short.len().min(out.len());
-    out[..len].copy_from_slice(&short[..len]);
-    len
-}
-
-async fn handle_delete(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
-    let Ok(path_str) = core::str::from_utf8(path) else {
-        return FileOpReply::Err(ErrorCode::PathTooLong);
-    };
-    match fs.root_dir().remove(path_str).await {
-        Ok(()) => FileOpReply::Ok,
-        Err(embedded_fatfs::Error::NotFound) => FileOpReply::Err(ErrorCode::FileNotFound),
-        Err(embedded_fatfs::Error::DirectoryIsNotEmpty) => {
-            FileOpReply::Err(ErrorCode::DirectoryNotEmpty)
-        }
-        Err(_) => FileOpReply::Err(ErrorCode::StorageFailed),
-    }
-}
-
-/// The other rename hazard, renaming the file currently open for
-/// *playback*, is guarded separately in `stream_wav`'s interleave check
-/// (this function has no access to `playing_path`, and doesn't need it:
-/// requests reaching this function via the idle loop can't be racing a
-/// playback that isn't running).
-async fn handle_rename(fs: &'static FatFs, old_path: &[u8], new_path: &[u8]) -> FileOpReply {
-    let (Ok(old_path_str), Ok(new_path_str)) = (
-        core::str::from_utf8(old_path),
-        core::str::from_utf8(new_path),
-    ) else {
-        return FileOpReply::Err(ErrorCode::PathTooLong);
-    };
-    let root = fs.root_dir();
-    match root.rename(old_path_str, &root, new_path_str).await {
-        Ok(()) => FileOpReply::Ok,
-        Err(embedded_fatfs::Error::NotFound) => FileOpReply::Err(ErrorCode::FileNotFound),
-        Err(embedded_fatfs::Error::AlreadyExists) => FileOpReply::Err(ErrorCode::AlreadyExists),
-        Err(embedded_fatfs::Error::InvalidFileNameLength)
-        | Err(embedded_fatfs::Error::UnsupportedFileNameCharacter) => {
-            FileOpReply::Err(ErrorCode::PathTooLong)
-        }
-        Err(_) => FileOpReply::Err(ErrorCode::StorageFailed),
-    }
+fn pcm_to_chunk(
+    data: &[u8; crate::tasks::sd_card::AUDIO_READ_BYTES],
+    bytes: usize,
+    channels: usize,
+    volume: u8,
+) -> AudioChunk {
+    let mut chunk = AudioChunk::end();
+    let used = supren_core::audio_codec::pcm_to_words(
+        &data[..bytes.min(data.len())],
+        channels as u16,
+        volume,
+        &mut chunk.data,
+    )
+    .unwrap_or(0);
+    chunk.frames = used / (channels * 2);
+    chunk
 }
 
 #[embassy_executor::task]
@@ -641,7 +285,7 @@ async fn audio_playback_task_impl(
     // falling off the end of the task after the first track. Without it,
     // `audio_playback_task` would permanently stop consuming `AUDIO_QUEUE`
     // after one WAV, and every later `AUDIO_QUEUE.send()` elsewhere would
-    // block forever the moment the (3-deep) queue fills up.
+    // block forever the moment the depth-1 queue fills up.
     // How long the producer (`playback_driver_loop`) may go quiet, once a
     // stream is already under way, before this task gives up on it rather
     // than letting the DMA free-wheel. The DMA has no idea the producer
@@ -663,6 +307,9 @@ async fn audio_playback_task_impl(
         let mut pending: Option<AudioChunk> = None;
         let mut pending_offset = 0usize;
         let mut stall_ticks = 0u32;
+        let mut last_read_position = 0usize;
+        let mut last_read_at = Instant::now();
+        let mut underrun_recorded = false;
 
         // `start()` fires once only half the ring is freshly written (a
         // buffering safety margin, see below) — the other half still
@@ -684,315 +331,144 @@ async fn audio_playback_task_impl(
             );
         }
 
-        periodic_task!(handle = handle, interval_us = 1000, {
-            if pending.is_none() {
-                pending = AUDIO_QUEUE.try_receive().ok();
-                pending_offset = 0;
-                if pending.is_some() {
-                    stall_ticks = 0;
-                } else if started {
-                    stall_ticks += 1;
-                    if stall_ticks >= STALL_TICKS_LIMIT {
-                        defmt::warn!("Audio I2S producer stalled, resetting ring");
+        periodic_task!(
+            handle = handle,
+            interval_us = PLAYBACK_SERVICE_INTERVAL_US,
+            {
+                if started && !underrun_recorded {
+                    let now = Instant::now();
+                    let current_read = i2s.read_position(ring_base, I2S_RING_WORDS);
+                    if dma_reader_crossed_writer(
+                        last_read_position,
+                        current_read,
+                        write_position,
+                        now.duration_since(last_read_at).as_micros(),
+                    ) {
+                        AUDIO_UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+                        underrun_recorded = true;
+                    }
+                    last_read_position = current_read;
+                    last_read_at = now;
+                }
+
+                if pending.is_none() {
+                    pending = AUDIO_QUEUE.try_receive().ok();
+                    pending_offset = 0;
+                    if pending.is_some() {
+                        stall_ticks = 0;
+                    } else if started {
+                        stall_ticks += 1;
+                        if stall_ticks >= STALL_TICKS_LIMIT {
+                            defmt::warn!("Audio I2S producer stalled, resetting ring");
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(chunk) = pending.as_ref() {
+                    if chunk.frames == 0 {
+                        // Drain the tail before stopping — but the DMA's live
+                        // read position keeps advancing continuously (ENDLESS
+                        // mode) while this polls at a coarse 1ms interval
+                        // (~88 words per poll at 44.1kHz stereo). Waiting for
+                        // it to land on the *exact* `write_position` word can
+                        // step right over that one value forever — the ring
+                        // just keeps wrapping and replaying its last real
+                        // content for however long it takes to get lucky,
+                        // which is exactly the "last fraction of a second
+                        // loops for a few seconds" glitch. "Close enough"
+                        // (within one poll's worth of words) plus a hard cap
+                        // is robust to that; `i2s.stop()` aborts unconditionally
+                        // right after regardless of exactly where the DMA is.
+                        if started {
+                            const DRAIN_MARGIN: usize = 256;
+                            const DRAIN_TIMEOUT_TICKS: u32 = 200;
+                            let mut drain_ticks = 0u32;
+                            loop {
+                                let read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
+                                let remaining = write_position.wrapping_sub(read_position)
+                                    & (I2S_RING_WORDS - 1);
+                                if remaining <= DRAIN_MARGIN {
+                                    break;
+                                }
+                                drain_ticks += 1;
+                                if drain_ticks >= DRAIN_TIMEOUT_TICKS {
+                                    defmt::warn!("Audio I2S drain wait timed out, stopping anyway");
+                                    break;
+                                }
+                                handle.update_stats();
+                                Timer::after_millis(1).await;
+                            }
+                            Timer::after_millis(2).await;
+                        }
                         break;
                     }
-                }
-            }
-
-            if let Some(chunk) = pending.as_ref() {
-                if chunk.frames == 0 {
-                    // Drain the tail before stopping — but the DMA's live
-                    // read position keeps advancing continuously (ENDLESS
-                    // mode) while this polls at a coarse 1ms interval
-                    // (~88 words per poll at 44.1kHz stereo). Waiting for
-                    // it to land on the *exact* `write_position` word can
-                    // step right over that one value forever — the ring
-                    // just keeps wrapping and replaying its last real
-                    // content for however long it takes to get lucky,
-                    // which is exactly the "last fraction of a second
-                    // loops for a few seconds" glitch. "Close enough"
-                    // (within one poll's worth of words) plus a hard cap
-                    // is robust to that; `i2s.stop()` aborts unconditionally
-                    // right after regardless of exactly where the DMA is.
-                    if started {
-                        const DRAIN_MARGIN: usize = 256;
-                        const DRAIN_TIMEOUT_TICKS: u32 = 200;
-                        let mut drain_ticks = 0u32;
-                        loop {
-                            let read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
-                            let remaining =
-                                write_position.wrapping_sub(read_position) & (I2S_RING_WORDS - 1);
-                            if remaining <= DRAIN_MARGIN {
-                                break;
-                            }
-                            drain_ticks += 1;
-                            if drain_ticks >= DRAIN_TIMEOUT_TICKS {
-                                defmt::warn!("Audio I2S drain wait timed out, stopping anyway");
-                                break;
-                            }
-                            handle.update_stats();
-                            Timer::after_millis(1).await;
-                        }
-                        Timer::after_millis(2).await;
-                    }
-                    break;
-                }
-                // Before `start()`, the DMA channel is idle and its
-                // read_addr register still holds whatever stale value was
-                // left over from the *previous* track's abort — not
-                // meaningful against this track's fresh `write_position`
-                // baseline of 0. Treat unstarted as "nothing read yet"
-                // instead of trusting that stale register, or the
-                // wrapping-sub math below can misread the ring as full
-                // before a single byte is written, so `write_position`
-                // never reaches the half-ring mark that would call
-                // `start()` at all — silently wedging playback with no
-                // stall ever detected (`started` never flips true).
-                let read_position = if started {
-                    i2s.read_position(ring_base, I2S_RING_WORDS)
-                } else {
-                    0
-                };
-                let used = write_position.wrapping_sub(read_position) & (I2S_RING_WORDS - 1);
-                let free = I2S_RING_WORDS - used - 1;
-                let remaining = chunk.frames - pending_offset;
-                if free > 0 && (free >= remaining || free >= 256) {
-                    let count = core::cmp::min(free, remaining);
-                    unsafe {
-                        let ring = core::slice::from_raw_parts_mut(
-                            core::ptr::addr_of_mut!(I2S_RING.0) as *mut u32,
-                            I2S_RING_WORDS,
-                        );
-                        for index in 0..count {
-                            ring[(write_position + index) & (I2S_RING_WORDS - 1)] =
-                                chunk.data[pending_offset + index];
-                        }
-                    }
-                    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-                    write_position = (write_position + count) & (I2S_RING_WORDS - 1);
-                    pending_offset += count;
-                    if !started && write_position >= I2S_RING_WORDS / 2 {
+                    // Before `start()`, the DMA channel is idle and its
+                    // read_addr register still holds whatever stale value was
+                    // left over from the *previous* track's abort — not
+                    // meaningful against this track's fresh `write_position`
+                    // baseline of 0. Treat unstarted as "nothing read yet"
+                    // instead of trusting that stale register, or the
+                    // wrapping-sub math below can misread the ring as full
+                    // before a single byte is written, so `write_position`
+                    // never reaches the half-ring mark that would call
+                    // `start()` at all — silently wedging playback with no
+                    // stall ever detected (`started` never flips true).
+                    let read_position = if started {
+                        i2s.read_position(ring_base, I2S_RING_WORDS)
+                    } else {
+                        0
+                    };
+                    let used = write_position.wrapping_sub(read_position) & (I2S_RING_WORDS - 1);
+                    let free = I2S_RING_WORDS - used - 1;
+                    let remaining = chunk.frames - pending_offset;
+                    if free > 0 && (free >= remaining || free >= 256) {
+                        let count = core::cmp::min(free, remaining);
                         unsafe {
-                            i2s.start(
-                                core::ptr::addr_of!(I2S_RING.0) as *const u32,
+                            let ring = core::slice::from_raw_parts_mut(
+                                core::ptr::addr_of_mut!(I2S_RING.0) as *mut u32,
                                 I2S_RING_WORDS,
                             );
+                            for index in 0..count {
+                                ring[(write_position + index) & (I2S_RING_WORDS - 1)] =
+                                    chunk.data[pending_offset + index];
+                            }
                         }
-                        started = true;
+                        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
+                        write_position = (write_position + count) & (I2S_RING_WORDS - 1);
+                        pending_offset += count;
+                        if !started && write_position >= I2S_RING_WORDS / 2 {
+                            unsafe {
+                                i2s.start(
+                                    core::ptr::addr_of!(I2S_RING.0) as *const u32,
+                                    I2S_RING_WORDS,
+                                );
+                            }
+                            started = true;
+                            last_read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
+                            last_read_at = Instant::now();
+                        }
+                    }
+                    if pending_offset == chunk.frames {
+                        pending = None;
                     }
                 }
-                if pending_offset == chunk.frames {
-                    pending = None;
-                }
             }
-        });
+        );
 
         if started {
             // Never clear or reuse ring while aborted DMA still reports
             // BUSY. A delayed abort is recoverable; concurrent ring reuse is
             // memory corruption.
+            let mut delayed_stop_recorded = false;
             while !i2s.stop() {
+                if !delayed_stop_recorded {
+                    DMA_DELAYED_STOPS.fetch_add(1, Ordering::Relaxed);
+                    delayed_stop_recorded = true;
+                }
                 handle.update_stats();
                 Timer::after_millis(1).await;
             }
         }
     }
-}
-
-async fn stream_wav<IO, TP, OCC>(
-    file: &mut embedded_fatfs::File<'_, IO, TP, OCC>,
-    shuffle: &mut bool,
-    handle: &'static TaskHandle,
-) -> PlayOutcome
-where
-    IO: embedded_fatfs::ReadWriteSeek,
-    TP: embedded_fatfs::TimeProvider,
-    OCC: embedded_fatfs::OemCpConverter,
-{
-    // Held through header parsing (several sequential reads/seeks that
-    // together make up one logical "open and validate this file" step),
-    // then dropped before the per-chunk loop below, which re-acquires it
-    // around just the one SD read each iteration — see `SD_ACCESS`'s doc
-    // comment for why this can never be skipped while `file` is touched.
-    let mut guard = Some(SD_ACCESS.lock().await);
-
-    let mut riff = [0u8; 12];
-    let read_len = match file.read(&mut riff).await {
-        Ok(read_len) => read_len,
-        Err(_) => {
-            defmt::error!("Audio BFF WAV header read failed");
-            return PlayOutcome::Failed;
-        }
-    };
-    if read_len != riff.len() {
-        defmt::error!("Audio BFF WAV header short: {} bytes", read_len);
-        return PlayOutcome::Failed;
-    }
-    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
-        defmt::error!("Audio BFF WAV header is not RIFF/WAVE");
-        return PlayOutcome::Failed;
-    }
-
-    let mut format = 0;
-    let mut channels = 0;
-    let mut sample_rate = 0;
-    let mut bits = 0;
-    let mut data_remaining = loop {
-        let mut chunk = [0u8; 8];
-        if file.read(&mut chunk).await.ok() != Some(chunk.len()) {
-            defmt::error!("Audio BFF WAV chunk header read failed");
-            return PlayOutcome::Failed;
-        }
-        let chunk_size = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]) as u64;
-        if &chunk[0..4] == b"fmt " {
-            if chunk_size < 16 {
-                defmt::error!("Audio BFF WAV fmt chunk too short");
-                return PlayOutcome::Failed;
-            }
-            let mut fmt = [0u8; 16];
-            if file.read(&mut fmt).await.ok() != Some(fmt.len()) {
-                defmt::error!("Audio BFF WAV fmt chunk read failed");
-                return PlayOutcome::Failed;
-            }
-            format = u16::from_le_bytes([fmt[0], fmt[1]]);
-            channels = u16::from_le_bytes([fmt[2], fmt[3]]);
-            sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
-            bits = u16::from_le_bytes([fmt[14], fmt[15]]);
-            if chunk_size > 16
-                && file
-                    .seek(SeekFrom::Current((chunk_size - 16) as i64))
-                    .await
-                    .is_err()
-            {
-                defmt::error!("Audio BFF WAV fmt chunk skip failed");
-                return PlayOutcome::Failed;
-            }
-        } else if &chunk[0..4] == b"data" {
-            break chunk_size;
-        } else if file
-            .seek(SeekFrom::Current(chunk_size as i64))
-            .await
-            .is_err()
-        {
-            defmt::error!("Audio BFF WAV chunk skip failed");
-            return PlayOutcome::Failed;
-        }
-        if chunk_size & 1 != 0 && file.seek(SeekFrom::Current(1)).await.is_err() {
-            defmt::error!("Audio BFF WAV padding skip failed");
-            return PlayOutcome::Failed;
-        }
-    };
-    if format == 0 {
-        defmt::error!("Audio BFF WAV fmt chunk missing");
-        return PlayOutcome::Failed;
-    }
-    if format != 1 || !(channels == 1 || channels == 2) || sample_rate != 44_100 || bits != 16 {
-        defmt::error!(
-            "Audio BFF WAV format rejected: fmt={} channels={} rate={} bits={}",
-            format,
-            channels,
-            sample_rate,
-            bits
-        );
-        return PlayOutcome::Failed;
-    }
-
-    // Header parsing is done — release the lock between chunks instead of
-    // holding it for the whole track, so a Music-list request or USB file
-    // op only ever waits for the current chunk's read, not the full song.
-    drop(guard.take());
-
-    let mut input = [0u8; 4096];
-    let bytes_per_frame = channels as usize * 2;
-    loop {
-        let mut chunk = AudioChunk {
-            frames: 0,
-            data: [0; AUDIO_BUFFER_FRAMES],
-        };
-        chunk.frames = {
-            let _guard = SD_ACCESS.lock().await;
-            match fill_audio_buffer(
-                file,
-                &mut input,
-                &mut chunk.data,
-                bytes_per_frame,
-                get_cached_global_settings().volume,
-                &mut data_remaining,
-            )
-            .await
-            {
-                Ok(frames) => frames,
-                Err(()) => return PlayOutcome::Failed,
-            }
-        };
-        if chunk.frames == 0 {
-            return PlayOutcome::Done;
-        }
-
-        // Non-blocking checkpoint, never a cancellation: the SD read above
-        // always runs to completion first. `SetShuffle` is absorbed here
-        // (mutate the flag, keep streaming this chunk); anything else hands
-        // control back to the caller with the command already consumed.
-        loop {
-            match PLAYBACK_CONTROL.try_take() {
-                None => break,
-                Some(PlaybackCommand::SetShuffle(s)) => *shuffle = s,
-                Some(other) => return PlayOutcome::Interrupted(other),
-            }
-        }
-
-        AUDIO_QUEUE.send(chunk).await;
-        handle.update_stats();
-    }
-}
-
-async fn fill_audio_buffer<IO, TP, OCC>(
-    file: &mut embedded_fatfs::File<'_, IO, TP, OCC>,
-    input: &mut [u8; 4096],
-    output: &mut [u32; AUDIO_BUFFER_FRAMES],
-    bytes_per_frame: usize,
-    volume: u8,
-    data_remaining: &mut u64,
-) -> Result<usize, ()>
-where
-    IO: embedded_fatfs::ReadWriteSeek,
-    TP: embedded_fatfs::TimeProvider,
-    OCC: embedded_fatfs::OemCpConverter,
-{
-    if *data_remaining == 0 {
-        return Ok(0);
-    }
-    let read_size = core::cmp::min(
-        core::cmp::min(input.len(), output.len() * bytes_per_frame),
-        *data_remaining as usize,
-    );
-    let bytes = file.read(&mut input[..read_size]).await.map_err(|_| ())?;
-    if bytes == 0 || bytes % bytes_per_frame != 0 {
-        defmt::error!("Audio BFF WAV data has incomplete frame");
-        return Err(());
-    }
-    *data_remaining -= bytes as u64;
-    let frames = bytes / bytes_per_frame;
-    for (frame, sample) in output.iter_mut().enumerate().take(frames) {
-        let offset = frame * bytes_per_frame;
-        let left = scale_sample(
-            u16::from_le_bytes([input[offset], input[offset + 1]]),
-            volume,
-        );
-        let right = if bytes_per_frame == 4 {
-            scale_sample(
-                u16::from_le_bytes([input[offset + 2], input[offset + 3]]),
-                volume,
-            )
-        } else {
-            left
-        };
-        *sample = (u32::from(left) << 16) | u32::from(right);
-    }
-    Ok(frames)
-}
-
-fn scale_sample(sample: u16, volume: u8) -> u16 {
-    let sample = i16::from_le_bytes(sample.to_le_bytes()) as i32;
-    (sample * volume.min(100) as i32 / 100) as i16 as u16
 }
