@@ -30,6 +30,7 @@ mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
 # unmodified — this vendored copy still depends on them by version, same
 # as the published crate.
 embassy-executor = { path = "vendor/embassy-executor" }
+# RP patches: executor idle accounting and flash pause/resume IRQ exclusion.
 embassy-rp = { path = "vendor/embassy-rp" }
 
 [workspace.package]

@@ -42,6 +42,12 @@ use supren_settings_macros::extend_registry;
 use task_runtime::cpu_monitor::CpuStats;
 use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
 
+// Trace attribution must use physical core for both workers and IRQ executors.
+#[unsafe(no_mangle)]
+pub extern "Rust" fn __supren_trace_current_core() -> u8 {
+    embassy_rp::multicore::current_core() as u8
+}
+
 use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
 use crate::define_usb_task;
 use crate::driver::pio_i2s::PioI2sRing;
@@ -509,8 +515,8 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // reflect the runtime model: core1 is a pure worker for later wakes of
     // movable tasks. ADC remains explicitly registered so its timing and
     // overrun counters stay visible in telemetry. Which physical core actually runs a movable task is
-    // now discovered dynamically (see `task_runtime::trace::core_index_for`
-    // and `TaskHandle::core`) rather than assigned at spawn time.
+    // recorded from physical core ID in trace hooks (`TaskHandle::core`)
+    // rather than assigned at spawn time.
     spawn_all_tasks_core!(
         spawner = spawner,
         task_count = TOTAL_TASKS - 2,

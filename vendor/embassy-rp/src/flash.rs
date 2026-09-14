@@ -942,25 +942,33 @@ pub(crate) unsafe fn in_ram(operation: impl FnOnce()) -> Result<(), Error> {
         return Err(Error::InvalidCore);
     }
 
-    // Make sure CORE1 is paused during the entire duration of the RAM function
-    crate::multicore::pause_core1();
+    // SUPREN PATCH: CORE0's SIO FIFO IRQ is enabled by executor-interrupt.
+    // It must not consume the PAUSE/RESUME acknowledgements: PAUSE would
+    // enter the IRQ's own pause loop, deadlocking both cores. Mask local
+    // interrupts across the entire handshake, including the resume reply.
+    // Do NOT acquire the cross-core critical-section lock before pausing:
+    // CORE1 could be waiting for that lock with its interrupts disabled.
+    cortex_m::interrupt::free(|_| {
+        // Make sure CORE1 is paused during the entire duration of the RAM function
+        crate::multicore::pause_core1();
 
-    critical_section::with(|_| {
-        // Wait for all DMA channels in flash to finish before ram operation
-        const SRAM_LOWER: u32 = 0x2000_0000;
-        for n in 0..crate::dma::CHANNEL_COUNT {
-            let ch = crate::pac::DMA.ch(n);
-            while ch.read_addr().read() < SRAM_LOWER && ch.ctrl_trig().read().busy() {}
-        }
-        // Wait for completion of any background reads
-        while pac::XIP_CTRL.stream_ctr().read().0 > 0 {}
+        critical_section::with(|_| {
+            // Wait for all DMA channels in flash to finish before ram operation
+            const SRAM_LOWER: u32 = 0x2000_0000;
+            for n in 0..crate::dma::CHANNEL_COUNT {
+                let ch = crate::pac::DMA.ch(n);
+                while ch.read_addr().read() < SRAM_LOWER && ch.ctrl_trig().read().busy() {}
+            }
+            // Wait for completion of any background reads
+            while pac::XIP_CTRL.stream_ctr().read().0 > 0 {}
 
-        // Run our flash operation in RAM
-        operation();
+            // Run our flash operation in RAM
+            operation();
+        });
+
+        // Resume CORE1 execution
+        crate::multicore::resume_core1();
     });
-
-    // Resume CORE1 execution
-    crate::multicore::resume_core1();
     Ok(())
 }
 

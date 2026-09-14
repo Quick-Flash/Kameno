@@ -7092,8 +7092,12 @@ dependencies = [
 name = "supren-core"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
+ "embassy-futures",
+ "embassy-sync",
  "embassy-time",
  "embedded-graphics",
+ "embedded-io-async 0.7.0",
  "enum-iterator",
  "heapless 0.9.3",
  "lcd-async",
@@ -7442,6 +7446,8 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 name = "task-runtime"
 version = "0.1.0"
 dependencies = [
+ "cortex-m",
+ "critical-section",
  "defmt 1.1.1",
  "embassy-executor",
  "embassy-sync",

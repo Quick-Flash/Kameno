@@ -92,7 +92,7 @@ impl Default for TaskStats {
 pub struct TaskHandle {
     pub name: &'static str,
     /// Which physical core last ran this task — discovered dynamically from
-    /// the trace hooks (see `trace::core_index_for`), not assigned at spawn
+    /// the board's physical core ID in trace hooks, not assigned at spawn
     /// time. With the run queue shared across cores, a task's spawn-time
     /// "home" no longer determines where it actually executes, so a static
     /// label here would just be fiction; `CORE_UNKNOWN` until its first poll.

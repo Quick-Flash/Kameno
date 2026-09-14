@@ -11,6 +11,7 @@ supren-settings-macros = { path = "../supren-settings-macros" }
 supren-render = { path = "../render-engine" }
 
 embassy-time = { workspace = true }
+embedded-io-async = "0.7.0"
 embedded-graphics = { workspace = true }
 # Only the `raw_framebuf` byte-buffer helper is used (no display-driver/SPI
 # code), to let Celeste draw straight into the display's own framebuffer
@@ -24,5 +25,8 @@ serde = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]
+embassy-sync = { workspace = true }
+embassy-futures = "0.1.2"
+critical-section = { workspace = true, features = ["std"] }
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
 supren-settings-macros = { path = "../supren-settings-macros" }

@@ -467,6 +467,21 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
 
 pub fn test(project_root: &Path) -> Result<(), DynError> {
     println!("▶ Running tests on embassy-executor...");
+    // Unit tests need a platform pender on Windows; SMP integration tests
+    // supply their own pender and must not link the thread executor's version.
+    run_command(
+        "cargo",
+        [
+            "test",
+            "--manifest-path",
+            "vendor/embassy-executor/Cargo.toml",
+            "--features",
+            "platform-std,executor-thread",
+            "--lib",
+        ],
+        project_root,
+        &[],
+    )?;
     run_command(
         "cargo",
         [
@@ -475,7 +490,6 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
             "vendor/embassy-executor/Cargo.toml",
             "--features",
             "platform-std",
-            "--lib",
             "--test",
             "smp",
         ],
@@ -484,6 +498,20 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
     )?;
     println!("▶ Running tests on supren-build...");
     run_command("cargo", ["test", "-p", "supren-build"], project_root, &[])?;
+
+    println!("▶ Running tests on task-runtime...");
+    run_command(
+        "cargo",
+        [
+            "test",
+            "-p",
+            "task-runtime",
+            "--features",
+            "embassy-executor/platform-std,embassy-executor/executor-thread,embassy-time/mock-driver",
+        ],
+        project_root,
+        &[],
+    )?;
 
     println!("▶ Running tests on supren-core...");
     run_command("cargo", ["test", "-p", "supren-core"], project_root, &[])?;

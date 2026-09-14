@@ -4,6 +4,7 @@
 
 pub mod adc;
 pub mod audio;
+mod audio_client;
 pub mod display;
 pub mod file_ops;
 pub mod main_loop;
@@ -12,6 +13,7 @@ pub mod neopixel;
 pub mod playback;
 pub mod rm2;
 pub mod sd_card;
+pub mod sd_service;
 pub mod storage;
 pub mod usb_msc;
 pub mod usb_serial;

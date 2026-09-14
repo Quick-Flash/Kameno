@@ -7,6 +7,9 @@ use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 pub const MAX_CORES: usize = 4;
 
+#[cfg(any(target_os = "none", test))]
+mod nested;
+
 const TRACE_TASK_SLOTS: usize = 32;
 
 struct TraceTaskSlot {
@@ -96,13 +99,14 @@ impl TaskCpuAccum {
         }
     }
 
+    /// `now` uses the executor's exclusive clock, excluding nested executor time.
     #[inline]
     pub fn exec_begin(&self, now: u32) {
         self.current_start.store(now, Ordering::Relaxed);
     }
 
-    /// Returns the just-measured delta (`now` minus the matching `exec_begin`),
-    /// in addition to folding it into the running accumulator.
+    /// Returns exclusive CPU ticks, using the same clock as `exec_begin`.
+    /// Maximum poll ticks also exclude preemption; deadline lateness stays wall time.
     #[inline]
     pub fn exec_end(&self, now: u32, core: usize) -> u32 {
         let start = self.current_start.load(Ordering::Relaxed);
@@ -160,116 +164,71 @@ impl Default for TaskCpuAccum {
     }
 }
 
-/// Per-executor accounting for time spent inside the scheduler's own
-/// dispatch step (`poll_start` .. `executor_idle`) that ISN'T accounted
-/// for by any task's own `TaskCpuAccum` — i.e. the scheduler's own
-/// overhead for that wake/drain cycle, not the tasks it ran.
-///
-/// One slot per explicitly declared physical worker core. Executor address
-/// verifies no second worker claims same core.
-struct SchedulerCpuAccum {
-    executor_id: AtomicU32,
-    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
-    cycle_start: AtomicU32,
-    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
-    task_busy_this_cycle: AtomicU32,
-    accumulated_total: AtomicU32,
-}
-
-impl SchedulerCpuAccum {
-    const fn new() -> Self {
-        Self {
-            executor_id: AtomicU32::new(0),
-            cycle_start: AtomicU32::new(0),
-            task_busy_this_cycle: AtomicU32::new(0),
-            accumulated_total: AtomicU32::new(0),
-        }
-    }
-}
-
-const MAX_EXECUTORS: usize = 4;
-
-static SCHEDULER_ACCUMS: [SchedulerCpuAccum; MAX_EXECUTORS] =
-    [const { SchedulerCpuAccum::new() }; MAX_EXECUTORS];
-
-/// Finds scheduler accumulator using executor's explicitly declared physical
-/// core. `executor_id` rejects disagreement between telemetry tables.
-fn slot_for(executor_id: u32) -> Option<(usize, &'static SchedulerCpuAccum)> {
-    let core = embassy_executor::raw::worker_core_for_executor(executor_id)? as usize;
-    let slot = SCHEDULER_ACCUMS.get(core)?;
-    let current = slot.executor_id.load(Ordering::Acquire);
-    if current == executor_id {
-        return Some((core, slot));
-    }
-    if current == 0
-        && slot
-            .executor_id
-            .compare_exchange(0, executor_id, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    {
-        return Some((core, slot));
-    }
-    panic!("multiple scheduler executors declared for core {}", core);
-}
-
-/// Looks up explicitly declared physical core for worker executor.
-pub fn core_index_for(executor_id: u32) -> u8 {
-    slot_for(executor_id)
-        .map(|(index, _)| index as u8)
-        // `embassy_rp::executor::Executor::new()` is the RP-provided main
-        // executor, but its public constructor does not expose a worker-core
-        // assignment. Keep accounting instead of dropping every tick as
-        // CORE_UNKNOWN; core 0 is its actual boot/execution core.
-        .unwrap_or(0)
-}
+// Each physical core is sole writer. Readers on either core take atomic snapshots.
+static SCHEDULER_TOTALS: [AtomicU32; MAX_CORES] = [const { AtomicU32::new(0) }; MAX_CORES];
 
 /// Read monotonic scheduler-overhead counter for physical core.
 ///
-/// Executor is sole writer and uses plain atomic load/store. An atomic RMW
+/// Core is sole writer and uses plain atomic load/store. An atomic RMW
 /// here would set RP2350 event register immediately before executor WFE,
 /// turning idle loop into self-sustaining busy spin.
 pub fn scheduler_overhead_total_for_core(core: u8) -> u32 {
-    let Some(slot) = SCHEDULER_ACCUMS.get(core as usize) else {
+    let Some(total) = SCHEDULER_TOTALS.get(core as usize) else {
         return 0;
     };
-    if slot.executor_id.load(Ordering::Relaxed) == 0 {
-        return 0;
-    }
-    slot.accumulated_total.load(Ordering::Relaxed)
+    total.load(Ordering::Relaxed)
 }
 
 #[cfg(target_os = "none")]
 mod embassy_trace {
-    use super::{slot_for, task_handle_for};
+    use super::{MAX_CORES, SCHEDULER_TOTALS, nested::CoreTrace, task_handle_for};
+    use core::cell::UnsafeCell;
     use core::sync::atomic::Ordering;
+
+    struct LocalTrace(UnsafeCell<CoreTrace>);
+    // SAFETY: only the matching physical core accesses each slot, with local
+    // interrupts masked. NMI/fault handlers must not invoke executor tracing.
+    unsafe impl Sync for LocalTrace {}
+    static CORES: [LocalTrace; MAX_CORES] =
+        [const { LocalTrace(UnsafeCell::new(CoreTrace::new())) }; MAX_CORES];
+
+    fn with_core(f: impl FnOnce(usize, &mut CoreTrace, u32)) {
+        unsafe extern "Rust" {
+            // Board supplies physical identity, including inside interrupt executors.
+            fn __supren_trace_current_core() -> u8;
+        }
+        // Local PRIMASK only: never acquire RP's cross-core critical-section lock.
+        // Mask timestamp sampling and state updates together so preemption cannot
+        // pair an old timestamp with a newer nesting state.
+        cortex_m::interrupt::free(|_| {
+            let core = unsafe { __supren_trace_current_core() } as usize;
+            let trace = unsafe { &mut *CORES[core].0.get() };
+            let now = embassy_time::Instant::now().as_ticks() as u32;
+            f(core, trace, now);
+        });
+    }
 
     // Executor begins a wake/drain cycle: reset this cycle's task-busy
     // tally and mark when it started.
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_poll_start(executor_id: u32) {
-        let now = embassy_time::Instant::now().as_ticks() as u32;
-
-        if let Some((_, slot)) = slot_for(executor_id) {
-            slot.cycle_start.store(now, Ordering::Relaxed);
-            slot.task_busy_this_cycle.store(0, Ordering::Relaxed);
-        }
+        with_core(|_, trace, now| trace.start(executor_id, now));
     }
 
     // start measuring a task
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(executor_id: u32, task_id: u32) {
-        let now = embassy_time::Instant::now().as_ticks() as u32;
-        // Resolve physical core from explicit worker configuration.
-        let core_index = super::core_index_for(executor_id);
-
-        if let Some(handle) = task_handle_for(task_id) {
-            let previous_core = handle.core.load(Ordering::Relaxed);
-            if previous_core != crate::task_handle::CORE_UNKNOWN && previous_core != core_index {
-                handle.cpu_accum.record_migration();
+        with_core(|core, trace, now| {
+            if let Some(handle) = task_handle_for(task_id) {
+                let previous_core = handle.core.load(Ordering::Relaxed);
+                if previous_core != crate::task_handle::CORE_UNKNOWN && previous_core != core as u8
+                {
+                    handle.cpu_accum.record_migration();
+                }
+                handle.cpu_accum.exec_begin(trace.clock(executor_id, now));
+                handle.core.store(core as u8, Ordering::Relaxed);
             }
-            handle.cpu_accum.exec_begin(now);
-            handle.core.store(core_index, Ordering::Relaxed);
-        }
+        });
     }
 
     // finish measuring a task — also folds this task's just-measured busy
@@ -277,19 +236,14 @@ mod embassy_trace {
     // subtract it back out.
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_end(executor_id: u32, task_id: u32) {
-        let now = embassy_time::Instant::now().as_ticks() as u32;
-
-        if let Some(handle) = task_handle_for(task_id) {
-            let core = super::core_index_for(executor_id) as usize;
-            let delta = handle.cpu_accum.exec_end(now, core);
-            if let Some((_, slot)) = slot_for(executor_id) {
-                // Executor is sole writer for its slot. Plain store avoids
-                // setting RP2350 event register through exclusive RMW.
-                let busy = slot.task_busy_this_cycle.load(Ordering::Relaxed);
-                slot.task_busy_this_cycle
-                    .store(busy.wrapping_add(delta), Ordering::Relaxed);
+        with_core(|core, trace, now| {
+            if let Some(handle) = task_handle_for(task_id) {
+                let delta = handle
+                    .cpu_accum
+                    .exec_end(trace.clock(executor_id, now), core);
+                trace.record_task(executor_id, delta);
             }
-        }
+        });
     }
 
     // Executor has finished draining ready tasks for this cycle: whatever
@@ -297,19 +251,17 @@ mod embassy_trace {
     // scheduler overhead.
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_executor_idle(executor_id: u32) {
-        let now = embassy_time::Instant::now().as_ticks() as u32;
-
-        if let Some((_, slot)) = slot_for(executor_id) {
-            let cycle_total = now.wrapping_sub(slot.cycle_start.load(Ordering::Relaxed));
-            let task_busy = slot.task_busy_this_cycle.load(Ordering::Relaxed);
-            let overhead = cycle_total.saturating_sub(task_busy);
+        with_core(|core, trace, now| {
+            let overhead = trace.finish(executor_id, now);
             // Critical: no atomic RMW between this point and executor WFE.
             // RP2350 exclusive store sets event register; WFE would consume
             // that event immediately and spin through another empty poll.
-            let total = slot.accumulated_total.load(Ordering::Relaxed);
-            slot.accumulated_total
-                .store(total.wrapping_add(overhead), Ordering::Relaxed);
-        }
+            let total = &SCHEDULER_TOTALS[core];
+            total.store(
+                total.load(Ordering::Relaxed).wrapping_add(overhead),
+                Ordering::Relaxed,
+            );
+        });
     }
 
     #[unsafe(no_mangle)]

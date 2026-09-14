@@ -4,6 +4,9 @@
 
 //! Allocation-free WAV parsing and PCM conversion.
 
+mod wav_stream;
+pub use wav_stream::WavReader;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WavFormat {
     pub channels: u16,
@@ -15,6 +18,7 @@ pub struct WavFormat {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WavError {
+    Io,
     Truncated,
     Invalid,
     Unsupported,
@@ -97,9 +101,27 @@ fn scale(sample: i32, volume: i32) -> i32 {
     sample * volume / 100
 }
 
+/// Detect DMA catching the writer, including a full wrap between observations.
+pub fn dma_reader_crossed_writer(
+    previous_read: usize,
+    current_read: usize,
+    write_position: usize,
+    elapsed_us: u64,
+    ring_words: usize,
+    sample_rate: u64,
+) -> bool {
+    let mask = ring_words - 1;
+    if elapsed_us >= (ring_words as u64 * 1_000_000).div_ceil(sample_rate) {
+        return true;
+    }
+    let advanced = current_read.wrapping_sub(previous_read) & mask;
+    let available = write_position.wrapping_sub(previous_read) & mask;
+    advanced > 0 && (available == 0 || advanced >= available)
+}
+
 /// Reservoir-sampling decision for next eligible track.
 pub fn reservoir_pick(candidate_count: usize, draw: usize) -> bool {
-    candidate_count != 0 && draw % candidate_count == 0
+    candidate_count != 0 && draw.is_multiple_of(candidate_count)
 }
 
 #[cfg(test)]

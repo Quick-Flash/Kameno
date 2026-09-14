@@ -5,7 +5,7 @@
 //! SD card power-up/negotiation sequence, shared by `audio_task` (which
 //! layers MBR+FAT on top for music/upload) and mass-storage boot mode
 //! (which uses the raw block device directly). Extracted verbatim from
-//! `audio_task` — no behavior change to the existing call site.
+//! `audio_task` â€” no behavior change to the existing call site.
 
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::PIO0;
@@ -15,7 +15,7 @@ use embassy_time::Delay;
 use embedded_hal_bus::spi::ExclusiveDevice;
 
 pub type SdBus = PioSpi<'static, PIO0, 2, Async>;
-pub type SdDevice = ExclusiveDevice<SdBus, Output<'static>, Delay>;
+pub type SdDevice = ExclusiveDevice<super::sd_spi::SdSpiBus, Output<'static>, Delay>;
 pub type SdCard = sdspi::SdSpi<SdDevice, Delay, aligned::A4>;
 
 pub const SD_SPI_FREQUENCY: u32 = 18_000_000;
@@ -52,7 +52,7 @@ pub async fn init_sd_card(mut spi: SdBus, mut cs: Output<'static>) -> Result<(Sd
         defmt::error!("Audio BFF SD startup clocks failed");
         return Err(());
     }
-    let device = match ExclusiveDevice::new(spi, cs, Delay) {
+    let device = match ExclusiveDevice::new(super::sd_spi::SdSpiBus::new(spi), cs, Delay) {
         Ok(device) => device,
         Err(_) => {
             defmt::error!("Audio BFF SD CS setup failed");

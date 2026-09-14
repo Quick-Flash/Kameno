@@ -4,18 +4,18 @@
 
 //! Serialized SD-card service protocol.
 //!
-//! `sd_card_task` will be sole owner of SPI, FAT filesystem, and open files.
-//! Clients exchange bounded requests instead of borrowing FAT objects across
-//! tasks. Keeping protocol types here lets file management and playback move
-//! independently from the current in-task implementation.
+//! `sd_card_task` owns SPI, FAT filesystem, and open files.
+//! Clients exchange bounded requests through `sd_service` instead of borrowing
+//! FAT objects across tasks. Initialization failures still receive replies.
 
+use super::sd_service::{
+    AUDIO_READ_BYTES, PLAYBACK_REPLIES, PLAYBACK_REQUESTS, SdPlaybackReply, SdPlaybackRequest,
+    reject_unavailable_request,
+};
 use crate::driver::sd_init::{SdBus, init_sd_card};
 use embassy_rp::gpio::Output;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
-use embassy_time::Timer;
-use embedded_io_async::{Read, Seek, SeekFrom};
 use static_cell::StaticCell;
+use supren_core::audio_codec::WavReader;
 use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use task_runtime::task_handle::TaskHandle;
@@ -43,41 +43,6 @@ type FatFile = embedded_fatfs::File<
     embedded_fatfs::LossyOemCpConverter,
 >;
 static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
-
-// Max 256 mono frames or 128 stereo frames. Client consumes entire response
-// for either format; larger buffers would leave mono tail bytes discarded.
-pub const AUDIO_READ_BYTES: usize = 256 * 2;
-
-pub enum SdPlaybackRequest {
-    Open {
-        path: [u8; FILE_PATH_MAX_LEN],
-        path_len: usize,
-    },
-    Read,
-    Close,
-    ShuffleNext,
-}
-
-pub enum SdPlaybackReply {
-    Opened {
-        channels: u16,
-    },
-    Data {
-        bytes: usize,
-        end: bool,
-        data: [u8; AUDIO_READ_BYTES],
-    },
-    Complete,
-    Failed,
-    Track {
-        path: [u8; FILE_PATH_MAX_LEN],
-        path_len: usize,
-    },
-}
-
-pub static PLAYBACK_REQUESTS: Channel<CriticalSectionRawMutex, SdPlaybackRequest, 1> =
-    Channel::new();
-pub static PLAYBACK_REPLIES: Channel<CriticalSectionRawMutex, SdPlaybackReply, 1> = Channel::new();
 
 pub(crate) async fn handle_file_op(fs: &'static FatFs, req: FileOpRequest) -> FileOpReply {
     match req {
@@ -256,20 +221,10 @@ pub(crate) async fn pick_random_music_track(
     Some((path, 6 + name_len))
 }
 
-async fn serve_file_op_errors_forever(handle: &'static TaskHandle) {
+async fn serve_file_op_errors_forever(handle: &'static TaskHandle) -> ! {
     loop {
-        match embassy_futures::select::select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive())
-            .await
-        {
-            embassy_futures::select::Either::First(_) => {
-                FILE_OP_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed));
-            }
-            embassy_futures::select::Either::Second(_) => {
-                MUSIC_LIST_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed));
-            }
-        }
+        reject_unavailable_request().await;
         handle.update_stats();
-        Timer::after_secs(1).await;
     }
 }
 
@@ -278,7 +233,7 @@ pub async fn file_op_stub_task(handle: &'static TaskHandle) {
     serve_file_op_errors_forever(handle).await;
 }
 
-/// Permanent SD owner. Legacy audio client is disabled during cutover.
+/// Permanent SD owner; initialization failures keep serving explicit error replies.
 #[embassy_executor::task]
 pub async fn sd_card_task(
     handle: &'static TaskHandle,
@@ -286,47 +241,29 @@ pub async fn sd_card_task(
     cs: Option<Output<'static>>,
 ) {
     let (Some(spi), Some(cs)) = (spi, cs) else {
-        loop {
-            handle.update_stats();
-            Timer::after_secs(1).await;
-        }
+        serve_file_op_errors_forever(handle).await;
     };
     let Ok((card, _)) = init_sd_card(spi, cs).await else {
-        loop {
-            handle.update_stats();
-            Timer::after_secs(1).await;
-        }
+        serve_file_op_errors_forever(handle).await;
     };
     let storage = block_device_adapters::BufStream::<_, 512>::new(card);
     let Ok(mbr) = embedded_partitions::mbr::Mbr::new(storage).await else {
-        loop {
-            handle.update_stats();
-            Timer::after_secs(1).await;
-        }
+        serve_file_op_errors_forever(handle).await;
     };
     let Some((partition_index, _)) = mbr.iter_used().find(|(_, partition)| partition.is_fat())
     else {
-        loop {
-            handle.update_stats();
-            Timer::after_secs(1).await;
-        }
+        serve_file_op_errors_forever(handle).await;
     };
     let Ok(storage) = mbr.into_partition(partition_index).await else {
-        loop {
-            handle.update_stats();
-            Timer::after_secs(1).await;
-        }
+        serve_file_op_errors_forever(handle).await;
     };
     let Ok(filesystem) =
         embedded_fatfs::FileSystem::new(storage, embedded_fatfs::FsOptions::new()).await
     else {
-        loop {
-            handle.update_stats();
-            Timer::after_secs(1).await;
-        }
+        serve_file_op_errors_forever(handle).await;
     };
     let fs = FILESYSTEM.init(filesystem);
-    let mut current_file: Option<FatFile> = None;
+    let mut current_file: Option<WavReader<FatFile>> = None;
     loop {
         let selected = embassy_futures::select::select(
             embassy_futures::select::select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()),
@@ -345,88 +282,39 @@ pub async fn sd_card_task(
             embassy_futures::select::Either::Second(request) => {
                 let reply = match request {
                     SdPlaybackRequest::Open { path, path_len } => {
-                        let Some(name) = core::str::from_utf8(&path[..path_len]).ok() else {
-                            PLAYBACK_REPLIES.send(SdPlaybackReply::Failed).await;
-                            continue;
-                        };
-                        current_file = fs.root_dir().open_file(name).await.ok();
-                        let Some(file) = current_file.as_mut() else {
-                            PLAYBACK_REPLIES.send(SdPlaybackReply::Failed).await;
-                            continue;
-                        };
-                        let mut riff = [0u8; 12];
-                        if file.read(&mut riff).await.ok() != Some(riff.len())
-                            || &riff[..4] != b"RIFF"
-                            || &riff[8..] != b"WAVE"
+                        current_file = None;
+                        let name = path
+                            .get(..path_len)
+                            .and_then(|bytes| core::str::from_utf8(bytes).ok());
+                        if let Some(name) = name
+                            && let Ok(file) = fs.root_dir().open_file(name).await
                         {
-                            current_file = None;
-                            SdPlaybackReply::Failed
-                        } else {
-                            let mut format = 0u16;
-                            let mut channels = 0u16;
-                            let mut sample_rate = 0u32;
-                            let mut bits = 0u16;
-                            let mut found_data = false;
-                            for _ in 0..32 {
-                                let mut chunk = [0u8; 8];
-                                if file.read(&mut chunk).await.ok() != Some(chunk.len()) {
-                                    break;
-                                }
-                                let size =
-                                    u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as i64;
-                                if &chunk[..4] == b"fmt " {
-                                    if size < 16 {
-                                        break;
-                                    }
-                                    let mut fmt = [0u8; 16];
-                                    if file.read(&mut fmt).await.ok() != Some(fmt.len()) {
-                                        break;
-                                    }
-                                    format = u16::from_le_bytes([fmt[0], fmt[1]]);
-                                    channels = u16::from_le_bytes([fmt[2], fmt[3]]);
-                                    sample_rate = u32::from_le_bytes(fmt[4..8].try_into().unwrap());
-                                    bits = u16::from_le_bytes([fmt[14], fmt[15]]);
-                                    if size > 16
-                                        && file.seek(SeekFrom::Current(size - 16)).await.is_err()
-                                    {
-                                        break;
-                                    }
-                                } else if &chunk[..4] == b"data" {
-                                    found_data = true;
-                                    break;
-                                } else if file.seek(SeekFrom::Current(size)).await.is_err() {
-                                    break;
-                                }
-                                if size & 1 != 0 && file.seek(SeekFrom::Current(1)).await.is_err() {
-                                    break;
-                                }
-                            }
-                            if found_data
-                                && format == 1
-                                && (channels == 1 || channels == 2)
-                                && sample_rate == 44_100
-                                && bits == 16
-                            {
-                                SdPlaybackReply::Opened { channels }
-                            } else {
-                                current_file = None;
-                                SdPlaybackReply::Failed
-                            }
+                            current_file = WavReader::open(file).await.ok();
+                        }
+                        match current_file.as_ref() {
+                            Some(file) => SdPlaybackReply::Opened {
+                                channels: file.channels(),
+                            },
+                            None => SdPlaybackReply::Failed,
                         }
                     }
                     SdPlaybackRequest::Read => {
                         let mut data = [0u8; AUDIO_READ_BYTES];
-                        match current_file.as_mut() {
-                            Some(file) => match file.read(&mut data).await {
+                        let reply = match current_file.as_mut() {
+                            Some(file) => match file.read_pcm(&mut data).await {
                                 Ok(bytes) => SdPlaybackReply::Data {
                                     bytes,
-                                    end: bytes == 0,
+                                    end: file.is_finished(),
                                     data,
                                 },
                                 Err(_) => SdPlaybackReply::Failed,
                             },
                             None => SdPlaybackReply::Failed,
+                        };
+                        if matches!(reply, SdPlaybackReply::Failed) {
+                            current_file = None;
                         }
+                        reply
                     }
                     SdPlaybackRequest::ShuffleNext => match pick_random_music_track(fs).await {
                         Some((path, path_len)) => SdPlaybackReply::Track { path, path_len },

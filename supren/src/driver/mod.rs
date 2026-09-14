@@ -6,4 +6,5 @@ pub mod mcp23017;
 pub mod pio_i2s;
 pub mod pio_spi;
 pub mod sd_init;
+pub mod sd_spi;
 pub mod smart_led;

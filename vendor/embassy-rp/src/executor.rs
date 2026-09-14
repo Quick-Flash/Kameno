@@ -128,8 +128,8 @@ mod thread {
             loop {
                 unsafe {
                     if self.inner.poll() {
-                        self.inner.clear_idle();
                         asm!("wfe");
+                        self.inner.clear_idle();
                     }
                 };
             }

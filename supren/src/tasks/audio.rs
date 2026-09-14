@@ -6,55 +6,21 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use super::audio_client::{self, AUDIO_GENERATION, AUDIO_QUEUE};
+use crate::boards::get_cached_global_settings;
+use crate::driver::pio_i2s::PioI2sRing;
 use embassy_rp::peripherals::PIO1;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
 use embassy_time::{Instant, Timer};
+use supren_core::audio_codec::dma_reader_crossed_writer;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
-use crate::boards::get_cached_global_settings;
-use crate::driver::pio_i2s::PioI2sRing;
-use crate::tasks::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
-use crate::tasks::sd_card::{
-    PLAYBACK_REPLIES, PLAYBACK_REQUESTS, SdPlaybackReply, SdPlaybackRequest,
-};
-use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
-
-// Smaller/shallower than they need to be for steady-state throughput —
-// deliberately, to bound how much audio can be buffered ahead of
-// real-time. That lookahead is exactly what a track switch has to drain
-// before it can take effect: at the old sizes (2048 frames * 3 deep),
-// up to ~139ms of already-decoded audio could be queued ahead, and
-// measurement showed that dominating total switch latency (~100ms of a
-// ~140ms switch) — the new track's own startup was always fast (<1ms).
-// Smaller values trade some margin against SD-read hiccups (less
-// buffered ahead to absorb a slow read) for much faster response to a
-// skip/track-change. `I2S_RING_WORDS` (the real-time DMA ring, not a
-// lookahead buffer) is untouched — that's underrun margin, not latency.
-const AUDIO_BUFFER_FRAMES: usize = 256;
 const I2S_RING_WORDS: usize = 512;
 
 #[repr(C, align(8192))]
 struct I2sRing([u32; I2S_RING_WORDS]);
 
 static mut I2S_RING: I2sRing = I2sRing([0; I2S_RING_WORDS]);
-
-struct AudioChunk {
-    frames: usize,
-    data: [u32; AUDIO_BUFFER_FRAMES],
-}
-
-impl AudioChunk {
-    const fn end() -> Self {
-        Self {
-            frames: 0,
-            data: [0; AUDIO_BUFFER_FRAMES],
-        }
-    }
-}
-
-static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 1> = Channel::new();
 
 const AUDIO_SAMPLE_RATE: u64 = 44_100;
 // 256-frame chunks last 5.8 ms; DMA ring lasts 11.6 ms. Servicing every
@@ -77,179 +43,13 @@ pub fn audio_health_stats() -> AudioHealthStats {
     }
 }
 
-fn dma_reader_crossed_writer(
-    previous_read: usize,
-    current_read: usize,
-    write_position: usize,
-    elapsed_us: u64,
-) -> bool {
-    let ring_mask = I2S_RING_WORDS - 1;
-    let full_ring_us = (I2S_RING_WORDS as u64 * 1_000_000).div_ceil(AUDIO_SAMPLE_RATE);
-    if elapsed_us >= full_ring_us {
-        return true;
-    }
-
-    let advanced = current_read.wrapping_sub(previous_read) & ring_mask;
-    let available = write_position.wrapping_sub(previous_read) & ring_mask;
-    advanced > 0 && (available == 0 || advanced >= available)
-}
-
-/// Permanent playback client. SD ownership lives in `sd_card_task`; this task
-/// converts bounded PCM replies into I2S chunks and owns playback state.
 #[embassy_executor::task]
 pub async fn audio_sd_client_task(handle: &'static TaskHandle) {
-    let mut path = [0u8; FILE_PATH_MAX_LEN];
-    let name = b"STARTUP.WAV";
-    path[..name.len()].copy_from_slice(name);
-    let mut path_len = name.len();
-    PLAYBACK_REQUESTS
-        .send(SdPlaybackRequest::Open { path, path_len })
-        .await;
-    let mut channels = match PLAYBACK_REPLIES.receive().await {
-        SdPlaybackReply::Opened { channels, .. } => channels as usize,
-        _ => 0,
-    };
-    signal_now_playing(&path, path_len, false);
-    let mut stopped = false;
-    let mut shuffle = false;
-    loop {
-        let command = if stopped {
-            Some(PLAYBACK_CONTROL.wait().await)
-        } else {
-            PLAYBACK_CONTROL.try_take()
-        };
-        if let Some(command) = command {
-            match command {
-                PlaybackCommand::Play {
-                    path: next,
-                    path_len: next_len,
-                    shuffle: next_shuffle,
-                } => {
-                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
-                    let _ = PLAYBACK_REPLIES.receive().await;
-                    path = next;
-                    path_len = next_len;
-                    shuffle = next_shuffle;
-                    PLAYBACK_REQUESTS
-                        .send(SdPlaybackRequest::Open {
-                            path,
-                            path_len: next_len,
-                        })
-                        .await;
-                    channels = match PLAYBACK_REPLIES.receive().await {
-                        SdPlaybackReply::Opened { channels, .. } => channels as usize,
-                        _ => 0,
-                    };
-                    stopped = false;
-                    signal_now_playing(&path, path_len, shuffle);
-                    AUDIO_QUEUE.send(AudioChunk::end()).await;
-                    continue;
-                }
-                PlaybackCommand::Stop => {
-                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
-                    let _ = PLAYBACK_REPLIES.receive().await;
-                    AUDIO_QUEUE.send(AudioChunk::end()).await;
-                    NOW_PLAYING.signal(NowPlaying::stopped(false));
-                    stopped = true;
-                    Timer::after_millis(10).await;
-                    continue;
-                }
-                PlaybackCommand::SetShuffle(value) => shuffle = value,
-                PlaybackCommand::ShuffleNext => {
-                    shuffle = true;
-                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::ShuffleNext).await;
-                    if let SdPlaybackReply::Track {
-                        path: next,
-                        path_len: next_len,
-                    } = PLAYBACK_REPLIES.receive().await
-                    {
-                        PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
-                        let _ = PLAYBACK_REPLIES.receive().await;
-                        path = next;
-                        path_len = next_len;
-                        PLAYBACK_REQUESTS
-                            .send(SdPlaybackRequest::Open { path, path_len })
-                            .await;
-                        channels = match PLAYBACK_REPLIES.receive().await {
-                            SdPlaybackReply::Opened { channels, .. } => channels as usize,
-                            _ => 0,
-                        };
-                        stopped = false;
-                        AUDIO_QUEUE.send(AudioChunk::end()).await;
-                    }
-                    continue;
-                }
-            }
-        }
-        PLAYBACK_REQUESTS.send(SdPlaybackRequest::Read).await;
-        match PLAYBACK_REPLIES.receive().await {
-            SdPlaybackReply::Data { bytes, end, data } if channels == 1 || channels == 2 => {
-                let chunk =
-                    pcm_to_chunk(&data, bytes, channels, get_cached_global_settings().volume);
-                AUDIO_QUEUE.send(chunk).await;
-                if end {
-                    AUDIO_QUEUE.send(AudioChunk::end()).await;
-                    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
-                    let _ = PLAYBACK_REPLIES.receive().await;
-                    if shuffle {
-                        PLAYBACK_REQUESTS.send(SdPlaybackRequest::ShuffleNext).await;
-                        if let SdPlaybackReply::Track {
-                            path: next,
-                            path_len: next_len,
-                        } = PLAYBACK_REPLIES.receive().await
-                        {
-                            path = next;
-                            path_len = next_len;
-                            PLAYBACK_REQUESTS
-                                .send(SdPlaybackRequest::Open { path, path_len })
-                                .await;
-                            channels = match PLAYBACK_REPLIES.receive().await {
-                                SdPlaybackReply::Opened { channels, .. } => channels as usize,
-                                _ => 0,
-                            };
-                            signal_now_playing(&path, path_len, shuffle);
-                        }
-                    } else {
-                        NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
-                        stopped = true;
-                    }
-                }
-            }
-            SdPlaybackReply::Data { .. } | SdPlaybackReply::Failed => {
-                PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
-                let _ = PLAYBACK_REPLIES.receive().await;
-                Timer::after_secs(1).await;
-            }
-            _ => {}
-        }
-        handle.update_stats();
-    }
-}
-
-fn signal_now_playing(path: &[u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: bool) {
-    let start = path[..path_len]
-        .iter()
-        .rposition(|&byte| byte == b'/')
-        .map_or(0, |index| index + 1);
-    NOW_PLAYING.signal(NowPlaying::playing(&path[start..path_len], shuffle));
-}
-
-fn pcm_to_chunk(
-    data: &[u8; crate::tasks::sd_card::AUDIO_READ_BYTES],
-    bytes: usize,
-    channels: usize,
-    volume: u8,
-) -> AudioChunk {
-    let mut chunk = AudioChunk::end();
-    let used = supren_core::audio_codec::pcm_to_words(
-        &data[..bytes.min(data.len())],
-        channels as u16,
-        volume,
-        &mut chunk.data,
+    audio_client::run(
+        || handle.update_stats(),
+        || get_cached_global_settings().volume,
     )
-    .unwrap_or(0);
-    chunk.frames = used / (channels * 2);
-    chunk
+    .await;
 }
 
 #[embassy_executor::task]
@@ -273,69 +73,68 @@ async fn audio_playback_task_impl(
     let Some(mut i2s) = i2s.take() else {
         loop {
             handle.update_stats();
-            Timer::after_secs(1).await;
+            // Keep command/error handling live when I2S is disabled, without
+            // reading entire files at full SD speed into a discard sink.
+            let chunk = AUDIO_QUEUE.receive().await;
+            if chunk.frames > 0 {
+                Timer::after_micros((chunk.frames as u64 * 1_000_000).div_ceil(AUDIO_SAMPLE_RATE))
+                    .await;
+            }
         }
     };
 
     let ring_base = unsafe { core::ptr::addr_of!(I2S_RING.0) as usize };
 
-    // One `periodic_task!` run per WAV stream — its `break` (on the
-    // end-of-stream sentinel) only exits that one loop, so this outer loop
-    // resets state and goes back to waiting for the next stream instead of
-    // falling off the end of the task after the first track. Without it,
-    // `audio_playback_task` would permanently stop consuming `AUDIO_QUEUE`
-    // after one WAV, and every later `AUDIO_QUEUE.send()` elsewhere would
-    // block forever the moment the depth-1 queue fills up.
-    // How long the producer (`playback_driver_loop`) may go quiet, once a
-    // stream is already under way, before this task gives up on it rather
-    // than letting the DMA free-wheel. The DMA has no idea the producer
-    // stalled — it just keeps consuming from the ring on the I2S clock
-    // regardless. If nothing refills `write_position` for long enough, the
-    // DMA's own `read_position` eventually laps it, and the `used`/`free`
-    // math below (which assumes read is always chasing write, never
-    // ahead of it) misreads the ring as nearly full — permanently
-    // refusing new data even once the producer recovers, since nothing
-    // ever resets that misread state on its own. Bounded stalls (a chunk
-    // taking a bit longer than usual, e.g. contending for the SD card
-    // with a directory listing) are normal and expected; this is only for
-    // a producer that's stopped entirely.
-    const STALL_TICKS_LIMIT: u32 = 500;
-
+    let mut carry = None;
+    // Each outer iteration handles one stream; underruns rebuffer within it.
     loop {
         let mut started = false;
         let mut write_position = 0usize;
-        let mut pending: Option<AudioChunk> = None;
+        // DMA is stopped: wait for actual audio instead of polling at 500 Hz.
+        let first = match carry.take() {
+            Some(chunk) => chunk,
+            None => AUDIO_QUEUE.receive().await,
+        };
+        let generation = first.generation;
+        if generation != AUDIO_GENERATION.load(Ordering::Acquire) {
+            continue;
+        }
+        let mut pending = Some(first);
         let mut pending_offset = 0usize;
-        let mut stall_ticks = 0u32;
         let mut last_read_position = 0usize;
         let mut last_read_at = Instant::now();
-        let mut underrun_recorded = false;
 
-        // `start()` fires once only half the ring is freshly written (a
-        // buffering safety margin, see below) — the other half still
-        // holds whatever the *previous* track left there. Steady playback
-        // keeps the writer ahead of the DMA reader, but if a read stalls
-        // even briefly right at the start of a new track (SD contention,
-        // a slow read), the reader can catch up into that still-stale
-        // half before this track has overwritten it, playing leftover
-        // bytes from an earlier track as noise. Zeroing the whole ring
-        // once per track, before filling it, means anywhere the reader
-        // might race ahead of the writer is silence instead of garbage.
-        // DMA is stopped here (previous iteration's `i2s.stop()`, or this
-        // is the very first track), so this is safe against concurrent access.
-        unsafe {
-            core::ptr::write_bytes(
-                core::ptr::addr_of_mut!(I2S_RING.0) as *mut u32,
-                0,
-                I2S_RING_WORDS,
-            );
-        }
+        // DMA stopped before every clear, including underrun recovery.
+        clear_ring();
 
         periodic_task!(
             handle = handle,
             interval_us = PLAYBACK_SERVICE_INTERVAL_US,
             {
-                if started && !underrun_recorded {
+                if generation != AUDIO_GENERATION.load(Ordering::Acquire) {
+                    break;
+                }
+                if pending.is_none() {
+                    pending = if started {
+                        AUDIO_QUEUE.try_receive().ok()
+                    } else {
+                        Some(AUDIO_QUEUE.receive().await)
+                    };
+                    pending_offset = 0;
+                }
+
+                if generation != AUDIO_GENERATION.load(Ordering::Acquire) {
+                    // A receive while rebuffering may have taken the new stream's
+                    // first chunk. Preserve it for the next outer iteration.
+                    if let Some(chunk) = pending.take()
+                        && chunk.generation == AUDIO_GENERATION.load(Ordering::Acquire)
+                    {
+                        carry = Some(chunk);
+                    }
+                    break;
+                }
+
+                if started {
                     let now = Instant::now();
                     let current_read = i2s.read_position(ring_base, I2S_RING_WORDS);
                     if dma_reader_crossed_writer(
@@ -343,63 +142,77 @@ async fn audio_playback_task_impl(
                         current_read,
                         write_position,
                         now.duration_since(last_read_at).as_micros(),
+                        I2S_RING_WORDS,
+                        AUDIO_SAMPLE_RATE,
                     ) {
-                        AUDIO_UNDERRUNS.fetch_add(1, Ordering::Relaxed);
-                        underrun_recorded = true;
+                        // End marker needs only a stop. Otherwise recover every
+                        // underrun, preserving the pending chunk and its offset.
+                        if pending.as_ref().is_some_and(|chunk| chunk.frames == 0) {
+                            // DMA may have prefetched the tail into PIO. Keep
+                            // those words playing while future reads see silence.
+                            silence_ring(0, I2S_RING_WORDS);
+                            Timer::after_micros((9 * 1_000_000u64).div_ceil(AUDIO_SAMPLE_RATE))
+                                .await;
+                        } else {
+                            AUDIO_UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+                        }
+                        stop_i2s(&mut i2s, handle).await;
+                        clear_ring();
+                        started = false;
+                        write_position = 0;
                     }
                     last_read_position = current_read;
                     last_read_at = now;
                 }
 
-                if pending.is_none() {
-                    pending = AUDIO_QUEUE.try_receive().ok();
-                    pending_offset = 0;
-                    if pending.is_some() {
-                        stall_ticks = 0;
-                    } else if started {
-                        stall_ticks += 1;
-                        if stall_ticks >= STALL_TICKS_LIMIT {
-                            defmt::warn!("Audio I2S producer stalled, resetting ring");
-                            break;
-                        }
-                    }
-                }
-
                 if let Some(chunk) = pending.as_ref() {
                     if chunk.frames == 0 {
-                        // Drain the tail before stopping — but the DMA's live
-                        // read position keeps advancing continuously (ENDLESS
-                        // mode) while this polls at a coarse 1ms interval
-                        // (~88 words per poll at 44.1kHz stereo). Waiting for
-                        // it to land on the *exact* `write_position` word can
-                        // step right over that one value forever — the ring
-                        // just keeps wrapping and replaying its last real
-                        // content for however long it takes to get lucky,
-                        // which is exactly the "last fraction of a second
-                        // loops for a few seconds" glitch. "Close enough"
-                        // (within one poll's worth of words) plus a hard cap
-                        // is robust to that; `i2s.stop()` aborts unconditionally
-                        // right after regardless of exactly where the DMA is.
-                        if started {
-                            const DRAIN_MARGIN: usize = 256;
-                            const DRAIN_TIMEOUT_TICKS: u32 = 200;
-                            let mut drain_ticks = 0u32;
-                            loop {
-                                let read_position = i2s.read_position(ring_base, I2S_RING_WORDS);
-                                let remaining = write_position.wrapping_sub(read_position)
-                                    & (I2S_RING_WORDS - 1);
-                                if remaining <= DRAIN_MARGIN {
-                                    break;
-                                }
-                                drain_ticks += 1;
-                                if drain_ticks >= DRAIN_TIMEOUT_TICKS {
-                                    defmt::warn!("Audio I2S drain wait timed out, stopping anyway");
-                                    break;
-                                }
-                                handle.update_stats();
-                                Timer::after_millis(1).await;
+                        let drain_start = Instant::now();
+                        // Measure before start: DMA can prefetch beyond a tiny
+                        // tail immediately, making modulo distance look nearly full.
+                        let read = if started {
+                            i2s.read_position(ring_base, I2S_RING_WORDS)
+                        } else {
+                            0
+                        };
+                        let remaining = write_position.wrapping_sub(read) & (I2S_RING_WORDS - 1);
+                        // Short streams/rebuffered tails may never reach the
+                        // normal half-ring startup threshold. Play them too.
+                        if !started && write_position > 0 {
+                            unsafe {
+                                i2s.start(
+                                    core::ptr::addr_of!(I2S_RING.0) as *const u32,
+                                    I2S_RING_WORDS,
+                                );
                             }
-                            Timer::after_millis(2).await;
+                            started = true;
+                        }
+                        if started {
+                            // Allow queued PIO FIFO words plus current shift register to drain.
+                            let drain_us =
+                                ((remaining as u64 + 9) * 1_000_000).div_ceil(AUDIO_SAMPLE_RATE);
+                            let deadline =
+                                drain_start + embassy_time::Duration::from_micros(drain_us);
+                            // Clear freed words throughout draining: a nearly full
+                            // tail plus FIFO time can exceed one DMA ring wrap.
+                            silence_ring(write_position, I2S_RING_WORDS - remaining);
+                            let mut cleared_to = read;
+                            while Instant::now() < deadline
+                                && generation == AUDIO_GENERATION.load(Ordering::Acquire)
+                            {
+                                let next = Instant::now()
+                                    + embassy_time::Duration::from_micros(
+                                        PLAYBACK_SERVICE_INTERVAL_US,
+                                    );
+                                Timer::at(next.min(deadline)).await;
+                                let read = i2s.read_position(ring_base, I2S_RING_WORDS);
+                                silence_ring(
+                                    cleared_to,
+                                    read.wrapping_sub(cleared_to) & (I2S_RING_WORDS - 1),
+                                );
+                                cleared_to = read;
+                                handle.update_stats();
+                            }
                         }
                         break;
                     }
@@ -457,18 +270,41 @@ async fn audio_playback_task_impl(
         );
 
         if started {
-            // Never clear or reuse ring while aborted DMA still reports
-            // BUSY. A delayed abort is recoverable; concurrent ring reuse is
-            // memory corruption.
-            let mut delayed_stop_recorded = false;
-            while !i2s.stop() {
-                if !delayed_stop_recorded {
-                    DMA_DELAYED_STOPS.fetch_add(1, Ordering::Relaxed);
-                    delayed_stop_recorded = true;
-                }
-                handle.update_stats();
-                Timer::after_millis(1).await;
-            }
+            stop_i2s(&mut i2s, handle).await;
         }
+    }
+}
+
+fn clear_ring() {
+    // Only playback task writes this ring, after stop_i2s acknowledges DMA idle.
+    unsafe {
+        core::ptr::write_bytes(
+            core::ptr::addr_of_mut!(I2S_RING.0) as *mut u32,
+            0,
+            I2S_RING_WORDS,
+        );
+    }
+}
+
+fn silence_ring(start: usize, words: usize) {
+    for offset in 0..words {
+        unsafe {
+            (core::ptr::addr_of_mut!(I2S_RING.0) as *mut u32)
+                .add((start + offset) & (I2S_RING_WORDS - 1))
+                .write(0);
+        }
+    }
+    core::sync::atomic::compiler_fence(Ordering::Release);
+}
+
+async fn stop_i2s(i2s: &mut PioI2sRing<'static, PIO1, 0>, handle: &'static TaskHandle) {
+    let mut delayed_stop_recorded = false;
+    while !i2s.stop() {
+        if !delayed_stop_recorded {
+            DMA_DELAYED_STOPS.fetch_add(1, Ordering::Relaxed);
+            delayed_stop_recorded = true;
+        }
+        handle.update_stats();
+        Timer::after_millis(1).await;
     }
 }
