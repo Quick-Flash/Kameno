@@ -11,6 +11,45 @@ use std::path::PathBuf;
 use std::{env, fs};
 
 fn main() {
+    if env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some() {
+        let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .parent()
+            .unwrap()
+            .to_owned();
+        let git = |args: &[&str]| -> Option<String> {
+            let output = std::process::Command::new("git")
+                .arg("-c")
+                .arg(format!(
+                    "safe.directory={}",
+                    root.to_string_lossy().replace('\\', "/")
+                ))
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .ok()?;
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        };
+        println!(
+            "cargo:rustc-env=SUPREN_BUILD_REV={}",
+            git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into())
+        );
+        let dirty = git(&["status", "--porcelain"])
+            .map(|s| if s.is_empty() { "false" } else { "true" })
+            .unwrap_or("unknown");
+        println!("cargo:rustc-env=SUPREN_BUILD_DIRTY={dirty}");
+        println!(
+            "cargo:rustc-env=SUPREN_BUILD_PROFILE={}",
+            env::var("PROFILE").unwrap_or_default()
+        );
+        println!(
+            "cargo:rustc-env=SUPREN_BUILD_OPT={}",
+            env::var("OPT_LEVEL").unwrap_or_default()
+        );
+    }
+
     let out = &PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
     // Parse memory.x to extract memory regions

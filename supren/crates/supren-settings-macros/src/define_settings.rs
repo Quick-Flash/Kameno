@@ -1509,8 +1509,8 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
 
         let accessor_name = format_ident!("get_cached_{}", cache_field);
         bridge_accessor_items.push(quote! {
-            pub fn #accessor_name() -> &'static $crate::#ty {
-                &crate::tasks::storage::get_cached_app_cache().#cache_field
+            pub fn #accessor_name() -> $crate::#ty {
+                crate::tasks::storage::read_cached(|cache| cache.#cache_field)
             }
         });
 
@@ -1522,7 +1522,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                     F: FnOnce(&mut $crate::#ty),
                 {
                     crate::tasks::storage::update_and_queue_entity(
-                        supren_protocol::storage::entity_key::<$crate::#ty>(None),
+                        |_| supren_protocol::storage::entity_key::<$crate::#ty>(None),
                         |cache| cache.#field_name,
                         |cache, val| { cache.#field_name = val; },
                         updater,
@@ -1547,10 +1547,8 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                 where
                     F: FnOnce(&mut $crate::#ty),
                 {
-                    let __instance = crate::tasks::storage::get_cached_app_cache()
-                        ._selection.#field_name as usize;
                     crate::tasks::storage::update_and_queue_entity(
-                        supren_protocol::storage::entity_key::<$crate::#ty>(Some(__instance)),
+                        |cache| supren_protocol::storage::entity_key::<$crate::#ty>(Some(cache._selection.#field_name as usize)),
                         |cache| cache.#cache_field,
                         |cache, val| { cache.#cache_field = val; },
                         updater,
@@ -1575,8 +1573,8 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     // Accessor and dispatch for _SelectionState.
     // Writing a _SelectionState field triggers set_active_<entry_name>.
     bridge_accessor_items.push(quote! {
-        pub fn get_cached__selection() -> &'static $crate::_SelectionState {
-            &crate::tasks::storage::get_cached_app_cache()._selection
+        pub fn get_cached__selection() -> $crate::_SelectionState {
+            crate::tasks::storage::read_cached(|cache| cache._selection)
         }
     });
     // _selection must be loaded FIRST — multi-instance entries use it to pick their active slot.
@@ -1622,18 +1620,17 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
 
         if !is_multi {
             bridge_reset_write_stmts.push(quote! {
-                crate::tasks::storage::try_queue_flash_write(
+                __batch.push(
                     supren_protocol::storage::entity_key::<$crate::#ty>(None),
                     &__default_core.#field_name,
                 )?;
             });
         } else {
-            // Use _selection to find the currently active instance
+            // Reset the default selected instance so cache and persisted selection agree.
             bridge_reset_write_stmts.push(quote! {
                 {
-                    let __reset_idx = crate::tasks::storage::get_cached_app_cache()
-                        ._selection.#field_name as usize;
-                    crate::tasks::storage::try_queue_flash_write(
+                    let __reset_idx = __default_core._selection.#field_name as usize;
+                    __batch.push(
                         supren_protocol::storage::entity_key::<$crate::#ty>(Some(__reset_idx)),
                         &__default_core.#cache_field,
                     )?;
@@ -1643,7 +1640,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
     }
     // Also reset _SelectionState itself
     bridge_reset_write_stmts.push(quote! {
-        crate::tasks::storage::try_queue_flash_write(
+        __batch.push(
             supren_protocol::storage::entity_key::<$crate::_SelectionState>(None),
             &__default_core._selection,
         )?;
@@ -1668,39 +1665,20 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                 {
                     return Err(StorageError::InvalidProfileIndex);
                 }
-                if crate::tasks::storage::flash_queue_len() + 2
-                    > crate::tasks::storage::FLASH_QUEUE_CAPACITY
-                {
-                    return Err(StorageError::QueueFull);
-                }
-                let __old_index;
-                let __old_val;
-                {
-                    let __snap = crate::tasks::storage::get_cached_app_cache();
-                    __old_index = __snap._selection.#field_name as usize;
-                    __old_val = __snap.#cache_field;
-                }
+                let __mutation = crate::tasks::storage::StorageMutation::new().await;
+                let mut __cache = crate::tasks::storage::get_cached_app_cache();
+                if __cache._selection.#field_name == new_index { return Ok(()); }
+                crate::tasks::storage::wait_for_flash_queue_empty().await?;
                 let __new_val = crate::tasks::storage::load_value::<$crate::#ty>(
-                    supren_protocol::storage::entity_key::<$crate::#ty>(
-                        Some(new_index as usize)
-                    )
+                    supren_protocol::storage::entity_key::<$crate::#ty>(Some(new_index as usize))
                 ).await.unwrap_or_default().validate();
-                let mut __new_core = crate::tasks::storage::get_cached_app_cache().core;
-                __new_core._selection.#field_name = new_index;
-                __new_core.#cache_field = __new_val;
-                crate::tasks::storage::update_cache_with_data(AppCache {
-                    core: __new_core,
-                    $($ext_fields_snapshot)*
-                }).await;
-                // Save the old instance back to flash, then persist the updated selection state.
-                crate::tasks::storage::try_queue_flash_write(
-                    supren_protocol::storage::entity_key::<$crate::#ty>(Some(__old_index)),
-                    &__old_val,
-                )?;
+                __cache._selection.#field_name = new_index;
+                __cache.#cache_field = __new_val;
                 crate::tasks::storage::try_queue_flash_write(
                     supren_protocol::storage::entity_key::<$crate::_SelectionState>(None),
-                    &__new_core._selection,
+                    &__cache._selection,
                 )?;
+                __mutation.replace(__cache);
                 Ok(())
             }
         });
@@ -1838,17 +1816,20 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                     -> crate::tasks::storage::StorageResult<()>
                 {
                     use crate::tasks::storage::StorageError;
+                    let __mutation = crate::tasks::storage::StorageMutation::new().await;
                     if crate::tasks::storage::flash_queue_len() + #reset_count_lit
                         > crate::tasks::storage::FLASH_QUEUE_CAPACITY
                     {
                         return Err(StorageError::QueueFull);
                     }
                     let __default_core = $crate::AppCache::default();
+                    let mut __batch = crate::tasks::storage::FlashBatch::new();
                     #(#bridge_reset_write_stmts)*
-                    crate::tasks::storage::update_cache_with_data(AppCache {
+                    __batch.commit()?;
+                    __mutation.replace(AppCache {
                         core: __default_core,
                         $($ext_fields_snapshot)*
-                    }).await;
+                    });
                     Ok(())
                 }
             };
@@ -1899,7 +1880,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         let ty_name = entry.ty.segments.last().unwrap().ident.to_string();
         let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
         let apply_fn = format_ident!("apply_{}_setting", field_name);
-        let update_fn = format_ident!("update_and_queue_{}", field_name);
+        let cache_field = format_ident!("active_{}", field_name);
 
         set_instance_arms.push(quote! {
             if $group == $crate::#entity_group_const {
@@ -1907,17 +1888,19 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                 if __idx >= <$crate::#ty as supren_protocol::storage::StorageEntity>::INSTANCE_COUNT {
                     return Err(crate::tasks::storage::StorageError::InvalidProfileIndex);
                 }
+                let __mutation = crate::tasks::storage::StorageMutation::new().await;
+                crate::tasks::storage::wait_for_flash_queue_empty().await?;
+                let mut __cache = crate::tasks::storage::get_cached_app_cache();
                 let __key = supren_protocol::storage::entity_key::<$crate::#ty>(Some(__idx));
-                let mut __entity = crate::tasks::storage::load_value::<$crate::#ty>(__key)
-                    .await
-                    .unwrap_or_default()
-                    .validate();
+                let __active = __idx == __cache._selection.#field_name as usize;
+                let mut __entity = if __active { __cache.#cache_field } else {
+                    crate::tasks::storage::load_value::<$crate::#ty>(__key).await.unwrap_or_default().validate()
+                };
                 $crate::#apply_fn($id, $bytes, &mut __entity);
                 crate::tasks::storage::try_queue_flash_write(__key, &__entity)?;
-                let __active_idx = crate::tasks::storage::get_cached_app_cache()
-                    ._selection.#field_name as usize;
-                if __idx == __active_idx {
-                    #update_fn(|__p| *__p = __entity).await.ok();
+                if __active {
+                    __cache.#cache_field = __entity;
+                    __mutation.replace(__cache);
                 }
                 return Ok(());
             }

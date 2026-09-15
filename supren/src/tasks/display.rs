@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::boards::{
-    all_setting_descriptors, dispatch_apply_setting, dispatch_get, get_cached_active_profiles,
-    get_cached_global_settings, get_cached_hardware_settings, load_instance_into_cache,
+    all_setting_descriptors, dispatch_apply_setting, dispatch_get, load_instance_into_cache,
     update_and_queue_hardware_settings,
 };
 use crate::driver::pio_spi::PioDisplay;
@@ -121,19 +120,20 @@ async fn display_task_impl(
     let mut game_data_loaded = false;
 
     let mut last_cache_version = CACHE_UPDATE_COUNT.load(Ordering::Relaxed);
-    let mut settings = get_cached_global_settings();
+    let snapshot = get_cached_app_cache();
+    let mut settings = snapshot.global_settings;
     backlight.set_config(&backlight_config(settings.backlight));
-    let hw = get_cached_hardware_settings();
+    let hw = snapshot.hardware_settings;
     let hw_bytes = unsafe {
         core::slice::from_raw_parts(
-            core::ptr::from_ref(hw) as *const u8,
-            core::mem::size_of_val(hw),
+            core::ptr::from_ref(&hw) as *const u8,
+            core::mem::size_of_val(&hw),
         )
     };
     renderer.update_hardware_snapshot(hw_bytes);
     renderer.set_calibration_center(hw.io_config.ui.center);
-    let active_idx = get_cached_app_cache()._selection.profiles;
-    renderer.update_settings_snapshot(*settings, *get_cached_active_profiles(), active_idx);
+    let active_idx = snapshot._selection.profiles;
+    renderer.update_settings_snapshot(settings, snapshot.active_profiles, active_idx);
     let mut frame_interval =
         embassy_time::Duration::from_micros(looprate_to_interval_us(settings.target_fps as u32));
     let mut next_deadline = embassy_time::Instant::now() + frame_interval;
@@ -282,7 +282,7 @@ async fn display_task_impl(
         if renderer.take_profile_names_request() {
             let mut names = [[0u8; 16]; NUM_PROFILES];
             for (idx, name) in names.iter_mut().enumerate() {
-                let mut temp_cache = *get_cached_app_cache();
+                let mut temp_cache = get_cached_app_cache();
                 temp_cache.active_profiles = supren_core::settings::Profile::const_default();
                 load_instance_into_cache(PROFILES_ENTITY_GROUP, idx, &mut temp_cache).await;
                 if let Some(EntityValue::Bytes(b)) =
@@ -336,7 +336,8 @@ async fn display_task_impl(
         let cache_changed = current_version != last_cache_version;
         if cache_changed {
             last_cache_version = current_version;
-            let new_settings = get_cached_global_settings();
+            let snapshot = get_cached_app_cache();
+            let new_settings = snapshot.global_settings;
             if new_settings.target_fps != settings.target_fps {
                 frame_interval = embassy_time::Duration::from_micros(looprate_to_interval_us(
                     new_settings.target_fps as u32,
@@ -347,19 +348,19 @@ async fn display_task_impl(
                 backlight.set_config(&backlight_config(new_settings.backlight));
             }
             settings = new_settings;
-            let new_hw = get_cached_hardware_settings();
+            let new_hw = snapshot.hardware_settings;
             let new_hw_bytes = unsafe {
                 core::slice::from_raw_parts(
-                    core::ptr::from_ref(new_hw) as *const u8,
-                    core::mem::size_of_val(new_hw),
+                    core::ptr::from_ref(&new_hw) as *const u8,
+                    core::mem::size_of_val(&new_hw),
                 )
             };
             renderer.update_hardware_snapshot(new_hw_bytes);
             renderer.set_calibration_center(new_hw.io_config.ui.center);
-            let new_active_idx = get_cached_app_cache()._selection.profiles;
+            let new_active_idx = snapshot._selection.profiles;
             renderer.update_settings_snapshot(
-                *new_settings,
-                *get_cached_active_profiles(),
+                new_settings,
+                snapshot.active_profiles,
                 new_active_idx,
             );
         }

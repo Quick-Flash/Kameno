@@ -9,6 +9,7 @@ default = ["board-feather-rp2350"]
 board-feather-rp2350 = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []
+diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode"]
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }

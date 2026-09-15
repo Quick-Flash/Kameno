@@ -81,17 +81,16 @@ Settings are defined **once** using `define_settings!` in `supren-core/src/setti
 
 Flash storage uses the `sequential-storage` crate (key-value map in `PERSISTENT_FLASH`, last 16 KB of 8 MB flash). Layout is parsed from `supren/memory.x` by `build.rs`, which emits `storage_config.rs`.
 
-### AppCache (Double-Buffer)
+### AppCache (Owned Snapshots)
 
-`storage.rs` maintains two static `AppCache` buffers (A and B) with an atomic pointer swap. Writers hold `StorageMutation`, write to the inactive buffer, then atomically swap. Readers (any core) call `get_cached_app_cache()` and receive a by-value snapshot, so no lock is needed on the read path and no borrowed cache reference can outlive a buffer reuse.
+`tasks/storage.rs` holds one `AppCache` behind a short cross-core blocking mutex. Readers copy full snapshots or selected fields; references never escape the lock. `StorageMutation` separately serializes asynchronous writers across the complete read/modify/queue/publish transaction. No flash I/O runs while the blocking cache lock is held.
 
-`CACHE_UPDATE_COUNT` is atomically incremented on every write. Tasks that need to react to settings changes (display, dfplayer) poll this counter.
+`CACHE_UPDATE_COUNT` increments after publication. Display uses one coherent snapshot for settings, active profile, and selection.
 
-The cache is updated via:
-- `refresh_cache()` — full reload from flash
-- `update_and_store_global_settings(|s| { ... })` — modify + persist + cache update
-- `update_and_store_active_profile(|p| { ... })` — modify + persist + cache update
-- `set_active_profile(index)` — atomic profile switch (saves old, loads new, single cache swap)
+- `refresh_cache()` loads persisted values during initialization.
+- `update_and_queue_global_settings` and `update_and_queue_profiles` enqueue before publishing; rejection leaves cache unchanged.
+- `set_active_profiles` waits for accepted writes, loads destination, then queues selection and publishes under the mutation guard.
+- Flash sync counts queued and in-flight writes. Failed writes remain reported until reboot; empty queue alone is not durable completion.
 
 ### USB Protocol
 

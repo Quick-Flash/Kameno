@@ -349,7 +349,7 @@ pub trait AppDispatch {
             .is_some_and(|d| d.data_type() != DataType::Bytes)
     }
     /// Flush pending writes and return current queue depth.
-    async fn sync(&mut self) -> u8;
+    async fn sync(&mut self) -> Result<u8, ErrorCode>;
     /// Reset all settings to factory defaults.
     async fn reset_all(&mut self) -> Result<(), ()>;
     /// Like `get` but limited to 8 bytes — suitable for subscription event polling.

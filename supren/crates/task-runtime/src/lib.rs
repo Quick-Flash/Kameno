@@ -9,3 +9,6 @@ pub mod linker;
 pub mod macros;
 pub mod task_handle;
 pub mod trace;
+
+#[cfg(any(feature = "diagnostics", test))]
+mod diagnostics;

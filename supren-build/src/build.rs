@@ -126,10 +126,67 @@ where
     Ok(())
 }
 
+fn diagnostics_enabled() -> bool {
+    std::env::var("SUPREN_DIAGNOSTICS").is_ok_and(|value| value == "1")
+}
+
+fn diagnostic_features(features: &str, enabled: bool) -> Result<String, DynError> {
+    if !enabled {
+        return Ok(features.to_owned());
+    }
+    if !features
+        .split(',')
+        .any(|f| matches!(f, "defmt-rtt-transport" | "defmt-over-usb"))
+    {
+        return Err(
+            "SUPREN_DIAGNOSTICS=1 requires SUPREN_DEFMT_TRANSPORT=defmt-rtt or defmt-over-usb"
+                .into(),
+        );
+    }
+    Ok(format!("{features},diagnostics"))
+}
+
 pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), DynError> {
     let transport = std::env::var("SUPREN_DEFMT_TRANSPORT").unwrap_or_default();
+    build_with_options(
+        project_root,
+        release,
+        features,
+        &transport,
+        diagnostics_enabled(),
+    )
+}
 
-    let features = match transport.as_str() {
+/// Build release diagnostics for RTT without changing process environment.
+pub fn build_diagnostics(project_root: &Path) -> Result<(), DynError> {
+    build_with_options(
+        project_root,
+        true,
+        "board-feather-rp2350",
+        "defmt-rtt",
+        true,
+    )
+}
+
+/// Build release diagnostics for the existing USB log transport.
+pub fn build_diagnostics_usb(project_root: &Path) -> Result<(), DynError> {
+    build_with_options(
+        project_root,
+        true,
+        "board-feather-rp2350",
+        "defmt-over-usb",
+        true,
+    )
+}
+
+fn build_with_options(
+    project_root: &Path,
+    release: bool,
+    features: &str,
+    transport: &str,
+    diagnostics: bool,
+) -> Result<(), DynError> {
+    let features = match transport {
         "defmt-over-usb" if !features.contains("defmt-over-usb") => {
             format!("{},defmt-over-usb", features)
         }
@@ -138,6 +195,8 @@ pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), D
         }
         _ => features.to_string(),
     };
+
+    let features = diagnostic_features(&features, diagnostics)?;
 
     let mut build_args = vec![
         "build".to_string(),
@@ -165,7 +224,7 @@ pub fn build(project_root: &Path, release: bool, features: &str) -> Result<(), D
     }
 
     // defmt 1.0 defaults to Error-only when DEFMT_LOG is unset; info!/debug!/trace! compile
-    // to no-ops. Set trace level so all log calls are compiled in when defmt is active.
+    // to no-ops. Enable info reports without enabling hot-path trace logging.
     let env_vars: &[(&str, &str)] = if !transport.is_empty() {
         &[("DEFMT_LOG", "info")]
     } else {
@@ -230,6 +289,19 @@ fn require_probe_rs_031(project_root: &Path) -> Result<(), DynError> {
 /// Flashes over SWD and attaches an RTT session through probe-rs 0.31.0.
 /// Version 0.32.x loses SWD partway through this 2+ MiB RP235x image.
 pub fn run_probe(project_root: &Path, release: bool) -> Result<(), DynError> {
+    run_probe_with_options(project_root, release, diagnostics_enabled())
+}
+
+/// Flash release diagnostic firmware and start RTT capture.
+pub fn run_diagnostics(project_root: &Path) -> Result<(), DynError> {
+    run_probe_with_options(project_root, true, true)
+}
+
+fn run_probe_with_options(
+    project_root: &Path,
+    release: bool,
+    diagnostics: bool,
+) -> Result<(), DynError> {
     require_probe_rs_031(project_root)?;
 
     let mut run_args = vec![
@@ -242,7 +314,7 @@ pub fn run_probe(project_root: &Path, release: bool) -> Result<(), DynError> {
         TARGET_TRIPLE.to_string(),
         "--no-default-features".to_string(),
         "--features".to_string(),
-        "board-feather-rp2350,defmt-rtt-transport".to_string(),
+        diagnostic_features("board-feather-rp2350,defmt-rtt-transport", diagnostics)?,
     ];
     if release {
         run_args.push("--profile".to_string());
@@ -409,9 +481,12 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
     for (label, features) in &[
         (
             "defmt-rtt-transport",
-            "board-feather-rp2350,defmt-rtt-transport",
+            "board-feather-rp2350,defmt-rtt-transport,diagnostics",
         ),
-        ("defmt-over-usb", "board-feather-rp2350,defmt-over-usb"),
+        (
+            "defmt-over-usb",
+            "board-feather-rp2350,defmt-over-usb,diagnostics",
+        ),
     ] {
         println!("🧹 Running Clippy on supren (embedded) with {}...", label);
         run_command(
@@ -544,6 +619,24 @@ pub fn fmt(project_root: &Path) -> Result<(), DynError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_are_opt_in_and_require_a_transport() {
+        assert_eq!(
+            diagnostic_features("board-feather-rp2350", false).unwrap(),
+            "board-feather-rp2350"
+        );
+        assert!(diagnostic_features("board-feather-rp2350", true).is_err());
+        assert_eq!(
+            diagnostic_features("board-feather-rp2350,defmt-rtt-transport", true).unwrap(),
+            "board-feather-rp2350,defmt-rtt-transport,diagnostics"
+        );
+        assert!(
+            diagnostic_features("defmt-over-usb", true)
+                .unwrap()
+                .ends_with(",diagnostics")
+        );
+    }
 
     #[test]
     fn test_target_triple_constant() {

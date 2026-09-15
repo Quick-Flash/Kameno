@@ -10,6 +10,8 @@ mod boards;
 mod boot_config;
 mod bus;
 mod cpu_telem;
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
 mod driver;
 mod panic_handler;
 mod pin_pool;

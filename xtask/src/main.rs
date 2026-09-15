@@ -7,8 +7,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use supren_build::{
-    DynError, analyze, build, build_gui, check_gui, check_licenses, clean, clean_firmware, clippy,
-    deploy, fmt, run_gui, run_probe, test,
+    DynError, analyze, build, build_diagnostics, build_diagnostics_usb, build_gui, check_gui,
+    check_licenses, clean, clean_firmware, clippy, deploy, fmt, run_diagnostics, run_gui,
+    run_probe, test,
 };
 
 fn main() {
@@ -187,6 +188,21 @@ const TASKS: &[Task] = &[
         command: "deploy",
         label: "Deploy only",
         handler: deploy,
+    },
+    Task {
+        command: "diagnostics",
+        label: "Diagnostics: flash release + capture RTT",
+        handler: run_diagnostics,
+    },
+    Task {
+        command: "build-diagnostics",
+        label: "Diagnostics: build release for RTT (no flash)",
+        handler: build_diagnostics,
+    },
+    Task {
+        command: "build-diagnostics-usb",
+        label: "Diagnostics: build release for USB logging (no flash)",
+        handler: build_diagnostics_usb,
     },
     Task {
         command: "run-probe-debug",

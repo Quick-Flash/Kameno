@@ -54,7 +54,7 @@ impl AppDispatch for SuprenApp {
     }
 
     fn get(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
-        dispatch_get(id, get_cached_app_cache()).map(|v| v.to_bytes(buf))
+        dispatch_get(id, &get_cached_app_cache()).map(|v| v.to_bytes(buf))
     }
 
     fn get_default(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
@@ -88,9 +88,11 @@ impl AppDispatch for SuprenApp {
             .is_some_and(|d| d.data_type() != DataType::Bytes)
     }
 
-    async fn sync(&mut self) -> u8 {
-        wait_for_flash_queue_empty().await;
-        flash_queue_len() as u8
+    async fn sync(&mut self) -> Result<u8, ErrorCode> {
+        wait_for_flash_queue_empty()
+            .await
+            .map_err(storage_err_to_code)?;
+        Ok(flash_queue_len() as u8)
     }
 
     async fn reset_all(&mut self) -> Result<(), ()> {
@@ -126,7 +128,7 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
     use heapless::Vec as HVec;
 
     let descriptors = all_setting_descriptors();
-    let base_cache = *get_cached_app_cache();
+    let base_cache = get_cached_app_cache();
 
     let mut groups: HVec<u8, 8> = HVec::new();
     for desc in descriptors {

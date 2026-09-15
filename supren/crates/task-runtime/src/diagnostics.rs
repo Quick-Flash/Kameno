@@ -1,0 +1,155 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+#![cfg_attr(not(target_os = "none"), allow(dead_code))]
+
+//! Five-second aggregation of existing samples. No additions to trace hooks.
+use crate::task_handle::TaskStatsSnapshot;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TaskWindow {
+    pub ticks: u64,
+    pub iterations: u64,
+    pub missed: u64,
+    pub max_poll: u32,
+    pub max_late: u32,
+    pub migrations: u64,
+}
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CoreWindow {
+    pub task: u64,
+    pub scheduler: u64,
+}
+pub(crate) struct Window<const TASKS: usize, const CORES: usize> {
+    pub ticks: u64,
+    pub tasks: [TaskWindow; TASKS],
+    pub cores: [CoreWindow; CORES],
+}
+pub(crate) fn permille(ticks: u64, window: u64) -> u64 {
+    ticks.saturating_mul(1000) / window.max(1)
+}
+impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
+    pub fn new() -> Self {
+        Self {
+            ticks: 0,
+            tasks: [TaskWindow::default(); TASKS],
+            cores: [CoreWindow::default(); CORES],
+        }
+    }
+    pub fn task(&mut self, index: usize, sample: &TaskStatsSnapshot) {
+        let task = &mut self.tasks[index];
+        task.ticks += u64::from(sample.total_runtime_ticks);
+        task.iterations += u64::from(sample.run_count);
+        task.missed += u64::from(sample.missed_deadlines);
+        task.max_poll = task.max_poll.max(sample.max_poll_ticks);
+        task.max_late = task.max_late.max(sample.max_lateness_ticks);
+        task.migrations += u64::from(sample.migrations);
+    }
+    pub fn core(&mut self, index: usize, task: u32, scheduler: u32) {
+        self.cores[index].task += u64::from(task);
+        self.cores[index].scheduler += u64::from(scheduler);
+    }
+    pub fn advance(&mut self, ticks: u32) -> bool {
+        self.ticks += u64::from(ticks);
+        self.ticks >= embassy_time::Duration::from_secs(5).as_ticks()
+    }
+
+    #[cfg(target_os = "none")]
+    pub async fn emit(&self, seq: u32) {
+        use embassy_time::{Duration, Instant, Timer};
+        let started = Instant::now();
+        defmt::info!(
+            "DIAG begin v=1 seq={} window_us={} tasks={} cores={} cpu_scale=1000",
+            seq,
+            Duration::from_ticks(self.ticks).as_micros(),
+            TASKS,
+            CORES
+        );
+        Timer::after_millis(1).await;
+        unsafe extern "Rust" {
+            fn __supren_diag_context(seq: u32);
+        }
+        unsafe {
+            __supren_diag_context(seq);
+        }
+        for (index, core) in self.cores.iter().enumerate() {
+            Timer::after_millis(1).await;
+            defmt::info!(
+                "DIAG core seq={} id={} task_pm={} scheduler_pm={}",
+                seq,
+                index,
+                permille(core.task, self.ticks),
+                permille(core.scheduler, self.ticks)
+            );
+        }
+        for (index, task) in self.tasks.iter().enumerate() {
+            Timer::after_millis(1).await;
+            let name = crate::linker::all_task_handles()[index].name;
+            defmt::info!(
+                "DIAG task seq={} name={} cpu_pm={} iterations={} max_poll_us={} missed={} max_late_us={} migrations={}",
+                seq,
+                name,
+                permille(task.ticks, self.ticks),
+                task.iterations,
+                Duration::from_ticks(u64::from(task.max_poll)).as_micros(),
+                task.missed,
+                Duration::from_ticks(u64::from(task.max_late)).as_micros(),
+                task.migrations
+            );
+        }
+        Timer::after_millis(1).await;
+        defmt::info!(
+            "DIAG end seq={} emit_wall_us={}",
+            seq,
+            started.elapsed().as_micros()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aggregates_raw_counts_over_unequal_intervals_without_averaging_percentages() {
+        let mut window = Window::<1, 1>::new();
+        let mut sample = TaskStatsSnapshot {
+            total_runtime_ticks: 100,
+            runtime_ticks_by_core: [100, 0, 0, 0],
+            run_count: 3,
+            max_runtime_ticks: 0,
+            min_runtime_ticks: 0,
+            missed_deadlines: 1,
+            max_lateness_ticks: 8,
+            max_poll_ticks: 20,
+            migrations: 2,
+        };
+        window.task(0, &sample);
+        window.core(0, 100, 10);
+        window.advance(1000);
+        sample.total_runtime_ticks = 600;
+        sample.max_poll_ticks = 12;
+        sample.max_lateness_ticks = 30;
+        window.task(0, &sample);
+        window.core(0, 600, 40);
+        window.advance(2000);
+        assert_eq!(permille(window.tasks[0].ticks, window.ticks), 233);
+        assert_eq!(window.tasks[0].iterations, 6);
+        assert_eq!(window.tasks[0].max_poll, 20);
+        assert_eq!(window.tasks[0].max_late, 30);
+        assert_eq!(window.tasks[0].missed, 2);
+        assert_eq!(window.tasks[0].migrations, 4);
+        assert_eq!(window.cores[0].task, 700);
+        assert_eq!(window.cores[0].scheduler, 50);
+    }
+    #[test]
+    fn uses_elapsed_time_and_preserves_over_accounting_evidence() {
+        let mut window = Window::<0, 0>::new();
+        let second = embassy_time::Duration::from_secs(1).as_ticks() as u32;
+        assert!(!window.advance(2 * second));
+        assert!(window.advance(4 * second));
+        assert_eq!(window.ticks, u64::from(6 * second));
+        assert_eq!(permille(120, 100), 1200);
+        assert_eq!(permille(0, 0), 0);
+    }
+}

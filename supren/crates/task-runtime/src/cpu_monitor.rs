@@ -154,6 +154,10 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
     // SAFETY: generated task wrapper requires complete future to be Send.
     unsafe { embassy_executor::raw::release_boot_pin().await };
 
+    #[cfg(feature = "diagnostics")]
+    let mut diagnostic_window = crate::diagnostics::Window::<TASKS, CORES>::new();
+    #[cfg(all(feature = "diagnostics", target_os = "none"))]
+    let mut diagnostic_seq = 0u32;
     let mut last_start_time = Instant::now();
     let report_ticks = Duration::from_micros(report_interval_usecs)
         .as_ticks()
@@ -172,6 +176,8 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
         let task_stats_array: [TaskCpuStats; TASKS] = from_fn(|task| {
             let task_handle = all_task_handles()[task];
             let stats = task_handle.stats.take_and_reset();
+            #[cfg(feature = "diagnostics")]
+            diagnostic_window.task(task, &stats);
 
             let cpu_percent = (stats.total_runtime_ticks as f32 / period_ticks as f32) * 100.0;
             let avg_runtime_ticks = stats
@@ -207,6 +213,8 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
             let scheduler_total = crate::trace::scheduler_overhead_total_for_core(core as u8);
             let scheduler_overhead_ticks = scheduler_total.wrapping_sub(last_scheduler_ticks[core]);
             last_scheduler_ticks[core] = scheduler_total;
+            #[cfg(feature = "diagnostics")]
+            diagnostic_window.core(core, total_core_run_ticks[core], scheduler_overhead_ticks);
             let active_ticks = total_core_run_ticks[core].saturating_add(scheduler_overhead_ticks);
             let total_cpu_percent = (active_ticks as f32 / period_ticks as f32) * 100.0;
             let non_task_ticks = period_ticks.saturating_sub(active_ticks);
@@ -245,6 +253,12 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
             task_stats: task_stats_array,
             executor_stats: executor_array,
         });
+        #[cfg(all(feature = "diagnostics", target_os = "none"))]
+        if diagnostic_window.advance(period_ticks) {
+            diagnostic_seq = diagnostic_seq.wrapping_add(1);
+            diagnostic_window.emit(diagnostic_seq).await;
+            diagnostic_window = crate::diagnostics::Window::new();
+        }
     });
 }
 

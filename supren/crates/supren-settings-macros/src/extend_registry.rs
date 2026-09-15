@@ -404,8 +404,8 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
 
         let ext_accessor_name = format_ident!("get_cached_{}", ext_cache_field);
         ext_accessor_fns.push(quote! {
-            pub fn #ext_accessor_name() -> &'static #ty {
-                &crate::tasks::storage::get_cached_app_cache().#ext_cache_field
+            pub fn #ext_accessor_name() -> #ty {
+                crate::tasks::storage::read_cached(|cache| cache.#ext_cache_field)
             }
         });
 
@@ -451,7 +451,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
                     F: FnOnce(&mut #ty),
                 {
                     crate::tasks::storage::update_and_queue_entity(
-                        supren_protocol::storage::entity_key::<#ty>(None),
+                        |_| supren_protocol::storage::entity_key::<#ty>(None),
                         |cache| cache.#field_name,
                         |cache, val| { cache.#field_name = val; },
                         updater,
@@ -775,13 +775,14 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
     // refresh_cache: load all entities and build the full AppCache
     let refresh_cache_fn = quote! {
         pub async fn refresh_cache() {
+            let __mutation = crate::tasks::storage::StorageMutation::new().await;
             let __core = #base_crate::__supren_load_core!();
             #(#ext_load_blocks)*
             let __new_cache = AppCache {
                 core: __core,
                 #(#ext_cache_field_names),*
             };
-            crate::tasks::storage::update_cache_with_data(__new_cache).await;
+            __mutation.replace(__new_cache);
         }
     };
 

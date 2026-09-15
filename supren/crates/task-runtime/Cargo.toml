@@ -18,3 +18,4 @@ critical-section = { workspace = true, features = ["std"] }
 
 [features]
 default = []
+diagnostics = []

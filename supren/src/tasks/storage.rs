@@ -8,7 +8,6 @@ use embassy_rp::flash::{Async, Flash};
 use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use postcard::{from_bytes, to_slice};
 use sequential_storage::{
@@ -74,28 +73,26 @@ pub type StorageFlash = Flash<'static, FLASH, Async, { FLASH_SIZE }>;
 pub type StorageMap = MapStorage<u16, StorageFlash, NoCache>;
 pub static STORAGE: Mutex<CriticalSectionRawMutex, Option<StorageMap>> = Mutex::new(None);
 
-// --- CACHING & SYNCHRONIZATION GLOBALS (Double Buffer) ---
-
-static mut CACHE_BUFFER_A: AppCache = AppCache::const_default();
-static mut CACHE_BUFFER_B: AppCache = AppCache::const_default();
-
-// Atomic pointer to the currently active cache buffer.
-pub static ACTIVE_CACHE_PTR: AtomicUsize = AtomicUsize::new(0);
-
-// Mutex used by the writer (storage task) to safely update the cache across both cores.
-static WRITE_MUTEX: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
-
-// Atomic counter to track when the cache is updated.
+// Readers copy under a short cross-core lock; no reference escapes publication.
+static CACHE: super::settings_state::SettingsState<AppCache> =
+    super::settings_state::SettingsState::new(AppCache::const_default());
 pub static CACHE_UPDATE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-// --- FLASH WRITE QUEUE ---
-// All persistent writes are offloaded here so the USB task never blocks on flash I/O.
-//
-// SINGLE-WRITER INVARIANT: only one task must call update_cache* / update_and_queue_* /
-// set_active_profile at a time. WRITE_MUTEX serialises the double-buffer swap, but a reader
-// that obtained a &'static AppCache pointer can race with a subsequent update_cache call that
-// reuses the same buffer. The caller must snapshot the cache (copy it to the stack) before
-// any await point to avoid holding a reference across a potential buffer reuse.
+/// Serializes complete settings transactions, including awaited profile loads.
+pub struct StorageMutation {
+    guard: super::settings_state::Mutation<'static, AppCache>,
+}
+impl StorageMutation {
+    pub async fn new() -> Self {
+        Self {
+            guard: CACHE.lock().await,
+        }
+    }
+    pub fn replace(&self, cache: AppCache) {
+        self.guard.replace(cache);
+        CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Release);
+    }
+}
 
 struct FlashRequest {
     key: u16,
@@ -129,8 +126,8 @@ impl FlashRequest {
 }
 
 const FLASH_QUEUE_DEPTH: usize = 8;
-static FLASH_QUEUE: Channel<CriticalSectionRawMutex, FlashRequest, FLASH_QUEUE_DEPTH> =
-    Channel::new();
+static FLASH_QUEUE: super::settings_state::WriteQueue<FlashRequest, FLASH_QUEUE_DEPTH> =
+    super::settings_state::WriteQueue::new();
 
 pub async fn run_storage_task(handle: &'static TaskHandle) {
     // sequential-storage future is not Send. Keep task boot-pinned.
@@ -138,9 +135,11 @@ pub async fn run_storage_task(handle: &'static TaskHandle) {
     use task_runtime::event_task;
     event_task!(handle = handle, {
         let req = FLASH_QUEUE.receive().await;
-        if store_raw(req.key, &req.data[..req.len]).await.is_err() {
+        let result = store_raw(req.key, &req.data[..req.len]).await;
+        if result.is_err() {
             defmt::warn!("storage: flash write failed for key={}", req.key);
         }
+        FLASH_QUEUE.complete(result.is_ok());
     });
 }
 
@@ -169,11 +168,6 @@ pub async fn init_storage<D>(
     );
     *STORAGE.lock().await = Some(storage);
 
-    ACTIVE_CACHE_PTR.store(
-        &raw const CACHE_BUFFER_A as *const _ as usize,
-        Ordering::Release,
-    );
-
     // A version mismatch (or unreadable GlobalSettings) means the persisted layout is
     // stale — wipe and reinitialize to current defaults. Bumping `VERSION` after a
     // settings-layout change forces this one-time clean reinit (see settings.rs).
@@ -185,76 +179,10 @@ pub async fn init_storage<D>(
     crate::boards::refresh_cache().await;
 }
 
-// --- CACHE UPDATE LOGIC ---
-
-// Generic cache update function.
-// SAFETY invariants that ALL callers must uphold:
-//   1. `updater` must fully initialise every field of `inactive` before returning.
-//      Leaving any field uninitialised is UB when the pointer is swapped to active.
-//   2. `updater` must not retain any pointers to `current` or `inactive` after it returns.
-//      The pointer swap that follows is only safe if no aliases outlive the closure.
-//   3. This function must only be called while holding (or being the sole writer of) WRITE_MUTEX.
-//      It acquires the mutex itself, so callers must NOT already hold it (would deadlock on
-//      CriticalSectionRawMutex). All public API functions that call this satisfy that by design.
-async fn update_cache<F>(updater: F)
-where
-    F: FnOnce(&AppCache, &mut AppCache),
-{
-    let _guard = WRITE_MUTEX.lock().await;
-
-    // SAFETY:
-    // - We hold WRITE_MUTEX, so no other task is writing to either buffer.
-    // - The active buffer is only read (never written) by other cores/tasks via
-    //   get_cached_app_cache(), which uses Acquire ordering. Our Release store below
-    //   ensures those reads see a fully initialised buffer.
-    // - We write to the *inactive* buffer only, which no reader can currently observe.
-    // - After the pointer swap, the previously-active buffer becomes inactive and will
-    //   only be written to in a future update_cache call (again under WRITE_MUTEX).
-    // - We use compare_exchange to ensure atomic determination of the inactive buffer.
-    unsafe {
-        let buffer_a_addr = &raw const CACHE_BUFFER_A as *const _ as usize;
-        let buffer_b_addr = &raw const CACHE_BUFFER_B as *const _ as usize;
-
-        let current_ptr = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-        let inactive_ptr = if current_ptr == buffer_a_addr {
-            buffer_b_addr
-        } else {
-            buffer_a_addr
-        };
-
-        // Validate that current_ptr points to a valid buffer
-        if current_ptr != buffer_a_addr && current_ptr != buffer_b_addr {
-            // Pointer corruption - reinitialize to buffer A
-            ACTIVE_CACHE_PTR.store(buffer_a_addr, Ordering::Release);
-            return;
-        }
-
-        let current_cache = &*(current_ptr as *const AppCache);
-        let inactive_cache = &mut *(inactive_ptr as *mut AppCache);
-
-        updater(current_cache, inactive_cache);
-
-        ACTIVE_CACHE_PTR.store(inactive_ptr, Ordering::Release);
-    }
-
-    CACHE_UPDATE_COUNT.fetch_add(1, Ordering::Relaxed);
-}
-
-// Full cache replacement — used when both fields are being updated at once (e.g. profile switch).
-pub async fn update_cache_with_data(new_cache: AppCache) {
-    update_cache(|_, inactive| {
-        // SAFETY: ptr::write moves new_cache into place without reading the old value,
-        // so no drop of partially-initialised data occurs. inactive is exclusively
-        // owned by this closure (guaranteed by WRITE_MUTEX + double-buffer invariant).
-        unsafe { core::ptr::write(inactive, new_cache) };
-    })
-    .await
-}
-
-// Generic update-and-queue: reads current entity from cache, applies updater, enqueues flash
-// write, then atomically swaps the double buffer with only the changed field updated.
+// Serialize read/modify/enqueue/publish as one settings transaction.
+// Queue rejection leaves the published cache unchanged.
 pub async fn update_and_queue_entity<T>(
-    storage_key: u16,
+    storage_key: impl FnOnce(&AppCache) -> u16,
     read: impl Fn(&AppCache) -> T,
     write: impl Fn(&mut AppCache, T) + Copy,
     updater: impl FnOnce(&mut T),
@@ -262,9 +190,12 @@ pub async fn update_and_queue_entity<T>(
 where
     T: Copy + Serialize + PartialEq,
 {
-    let mut updated = read(get_cached_app_cache());
+    let mutation = StorageMutation::new().await;
+    let mut cache = get_cached_app_cache();
+    let storage_key = storage_key(&cache);
+    let mut updated = read(&cache);
     updater(&mut updated);
-    if updated == read(get_cached_app_cache()) {
+    if updated == read(&cache) {
         defmt::trace!(
             "update_and_queue_entity key={}: no change, skipping write",
             storage_key
@@ -272,15 +203,9 @@ where
         return Ok(());
     }
     let req = FlashRequest::new(storage_key, &updated).ok_or(StorageError::SerializationFailed)?;
-    FLASH_QUEUE
-        .try_send(req)
-        .map_err(|_| StorageError::QueueFull)?;
-    let val = updated;
-    update_cache(move |current, inactive| {
-        *inactive = *current;
-        write(inactive, val);
-    })
-    .await;
+    enqueue_flash(req)?;
+    write(&mut cache, updated);
+    mutation.replace(cache);
     Ok(())
 }
 
@@ -324,19 +249,13 @@ pub fn write_pending_game_data(data: &supren_games::PendingGameData) -> StorageR
     }
     FlashRequest::new_raw(data.flash_key(), bytes)
         .ok_or(StorageError::SerializationFailed)
-        .and_then(|req| {
-            FLASH_QUEUE
-                .try_send(req)
-                .map_err(|_| StorageError::QueueFull)
-        })
+        .and_then(enqueue_flash)
 }
 
 /// Non-blocking: serialize `value` and push to the flash write queue.
 pub fn try_queue_flash_write<T: serde::Serialize>(key: u16, value: &T) -> StorageResult<()> {
     let req = FlashRequest::new(key, value).ok_or(StorageError::SerializationFailed)?;
-    FLASH_QUEUE
-        .try_send(req)
-        .map_err(|_| StorageError::QueueFull)
+    enqueue_flash(req)
 }
 
 async fn store_raw(key: u16, bytes: &[u8]) -> StorageResult<()> {
@@ -389,13 +308,40 @@ pub fn flash_queue_len() -> usize {
     FLASH_QUEUE.len()
 }
 
-/// Yields until the flash write queue is fully drained.
-pub async fn wait_for_flash_queue_empty() {
-    loop {
-        if FLASH_QUEUE.is_empty() {
-            return;
-        }
+/// Includes the request currently owned by storage, not only queued writes.
+/// A write failure remains sticky until reboot: never report durable success
+/// after silently losing an accepted write.
+pub async fn wait_for_flash_queue_empty() -> StorageResult<()> {
+    while FLASH_QUEUE.pending() != 0 {
         embassy_time::Timer::after_millis(5).await;
+    }
+    if FLASH_QUEUE.failed() {
+        Err(StorageError::StorageFailed)
+    } else {
+        Ok(())
+    }
+}
+
+fn enqueue_flash(req: FlashRequest) -> StorageResult<()> {
+    FLASH_QUEUE
+        .try_send(req)
+        .map_err(|_| StorageError::QueueFull)
+}
+
+/// Build all writes before committing; a full queue cannot partially apply a reset.
+pub struct FlashBatch(heapless::Vec<FlashRequest, FLASH_QUEUE_DEPTH>);
+impl FlashBatch {
+    pub fn new() -> Self {
+        Self(heapless::Vec::new())
+    }
+    pub fn push<T: Serialize>(&mut self, key: u16, value: &T) -> StorageResult<()> {
+        let req = FlashRequest::new(key, value).ok_or(StorageError::SerializationFailed)?;
+        self.0.push(req).map_err(|_| StorageError::QueueFull)
+    }
+    pub fn commit(self) -> StorageResult<()> {
+        FLASH_QUEUE
+            .try_send_batch(self.0)
+            .map_err(|_| StorageError::QueueFull)
     }
 }
 
@@ -453,15 +399,12 @@ pub async fn write_boot_mode(mode: supren_core::boot_config::BootMode) {
     }
 }
 
-// --- ZERO-COST READER API ---
-pub fn get_cached_app_cache() -> &'static AppCache {
-    let ptr_usize = ACTIVE_CACHE_PTR.load(Ordering::Acquire);
-    // Zero pointer means init_storage has not run. Panic in both debug and release — a null
-    // deref here is UB; a panic at least gives a defined failure mode.
-    assert_ne!(
-        ptr_usize, 0,
-        "get_cached_app_cache called before init_storage"
-    );
-    let ptr = ptr_usize as *const AppCache;
-    unsafe { &*ptr }
+/// Owned snapshot; writers cannot modify storage borrowed by readers.
+pub fn get_cached_app_cache() -> AppCache {
+    read_cached(|cache| *cache)
+}
+
+/// Copy only requested fields while protected; borrowed cache data cannot escape.
+pub fn read_cached<T>(read: impl FnOnce(&AppCache) -> T) -> T {
+    CACHE.read(read)
 }

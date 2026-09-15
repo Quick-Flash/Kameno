@@ -581,7 +581,13 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
 
         // ── Storage-level operations ──────────────────────────────────────────
         Request::Sync => {
-            let queue_len = app.sync().await;
+            let queue_len = match app.sync().await {
+                Ok(len) => len,
+                Err(code) => {
+                    send_file_error(transport, seq, code).await?;
+                    return Ok(());
+                }
+            };
             let mut payload_buf = [0u8; 4];
             let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_sync_resp(queue_len, &mut payload_buf);

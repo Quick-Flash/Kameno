@@ -1,0 +1,87 @@
+# Runtime diagnostics v1
+
+Opt-in five-second defmt report for comparing firmware under the same workload.
+Normal builds omit the diagnostic accumulator and reporter. Existing CPU tracing
+remains unchanged. There are no new per-poll counters, timers, or SD logging calls.
+
+## Capture
+
+Run `cargo xtask` and select **Diagnostics: flash release + capture RTT**, or:
+
+```powershell
+cargo xtask diagnostics
+```
+
+This builds release diagnostic firmware, flashes through the existing probe-rs
+setup, and starts RTT capture. No environment variables required.
+
+Build without flashing:
+
+```powershell
+cargo xtask build-diagnostics
+```
+
+For existing USB defmt capture, use `cargo xtask build-diagnostics-usb` instead.
+Both build commands also appear in the interactive menu. Keep the matching ELF
+for decoding. These commands do not change environment settings or enable
+diagnostics for subsequent ordinary builds. Legacy environment opt-in remains
+supported; unset `SUPREN_DIAGNOSTICS` if previously set before a normal build.
+
+Copy complete `DIAG begin` through `DIAG end` groups for 30-60 seconds. Capture
+another 30-60 seconds after stopping audio. Note actions and keep clock, SD card,
+track, UI page, and USB polling workload consistent. No firmware edits needed to
+repeat a capture. New registered tasks appear automatically.
+
+## Fields
+
+Every line carries a sequence number. A complete group contains one begin, build,
+health, end, one row per core and task, plus USB transport status when applicable.
+Missing rows or sequence gaps indicate incomplete capture; do not treat them as
+zero activity. Build reports revision, dirty state, Cargo profile, optimization
+level and actual system clock. Dirty state does not uniquely identify patches;
+retain the source diff when comparing dirty builds.
+
+- `window_us`: actual elapsed sampling window, not assumed exactly five seconds.
+- `cpu_pm`, `task_pm`, `scheduler_pm`: permille of ONE core. Divide by 10 for
+  percent; 1000 means one full core. Task CPU spans both cores. Core rows describe
+  each physical core. Values are not clamped, so accounting anomalies stay visible.
+- `iterations`: completed logical task iterations during window, **not** executor
+  polls. Rate = iterations * 1,000,000 / window_us.
+- `max_poll_us`: longest recorded exclusive task poll. Nested executor time is
+  excluded; other interrupt work can still be attributed to interrupted task.
+- `missed`, `max_late_us`: periodic-task deadline misses and maximum lateness.
+  Event-driven tasks have no periodic deadline.
+- `migrations`: task migrations during window.
+- Health fields ending `_total`: lifetime counters; subtract adjacent reports for
+  interval losses. Do not compare totals across reboots.
+- `emit_wall_us`: output duration including deliberate pacing and scheduling
+  delays. It is NOT reporter CPU time. Reporter work appears in CPU_MONITOR and
+  transport-task accounting in subsequent samples.
+
+Task runtime is collected when tasks publish existing statistics. Long or stuck
+polls can delay their attribution; these are diagnostic estimates, not a hardware
+idle counter. Core residual time must not be interpreted as precisely measured
+sleep time.
+
+## Observer cost and transport
+
+Aggregation reuses raw counters at existing 1 Hz sampling point, before UI
+normalization. No second consumer resets counters. Storage is fixed-size, scales
+with registered task count, and uses no heap allocation. Integer scaling occurs
+once per report. Rows yield through a 1 ms timer to avoid one long printing poll.
+
+Diagnostic RTT builds force `disable-blocking-mode`, even when probe-rs requests
+blocking mode. A full RTT buffer can lose encoded bytes; sequence and row counts
+help identify incomplete reports. Upstream RTT does not expose a drop count.
+USB logger never waits for queue space, drops oversized frames whole, and reports
+`usb_dropped_frames_total` for logger overflow or full queue (not end-to-end USB
+packet loss).
+
+Some overhead remains from aggregation, encoding, interrupts and host transport.
+Compare CPU_MONITOR and total loads with diagnostics disabled under identical
+conditions before relying on small differences. No hardware overhead figure has
+been established yet.
+
+This first version does not instrument SD token polls, per-sector latency, queue
+wait durations or buffer watermarks. Use task/core rows and health counters to
+select the next narrow measurement rather than adding timing to every await.

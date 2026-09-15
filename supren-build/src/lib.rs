@@ -10,8 +10,8 @@ pub mod license_checker;
 
 pub use analyze::{MemoryInfo, analyze, read_memory_summary};
 pub use build::{
-    DynError, build, build_gui, check_gui, clean, clean_firmware, clippy, fmt, run_command,
-    run_gui, run_probe, test,
+    DynError, build, build_diagnostics, build_diagnostics_usb, build_gui, check_gui, clean,
+    clean_firmware, clippy, fmt, run_command, run_diagnostics, run_gui, run_probe, test,
 };
 pub use deploy::deploy;
 pub use device::{
