@@ -105,4 +105,50 @@ fn affine_executors_are_isolated_from_smp_workers() {
     assert_eq!(smp_executor_stats(1).tasks_stolen, 1);
     assert_eq!(smp_executor_stats(1).migrations_in, 1);
     assert_eq!(irq_polls.load(Ordering::Relaxed), 2);
+
+    // Both tasks are already queued before worker0 detaches its ready batch.
+    // Long poll must not hide the second task from worker1.
+    let rescued = Arc::new(AtomicUsize::new(0));
+    let short_wake = Arc::new(Mutex::new(None::<Waker>));
+    let count = rescued.clone();
+    let saved = short_wake.clone();
+    spawn(worker0, async move {
+        unsafe { release_boot_pin().await };
+        poll_fn(|cx| {
+            count.fetch_add(1, Ordering::Relaxed);
+            *saved.lock().unwrap() = Some(cx.waker().clone());
+            Poll::<()>::Pending
+        }).await;
+    });
+    let long_wake = Arc::new(Mutex::new(None::<Waker>));
+    let saved = long_wake.clone();
+    let count = rescued.clone();
+    spawn(worker0, async move {
+        unsafe { release_boot_pin().await };
+        let mut first = true;
+        poll_fn(|cx| {
+            if first {
+                first = false;
+                *saved.lock().unwrap() = Some(cx.waker().clone());
+            } else {
+                unsafe { high.poll() };
+                assert_eq!(count.load(Ordering::Relaxed), 1, "affine executor stole worker task");
+                unsafe { worker1.poll() };
+                assert_eq!(count.load(Ordering::Relaxed), 2,
+                    "ready task stranded in peer's detached batch");
+            }
+            Poll::<()>::Pending
+        }).await;
+    });
+    unsafe { worker0.poll() };
+    assert_eq!(rescued.load(Ordering::Relaxed), 1);
+    // Keep wake placement on worker0 so this tests stealing, not placement.
+    spawn(worker1, async {});
+    // TransferStack is LIFO: queue long last so it executes first.
+    short_wake.lock().unwrap().as_ref().unwrap().wake_by_ref();
+    long_wake.lock().unwrap().as_ref().unwrap().wake_by_ref();
+    unsafe { worker0.poll() };
+    assert_eq!(rescued.load(Ordering::Relaxed), 2);
+    assert_eq!(smp_executor_stats(1).tasks_stolen, 2);
+
 }

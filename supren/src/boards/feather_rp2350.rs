@@ -54,7 +54,7 @@ use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
-use crate::tasks::adc::adc_task;
+use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
 use crate::tasks::audio::{audio_playback_task, audio_sd_client_task};
 use crate::tasks::display::{backlight_config, display_task};
 use crate::tasks::main_loop_task;
@@ -228,7 +228,7 @@ extend_registry! {
     }
 }
 
-pub const TOTAL_TASKS: usize = 12;
+pub const TOTAL_TASKS: usize = 13;
 pub const TOTAL_CORES: usize = 2;
 
 const CORE1_STACK_SIZE: usize = 128 * 1024;
@@ -247,7 +247,9 @@ const _: () = assert!(
 // DISPLAY, whose selected game constructor can transiently retain multiple
 // large session values. Retain room for constructor frames and ISRs.
 // Compile-time guard above keeps stack size coupled to active-game storage.
-static mut CORE1_STACK: Stack<CORE1_STACK_SIZE> = Stack::new();
+// Stable symbol for halted-debugger stack dumps. Paint only before core 1 starts.
+#[unsafe(no_mangle)]
+static mut SUPREN_CORE1_STACK: Stack<CORE1_STACK_SIZE> = Stack::new();
 static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 static ADC_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 
@@ -519,7 +521,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // rather than assigned at spawn time.
     spawn_all_tasks_core!(
         spawner = spawner,
-        task_count = TOTAL_TASKS - 2,
+        task_count = TOTAL_TASKS - 3,
         tasks = [
             {
                 name = "CPU_MONITOR",
@@ -571,19 +573,32 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
 
     // Pure worker: movable Send tasks can be queued here after releasing
     // their boot pin. Non-Send driver tasks remain on core0.
+    // SAFETY: core 1 has not started; no executor or ISR uses this storage yet.
+    // Use the reset-time core-0 paint value so both dumps share one decoder.
+    unsafe {
+        core::ptr::addr_of_mut!(SUPREN_CORE1_STACK)
+            .cast::<u8>()
+            .write_bytes(cortex_m_rt::STACK_PAINT_VALUE as u8, CORE1_STACK_SIZE);
+    }
     spawn_core1(
         p.CORE1,
-        unsafe { &mut *core::ptr::addr_of_mut!(CORE1_STACK) },
+        unsafe { &mut *core::ptr::addr_of_mut!(SUPREN_CORE1_STACK) },
         move || {
+            let sampler = init_adc(p.ADC, p.DMA_CH3, adc_pin26, adc_pin27, adc_pin28, adc_pin29);
             interrupt::SWI_IRQ_0.set_priority(interrupt::Priority::P1);
             let adc_spawner = ADC_EXECUTOR.start(interrupt::SWI_IRQ_0);
             task_runtime::spawn_task!(
                 spawner = adc_spawner,
                 name = "ADC",
-                task = adc_task(p.ADC, p.DMA_CH3, adc_pin26, adc_pin27, adc_pin28, adc_pin29)
+                task = adc_task(sampler)
             );
             let executor = EXECUTOR1.init(Executor::new_for_core(1));
             executor.run(|spawner| {
+                task_runtime::spawn_task!(
+                    spawner = spawner,
+                    name = "ADC_PROCESS",
+                    task = adc_process_task()
+                );
                 task_runtime::spawn_task!(
                     spawner = spawner,
                     name = "SD_CARD",

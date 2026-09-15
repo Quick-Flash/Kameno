@@ -4,6 +4,7 @@
 
 #![no_std]
 
+pub mod adc_ring;
 pub mod app;
 pub mod audio_codec;
 pub mod boot_config;

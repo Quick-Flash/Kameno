@@ -834,7 +834,7 @@ impl SyncExecutor {
         }
     }
 
-    /// SUPREN PATCH: runs everything currently in `self`'s own queues —
+    /// Drain one pinned batch and claim one migratable task from own queues —
     /// its pinned stack and its own `local` stack. It does not touch another
     /// executor's queue.
     unsafe fn drain_own(&'static self) -> bool {
@@ -844,7 +844,7 @@ impl SyncExecutor {
 
         if self
             .run_queue
-            .dequeue_all_local(|taskref| unsafe { self.run_one(taskref) })
+            .dequeue_one_local(|taskref| unsafe { self.run_one(taskref) })
         {
             ran = true;
         }
@@ -871,7 +871,7 @@ impl SyncExecutor {
             // supports concurrent producer/consumer take. `run_one` still
             // enforces exclusive poll ownership per task.
             let peer = unsafe { &*peer_ptr };
-            if peer.run_queue.dequeue_all_local(|taskref| {
+            if peer.run_queue.dequeue_one_local(|taskref| {
                 record_steal(self);
                 unsafe { self.run_one(taskref) };
             }) {

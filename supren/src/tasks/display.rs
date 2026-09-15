@@ -542,5 +542,7 @@ fn runtime_cpu_stats_to_core<const TASKS: usize, const CORES: usize>(
         audio_underruns: audio_health.underruns,
         dma_delayed_stops: audio_health.delayed_stops,
         adc_dma_overruns: crate::tasks::adc::adc_dma_overruns(),
+        adc_stale_blocks: crate::tasks::adc::adc_stale_blocks(),
+        adc_handoff_drops: crate::tasks::adc::adc_handoff_drops(),
     }
 }

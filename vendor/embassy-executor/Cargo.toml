@@ -550,6 +550,10 @@ path = "tests/ui.rs"
 name = "smp"
 path = "tests/smp.rs"
 
+[[test]]
+name = "smp_concurrent"
+path = "tests/smp_concurrent.rs"
+
 [dependencies.aarch32-cpu]
 version = "0.1"
 optional = true

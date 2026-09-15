@@ -1,4 +1,10 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 use core::ptr::{NonNull, addr_of_mut};
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use cordyceps::Linked;
 use cordyceps::sorted_list::Links;
@@ -53,27 +59,27 @@ unsafe impl Linked<Links<TaskHeader>> for TaskHeader {
 /// used). See each field's doc comment, and `SyncExecutor::poll`/
 /// `SyncExecutor::enqueue` in `mod.rs` for how they're actually used.
 ///
-/// Both stacks use the same lock-free, atomic-swap `TransferStack`
-/// (enqueue: push onto the head; dequeue: atomically swap the whole list
-/// out, then walk it — batches come out in reverse enqueue order, which
-/// is fine since nothing here depends on ordering between independent
-/// tasks).
+/// Enqueue uses TransferStack. Pinned batches remain private; migratable
+/// batches are detached into shared storage and claimed one task at a time.
+/// Finish the current batch before importing new wakes, preserving batch
+/// fairness without hiding ready tasks behind a long-running poll.
 pub(crate) struct RunQueue {
     /// Tasks still pinned to their boot core (see `TaskHeader::pinned`'s
     /// doc comment) — this executor's own private stack, pushed to only
-    /// when `self` is the task's home executor (always core0, since every
-    /// task in this project spawns via core0's `Spawner`), and drained
+    /// when `self` is the task's home executor, and drained
     /// only by `self`'s own `poll()`. Never stolen from — that's the whole
     /// point: a still-pinned task must only ever run on this one core.
     pinned: TransferStack<TaskHeader>,
 
-    /// Regular (unpinned) tasks, placed here by idle-aware selection at
-    /// enqueue time (see `placement_target` in `mod.rs`) — NOT necessarily
-    /// pushed to by `self`; any executor's enqueue call can target any
-    /// other executor's `local` stack. Drained by `self`'s own `poll()`
-    /// exclusively by its owning executor. Cross-queue stealing would let
-    /// IRQ-favored core0 consume work before core1 returns from WFE.
+    /// Producers push migratable tasks here without acquiring the batch lock.
     local: TransferStack<TaskHeader>,
+
+    /// Detached local batch stays shared. Owner and thief claim one task at a
+    /// time, so a long poll cannot hide the remainder from the other core.
+    /// Critical section covers pointer operations only, never a task poll.
+    local_batch: critical_section::Mutex<RefCell<cordyceps::Stack<TaskHeader>>>,
+    /// Empty fast path must avoid RMW/critical-section acquisition before WFE.
+    local_batch_ready: AtomicBool,
 
 }
 
@@ -82,6 +88,8 @@ impl RunQueue {
         Self {
             pinned: TransferStack::new(),
             local: TransferStack::new(),
+            local_batch: critical_section::Mutex::new(RefCell::new(cordyceps::Stack::new())),
+            local_batch_ready: AtomicBool::new(false),
         }
     }
 
@@ -143,12 +151,31 @@ impl RunQueue {
         Self::dequeue_all_from(&self.pinned, on_task)
     }
 
-    /// Drains and runs everything currently in *this* run queue's local
-    /// stack. Returns whether anything was actually found.
-    ///
-    /// Called only by this queue's owning executor.
-    pub(crate) fn dequeue_all_local(&self, on_task: impl Fn(TaskRef)) -> bool {
-        Self::dequeue_all_from(&self.local, on_task)
+    /// Claim one migratable task, leaving the rest accessible to either worker.
+    /// Callers enforce that only a busy peer is eligible for stealing.
+    pub(crate) fn dequeue_one_local(&self, on_task: impl Fn(TaskRef)) -> bool {
+        if !self.local_batch_ready.load(Ordering::Acquire) && Self::definitely_empty(&self.local) {
+            return false;
+        }
+
+        let task = critical_section::with(|cs| {
+            let mut batch = self.local_batch.borrow(cs).borrow_mut();
+            if batch.is_empty() && !Self::definitely_empty(&self.local) {
+                *batch = self.local.take_all();
+            }
+            let task = batch.pop();
+            self.local_batch_ready.store(!batch.is_empty(), Ordering::Release);
+            task
+        });
+        if let Some(task) = task {
+            // pop() detached the intrusive link. Keep RUN_QUEUED set until
+            // then, preventing a wake from inserting the same link twice.
+            run_dequeue(&task);
+            on_task(task);
+            true
+        } else {
+            false
+        }
     }
 
     fn dequeue_all_from(stack: &TransferStack<TaskHeader>, on_task: impl Fn(TaskRef)) -> bool {

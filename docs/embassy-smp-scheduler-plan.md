@@ -9,29 +9,54 @@ remain reproducible under display/game load. Audio moves after ADC validation.
 
 ### Current implementation checkpoint
 
-- Worker core identity is explicit through `new_for_core`.
-- Raw `Executor::new` creates a private affine executor. Interrupt executors
-  use this path and never register in worker idle slots, accept stolen work,
-  or send their own tasks through worker placement, even after boot-pin release.
-- Affine polling consumes one ready batch. Self-wakes pend a subsequent batch.
-  This does not bound an individual task poll or prevent repeated IRQ entries;
-  interrupt tasks must still have bounded work and event-driven waits.
-- `cargo xtask test` includes poll ownership tests plus two affine executors sharing
-  a process with both workers, reverse worker startup, duplicate/self wakes,
-  affinity after boot-pin release, and stealing from a busy worker.
-- No hardware task has moved yet. Stack high-water measurement, nested CPU
-  accounting, and cross-core interrupt wake routing remain prerequisites.
+- Workers use explicit `new_for_core`. Raw `Executor::new` creates a private
+  affine executor, excluded from worker placement and stealing.
+- Affine polling consumes one ready batch. Tasks still need bounded polls.
+- ADC service runs on **core 1, SWI_IRQ_0, P1**. Peripheral initialization runs
+  in thread mode before interrupt executor start. No audio IRQ executor exists.
+- ADC IRQ copies at most one complete 256-sample (512-byte) block per
+  activation into a four-slot FIFO. DMA keeps its four-block endless
+  ring. Cursor/time checks discard a copy if DMA could have overwritten it.
+- `ADC_PROCESS` is a `Send` worker task. It averages copied samples, reads
+  calibration settings, normalizes, and publishes stick values.
+- Nested CPU accounting excludes interrupt executor time from parent worker
+  time. Host tests cover nested priorities, tick wrap, and migration.
+- RP interrupt pender already routes remote wakes through SIO FIFO tokens.
+  Worker wakes still use `SEV`. No BELL change belongs in current slice.
+- Reset-time core-0 stack paint and pre-launch core-1 stack paint are enabled.
+  Halted-dump high-water capture is documented in [stack budget](stack-budget.md).
+  Hardware stack margins and stress acceptance remain unverified.
+- Initial user hardware run: approximately 1500 seconds (25 minutes) of shuffle
+  audio playback, with no observed issues. Counter values and stack/latency
+  measurements were not supplied; full stress gates remain open.
+- `cargo xtask test` includes ownership transitions, affine isolation, reverse
+  worker startup, duplicate/self wakes, and stealing from a busy worker.
 
 ### ADC first slice
 
-ADC currently uses endless DMA into a four-block circular buffer. It needs no
-per-block DMA rearm. Medium service must copy the newest complete block into
-CPU-owned storage before DMA wraps; publishing a ring index alone does not
-protect samples from overwrite during a delayed worker poll. Filtering,
-calibration, normalization, settings access, and logging stay in worker code.
-Use bounded handoff and distinguish DMA loss from intentional stale-block drops.
+ADC DMA needs no per-block rearm. Publishing a ring index alone cannot protect
+samples from overwrite during a delayed worker poll. IRQ copies one completed
+block into CPU-owned storage. One complete DMA block stays in reserve when
+available to absorb late/early service jitter; only excess backlog is skipped.
+Four-slot FIFO preserves pending blocks across short worker stalls. Worker drains
+queued blocks in order; IRQ never awaits queue space. This adds roughly one block
+of normal acquisition latency plus any worker queue delay. Fixed-size handoff
+uses a short cross-core critical
+section; measure its contribution to IRQ duration.
 
-The audio-specific design below describes the subsequent high-priority slice.
+CPU page counters:
+
+- `ADC O`: observed DMA loss/resynchronization or rejected overwritten copy.
+  It counts detected events, not an exact number of lost samples.
+- `ADC S`: excess complete ring blocks skipped while retaining one reserve.
+- `ADC H`: new copied blocks rejected because worker FIFO is full, counted
+  immediately in IRQ. Pending blocks are never overwritten.
+
+Target is 1000 processed blocks/sec after startup, with H remaining zero.
+FIFO absorbs bounded stalls, not unlimited worker starvation. Separate counters
+keep excess ADC production distinct from processing loss.
+Only worker reads settings or performs floating-point processing. ADC task and
+IRQ priority stay fixed during this comparison; audio moves after ADC validation.
 
 SMP and preemption solve different problems:
 
@@ -60,7 +85,8 @@ Plan does not replace those mechanisms unless tests expose defect.
 Task                         Current policy
 main_loop                    migratable from first poll
 cpu_monitor                  migratable from first poll
-adc                          migratable after ADC/DMA setup
+adc IRQ service              affine on core 1, SWI_IRQ_0, P1
+adc processing               migratable from first poll
 display                      migratable after display/PIO setup
 mcp23017                     migratable after I2C setup
 neopixel                     migratable after first PIO write
@@ -78,8 +104,8 @@ erase `!Send`.
 
 ## Goals
 
-1. Give I2S ring service bounded wake-to-poll latency under full display and
-   application load.
+1. Validate bounded ADC ring service under display/game load, then evaluate
+   I2S service only after ADC and stack acceptance gates pass.
 2. Keep SD, FAT, WAV parsing, UI, USB, and logging in worker context.
 3. Preserve exactly one poll owner for each worker task.
 4. Keep interrupt tasks core-affine.
@@ -95,97 +121,36 @@ erase `!Send`.
 - No interrupt-task migration.
 - No scheduler cancellation API.
 - No packed task-state rewrite without failing evidence from current state.
-- No SIO FIFO protocol while `SEV` or one local SWI meets latency target.
+- No new SIO FIFO protocol or BELL optimization without measured wake-path cost.
 - No blanket permission to migrate arbitrary `!Send` futures.
 - Validate medium ADC service before enabling high audio service.
 
-## Target Architecture: First Slice
+## Current Architecture: ADC Slice
 
 ```text
-Core 0                                      Core 1
-+--------------------------------+          +-----------------------------+
-| SWI_IRQ_0 Interrupt Executor   |          | Worker Executor             |
-| audio_i2s_service_task         |          | migratable + affine queues  |
-+--------------------------------+          +-----------------------------+
-| Worker Executor                |<-------->|
-| migratable + affine queues     | placement/stealing
-+--------------------------------+
-
-Worker audio producer
-    |
-    | static SPSC audio blocks
-    v
-Core-0 audio I2S service
-    |
-    | bounded ring writes / DMA state
-    v
-PIO1 + DMA_CH5
+Core 0 worker <---- placement / stealing ----> Core 1 worker
+                                                | ADC_PROCESS
+                                                | averages / settings / normalize
+                                                ^
+                                           copied block FIFO
+                                                |
+                                        SWI_IRQ_0, priority P1
+                                                | ADC service, core-affine
+                                                v
+                                        ADC + DMA_CH3 endless ring
 ```
 
-Core 0 owns initial interrupt executor because I2S/DMA setup and interrupt
-routing already originate there. This avoids cross-core IRQ handoff in first
-experiment. Worker tasks remain free to migrate.
-
-## Explicit Executor Identity
-
-Replace address/registration-order core discovery with explicit metadata:
-
-```rust
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum ExecutorClass {
-    Worker,
-    Interrupt { priority: u8 },
-}
-
-#[derive(Clone, Copy)]
-pub struct ExecutorConfig {
-    pub core: u8,
-    pub class: ExecutorClass,
-}
-```
-
-Initial fixed instances:
-
-```text
-WORKERS[0]
-WORKERS[1]
-AUDIO_IRQ_EXECUTOR(core=0, irq=SWI_IRQ_0, priority=P0)
-```
-
-Rules:
-
-- Worker placement and stealing inspect `WORKERS` only.
-- Interrupt executor drains only its own queue.
-- Worker never drains interrupt queue.
-- Interrupt executor never drains worker queue.
-- Core identity never depends on executor address or startup order.
-
-Identity change must preserve current scheduling behavior before audio moves.
-
-## Task Policies
-
-```rust
-pub enum TaskPolicy {
-    WorkerMigratable,
-    WorkerAffine { core: u8 },
-    InterruptAffine { core: u8, priority: u8 },
-}
-```
-
-Initial assignments:
-
-```text
-audio_i2s_service_task  InterruptAffine(core=0, P0)
-audio_task              WorkerMigratable after boot setup
-display_task            WorkerMigratable after boot setup
-adc_task                WorkerMigratable
-main_loop_task          WorkerMigratable
-USB/RM2/storage         unchanged until separate audits
-```
+Core 1 owns ADC initialization and IRQ service. Existing affine hardware tasks
+keep their owners. Worker identity uses `new_for_core(core)`; private affine
+executors use `raw::Executor::new(context)`. No additional executor-config or
+task-policy abstraction is needed for this slice.
 
 `Future: Send` remains default migration requirement. Audited `!Send` migration
-stays local to task-specific wrappers with safety rationale beside wrapper.
-Do not add general `spawn_migratable_unchecked()` API yet.
+stays local to task-specific wrappers with adjacent safety rationale.
+
+Audio sections below describe **future work**, after ADC validation. IRQ number,
+core, and priority must be chosen from measured load; `SWI_IRQ_0` already serves
+ADC and cannot also be bound to an independent audio executor.
 
 ## Audio Split
 
@@ -293,21 +258,10 @@ Do not overload one `OWNER_CORE` field with all three meanings.
 
 ## Wake Path
 
-First slice keeps current worker wake mechanism.
-
-Interrupt task wake:
-
-```text
-timer/producer wake
-    -> enqueue interrupt task
-    -> pend core-0 SWI_IRQ_0
-    -> interrupt executor polls bounded task
-```
-
-Directed SIO BELL wake becomes separate optimization only when measurements
-show broadcast `SEV` or current pender contributes meaningful overhead or
-latency. Prefer RP2350 BELL over tokenized FIFO because BELL is intended for
-core notification and does not consume shared FIFO message namespace.
+Worker wakes use `SEV`. RP `InterruptExecutor::start` records physical core in
+pender context. Local wake pends NVIC; remote wake uses existing SIO FIFO token
+routing. Verify remote timer wake under stress before treating latency gate as
+passed. Add directed BELL only if measurements justify replacing current path.
 
 ## Stack Rule
 
@@ -319,8 +273,9 @@ workspace. Do not reduce chess search depth as a substitute for fixing storage.
 - `ActiveGame` now holds initialized/uninitialized session slots. Host installs
   the variant first, then calls `GamePlugin::init_session` at the final payload
   address. Failed construction never exposes or drops an uninitialized game.
-- Existing games retain their value constructors through the default hook.
-  These still require conversion and must not be assumed low-stack.
+- Several large games now override `init_session` (including Hot Wax, chess,
+  Celeste, Celeste 2, Cursed Flail, Fissure Blade, and others). Remaining default
+  value constructors and nested field constructors still require stack review.
 - Hot Wax is first field-wise conversion, including its nested game state.
   Release ARM constructor frame is approximately 23 KiB; table and scratch
   constructors still dominate. This is progress, not the final stack budget.
@@ -342,7 +297,8 @@ maximum worker poll stack
 + guard margin
 ```
 
-Measure high-water marks on both cores before enabling ADC executor. Keep at
+ADC executor is already enabled; measured high-water marks remain an open
+acceptance gate for this implementation. Keep at
 least 8 KiB observed margin during stress run. Any nested priority addition
 requires new combined measurement.
 
@@ -396,21 +352,14 @@ Most migrations were therefore eager wake placement, not work stealing. Worker
 placement now retains previous core unless that core is inside another task
 poll and peer is idle. This keeps long-poll rescue while reducing cache churn.
 
-Game-entry regression investigation:
+Game-entry regression history:
 
-- Stack-paint instrumentation plus explicit worker identity first landed in
-  same untested build; entering any game then crashed.
-- Removing stack painting alone did not restore game entry.
-- Reverting explicit worker identity and increasing core1 stack from 96 KiB
-  to 128 KiB restored game entry.
-- Root cause remains unisolated because last recovery changed two variables.
-  Current working build stays fixed while debugger capture becomes available.
-- Current A/B build reapplies explicit identity with 128 KiB stack unchanged
-  and stack painting disabled. If games remain stable, 96 KiB stack was
-  insufficient. If crashes return, executor-identity implementation is faulty.
-- Core1 stack now has compile-time guard requiring room for two current
-  `ActiveGame` values plus 8 KiB constructor/ISR reserve. Game-session growth
-  fails firmware build instead of silently invalidating stack assumption.
+- Earlier recovery changed executor identity and core1 stack size together, so
+  historical crash cause remains unisolated.
+- Current code uses explicit identity and retains 128 KiB core1 stack, plus a
+  compile-time size guard tied to active-game storage.
+- Earlier A/B notes were not a recorded hardware acceptance result. Current
+  reset/pre-launch painting needs fresh game-entry stress validation.
 
 ## Stress Workload
 
@@ -444,101 +393,76 @@ Audio interrupt slice lands only if all gates pass:
 If latency improves but another gate fails, fix measured failure before enabling
 the next priority executor.
 
-## Implementation Phases
+## Implementation Status And Next Steps
 
-### Phase 1: Instrument Current Firmware
+### 1. Current instrumentation and scheduler groundwork
 
-- [x] Add worker, audio-ring, ADC, migration, and steal telemetry.
-- [ ] Add interrupt-only telemetry with interrupt executor skeleton.
-- [ ] Add stack high-water instrumentation without touching live executor stacks.
-- [ ] Add repeatable stress procedure and capture baseline.
-- No scheduling behavior change.
+- [x] Worker/audio/ADC telemetry, migration and steal counters.
+- [x] Explicit worker identity and private affine executor isolation.
+- [x] Nested executor CPU accounting and host tests.
+- [x] Core-1 interrupt executor and existing cross-core wake routing.
+- [x] Reset/pre-launch stack painting and halted-dump high-water reader.
+- [ ] Hardware stack margins and IRQ duration/latency measurements.
+- [ ] Baseline/comparison report with recorded hardware results.
 
-Gate: baseline report checked into `docs/`.
+### 2. ADC implementation and validation — current slice
 
-### Phase 2: Explicit Executor Identity
+Buffered implementation now shows ADC_PROCESS `x1000` on user hardware.
+Current O/H counters, sustained workload duration, latency, and stack margins
+still need capture before full acceptance.
 
-- [x] Add explicit worker core configuration without changing worker behavior.
-- [x] Remove address and first-registration core identity inference.
-- [x] Separate affine executors from SMP worker registry, placement, and stealing.
-- Keep current queues, placement, stealing, and boot pins unchanged.
-- Update trace records.
+- [x] Move ADC peripheral setup out of IRQ polling.
+- [x] Bound service to one complete sample block, retaining one DMA reserve.
+- [x] Copy into CPU-owned handoff; reject possibly overwritten copies.
+- [x] Move averaging, settings access, normalization to migratable worker.
+- [x] Separate DMA loss, stale-ring drops, and worker-handoff drops.
+- [x] Host tests for ring wrap, delayed reads, and preemption during copy.
+- [ ] Hardware validation using [ADC validation record](smp-adc-validation.md).
 
-Gate: same stress results within normal run-to-run variance.
+ADC gates:
 
-### Phase 3: Worker Model Tests
+- Zero crashes, invalid copied blocks, or concurrent task polls in two-hour soak.
+- Zero ADC DMA loss events under specified workload after startup.
+- ADC service maximum poll duration below 50 us; maximum timer-deadline lateness
+  below 250 us. Deadline lateness is timer service evidence, not a separate
+  measurement of arbitrary producer wake-to-poll latency.
+- ADC_PROCESS sustains 1000 blocks/sec after startup with zero handoff drops.
+  Short reporting-window fluctuations must reconcile over longer intervals.
+  Ring stale drops reflect excess DMA production; record rate separately.
+- At least 8 KiB observed stack margin on both cores.
+- ADC processing, MCP, audio producer rates regress less than 1%; display less
+  than 1 FPS; scheduler overhead less than 1 percentage point per core.
 
-- [x] Extract production poll ownership transitions into testable helpers.
-- [x] Test wake before/during/after poll.
-- [x] Test duplicate concurrent wakes.
-- [x] Test competing poll preserves notification for current owner.
-- [x] Test steal while peer polls, with affine executor unable to steal same work.
-- [ ] Test sleep-entry wake race.
-- [x] Test reverse worker startup with two affine executors on same process.
-- [ ] Assert queue-link, affinity, and eventual-poll invariants in model.
+### 3. Remaining worker model coverage
 
-Run completed ownership tests as part of the standard suite:
+- [x] Production ownership transitions; wakes before/during/after poll.
+- [x] Duplicate wakes and competing-poll notification preservation.
+- [x] Affine isolation, reverse startup, boot-pin release, and busy-peer stealing.
+- [ ] Sleep-entry wake race.
+- [ ] Queue-link, affinity, eventual-poll assertions in randomized stress model.
 
-```sh
-cargo xtask test
-```
+### 4. Audio only after ADC and stack gates
 
-Gate: randomized stress model completes without invariant failure.
+- [ ] Non-blocking begin/check/finish DMA stop state machine.
+- [ ] Static two-slot SPSC producer queue.
+- [ ] Bounded I2S service split from worker SD/FAT producer.
+- [ ] Remove logging and floating-point work from IRQ path.
+- [ ] Repeat stack measurement with combined nested priorities.
+- [ ] Pass audio acceptance gates above against recorded baseline.
 
-### Phase 4: Core-0 Interrupt Executor Skeleton
+### 5. Measurement-driven follow-up
 
-- Bind `SWI_IRQ_0` on core 0.
-- Register executor explicitly as `Interrupt { priority: P0 }`.
-- Spawn test task that increments counter and immediately awaits.
-- Verify worker placement and stealing never inspect IRQ executor.
-- Measure empty and active interrupt cost.
+Continue large game constructor/runtime stack reductions from frame reports.
+Do not reduce chess search depth to hide stack problems. Keep stack sizes until
+combined call chains and hardware high-water marks justify changes.
 
-Gate: no workload task moved yet; overhead and stack within acceptance limits.
-
-### Phase 5: Non-Blocking Audio Service
-
-- Replace blocking I2S stop with begin/check/finish state machine.
-- Add static two-slot SPSC audio queue.
-- Split I2S ring maintenance from SD/FAT producer.
-- Move only bounded service into interrupt executor.
-- Remove logging from service path.
-
-Gate: all audio acceptance gates pass against Phase 1 baseline.
-
-### Phase 6: Decide Next Work From Measurements
-
-Possible outcomes:
-
-- Keep one audio interrupt executor and stop.
-- Move minimal ADC DMA bookkeeping into same or separate affine executor if ADC
-  latency remains outside budget.
-- Add core-1 interrupt executor only when core-1 workload needs preemption.
-- Add directed BELL wake only when wake cost remains material.
-- Revisit worker ownership state only when tests expose defect or measurable
-  atomic cost.
-
-No outcome is automatic.
+BELL routing, additional IRQ executors, and scheduler-state rewrites require
+measured need or failing invariants. No scheduler redesign is pending by default.
 
 ## Delivery Rules
 
-- One behavior change per commit.
-- Firmware builds and boots after every phase.
-- Keep rollback through commits; no permanent dual-scheduler feature matrix.
-- Safety rationale sits beside every audited `!Send` wrapper.
-- Hardware-affine endpoint stays affine unless migration has measured benefit.
+- One behavior change per commit; each phase builds and boots.
+- No permanent dual-scheduler feature matrix.
+- Safety rationale beside audited `!Send` wrappers.
 - New interrupt task needs written poll bound and forbidden-operation audit.
-- Optimization follows measurement.
-
-## First Implementation Slice
-
-Implement Phase 1 only:
-
-1. [x] Audio underrun counter.
-2. [x] Per-task maximum poll duration.
-3. [x] Migration and steal counters.
-4. [x] DMA delayed-stop counter.
-5. [x] ADC DMA-overrun counter and recovery.
-6. [ ] Core stack high-water marks.
-7. [ ] Baseline stress report.
-
-Then implement explicit executor identity without changing scheduling behavior.
+- Host tests and build success do not imply hardware acceptance.

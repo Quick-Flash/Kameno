@@ -14,7 +14,10 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 pub static AUDIO_GENERATION: AtomicU32 = AtomicU32::new(0);
 
-pub const AUDIO_BUFFER_FRAMES: usize = 256;
+// Must cover AUDIO_READ_BYTES at the smallest frame width (mono, 2 bytes/frame) or
+// pcm_to_words silently truncates each read, dropping samples and speeding up playback.
+pub const AUDIO_BUFFER_FRAMES: usize = super::sd_service::AUDIO_READ_BYTES / 2;
+const _: () = assert!(AUDIO_BUFFER_FRAMES * 2 >= super::sd_service::AUDIO_READ_BYTES);
 pub struct AudioChunk {
     pub generation: u32,
     pub frames: usize,

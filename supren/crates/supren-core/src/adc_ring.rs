@@ -1,0 +1,169 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Fixed four-block ADC ring bookkeeping, independent of hardware registers.
+
+pub const CHANNEL_COUNT: usize = 4;
+pub const SAMPLES_PER_AXIS: usize = 64;
+pub const BLOCK_SAMPLES: usize = CHANNEL_COUNT * SAMPLES_PER_AXIS;
+pub const RING_SAMPLES: usize = BLOCK_SAMPLES * 4;
+// Four milliseconds of worker scheduling slack at the 1 kHz service rate.
+pub const HANDOFF_BLOCKS: usize = 4;
+pub type SampleBlock = [u16; BLOCK_SAMPLES];
+pub const RING_MASK: usize = RING_SAMPLES - 1;
+pub const TARGET_SAMPLE_RATE_HZ: u32 = 64_000;
+pub const ADC_CLOCK_HZ: u32 = 48_000_000;
+pub const ADC_DIVIDER: u16 =
+    (ADC_CLOCK_HZ / (TARGET_SAMPLE_RATE_HZ * CHANNEL_COUNT as u32) - 1) as u16;
+// Use actual integer divider, rounded down: a full lap must not hide below timeout.
+pub const FULL_RING_US: u64 =
+    RING_SAMPLES as u64 * (ADC_DIVIDER as u64 + 1) * 1_000_000 / ADC_CLOCK_HZ as u64;
+
+pub struct BlockSelection {
+    pub start: Option<usize>,
+    pub overrun: bool,
+    pub stale_blocks: u32,
+}
+
+pub fn newest_complete_block_start(produced: usize) -> usize {
+    (produced & !(BLOCK_SAMPLES - 1)).wrapping_sub(BLOCK_SAMPLES) & RING_MASK
+}
+
+/// Keep one complete block in reserve to tolerate late/early timer jitter.
+/// Consume one block per service tick; discard only excess backlog.
+/// A modulo cursor alone cannot detect
+/// a full lap, so elapsed observation time must also participate in loss checks.
+pub fn select_block(
+    consumed: usize,
+    last_produced: usize,
+    produced: usize,
+    elapsed_us: u64,
+) -> BlockSelection {
+    let advanced = produced.wrapping_sub(last_produced) & RING_MASK;
+    let unread_before = last_produced.wrapping_sub(consumed) & RING_MASK;
+    let overrun = elapsed_us >= FULL_RING_US || advanced > RING_SAMPLES - unread_before - 1;
+    let available = produced.wrapping_sub(consumed) & RING_MASK;
+    let stale_blocks = if overrun {
+        0
+    } else {
+        (available / BLOCK_SAMPLES).saturating_sub(2) as u32
+    };
+    BlockSelection {
+        start: if overrun {
+            Some(newest_complete_block_start(produced))
+        } else if available >= BLOCK_SAMPLES {
+            Some((consumed + stale_blocks as usize * BLOCK_SAMPLES) & RING_MASK)
+        } else {
+            None
+        },
+        overrun,
+        stale_blocks,
+    }
+}
+
+/// Reject copies whose source could have been overwritten during preemption.
+/// `elapsed_us` starts before reading the initial DMA cursor.
+pub fn copy_is_valid(start: usize, produced: usize, after: usize, elapsed_us: u64) -> bool {
+    let advanced = after.wrapping_sub(produced) & RING_MASK;
+    let headroom = RING_SAMPLES - (produced.wrapping_sub(start) & RING_MASK);
+    elapsed_us < FULL_RING_US && advanced < headroom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_uses_actual_divider_instead_of_requested_sample_rate() {
+        assert_eq!(ADC_DIVIDER, 186);
+        assert_eq!(FULL_RING_US, 3989);
+        assert!(!copy_is_valid(0, 256, 256, 3990));
+    }
+
+    #[test]
+    fn partial_block_waits_and_delayed_reader_preserves_one_reserve() {
+        assert!(select_block(0, 0, 255, 999).start.is_none());
+        let next = select_block(0, 0, 800, 3100);
+        assert_eq!(next.start, Some(256));
+        assert_eq!(next.stale_blocks, 1);
+        assert!(!next.overrun);
+    }
+
+    #[test]
+    fn completed_block_across_wrap_retains_channel_alignment() {
+        let next = select_block(768, 1000, 20, 1000);
+        assert_eq!(next.start, Some(768));
+        assert_eq!(next.stale_blocks, 0);
+        assert!(!next.overrun);
+    }
+
+    #[test]
+    fn full_lap_with_unchanged_cursor_is_loss_not_stale_drop() {
+        let next = select_block(0, 10, 10, FULL_RING_US);
+        assert!(next.overrun);
+        assert_eq!(next.start, Some(768));
+        assert_eq!(next.stale_blocks, 0);
+        // An incomplete lap can also overwrite an already unread block.
+        assert!(select_block(0, 900, 10, 1000).overrun);
+    }
+
+    #[test]
+    fn preempted_copy_rejects_overwrite_and_hidden_full_lap() {
+        assert!(copy_is_valid(768, 20, 767, 2900));
+        assert!(!copy_is_valid(768, 20, 768, 2900));
+        assert!(!copy_is_valid(768, 20, 20, FULL_RING_US));
+        assert!(copy_is_valid(512, 800, 10, 1000));
+    }
+
+    #[test]
+    fn jitter_and_three_tick_worker_stalls_preserve_one_thousand_blocks_per_second() {
+        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+        use embassy_sync::channel::Channel;
+
+        let queue: Channel<CriticalSectionRawMutex, SampleBlock, HANDOFF_BLOCKS> = Channel::new();
+        let mut consumed = 0;
+        let mut last_produced = 0;
+        let mut last_us = 0;
+        let mut processed = 0;
+        // First service follows two-block startup fill. Later deadlines alternate
+        // late/on-time; producer uses actual 48 MHz / 187 divider timing.
+        for tick in 0..10_000u64 {
+            let now_us = 2000 + tick * 1000 + if tick % 2 == 0 { 300 } else { 0 };
+            let produced = ((now_us * 48 / 187) as usize) & RING_MASK;
+            let selected = select_block(consumed, last_produced, produced, now_us - last_us);
+            assert!(!selected.overrun);
+            let start = selected
+                .start
+                .expect("one complete block every service tick");
+            consumed = (start + BLOCK_SAMPLES) & RING_MASK;
+            last_produced = produced;
+            last_us = now_us;
+            assert!(queue.try_send([tick as u16; BLOCK_SAMPLES]).is_ok());
+            // Worker can be unavailable for three consecutive service ticks.
+            if tick % 10 >= 3 {
+                while let Ok(block) = queue.try_receive() {
+                    assert_eq!(block, [processed as u16; BLOCK_SAMPLES]);
+                    processed += 1;
+                }
+            }
+        }
+        assert_eq!(processed, 10_000);
+    }
+
+    #[test]
+    fn full_handoff_rejects_new_block_without_replacing_pending_blocks() {
+        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+        use embassy_sync::channel::Channel;
+
+        let queue: Channel<CriticalSectionRawMutex, SampleBlock, HANDOFF_BLOCKS> = Channel::new();
+        for index in 0..HANDOFF_BLOCKS {
+            assert!(queue.try_send([index as u16; BLOCK_SAMPLES]).is_ok());
+        }
+        assert!(queue.try_send([99; BLOCK_SAMPLES]).is_err());
+        for index in 0..HANDOFF_BLOCKS {
+            assert_eq!(queue.try_receive().unwrap(), [index as u16; BLOCK_SAMPLES]);
+        }
+        assert!(queue.try_receive().is_err());
+    }
+}

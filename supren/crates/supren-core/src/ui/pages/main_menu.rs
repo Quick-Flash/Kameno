@@ -143,8 +143,12 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
     y += LINE_H;
 
     if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
-        let mut line: String<32> = String::new();
-        let _ = write!(line, "ADC Overrun {}", cpu_stats.adc_dma_overruns);
+        let mut line: String<48> = String::new();
+        let _ = write!(
+            line,
+            "ADC O{} S{} H{}",
+            cpu_stats.adc_dma_overruns, cpu_stats.adc_stale_blocks, cpu_stats.adc_handoff_drops
+        );
         supren_render::draw_str_cached_direct(
             display,
             window_y0,

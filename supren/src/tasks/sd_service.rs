@@ -12,7 +12,14 @@ use embassy_sync::channel::Channel;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use supren_protocol::messages::ErrorCode;
 
-pub const AUDIO_READ_BYTES: usize = 256 * 2;
+// 1 SD sector. WAV data isn't sector-aligned on disk (44-byte header), and
+// since any multiple of 512 preserves that misalignment's offset residue,
+// going bigger here (e.g. 1024) makes every read span 3 physical sectors
+// instead of 2 - more command/token-wait handshakes per read, not fewer,
+// which regressed both switch latency and playback smoothness with no CPU
+// win. Revisit only after WAV assets are aligned with tools/align_wav.py,
+// which removes the misalignment this constant can't work around alone.
+pub const AUDIO_READ_BYTES: usize = 512;
 
 pub enum SdPlaybackRequest {
     Open {

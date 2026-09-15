@@ -84,21 +84,22 @@ pub fn pcm_to_words(
         _ => return Err(WavError::Unsupported),
     };
     let bytes = core::cmp::min(input.len() - (input.len() % width), output.len() * width);
-    let volume = volume.min(100) as i32;
+    // One division per call instead of one per sample. Q16 fixed point: exact
+    // (bit-identical to `sample * volume / 100`) at volume == 100 since the
+    // multiplier is then exactly 1<<16; off by at most 1 LSB otherwise, well
+    // below the audible noise floor.
+    let scale_q16 = (volume.min(100) as i32 * 0x1_0000) / 100;
+    let scale = |sample: i32| (sample * scale_q16) >> 16;
     for (frame, destination) in input[..bytes].chunks_exact(width).zip(output.iter_mut()) {
-        let left = scale(i16::from_le_bytes([frame[0], frame[1]]) as i32, volume);
+        let left = scale(i16::from_le_bytes([frame[0], frame[1]]) as i32);
         *destination = if channels == 1 {
             (left as u16 as u32) * 0x0001_0001
         } else {
-            let right = scale(i16::from_le_bytes([frame[2], frame[3]]) as i32, volume);
+            let right = scale(i16::from_le_bytes([frame[2], frame[3]]) as i32);
             ((left as u16 as u32) << 16) | right as u16 as u32
         };
     }
     Ok(bytes)
-}
-
-fn scale(sample: i32, volume: i32) -> i32 {
-    sample * volume / 100
 }
 
 /// Detect DMA catching the writer, including a full wrap between observations.

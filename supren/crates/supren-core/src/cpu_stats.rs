@@ -81,6 +81,8 @@ pub struct CpuStats<const TASKS: usize, const CORES: usize> {
     pub audio_underruns: u32,
     pub dma_delayed_stops: u32,
     pub adc_dma_overruns: u32,
+    pub adc_stale_blocks: u32,
+    pub adc_handoff_drops: u32,
 }
 
 impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
@@ -91,6 +93,8 @@ impl<const TASKS: usize, const CORES: usize> CpuStats<TASKS, CORES> {
             audio_underruns: 0,
             dma_delayed_stops: 0,
             adc_dma_overruns: 0,
+            adc_stale_blocks: 0,
+            adc_handoff_drops: 0,
         }
     }
 }

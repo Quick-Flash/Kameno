@@ -19,7 +19,7 @@ supren-settings-macros = { path = "crates/supren-settings-macros" }
 task-runtime = { path = "crates/task-runtime" }
 
 cortex-m = "0.7"
-cortex-m-rt = "0.7.5"
+cortex-m-rt = { version = "0.7.5", features = ["paint-stack"] }
 critical-section = { workspace = true }
 defmt = { workspace = true }
 defmt-rtt = { version = "1.1.0", optional = true }

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+pub mod align_wav;
 pub mod convert;
 pub mod protocol;
 
@@ -75,6 +76,7 @@ pub struct FilesPanelState {
     pub mass_storage_notice: Option<String>,
     /// Full old path being renamed, alongside the open prompt dialog.
     pub rename_prompt: Option<(String, TextPromptState)>,
+    pub align_wav_status: Option<align_wav::AlignWavStatus>,
 }
 
 pub fn open_files_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
@@ -120,6 +122,7 @@ pub fn open_files_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) {
         last_error: None,
         mass_storage_notice: None,
         rename_prompt: None,
+        align_wav_status: None,
     });
     cx.notify();
 
@@ -341,6 +344,7 @@ fn render_browse_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) -> An
     let current_path = state.current_path.clone();
     let has_more = state.has_more;
     let mass_storage_notice = state.mass_storage_notice.clone();
+    let align_wav_status = state.align_wav_status.clone();
     let scroll = state.scroll.clone();
     let parent_path = parent_path(&current_path);
 
@@ -509,6 +513,22 @@ fn render_browse_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) -> An
                 }))
                 .child("Exit USB Drive Mode"),
         )
+        .child(
+            div()
+                .id("files-align-wav-btn")
+                .px_2()
+                .py_px()
+                .rounded_sm()
+                .text_xs()
+                .bg(rgb(0x21262d))
+                .text_color(rgb(0xc9d1d9))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(0x30363d)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    align_wav::trigger_align_wav(this, cx);
+                }))
+                .child("Fix WAV Alignment…"),
+        )
         .child(div().text_xs().text_color(rgb(0x6b7280)).child(status_str));
 
     if !is_ready {
@@ -668,12 +688,68 @@ fn render_browse_tab(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>) -> An
             .into_any_element()
     });
 
+    let align_wav_banner: Option<AnyElement> = align_wav_status.map(|status| {
+        let text = match status {
+            align_wav::AlignWavStatus::Running => "Aligning WAV files…".to_string(),
+            align_wav::AlignWavStatus::Cancelled => {
+                "Fix WAV Alignment: no folder selected.".to_string()
+            }
+            align_wav::AlignWavStatus::Done {
+                aligned,
+                already_aligned,
+                errors,
+            } => {
+                let mut text = format!(
+                    "Fix WAV Alignment: {} fixed, {} already aligned",
+                    aligned.len(),
+                    already_aligned
+                );
+                if !errors.is_empty() {
+                    text.push_str(&format!(
+                        ", {} error(s): {}",
+                        errors.len(),
+                        errors.join("; ")
+                    ));
+                }
+                text
+            }
+        };
+        div()
+            .id("files-align-wav-banner")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h(px(28.))
+            .bg(rgb(0x1c2333))
+            .border_b_1()
+            .border_color(rgb(0x21262d))
+            .text_xs()
+            .text_color(rgb(0x8b949e))
+            .child(div().flex_1().child(text))
+            .child(
+                div()
+                    .id("files-align-wav-dismiss")
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(0xc9d1d9)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(f) = &mut this.files {
+                            f.align_wav_status = None;
+                        }
+                        cx.notify();
+                    }))
+                    .child("✕"),
+            )
+            .into_any_element()
+    });
+
     div()
         .flex_1()
         .flex()
         .flex_col()
         .child(toolbar)
         .children(mass_storage_banner)
+        .children(align_wav_banner)
         .child(
             div()
                 .flex_1()

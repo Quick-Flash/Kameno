@@ -492,6 +492,8 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
             "platform-std",
             "--test",
             "smp",
+            "--test",
+            "smp_concurrent",
         ],
         project_root,
         &[],
