@@ -62,6 +62,7 @@ use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::rm2::rm2_bluetooth_task;
 use crate::tasks::sd_card::sd_card_task;
+use crate::tasks::sd_service::split_playback_channels;
 use crate::tasks::storage::storage_task;
 use crate::ws2812_take_pin;
 use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
@@ -519,6 +520,9 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // overrun counters stay visible in telemetry. Which physical core actually runs a movable task is
     // recorded from physical core ID in trace hooks (`TaskHandle::core`)
     // rather than assigned at spawn time.
+    let ((playback_requests_tx, playback_requests_rx), (playback_replies_tx, playback_replies_rx)) =
+        split_playback_channels();
+
     spawn_all_tasks_core!(
         spawner = spawner,
         task_count = TOTAL_TASKS - 3,
@@ -545,7 +549,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             },
             {
                 name = "AUDIO_SD_CLIENT",
-                task = audio_sd_client_task()
+                task = audio_sd_client_task(playback_requests_tx, playback_replies_rx)
             },
             {
                 name = "USB",
@@ -602,7 +606,12 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
                 task_runtime::spawn_task!(
                     spawner = spawner,
                     name = "SD_CARD",
-                    task = sd_card_task(sd_spi, audio_cs)
+                    task = sd_card_task(
+                        sd_spi,
+                        audio_cs,
+                        playback_requests_rx,
+                        playback_replies_tx
+                    )
                 );
             });
         },
@@ -673,8 +682,17 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     // forever waiting on a reply nobody will send.
     static FILE_OP_STUB_HANDLE: task_runtime::task_handle::TaskHandle =
         task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB");
+    // Own split of the playback rings: this boot mode never runs alongside
+    // `init_and_spawn`'s audio_client, so nothing else contends for either
+    // half.
+    let ((_playback_requests_tx, playback_requests_rx), (playback_replies_tx, _playback_replies_rx)) =
+        split_playback_channels();
     spawner.spawn(
-        crate::tasks::sd_card::file_op_stub_task(&FILE_OP_STUB_HANDLE)
-            .expect("Failed to create task"),
+        crate::tasks::sd_card::file_op_stub_task(
+            &FILE_OP_STUB_HANDLE,
+            playback_requests_rx,
+            playback_replies_tx,
+        )
+        .expect("Failed to create task"),
     );
 }

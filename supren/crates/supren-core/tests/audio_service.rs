@@ -29,14 +29,11 @@ fn poll<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
 fn pending<F: Future>(future: Pin<&mut F>) {
     assert!(poll(future).is_pending());
 }
-fn reply(reply: SdPlaybackReply) {
-    assert!(PLAYBACK_REPLIES.try_send(reply).is_ok());
+fn reply(replies: &mut ReplySender, reply: SdPlaybackReply) {
+    assert!(replies.try_send(reply).is_ok());
 }
-fn request() -> SdPlaybackRequest {
-    PLAYBACK_REQUESTS
-        .try_receive()
-        .ok()
-        .expect("request expected")
+fn request(requests: &mut RequestReceiver) -> SdPlaybackRequest {
+    requests.try_receive().expect("request expected")
 }
 fn play() {
     let mut path = [0; FILE_PATH_MAX_LEN];
@@ -56,6 +53,8 @@ fn stopped() {
 
 #[test]
 fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
+    let ((mut requests_tx, mut requests_rx), (mut replies_tx, mut replies_rx)) =
+        split_playback_channels();
     let path = [0; FILE_PATH_MAX_LEN];
     for request in [
         FileOpRequest::List {
@@ -73,14 +72,26 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
         },
     ] {
         assert!(FILE_OP_QUEUE.try_send(request).is_ok());
-        assert!(poll(pin!(reject_unavailable_request())).is_ready());
+        assert!(
+            poll(pin!(reject_unavailable_request(
+                &mut requests_rx,
+                &mut replies_tx
+            )))
+            .is_ready()
+        );
         assert!(matches!(
             FILE_OP_REPLY.try_take(),
             Some(FileOpReply::Err(ErrorCode::StorageFailed))
         ));
     }
     assert!(MUSIC_LIST_QUEUE.try_send(()).is_ok());
-    assert!(poll(pin!(reject_unavailable_request())).is_ready());
+    assert!(
+        poll(pin!(reject_unavailable_request(
+            &mut requests_rx,
+            &mut replies_tx
+        )))
+        .is_ready()
+    );
     assert!(matches!(
         MUSIC_LIST_REPLY.try_take(),
         Some(FileOpReply::Err(ErrorCode::StorageFailed))
@@ -91,9 +102,15 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
         (SdPlaybackRequest::ShuffleNext, false),
         (SdPlaybackRequest::Close, true),
     ] {
-        assert!(PLAYBACK_REQUESTS.try_send(request).is_ok());
-        assert!(poll(pin!(reject_unavailable_request())).is_ready());
-        let reply = PLAYBACK_REPLIES.try_receive().ok().unwrap();
+        assert!(requests_tx.try_send(request).is_ok());
+        assert!(
+            poll(pin!(reject_unavailable_request(
+                &mut requests_rx,
+                &mut replies_tx
+            )))
+            .is_ready()
+        );
+        let reply = replies_rx.try_receive().unwrap();
         assert!(if closing {
             matches!(reply, SdPlaybackReply::Complete)
         } else {
@@ -101,39 +118,45 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
         });
     }
 
-    let mut client = pin!(audio_client::run(|| {}, || 100));
+    let mut client = pin!(audio_client::run(requests_tx, replies_rx, || {}, || 100));
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Open { .. }));
-    reply(SdPlaybackReply::Failed);
+    assert!(matches!(
+        request(&mut requests_rx),
+        SdPlaybackRequest::Open { .. }
+    ));
+    reply(&mut replies_tx, SdPlaybackReply::Failed);
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Close));
-    reply(SdPlaybackReply::Complete);
+    assert!(matches!(
+        request(&mut requests_rx),
+        SdPlaybackRequest::Close
+    ));
+    reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
     stopped();
     for _ in 0..5 {
         pending(client.as_mut());
-        assert!(PLAYBACK_REQUESTS.try_receive().is_err());
+        assert!(requests_rx.try_receive().is_none());
     }
     PLAYBACK_CONTROL.signal(PlaybackCommand::SetShuffle(true));
     pending(client.as_mut());
     stopped();
-    assert!(PLAYBACK_REQUESTS.try_receive().is_err());
+    assert!(requests_rx.try_receive().is_none());
 
     // A new play command recovers from failed startup; a later read error stops once.
     play();
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Open { .. }));
-    reply(SdPlaybackReply::Opened { channels: 1 });
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Open { .. }));
+    reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
     pending(client.as_mut());
     assert!(matches!(
         NOW_PLAYING.try_take().unwrap().status,
         PlaybackStatus::Playing
     ));
-    assert!(matches!(request(), SdPlaybackRequest::Read));
-    reply(SdPlaybackReply::Failed);
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
+    reply(&mut replies_tx, SdPlaybackReply::Failed);
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Close));
-    reply(SdPlaybackReply::Complete);
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Close));
+    reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
     assert_eq!(
         audio_client::AUDIO_QUEUE.try_receive().ok().unwrap().frames,
@@ -141,18 +164,18 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     );
     stopped();
     pending(client.as_mut());
-    assert!(PLAYBACK_REQUESTS.try_receive().is_err());
+    assert!(requests_rx.try_receive().is_none());
 
     // Last PCM reply precedes exactly one end marker; no extra read beyond EOF.
     play();
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Open { .. }));
-    reply(SdPlaybackReply::Opened { channels: 1 });
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Open { .. }));
+    reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Read));
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
     let mut data = [0; AUDIO_READ_BYTES];
     data[..4].copy_from_slice(&[1, 0, 2, 0]);
-    reply(SdPlaybackReply::Data {
+    reply(&mut replies_tx, SdPlaybackReply::Data {
         bytes: 4,
         end: true,
         data,
@@ -161,8 +184,8 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     let chunk = audio_client::AUDIO_QUEUE.try_receive().ok().unwrap();
     assert_eq!(chunk.frames, 2);
     assert_eq!(&chunk.data[..2], &[0x0001_0001, 0x0002_0002]);
-    assert!(matches!(request(), SdPlaybackRequest::Close));
-    reply(SdPlaybackReply::Complete);
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Close));
+    reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
     assert_eq!(
         audio_client::AUDIO_QUEUE.try_receive().ok().unwrap().frames,
@@ -170,41 +193,41 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     );
     stopped();
     pending(client.as_mut());
-    assert!(PLAYBACK_REQUESTS.try_receive().is_err());
+    assert!(requests_rx.try_receive().is_none());
     assert!(audio_client::AUDIO_QUEUE.try_receive().is_err());
 
     // Empty music directory leaves shuffle stopped rather than reading closed file.
     PLAYBACK_CONTROL.signal(PlaybackCommand::ShuffleNext);
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::ShuffleNext));
-    reply(SdPlaybackReply::Failed);
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::ShuffleNext));
+    reply(&mut replies_tx, SdPlaybackReply::Failed);
     pending(client.as_mut());
     stopped();
-    assert!(PLAYBACK_REQUESTS.try_receive().is_err());
+    assert!(requests_rx.try_receive().is_none());
     // Stop discards buffered PCM after completing the in-flight SD exchange.
     play();
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Open { .. }));
-    reply(SdPlaybackReply::Opened { channels: 1 });
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Open { .. }));
+    reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Read));
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
     let generation = audio_client::AUDIO_GENERATION.load(core::sync::atomic::Ordering::Acquire);
     PLAYBACK_CONTROL.signal(PlaybackCommand::Stop);
-    reply(SdPlaybackReply::Data {
+    reply(&mut replies_tx, SdPlaybackReply::Data {
         bytes: 4,
         end: false,
         data,
     });
     pending(client.as_mut());
-    assert!(matches!(request(), SdPlaybackRequest::Close));
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Close));
     assert!(audio_client::AUDIO_QUEUE.try_receive().is_err());
     assert_ne!(
         generation,
         audio_client::AUDIO_GENERATION.load(core::sync::atomic::Ordering::Acquire)
     );
-    reply(SdPlaybackReply::Complete);
+    reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
     stopped();
     assert!(audio_client::AUDIO_QUEUE.try_receive().is_err());
-    assert!(PLAYBACK_REQUESTS.try_receive().is_err());
+    assert!(requests_rx.try_receive().is_none());
 }

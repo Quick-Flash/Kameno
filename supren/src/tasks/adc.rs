@@ -10,8 +10,8 @@ use embassy_rp::adc::{Adc, Async, Channel, Config};
 use embassy_rp::dma;
 use embassy_rp::pac;
 use embassy_rp::peripherals::{ADC, DMA_CH3, PIN_26, PIN_27, PIN_28, PIN_29};
+use embassy_rp::spinlock_mutex::SpinlockRawMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel as SampleChannel;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use pac::dma::vals::{DataSize, TransCountMode, TreqSel};
@@ -27,8 +27,8 @@ use crate::boards::get_cached_hardware_settings;
 // ceiling, split 8 ways) once that board's pins are wired in; everything
 // below scales off these two constants.
 use supren_core::adc_ring::{
-    ADC_DIVIDER, BLOCK_SAMPLES, CHANNEL_COUNT, HANDOFF_BLOCKS, RING_MASK, RING_SAMPLES,
-    SAMPLES_PER_AXIS, SampleBlock, copy_is_valid, newest_complete_block_start, select_block,
+    ADC_DIVIDER, BLOCK_SAMPLES, CHANNEL_COUNT, RING_MASK, RING_SAMPLES, SAMPLES_PER_AXIS,
+    SampleBlock, copy_is_valid, newest_complete_block_start, select_block,
 };
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 
@@ -54,6 +54,11 @@ pub struct StickValues {
     pub normalized: [f32; CHANNEL_COUNT],
 }
 
+// Tried a dedicated hardware spinlock here (same reasoning as SAMPLE_BLOCK
+// below: ~1kHz publish rate, same class of hot path) — measured DIAG data
+// under identical conditions instead showed a real regression (core_total
+// up ~30pm, display fps dropped 45->34) with no identified mechanism.
+// Reverted pending a clean isolated re-test; don't retry without one.
 #[allow(dead_code)]
 pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::new();
 
@@ -63,11 +68,24 @@ pub fn adc_dma_overruns() -> u32 {
     ADC_DMA_OVERRUNS.load(Ordering::Relaxed)
 }
 
-// Preserve completed blocks across short worker stalls. IRQ never awaits space;
-// overflow rejects the new block and increments H immediately.
-static SAMPLE_BLOCKS: SampleChannel<CriticalSectionRawMutex, SampleBlock, HANDOFF_BLOCKS> =
-    SampleChannel::new();
+// Overwrite-latest, not a queue: this device must emit stick reports on a
+// rigid 1kHz cadence, so a worker that falls behind must skip straight to
+// the newest sample, never work through a backlog of increasingly stale
+// ones. A FIFO here would trade "never miss a block" for "sometimes report
+// stale positions late" — wrong tradeoff for a fixed-rate command stream.
+// `Signal` already gives exactly this: publishing overwrites whatever the
+// worker hasn't consumed yet, and the worker always wakes to the latest.
+//
+// Dedicated hardware spinlock (SIO spinlock 0, unused elsewhere) instead of
+// CriticalSectionRawMutex: this is now the single hottest handoff in the
+// firmware (1kHz, two lock acquisitions per block), and the shared global
+// spinlock measurably dragged up unrelated tasks (MCP23017, SD_CARD) when
+// this ran on it — see DIAG comparison in the ADC overwrite-latest change.
+static SAMPLE_BLOCK: Signal<SpinlockRawMutex<0>, SampleBlock> = Signal::new();
 static ADC_STALE_BLOCKS: AtomicU32 = AtomicU32::new(0);
+// Counts a sample overwritten before the worker ever read it — i.e. an
+// input sample that got skipped, not "lost" data needing recovery. Nonzero
+// under load is expected and fine; it's the visible cost of never buffering.
 static ADC_HANDOFF_DROPS: AtomicU32 = AtomicU32::new(0);
 
 pub fn adc_stale_blocks() -> u32 {
@@ -229,15 +247,27 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
                 last_observed_at = after_observed_at;
             } else {
                 consumed = (start + BLOCK_SAMPLES) & RING_MASK;
-                if SAMPLE_BLOCKS.try_send(samples).is_err() {
+                if SAMPLE_BLOCK.signaled() {
                     ADC_HANDOFF_DROPS.fetch_add(1, Ordering::Relaxed);
                 }
+                SAMPLE_BLOCK.signal(samples);
             }
         }
     });
 }
 
 /// Worker owns averaging, calibration/settings access, and publication.
+///
+/// Tried pinning this to its spawning core (core1, alongside SD_CARD) to
+/// kill its near-100%-of-wakes migration rate — measured DIAG data instead:
+/// migrations did go to 0 and this task's own cpu_pm dropped ~1pp, but
+/// concentrating SD_CARD + ADC + this task permanently on core1 (vs.
+/// sharing this task's load across both cores via migration) measurably
+/// worsened AUDIO_PLAYBACK's worst-case scheduling latency (max_late_us
+/// 3-4x higher, consistently, across repeated captures) and coincided with
+/// a steadily climbing audio_underruns_total. Reverted: an inaudible ~1pp
+/// CPU saving isn't worth trading for audible underruns. Migrating stays
+/// the better trade here until core1's other residents get lighter.
 #[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()> + Send {
@@ -245,7 +275,7 @@ pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()>
         // SAFETY: the complete future is Send; it owns no hardware endpoint.
         unsafe { embassy_executor::raw::release_boot_pin().await };
         loop {
-            let block = SAMPLE_BLOCKS.receive().await;
+            let block = SAMPLE_BLOCK.wait().await;
             let mut sums = [0u32; CHANNEL_COUNT];
             for (offset, sample) in block.iter().enumerate() {
                 sums[offset % CHANNEL_COUNT] += u32::from(*sample);

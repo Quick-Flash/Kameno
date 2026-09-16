@@ -15,8 +15,11 @@ remain reproducible under display/game load. Audio moves after ADC validation.
 - ADC service runs on **core 1, SWI_IRQ_0, P1**. Peripheral initialization runs
   in thread mode before interrupt executor start. No audio IRQ executor exists.
 - ADC IRQ copies at most one complete 256-sample (512-byte) block per
-  activation into a four-slot FIFO. DMA keeps its four-block endless
-  ring. Cursor/time checks discard a copy if DMA could have overwritten it.
+  activation and publishes it overwrite-latest (`Signal`, own dedicated
+  hardware spinlock — not a FIFO; see design correction in
+  [ADC validation record](smp-adc-validation.md)). DMA keeps its four-block
+  endless ring. Cursor/time checks discard a copy if DMA could have
+  overwritten it.
 - `ADC_PROCESS` is a `Send` worker task. It averages copied samples, reads
   calibration settings, normalizes, and publishes stick values.
 - Nested CPU accounting excludes interrupt executor time from parent worker
@@ -38,23 +41,29 @@ ADC DMA needs no per-block rearm. Publishing a ring index alone cannot protect
 samples from overwrite during a delayed worker poll. IRQ copies one completed
 block into CPU-owned storage. One complete DMA block stays in reserve when
 available to absorb late/early service jitter; only excess backlog is skipped.
-Four-slot FIFO preserves pending blocks across short worker stalls. Worker drains
-queued blocks in order; IRQ never awaits queue space. This adds roughly one block
-of normal acquisition latency plus any worker queue delay. Fixed-size handoff
-uses a short cross-core critical
-section; measure its contribution to IRQ duration.
+
+**Handoff to the worker is overwrite-latest, not a FIFO** (corrected after
+initial implementation — see [ADC validation record](smp-adc-validation.md)
+for the full reasoning). This device emits stick reports on a fixed 1kHz
+cadence; a worker that falls behind must skip straight to the newest sample,
+never work through a backlog of increasingly stale ones. A FIFO here would
+trade "never miss a block" for "sometimes report stale positions late," which
+is backwards for a fixed-rate command stream. The IRQ publishes via
+`embassy_sync::signal::Signal` on a dedicated hardware spinlock (not the
+shared global one — this is the hottest handoff in the firmware at 1kHz, and
+sharing the global lock measurably dragged up unrelated tasks); the worker
+always wakes to whatever is freshest. IRQ never awaits anything either way.
 
 CPU page counters:
 
 - `ADC O`: observed DMA loss/resynchronization or rejected overwritten copy.
   It counts detected events, not an exact number of lost samples.
 - `ADC S`: excess complete ring blocks skipped while retaining one reserve.
-- `ADC H`: new copied blocks rejected because worker FIFO is full, counted
-  immediately in IRQ. Pending blocks are never overwritten.
+- `ADC H`: a sample overwritten before the worker ever read it — i.e. an
+  input sample that got skipped, not lost data needing recovery. Nonzero
+  under load is expected and healthy; it's the visible cost of never
+  buffering, not a defect to drive to zero.
 
-Target is 1000 processed blocks/sec after startup, with H remaining zero.
-FIFO absorbs bounded stalls, not unlimited worker starvation. Separate counters
-keep excess ADC production distinct from processing loss.
 Only worker reads settings or performs floating-point processing. ADC task and
 IRQ priority stay fixed during this comparison; audio moves after ADC validation.
 
@@ -132,7 +141,7 @@ Core 0 worker <---- placement / stealing ----> Core 1 worker
                                                 | ADC_PROCESS
                                                 | averages / settings / normalize
                                                 ^
-                                           copied block FIFO
+                                    overwrite-latest Signal (own spinlock)
                                                 |
                                         SWI_IRQ_0, priority P1
                                                 | ADC service, core-affine
@@ -407,31 +416,44 @@ the next priority executor.
 
 ### 2. ADC implementation and validation — current slice
 
-Buffered implementation now shows ADC_PROCESS `x1000` on user hardware.
-Current O/H counters, sustained workload duration, latency, and stack margins
-still need capture before full acceptance.
+Handoff design corrected from a 4-slot FIFO to overwrite-latest (`Signal` on
+a dedicated spinlock) after implementation — see
+[ADC validation record](smp-adc-validation.md) for why and for the current
+measured results. Most gates below are met as measured; poll-duration is not,
+and unexplained; stack margins remain uncaptured.
 
 - [x] Move ADC peripheral setup out of IRQ polling.
 - [x] Bound service to one complete sample block, retaining one DMA reserve.
-- [x] Copy into CPU-owned handoff; reject possibly overwritten copies.
+- [x] Copy into CPU-owned handoff; publish overwrite-latest, not FIFO.
 - [x] Move averaging, settings access, normalization to migratable worker.
-- [x] Separate DMA loss, stale-ring drops, and worker-handoff drops.
-- [x] Host tests for ring wrap, delayed reads, and preemption during copy.
-- [ ] Hardware validation using [ADC validation record](smp-adc-validation.md).
+- [x] Separate DMA loss, stale-ring drops, and worker-handoff-skip counters.
+- [x] Host tests for ring wrap, delayed reads, and preemption during copy
+      (note: `adc_ring.rs`'s FIFO-order test still validates the superseded
+      design in isolation, not the production handoff — unreconciled).
+- [x] Hardware validation using [ADC validation record](smp-adc-validation.md)
+      — partial: repeated short captures plus one ~11 min soak, not the full
+      two-hour run below.
 
 ADC gates:
 
 - Zero crashes, invalid copied blocks, or concurrent task polls in two-hour soak.
-- Zero ADC DMA loss events under specified workload after startup.
-- ADC service maximum poll duration below 50 us; maximum timer-deadline lateness
-  below 250 us. Deadline lateness is timer service evidence, not a separate
-  measurement of arbitrary producer wake-to-poll latency.
-- ADC_PROCESS sustains 1000 blocks/sec after startup with zero handoff drops.
-  Short reporting-window fluctuations must reconcile over longer intervals.
-  Ring stale drops reflect excess DMA production; record rate separately.
-- At least 8 KiB observed stack margin on both cores.
+  **Not yet run at full duration** — longest soak so far ~11 minutes, zero
+  crashes observed in that window.
+- Zero ADC DMA loss events under specified workload after startup. **Met** —
+  0 in every capture this session.
+- ADC service maximum poll duration below 50 us. **Not met** — measured
+  199-371us, unexplained by the documented per-block work alone; needs
+  dedicated investigation, not yet done.
+- Maximum timer-deadline lateness below 250 us. **Met** — measured 74-124us.
+- ~~ADC_PROCESS sustains 1000 blocks/sec after startup with zero handoff
+  drops.~~ **Superseded** — wrong target for an overwrite-latest design;
+  handoff skips under load are now expected/healthy, not a defect.
+- At least 8 KiB observed stack margin on both cores. **Not measured.**
 - ADC processing, MCP, audio producer rates regress less than 1%; display less
   than 1 FPS; scheduler overhead less than 1 percentage point per core.
+  **Roughly met** by same-session comparison (MCP23017 ended at or better
+  than its pre-session baseline) but not isolated from other changes landed
+  in the same session, so not a clean measurement.
 
 ### 3. Remaining worker model coverage
 

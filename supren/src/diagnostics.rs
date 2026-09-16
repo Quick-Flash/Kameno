@@ -17,13 +17,14 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
     );
     let audio = crate::tasks::audio::audio_health_stats();
     defmt::info!(
-        "DIAG health seq={} audio_underruns_total={} dma_stop_delays_total={} adc_overruns_total={} adc_stale_total={} adc_handoff_drops_total={}",
+        "DIAG health seq={} audio_underruns_total={} dma_stop_delays_total={} adc_overruns_total={} adc_stale_total={} adc_handoff_drops_total={} playback_protocol_violations_total={}",
         seq,
         audio.underruns,
         audio.delayed_stops,
         crate::tasks::adc::adc_dma_overruns(),
         crate::tasks::adc::adc_stale_blocks(),
-        crate::tasks::adc::adc_handoff_drops()
+        crate::tasks::adc::adc_handoff_drops(),
+        crate::tasks::sd_service::playback_protocol_violations()
     );
     #[cfg(feature = "defmt-over-usb")]
     defmt::info!(

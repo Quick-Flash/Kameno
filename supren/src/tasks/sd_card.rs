@@ -9,7 +9,7 @@
 //! FAT objects across tasks. Initialization failures still receive replies.
 
 use super::sd_service::{
-    AUDIO_READ_BYTES, PLAYBACK_REPLIES, PLAYBACK_REQUESTS, SdPlaybackReply, SdPlaybackRequest,
+    AUDIO_READ_BYTES, ReplySender, RequestReceiver, SdPlaybackReply, SdPlaybackRequest,
     reject_unavailable_request,
 };
 use crate::driver::sd_init::{SdBus, init_sd_card};
@@ -221,16 +221,24 @@ pub(crate) async fn pick_random_music_track(
     Some((path, 6 + name_len))
 }
 
-async fn serve_file_op_errors_forever(handle: &'static TaskHandle) -> ! {
+async fn serve_file_op_errors_forever(
+    handle: &'static TaskHandle,
+    requests: &mut RequestReceiver,
+    replies: &mut ReplySender,
+) -> ! {
     loop {
-        reject_unavailable_request().await;
+        reject_unavailable_request(requests, replies).await;
         handle.update_stats();
     }
 }
 
 #[embassy_executor::task]
-pub async fn file_op_stub_task(handle: &'static TaskHandle) {
-    serve_file_op_errors_forever(handle).await;
+pub async fn file_op_stub_task(
+    handle: &'static TaskHandle,
+    mut requests: RequestReceiver,
+    mut replies: ReplySender,
+) {
+    serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
 }
 
 /// Permanent SD owner; initialization failures keep serving explicit error replies.
@@ -239,35 +247,37 @@ pub async fn sd_card_task(
     handle: &'static TaskHandle,
     spi: Option<SdBus>,
     cs: Option<Output<'static>>,
+    mut requests: RequestReceiver,
+    mut replies: ReplySender,
 ) {
     let (Some(spi), Some(cs)) = (spi, cs) else {
-        serve_file_op_errors_forever(handle).await;
+        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
     let Ok((card, _)) = init_sd_card(spi, cs).await else {
-        serve_file_op_errors_forever(handle).await;
+        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
     let storage = block_device_adapters::BufStream::<_, 512>::new(card);
     let Ok(mbr) = embedded_partitions::mbr::Mbr::new(storage).await else {
-        serve_file_op_errors_forever(handle).await;
+        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
     let Some((partition_index, _)) = mbr.iter_used().find(|(_, partition)| partition.is_fat())
     else {
-        serve_file_op_errors_forever(handle).await;
+        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
     let Ok(storage) = mbr.into_partition(partition_index).await else {
-        serve_file_op_errors_forever(handle).await;
+        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
     let Ok(filesystem) =
         embedded_fatfs::FileSystem::new(storage, embedded_fatfs::FsOptions::new()).await
     else {
-        serve_file_op_errors_forever(handle).await;
+        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
     let fs = FILESYSTEM.init(filesystem);
     let mut current_file: Option<WavReader<FatFile>> = None;
     loop {
         let selected = embassy_futures::select::select(
             embassy_futures::select::select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()),
-            PLAYBACK_REQUESTS.receive(),
+            requests.receive(),
         )
         .await;
         match selected {
@@ -325,7 +335,7 @@ pub async fn sd_card_task(
                         SdPlaybackReply::Complete
                     }
                 };
-                PLAYBACK_REPLIES.send(reply).await;
+                replies.send(reply);
             }
         }
         handle.update_stats();

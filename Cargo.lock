@@ -7105,6 +7105,7 @@ dependencies = [
  "multi-mono-font",
  "postcard",
  "serde",
+ "static_cell",
  "supren-games",
  "supren-protocol",
  "supren-render",

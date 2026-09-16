@@ -5,7 +5,7 @@
 //! Playback control and PCM production, independent of I2S hardware.
 
 use super::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
-use super::sd_service::{PLAYBACK_REPLIES, PLAYBACK_REQUESTS, SdPlaybackReply, SdPlaybackRequest};
+use super::sd_service::{ReplyReceiver, RequestSender, SdPlaybackReply, SdPlaybackRequest};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
@@ -36,13 +36,13 @@ impl AudioChunk {
 
 pub static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 1> = Channel::new();
 
-async fn close_file() {
-    PLAYBACK_REQUESTS.send(SdPlaybackRequest::Close).await;
-    let _ = PLAYBACK_REPLIES.receive().await;
+async fn close_file(requests: &mut RequestSender, replies: &mut ReplyReceiver) {
+    requests.send(SdPlaybackRequest::Close);
+    let _ = replies.receive().await;
 }
 
-async fn finish_track(shuffle: bool) {
-    close_file().await;
+async fn finish_track(requests: &mut RequestSender, replies: &mut ReplyReceiver, shuffle: bool) {
+    close_file(requests, replies).await;
     AUDIO_QUEUE.send(AudioChunk::end()).await;
     NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
 }
@@ -55,15 +55,19 @@ fn playing(path: &[u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: bool) -> No
     NowPlaying::playing(&path[name_start..path_len], shuffle)
 }
 
-async fn open_track(path: [u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: bool) -> Option<u16> {
+async fn open_track(
+    requests: &mut RequestSender,
+    replies: &mut ReplyReceiver,
+    path: [u8; FILE_PATH_MAX_LEN],
+    path_len: usize,
+    shuffle: bool,
+) -> Option<u16> {
     if path_len > path.len() {
         NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
         return None;
     }
-    PLAYBACK_REQUESTS
-        .send(SdPlaybackRequest::Open { path, path_len })
-        .await;
-    match PLAYBACK_REPLIES.receive().await {
+    requests.send(SdPlaybackRequest::Open { path, path_len });
+    match replies.receive().await {
         SdPlaybackReply::Opened {
             channels: channels @ (1 | 2),
         } => {
@@ -71,36 +75,46 @@ async fn open_track(path: [u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: boo
             Some(channels)
         }
         _ => {
-            close_file().await;
+            close_file(requests, replies).await;
             NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
             None
         }
     }
 }
 
-async fn shuffle_track(path: &mut [u8; FILE_PATH_MAX_LEN], path_len: &mut usize) -> Option<u16> {
-    PLAYBACK_REQUESTS.send(SdPlaybackRequest::ShuffleNext).await;
+async fn shuffle_track(
+    requests: &mut RequestSender,
+    replies: &mut ReplyReceiver,
+    path: &mut [u8; FILE_PATH_MAX_LEN],
+    path_len: &mut usize,
+) -> Option<u16> {
+    requests.send(SdPlaybackRequest::ShuffleNext);
     if let SdPlaybackReply::Track {
         path: next,
         path_len: len,
-    } = PLAYBACK_REPLIES.receive().await
+    } = replies.receive().await
     {
         *path = next;
         *path_len = len;
-        open_track(next, len, true).await
+        open_track(requests, replies, next, len, true).await
     } else {
         NOW_PLAYING.signal(NowPlaying::stopped(true));
         None
     }
 }
 
-pub async fn run(mut update_stats: impl FnMut(), mut volume: impl FnMut() -> u8) {
+pub async fn run(
+    mut requests: RequestSender,
+    mut replies: ReplyReceiver,
+    mut update_stats: impl FnMut(),
+    mut volume: impl FnMut() -> u8,
+) {
     let mut path = [0; FILE_PATH_MAX_LEN];
     path[..11].copy_from_slice(b"STARTUP.WAV");
     let mut path_len = 11;
     let mut shuffle = false;
     // None is stopped: no reads or retries until an explicit play command.
-    let mut channels = open_track(path, path_len, shuffle).await;
+    let mut channels = open_track(&mut requests, &mut replies, path, path_len, shuffle).await;
     loop {
         update_stats();
         let command = if channels.is_none() {
@@ -120,16 +134,17 @@ pub async fn run(mut update_stats: impl FnMut(), mut volume: impl FnMut() -> u8)
                     shuffle: next_shuffle,
                 } => {
                     if channels.take().is_some() {
-                        close_file().await;
+                        close_file(&mut requests, &mut replies).await;
                     }
                     path = next;
                     path_len = len;
                     shuffle = next_shuffle;
-                    channels = open_track(path, path_len, shuffle).await;
+                    channels =
+                        open_track(&mut requests, &mut replies, path, path_len, shuffle).await;
                 }
                 PlaybackCommand::Stop => {
                     if channels.take().is_some() {
-                        close_file().await;
+                        close_file(&mut requests, &mut replies).await;
                     }
                     NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
                 }
@@ -143,10 +158,11 @@ pub async fn run(mut update_stats: impl FnMut(), mut volume: impl FnMut() -> u8)
                 }
                 PlaybackCommand::ShuffleNext => {
                     if channels.take().is_some() {
-                        close_file().await;
+                        close_file(&mut requests, &mut replies).await;
                     }
                     shuffle = true;
-                    channels = shuffle_track(&mut path, &mut path_len).await;
+                    channels =
+                        shuffle_track(&mut requests, &mut replies, &mut path, &mut path_len).await;
                 }
             }
             continue;
@@ -155,8 +171,8 @@ pub async fn run(mut update_stats: impl FnMut(), mut volume: impl FnMut() -> u8)
         let Some(channels_count) = channels else {
             continue;
         };
-        PLAYBACK_REQUESTS.send(SdPlaybackRequest::Read).await;
-        match PLAYBACK_REPLIES.receive().await {
+        requests.send(SdPlaybackRequest::Read);
+        match replies.receive().await {
             SdPlaybackReply::Data { bytes, end, data }
                 if bytes <= data.len()
                     && bytes % (channels_count as usize * 2) == 0
@@ -175,9 +191,9 @@ pub async fn run(mut update_stats: impl FnMut(), mut volume: impl FnMut() -> u8)
                     AUDIO_QUEUE.send(chunk).await;
                 }
                 if end {
-                    finish_track(shuffle).await;
+                    finish_track(&mut requests, &mut replies, shuffle).await;
                     channels = if shuffle {
-                        shuffle_track(&mut path, &mut path_len).await
+                        shuffle_track(&mut requests, &mut replies, &mut path, &mut path_len).await
                     } else {
                         None
                     };
@@ -185,7 +201,7 @@ pub async fn run(mut update_stats: impl FnMut(), mut volume: impl FnMut() -> u8)
             }
             _ => {
                 // Read/open errors never trigger reads against a closed file.
-                finish_track(shuffle).await;
+                finish_track(&mut requests, &mut replies, shuffle).await;
                 channels = None;
             }
         }

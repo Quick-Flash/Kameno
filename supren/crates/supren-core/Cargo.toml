@@ -30,3 +30,4 @@ embassy-futures = "0.1.2"
 critical-section = { workspace = true, features = ["std"] }
 embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
 supren-settings-macros = { path = "../supren-settings-macros" }
+static_cell = "2.1.1"

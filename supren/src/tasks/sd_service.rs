@@ -7,8 +7,10 @@
 use super::file_ops::{
     FILE_OP_QUEUE, FILE_OP_REPLY, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
 };
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
+use core::sync::atomic::{AtomicU32, Ordering};
+use embassy_sync::waitqueue::AtomicWaker;
+use heapless::spsc::{Consumer, Producer, Queue};
+use static_cell::StaticCell;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use supren_protocol::messages::ErrorCode;
 
@@ -50,29 +52,150 @@ pub enum SdPlaybackReply {
     },
 }
 
-pub static PLAYBACK_REQUESTS: Channel<CriticalSectionRawMutex, SdPlaybackRequest, 1> =
-    Channel::new();
-pub static PLAYBACK_REPLIES: Channel<CriticalSectionRawMutex, SdPlaybackReply, 1> = Channel::new();
+// Lock-free SPSC rings instead of embassy_sync::Channel: audio_client is the
+// only requester and sd_card_task (or file_op_stub_task, mutually exclusive
+// with it — see split_playback_channels) is the only responder, and the
+// protocol is strictly lockstep (a side always awaits its counterpart's
+// reply/request before sending its next one), so capacity-1 enqueue can
+// never actually contend for space. Only the wake notification still takes
+// a lock (AtomicWaker), not the request/reply payload itself.
+static REQUEST_QUEUE: StaticCell<Queue<SdPlaybackRequest, 2>> = StaticCell::new();
+static REQUEST_WAKER: AtomicWaker = AtomicWaker::new();
+static REPLY_QUEUE: StaticCell<Queue<SdPlaybackReply, 2>> = StaticCell::new();
+static REPLY_WAKER: AtomicWaker = AtomicWaker::new();
+
+/// Should stay zero forever given the lockstep protocol; counted rather than
+/// silently dropped so a broken invariant shows up in telemetry instead of
+/// manifesting only as a mysterious hang on the other end.
+static PLAYBACK_PROTOCOL_VIOLATIONS: AtomicU32 = AtomicU32::new(0);
+
+#[allow(dead_code)]
+pub fn playback_protocol_violations() -> u32 {
+    PLAYBACK_PROTOCOL_VIOLATIONS.load(Ordering::Relaxed)
+}
+
+pub struct RequestSender(Producer<'static, SdPlaybackRequest>);
+pub struct RequestReceiver(Consumer<'static, SdPlaybackRequest>);
+pub struct ReplySender(Producer<'static, SdPlaybackReply>);
+pub struct ReplyReceiver(Consumer<'static, SdPlaybackReply>);
+
+impl RequestSender {
+    // Same fixed-size, no-heap tradeoff as SdPlaybackReply's own
+    // large_enum_variant allow: the Err payload is only the request handed
+    // back for the (should-never-happen) full-queue case, never on the hot
+    // path.
+    #[allow(clippy::result_large_err)]
+    pub fn try_send(&mut self, request: SdPlaybackRequest) -> Result<(), SdPlaybackRequest> {
+        let result = self.0.enqueue(request);
+        if result.is_ok() {
+            REQUEST_WAKER.wake();
+        }
+        result
+    }
+
+    /// Never actually blocks in correct operation — see the lockstep note
+    /// above — but a full queue is loud rather than silently dropped, since
+    /// the other side would otherwise hang awaiting a request that never
+    /// arrives.
+    pub fn send(&mut self, request: SdPlaybackRequest) {
+        if self.try_send(request).is_err() {
+            PLAYBACK_PROTOCOL_VIOLATIONS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl RequestReceiver {
+    pub fn try_receive(&mut self) -> Option<SdPlaybackRequest> {
+        self.0.dequeue()
+    }
+
+    pub async fn receive(&mut self) -> SdPlaybackRequest {
+        core::future::poll_fn(|cx| {
+            if let Some(request) = self.try_receive() {
+                return core::task::Poll::Ready(request);
+            }
+            REQUEST_WAKER.register(cx.waker());
+            match self.try_receive() {
+                Some(request) => core::task::Poll::Ready(request),
+                None => core::task::Poll::Pending,
+            }
+        })
+        .await
+    }
+}
+
+impl ReplySender {
+    #[allow(clippy::result_large_err)]
+    pub fn try_send(&mut self, reply: SdPlaybackReply) -> Result<(), SdPlaybackReply> {
+        let result = self.0.enqueue(reply);
+        if result.is_ok() {
+            REPLY_WAKER.wake();
+        }
+        result
+    }
+
+    pub fn send(&mut self, reply: SdPlaybackReply) {
+        if self.try_send(reply).is_err() {
+            PLAYBACK_PROTOCOL_VIOLATIONS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl ReplyReceiver {
+    pub fn try_receive(&mut self) -> Option<SdPlaybackReply> {
+        self.0.dequeue()
+    }
+
+    pub async fn receive(&mut self) -> SdPlaybackReply {
+        core::future::poll_fn(|cx| {
+            if let Some(reply) = self.try_receive() {
+                return core::task::Poll::Ready(reply);
+            }
+            REPLY_WAKER.register(cx.waker());
+            match self.try_receive() {
+                Some(reply) => core::task::Poll::Ready(reply),
+                None => core::task::Poll::Pending,
+            }
+        })
+        .await
+    }
+}
+
+/// Split both rings once at boot. Normal boot hands the request-consumer/
+/// reply-producer half to `sd_card_task`; mass-storage boot hands that same
+/// half to `file_op_stub_task` instead — the two are mutually exclusive
+/// spawns, never both in the same running image, so a single split suffices
+/// either way.
+pub fn split_playback_channels() -> (
+    (RequestSender, RequestReceiver),
+    (ReplySender, ReplyReceiver),
+) {
+    let (request_tx, request_rx) = REQUEST_QUEUE.init(Queue::new()).split();
+    let (reply_tx, reply_rx) = REPLY_QUEUE.init(Queue::new()).split();
+    (
+        (RequestSender(request_tx), RequestReceiver(request_rx)),
+        (ReplySender(reply_tx), ReplyReceiver(reply_rx)),
+    )
+}
 
 /// Answer one request even when card initialization or mounting failed.
-pub async fn reject_unavailable_request() {
+pub async fn reject_unavailable_request(
+    requests: &mut RequestReceiver,
+    replies: &mut ReplySender,
+) {
     use embassy_futures::select::{Either3, select3};
     match select3(
         FILE_OP_QUEUE.receive(),
         MUSIC_LIST_QUEUE.receive(),
-        PLAYBACK_REQUESTS.receive(),
+        requests.receive(),
     )
     .await
     {
         Either3::First(_) => FILE_OP_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
         Either3::Second(()) => MUSIC_LIST_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
-        Either3::Third(request) => {
-            PLAYBACK_REPLIES
-                .send(match request {
-                    SdPlaybackRequest::Close => SdPlaybackReply::Complete,
-                    _ => SdPlaybackReply::Failed,
-                })
-                .await
-        }
+        Either3::Third(request) => replies.send(match request {
+            SdPlaybackRequest::Close => SdPlaybackReply::Complete,
+            _ => SdPlaybackReply::Failed,
+        }),
     }
 }

@@ -44,8 +44,14 @@ pub fn audio_health_stats() -> AudioHealthStats {
 }
 
 #[embassy_executor::task]
-pub async fn audio_sd_client_task(handle: &'static TaskHandle) {
+pub async fn audio_sd_client_task(
+    handle: &'static TaskHandle,
+    requests: super::sd_service::RequestSender,
+    replies: super::sd_service::ReplyReceiver,
+) {
     audio_client::run(
+        requests,
+        replies,
         || handle.update_stats(),
         || get_cached_global_settings().volume,
     )
