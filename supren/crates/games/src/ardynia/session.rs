@@ -229,6 +229,10 @@ impl ArdyniaLive {
         self.render_counters_ticked = false;
 
         let c = self.latest_controls;
+        // Runs exactly one of these six handlers per call, but without a
+        // real call boundary they all inline together into this function
+        // regardless — each is marked `#[inline(never)]` at its
+        // definition. See docs/stack-budget.md.
         match self.state {
             SessionState::Title => self.update_title(&c),
             SessionState::Play => self.update_play(&c),
@@ -343,6 +347,7 @@ impl ArdyniaLive {
     // ── updateTitle ──────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:479 Game::updateTitle
+    #[inline(never)]
     fn update_title(&mut self, c: &GameControls) {
         if c.a == ButtonAction::Pressed {
             if self.title_row == PLAY_GAME {
@@ -369,6 +374,7 @@ impl ArdyniaLive {
     // ── updatePlay ───────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:520 Game::updatePlay
+    #[inline(never)]
     fn update_play(&mut self, c: &GameControls) {
         // Final-boss congratulation toast — set every frame so the
         // toast never disappears once the boss is defeated.
@@ -564,6 +570,7 @@ impl ArdyniaLive {
     // ── updateRoomTransition ─────────────────────────────────────────
 
     /// ardynia:src/game.cpp:689 Game::updateRoomTransition
+    #[inline(never)]
     fn update_room_transition(&mut self) {
         self.game.room_transition_count -= ROOM_TRANSITION_VELOCITY;
 
@@ -634,6 +641,7 @@ impl ArdyniaLive {
     // ── updateTeleportTransition ──────────────────────────────────────
 
     /// ardynia:src/game.cpp:112 Game::updateTeleportTransition
+    #[inline(never)]
     fn update_teleport_transition(&mut self) {
         self.game.teleport_transition_count -= 1;
 
@@ -707,6 +715,7 @@ impl ArdyniaLive {
     // ── updateMenu ───────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:668 Game::updateMenu
+    #[inline(never)]
     fn update_menu(&mut self, c: &GameControls) {
         // InGameMenu::update — navigate rows.
         let max_rows = self.save.num_acquired_items.max(0) as u8;
@@ -728,6 +737,7 @@ impl ArdyniaLive {
     // ── updateGameOver ───────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:92 Game::updateGameOver
+    #[inline(never)]
     fn update_game_over(&mut self, c: &GameControls) {
         if c.up == ButtonAction::Pressed {
             self.title_row = 0;
@@ -1742,6 +1752,8 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
         ArdyniaLive::draw(self);
     }
 
+    // See arduventure/session.rs's `draw_raw` doc comment.
+    #[inline(never)]
     fn draw_raw(
         &mut self,
         mut buf: crate::plugin::StripBuf<'_>,

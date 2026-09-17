@@ -1500,6 +1500,7 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
         let update_fn = format_ident!("update_and_queue_{}", field_name);
         let apply_fn = format_ident!("apply_{}_setting", field_name);
+        let dispatch_helper_fn = format_ident!("__supren_apply_single_{}", field_name);
 
         let cache_field: Ident = if !is_multi {
             field_name.clone()
@@ -1536,7 +1537,17 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             });
             bridge_dispatch_arms.push(quote! {
                 __eg if __eg == $crate::#entity_group_const => {
-                    #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
+                    // Prevents `dispatch_apply_setting`'s `match` from inlining
+                    // every registry entry's update-and-queue call into one
+                    // shared frame — see docs/stack-budget.md.
+                    #[inline(never)]
+                    async fn #dispatch_helper_fn(
+                        id: u16,
+                        bytes: &[u8],
+                    ) -> crate::tasks::storage::StorageResult<()> {
+                        #update_fn(|__t| { $crate::#apply_fn(id, bytes, __t); }).await
+                    }
+                    #dispatch_helper_fn($id, $bytes).await
                 }
             });
         } else {
@@ -1564,7 +1575,17 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             });
             bridge_dispatch_arms.push(quote! {
                 __eg if __eg == $crate::#entity_group_const => {
-                    #update_fn(|__t| { $crate::#apply_fn($id, $bytes, __t); }).await
+                    // Prevents `dispatch_apply_setting`'s `match` from inlining
+                    // every registry entry's update-and-queue call into one
+                    // shared frame — see docs/stack-budget.md.
+                    #[inline(never)]
+                    async fn #dispatch_helper_fn(
+                        id: u16,
+                        bytes: &[u8],
+                    ) -> crate::tasks::storage::StorageResult<()> {
+                        #update_fn(|__t| { $crate::#apply_fn(id, bytes, __t); }).await
+                    }
+                    #dispatch_helper_fn($id, $bytes).await
                 }
             });
         }
@@ -1739,18 +1760,31 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
         let entity_group_const = format_ident!("{}_ENTITY_GROUP", to_screaming_snake(&ty_name));
         let update_fn = format_ident!("update_and_queue_{}", field_name);
         let apply_fn = format_ident!("apply_{}_setting", field_name);
+        let batch_helper_fn = format_ident!("__supren_apply_batch_{}", field_name);
 
         bridge_batch_entity_arms.push(quote! {
             {
-                let __has = (0..$count).any(|__i| {
-                    $active[__i] && find_setting_descriptor($items[__i].0)
-                        .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
-                });
-                if __has {
+                // `#[inline(never)]` plus a real function boundary (not just
+                // an inner block): this call's own `.await` would otherwise
+                // flatten straight into `dispatch_set_multiple`'s async
+                // state, and with one such call generated per registered
+                // entity group, their locals stack up (the compiler can't
+                // prove enough about disjoint sequential await-spanning
+                // locals to reuse one slot) instead of each being freed on
+                // return — see docs/stack-budget.md.
+                #[inline(never)]
+                async fn #batch_helper_fn(
+                    items: &[(u16, u8, [u8; 8]); 16],
+                    count: usize,
+                    active: &mut [bool; 16],
+                    success: &mut u8,
+                    failed_mask: &mut u16,
+                    failed_count: &mut u8,
+                ) {
                     let __ok = #update_fn(|__entity| {
-                        for __i in 0..$count {
-                            if !$active[__i] { continue; }
-                            let (__id, __len, __value) = $items[__i];
+                        for __i in 0..count {
+                            if !active[__i] { continue; }
+                            let (__id, __len, __value) = items[__i];
                             if find_setting_descriptor(__id)
                                 .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
                             {
@@ -1758,16 +1792,31 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
                             }
                         }
                     }).await.is_ok();
-                    for __i in 0..$count {
-                        if !$active[__i] { continue; }
-                        let (__id, _, _) = $items[__i];
+                    for __i in 0..count {
+                        if !active[__i] { continue; }
+                        let (__id, _, _) = items[__i];
                         if find_setting_descriptor(__id)
                             .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
                         {
-                            $active[__i] = false;
-                            if __ok { $success += 1; } else { $failed_mask |= 1u16 << __i; $failed_count += 1; }
+                            active[__i] = false;
+                            if __ok { *success += 1; } else { *failed_mask |= 1u16 << __i; *failed_count += 1; }
                         }
                     }
+                }
+
+                let __has = (0..$count).any(|__i| {
+                    $active[__i] && find_setting_descriptor($items[__i].0)
+                        .is_some_and(|__d| __d.entity_group == $crate::#entity_group_const)
+                });
+                if __has {
+                    #batch_helper_fn(
+                        &$items,
+                        $count,
+                        &mut $active,
+                        &mut $success,
+                        &mut $failed_mask,
+                        &mut $failed_count,
+                    ).await;
                 }
             }
         });

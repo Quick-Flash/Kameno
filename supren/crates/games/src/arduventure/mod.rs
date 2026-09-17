@@ -1145,6 +1145,10 @@ impl ArduventureGame {
             0
         };
 
+        // This match (and `draw`'s below) runs exactly one `state_*`/
+        // `draw_*` handler per call, but without a real call boundary they
+        // all inline together into this function regardless — each is
+        // marked `#[inline(never)]` at its definition. See docs/stack-budget.md.
         match self.game_state {
             GameState::MenuIntro => self.state_menu_intro(),
             GameState::MenuMain => self.state_menu_main(),
@@ -1307,6 +1311,8 @@ impl ArduventureGame {
 
     // ── GamePlaying state ───────────────────────────────────────────
 
+    #[inline(never)]
+
     fn state_game_playing(&mut self) {
         self.previous_game_state = GameState::GamePlaying;
         // Was a dialogue already showing *before* this tick's investigate
@@ -1435,6 +1441,8 @@ impl ArduventureGame {
     }
 
     // ── WalkingThroughDoor state ─────────────────────────────────────
+
+    #[inline(never)]
 
     fn state_walking_through_door(&mut self) {
         self.advance_player_frame();
@@ -1833,6 +1841,7 @@ impl ArduventureGame {
     /// otherwise untouched by MenuIntro, and only starts counting once the
     /// player has pressed start, so there's no overlap with its other
     /// uses elsewhere in the game.
+    #[inline(never)]
     fn state_menu_intro(&mut self) {
         if self.fade_counter > 0 {
             if self.frame_count.is_multiple_of(DITHER_STEP_FRAMES as u32) {
@@ -1873,6 +1882,7 @@ impl ArduventureGame {
 
     /// Main menu: PLAY / SOUND / CREDITS — always all three now. There's
     /// no more a hidden "Continue"/"New Game" split; MenuPlay covers both.
+    #[inline(never)]
     fn state_menu_main(&mut self) {
         const ITEMS: u8 = 4;
         if self.nav_up() {
@@ -1915,6 +1925,7 @@ impl ArduventureGame {
     /// filled slot for deletion instead of loading it
     /// (`slot_delete_selected`); confirming an armed slot asks "are you
     /// sure" instead of loading it straight away.
+    #[inline(never)]
     fn state_menu_play(&mut self) {
         let back_row = ARDUVENTURE_SAVE_SLOTS as u8;
         if self.nav_up() {
@@ -1972,6 +1983,7 @@ impl ArduventureGame {
     /// "Delete this save? Y/N" — reached from MenuPlay's delete toggle.
     /// Confirming clears the slot and returns to MenuPlay showing it as
     /// EMPTY; declining just returns without changing anything.
+    #[inline(never)]
     fn state_confirm_delete_save(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -1989,6 +2001,7 @@ impl ArduventureGame {
     /// "Exit game? Y/N" — reached from the main menu's Exit row. Yes sets
     /// `exit_requested` (see its doc comment); No returns to the main
     /// menu, still on the Exit row.
+    #[inline(never)]
     fn state_confirm_exit(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -2006,6 +2019,7 @@ impl ArduventureGame {
     /// Yes leaves gameplay for the title/logo screen (not the firmware
     /// exit — that's MenuMain's own Exit row); No returns to Inventory,
     /// still on the Quit row.
+    #[inline(never)]
     fn state_confirm_quit(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -2025,6 +2039,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_menu_credits(&mut self) {
         if self.just_pressed_b() {
             self.game_state = GameState::MenuMain;
@@ -2032,9 +2048,13 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_menu_new(&mut self) {
         self.game_state = GameState::GameNew;
     }
+
+    #[inline(never)]
 
     fn state_game_new(&mut self) {
         if self.nav_up() {
@@ -2098,6 +2118,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_intro(&mut self) {
         text::fill_with_sentence(
             &mut self.text_box,
@@ -2154,6 +2176,7 @@ impl ArduventureGame {
     /// screen — not the firmware-level exit; that's MenuMain's own Exit
     /// row, which asks its own confirmation) — see `draw_game_inventory`
     /// for the matching labels.
+    #[inline(never)]
     fn state_game_inventory(&mut self) {
         self.advance_player_frame();
         const ROWS: u8 = 8;
@@ -2199,6 +2222,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_map(&mut self) {
         if self.just_pressed_b() || self.just_pressed_a() {
             self.game_state = GameState::GamePlaying;
@@ -2212,6 +2237,8 @@ impl ArduventureGame {
             self.mini_cam_y += 2;
         }
     }
+
+    #[inline(never)]
 
     fn state_game_equip(&mut self) {
         const ITEMS: u8 = 3; // Weapon / Armor / Amulet
@@ -2236,6 +2263,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_stats(&mut self) {
         // Its own inventory row now (3=Trophy is a separate row), not
         // chained into GameObjects — returns straight to Inventory.
@@ -2245,12 +2274,16 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_objects(&mut self) {
         if self.just_pressed_any() {
             self.game_state = GameState::GameInventory;
             self.cursor_y = 3;
         }
     }
+
+    #[inline(never)]
 
     fn state_game_items_equip(&mut self) {
         if !self.yes_no {
@@ -2308,6 +2341,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_shop(&mut self) {
         if !self.yes_no {
             if self.just_pressed_a() {
@@ -2345,6 +2380,8 @@ impl ArduventureGame {
             }
         }
     }
+
+    #[inline(never)]
 
     fn state_game_inn(&mut self) {
         self.player.health = self.player.health_total;
@@ -2684,6 +2721,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_battle(&mut self) {
         if self.fade_counter < 6 {
             self.flash_black = true;
@@ -2948,6 +2987,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_boss(&mut self) {
         self.is_boss = true;
         self.setup_battle();
@@ -2993,6 +3034,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_battle_rewards(&mut self) {
         if self.just_pressed_b() || self.just_pressed_a() {
             self.fade_counter += 1;
@@ -3008,6 +3051,7 @@ impl ArduventureGame {
     /// already tied to. There is no slot picker here: overwriting a
     /// *different* save from mid-playthrough would let one file clobber
     /// another, which is exactly what the player doesn't want.
+    #[inline(never)]
     fn state_game_save(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_a() {
@@ -3031,6 +3075,8 @@ impl ArduventureGame {
         }
     }
 
+    #[inline(never)]
+
     fn state_game_sound(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -3038,6 +3084,8 @@ impl ArduventureGame {
             self.cursor_yes_no_y = false;
         }
     }
+
+    #[inline(never)]
 
     fn state_game_end(&mut self) {
         self.buttons_up_down_a();
@@ -3051,6 +3099,8 @@ impl ArduventureGame {
             self.cursor_yes_no_y = true;
         }
     }
+
+    #[inline(never)]
 
     fn state_game_over(&mut self) {
         if self.just_pressed_b() {
@@ -3317,6 +3367,8 @@ impl ArduventureGame {
 
     // ── Menu drawing ─────────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn draw_menu_intro(&mut self) {
         self.fb.fill(0);
         if self.fade_counter > 0 {
@@ -3422,6 +3474,7 @@ impl ArduventureGame {
     /// sentence/word dictionary (that trick relied on a specific 3-line
     /// template with an optional "CONTINUE" substitution built for the
     /// old Continue/New Game split, which doesn't apply to this menu).
+    #[inline(never)]
     fn draw_menu_main(&mut self) {
         self.fb.fill(0);
         const PLAY: [u8; 4] = [16, 12, 1, 25];
@@ -3441,6 +3494,8 @@ impl ArduventureGame {
         self.fb.draw_font_glyph(32, cy, &data::FONT, 44, true);
         self.fb.draw_font_glyph(90, cy, &data::FONT, 45, true);
     }
+
+    #[inline(never)]
 
     fn draw_menu_credits(&mut self) {
         self.fb.fill(0);
@@ -3464,6 +3519,8 @@ impl ArduventureGame {
             },
         );
     }
+
+    #[inline(never)]
 
     fn draw_game_new(&mut self) {
         self.fb.fill(0xff);
@@ -3518,6 +3575,8 @@ impl ArduventureGame {
         self.fb.draw_font_glyph(cx, cy, &data::FONT, 44, false);
     }
 
+    #[inline(never)]
+
     fn draw_game_intro(&mut self) {
         if self.fade_counter < 4 {
             // Pure render — text_roll_amount/text_reset are advanced in
@@ -3559,6 +3618,8 @@ impl ArduventureGame {
     }
 
     // ── Inventory/Stats/Map drawing ──────────────────────────────────
+
+    #[inline(never)]
 
     fn draw_game_inventory(&mut self) {
         // Redraw the world from scratch rather than assuming it's already
@@ -3611,6 +3672,8 @@ impl ArduventureGame {
         self.fb.draw_font_glyph(84, cy, &data::FONT, 44, true);
     }
 
+    #[inline(never)]
+
     fn draw_game_equip(&mut self) {
         // See draw_game_inventory's comment — same staleness risk.
         self.draw_tiles();
@@ -3643,10 +3706,14 @@ impl ArduventureGame {
             .draw_font_glyph(84, 5 + self.cursor_y as i16 * 12, &data::FONT, 44, true);
     }
 
+    #[inline(never)]
+
     fn draw_game_stats(&mut self) {
         self.fb.fill(0);
         self.draw_player_stats();
     }
+
+    #[inline(never)]
 
     fn draw_game_objects(&mut self) {
         self.fb.fill(0);
@@ -3681,6 +3748,8 @@ impl ArduventureGame {
         );
     }
 
+    #[inline(never)]
+
     fn draw_game_shop(&mut self) {
         self.fb.fill(1);
         text::draw_rectangle(&mut self.fb, 0, 0, 130, 8, false);
@@ -3705,6 +3774,8 @@ impl ArduventureGame {
             },
         );
     }
+
+    #[inline(never)]
 
     fn draw_game_inn(&mut self) {
         if self.talking_with_npc {
@@ -3748,6 +3819,7 @@ impl ArduventureGame {
     // crops native x<4 to fit 128px into 240px at 2x scale (see
     // ui/pages/arduventure.rs), so x=0 clipped the first character or two
     // of every battle message.
+    #[inline(never)]
     fn draw_game_battle(&mut self) {
         if self.fade_counter < 6 {
             self.flash_screen(false);
@@ -4200,6 +4272,8 @@ impl ArduventureGame {
             self.fb.fill(0);
         }
     }
+
+    #[inline(never)]
 
     fn draw_battle_rewards(&mut self) {
         self.fb.fill(0);
@@ -4665,6 +4739,8 @@ impl ArduventureGame {
         );
     }
 
+    #[inline(never)]
+
     fn draw_game_map(&mut self) {
         self.fb.fill(1);
         if self.player.current_region > Region::Canyons as u8 {
@@ -4940,6 +5016,7 @@ impl ArduventureGame {
     /// added in this pass: no dictionary entry exists for this prompt, so
     /// it's drawn from direct glyphs; only the shared "Y/N" hint (used
     /// by the Sound/End prompts too) still goes through the dictionary.
+    #[inline(never)]
     fn draw_confirm_delete_save(&mut self) {
         self.fb.fill(0);
         // "DELETE SAVE?" = D E L E T E (space) S A V E ?
@@ -4974,6 +5051,7 @@ impl ArduventureGame {
 
     /// "Exit game? Y/N" — see `state_confirm_exit`. Same layout as
     /// `draw_confirm_delete_save`.
+    #[inline(never)]
     fn draw_confirm_exit(&mut self) {
         self.fb.fill(0);
         // "EXIT GAME?" = E X I T (space) G A M E ?
@@ -5008,6 +5086,7 @@ impl ArduventureGame {
 
     /// "Quit? Y/N" — see `state_confirm_quit`. Same layout as
     /// `draw_confirm_exit`.
+    #[inline(never)]
     fn draw_confirm_quit(&mut self) {
         self.fb.fill(0);
         // "QUIT?" = Q U I T ?

@@ -262,6 +262,10 @@ impl crate::plugin::GamePlugin for ArduventureLive {
         ArduventureLive::prepare_draw(self);
     }
 
+    // GamesHost::draw_raw matches over every active game and calls this
+    // method; without a real call boundary each game's draw chain inlines
+    // together into that one dispatcher. See docs/stack-budget.md.
+    #[inline(never)]
     fn draw_raw(
         &mut self,
         mut buf: crate::plugin::StripBuf<'_>,

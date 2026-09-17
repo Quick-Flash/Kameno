@@ -230,6 +230,8 @@ pub struct SwordBossEvents {
 
 // ── Construction ─────────────────────────────────────────────────────
 
+// See ape.rs's `create_ape_boss` doc comment.
+#[inline(never)]
 pub fn create_sword_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -356,6 +358,8 @@ pub fn sword_hit(
 /// So `freeze_time` is threaded in here directly, matching the source's
 /// own `if boss.dying and freeze_time <= 0 then ... end` literally,
 /// rather than routing through `show_boss_finish_on_death`.
+// See wizard.rs's `tick_wizard_boss` doc comment.
+#[inline(never)]
 pub fn tick_sword_boss(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -535,7 +539,11 @@ fn do_dash(
     ev.sfx = Some(46);
 }
 
+// `tick_attack_step`'s `match sb.attack.attack` runs exactly one of these
+// five handlers per call, but without a real call boundary they all inline
+// together into it regardless. See docs/stack-budget.md.
 // ── sword_slash ───────────────────────────────────────────────────────
+#[inline(never)]
 fn tick_sword_slash(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -734,6 +742,8 @@ fn dash_target(bx: f32, by: f32, px: f32, py: f32, sword_t_dir: f32) -> (f32, f3
 }
 
 // ── projectile_volley ─────────────────────────────────────────────────
+// See `tick_sword_slash`'s doc comment.
+#[inline(never)]
 fn tick_projectile_volley(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -888,6 +898,8 @@ fn tick_projectile_volley(
 
 // ── diving_slams ──────────────────────────────────────────────────────
 #[allow(clippy::too_many_arguments)]
+// See `tick_sword_slash`'s doc comment.
+#[inline(never)]
 fn tick_diving_slams(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -1081,6 +1093,8 @@ fn tick_diving_slams(
 }
 
 // ── ultimate_lasers ───────────────────────────────────────────────────
+// See `tick_sword_slash`'s doc comment.
+#[inline(never)]
 fn tick_ultimate_lasers(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -1176,6 +1190,8 @@ fn tick_ultimate_lasers(
 }
 
 // ── quick_laser ───────────────────────────────────────────────────────
+// See `tick_sword_slash`'s doc comment.
+#[inline(never)]
 fn tick_quick_laser(
     pool: &mut EntityPool,
     pools: &AttackPools,

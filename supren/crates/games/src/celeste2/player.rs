@@ -22,6 +22,8 @@ use libm::sqrtf;
 impl Celeste2Game {
     // ── Init ────────────────────────────────────────────────────────
 
+    #[inline(never)]
+
     pub(crate) fn player_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         // Lua: self.x += 4; self.y += 8
@@ -72,6 +74,8 @@ impl Celeste2Game {
     }
 
     // ── Update ──────────────────────────────────────────────────────
+
+    #[inline(never)]
 
     pub(crate) fn player_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let on_ground = self.check_solid(idx, 0.0, 1.0);
@@ -964,6 +968,8 @@ impl Celeste2Game {
     }
 
     // ── Draw ────────────────────────────────────────────────────────
+
+    #[inline(never)]
 
     pub(crate) fn player_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];

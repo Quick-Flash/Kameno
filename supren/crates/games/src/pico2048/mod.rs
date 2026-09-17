@@ -193,6 +193,10 @@ impl Board {
         }
     }
 
+    // Called many times from one function (the rotate-move-rotate-back
+    // trick for each of the four directions); without a real call boundary
+    // each call site gets its own inlined copy. See docs/stack-budget.md.
+    #[inline(never)]
     pub fn rotate_90(&mut self) {
         for tile in &mut self.tiles {
             tile.loc = Point {
@@ -220,6 +224,9 @@ impl Board {
         merged
     }
 
+    // Called from `finish_turn`, itself called from `end_turn`; without
+    // real call boundaries these inline together. See docs/stack-budget.md.
+    #[inline(never)]
     pub fn add_doubles(&mut self) {
         let mut doubles = Vec::<Tile, MAX_TILES>::new();
         for x in 1..=BOARD_SIZE {

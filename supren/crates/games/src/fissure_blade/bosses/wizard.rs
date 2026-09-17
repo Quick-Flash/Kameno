@@ -181,6 +181,8 @@ pub struct WizardBossEvents {
 /// `wizard_boss(x, y)`. Returns `None` when `save.beat_boss_2 == true`
 /// (the source does the same early-return), otherwise spawns the wizard
 /// and returns `Some((WizardBoss, BossSpawnEvents))`.
+// See ape.rs's `create_ape_boss` doc comment.
+#[inline(never)]
 pub fn create_wizard_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -260,6 +262,11 @@ pub fn wizard_finish(
 
 // ── Tick ──────────────────────────────────────────────────────────────
 
+// `FissureBladeGame::tick_boss_attacks`'s `match &mut boss` runs exactly one
+// of the three tick_<boss>_boss entry points per call, but without a real
+// call boundary they all inline together into it regardless. See
+// docs/stack-budget.md.
+#[inline(never)]
 pub fn tick_wizard_boss(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -477,6 +484,10 @@ fn run_teleport_seq(
     }
 }
 
+// `tick_attack_step`'s `match wiz.attack.attack` runs exactly one of these
+// handlers per call, but without a real call boundary they all inline
+// together into it regardless. See docs/stack-budget.md.
+#[inline(never)]
 fn tick_teleport_to_edge(
     pool: &mut EntityPool,
     wiz: &mut WizardBoss,
@@ -506,6 +517,8 @@ fn tick_teleport_to_edge(
     }
 }
 
+// See `tick_teleport_to_edge`'s doc comment.
+#[inline(never)]
 fn tick_teleport_to_center(
     pool: &mut EntityPool,
     wiz: &mut WizardBoss,
@@ -532,6 +545,8 @@ fn tick_teleport_to_center(
 //         inter (every shot, including the last one)
 // step 3: wait 45; done
 
+// See `tick_teleport_to_edge`'s doc comment.
+#[inline(never)]
 fn tick_projectile_volley(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -624,6 +639,8 @@ fn tick_projectile_volley(
 // step 2: if k2 < 2: repeat step 1; else wait 40; done
 
 #[allow(clippy::too_many_arguments)]
+// See `tick_teleport_to_edge`'s doc comment.
+#[inline(never)]
 fn tick_explosion_volley(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -723,6 +740,8 @@ fn tick_explosion_volley(
 // step 3: wait 210; step 4
 // step 4: done
 
+// See `tick_teleport_to_edge`'s doc comment.
+#[inline(never)]
 fn tick_radial_projectiles(
     pool: &mut EntityPool,
     pools: &AttackPools,

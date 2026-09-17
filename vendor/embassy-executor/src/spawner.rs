@@ -141,6 +141,10 @@ impl Spawner {
     /// # Panics
     ///
     /// Panics if the current executor is not an Embassy executor.
+    // SUPREN PATCH: `Relaxed` -> `Acquire`, same reasoning as
+    // `TaskRef::executor()` in raw/mod.rs (see its doc comment) — this is
+    // the other of the two call sites reading the same cross-core-written
+    // `executor` field.
     pub unsafe fn for_current_executor() -> impl Future<Output = Self> {
         poll_fn(|cx| {
             let task = raw::task_from_waker(cx.waker());
@@ -203,6 +207,7 @@ impl SendSpawner {
     /// # Panics
     ///
     /// Panics if the current executor is not an Embassy executor.
+    // See the other `for_current_executor`'s doc comment above.
     pub fn for_current_executor() -> impl Future<Output = Self> {
         poll_fn(|cx| {
             let task = raw::task_from_waker(cx.waker());

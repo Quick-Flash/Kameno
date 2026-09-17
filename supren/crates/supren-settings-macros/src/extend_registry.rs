@@ -394,6 +394,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
 
         let update_fn_name = format_ident!("update_and_queue_{}", field_name);
         let apply_fn_name = format_ident!("apply_{}_setting", field_name);
+        let dispatch_helper_fn = format_ident!("__supren_apply_single_ext_{}", field_name);
 
         // Extension entity cache field and accessor
         let ext_cache_field: proc_macro2::Ident = if instances == 1 {
@@ -464,10 +465,20 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
         // Dispatch arm for dispatch_apply_setting
         dispatch_arms.push(quote! {
             g if g == #entity_group_ts => {
-                #update_fn_name(|target| {
-                    #apply_fn_name(id, bytes, target);
-                })
-                .await
+                // Prevents `dispatch_apply_setting`'s `match` from inlining
+                // every registry entry's update-and-queue call into one
+                // shared frame — see docs/stack-budget.md.
+                #[inline(never)]
+                async fn #dispatch_helper_fn(
+                    id: u16,
+                    bytes: &[u8],
+                ) -> crate::tasks::storage::StorageResult<()> {
+                    #update_fn_name(|target| {
+                        #apply_fn_name(id, bytes, target);
+                    })
+                    .await
+                }
+                #dispatch_helper_fn(id, bytes).await
             }
         });
 

@@ -617,6 +617,15 @@ impl CryomancerGame {
         self.level_max = save.level_max();
     }
 
+    // Without this, the whole per-frame simulation (every method it calls,
+    // transitively) gets inlined all the way up through CryomancerGame::tick
+    // -> CryomancerLive::tick -> GamePlugin::tick -> GamesHost::tick_cryomancer
+    // into one function, even though `tick`'s `match self.mode` means only
+    // this one arm ever runs per call — the union of every mode's locals
+    // then has to fit in one frame regardless. Blocked inlining here keeps
+    // this on its own frame, freed on return, instead of permanently
+    // provisioned for in the caller. See docs/stack-budget.md.
+    #[inline(never)]
     fn tick_playing(&mut self, save: &mut super::CryomancerSaveData) {
         let mut death_recovery = false;
         if self.player_wait > 0 {
@@ -1098,6 +1107,8 @@ impl CryomancerGame {
         }
     }
 
+    // See `update_object`'s doc comment above.
+    #[inline(never)]
     fn stone_can_kick(&self, x: i8, y: i8) -> bool {
         let width = LEVELS[self.level - 1].width as i8;
         let height = LEVELS[self.level - 1].height as i8;
@@ -1159,6 +1170,10 @@ impl CryomancerGame {
         self.queue_sfx(2);
     }
 
+    // Called from one conditional branch in `tick_playing`; without a real
+    // call boundary it inlines into that function regardless. See
+    // docs/stack-budget.md.
+    #[inline(never)]
     fn update_object(&mut self) {
         self.object_px += self.object_dx as i16 * 2;
         self.object_py += self.object_dy as i16 * 2;
@@ -1503,6 +1518,10 @@ impl CryomancerGame {
 
     /// Log a cell's pre-edit value against the newest undo entry, unless it
     /// already has one (first value wins — that is the state at push time).
+    // Called from `set_tile`, itself called from many places; without a
+    // real call boundary this inlines into every one of them. See
+    // docs/stack-budget.md.
+    #[inline(never)]
     fn log_undo_cell(&mut self, index: usize, previous: u8) {
         if !self.undo_recording {
             return;

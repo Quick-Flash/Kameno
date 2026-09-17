@@ -195,6 +195,10 @@ pub fn update_particles(game: &mut HotWaxGame) {
 /// `draw_particles(dpa, dpb)` — `hot_wax.p8:1535-1543`. See this
 /// module's doc comment for why this scans every slot instead of
 /// early-exiting a sorted range.
+// This match runs exactly one of draw_dust_cloud/draw_score_txt/
+// draw_smoke/draw_boom per particle, but without a real call boundary they
+// all inline together into this loop's single call site regardless — each
+// is marked `#[inline(never)]` at its definition. See docs/stack-budget.md.
 pub fn draw_particles(game: &HotWaxGame, screen: &mut HotWaxScreen, dpa: i32, dpb: i32) {
     let mut smoke_drawn = 0;
     for i in 0..MAX_PARTICLES {
@@ -253,6 +257,7 @@ pub fn dust_clouds(game: &mut HotWaxGame, x: f32, y: f32, dx: f32, dy: f32, n: i
 }
 
 /// `dust_clouds`' `drw` — `hot_wax.p8:1592-1596`.
+#[inline(never)]
 fn draw_dust_cloud(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -345,6 +350,7 @@ fn mid_f(a: f32, b: f32, c: f32) -> f32 {
 }
 
 /// `score_txt`'s `drw` — `hot_wax.p8:1638-1665`.
+#[inline(never)]
 fn draw_score_txt(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -424,6 +430,7 @@ pub fn smoke(
 }
 
 /// `smoke`'s `drw` — `hot_wax.p8:1702-1706`.
+#[inline(never)]
 fn draw_smoke(screen: &mut HotWaxScreen, x: f32, y: f32, r: f32) {
     let _ = r;
     screen.circfill(p8_flr_i(x), p8_flr_i(y), 1, 1);
@@ -452,6 +459,7 @@ pub fn boom_fx(game: &mut HotWaxGame, x: f32, y: f32) {
 /// afterward uses `PLT`/`DDRK`/`LLIT` exactly as the title-fade code
 /// does — see `HotWaxState::pal_screen`'s doc comment for the hardware
 /// dark-palette translation both rely on.
+#[inline(never)]
 fn draw_boom(game: &HotWaxGame, screen: &mut HotWaxScreen, x: f32, y: f32, stt: f32) {
     let ti = (game.t - stt) * 6.0;
     let r = 21i32;

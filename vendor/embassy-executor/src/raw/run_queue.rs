@@ -153,6 +153,13 @@ impl RunQueue {
 
     /// Claim one migratable task, leaving the rest accessible to either worker.
     /// Callers enforce that only a busy peer is eligible for stealing.
+    // SUPREN PATCH: forced into RAM — this (with `dequeue_all_from` below)
+    // is the actual bulk of `SyncExecutor::poll`'s per-cycle work, on both
+    // cores, every drain/steal attempt; `run_one` inlines into it via
+    // `#[inline(always)]`. See `record_migration`'s doc comment in mod.rs
+    // for why.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     pub(crate) fn dequeue_one_local(&self, on_task: impl Fn(TaskRef)) -> bool {
         if !self.local_batch_ready.load(Ordering::Acquire) && Self::definitely_empty(&self.local) {
             return false;
@@ -178,6 +185,9 @@ impl RunQueue {
         }
     }
 
+    // See `dequeue_one_local`'s doc comment above.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     fn dequeue_all_from(stack: &TransferStack<TaskHeader>, on_task: impl Fn(TaskRef)) -> bool {
         if Self::definitely_empty(stack) {
             return false;

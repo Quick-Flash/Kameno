@@ -135,6 +135,10 @@ pub fn boss_disappear(game: &mut JustOneBossGame, boss_idx: u8) {
 
 /// Make a hand visible (with poof if not already visible).
 /// Matches PICO-8 `hand:appear()`.
+// `boss_return_to_ready_position` calls this once per hand (two call
+// sites); without a real call boundary both inlined copies' locals can end
+// up provisioned for simultaneously in the caller. See docs/stack-budget.md.
+#[inline(never)]
 pub fn hand_appear(game: &mut JustOneBossGame, hand_idx: u8) -> i32 {
     if let Some(e) = game.entities.get_mut(hand_idx)
         && let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind

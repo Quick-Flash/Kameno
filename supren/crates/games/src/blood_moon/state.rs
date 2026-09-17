@@ -89,6 +89,9 @@ pub fn game_update(game: &mut BloodMoonGame) {
 /// entirely was a real bug: statues correctly triggered a save, but
 /// never actually restored the player's health the way touching one is
 /// supposed to.
+// Only called when `game.save_exit` is set, but without a real call
+// boundary inlines unconditionally into `game_update`. See docs/stack-budget.md.
+#[inline(never)]
 fn save_active_slot(game: &mut BloodMoonGame) {
     let mhp = game.mhp;
     if let Some(p) = game.pl_mut() {
@@ -112,6 +115,10 @@ fn full_reset(game: &mut BloodMoonGame) {
 
 // ── Title (`_init`'s slot-select loop, `blood_moon.p8:30-61`) ──────────
 
+// `game_update`'s `match game.game_state` runs exactly one of these eleven
+// handlers per call, but without real call boundaries they all inline
+// together into `game_update` regardless. See docs/stack-budget.md.
+#[inline(never)]
 fn title_update(game: &mut BloodMoonGame, aty: i32, x_hold: i32) {
     let x_hold = if game.btn(4) { x_hold + 1 } else { 0 };
     let mut aty = aty;
@@ -151,6 +158,8 @@ fn title_update(game: &mut BloodMoonGame, aty: i32, x_hold: i32) {
 
 // ── Cutscene (`blood_moon.p8:1914-1948`, played by `intro`/`outro`) ────
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn cutscene_update(game: &mut BloodMoonGame, kind: CutsceneKind, word_idx: i32) {
     if game.btnp(4) || game.btnp(5) {
         match kind {
@@ -177,6 +186,8 @@ fn cutscene_update(game: &mut BloodMoonGame, kind: CutsceneKind, word_idx: i32) 
 
 // ── Transition wipes (`blood_moon.p8:759-782`) ──────────────────────────
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn transition_out_update(game: &mut BloodMoonGame, step: i32, next: TransitionOutNext) {
     let advanced = step + 1;
     if advanced < TRANSITION_STEPS {
@@ -201,6 +212,8 @@ fn transition_out_update(game: &mut BloodMoonGame, step: i32, next: TransitionOu
     }
 }
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn transition_in_update(game: &mut BloodMoonGame, step: i32, next: TransitionInNext) {
     let advanced = step + 1;
     if advanced < TRANSITION_STEPS {
@@ -325,6 +338,8 @@ fn finish_scroll_arrival(game: &mut BloodMoonGame) {
 
 // ── Playing (`_update60`'s normal per-entity branch) ────────────────────
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn playing_update(game: &mut BloodMoonGame) {
     if game.mx != game.mx2 || game.my != game.my2 {
         begin_room_transition(game);
@@ -391,6 +406,8 @@ fn begin_room_transition(game: &mut BloodMoonGame) {
 /// `scroll(ox,oy)` (`blood_moon.p8:709-740`)'s per-frame body, plus the
 /// trailing cleanup + `dump/spawn/load_secret/load_objs` once it
 /// reaches `(0,0)` (`blood_moon.p8:99-105`).
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn scrolling_update(game: &mut BloodMoonGame, ox: i32, oy: i32, ox2: i32, oy2: i32) {
     let oxs = if ox < 0 {
         4
@@ -449,6 +466,8 @@ fn scrolling_update(game: &mut BloodMoonGame, ox: i32, oy: i32, ox2: i32, oy2: i
 
 // ── Pause (`blood_moon.p8:1218-1247`) ───────────────────────────────────
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn pause_update(game: &mut BloodMoonGame) {
     if game.btnp(1) {
         game.i_ch += 1;
@@ -464,6 +483,8 @@ fn pause_update(game: &mut BloodMoonGame) {
 
 // ── Game over (`blood_moon.p8:1202-1215`) ───────────────────────────────
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn game_over_update(game: &mut BloodMoonGame) {
     if game.btn(5) {
         full_reset(game);
@@ -472,6 +493,8 @@ fn game_over_update(game: &mut BloodMoonGame) {
 
 // ── Boss cut (`blood_moon.p8:1556-1566`) ────────────────────────────────
 
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn boss_cut_update(
     game: &mut BloodMoonGame,
     step: i32,
@@ -513,6 +536,8 @@ fn boss_cut_update(
 /// `Pause`) until dismissed with ❎/🅾️, matching the source's own
 /// blocking `repeat...until btnp(🅾️) or btnp(❎)` wait exactly (unlike
 /// `game_over()`'s `btn`, this one really is `btnp`/just-pressed).
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn dungeon_banner_update(game: &mut BloodMoonGame, text_idx: usize, resume: BossCutResume) {
     if !(game.btnp(4) || game.btnp(5)) {
         return;
@@ -536,6 +561,8 @@ fn dungeon_banner_update(game: &mut BloodMoonGame, text_idx: usize, resume: Boss
 /// frozen too, matching the source exactly (its `.update` doesn't run
 /// again until `_update60` itself resumes, which only happens once this
 /// wait ends).
+// See `title_update`'s doc comment.
+#[inline(never)]
 fn item_fanfare_update(
     game: &mut BloodMoonGame,
     step: i32,

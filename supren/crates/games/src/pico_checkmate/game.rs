@@ -488,6 +488,10 @@ impl CheckmateGame {
         }
     }
 
+    // `apply_selected_move` is a one-line wrapper around this; without a
+    // real call boundary this function's full cost merges into its
+    // caller's reported frame regardless. See docs/stack-budget.md.
+    #[inline(never)]
     fn begin_move_animation(&mut self, mov: Move) {
         self.ui_mode = UiMode::Animation;
         self.last_move = Some(mov);

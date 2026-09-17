@@ -21,17 +21,25 @@ exclude = ["vendor/embassy-executor"]
 
 [patch.crates-io]
 mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
-# Exact embassy-executor 0.10.0 crates.io source, plus ONE small hand-applied
-# patch to raw/run_queue.rs (see the SUPREN PATCH comment in that file) —
-# fixes the idle WFE never actually sleeping on RP2350. Deliberately NOT a
-# vendor of upstream git HEAD: that was tried and reverted after an
-# unidentified total boot freeze from some other change in that snapshot.
-# embassy-executor-macros/embassy-executor-timer-queue stay on crates-io,
-# unmodified — this vendored copy still depends on them by version, same
-# as the published crate.
+# Exact embassy-executor 0.10.0 crates.io source: the SMP scheduler rewrite
+# (two-stack per-executor run queue, cross-core idle/placement/work-stealing,
+# per-task poll ownership) plus scheduler hot-path RAM residency. Full patch
+# inventory, rationale, and a version-bump checklist:
+# vendor/embassy-executor/SUPREN_PATCHES.md — read that before touching this
+# crate, or before bumping its version. embassy-executor-macros/
+# embassy-executor-timer-queue stay on crates-io, unmodified — this vendored
+# copy still depends on them by version, same as the published crate.
 embassy-executor = { path = "vendor/embassy-executor" }
-# RP patches: executor idle accounting and flash pause/resume IRQ exclusion.
+# Exact embassy-rp 0.10.0 crates.io source: executor idle accounting (paired
+# with the embassy-executor patches above) and a flash pause/resume IRQ-
+# exclusion fix for a real deadlock this project hit. Full inventory:
+# vendor/embassy-rp/SUPREN_PATCHES.md.
 embassy-rp = { path = "vendor/embassy-rp" }
+# Exact embassy-sync 0.8.0 crates.io source, plus RAM-residency attributes
+# on AtomicWaker/WakerRegistration's register/wake methods — the wake path
+# behind every Signal/Channel in the firmware. No logic changes. Full
+# inventory: vendor/embassy-sync/SUPREN_PATCHES.md.
+embassy-sync = { path = "vendor/embassy-sync" }
 
 [workspace.package]
 license = "MPL-2.0"

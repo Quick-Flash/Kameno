@@ -401,6 +401,13 @@ fn validate_write(
 /// `SetMultiple`.  Multi-frame responses (`GetSchema`, `GetAllSettings`, etc.)
 /// and session-management requests (`Subscribe`, `Sync`, `ResetAll`) are
 /// handled by the caller before reaching this function.
+// NOTE: tried `#[inline(never)]` here to separate this from
+// dispatch_request's frame (same pattern that worked ~130 times elsewhere
+// this session) — measured the opposite of the intended effect: extracting
+// async handlers out of dispatch_request grew its reported frame rather
+// than shrinking it (13888 -> 16640 bytes), unlike every synchronous
+// game-logic function this technique was tried on. Left inlined
+// deliberately; see docs/stack-budget.md's note on this.
 pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
     transport: &mut T,
     app: &mut A,

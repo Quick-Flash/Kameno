@@ -332,23 +332,18 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
 
 /// Sends an `Error` frame carrying a specific `ErrorCode`, no entity id.
 /// Shared by the file-management arms below, each of which maps a
-/// `FileOpReply::Err` straight to one of these.
+/// `FileOpReply::Err` straight to one of these. Takes the caller's scratch
+/// buffers rather than declaring its own — see `dispatch_request`'s doc
+/// comment on `payload_buf`/`out_buf`.
 async fn send_file_error<T: FrameTransport>(
     transport: &mut T,
     seq: u8,
     code: ErrorCode,
+    payload_buf: &mut [u8],
+    out_buf: &mut [u8],
 ) -> Result<(), ()> {
-    let mut err_buf = [0u8; 8];
-    let mut out_buf = [0u8; MAX_FRAME_SIZE];
-    let n = encode_error(code as u8, None, &mut err_buf);
-    send_frame(
-        transport,
-        MessageType::Error,
-        seq,
-        &err_buf[..n],
-        &mut out_buf,
-    )
-    .await
+    let n = encode_error(code as u8, None, payload_buf);
+    send_frame(transport, MessageType::Error, seq, &payload_buf[..n], out_buf).await
 }
 
 // ── Request dispatch ──────────────────────────────────────────────────────────
@@ -362,6 +357,17 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
     last_write_seq: &mut Option<u8>,
 ) -> Result<(), ()> {
     use supren_protocol::messages::Request;
+
+    // One shared pair of scratch buffers for the whole dispatch, instead of
+    // each match arm below declaring its own ~256+128-byte pair. With ~13
+    // response-sending arms each carrying an independent copy, that inflated
+    // this function's stack frame well past the project's 8KiB budget (see
+    // docs/stack-budget.md) — every arm here runs to completion (including
+    // its `send_frame().await`) before the next one could possibly start, so
+    // sharing one pair changes nothing behaviorally, only how much stack the
+    // union of "not actually concurrent" locals costs.
+    let mut payload_buf = [0u8; 128];
+    let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     match request {
         // ── Subscriptions ────────────────────────────────────────────────────
@@ -377,8 +383,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             } else {
                 1u8
             };
-            let mut payload_buf = [0u8; 8];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_sub_resp(id, status, &mut payload_buf);
             send_frame(
                 transport,
@@ -399,8 +403,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             for sub in subs.entries_mut().iter().flatten() {
                 let _ = pairs.push((sub.id, sub.rate_hz));
             }
-            let mut payload_buf = [0u8; 128];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_list_subs_resp(&pairs, &mut payload_buf);
             send_frame(
                 transport,
@@ -460,8 +462,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                     for entry in &entries {
                         let name =
                             core::str::from_utf8(&entry.name[..entry.name_len]).unwrap_or("");
-                        let mut payload_buf = [0u8; 128];
-                        let mut out_buf = [0u8; MAX_FRAME_SIZE];
                         let n = encode_file_entry(
                             entry.index,
                             entry.is_dir,
@@ -478,8 +478,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                         )
                         .await?;
                     }
-                    let mut payload_buf = [0u8; 8];
-                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
                     let n = encode_file_list_done(
                         entries.len() as u16,
                         has_more,
@@ -495,7 +493,9 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                     )
                     .await?;
                 }
-                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                FileOpReply::Err(code) => {
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
+                }
                 _ => {}
             }
         }
@@ -506,8 +506,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                 .await;
             match FILE_OP_REPLY.wait().await {
                 FileOpReply::Ok => {
-                    let mut payload_buf = [0u8; 4];
-                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
                     let n = encode_file_status_resp(0, &mut payload_buf);
                     send_frame(
                         transport,
@@ -518,7 +516,9 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                     )
                     .await?;
                 }
-                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                FileOpReply::Err(code) => {
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
+                }
                 _ => {}
             }
         }
@@ -529,8 +529,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                 .await;
             match FILE_OP_REPLY.wait().await {
                 FileOpReply::Ok => {
-                    let mut payload_buf = [0u8; 4];
-                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
                     let n = encode_file_status_resp(0, &mut payload_buf);
                     send_frame(
                         transport,
@@ -541,7 +539,9 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                     )
                     .await?;
                 }
-                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                FileOpReply::Err(code) => {
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
+                }
                 _ => {}
             }
         }
@@ -562,8 +562,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                 .await;
             match FILE_OP_REPLY.wait().await {
                 FileOpReply::Ok => {
-                    let mut payload_buf = [0u8; 4];
-                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
                     let n = encode_file_status_resp(0, &mut payload_buf);
                     send_frame(
                         transport,
@@ -574,7 +572,9 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                     )
                     .await?;
                 }
-                FileOpReply::Err(code) => send_file_error(transport, seq, code).await?,
+                FileOpReply::Err(code) => {
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
+                }
                 _ => {}
             }
         }
@@ -584,12 +584,10 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             let queue_len = match app.sync().await {
                 Ok(len) => len,
                 Err(code) => {
-                    send_file_error(transport, seq, code).await?;
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?;
                     return Ok(());
                 }
             };
-            let mut payload_buf = [0u8; 4];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_sync_resp(queue_len, &mut payload_buf);
             send_frame(
                 transport,
@@ -602,8 +600,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::ResetAll => {
-            let mut payload_buf = [0u8; 4];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let status = if app.reset_all().await.is_ok() {
                 0u8
             } else {
@@ -628,8 +624,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         // ack is sent before the reset so the host sees a clean response
         // instead of a dropped connection.
         Request::EnterMassStorage => {
-            let mut payload_buf = [0u8; 4];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_enter_mass_storage_resp(0, &mut payload_buf);
             send_frame(
                 transport,
@@ -645,8 +639,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::ExitMassStorage => {
-            let mut payload_buf = [0u8; 4];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_exit_mass_storage_resp(0, &mut payload_buf);
             send_frame(
                 transport,
@@ -662,8 +654,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::StartCalibration { target } => {
-            let mut payload_buf = [0u8; 4];
-            let mut out_buf = [0u8; MAX_FRAME_SIZE];
             let n = encode_file_status_resp(0, &mut payload_buf);
             send_frame(
                 transport,
@@ -684,14 +674,13 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             );
             if is_write {
                 if *last_write_seq == Some(seq) {
-                    let mut err_buf = [0u8; 8];
-                    let mut out_buf = [0u8; MAX_FRAME_SIZE];
-                    let n = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut err_buf);
+                    let n =
+                        encode_error(ErrorCode::DuplicateRequest as u8, None, &mut payload_buf);
                     return send_frame(
                         transport,
                         MessageType::Error,
                         seq,
-                        &err_buf[..n],
+                        &payload_buf[..n],
                         &mut out_buf,
                     )
                     .await;

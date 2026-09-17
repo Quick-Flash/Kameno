@@ -47,7 +47,6 @@ const _: () = assert!(core::mem::align_of::<SampleRing>() as usize == RING_BYTES
 /// (GPIO26, GPIO27, GPIO28, GPIO29 on the current 4-channel board).
 /// Values are 12-bit ADC readings, averaged from SAMPLES_PER_AXIS consecutive
 /// samples.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StickValues {
     pub values: [u16; CHANNEL_COUNT],
@@ -59,7 +58,6 @@ pub struct StickValues {
 // under identical conditions instead showed a real regression (core_total
 // up ~30pm, display fps dropped 45->34) with no identified mechanism.
 // Reverted pending a clean isolated re-test; don't retry without one.
-#[allow(dead_code)]
 pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::new();
 
 static ADC_DMA_OVERRUNS: AtomicU32 = AtomicU32::new(0);
@@ -185,6 +183,79 @@ pub fn init_adc(
     }
 }
 
+/// The actual per-millisecond hot path: DMA cursor check plus at most one
+/// 512-byte copy. Forced into RAM (`.data.ramfunc`, copied from flash by
+/// `cortex-m-rt` at boot alongside `.data` — same technique already used
+/// for `TaskHandle::update_stats`/`task_id` and `radio_io.rs`) rather than
+/// executing from flash via the shared XIP cache: measured poll-duration
+/// spikes (199-371us against a 50us target) correlated consistently with
+/// lower XIP cache hit rates from cross-core contention (confirmed via the
+/// RP2350's `XIP_CTRL` hit/access counters — see docs/smp-adc-validation.md).
+/// RAM residency removes that dependency entirely instead of just reducing
+/// its odds. `#[inline(never)]` keeps this a real function so it actually
+/// lands in its own linker section rather than being folded back into
+/// `adc_task`'s (flash-resident) body.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
+fn adc_poll_once(
+    dma: &dma::Channel<'static>,
+    ring: &SampleRing,
+    ring_base: usize,
+    consumed: &mut usize,
+    last_produced: &mut usize,
+    last_observed_at: &mut Instant,
+) {
+    // DMA write address points at next destination. Acquire fence keeps
+    // CPU reads after DMA writes visible on the bus.
+    compiler_fence(Ordering::Acquire);
+    let now = Instant::now();
+    let write_addr = dma.write_addr() as usize;
+    let produced = (write_addr.wrapping_sub(ring_base) & (RING_BYTES - 1)) / 2;
+    let selected = select_block(
+        *consumed,
+        *last_produced,
+        produced,
+        now.duration_since(*last_observed_at).as_micros(),
+    );
+    if selected.overrun {
+        ADC_DMA_OVERRUNS.fetch_add(1, Ordering::Relaxed);
+    }
+    ADC_STALE_BLOCKS.fetch_add(selected.stale_blocks, Ordering::Relaxed);
+    *last_produced = produced;
+    *last_observed_at = now;
+
+    if let Some(start) = selected.start {
+        let copy_started = now;
+        let mut samples = [0u16; BLOCK_SAMPLES];
+        for (offset, sample) in samples.iter_mut().enumerate() {
+            let index = (start + offset) & RING_MASK;
+            // DMA owns the ring. Read each sample once into CPU-owned storage.
+            *sample = unsafe { core::ptr::read_volatile(ring.0.as_ptr().add(index)) };
+        }
+        compiler_fence(Ordering::SeqCst);
+        let after_observed_at = Instant::now();
+        let after = (dma.write_addr() as usize).wrapping_sub(ring_base) & (RING_BYTES - 1);
+        let after = after / 2;
+        if !copy_is_valid(
+            start,
+            produced,
+            after,
+            Instant::now().duration_since(copy_started).as_micros(),
+        ) {
+            ADC_DMA_OVERRUNS.fetch_add(1, Ordering::Relaxed);
+            *consumed = newest_complete_block_start(after);
+            *last_produced = after;
+            *last_observed_at = after_observed_at;
+        } else {
+            *consumed = (start + BLOCK_SAMPLES) & RING_MASK;
+            if SAMPLE_BLOCK.signaled() {
+                ADC_HANDOFF_DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+            SAMPLE_BLOCK.signal(samples);
+        }
+    }
+}
+
 /// Core-affine IRQ service: one cursor check and at most one 512-byte copy.
 /// No settings, filtering, floating point, logging, or hardware readiness waits.
 #[embassy_executor::task]
@@ -205,55 +276,14 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
     // its high-priority RP interrupt executor, so timer polling need not wake
     // four times per block and inflate scheduler load.
     periodic_task!(handle = _handle, interval_us = 1000, {
-        // DMA write address points at next destination. Acquire fence keeps
-        // CPU reads after DMA writes visible on the bus.
-        compiler_fence(Ordering::Acquire);
-        let now = Instant::now();
-        let write_addr = dma.write_addr() as usize;
-        let produced = (write_addr.wrapping_sub(ring_base) & (RING_BYTES - 1)) / 2;
-        let selected = select_block(
-            consumed,
-            last_produced,
-            produced,
-            now.duration_since(last_observed_at).as_micros(),
+        adc_poll_once(
+            &dma,
+            ring,
+            ring_base,
+            &mut consumed,
+            &mut last_produced,
+            &mut last_observed_at,
         );
-        if selected.overrun {
-            ADC_DMA_OVERRUNS.fetch_add(1, Ordering::Relaxed);
-        }
-        ADC_STALE_BLOCKS.fetch_add(selected.stale_blocks, Ordering::Relaxed);
-        last_produced = produced;
-        last_observed_at = now;
-
-        if let Some(start) = selected.start {
-            let copy_started = now;
-            let mut samples = [0u16; BLOCK_SAMPLES];
-            for (offset, sample) in samples.iter_mut().enumerate() {
-                let index = (start + offset) & RING_MASK;
-                // DMA owns the ring. Read each sample once into CPU-owned storage.
-                *sample = unsafe { core::ptr::read_volatile(ring.0.as_ptr().add(index)) };
-            }
-            compiler_fence(Ordering::SeqCst);
-            let after_observed_at = Instant::now();
-            let after = (dma.write_addr() as usize).wrapping_sub(ring_base) & (RING_BYTES - 1);
-            let after = after / 2;
-            if !copy_is_valid(
-                start,
-                produced,
-                after,
-                Instant::now().duration_since(copy_started).as_micros(),
-            ) {
-                ADC_DMA_OVERRUNS.fetch_add(1, Ordering::Relaxed);
-                consumed = newest_complete_block_start(after);
-                last_produced = after;
-                last_observed_at = after_observed_at;
-            } else {
-                consumed = (start + BLOCK_SAMPLES) & RING_MASK;
-                if SAMPLE_BLOCK.signaled() {
-                    ADC_HANDOFF_DROPS.fetch_add(1, Ordering::Relaxed);
-                }
-                SAMPLE_BLOCK.signal(samples);
-            }
-        }
     });
 }
 

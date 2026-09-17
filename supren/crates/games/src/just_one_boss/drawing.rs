@@ -83,7 +83,11 @@ fn draw_map(p8: &mut dyn Pico8, tx: i32, ty: i32) {
 
 /// Draw a single entity. Called after camera is set appropriately.
 /// Mirrors PICO-8 `entity:draw(self.x, self.y, self.frames_alive, self.frames_to_death)`.
+// Its `match kind` only ever runs one arm per call, but without a real call
+// boundary all ~20 entity-kind handlers' locals inline together into
+// whatever calls this. See docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn draw_entity(
     p8: &mut dyn Pico8,
     pool: &EntityPool,
@@ -543,7 +547,9 @@ fn draw_curtain(p8: &mut dyn Pico8, x: i32, dir: i32, amount_closed: f32) {
 }
 
 /// Draw the player or player reflection sprite.
+// See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn draw_player(
     p8: &mut dyn Pico8,
     x: f32,
@@ -609,7 +615,9 @@ fn draw_player(
 }
 
 /// Draw the player health bar (hearts).
+// See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn draw_player_health(
     p8: &mut dyn Pico8,
     x: f32,
@@ -653,7 +661,9 @@ fn draw_player_health(
 }
 
 /// Draw the magic mirror boss (entity 22 or 23).
+// See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn draw_boss(
     p8: &mut dyn Pico8,
     _pool: &EntityPool,
@@ -743,7 +753,9 @@ fn draw_boss(
 }
 
 /// Draw a magic mirror hand (entity 24).
+// See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn draw_hand(
     p8: &mut dyn Pico8,
     x: f32,

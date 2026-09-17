@@ -80,6 +80,7 @@ impl PicoZeldaGame {
     /// already prepared; O (button 4, `🅾️`) discards it and starts fresh,
     /// then plays the intro cutscene before gameplay begins — matching
     /// `if (timer==2) then newcut(); newgame() end`.
+    #[inline(never)]
     fn update_title(&mut self) {
         if self.btnp(5) {
             self.start_wipe(WipeAction::TitleContinue);
@@ -94,6 +95,7 @@ impl PicoZeldaGame {
     /// per-frame polling. Reuses the real `Text` entity/`update_text`
     /// (typewriter reveal, O-to-close) rather than a bespoke timer, so
     /// the cutscene's dialogue behaves identically to in-game NPC text.
+    #[inline(never)]
     fn update_intro(&mut self) {
         let text_idx = self
             .entities
@@ -482,6 +484,7 @@ impl PicoZeldaGame {
 
     /// `gameover()` (`picozelda.p8:265-273`, its drawing half): plain
     /// text over the black-wiped screen, no box/backdrop.
+    #[inline(never)]
     fn draw_gameover(screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         screen.print("game over", 49, 56, 7);
@@ -491,6 +494,7 @@ impl PicoZeldaGame {
     /// `wingame()` (`picozelda.p8:275-289`, its drawing half): the fixed
     /// decorative room at `mapdrawex(64,0)` as a backdrop, not the live
     /// gameplay scene.
+    #[inline(never)]
     fn draw_win(&self, screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         self.draw_map(64, 0, screen);
@@ -507,6 +511,7 @@ impl PicoZeldaGame {
     /// Pico8Screen::print`), so plain "X"/"O" letters are used instead — same
     /// substitution already used for in-game button-prompt text
     /// elsewhere in this port.
+    #[inline(never)]
     fn draw_title(&self, screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         self.draw_map(16, 48, screen);
@@ -515,6 +520,8 @@ impl PicoZeldaGame {
         screen.print("pico!", 49, 56, 12);
         screen.print("2021 thesebonesalone\nX: continue\nO: new game", 16, 65, 7);
     }
+
+    #[inline(never)]
 
     fn draw_intro(&self, screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);

@@ -564,6 +564,11 @@ impl LightMask {
 
 /// `add_line(y,xa,xb,p)` — `hot_wax.p8:632-651`, reformulated onto
 /// [`LightMask`] (see that type's doc comment).
+// Called from `draw_fire`'s per-flame loop; without a real call boundary
+// its own locals (plus the inlined `set_span`) stack on top of
+// `draw_fire`'s own two 1KB `LightMask` locals in one frame. See
+// docs/stack-budget.md.
+#[inline(never)]
 fn add_line(tbl: &mut LightMask, tbl2: &mut LightMask, y: f32, xa: f32, xb: f32, p: i32) {
     if y < 0.0 || y >= 128.0 {
         return;

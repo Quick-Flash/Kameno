@@ -24,6 +24,8 @@ use crate::plugin::SaveUiMode;
 /// START calls `CelesteGame::confirm_start`; LOAD opens `render_save_slots`;
 /// QUIT leaves Celeste for the games list — the title screen's own
 /// explicit way out, replacing a left-press shortcut.
+// See CelesteGame::draw's doc comment in game.rs.
+#[inline(never)]
 pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
     const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD", "QUIT"];
     for (i, label) in ITEMS.into_iter().enumerate() {
@@ -43,6 +45,8 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
 /// regular menu widgets, since this is browsing in-game Celeste progress.
 /// Positioned in the same scaled/cropped game area as gameplay (the caller
 /// still owns drawing the borders around it).
+// See CelesteGame::draw's doc comment in game.rs.
+#[inline(never)]
 pub fn render_save_slots(
     screen: &mut Pico8Screen<'_>,
     mode: SaveUiMode,

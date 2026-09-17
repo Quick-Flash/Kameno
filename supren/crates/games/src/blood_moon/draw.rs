@@ -453,6 +453,7 @@ fn hud(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 /// `_draw()` (`blood_moon.p8:128-135`) — the normal in-room view, used
 /// directly by `Playing`/`BossCut` (`boss_cut()` calls `_draw()` every
 /// pan step) and as `TransitionIn`'s redrawn backdrop.
+#[inline(never)]
 fn draw_playing_view(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     cls(screen);
     set_pal(screen, game.p1);
@@ -461,6 +462,7 @@ fn draw_playing_view(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 }
 
 /// `scroll(ox,oy)`'s own per-frame draw (`blood_moon.p8:713-719`).
+#[inline(never)]
 fn draw_scrolling(
     screen: &mut Pico8Screen<'_>,
     game: &BloodMoonGame,
@@ -497,6 +499,7 @@ fn city_back(screen: &mut Pico8Screen<'_>) {
 /// screen ever drawn — the title — showed bright, un-tinted colors
 /// instead: `npal()` needs to run here explicitly, every call, to
 /// reproduce that one-time boot-time effect the source gets for free.
+#[inline(never)]
 fn draw_title(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, aty: i32, x_hold: i32) {
     npal(screen);
     city_back(screen);
@@ -546,6 +549,7 @@ fn draw_title(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, aty: i32, x_ho
 /// `_draw()` inside `pause()`'s loop — it just draws its box over
 /// whatever was already on screen; since nothing updates while paused,
 /// redrawing the room fresh each call is visually identical).
+#[inline(never)]
 fn draw_pause(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     draw_playing_view(screen, game);
     screen.palt(0, false);
@@ -577,6 +581,7 @@ fn draw_pause(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 }
 
 /// `game_over()`'s own draw (`blood_moon.p8:1206-1212`).
+#[inline(never)]
 fn draw_game_over(screen: &mut Pico8Screen<'_>) {
     cls(screen);
     // `print("press...",30,72)` (`blood_moon.p8:1211`) has no explicit
@@ -641,6 +646,7 @@ fn draw_game_over(screen: &mut Pico8Screen<'_>) {
 /// The explicit `x_hi < 0 || x_lo > 127` check below exists for exactly
 /// that case — matches what the old per-pixel `line()` walk did
 /// naturally (every off-screen pixel is simply never plotted).
+#[inline(never)]
 fn draw_transition_out(screen: &mut Pico8Screen<'_>, step: i32) {
     cls(screen);
     let (vis_min, vis_max) = screen.visible_y_range();
@@ -669,6 +675,7 @@ fn draw_transition_out(screen: &mut Pico8Screen<'_>, step: i32) {
 /// fixed `j`/`y` gives the contiguous interval `[j*16-i-y, j*16-y]`.
 /// [`transition_in_direct`] is the verbatim per-line original, kept only
 /// as this function's own correctness baseline.
+#[inline(never)]
 fn draw_transition_in(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, step: i32) {
     draw_playing_view(screen, game);
     let i = 15 - step;
@@ -793,6 +800,7 @@ pub fn cutscene_layout(
 }
 
 /// `cutscene()`'s own draw (`blood_moon.p8:1914-1948`).
+#[inline(never)]
 fn draw_cutscene(screen: &mut Pico8Screen<'_>, kind: CutsceneKind, word_idx: i32) {
     city_back(screen);
     npal(screen);
@@ -828,6 +836,10 @@ pub fn draw(screen: &mut Pico8Screen<'_>, game: &mut BloodMoonGame) {
         }
     }
 
+    // Runs exactly one of these eight handlers per call, but without a
+    // real call boundary they all inline together into this function
+    // regardless — each is marked `#[inline(never)]` at its definition.
+    // See docs/stack-budget.md.
     match game.game_state {
         GameState::Title { aty, x_hold } => draw_title(screen, game, aty, x_hold),
         GameState::Cutscene { kind, word_idx } => draw_cutscene(screen, kind, word_idx),

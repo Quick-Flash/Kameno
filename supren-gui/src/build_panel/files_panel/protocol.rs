@@ -37,7 +37,10 @@ fn error_code_name(code: u8) -> &'static str {
 }
 
 enum ConnectOutcome {
-    Connected(Box<dyn serialport::SerialPort>, CobsDecoder),
+    // CobsDecoder is boxed purely to keep this enum small (it's a fixed
+    // ~260-byte inline buffer, dwarfing the other variants) — unboxed again
+    // immediately at every destructuring site below.
+    Connected(Box<dyn serialport::SerialPort>, Box<CobsDecoder>),
     Failed(String),
     /// `cmd_tx` dropped (panel closed) while retrying — caller should exit
     /// quietly, nobody is listening for a message anymore.
@@ -107,7 +110,7 @@ fn connect(
         let mut cobs = CobsDecoder::new();
         match read_next_proto_frame(&mut p, &mut cobs, buf, Duration::from_millis(700), rx) {
             Some(f) if f.msg_type == MessageType::HelloResp as u8 => {
-                return ConnectOutcome::Connected(p, cobs);
+                return ConnectOutcome::Connected(p, Box::new(cobs));
             }
             None => {
                 if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
@@ -154,7 +157,7 @@ pub fn run_files_protocol(
     let mut seq: u8 = 0;
 
     let (mut port, mut cobs) = match connect(&port_name, &mut seq, &mut buf, &rx) {
-        ConnectOutcome::Connected(p, c) => (p, c),
+        ConnectOutcome::Connected(p, c) => (p, *c),
         ConnectOutcome::Failed(err) => {
             let _ = tx.send(FilesMsg::Error(err));
             return;
@@ -243,7 +246,7 @@ pub fn run_files_protocol(
                 match reconnect_after_mode_switch(&port_name, &mut seq, &mut buf, &rx) {
                     ConnectOutcome::Connected(p, c) => {
                         port = p;
-                        cobs = c;
+                        cobs = *c;
                         let _ = tx.send(FilesMsg::MassStorageEntered);
                     }
                     ConnectOutcome::Failed(err) => {
@@ -273,7 +276,7 @@ pub fn run_files_protocol(
                 match reconnect_after_mode_switch(&port_name, &mut seq, &mut buf, &rx) {
                     ConnectOutcome::Connected(p, c) => {
                         port = p;
-                        cobs = c;
+                        cobs = *c;
                         let _ = tx.send(FilesMsg::MassStorageExited);
                         let _ = tx.send(FilesMsg::Connected);
                     }

@@ -388,6 +388,8 @@ impl crate::plugin::GamePlugin for CelesteLive {
         CelesteLive::prepare_draw(self);
     }
 
+    // See arduventure/session.rs's `draw_raw` doc comment.
+    #[inline(never)]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

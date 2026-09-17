@@ -544,6 +544,11 @@ impl CelesteGame {
         }
     }
 
+    // `render_impl::draw` calls this unconditionally, then conditionally
+    // calls one of render_pause_overlay/render_title_menu. Without a real
+    // call boundary this large, always-run function's locals inline
+    // together with whichever of those two also ran. See docs/stack-budget.md.
+    #[inline(never)]
     pub fn draw(&mut self, p8: &mut dyn Pico8) {
         // NOTE: no `freeze > 0` early-return here. With strip rendering each
         // strip buffer must be painted every frame — skipping leaves stale

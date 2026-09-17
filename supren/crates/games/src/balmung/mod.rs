@@ -962,6 +962,8 @@ impl crate::plugin::GamePlugin for BalmungLive {
         BalmungLive::prepare_draw(self, 0);
     }
 
+    // See arduventure/session.rs's `draw_raw` doc comment.
+    #[inline(never)]
     fn draw_raw(
         &mut self,
         mut buf: crate::plugin::StripBuf<'_>,

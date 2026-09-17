@@ -313,6 +313,9 @@ fn mvvlva(attacker: i8, victim: i8) -> i16 {
         - VALUES[attacker.saturating_sub(1) as usize] / 100
 }
 
+// Only called on a pawn promotion, but without a real call boundary
+// inlines unconditionally into `piecemoves`. See docs/stack-budget.md.
+#[inline(never)]
 fn addpromos(list: &mut Vec<Move, MAX_MOVES>, from: usize, to: usize, kind: i8, pos: &Position) {
     for promo in [T_QUEEN, T_ROOK, T_BISHOP, T_KNIGHT] {
         genmove(list, from, to, kind, pos, promo);
@@ -422,6 +425,10 @@ pub fn piecemoves(
     }
 }
 
+// Only called for a king piece with `cancastle == -1`, but without a real
+// call boundary inlines unconditionally into `piecemoves`. See
+// docs/stack-budget.md.
+#[inline(never)]
 fn checkcastle(pos: &mut Position) {
     let rights = [WKCP, WQCP, BKCP, BQCP];
     let masks = [0b1110, 0b1101, 0b1011, 0b0111];

@@ -10,6 +10,10 @@ use super::*;
 impl Celeste2Game {
     // ── Init dispatch ───────────────────────────────────────────────
 
+    // This dispatcher (and obj_update/obj_draw below) runs exactly one
+    // per-type handler per call, but without a real call boundary they all
+    // inline together into it regardless — each is marked
+    // `#[inline(never)]` at its definition. See docs/stack-budget.md.
     pub(crate) fn obj_init(&mut self, idx: usize, p8: &mut dyn Pico8) {
         match self.objects[idx].obj_type {
             ObjType::Player => self.player_init(idx),
@@ -70,6 +74,8 @@ impl Celeste2Game {
 
     // ── Spike init ──────────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn spike_v_init(&mut self, idx: usize) {
         let grounded = self.check_solid(idx, 0.0, 1.0);
         if !grounded {
@@ -81,6 +87,8 @@ impl Celeste2Game {
         }
         self.objects[idx].hitbox.h = 3;
     }
+
+    #[inline(never)]
 
     fn spike_h_init(&mut self, idx: usize) {
         let has_wall = self.check_solid(idx, -1.0, 0.0);
@@ -96,6 +104,8 @@ impl Celeste2Game {
 
     // ── Grappler init ───────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn grappler_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.hitbox = Hitbox {
@@ -108,6 +118,8 @@ impl Celeste2Game {
 
     // ── Crumble ─────────────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn crumble_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.timer = 0;
@@ -115,6 +127,8 @@ impl Celeste2Game {
         o.ox = o.x;
         o.oy = o.y;
     }
+
+    #[inline(never)]
 
     fn crumble_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let o = &mut self.objects[idx];
@@ -169,6 +183,7 @@ impl Celeste2Game {
     /// `rectfill(_,_,_,_,1)` in the original) is drawn on top instead —
     /// `Pico8` has no `fillp`-aware fill, so this plots the same 4×4
     /// dither pattern directly with `pset`.
+    #[inline(never)]
     fn crumble_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         if o.spr < 0 {
@@ -207,6 +222,8 @@ impl Celeste2Game {
 
     // ── Checkpoint ──────────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn checkpoint_init(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let cp_id = self.objects[idx].id as i32;
         if self.level_checkpoint == cp_id {
@@ -215,6 +232,8 @@ impl Celeste2Game {
             self.create_object(ObjType::Player, x, y, p8);
         }
     }
+
+    #[inline(never)]
 
     fn checkpoint_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
@@ -257,12 +276,16 @@ impl Celeste2Game {
 
     // ── Spawner ─────────────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn spawner_init(&mut self, idx: usize, dir: i32) {
         let o = &mut self.objects[idx];
         o.timer = ((o.x as i32 / 8) % 32).max(0) as i16;
         o.dir = dir as i8;
         o.spr = -1;
     }
+
+    #[inline(never)]
 
     fn spawner_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.objects[idx].timer += 1;
@@ -288,9 +311,12 @@ impl Celeste2Game {
     /// `player_object_interactions`'s `hp -= 1; if hp <= 0 { destroyed
     /// }`) destroyed it immediately. This is the whole reason it looked
     /// like it "instantly disappeared" instead of surviving several hits.
+    #[inline(never)]
     fn snowball_init(&mut self, idx: usize) {
         self.objects[idx].hp = 6;
     }
+
+    #[inline(never)]
 
     fn snowball_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].held {
@@ -467,6 +493,8 @@ impl Celeste2Game {
         }
     }
 
+    #[inline(never)]
+
     fn snowball_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         // shadow
@@ -478,6 +506,8 @@ impl Celeste2Game {
     }
 
     // ── Springboard ─────────────────────────────────────────────────
+
+    #[inline(never)]
 
     fn springboard_update(&mut self, idx: usize, _p8: &mut dyn Pico8) {
         if self.objects[idx].held {
@@ -563,6 +593,8 @@ impl Celeste2Game {
 
     // ── Bridge ──────────────────────────────────────────────────────
 
+    #[inline(never)]
+
     fn bridge_update(&mut self, idx: usize) {
         if self.objects[idx].falling {
             self.objects[idx].y += 3.0;
@@ -570,6 +602,8 @@ impl Celeste2Game {
     }
 
     // ── Berry ───────────────────────────────────────────────────────
+
+    #[inline(never)]
 
     fn berry_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].collected {
@@ -616,6 +650,8 @@ impl Celeste2Game {
         }
     }
 
+    #[inline(never)]
+
     fn berry_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         if o.timer < 5 {
@@ -635,6 +671,8 @@ impl Celeste2Game {
     }
 
     // ── Grapple Pickup ──────────────────────────────────────────────
+
+    #[inline(never)]
 
     fn grapple_pickup_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];

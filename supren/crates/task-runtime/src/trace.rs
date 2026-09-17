@@ -192,6 +192,16 @@ mod embassy_trace {
     static CORES: [LocalTrace; MAX_CORES] =
         [const { LocalTrace(UnsafeCell::new(CoreTrace::new())) }; MAX_CORES];
 
+    // Forced into RAM along with the four real trace hooks below: these run
+    // on every single task poll on both cores, easily the hottest code
+    // path in the firmware by call count — a comparably hot (1kHz) ADC
+    // function measured real average-case CPU cost from XIP flash-cache
+    // contention this session (see docs/smp-adc-validation.md), and this
+    // runs far more often than that. See also the scheduler hot-path
+    // functions forced into RAM in vendor/embassy-executor's raw/mod.rs
+    // (`record_migration`'s doc comment there).
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     fn with_core(f: impl FnOnce(usize, &mut CoreTrace, u32)) {
         unsafe extern "Rust" {
             // Board supplies physical identity, including inside interrupt executors.
@@ -210,12 +220,18 @@ mod embassy_trace {
 
     // Executor begins a wake/drain cycle: reset this cycle's task-busy
     // tally and mark when it started.
+    // See `with_core`'s doc comment above.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_poll_start(executor_id: u32) {
         with_core(|_, trace, now| trace.start(executor_id, now));
     }
 
     // start measuring a task
+    // See `with_core`'s doc comment above.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(executor_id: u32, task_id: u32) {
         with_core(|core, trace, now| {
@@ -234,6 +250,9 @@ mod embassy_trace {
     // finish measuring a task — also folds this task's just-measured busy
     // time into its executor's per-cycle tally, so `executor_idle` can
     // subtract it back out.
+    // See `with_core`'s doc comment above.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_task_exec_end(executor_id: u32, task_id: u32) {
         with_core(|core, trace, now| {
@@ -249,6 +268,9 @@ mod embassy_trace {
     // Executor has finished draining ready tasks for this cycle: whatever
     // time isn't accounted for by the tasks it ran is this cycle's
     // scheduler overhead.
+    // See `with_core`'s doc comment above.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
     pub extern "Rust" fn _embassy_trace_executor_idle(executor_id: u32) {
         with_core(|core, trace, now| {

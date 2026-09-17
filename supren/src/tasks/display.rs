@@ -209,8 +209,16 @@ async fn display_task_impl(
                 fresh.executor_stats[0].scheduler_overhead_percent,
                 fresh.executor_stats[1].scheduler_overhead_percent,
             );
+            // Cloning here (instead of converting `fresh` first, then moving
+            // the original into the lock) looks like a redundant copy, but
+            // isn't free to remove: moving a *named* local across an
+            // `.await` gave it a wider live range in this function's async
+            // state than the tightly-scoped temporary `.clone()` produces,
+            // which measurably grew display_task_impl's already-over-budget
+            // stack frame (~14.3KB -> ~19.1KB, see docs/stack-budget.md) to
+            // save a sub-1KB/sec struct copy at ~1Hz. Tried and reverted.
+            *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh.clone());
             last_cpu_stats = runtime_cpu_stats_to_core(&fresh);
-            *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh);
             true
         } else {
             false

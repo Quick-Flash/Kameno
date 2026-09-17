@@ -517,6 +517,8 @@ impl GamePlugin for CursedFlailLive {
         ))
     }
 
+    // See arduventure/session.rs's `draw_raw` doc comment.
+    #[inline(never)]
     fn draw_raw(&mut self, buf: StripBuf<'_>, _data: &GameData<Self>) -> bool {
         self.draw(strip_screen_target(
             buf,

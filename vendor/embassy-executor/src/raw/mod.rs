@@ -241,6 +241,14 @@ impl TaskRef {
     }
 
     /// Returns a reference to the executor that the task is currently running on.
+    // SUPREN PATCH: strengthened from `Ordering::Relaxed` to `Acquire` (same
+    // change in spawner.rs's two `executor.load(...)` call sites) — under
+    // SMP, `executor` is written with `Release` by whichever core migrates
+    // this task into `run_one` (see that store in this file), from a
+    // *different* core than may later read it here. A `Relaxed` load has no
+    // pairing guarantee with that `Release` store, so a reader could
+    // observe the new executor pointer without also observing everything
+    // the writer published before it — `Acquire` closes that gap.
     pub unsafe fn executor(self) -> Option<&'static Executor> {
         let executor = self.header().executor.load(Ordering::Acquire);
         executor.as_ref().map(|e| Executor::wrap(e))
@@ -586,20 +594,36 @@ pub fn smp_executor_stats(executor_index: usize) -> SmpExecutorStats {
     }
 }
 
-#[inline]
+// SUPREN PATCH: this whole cluster of small scheduler helpers is forced
+// into RAM (`.data.ramfunc`, same technique as `TaskHandle::update_stats`/
+// `task_id` and `supren::tasks::adc::adc_poll_once`) rather than left to
+// execute from flash via the shared XIP cache. Every one of these runs on
+// every task poll/wake/migration on both cores — by far the hottest code
+// in the firmware in aggregate call count — and this project already
+// measured real XIP-cache cross-core contention costing a comparably hot
+// (1kHz) function real average-case CPU (see docs/smp-adc-validation.md).
+// `#[inline(never)]` makes each one a real, separately-placed function
+// instead of relying on current inlining decisions to sweep it into some
+// other RAM-resident caller, which would silently stop working the next
+// time an unrelated code change shifts the inliner's heuristics.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn record_migration(executor: &'static SyncExecutor) {
     let counter = &idle_slot_for(executor as *const SyncExecutor).migrations_in;
     let current = counter.load(Ordering::Relaxed);
     counter.store(current.wrapping_add(1), Ordering::Relaxed);
 }
 
-#[inline]
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn record_steal(executor: &'static SyncExecutor) {
     let counter = &idle_slot_for(executor as *const SyncExecutor).tasks_stolen;
     let current = counter.load(Ordering::Relaxed);
     counter.store(current.wrapping_add(1), Ordering::Relaxed);
 }
 
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn idle_slot_for(executor: *const SyncExecutor) -> &'static IdleSlot {
     let executor_ref = unsafe { &*executor };
     let core = executor_ref
@@ -639,6 +663,9 @@ pub fn worker_core_for_executor(executor_id: u32) -> Option<u8> {
 /// Marks `executor` idle. Must be called, in order, before the final
 /// race-safe recheck in `SyncExecutor::poll` — see that function's doc
 /// comment for why the ordering matters.
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn mark_idle(executor: &'static SyncExecutor) {
     idle_slot_for(executor as *const SyncExecutor)
         .idle
@@ -649,6 +676,9 @@ fn mark_idle(executor: &'static SyncExecutor) {
 /// from `wfe` (by the arch layer, e.g. `platform/cortex_m.rs`) — a woken
 /// executor is by definition no longer idle, regardless of *why* it woke
 /// (a real pend, or any other event/interrupt).
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 pub(crate) fn clear_idle(executor: &'static SyncExecutor) {
     if executor.worker_core.is_none() {
         return;
@@ -664,6 +694,9 @@ pub(crate) fn clear_idle(executor: &'static SyncExecutor) {
 /// and `SyncExecutor::enqueue`), so there's no need to broadcast to every
 /// idle peer the way an earlier, single-shared-queue iteration of this
 /// design did.
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn wake_idle(executor: &'static SyncExecutor) {
     let slot = idle_slot_for(executor as *const SyncExecutor);
     if slot.idle.swap(false, Ordering::AcqRel) {
@@ -671,6 +704,9 @@ fn wake_idle(executor: &'static SyncExecutor) {
     }
 }
 
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn set_polling_task(executor: &'static SyncExecutor, polling: bool) {
     idle_slot_for(executor as *const SyncExecutor)
         .polling_task
@@ -687,6 +723,9 @@ fn set_polling_task(executor: &'static SyncExecutor, polling: bool) {
 ///
 /// Only first two slots matter because RP2350 has two cores. Before core1
 /// registers, use available executor or fallback.
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 fn placement_target(fallback: &'static SyncExecutor) -> &'static SyncExecutor {
     let ptr0 = IDLE_TABLE[0].executor.load(Ordering::Acquire);
     let ptr1 = IDLE_TABLE[1].executor.load(Ordering::Acquire);
@@ -1063,6 +1102,10 @@ impl Executor {
     /// the required `clear_idle()` call after waking.
     /// Affine executors always return `false`; their pender schedules each
     /// batch directly, without the SMP worker idle handshake.
+    // See `record_migration`'s doc comment in this module for why this and
+    // the other scheduler hot-path functions below are forced into RAM.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     pub unsafe fn poll(&'static self) -> bool {
         self.inner.poll()
     }
@@ -1071,6 +1114,8 @@ impl Executor {
     /// waking from sleep (e.g. `wfe`), before calling `poll` again — see
     /// `SyncExecutor::poll`'s doc comment.
     #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
     pub fn clear_idle(&'static self) {
         clear_idle(&self.inner);
     }
@@ -1092,6 +1137,9 @@ impl Executor {
 /// Wake a task by `TaskRef`.
 ///
 /// You can obtain a `TaskRef` from a `Waker` using [`task_from_waker`].
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 pub fn wake_task(task: TaskRef) {
     let header = task.header();
     if !notify_task(&header.poll_state) {
@@ -1111,6 +1159,9 @@ pub fn wake_task(task: TaskRef) {
 /// Wake a task by `TaskRef` without calling pend.
 ///
 /// You can obtain a `TaskRef` from a `Waker` using [`task_from_waker`].
+// See `record_migration`'s doc comment above.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 pub fn wake_task_no_pend(task: TaskRef) {
     // SMP ownership handoff needs same notification protocol. Extra pend is
     // harmless and avoids stranding work on a different executor.

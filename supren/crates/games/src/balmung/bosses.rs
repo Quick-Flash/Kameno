@@ -473,7 +473,12 @@ pub fn archer_boss_new(x: f32, y: f32, player_attack_power: i32) -> Mob {
 }
 
 /// balmung.lua:1929-2002 `ArcherBoss.Update`.
+// Called only for the one mob slot that's actually the archer boss, but
+// without a real call boundary it inlines into `update_mobs`'s per-mob
+// loop, which then has to carry this function's locals unconditionally on
+// every iteration. See docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub fn archer_boss_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -697,7 +702,9 @@ pub const ARCANE_BOSS_ROOM: RoomRect = (50, 10, 70, 20);
 /// ports of this project). The `peek(0x13ffc)`/`peek(0x13ffe)` check
 /// (balmung.lua:2073-2074) is always treated as false — see the module
 /// doc comment.
+// Same reasoning as `archer_boss_update`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub fn arcane_boss_update(
     m: &mut Mob,
     tic: &mut impl Tic80,

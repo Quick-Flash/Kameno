@@ -210,6 +210,11 @@ pub struct ApeBossEvents {
 
 /// `ape_boss(x, y)`. Returns `None` if `plr_stats.beat_boss_1` (matches
 /// the source's own early return — nothing spawns).
+// `spawn_boss_from_trigger`'s `match kind` calls exactly one boss
+// constructor per invocation, but without a real call boundary every
+// constructor's locals inline together into that one function regardless
+// of which arm ran. See docs/stack-budget.md.
+#[inline(never)]
 pub fn create_ape_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -324,6 +329,8 @@ const MAX_CHAINED_STEPS: u8 = 32;
 /// the shared boss-effect pools (`bosses/mod.rs`); `player_pos` is the
 /// live player position (`plr.x, plr.y`, used by `directed_slam`'s
 /// auto-aim).
+// See wizard.rs's `tick_wizard_boss` doc comment.
+#[inline(never)]
 pub fn tick_ape_boss(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -462,6 +469,10 @@ fn set_anim(ape: &mut ApeBoss, state: ApeAnim, force: bool) {
 
 // ── standing_slam ─────────────────────────────────────────────────────
 
+// `tick_attack_step`'s `match ape.attack.attack` runs exactly one of these
+// three handlers per call, but without a real call boundary they all
+// inline together into it regardless. See docs/stack-budget.md.
+#[inline(never)]
 fn tick_standing_slam(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -515,6 +526,8 @@ fn d_slam_warning_time(phase2: bool) -> i32 {
     if phase2 { 15 } else { 25 }
 }
 
+// See `tick_standing_slam`'s doc comment.
+#[inline(never)]
 fn tick_directed_slam(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -617,6 +630,8 @@ fn tick_directed_slam(
 
 // ── dive ─────────────────────────────────────────────────────────────
 
+// See `tick_standing_slam`'s doc comment.
+#[inline(never)]
 fn tick_dive(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -782,6 +797,9 @@ fn tick_one_panning_slams(
     false
 }
 
+// Called unconditionally from `tick_ape_boss`, but without a real call
+// boundary it inlines into that function's frame anyway. See docs/stack-budget.md.
+#[inline(never)]
 fn tick_panning_slams(pool: &mut EntityPool, pools: &AttackPools, ape: &mut ApeBoss) {
     let Some(mut state) = ape.panning_slams else {
         return;

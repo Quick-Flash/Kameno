@@ -8,6 +8,12 @@ unsafe fn clone(p: *const ()) -> RawWaker {
     RawWaker::new(p, &VTABLE)
 }
 
+// Reached only through the RawWakerVTable's indirect dispatch, so it can
+// never be inlined into its caller regardless — kept in RAM anyway so this
+// vtable entry itself isn't a flash-fetch stall before reaching the
+// RAM-resident `wake_task`. See `record_migration`'s doc comment in mod.rs.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
 unsafe fn wake(p: *const ()) {
     wake_task(TaskRef::from_ptr(p as *const TaskHeader))
 }

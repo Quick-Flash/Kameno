@@ -202,6 +202,9 @@ impl Pico2048Game {
         }
     }
 
+    // Called from `tick`'s `match self.state`; without a real call
+    // boundary it inlines into that function regardless. See docs/stack-budget.md.
+    #[inline(never)]
     fn tick_game(&mut self, held: u8, previous: u8) {
         self.frame = self.frame.wrapping_add(1);
         if self.frozen {

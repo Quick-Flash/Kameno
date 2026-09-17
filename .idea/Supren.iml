@@ -17,6 +17,9 @@
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/games/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/games/examples" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/render-engine/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren-gui/wav-header/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-games-macros/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/examples" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

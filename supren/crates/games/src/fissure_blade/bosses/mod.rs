@@ -130,7 +130,10 @@ pub struct BossSpawnEvents {
 /// the source's global `current_boss` (used by the player's charged-shot
 /// auto-aim) is the caller's job — this port threads that through as an
 /// explicit parameter to `update_player`, not a global.
+// Shared by all four create_<boss>_boss constructors; without a real call
+// boundary it inlines separately into each of them. See docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub fn create_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -621,6 +624,10 @@ pub fn warn_and_explode_circle(
 /// [`activate_explosion`] (returning its events) for each one that just
 /// expired. Call once per frame, unconditionally (not tied to any one
 /// boss or attack).
+// Shared by all three bosses' tick_<boss>_boss entry points; without a
+// real call boundary it inlines separately into each of them. See
+// docs/stack-budget.md.
+#[inline(never)]
 pub fn tick_pending_explosions(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -918,6 +925,8 @@ pub fn tick_arena_laser(pool: &mut EntityPool, idx: EntityIdx) {
 // ── Ending montage stand-in ──────────────────────────────────────────
 
 /// `create_fake_boss(x, y, noflash)`.
+// See ape.rs's `create_ape_boss` doc comment.
+#[inline(never)]
 pub fn create_fake_boss(
     pool: &mut EntityPool,
     x: f32,
