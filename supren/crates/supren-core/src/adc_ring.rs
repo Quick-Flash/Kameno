@@ -8,8 +8,6 @@ pub const CHANNEL_COUNT: usize = 4;
 pub const SAMPLES_PER_AXIS: usize = 64;
 pub const BLOCK_SAMPLES: usize = CHANNEL_COUNT * SAMPLES_PER_AXIS;
 pub const RING_SAMPLES: usize = BLOCK_SAMPLES * 4;
-// Four milliseconds of worker scheduling slack at the 1 kHz service rate.
-pub const HANDOFF_BLOCKS: usize = 4;
 pub type SampleBlock = [u16; BLOCK_SAMPLES];
 pub const RING_MASK: usize = RING_SAMPLES - 1;
 pub const TARGET_SAMPLE_RATE_HZ: u32 = 64_000;
@@ -117,15 +115,24 @@ mod tests {
     }
 
     #[test]
-    fn jitter_and_three_tick_worker_stalls_preserve_one_thousand_blocks_per_second() {
+    fn jitter_and_three_tick_worker_stalls_never_overrun_and_worker_always_advances() {
         use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-        use embassy_sync::channel::Channel;
+        use embassy_sync::signal::Signal;
 
-        let queue: Channel<CriticalSectionRawMutex, SampleBlock, HANDOFF_BLOCKS> = Channel::new();
+        // Mirrors the real handoff (adc.rs's SAMPLE_BLOCK): `Signal`
+        // overwrites whatever the worker hasn't taken yet rather than
+        // queuing every produced block — see the design-correction section
+        // at the top of docs/smp-adc-validation.md. A worker that stalls
+        // must skip straight to the newest sample, never work through a
+        // backlog of increasingly stale ones, so there is no "every block
+        // gets processed" property to preserve here, unlike the FIFO this
+        // test used to validate.
+        let slot: Signal<CriticalSectionRawMutex, SampleBlock> = Signal::new();
         let mut consumed = 0;
         let mut last_produced = 0;
         let mut last_us = 0;
-        let mut processed = 0;
+        let mut handoff_drops = 0;
+        let mut last_seen_tick: Option<u64> = None;
         // First service follows two-block startup fill. Later deadlines alternate
         // late/on-time; producer uses actual 48 MHz / 187 divider timing.
         for tick in 0..10_000u64 {
@@ -139,31 +146,28 @@ mod tests {
             consumed = (start + BLOCK_SAMPLES) & RING_MASK;
             last_produced = produced;
             last_us = now_us;
-            assert!(queue.try_send([tick as u16; BLOCK_SAMPLES]).is_ok());
+            if slot.signaled() {
+                handoff_drops += 1;
+            }
+            slot.signal([tick as u16; BLOCK_SAMPLES]);
             // Worker can be unavailable for three consecutive service ticks.
-            if tick % 10 >= 3 {
-                while let Ok(block) = queue.try_receive() {
-                    assert_eq!(block, [processed as u16; BLOCK_SAMPLES]);
-                    processed += 1;
+            if tick % 10 >= 3
+                && let Some(block) = slot.try_take()
+            {
+                let seen_tick = u64::from(block[0]);
+                if let Some(last) = last_seen_tick {
+                    // Overwrite-latest: the worker only ever advances to a
+                    // newer block than the last one it saw, never rewinds.
+                    assert!(seen_tick > last);
                 }
+                last_seen_tick = Some(seen_tick);
             }
         }
-        assert_eq!(processed, 10_000);
-    }
-
-    #[test]
-    fn full_handoff_rejects_new_block_without_replacing_pending_blocks() {
-        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-        use embassy_sync::channel::Channel;
-
-        let queue: Channel<CriticalSectionRawMutex, SampleBlock, HANDOFF_BLOCKS> = Channel::new();
-        for index in 0..HANDOFF_BLOCKS {
-            assert!(queue.try_send([index as u16; BLOCK_SAMPLES]).is_ok());
-        }
-        assert!(queue.try_send([99; BLOCK_SAMPLES]).is_err());
-        for index in 0..HANDOFF_BLOCKS {
-            assert_eq!(queue.try_receive().unwrap(), [index as u16; BLOCK_SAMPLES]);
-        }
-        assert!(queue.try_receive().is_err());
+        // Skipping is the expected cost of never buffering (adc_handoff_drops_total
+        // in production) — assert it actually happened under this stall
+        // pattern rather than pinning an exact count, which is an artifact
+        // of the stall/producer timing, not a contract.
+        assert!(handoff_drops > 0);
+        assert!(last_seen_tick.is_some());
     }
 }

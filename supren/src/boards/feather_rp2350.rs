@@ -522,6 +522,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     // rather than assigned at spawn time.
     let ((playback_requests_tx, playback_requests_rx), (playback_replies_tx, playback_replies_rx)) =
         split_playback_channels();
+    let (audio_producer, audio_consumer) = crate::tasks::audio::split_audio_pool();
 
     spawn_all_tasks_core!(
         spawner = spawner,
@@ -545,11 +546,11 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             },
             {
                 name = "AUDIO_PLAYBACK",
-                task = audio_playback_task(i2s)
+                task = audio_playback_task(i2s, audio_consumer)
             },
             {
                 name = "AUDIO_SD_CLIENT",
-                task = audio_sd_client_task(playback_requests_tx, playback_replies_rx)
+                task = audio_sd_client_task(playback_requests_tx, playback_replies_rx, audio_producer)
             },
             {
                 name = "USB",

@@ -6,7 +6,9 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use super::audio_client::{self, AUDIO_GENERATION, AUDIO_QUEUE};
+use super::audio_client::{self, AUDIO_GENERATION, AudioConsumer, AudioProducer};
+
+pub use super::audio_client::split_audio_pool;
 use crate::boards::get_cached_global_settings;
 use crate::driver::pio_i2s::PioI2sRing;
 use embassy_rp::peripherals::PIO1;
@@ -48,10 +50,12 @@ pub async fn audio_sd_client_task(
     handle: &'static TaskHandle,
     requests: super::sd_service::RequestSender,
     replies: super::sd_service::ReplyReceiver,
+    audio: AudioProducer,
 ) {
     audio_client::run(
         requests,
         replies,
+        audio,
         || handle.update_stats(),
         || get_cached_global_settings().volume,
     )
@@ -63,13 +67,15 @@ pub async fn audio_sd_client_task(
 pub fn audio_playback_task(
     handle: &'static TaskHandle,
     i2s: Option<PioI2sRing<'static, PIO1, 0>>,
+    audio: AudioConsumer,
 ) -> impl Future<Output = ()> + Send {
-    audio_playback_task_impl(handle, i2s)
+    audio_playback_task_impl(handle, i2s, audio)
 }
 
 async fn audio_playback_task_impl(
     handle: &'static TaskHandle,
     mut i2s: Option<PioI2sRing<'static, PIO1, 0>>,
+    mut audio: AudioConsumer,
 ) {
     // SAFETY: wrapper return type proves complete future is Send. DMA owns
     // ring reads between polls; task remains sole CPU owner of ring writes
@@ -81,10 +87,11 @@ async fn audio_playback_task_impl(
             handle.update_stats();
             // Keep command/error handling live when I2S is disabled, without
             // reading entire files at full SD speed into a discard sink.
-            let chunk = AUDIO_QUEUE.receive().await;
-            if chunk.frames > 0 {
-                Timer::after_micros((chunk.frames as u64 * 1_000_000).div_ceil(AUDIO_SAMPLE_RATE))
-                    .await;
+            let chunk = audio.receive().await;
+            let frames = chunk.get().frames;
+            audio.release(chunk);
+            if frames > 0 {
+                Timer::after_micros((frames as u64 * 1_000_000).div_ceil(AUDIO_SAMPLE_RATE)).await;
             }
         }
     };
@@ -99,10 +106,11 @@ async fn audio_playback_task_impl(
         // DMA is stopped: wait for actual audio instead of polling at 500 Hz.
         let first = match carry.take() {
             Some(chunk) => chunk,
-            None => AUDIO_QUEUE.receive().await,
+            None => audio.receive().await,
         };
-        let generation = first.generation;
+        let generation = first.get().generation;
         if generation != AUDIO_GENERATION.load(Ordering::Acquire) {
+            audio.release(first);
             continue;
         }
         let mut pending = Some(first);
@@ -117,25 +125,29 @@ async fn audio_playback_task_impl(
             handle = handle,
             interval_us = PLAYBACK_SERVICE_INTERVAL_US,
             {
-                if generation != AUDIO_GENERATION.load(Ordering::Acquire) {
-                    break;
-                }
+                // No early break on a generation change here: `pending` may
+                // already hold a chunk from a prior tick, and only the
+                // check below (after the refill attempt) knows how to
+                // release-or-carry whatever `pending` currently holds.
                 if pending.is_none() {
                     pending = if started {
-                        AUDIO_QUEUE.try_receive().ok()
+                        audio.try_receive()
                     } else {
-                        Some(AUDIO_QUEUE.receive().await)
+                        Some(audio.receive().await)
                     };
                     pending_offset = 0;
                 }
 
                 if generation != AUDIO_GENERATION.load(Ordering::Acquire) {
                     // A receive while rebuffering may have taken the new stream's
-                    // first chunk. Preserve it for the next outer iteration.
-                    if let Some(chunk) = pending.take()
-                        && chunk.generation == AUDIO_GENERATION.load(Ordering::Acquire)
-                    {
-                        carry = Some(chunk);
+                    // first chunk. Preserve it for the next outer iteration; an
+                    // even-older-generation chunk is released back to the pool.
+                    if let Some(chunk) = pending.take() {
+                        if chunk.get().generation == AUDIO_GENERATION.load(Ordering::Acquire) {
+                            carry = Some(chunk);
+                        } else {
+                            audio.release(chunk);
+                        }
                     }
                     break;
                 }
@@ -153,7 +165,7 @@ async fn audio_playback_task_impl(
                     ) {
                         // End marker needs only a stop. Otherwise recover every
                         // underrun, preserving the pending chunk and its offset.
-                        if pending.as_ref().is_some_and(|chunk| chunk.frames == 0) {
+                        if pending.as_ref().is_some_and(|chunk| chunk.get().frames == 0) {
                             // DMA may have prefetched the tail into PIO. Keep
                             // those words playing while future reads see silence.
                             silence_ring(0, I2S_RING_WORDS);
@@ -172,6 +184,7 @@ async fn audio_playback_task_impl(
                 }
 
                 if let Some(chunk) = pending.as_ref() {
+                    let chunk = chunk.get();
                     if chunk.frames == 0 {
                         let drain_start = Instant::now();
                         // Measure before start: DMA can prefetch beyond a tiny
@@ -219,6 +232,9 @@ async fn audio_playback_task_impl(
                                 cleared_to = read;
                                 handle.update_stats();
                             }
+                        }
+                        if let Some(finished) = pending.take() {
+                            audio.release(finished);
                         }
                         break;
                     }
@@ -268,8 +284,10 @@ async fn audio_playback_task_impl(
                             last_read_at = Instant::now();
                         }
                     }
-                    if pending_offset == chunk.frames {
-                        pending = None;
+                    if pending_offset == chunk.frames
+                        && let Some(finished) = pending.take()
+                    {
+                        audio.release(finished);
                     }
                 }
             }

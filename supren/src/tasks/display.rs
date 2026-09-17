@@ -209,8 +209,8 @@ async fn display_task_impl(
                 fresh.executor_stats[0].scheduler_overhead_percent,
                 fresh.executor_stats[1].scheduler_overhead_percent,
             );
-            *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh.clone());
             last_cpu_stats = runtime_cpu_stats_to_core(&fresh);
+            *crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await = Some(fresh);
             true
         } else {
             false

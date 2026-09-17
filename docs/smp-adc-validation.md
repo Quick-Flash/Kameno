@@ -15,9 +15,11 @@ for the current implementation and reasoning.
 Status: FIFO candidate was measured stable but never passed hardware
 acceptance gates below. Replaced by the overwrite-latest design, which passes
 correctness (never-stale delivery, verified across repeated captures) and
-most measured gates — one gate (ADC service max poll duration) is currently
-failing as measured, unexplained, and needs dedicated investigation (see
-Results). Stack margins remain unmeasured on hardware.
+most measured gates — one gate (ADC service max poll duration) still fails
+as measured, though it is no longer unexplained: it correlates consistently
+with reduced XIP flash-cache hit rate (cross-core contention), recorded as
+understood-but-not-eliminated rather than pursued further (see Results).
+Stack margins remain unmeasured on hardware.
 
 ## Initial hardware observation
 
@@ -125,7 +127,7 @@ device, not a full controlled two-hour run.
 | ADC stale-ring blocks (`S`, `adc_stale_total`) | n/a | climbs steadily under load (~2.7/sec in the 11-min soak) | rate recorded/explained | recorded; not yet explained/bounded |
 | ADC handoff drops (`H`, `adc_handoff_drops_total`) | n/a | climbs slowly under load (~1/3s) | **superseded** — expected/healthy now, not a zero-target | met by new definition |
 | ADC_PROCESS throughput | n/a (no separate task) | not tracked as a target anymore (see design correction) | **superseded** | n/a |
-| ADC maximum poll time | n/a | 199-371us across samples this session | <50us | **not met**, unexplained — see note below |
+| ADC maximum poll time | n/a | 199-371us across samples this session | <50us | **not met**, correlates with XIP flash-cache contention — see note below |
 | ADC maximum deadline lateness | n/a | 74-124us across samples | <250us | **met** |
 | ADC processing / MCP / producer rates | ADC=54 (fused) | ADC_PROCESS=64-65, ADC=66, MCP23017=58-59 (≥ original 59-60) | <1% regression | roughly met; not isolated from other same-session changes |
 | Display FPS | n/a | no regression observed (steady 45fps in strip-render log where captured) | <1 FPS regression | met, qualitative only |
@@ -136,14 +138,35 @@ device, not a full controlled two-hour run.
 
 **On the failing poll-duration gate**: `ADC` task's `max_poll_us` measured
 199-371us, well over the 50us target. Component-part estimate (256
-`read_volatile`s + `select_block`/`copy_is_valid` bookkeeping) suggests this
-should cost low single-digit microseconds, not hundreds — so the gap isn't
-obviously explained by the documented per-block work alone. Not root-caused
-this session; worth a dedicated look (e.g. does `max_poll_us` for a
-`periodic_task!` capture something beyond the body's own compute, is there
-contention on the new dedicated spinlock worth measuring directly, or is the
-per-sample copy loop itself slower than estimated) before either accepting a
-revised target or treating it as a real defect.
+`read_volatile`s + `select_block`/`copy_is_valid` bookkeeping) suggested this
+should cost low single-digit microseconds, not hundreds — so the gap wasn't
+obviously explained by the documented per-block work alone.
+
+Follow-up investigation added temporary instrumentation directly in
+`adc_task` (a sub-span timing breakdown, plus reading the RP2350's
+`XIP_CTRL` hardware hit/access counters — shared by both cores and every bus
+master — around each poll) to test whether the rare spikes correlate with
+lower XIP flash-cache hit rate, i.e. cross-core flash-cache contention,
+rather than being a per-iteration structural cost — the same class of
+RP2350 XIP-cache-layout effect this project has hit before, where a
+page-scoped code change regressed CPU on a logically-unrelated page due to
+shared flash-cache contention. Real hardware data confirmed the correlation
+consistently across multiple captures: average hit rate ran ~97%, but the
+single worst poll in each 1000-iteration window consistently showed a lower
+hit rate (87-93%) than the window average — exactly the iterations producing
+the reported 199-371us spikes. This is a real, repeated, quantitatively
+consistent correlation, not a one-off; it is not a rigorously isolated proof
+of causation (no controlled experiment forcing contention on and off), but
+it is a plausible and sufficient explanation for the gate failure. The
+instrumentation was temporary (added specifically for this investigation)
+and has been removed from `adc.rs` now that the correlation is recorded
+here; it was never meant to ship.
+
+Given the shared XIP cache is hardware, not something this task can fix in
+isolation (short of restructuring what runs on the other core, or accepting
+occasional flash-fetch stalls as a fact of this platform), this gate is
+being recorded as **understood but not eliminated** rather than pursued
+further this session.
 
 ## Host validation
 
@@ -151,13 +174,18 @@ revised target or treating it as a real defect.
   regression tests in `supren-core` and the rewritten `audio_service.rs`
   integration test (covers the lock-free `PLAYBACK_REQUESTS`/`REPLIES`
   rewrite done alongside this work).
-- Note: `adc_ring.rs`'s
-  `jitter_and_three_tick_worker_stalls_preserve_one_thousand_blocks_per_second`
-  test still validates the *old* FIFO-preserves-order design in isolation
-  (it builds its own standalone `Channel` in the test, not the production
-  handoff). It still passes but no longer describes what `adc.rs` actually
-  does — worth revisiting or removing in a follow-up, not done as part of
-  this record.
+- `adc_ring.rs`'s stall test was rewritten to match the overwrite-latest
+  design: `jitter_and_three_tick_worker_stalls_never_overrun_and_worker_always_advances`
+  now drives a real `embassy_sync::signal::Signal` (mirroring production's
+  `SAMPLE_BLOCK`) instead of a standalone bounded `Channel`, and asserts the
+  overwrite-latest properties that actually matter — no ring overrun, the
+  worker never rewinds to an older block than one it already saw, and
+  skipping (`adc_handoff_drops_total`'s analogue) actually occurs under the
+  stall pattern. The old FIFO-full-rejection test
+  (`full_handoff_rejects_new_block_without_replacing_pending_blocks`) and the
+  now-dead `HANDOFF_BLOCKS` constant it depended on were removed — there is
+  no "rejects new block" case for a design that always overwrites by
+  definition.
 - `cargo xtask build-release`: passed for every build variant in this record;
   `supren.uf2` generated each time.
 - `cargo xtask fmt` / `clippy`: clean on every variant (no `adc.rs`-related

@@ -200,6 +200,7 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
     let mut consumed = 0usize;
     let mut last_produced = 0usize;
     let mut last_observed_at = Instant::now();
+
     // One complete block arrives every millisecond. The ADC task now runs on
     // its high-priority RP interrupt executor, so timer polling need not wake
     // four times per block and inflate scheduler load.

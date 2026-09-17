@@ -6,8 +6,12 @@
 
 use super::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
 use super::sd_service::{ReplyReceiver, RequestSender, SdPlaybackReply, SdPlaybackRequest};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
+use core::cell::UnsafeCell;
+use core::future::poll_fn;
+use core::task::Poll;
+use embassy_sync::waitqueue::AtomicWaker;
+use heapless::spsc::{Consumer, Producer, Queue};
+use static_cell::StaticCell;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -34,16 +38,175 @@ impl AudioChunk {
     }
 }
 
-pub static AUDIO_QUEUE: Channel<CriticalSectionRawMutex, AudioChunk, 1> = Channel::new();
+// Fixed pool of chunk storage plus two index-only rings, replacing a
+// `Channel<AudioChunk, 1>` that copied a full ~1KB chunk in and back out on
+// every handoff. Only a `u8` slot index crosses a ring now; the PCM data
+// itself is written once (by pcm_to_words, directly into its resting slot)
+// and read once (by the I2S ring copy), never duplicated in between.
+//
+// Lock-free SPSC rings (heapless::spsc + AtomicWaker), not
+// embassy_sync::Channel: an earlier version used two Channels here, and
+// measured *worse* combined core_total than the single-Channel-of-AudioChunk
+// design it replaced — splitting one handoff into acquire+publish (producer)
+// and receive+release (consumer) doubled critical-section entries on the
+// shared spinlock, which cost more than the eliminated copy saved. This
+// mirrors sd_service.rs's PLAYBACK_REQUESTS/REPLIES rings, which pay no lock
+// cost at all for the payload, only for the AtomicWaker wake/register.
+const AUDIO_POOL_SLOTS: usize = 2;
+// Usable capacity of heapless::spsc::Queue<T, N> is N-1. Both rings need to
+// hold up to AUDIO_POOL_SLOTS items: at most one slot is ever held mid-fill
+// by the producer (never two at once), so `ready` can hold the rest; `free`
+// only ever holds what isn't currently acquired or in `ready`.
+const AUDIO_QUEUE_CAP: usize = AUDIO_POOL_SLOTS + 1;
+
+struct AudioChunkCell(UnsafeCell<AudioChunk>);
+// SAFETY: a slot's contents are touched by at most one side at a time — the
+// producer alone between `AudioProducer::acquire` and `publish`, the
+// consumer alone between `AudioConsumer::receive`/`try_receive` and
+// `release`. The free/ready rings enforce that handoff.
+unsafe impl Sync for AudioChunkCell {}
+
+static AUDIO_CHUNK_POOL: [AudioChunkCell; AUDIO_POOL_SLOTS] = [
+    const {
+        AudioChunkCell(UnsafeCell::new(AudioChunk {
+            generation: 0,
+            frames: 0,
+            data: [0; AUDIO_BUFFER_FRAMES],
+        }))
+    };
+    AUDIO_POOL_SLOTS
+];
+
+static AUDIO_READY_QUEUE: StaticCell<Queue<u8, AUDIO_QUEUE_CAP>> = StaticCell::new();
+static AUDIO_READY_WAKER: AtomicWaker = AtomicWaker::new();
+static AUDIO_FREE_QUEUE: StaticCell<Queue<u8, AUDIO_QUEUE_CAP>> = StaticCell::new();
+static AUDIO_FREE_WAKER: AtomicWaker = AtomicWaker::new();
+
+/// Producer-held handle to a pool slot being filled; not visible to the
+/// consumer until `AudioProducer::publish`.
+pub struct FreeChunk(u8);
+
+impl FreeChunk {
+    fn chunk_mut(&mut self) -> &mut AudioChunk {
+        // SAFETY: see AudioChunkCell's Sync impl above.
+        unsafe { &mut *AUDIO_CHUNK_POOL[self.0 as usize].0.get() }
+    }
+}
+
+/// Consumer-held handle to a published, ready-to-play chunk. Must be handed
+/// back via `AudioConsumer::release` once no longer needed (fully drained,
+/// or discarded on a generation change) — there is no automatic return, to
+/// avoid a Drop impl needing its own access to the (task-owned, non-Sync)
+/// free-list producer.
+pub struct PooledChunk(u8);
+
+impl PooledChunk {
+    pub fn get(&self) -> &AudioChunk {
+        // SAFETY: see AudioChunkCell's Sync impl above.
+        unsafe { &*AUDIO_CHUNK_POOL[self.0 as usize].0.get() }
+    }
+}
+
+/// Producer-side handle: acquires a free slot to fill, publishes it once full.
+pub struct AudioProducer {
+    free: Consumer<'static, u8>,
+    ready: Producer<'static, u8>,
+}
+
+impl AudioProducer {
+    pub async fn acquire(&mut self) -> FreeChunk {
+        FreeChunk(
+            poll_fn(|cx| {
+                if let Some(slot) = self.free.dequeue() {
+                    return Poll::Ready(slot);
+                }
+                AUDIO_FREE_WAKER.register(cx.waker());
+                match self.free.dequeue() {
+                    Some(slot) => Poll::Ready(slot),
+                    None => Poll::Pending,
+                }
+            })
+            .await,
+        )
+    }
+
+    /// Never actually full in correct operation: this producer holds at most
+    /// one acquired-not-yet-published slot at a time, and `ready`'s capacity
+    /// covers the rest of the pool — see AUDIO_POOL_SLOTS.
+    pub fn publish(&mut self, chunk: FreeChunk) {
+        let _ = self.ready.enqueue(chunk.0);
+        AUDIO_READY_WAKER.wake();
+    }
+}
+
+/// Consumer-side handle: receives ready slots to play, releases them once done.
+pub struct AudioConsumer {
+    ready: Consumer<'static, u8>,
+    free: Producer<'static, u8>,
+}
+
+impl AudioConsumer {
+    pub async fn receive(&mut self) -> PooledChunk {
+        PooledChunk(
+            poll_fn(|cx| {
+                if let Some(slot) = self.ready.dequeue() {
+                    return Poll::Ready(slot);
+                }
+                AUDIO_READY_WAKER.register(cx.waker());
+                match self.ready.dequeue() {
+                    Some(slot) => Poll::Ready(slot),
+                    None => Poll::Pending,
+                }
+            })
+            .await,
+        )
+    }
+
+    pub fn try_receive(&mut self) -> Option<PooledChunk> {
+        self.ready.dequeue().map(PooledChunk)
+    }
+
+    /// Never actually full: mirror of `AudioProducer::publish`'s reasoning.
+    pub fn release(&mut self, chunk: PooledChunk) {
+        let _ = self.free.enqueue(chunk.0);
+        AUDIO_FREE_WAKER.wake();
+    }
+}
+
+/// Split the pool's two rings once at boot, seeding every slot as free.
+pub fn split_audio_pool() -> (AudioProducer, AudioConsumer) {
+    let (mut free_tx, free_rx) = AUDIO_FREE_QUEUE.init(Queue::new()).split();
+    let (ready_tx, ready_rx) = AUDIO_READY_QUEUE.init(Queue::new()).split();
+    for slot in 0..AUDIO_POOL_SLOTS as u8 {
+        let _ = free_tx.enqueue(slot);
+    }
+    (
+        AudioProducer {
+            free: free_rx,
+            ready: ready_tx,
+        },
+        AudioConsumer {
+            ready: ready_rx,
+            free: free_tx,
+        },
+    )
+}
 
 async fn close_file(requests: &mut RequestSender, replies: &mut ReplyReceiver) {
     requests.send(SdPlaybackRequest::Close);
     let _ = replies.receive().await;
 }
 
-async fn finish_track(requests: &mut RequestSender, replies: &mut ReplyReceiver, shuffle: bool) {
+async fn finish_track(
+    requests: &mut RequestSender,
+    replies: &mut ReplyReceiver,
+    audio: &mut AudioProducer,
+    shuffle: bool,
+) {
     close_file(requests, replies).await;
-    AUDIO_QUEUE.send(AudioChunk::end()).await;
+    let mut slot = audio.acquire().await;
+    *slot.chunk_mut() = AudioChunk::end();
+    audio.publish(slot);
     NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
 }
 
@@ -106,6 +269,7 @@ async fn shuffle_track(
 pub async fn run(
     mut requests: RequestSender,
     mut replies: ReplyReceiver,
+    mut audio: AudioProducer,
     mut update_stats: impl FnMut(),
     mut volume: impl FnMut() -> u8,
 ) {
@@ -124,8 +288,12 @@ pub async fn run(
         };
         if let Some(command) = command {
             if !matches!(command, PlaybackCommand::SetShuffle(_)) {
+                // Any chunk already published for the old generation is left
+                // for the consumer's own generation check to discard (see
+                // audio.rs) rather than actively drained here: draining would
+                // need this side to also consume from `ready`, which would
+                // make AudioConsumer's ready-ring multi-consumer.
                 AUDIO_GENERATION.fetch_add(1, Ordering::AcqRel);
-                AUDIO_QUEUE.clear();
             }
             match command {
                 PlaybackCommand::Play {
@@ -179,7 +347,9 @@ pub async fn run(
                     && (bytes > 0 || end) =>
             {
                 if bytes > 0 {
-                    let mut chunk = AudioChunk::end();
+                    let mut slot = audio.acquire().await;
+                    let chunk = slot.chunk_mut();
+                    chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
                     let used = supren_core::audio_codec::pcm_to_words(
                         &data[..bytes],
                         channels_count,
@@ -188,10 +358,10 @@ pub async fn run(
                     )
                     .expect("validated PCM format");
                     chunk.frames = used / (channels_count as usize * 2);
-                    AUDIO_QUEUE.send(chunk).await;
+                    audio.publish(slot);
                 }
                 if end {
-                    finish_track(&mut requests, &mut replies, shuffle).await;
+                    finish_track(&mut requests, &mut replies, &mut audio, shuffle).await;
                     channels = if shuffle {
                         shuffle_track(&mut requests, &mut replies, &mut path, &mut path_len).await
                     } else {
@@ -201,7 +371,7 @@ pub async fn run(
             }
             _ => {
                 // Read/open errors never trigger reads against a closed file.
-                finish_track(&mut requests, &mut replies, shuffle).await;
+                finish_track(&mut requests, &mut replies, &mut audio, shuffle).await;
                 channels = None;
             }
         }
