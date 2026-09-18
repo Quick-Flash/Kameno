@@ -54,51 +54,25 @@ async fn mcp23017_task_impl(
 
     let mut expander = Mcp23017::new_default(i2c);
 
-    let mut mcp1_exists = false;
-    for _ in 0..10 {
-        match expander.read_register(0x00).await {
-            Ok(_) => {
-                mcp1_exists = true;
-                break;
-            }
-            Err(_) => {
-                Timer::after_millis(5).await;
-            }
-        }
-    }
-
-    if !mcp1_exists {
-        defmt::warn!("No MCP23017 detected, disabling expander task");
+    if expander
+        .initialize_inputs(&mut embassy_time::Delay)
+        .await
+        .is_err()
+    {
+        defmt::warn!(
+            "MCP23017 at 0x20 initialization failed after retries; disabling expander task"
+        );
         return;
     }
-
     expander.set_address(0x21);
-    let mut mcp2_exists = false;
-    for _ in 0..10 {
-        match expander.read_register(0x00).await {
-            Ok(_) => {
-                mcp2_exists = true;
-                break;
-            }
-            Err(_) => Timer::after_millis(5).await,
-        }
-    }
+    let mcp2_exists = expander
+        .initialize_inputs(&mut embassy_time::Delay)
+        .await
+        .is_ok();
     if !mcp2_exists {
-        defmt::warn!("No second MCP23017 detected at 0x21");
-    }
-
-    for address in [0x20, 0x21] {
-        if address == 0x21 && !mcp2_exists {
-            continue;
-        }
-        expander.set_address(address);
-        expander.set_direction(0xFFFF).await.unwrap();
-        expander.set_pullups(0xFFFF).await.unwrap();
-        expander.write_register(0x04, 0xFF).await.unwrap();
-        expander.write_register(0x05, 0xFF).await.unwrap();
-        expander.write_register(0x02, 0x00).await.unwrap();
-        expander.write_register(0x03, 0x00).await.unwrap();
-        expander.configure_iocon(0x00).await.unwrap();
+        defmt::warn!(
+            "MCP23017 at 0x21 initialization failed after retries; disabling second expander"
+        );
     }
 
     expander.set_address(0x20);
@@ -125,8 +99,20 @@ async fn mcp23017_task_impl(
         let wake = embassy_futures::select::select5(
             inta_pin.wait_for_low(),
             intb_pin.wait_for_low(),
-            inta2_pin.wait_for_low(),
-            intb2_pin.wait_for_low(),
+            async {
+                if mcp2_exists {
+                    inta2_pin.wait_for_low().await
+                } else {
+                    core::future::pending::<()>().await
+                }
+            },
+            async {
+                if mcp2_exists {
+                    intb2_pin.wait_for_low().await
+                } else {
+                    core::future::pending::<()>().await
+                }
+            },
             Timer::at(next_poll),
         )
         .await;
@@ -195,7 +181,6 @@ async fn mcp23017_task_impl(
         Timer::after_micros(250).await;
 
         if timer_fired {
-            // TODO revert to the logic before we changed this code, this is just for testing
             next_poll += poll_interval;
             let now = Instant::now();
             while next_poll <= now {

@@ -9,6 +9,21 @@ pub const SAMPLES_PER_AXIS: usize = 64;
 pub const BLOCK_SAMPLES: usize = CHANNEL_COUNT * SAMPLES_PER_AXIS;
 pub const RING_SAMPLES: usize = BLOCK_SAMPLES * 4;
 pub type SampleBlock = [u16; BLOCK_SAMPLES];
+/// Sequence travels with samples, so overwrite accounting cannot race reception.
+/// Producer starts at one; consumer starts with previous sequence zero.
+pub struct SequencedBlock {
+    pub sequence: u32,
+    pub samples: SampleBlock,
+}
+
+impl SequencedBlock {
+    pub fn skipped_since(&self, previous: &mut u32) -> u32 {
+        let skipped = self.sequence.wrapping_sub(*previous).wrapping_sub(1);
+        *previous = self.sequence;
+        skipped
+    }
+}
+
 pub const RING_MASK: usize = RING_SAMPLES - 1;
 pub const TARGET_SAMPLE_RATE_HZ: u32 = 64_000;
 pub const ADC_CLOCK_HZ: u32 = 48_000_000;
@@ -169,5 +184,36 @@ mod tests {
         // of the stall/producer timing, not a contract.
         assert!(handoff_drops > 0);
         assert!(last_seen_tick.is_some());
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+    use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
+
+    #[test]
+    fn latest_block_counts_only_unconsumed_sequences_and_wraps() {
+        let signal = Signal::<CriticalSectionRawMutex, SequencedBlock>::new();
+        let mut previous = 0;
+        let publish = |sequence| {
+            signal.signal(SequencedBlock {
+                sequence,
+                samples: [0; BLOCK_SAMPLES],
+            })
+        };
+        publish(1);
+        assert_eq!(signal.try_take().unwrap().skipped_since(&mut previous), 0);
+        publish(2);
+        publish(3);
+        assert_eq!(signal.try_take().unwrap().skipped_since(&mut previous), 1);
+        publish(4);
+        assert_eq!(signal.try_take().unwrap().skipped_since(&mut previous), 0);
+        previous = u32::MAX;
+        publish(0);
+        assert_eq!(signal.try_take().unwrap().skipped_since(&mut previous), 0);
+        previous = u32::MAX - 1;
+        publish(1);
+        assert_eq!(signal.try_take().unwrap().skipped_since(&mut previous), 2);
     }
 }

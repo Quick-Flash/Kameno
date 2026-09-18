@@ -2195,6 +2195,15 @@ impl ArduventureGame {
         } else if self.just_pressed_a() || self.just_pressed_back() {
             self.game_state = GameState::GamePlaying;
             self.text_box[0] = 0;
+            // Every other exit from this menu goes through clear_cursor()
+            // below; this early-out didn't, leaving cursor_y at up to
+            // ROWS-1 (7) after returning to gameplay. GameShop reuses the
+            // same field with only 4 rows (SHOP_PRICES is a [u8; 4]) and
+            // doesn't reset it on entry (see investigate_people), so
+            // buying without first pressing up/down there indexed
+            // SHOP_PRICES[cursor_y] out of bounds — a device-crashing
+            // panic under panic = "immediate-abort".
+            self.clear_cursor();
         } else if self.just_pressed_b() {
             match self.cursor_y {
                 0 => self.game_state = GameState::GameItems,

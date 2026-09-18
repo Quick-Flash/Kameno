@@ -307,8 +307,16 @@ impl TileRoom {
                 let tile_id = TileDef::from_nibble(nibble_at(cur_nibble_index + 2));
 
                 for _ in 0..(count + 4) {
-                    self.rooms[offset] = tile_id;
-                    offset += 1;
+                    // Same guard as the plain-nibble branch below: an
+                    // over-long compressed run must not clobber the next
+                    // room's slot (or, worse, index past `self.rooms`
+                    // entirely — a device-crashing panic under
+                    // panic = "immediate-abort" over a single malformed
+                    // asset byte).
+                    if offset < max_offset {
+                        self.rooms[offset] = tile_id;
+                        offset += 1;
+                    }
                 }
                 cur_nibble_index += 3;
             } else {

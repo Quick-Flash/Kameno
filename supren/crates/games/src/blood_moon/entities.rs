@@ -747,10 +747,16 @@ pub fn update_pickup(game: &mut BloodMoonGame, idx: usize) -> (bool, PickupResul
         } else if n == 10 {
             result.item_fanfare = true;
             result.win = true;
-        } else if n < 11 {
+        } else if (2..11).contains(&n) {
             game.sv_loc();
             game.items[(n - 2) as usize] += 1;
             result.item_fanfare = true;
+        } else if n < 11 {
+            // n == 0 (or any other value outside 1..=10): not a valid
+            // pickup id. `(n - 2) as usize` would otherwise wrap to a huge
+            // index here — out-of-bounds write into `game.items`, panicking
+            // under panic = "immediate-abort" and crashing the whole
+            // device. Treat an invalid pickup as inert rather than fatal.
         } else {
             if n == 11
                 && let Some(p) = game.pl_mut()

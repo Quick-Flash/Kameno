@@ -461,6 +461,13 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
             if let Some(reflection) = game.spawn_boss_reflection() {
                 let mut actions = [Action::Noop; 7];
                 let mut count = 0;
+                // 2 slots per shot plus 1 trailing Die — cap at the
+                // buffer's real capacity. Every caller today passes at
+                // most 2, but an unclamped `shots` here would write past
+                // `actions` (index-out-of-bounds panic, crashing the whole
+                // device under panic = "immediate-abort") the moment a
+                // future pattern tweak raised it to 4+.
+                let shots = shots.min((actions.len() as i32 - 1) / 2);
                 for _ in 0..shots {
                     actions[count] = Action::Wait(10);
                     count += 1;

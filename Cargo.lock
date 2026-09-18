@@ -7090,11 +7090,15 @@ dependencies = [
 name = "supren-core"
 version = "0.1.0"
 dependencies = [
+ "aligned",
  "critical-section",
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
+ "embassy-usb",
  "embedded-graphics",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "enum-iterator",
  "heapless 0.9.3",

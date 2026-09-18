@@ -283,18 +283,21 @@ impl EntityPool {
 
     /// Remove the entity at index `i`.
     pub fn remove(&mut self, i: usize) {
-        if self.slots[i].is_some() {
-            self.slots[i] = None;
+        let Some(slot) = self.slots.get_mut(i) else {
+            return;
+        };
+        if slot.is_some() {
+            *slot = None;
             self.count -= 1;
         }
     }
 
     pub fn get(&self, i: usize) -> Option<&Entity> {
-        self.slots[i].as_ref()
+        self.slots.get(i).and_then(|s| s.as_ref())
     }
 
     pub fn get_mut(&mut self, i: usize) -> Option<&mut Entity> {
-        self.slots[i].as_mut()
+        self.slots.get_mut(i).and_then(|s| s.as_mut())
     }
 
     pub fn len(&self) -> usize {

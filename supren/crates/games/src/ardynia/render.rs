@@ -189,7 +189,14 @@ impl Framebuffer {
             if bmp_start + frame_offset > bitmap.len() {
                 return;
             }
-            let mask_data = mask.map(|m| &m[mask_frame_resolved as usize * frame_offset..]);
+            // Mirrors the plus_mask branch's bail-out above: every current
+            // caller passes mask_frame: 0 (making mask_frame_resolved
+            // always 0, always in range), but the slice start isn't
+            // actually bounds-checked against the mask's real length — an
+            // out-of-range start here would panic and crash the whole
+            // device under panic = "immediate-abort". `.get()` degrades to
+            // "no mask" instead of panicking if that ever changes.
+            let mask_data = mask.and_then(|m| m.get(mask_frame_resolved as usize * frame_offset..));
             (&bitmap[bmp_start..], mask_data)
         };
 

@@ -28,7 +28,7 @@ use supren_protocol::{
 use embassy_time::Instant;
 
 use crate::protocol_handler::{SuprenApp, send_all_instances, send_all_telemetry, send_task_stats};
-use crate::tasks::file_ops::{FILE_OP_QUEUE, FILE_OP_REPLY, FileOpReply, FileOpRequest};
+use crate::tasks::file_ops::{FileOpReply, FileOpRequest, request_file_op};
 
 // ── CDC ACM transport wrapper ─────────────────────────────────────────────────
 
@@ -194,7 +194,7 @@ pub async fn usb_task_mass_storage_impl<USB, IRQ>(
     static BOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
     static CDC_STATE: StaticCell<State> = StaticCell::new();
-    static MSC_STATE: StaticCell<crate::tasks::usb_msc::State> = StaticCell::new();
+    static MSC_STATE: StaticCell<crate::tasks::usb_msc::State<'static>> = StaticCell::new();
 
     let mut builder = Builder::new(
         driver,
@@ -264,32 +264,55 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
                         if let Ok(frame) = decode_frame(frame_buf) {
                             let seq = frame.seq;
                             let req = decode_request(frame.msg_type, frame.payload);
-                            if let Some(req) = req {
-                                dispatch_request(
-                                    &mut CdcTransport(class),
-                                    &mut app,
-                                    req,
-                                    seq,
-                                    &mut subs,
-                                    &mut last_write_seq,
-                                )
-                                .await?;
-                            } else {
-                                let mut err_buf = [0u8; 8];
-                                let mut out_buf = [0u8; MAX_FRAME_SIZE];
-                                let n = encode_error(
-                                    ErrorCode::UnknownMessage as u8,
-                                    None,
-                                    &mut err_buf,
-                                );
-                                send_frame(
-                                    &mut CdcTransport(class),
-                                    MessageType::Error,
-                                    seq,
-                                    &err_buf[..n],
-                                    &mut out_buf,
-                                )
-                                .await?;
+                            // Bounded: dispatch can wait on a downstream task
+                            // (e.g. the SD-owning task via FILE_OP_QUEUE/REPLY)
+                            // or block on a USB write the host never accepts
+                            // (host stalled, cable hiccup) — neither surfaces
+                            // as a `write_bytes` error, so without a timeout a
+                            // single stuck request wedges this whole protocol
+                            // loop forever, with no path back to
+                            // `wait_connection()`. On timeout, treat it the
+                            // same as a read error: bail out of `protocol_loop`
+                            // so the caller's `event_task!` loop clears the
+                            // decoder and re-waits for a (possibly fresh)
+                            // connection, rather than leaving the device
+                            // silently unresponsive until power-cycled.
+                            let outcome = embassy_time::with_timeout(
+                                embassy_time::Duration::from_secs(5),
+                                async {
+                                    if let Some(req) = req {
+                                        dispatch_request(
+                                            &mut CdcTransport(class),
+                                            &mut app,
+                                            req,
+                                            seq,
+                                            &mut subs,
+                                            &mut last_write_seq,
+                                        )
+                                        .await
+                                    } else {
+                                        let mut err_buf = [0u8; 8];
+                                        let mut out_buf = [0u8; MAX_FRAME_SIZE];
+                                        let n = encode_error(
+                                            ErrorCode::UnknownMessage as u8,
+                                            None,
+                                            &mut err_buf,
+                                        );
+                                        send_frame(
+                                            &mut CdcTransport(class),
+                                            MessageType::Error,
+                                            seq,
+                                            &err_buf[..n],
+                                            &mut out_buf,
+                                        )
+                                        .await
+                                    }
+                                },
+                            )
+                            .await;
+                            match outcome {
+                                Ok(result) => result?,
+                                Err(_timed_out) => return Err(()),
                             }
                         }
                         decoder.clear();
@@ -343,7 +366,14 @@ async fn send_file_error<T: FrameTransport>(
     out_buf: &mut [u8],
 ) -> Result<(), ()> {
     let n = encode_error(code as u8, None, payload_buf);
-    send_frame(transport, MessageType::Error, seq, &payload_buf[..n], out_buf).await
+    send_frame(
+        transport,
+        MessageType::Error,
+        seq,
+        &payload_buf[..n],
+        out_buf,
+    )
+    .await
 }
 
 // ── Request dispatch ──────────────────────────────────────────────────────────
@@ -446,14 +476,13 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             path_len,
             start_index,
         } => {
-            FILE_OP_QUEUE
-                .send(FileOpRequest::List {
-                    path,
-                    path_len,
-                    start_index,
-                })
-                .await;
-            match FILE_OP_REPLY.wait().await {
+            match request_file_op(FileOpRequest::List {
+                path,
+                path_len,
+                start_index,
+            })
+            .await
+            {
                 FileOpReply::List {
                     entries,
                     has_more,
@@ -501,10 +530,7 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::FileDelete { path, path_len } => {
-            FILE_OP_QUEUE
-                .send(FileOpRequest::Delete { path, path_len })
-                .await;
-            match FILE_OP_REPLY.wait().await {
+            match request_file_op(FileOpRequest::Delete { path, path_len }).await {
                 FileOpReply::Ok => {
                     let n = encode_file_status_resp(0, &mut payload_buf);
                     send_frame(
@@ -524,10 +550,7 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::FileMkdir { path, path_len } => {
-            FILE_OP_QUEUE
-                .send(FileOpRequest::Mkdir { path, path_len })
-                .await;
-            match FILE_OP_REPLY.wait().await {
+            match request_file_op(FileOpRequest::Mkdir { path, path_len }).await {
                 FileOpReply::Ok => {
                     let n = encode_file_status_resp(0, &mut payload_buf);
                     send_frame(
@@ -552,15 +575,14 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             new_path,
             new_path_len,
         } => {
-            FILE_OP_QUEUE
-                .send(FileOpRequest::Rename {
-                    old_path,
-                    old_path_len,
-                    new_path,
-                    new_path_len,
-                })
-                .await;
-            match FILE_OP_REPLY.wait().await {
+            match request_file_op(FileOpRequest::Rename {
+                old_path,
+                old_path_len,
+                new_path,
+                new_path_len,
+            })
+            .await
+            {
                 FileOpReply::Ok => {
                     let n = encode_file_status_resp(0, &mut payload_buf);
                     send_frame(
@@ -674,8 +696,7 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             );
             if is_write {
                 if *last_write_seq == Some(seq) {
-                    let n =
-                        encode_error(ErrorCode::DuplicateRequest as u8, None, &mut payload_buf);
+                    let n = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut payload_buf);
                     return send_frame(
                         transport,
                         MessageType::Error,

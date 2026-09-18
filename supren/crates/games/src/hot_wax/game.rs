@@ -441,7 +441,15 @@ impl HotWaxGame {
         while i < self.gpn.len() && self.gpn[i] != 0 {
             i += 1;
         }
-        i as i32
+        // Table exhausted (every group-id slot occupied) — every caller
+        // writes this id straight into `gpn`/`verify_done` with no bounds
+        // check, so returning one past the end (`gpn.len()`, "nil"-sentinel
+        // slot 0 is never a valid answer either) would panic on that write
+        // and crash the whole device under panic = "immediate-abort".
+        // Clamping to the last valid slot means a fully-saturated board
+        // mis-merges one group into another instead — a rare-case visual
+        // glitch, not a crash.
+        i.min(self.gpn.len() - 1) as i32
     }
 
     /// `rem_tile(x, y)` — `hot_wax.p8:1911-1924`. Out-of-bounds `(x, y)`

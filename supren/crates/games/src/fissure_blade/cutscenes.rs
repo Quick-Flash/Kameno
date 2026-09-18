@@ -165,7 +165,14 @@ impl CutsceneState {
         if let Some(sp) = line.speaker {
             self.speaker = sp;
         }
-        let si = (self.speaker - 1) as usize;
+        // Every real call site passes 1 or 2 (there are only MAX_SPEAKERS
+        // == 2 speaker slots), but `speaker` comes in as a bare `u8` with
+        // no validation at `with_speaker()`. An authoring slip (0, or
+        // MAX_SPEAKERS+1) would otherwise underflow/overflow this into an
+        // out-of-bounds `locations`/`colors` index — a device-crashing
+        // panic under panic = "immediate-abort" over a typo in cutscene
+        // content. Clamp instead of trusting it.
+        let si = (self.speaker.clamp(1, MAX_SPEAKERS as u8) - 1) as usize;
         (self.x, self.y) = self.locations[si];
         self.color = self.colors[si];
         self.k2 = 1;

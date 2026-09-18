@@ -85,6 +85,35 @@ where
         self.i2c.write(self.address, &buf).await
     }
 
+    /// Configure all pins as pulled-up inputs with change interrupts. Retry
+    /// the entire sequence after an I2C failure; never accept partial setup.
+    pub async fn initialize_inputs(
+        &mut self,
+        delay: &mut impl embedded_hal_async::delay::DelayNs,
+    ) -> Result<(), E> {
+        for attempt in 0..10 {
+            let result = self.configure_inputs().await;
+            if result.is_ok() || attempt == 9 {
+                return result;
+            }
+            delay.delay_ms(5).await;
+        }
+        unreachable!()
+    }
+
+    async fn configure_inputs(&mut self) -> Result<(), E> {
+        self.configure_iocon(0x00).await?;
+        self.set_direction(0xFFFF).await?;
+        self.set_pullups(0xFFFF).await?;
+        self.write_register(IPOLA, 0x00).await?;
+        self.write_register(IPOLB, 0x00).await?;
+        self.write_register(INTCONA, 0x00).await?;
+        self.write_register(INTCONB, 0x00).await?;
+        self.write_register(GPINTENA, 0xFF).await?;
+        self.write_register(GPINTENB, 0xFF).await?;
+        Ok(())
+    }
+
     /// Read a single register
     pub async fn read_register(&mut self, reg: u8) -> Result<u8, E> {
         let mut buf = [0u8];

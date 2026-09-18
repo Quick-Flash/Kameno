@@ -504,8 +504,21 @@ impl<'a> Pico8Screen<'a> {
         if dst_y + t.scale <= 0 || dst_y >= buf_h {
             return;
         }
-        let fg = data::PALETTE_RGB565[self.state.palette[foreground as usize & 15] as usize & 15];
-        let bg = data::PALETTE_RGB565[self.state.palette[background as usize & 15] as usize & 15];
+        // Mirrors fill_run's idx<16 branch: a palette entry can point into
+        // the 16-31 dark/secondary range (see PALETTE_RGB565_DARK's doc
+        // comment) — masking with `& 15` unconditionally here silently
+        // wrapped that back into the standard range, producing the wrong
+        // blended color instead of the intended darkened one.
+        let resolve = |c: u8| {
+            let idx = self.state.palette[c as usize & 15];
+            if idx < 16 {
+                data::PALETTE_RGB565[idx as usize]
+            } else {
+                data::PALETTE_RGB565_DARK[idx as usize & 15]
+            }
+        };
+        let fg = resolve(foreground);
+        let bg = resolve(background);
         let amount = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
         let inv = 256 - amount;
         let blend = |shift: u32, mask: u32| -> u16 {

@@ -427,9 +427,8 @@ and unexplained; stack margins remain uncaptured.
 - [x] Copy into CPU-owned handoff; publish overwrite-latest, not FIFO.
 - [x] Move averaging, settings access, normalization to migratable worker.
 - [x] Separate DMA loss, stale-ring drops, and worker-handoff-skip counters.
-- [x] Host tests for ring wrap, delayed reads, and preemption during copy
-      (note: `adc_ring.rs`'s FIFO-order test still validates the superseded
-      design in isolation, not the production handoff — unreconciled).
+- [x] Host tests for ring wrap, delayed reads, preemption during copy,
+      overwrite-latest handoff, and sequence-gap accounting across wrap.
 - [x] Hardware validation using [ADC validation record](smp-adc-validation.md)
       — partial: repeated short captures plus one ~11 min soak, not the full
       two-hour run below.
@@ -465,7 +464,9 @@ ADC gates:
 
 ### 4. Audio only after ADC and stack gates
 
-- [ ] Non-blocking begin/check/finish DMA stop state machine.
+- [x] Non-blocking DMA stop in existing playback worker: abort once, check
+      BUSY once per attempt, sleep 1 ms between attempts, reset PIO after idle.
+      No IRQ split introduced; hardware stop/skip/underrun checks remain pending.
 - [ ] Static two-slot SPSC producer queue.
 - [ ] Bounded I2S service split from worker SD/FAT producer.
 - [ ] Remove logging and floating-point work from IRQ path.
@@ -488,3 +489,49 @@ measured need or failing invariants. No scheduler redesign is pending by default
 - Safety rationale beside audited `!Send` wrappers.
 - New interrupt task needs written poll bound and forbidden-operation audit.
 - Host tests and build success do not imply hardware acceptance.
+
+## Review fixes: USB recovery and input initialization
+
+- CDC file operations carry internal request IDs across dispatcher restarts.
+  A late SD reply from a timed-out request cannot satisfy its successor.
+  A timeout still does not roll back an SD operation already in progress.
+- MSC deadlines apply to individual USB packet waits (five seconds idle),
+  never to the full command or an SD transaction. SD multi-block operations
+  finish before reset is observed. Transport errors abandon the command and
+  wait for BOT reset or a USB reset/deconfiguration before accepting another
+  CBW. Reset generations also retain resets arriving during SD work.
+  Existing limitations around full stall-based BOT conformance remain.
+- ADC handoff remains overwrite-latest on spinlock 0. Worker sequence gaps
+  replace the racy producer `signaled()` check; skips become visible on the
+  next reception.
+- MCP initialization retries the complete configuration ten times, with
+  5 ms between failures. Failed primary initialization disables the task;
+  failed secondary initialization disables its reads and interrupt waits.
+
+Host regressions compile the production file service, MCP driver, and MSC
+transport against controllable peripherals. They cover late replies, each MCP
+configuration write failing once, permanent I2C failure, resets during SD
+reads/writes, USB errors, reset notifications, and USB inactivity beyond five
+seconds without cancellation of an active SD transaction.
+
+Hardware checks still needed: interrupted mass-storage reads/writes followed
+by host reset/reconnect, normal CDC file operations, and ADC telemetry under
+audio/UI load. No hardware validation claimed for these fixes.
+
+
+### Audio DMA stop follow-up
+
+Removed the 100,000-iteration busy wait from `PioI2sRing`. Playback requests
+abort once through `begin_stop`, then calls `try_finish_stop` with 1 ms async
+waits while DMA remains busy. FIFO, shift-state, and PC reset stay after the
+idle acknowledgement. The caller retains ring ownership until completion;
+there is no timeout path that clears/restarts a still-active DMA ring.
+
+`dma_stop_delays_total` now counts stops needing any async wait, once
+per stop. Previously it counted exhaustion of the spin budget, so old/new
+totals are not directly comparable. This change bounds stop-path CPU work;
+normal playback CPU savings have not been measured.
+
+Hardware validation pending: repeated play/stop, rapid track skips, shuffle
+transitions, and underrun recovery. Check audio output, ADC loss counters, and
+maximum AUDIO_PLAYBACK poll time. IRQ-service and stack gates remain open.

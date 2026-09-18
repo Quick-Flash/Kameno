@@ -321,8 +321,20 @@ fn run_probe_with_options(
         run_args.push("probe-release".to_string());
     }
 
-    // See build()'s identical comment: DEFMT_LOG unset means defmt 1.0
-    // compiles info!/debug!/trace! to no-ops.
+    // Build separately so memory usage is visible before the long-running
+    // RTT session. Keep cargo run afterward to preserve the configured runner.
+    let mut build_args = run_args.clone();
+    build_args[0] = "build".to_string();
+    run_command("cargo", build_args, project_root, &[("DEFMT_LOG", "info")])?;
+    crate::analyze::analyze(project_root)?;
+    let elf_path = project_root
+        .join("target")
+        .join(TARGET_TRIPLE)
+        .join(if release { "probe-release" } else { "debug" })
+        .join("supren");
+    report_stack_frames(&elf_path);
+
+    // Same arguments/environment reuse the build above without recompiling.
     run_command("cargo", run_args, project_root, &[("DEFMT_LOG", "info")])?;
     println!("✓ Flashed via probe-rs 0.31.0, RTT session ended");
 

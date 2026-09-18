@@ -329,7 +329,15 @@ pub fn run_settings_protocol(
         let mut current_instance: u8 = 0;
         let mut pending: Vec<(u16, Vec<u8>)> = Vec::new();
 
-        while let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx) {
+        loop {
+            let Some(f) = read_next_proto_frame(&mut port, &mut cobs, &mut buf, timeout, &rx)
+            else {
+                // Matches the GetSchema/GetAllSettings loops above: a
+                // timeout/disconnect mid-load must still tell the UI loading
+                // ended, or it's stuck on an infinite spinner forever.
+                let _ = tx.send(SettingsMsg::Done);
+                return;
+            };
             if f.msg_type == MessageType::InstanceContext as u8 {
                 if !pending.is_empty() {
                     let _ = tx.send(SettingsMsg::InstanceBatch(

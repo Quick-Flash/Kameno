@@ -28,7 +28,7 @@ use crate::boards::get_cached_hardware_settings;
 // below scales off these two constants.
 use supren_core::adc_ring::{
     ADC_DIVIDER, BLOCK_SAMPLES, CHANNEL_COUNT, RING_MASK, RING_SAMPLES, SAMPLES_PER_AXIS,
-    SampleBlock, copy_is_valid, newest_complete_block_start, select_block,
+    SequencedBlock, copy_is_valid, newest_complete_block_start, select_block,
 };
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 
@@ -79,11 +79,12 @@ pub fn adc_dma_overruns() -> u32 {
 // firmware (1kHz, two lock acquisitions per block), and the shared global
 // spinlock measurably dragged up unrelated tasks (MCP23017, SD_CARD) when
 // this ran on it — see DIAG comparison in the ADC overwrite-latest change.
-static SAMPLE_BLOCK: Signal<SpinlockRawMutex<0>, SampleBlock> = Signal::new();
+static SAMPLE_BLOCK: Signal<SpinlockRawMutex<0>, SequencedBlock> = Signal::new();
 static ADC_STALE_BLOCKS: AtomicU32 = AtomicU32::new(0);
 // Counts a sample overwritten before the worker ever read it — i.e. an
 // input sample that got skipped, not "lost" data needing recovery. Nonzero
 // under load is expected and fine; it's the visible cost of never buffering.
+// Worker counts sequence gaps on reception; pending overwrites appear then.
 static ADC_HANDOFF_DROPS: AtomicU32 = AtomicU32::new(0);
 
 pub fn adc_stale_blocks() -> u32 {
@@ -204,6 +205,7 @@ fn adc_poll_once(
     consumed: &mut usize,
     last_produced: &mut usize,
     last_observed_at: &mut Instant,
+    sequence: &mut u32,
 ) {
     // DMA write address points at next destination. Acquire fence keeps
     // CPU reads after DMA writes visible on the bus.
@@ -248,10 +250,11 @@ fn adc_poll_once(
             *last_observed_at = after_observed_at;
         } else {
             *consumed = (start + BLOCK_SAMPLES) & RING_MASK;
-            if SAMPLE_BLOCK.signaled() {
-                ADC_HANDOFF_DROPS.fetch_add(1, Ordering::Relaxed);
-            }
-            SAMPLE_BLOCK.signal(samples);
+            *sequence = sequence.wrapping_add(1);
+            SAMPLE_BLOCK.signal(SequencedBlock {
+                sequence: *sequence,
+                samples,
+            });
         }
     }
 }
@@ -268,6 +271,7 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
     } = sampler;
     let ring_base = ring.0.as_ptr() as usize;
     pac::ADC.cs().modify(|w| w.set_start_many(true));
+    let mut sequence = 0u32;
     let mut consumed = 0usize;
     let mut last_produced = 0usize;
     let mut last_observed_at = Instant::now();
@@ -283,6 +287,7 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
             &mut consumed,
             &mut last_produced,
             &mut last_observed_at,
+            &mut sequence,
         );
     });
 }
@@ -305,10 +310,15 @@ pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()>
     async move {
         // SAFETY: the complete future is Send; it owns no hardware endpoint.
         unsafe { embassy_executor::raw::release_boot_pin().await };
+        let mut previous_sequence = 0;
         loop {
             let block = SAMPLE_BLOCK.wait().await;
+            let skipped = block.skipped_since(&mut previous_sequence);
+            if skipped != 0 {
+                ADC_HANDOFF_DROPS.fetch_add(skipped, Ordering::Relaxed);
+            }
             let mut sums = [0u32; CHANNEL_COUNT];
-            for (offset, sample) in block.iter().enumerate() {
+            for (offset, sample) in block.samples.iter().enumerate() {
                 sums[offset % CHANNEL_COUNT] += u32::from(*sample);
             }
             let values =

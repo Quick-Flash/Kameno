@@ -32,6 +32,15 @@ impl MenuNav {
     /// Advance cursor by up/down button or encoder detent, wrapping around.
     /// Returns `true` if the cursor moved.
     pub fn step(&mut self, c: &GameControls, count: usize) -> bool {
+        // `% count` below panics unconditionally on a zero divisor
+        // (independent of `overflow-checks`), crashing the whole device
+        // under panic = "immediate-abort". Every call site today passes a
+        // nonzero constant, but this is shared cursor infra used across
+        // several games — an empty list must be a no-op, not a landmine
+        // for whichever future caller doesn't guarantee that.
+        if count == 0 {
+            return false;
+        }
         if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
             self.sel = if self.sel == 0 {
                 count - 1

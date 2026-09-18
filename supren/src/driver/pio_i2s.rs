@@ -22,7 +22,7 @@ const PIO_I2S_OUT_PROGRAM_CLK_MULTIPLIER: u32 = 2;
 
 pub struct PioI2sRing<'d, P: Instance, const S: usize> {
     dma: dma::Channel<'d>,
-    /// Captured from `D::number()` at construction — needed for `stop()`'s
+    /// Captured from `D::number()` at construction — needed for `begin_stop()`'s
     /// `CHAN_ABORT` write, which addresses channels by bit position in a
     /// DMA-wide register, not through the per-channel register block
     /// `dma.regs()` otherwise uses. `embassy_rp::dma::Channel` doesn't
@@ -91,7 +91,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
     }
 
     /// Start DMA from ring. Caller must keep ring allocated and exclusively
-    /// owned by this DMA stream until `stop` returns `true`.
+    /// owned by this DMA stream until `try_finish_stop` returns `true`.
     pub unsafe fn start(&mut self, ring: *const u32, ring_len: usize) {
         assert!(ring_len.is_power_of_two());
         let regs = self.dma.regs();
@@ -138,11 +138,9 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         (address.wrapping_sub(ring_base) & (ring_len * 4 - 1)) / 4
     }
 
-    /// Pauses playback so `start` can safely begin a new stream (a new
-    /// track). Unlike a plain "clear enable and move on," this leaves both
-    /// the DMA channel and the state machine in a genuinely clean,
-    /// known-good state, rather than resuming from wherever they happened
-    /// to be paused.
+    /// Disable PIO and request DMA abort once. This does not wait for DMA.
+    /// Caller must then retry `try_finish_stop`, yielding between checks,
+    /// before reusing the ring or starting another stream.
     ///
     /// - Clearing the DMA channel's `EN` bit only *pauses* an in-progress
     ///   transfer, per the RP2350 datasheet's `CTRL_TRIG.EN` field
@@ -170,22 +168,21 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
     ///   mid-instruction with a stale bit-shift counter and leftover FIFO
     ///   contents from the *previous* track. `clear_fifos` + `restart`
     ///   put it back in a clean state instead.
-    #[must_use]
-    pub fn stop(&mut self) -> bool {
+    pub fn begin_stop(&mut self) {
         self.sm.set_enable(false);
 
         pac::DMA
             .chan_abort()
             .modify(|m| m.set_chan_abort(1 << self.dma_number));
+    }
 
-        let mut spins_remaining: u32 = 100_000;
-        while self.dma.regs().ctrl_trig().read().busy() {
-            spins_remaining -= 1;
-            if spins_remaining == 0 {
-                defmt::warn!("Audio I2S DMA channel still BUSY after stop() spin-wait budget");
-                return false;
-            }
-            core::hint::spin_loop();
+    /// Check abort completion once, then reset PIO only after DMA is idle.
+    /// Must follow `begin_stop`. False leaves DMA ownership of the ring intact;
+    /// yield before retrying. Never restart or clear the ring while waiting.
+    #[must_use]
+    pub fn try_finish_stop(&mut self) -> bool {
+        if self.dma.regs().ctrl_trig().read().busy() {
+            return false;
         }
 
         self.sm.clear_fifos();
@@ -207,8 +204,8 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         // construction, so this alone is a full reset, no separate
         // register poke needed.
         //
-        // SAFETY: the state machine is disabled (`set_enable(false)`
-        // above) and its FIFOs are already cleared, so forcing the PC to
+        // SAFETY: the state machine was disabled by `begin_stop` and its
+        // FIFOs are already cleared, so forcing the PC to
         // the program's entry point can't corrupt anything currently in
         // flight. Raw instruction encoding (this program uses
         // `.side_set 2`, non-optional): opcode 0b000 (JMP), side-set

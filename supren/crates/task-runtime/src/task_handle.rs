@@ -120,6 +120,23 @@ impl TaskHandle {
         self.core.load(Ordering::Relaxed)
     }
 
+    /// Known imprecision: this runs synchronously inside the task's own
+    /// poll — before `_embassy_trace_task_exec_end` fires for the
+    /// still-open poll segment that's mid-flight right now (that only
+    /// happens later, when this poll() call actually suspends at a real
+    /// `.await`). So `cpu_accum.take_and_reset()` here reads/zeroes ticks
+    /// from every *already-completed* segment, but the current segment's
+    /// ticks land in the accumulator only after this reset — picked up by
+    /// the *next* `update_stats()` call instead. Total ticks are conserved
+    /// over a full accounting window (nothing is lost, the lag is
+    /// self-correcting), but per-call `runtime_ticks`/`cpu_percent` carry a
+    /// systematic one-segment skew, and ticks near a DIAG-window boundary
+    /// can leak into the adjacent window. Fixing this exactly would mean
+    /// flushing the in-flight segment from inside the RAM-resident,
+    /// deliberately atomic-RMW-free trace hot path (`trace.rs`'s
+    /// `embassy_trace` module) — not attempted here given that path's
+    /// fragility for what is a telemetry-precision issue, not a
+    /// correctness or crash risk.
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
     pub fn update_stats(&self) {

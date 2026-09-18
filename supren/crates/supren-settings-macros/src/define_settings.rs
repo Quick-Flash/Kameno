@@ -2245,22 +2245,14 @@ fn generate_dispatch(registry: &RegistryDef, selection_group_idx: u8) -> Result<
             supren_protocol::EntityValue::from_bytes(supren_protocol::DataType::U8, bytes)
         }
     });
-    // apply__selection_setting helper (field_offset → direct u8 write)
-    apply_fns.push(quote! {
-        pub fn apply__selection_setting(id: u16, bytes: &[u8], target: &mut _SelectionState) -> bool {
-            let desc = match find_setting_descriptor(id) {
-                Some(d) if d.entity_group == #selection_group_idx => d,
-                _ => return false,
-            };
-            if bytes.is_empty() { return false; }
-            let offset = desc.field_offset as usize;
-            unsafe {
-                let dest = (target as *mut _SelectionState as *mut u8).add(offset);
-                *dest = bytes[0];
-            }
-            true
-        }
-    });
+    // No apply__selection_setting helper here: _SelectionState writes are
+    // fully handled by the set_active_<field> bridge fns above (bounds-
+    // checked against INSTANCE_COUNT, keeps the cache and flash write in
+    // sync) via the __supren_core_dispatch! arm for _SelectionState. An
+    // earlier direct-unsafe-write variant of this helper existed alongside
+    // that bridge with zero call sites, no bounds check, and no cache/flash
+    // sync — removed rather than patched, since the bridge already
+    // implements this correctly.
 
     Ok(quote! {
         #(#group_constants)*

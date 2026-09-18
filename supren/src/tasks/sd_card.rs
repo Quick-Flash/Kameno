@@ -283,7 +283,10 @@ pub async fn sd_card_task(
         match selected {
             embassy_futures::select::Either::First(file_request) => match file_request {
                 embassy_futures::select::Either::First(request) => {
-                    FILE_OP_REPLY.signal(handle_file_op(fs, request).await);
+                    FILE_OP_REPLY.signal(crate::tasks::file_ops::FileOpResponse {
+                        id: request.id,
+                        reply: handle_file_op(fs, request.request).await,
+                    });
                 }
                 embassy_futures::select::Either::Second(()) => {
                     MUSIC_LIST_REPLY.signal(handle_list(fs, b"MUSIC", 0).await);

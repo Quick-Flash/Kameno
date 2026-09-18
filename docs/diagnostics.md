@@ -15,6 +15,11 @@ cargo xtask diagnostics
 This builds release diagnostic firmware, flashes through the existing probe-rs
 setup, and starts RTT capture. No environment variables required.
 
+Option 6 prints linked memory usage and function stack-frame report before
+flashing and entering RTT capture. RAM usage includes reserved core 1 stack
+and static task storage; remaining RAM must also cover core 0 runtime stack.
+This report does not measure stack high-water usage.
+
 Build without flashing:
 
 ```powershell
@@ -52,6 +57,9 @@ retain the source diff when comparing dirty builds.
 - `missed`, `max_late_us`: periodic-task deadline misses and maximum lateness.
   Event-driven tasks have no periodic deadline.
 - `migrations`: task migrations during window.
+- `adc_handoff_drops_total` (`ADC H`): overwritten sample blocks, counted
+  from sequence gaps when ADC_PROCESS receives its next block. Pending
+  overwrites appear on that next reception; DMA/ring losses stay separate.
 - Health fields ending `_total`: lifetime counters; subtract adjacent reports for
   interval losses. Do not compare totals across reboots.
 - `emit_wall_us`: output duration including deliberate pacing and scheduling

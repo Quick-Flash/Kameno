@@ -388,7 +388,7 @@ where
         }
         deserializer.deserialize_struct(
             "RadioIOConfig",
-            &["ui", "encoder", "sticks", "trims", "switches"],
+            &["ui", "encoder", "trims", "switches"],
             V::<N2, N3>,
         )
     }

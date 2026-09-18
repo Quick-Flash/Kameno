@@ -590,6 +590,17 @@ impl CryomancerGame {
                     while self.level > self.level_max {
                         self.level -= 10;
                     }
+                    // Mirrors the page-forward branch's floor guard below:
+                    // when level_max is itself below 10 (e.g. a fresh save,
+                    // level_max == 9), the loop above can bottom out at
+                    // exactly 0 instead of landing back in 1..=level_max.
+                    // An unguarded self.level == 0 here indexes
+                    // LEVELS[self.level - 1] / self.completed[self.level - 1]
+                    // with usize wraparound on the very next level_start(),
+                    // panicking under panic = "immediate-abort".
+                    while self.level < 1 {
+                        self.level += 10;
+                    }
                 }
             }
         } else if self.button_pressed(1) {

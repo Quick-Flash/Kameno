@@ -286,7 +286,17 @@ pub fn open_serial_monitor(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>)
         return;
     }
 
-    // Release telemetry/files panels' port claim before opening the monitor.
+    // See settings::panel::open_settings_panel's identical check: avoids
+    // racing the background telemetry poller's actual serial I/O with a
+    // brand new connection on the same physical USB port.
+    if panel.telemetry_poll_in_flight {
+        return;
+    }
+    // Release any other port owner before opening the monitor — in
+    // particular `panel.settings`, whose background thread otherwise keeps
+    // the port open indefinitely and would read/write it concurrently with
+    // this new connection, corrupting both sides' framing.
+    panel.settings = None;
     crate::build_panel::telemetry_panel::close_telemetry_panel(panel);
     crate::build_panel::files_panel::close_files_panel(panel);
 

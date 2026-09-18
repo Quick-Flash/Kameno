@@ -30,6 +30,7 @@ const AUDIO_SAMPLE_RATE: u64 = 44_100;
 const PLAYBACK_SERVICE_INTERVAL_US: u64 = 2_000;
 
 static AUDIO_UNDERRUNS: AtomicU32 = AtomicU32::new(0);
+// Stops that needed at least one async wait for DMA abort completion.
 static DMA_DELAYED_STOPS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy)]
@@ -322,8 +323,9 @@ fn silence_ring(start: usize, words: usize) {
 }
 
 async fn stop_i2s(i2s: &mut PioI2sRing<'static, PIO1, 0>, handle: &'static TaskHandle) {
+    i2s.begin_stop();
     let mut delayed_stop_recorded = false;
-    while !i2s.stop() {
+    while !i2s.try_finish_stop() {
         if !delayed_stop_recorded {
             DMA_DELAYED_STOPS.fetch_add(1, Ordering::Relaxed);
             delayed_stop_recorded = true;

@@ -179,10 +179,7 @@ pub fn split_playback_channels() -> (
 }
 
 /// Answer one request even when card initialization or mounting failed.
-pub async fn reject_unavailable_request(
-    requests: &mut RequestReceiver,
-    replies: &mut ReplySender,
-) {
+pub async fn reject_unavailable_request(requests: &mut RequestReceiver, replies: &mut ReplySender) {
     use embassy_futures::select::{Either3, select3};
     match select3(
         FILE_OP_QUEUE.receive(),
@@ -191,7 +188,10 @@ pub async fn reject_unavailable_request(
     )
     .await
     {
-        Either3::First(_) => FILE_OP_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
+        Either3::First(call) => FILE_OP_REPLY.signal(super::file_ops::FileOpResponse {
+            id: call.id,
+            reply: FileOpReply::Err(ErrorCode::StorageFailed),
+        }),
         Either3::Second(()) => MUSIC_LIST_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
         Either3::Third(request) => replies.send(match request {
             SdPlaybackRequest::Close => SdPlaybackReply::Complete,

@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Request/reply types for SD-card file management, served by `audio_task`'s
-//! event loop (`tasks::audio`) and driven by `usb_serial`'s dispatch.
+//! Request/reply types for SD-card file management, served by `sd_card_task`'s
+//! event loop (`tasks::sd_card`) and driven by `usb_serial`'s dispatch.
 //!
 //! Sizes are the exact `supren_protocol::file_ops` wire constants, imported
 //! directly rather than mirrored, so the two ends can't drift apart.
@@ -62,26 +62,38 @@ pub enum FileOpReply {
     Err(ErrorCode),
 }
 
-/// Depth-1 queue + single reply slot: there is only ever one USB connection
-/// with one outstanding file request at a time (the dispatcher in
-/// `usb_serial.rs` awaits the reply before returning), the same "one
-/// outstanding thing" idiom already used by `Signal` in `mcp23017.rs`
-/// (`IO_STATE`/`UI_CONTROLS`) and `adc.rs` (`STICK_VALUES`).
-///
-/// `Signal` is documented as single-*consumer* — a second concurrent
-/// `.wait()` silently steals the first waiter's registration (confirmed in
-/// `embassy-sync`'s source: `poll_wait` just overwrites `State::Waiting`),
-/// so nothing else may share `FILE_OP_REPLY` with `usb_serial.rs`'s
-/// dispatcher, ever, even though the queue itself has room. The on-device
-/// Music page needs its own dedicated `MUSIC_LIST_QUEUE`/`MUSIC_LIST_REPLY`
-/// pair below for exactly this reason — it used to share this one and could
-/// permanently deadlock `display_task` if a USB file request was ever
-/// in-flight at the same time.
-pub static FILE_OP_QUEUE: Channel<CriticalSectionRawMutex, FileOpRequest, 1> = Channel::new();
-pub static FILE_OP_REPLY: Signal<CriticalSectionRawMutex, FileOpReply> = Signal::new();
+/// Single USB dispatcher only. IDs survive dispatcher cancellation/reconnection,
+/// so a late SD reply cannot complete the next USB request.
+pub struct FileOpCall {
+    pub id: u32,
+    pub request: FileOpRequest,
+}
 
-/// Dedicated to `display_task`'s Music page — see the warning on
-/// `FILE_OP_REPLY` above for why this can't just reuse it. No request
+pub struct FileOpResponse {
+    pub id: u32,
+    pub reply: FileOpReply,
+}
+
+pub static FILE_OP_QUEUE: Channel<CriticalSectionRawMutex, FileOpCall, 1> = Channel::new();
+pub static FILE_OP_REPLY: Signal<CriticalSectionRawMutex, FileOpResponse> = Signal::new();
+
+/// Single caller: the USB dispatcher. Signal has one consumer/waker slot;
+/// another task must use its own request/reply pair.
+pub async fn request_file_op(request: FileOpRequest) -> FileOpReply {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    FILE_OP_QUEUE.send(FileOpCall { id, request }).await;
+    loop {
+        let response = FILE_OP_REPLY.wait().await;
+        if response.id == id {
+            return response.reply;
+        }
+    }
+}
+
+/// Dedicated to `display_task`'s Music page so it cannot steal USB replies.
+/// No request
 /// payload needed (the path is always `/MUSIC`, page 0); the reply reuses
 /// `FileOpReply` since the shape (a directory listing) is identical.
 pub static MUSIC_LIST_QUEUE: Channel<CriticalSectionRawMutex, (), 1> = Channel::new();

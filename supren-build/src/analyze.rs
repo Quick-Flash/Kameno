@@ -188,13 +188,19 @@ fn extract_size_value(line: &str, key: &str) -> Result<u64, DynError> {
 fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), DynError> {
     let content = fs::read_to_string(path)?;
 
+    // LLD indents object files and symbols in the Out/In/Symbol columns,
+    // after the addresses, not at the start of the line.
+    let output_column = content
+        .lines()
+        .find(|line| line.trim_start().starts_with("VMA"))
+        .and_then(|line| line.find("Out"))
+        .ok_or("Linker map has no output-section column")?;
+
     for raw_line in content.lines() {
-        // Top-level output sections (.data, .bss, .text, ...) start at column
-        // zero; the linker map nests each section's object files and then each
-        // object's symbols underneath at increasing indentation, all sharing
-        // the same address range. Summing every line double- and triple-counts
-        // the same bytes, so only the unindented section lines are counted.
-        if raw_line.starts_with(' ') || raw_line.starts_with('\t') {
+        if !raw_line
+            .get(output_column..)
+            .is_some_and(|section| section.starts_with('.'))
+        {
             continue;
         }
 
@@ -286,6 +292,33 @@ fn print_memory_summary(memory_x_path: &Path, memory_map_path: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_counts_output_sections_without_dot_prefixed_nested_symbols() {
+        let path = std::env::temp_dir().join(format!("supren-map-{}.map", std::process::id()));
+        std::fs::write(
+            &path,
+            concat!(
+                "     VMA      LMA     Size Align Out     In      Symbol\n",
+                "20000000 10000000      100     8 .data\n",
+                "20000000 10000000      100     8         object:(.data)\n",
+                "20000000 10000000      100     1                 .L_MergedGlobals\n",
+                "20000100 20000100      200     8 .bss\n",
+                "20000100 20000100      200     8         .bss.nested\n",
+            ),
+        )
+        .unwrap();
+        let mut regions = vec![MemoryRegion {
+            name: "RAM".into(),
+            origin: 0x20000000,
+            length: 0x80000,
+            used: 0,
+        }];
+        let result = parse_memory_map(&path, &mut regions);
+        std::fs::remove_file(path).unwrap();
+        result.unwrap();
+        assert_eq!(regions[0].used, 0x300);
+    }
 
     #[test]
     fn test_format_size() {
