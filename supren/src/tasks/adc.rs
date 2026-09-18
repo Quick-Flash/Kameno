@@ -32,15 +32,16 @@ use supren_core::adc_ring::{
 };
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 
-#[repr(C, align(2048))]
+#[repr(C, align(1024))]
 struct SampleRing([u16; RING_SAMPLES]);
 
 // The DMA ring-wrap (CTRL_TRIG.RING_SIZE, set from RING_BYTES below) only
 // works if the buffer's actual alignment matches its size exactly — bumping
-// CHANNEL_COUNT changes RING_BYTES, so `align(2048)` above must be bumped
-// to match by hand (repr(align) needs a literal, it can't reference
-// RING_BYTES directly). This catches a forgotten update at compile time
-// instead of a silently-corrupted ring at runtime.
+// CHANNEL_COUNT or adc_ring::RING_SAMPLES changes RING_BYTES, so
+// `align(1024)` above must be bumped to match by hand (repr(align) needs a
+// literal, it can't reference RING_BYTES directly). This catches a
+// forgotten update at compile time instead of a silently-corrupted ring at
+// runtime.
 const _: () = assert!(core::mem::align_of::<SampleRing>() as usize == RING_BYTES);
 
 /// Latest filtered stick values, one per ADC channel in channel order
@@ -79,6 +80,13 @@ pub fn adc_dma_overruns() -> u32 {
 // firmware (1kHz, two lock acquisitions per block), and the shared global
 // spinlock measurably dragged up unrelated tasks (MCP23017, SD_CARD) when
 // this ran on it — see DIAG comparison in the ADC overwrite-latest change.
+// Also placed in a dedicated, non-striped bank (see memory.x / RING's own
+// doc comment above) for the same reason: same class of change already
+// helped this exact handoff once (the spinlock), so it's worth an isolated
+// DIAG A/B — but note STICK_VALUES right above tried the *identical*
+// "give it a dedicated resource" idea and regressed for no identified
+// reason, so don't trust this without measuring it.
+#[unsafe(link_section = ".sram9")]
 static SAMPLE_BLOCK: Signal<SpinlockRawMutex<0>, SequencedBlock> = Signal::new();
 static ADC_STALE_BLOCKS: AtomicU32 = AtomicU32::new(0);
 // Counts a sample overwritten before the worker ever read it — i.e. an
@@ -124,6 +132,15 @@ pub fn init_adc(
         Channel::new_pin(pin28, embassy_rp::gpio::Pull::None),
         Channel::new_pin(pin29, embassy_rp::gpio::Pull::None),
     ];
+    // Dedicated, non-striped bank (see memory.x): this ring is written
+    // continuously by the ADC's own DMA channel and read periodically by
+    // the CPU here. Giving it a bank nothing else lives in removes
+    // contention with every *other* subsystem's DMA traffic (audio I2S, SD
+    // SPI, display, USB) during that read — a plausible contributor to the
+    // residual max-poll-duration jitter RAM-residency alone didn't close
+    // (see docs/smp-adc-validation.md). Needs a real DIAG A/B to confirm,
+    // same as every other placement change this project has made.
+    #[unsafe(link_section = ".sram8")]
     static RING: StaticCell<SampleRing> = StaticCell::new();
     let ring = RING.init(SampleRing([0; RING_SAMPLES]));
 

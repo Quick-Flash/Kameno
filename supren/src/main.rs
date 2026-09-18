@@ -38,11 +38,44 @@ use tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
 
 pub use boards::{CPU_STATE, Irqs, TOTAL_CORES, TOTAL_TASKS};
 
+// SRAM8/SRAM9 (memory.x) are separate linker output sections, not swept
+// into `.data` the way `.data.ramfunc` is (that one rides along for free on
+// cortex-m-rt's own `.data` copy since it's just a `.data.*` subsection) —
+// nothing copies their compile-time initial image from flash to RAM unless
+// this does it. Must run before anything places a `#[link_section =
+// ".sram8"/".sram9"]` static is first touched (adc.rs's RING/SAMPLE_BLOCK
+// today); `cortex_m_rt::entry` guarantees normal `.data`/`.bss` init has
+// already run by the time `main` starts, so this is the earliest safe spot
+// short of a `#[pre_init]` hook, which carries far stricter safety
+// constraints (no statics, and possibly no stack) for no benefit here.
+unsafe extern "C" {
+    static mut __ssram8: u8;
+    static __esram8: u8;
+    static __sisram8: u8;
+    static mut __ssram9: u8;
+    static __esram9: u8;
+    static __sisram9: u8;
+}
+
+fn init_dedicated_sram_banks() {
+    unsafe {
+        let dst = &raw mut __ssram8;
+        let len = (&raw const __esram8 as usize) - (dst as usize);
+        core::ptr::copy_nonoverlapping(&raw const __sisram8, dst, len);
+
+        let dst = &raw mut __ssram9;
+        let len = (&raw const __esram9 as usize) - (dst as usize);
+        core::ptr::copy_nonoverlapping(&raw const __sisram9, dst, len);
+    }
+}
+
 #[embassy_executor::main(
     executor = "embassy_rp::executor::Executor",
     entry = "cortex_m_rt::entry"
 )]
 async fn main(spawner: Spawner) {
+    init_dedicated_sram_banks();
+
     // Read overclock preset from fixed flash before embassy clock init.
     let boot_cfg = boot_config::read_boot_config();
     let mut config = RpConfig::new(ClockConfig::system_freq(boot_cfg.cpu_freq_hz()).unwrap());
