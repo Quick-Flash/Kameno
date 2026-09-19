@@ -23,6 +23,8 @@ use task_runtime::task_handle::TaskHandle;
 
 use crate::Irqs;
 
+// Local cyw43 patch retains only one Wi-Fi RX/TX slot: this task discards
+// the network device and uses Bluetooth's independent four-slot queues.
 static CYW43_STATE: StaticCell<cyw43::State> = StaticCell::new();
 
 #[embassy_executor::task]

@@ -340,7 +340,10 @@ mod tests {
         let map = MapRam::from_rom(data::MAP_ROM);
         let flags = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
         let colors = ColorTables::build(data::GFX_DATA);
-        let circles = super::super::tables::CircleTables::build(&colors.lit);
+        let circles = super::super::tables::CircleTables::build(
+            &colors.lit,
+            &mut crate::hot_wax::screen::IndexedFb::new(),
+        );
         let mut flags_for_pieces = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
         let pieces =
             super::super::tables::init_pieces(&map, &mut flags_for_pieces, data::GFX_DATA, &colors);

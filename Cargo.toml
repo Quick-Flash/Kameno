@@ -16,10 +16,14 @@ members = [
     "supren-gui/wav-header",
     "xtask",
     "vendor/mathjax-svg-rs",
+    "vendor/cyw43",
 ]
 exclude = ["vendor/embassy-executor"]
 
 [patch.crates-io]
+# cyw43 0.7.0: minimum Wi-Fi queue storage for Bluetooth-only RM2 use.
+# See vendor/cyw43/SUPREN_PATCHES.md before enabling Wi-Fi or upgrading.
+cyw43 = { path = "vendor/cyw43" }
 mathjax-svg-rs = { path = "vendor/mathjax-svg-rs" }
 # Exact embassy-executor 0.10.0 crates.io source: the SMP scheduler rewrite
 # (two-stack per-executor run queue, cross-core idle/placement/work-stealing,

@@ -48,17 +48,11 @@ pub(super) const FONT_LARGE_H: i32 = 20;
 // next free id (2) rather than colliding with these.
 pub(super) const FONT_SMALL_ID: u8 = 0;
 pub(super) const FONT_LARGE_ID: u8 = 1;
-/// Rendering overhaul Phase 5 (`rendering_overhaul_design.md` Section
-/// 22.1, and Section 23 for how the original "cache rendered pixels"
-/// idea had to be adapted to an ink-offset cache instead, given every
-/// UI page draws over a full-screen photo background): one shared
-/// glyph cache instance, held by `UiRenderer` and threaded into every
-/// page that draws text through [`draw_str_cached`]/
-/// [`draw_monospace_via_commands`]. Sized for the largest font cell in
-/// use today (`FONT_LARGE` at 10x20=200) — start small (32 slots),
-/// verified on real hardware before growing, same discipline as every
-/// other cache in this project (Section 3's two crashes).
-pub(crate) type GlyphCache = supren_render::GlyphCache<32, 200>;
+/// Shared 32-slot ink-offset cache. Exhaustive tests over all three UI
+/// fonts measure a maximum of 68 ink pixels per glyph (10x20 cell area is
+/// not ink count). Keep 72 offsets per slot, including small headroom.
+/// Font changes must pass the exhaustive cache/pixel-equivalence test.
+pub(crate) type GlyphCache = supren_render::GlyphCache<32, 72>;
 // `FONT_10X20`'s fixed per-character advance — needed by
 // `draw_monospace_via_commands` to place each character when a long
 // `FONT_LARGE` string has to be split glyph-by-glyph (see that fn's doc
@@ -856,5 +850,73 @@ mod blend_tables_tests {
             (31u16) << 11,
             "the fill must have reached the raw bytes"
         );
+    }
+}
+
+#[cfg(test)]
+mod glyph_capacity_tests {
+    use super::*;
+    use embedded_graphics::text::Text;
+    use multi_mono_font::MultiMonoTextStyle;
+    use supren_render::{CommandSink, GlyphKey};
+
+    #[test]
+    fn every_ui_glyph_fits_cache_and_matches_uncached_pixels() {
+        for (font_id, font) in [
+            FONT_SMALL,
+            FONT_LARGE,
+            super::super::settings_group::FONT_MED,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut peak = 0;
+            for ch in font[0].glyph_mapping.chars().chain(['é', '界', '🦀']) {
+                let mut bytes = [0; 4];
+                let text = ch.encode_utf8(&mut bytes);
+                let origin = Point::new(32, 32);
+                let mut reference = CommandSink::<512>::new(64, 64);
+                Text::with_alignment(
+                    text,
+                    origin,
+                    MultiMonoTextStyle::new(font, TEXT_COLOR),
+                    Alignment::Left,
+                )
+                .draw(&mut reference)
+                .unwrap();
+                assert_eq!(reference.dropped(), 0);
+                peak = peak.max(reference.commands.len());
+                let mut cache = GlyphCache::new();
+                // Verify both cache miss and hit retain every ink pixel.
+                for _ in 0..2 {
+                    let mut cached = CommandSink::<512>::new(64, 64);
+                    supren_render::draw_str_cached(
+                        &mut cached,
+                        &mut cache,
+                        font,
+                        font_id as u8,
+                        text,
+                        origin,
+                        font[0].character_size.width as i32,
+                        TEXT_COLOR,
+                    );
+                    assert!(
+                        cache
+                            .get(GlyphKey {
+                                font_id: font_id as u8,
+                                ch
+                            })
+                            .is_some(),
+                        "glyph {ch:?} in font {font_id} exceeds cache capacity"
+                    );
+                    assert_eq!(cached.dropped(), 0);
+                    assert_eq!(
+                        cached.commands, reference.commands,
+                        "glyph {ch:?} font {font_id}"
+                    );
+                }
+            }
+            assert!(peak > 0, "font {font_id} must contain visible glyphs");
+        }
     }
 }

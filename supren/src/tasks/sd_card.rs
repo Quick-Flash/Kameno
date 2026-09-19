@@ -62,6 +62,7 @@ pub(crate) async fn handle_file_op(fs: &'static FatFs, req: FileOpRequest) -> Fi
     }
 }
 
+#[inline(never)]
 async fn handle_mkdir(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
     let Ok(path) = core::str::from_utf8(path) else {
         return FileOpReply::Err(ErrorCode::PathTooLong);
@@ -77,6 +78,14 @@ async fn handle_mkdir(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
     }
 }
 
+// Called from two sites in sd_card_task's loop (via handle_file_op's List
+// arm, and directly for the music listing) — #[inline(never)] keeps its own
+// ~2.4KB `entries` local (which crosses this function's own internal
+// `iter.next().await`, so it can't just live on the raw stack) in its own
+// frame instead of being duplicated into sd_card_task's. Narrow, known
+// call-site count (2) — not the widely-shared-utility-function case that
+// caused a real regression earlier this session.
+#[inline(never)]
 pub(crate) async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u16) -> FileOpReply {
     let Ok(path) = core::str::from_utf8(path) else {
         return FileOpReply::Err(ErrorCode::PathTooLong);
@@ -157,6 +166,7 @@ where
     len
 }
 
+#[inline(never)]
 async fn handle_delete(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
     let Ok(path) = core::str::from_utf8(path) else {
         return FileOpReply::Err(ErrorCode::PathTooLong);
@@ -171,6 +181,7 @@ async fn handle_delete(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
     }
 }
 
+#[inline(never)]
 async fn handle_rename(fs: &'static FatFs, old_path: &[u8], new_path: &[u8]) -> FileOpReply {
     let (Ok(old_path), Ok(new_path)) = (
         core::str::from_utf8(old_path),
@@ -191,6 +202,11 @@ async fn handle_rename(fs: &'static FatFs, old_path: &[u8], new_path: &[u8]) -> 
     }
 }
 
+// Same reasoning as handle_list above: `name`/`chosen`/`iter` persist
+// across this function's own internal `iter.next().await`, so #[inline(never)]
+// keeps that state in its own frame instead of merging into the caller's.
+// Single call site (SdPlaybackRequest::ShuffleNext).
+#[inline(never)]
 pub(crate) async fn pick_random_music_track(
     fs: &'static FatFs,
 ) -> Option<([u8; FILE_PATH_MAX_LEN], usize)> {
@@ -241,6 +257,44 @@ pub async fn file_op_stub_task(
     serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
 }
 
+/// One-time SD/MBR/FAT bring-up, moved out of `sd_card_task`'s own body so
+/// its stack cost (MBR/FAT parsing through third-party
+/// `embedded_partitions`/`embedded_fatfs` — real on-stack scratch state
+/// for BPB/FAT-table/directory-entry parsing) sits in its own frame
+/// instead of sharing `sd_card_task`'s, which also has to cover its
+/// recurring per-request loop body. Single call site. Never returns on
+/// failure (`serve_file_op_errors_forever` is `-> !`), matching the
+/// original code's own divergence pattern — just relocated.
+#[inline(never)]
+async fn init_filesystem(
+    handle: &'static TaskHandle,
+    spi: SdBus,
+    cs: Output<'static>,
+    requests: &mut RequestReceiver,
+    replies: &mut ReplySender,
+) -> &'static FatFs {
+    let Ok((card, _)) = init_sd_card(spi, cs).await else {
+        serve_file_op_errors_forever(handle, requests, replies).await;
+    };
+    let storage = block_device_adapters::BufStream::<_, 512>::new(card);
+    let Ok(mbr) = embedded_partitions::mbr::Mbr::new(storage).await else {
+        serve_file_op_errors_forever(handle, requests, replies).await;
+    };
+    let Some((partition_index, _)) = mbr.iter_used().find(|(_, partition)| partition.is_fat())
+    else {
+        serve_file_op_errors_forever(handle, requests, replies).await;
+    };
+    let Ok(storage) = mbr.into_partition(partition_index).await else {
+        serve_file_op_errors_forever(handle, requests, replies).await;
+    };
+    let Ok(filesystem) =
+        embedded_fatfs::FileSystem::new(storage, embedded_fatfs::FsOptions::new()).await
+    else {
+        serve_file_op_errors_forever(handle, requests, replies).await;
+    };
+    FILESYSTEM.init(filesystem)
+}
+
 /// Permanent SD owner; initialization failures keep serving explicit error replies.
 #[embassy_executor::task]
 pub async fn sd_card_task(
@@ -253,26 +307,7 @@ pub async fn sd_card_task(
     let (Some(spi), Some(cs)) = (spi, cs) else {
         serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
     };
-    let Ok((card, _)) = init_sd_card(spi, cs).await else {
-        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
-    };
-    let storage = block_device_adapters::BufStream::<_, 512>::new(card);
-    let Ok(mbr) = embedded_partitions::mbr::Mbr::new(storage).await else {
-        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
-    };
-    let Some((partition_index, _)) = mbr.iter_used().find(|(_, partition)| partition.is_fat())
-    else {
-        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
-    };
-    let Ok(storage) = mbr.into_partition(partition_index).await else {
-        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
-    };
-    let Ok(filesystem) =
-        embedded_fatfs::FileSystem::new(storage, embedded_fatfs::FsOptions::new()).await
-    else {
-        serve_file_op_errors_forever(handle, &mut requests, &mut replies).await;
-    };
-    let fs = FILESYSTEM.init(filesystem);
+    let fs = init_filesystem(handle, spi, cs, &mut requests, &mut replies).await;
     let mut current_file: Option<WavReader<FatFile>> = None;
     loop {
         let selected = embassy_futures::select::select(

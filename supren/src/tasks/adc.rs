@@ -28,7 +28,7 @@ use crate::boards::get_cached_hardware_settings;
 // below scales off these two constants.
 use supren_core::adc_ring::{
     ADC_DIVIDER, BLOCK_SAMPLES, CHANNEL_COUNT, RING_MASK, RING_SAMPLES, SAMPLES_PER_AXIS,
-    SequencedBlock, copy_is_valid, newest_complete_block_start, select_block,
+    SampleBlock, SequencedBlock, copy_is_valid, newest_complete_block_start, select_block,
 };
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 
@@ -321,6 +321,27 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
 /// a steadily climbing audio_underruns_total. Reverted: an inaudible ~1pp
 /// CPU saving isn't worth trading for audible underruns. Migrating stays
 /// the better trade here until core1's other residents get lighter.
+/// Sums each channel's `SAMPLES_PER_AXIS` samples and averages. This is the
+/// actual CPU-heavy part of every `adc_process_task` iteration (256 loop
+/// iterations, ~1kHz) — pulled out as its own sync (no `.await`) function
+/// so it can be forced into RAM, same reasoning and pattern as
+/// `adc_poll_once` above: this runs often enough, at a fixed high rate, to
+/// be sensitive to which XIP flash-cache line it happens to land in, and a
+/// real hardware DIAG capture confirmed this exact task regressing from an
+/// unrelated flash-layout shift elsewhere in the binary. Unlike extracting
+/// an *async* handler (proven to backfire on `dispatch_request` — the
+/// extracted Future still needs its own state-machine slot), a plain sync
+/// function has no such cost.
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
+fn average_block(samples: &SampleBlock) -> [u16; CHANNEL_COUNT] {
+    let mut sums = [0u32; CHANNEL_COUNT];
+    for (offset, sample) in samples.iter().enumerate() {
+        sums[offset % CHANNEL_COUNT] += u32::from(*sample);
+    }
+    core::array::from_fn(|index| (sums[index] / SAMPLES_PER_AXIS as u32) as u16)
+}
+
 #[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()> + Send {
@@ -334,12 +355,7 @@ pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()>
             if skipped != 0 {
                 ADC_HANDOFF_DROPS.fetch_add(skipped, Ordering::Relaxed);
             }
-            let mut sums = [0u32; CHANNEL_COUNT];
-            for (offset, sample) in block.samples.iter().enumerate() {
-                sums[offset % CHANNEL_COUNT] += u32::from(*sample);
-            }
-            let values =
-                core::array::from_fn(|index| (sums[index] / SAMPLES_PER_AXIS as u32) as u16);
+            let values = average_block(&block.samples);
             STICK_VALUES.signal(StickValues {
                 values,
                 normalized: get_cached_hardware_settings().sticks.normalize(values),

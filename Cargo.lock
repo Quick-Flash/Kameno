@@ -1312,14 +1312,13 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "cyw43"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "033e856bf6f38c96fee3e3f398cceff0ca2c2fae5db255bcd23495216c7047da"
 dependencies = [
  "aligned",
  "bt-hci",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.1.1",
+ "derive_more 2.1.1",
  "embassy-futures",
  "embassy-net-driver-channel",
  "embassy-sync",
@@ -1329,6 +1328,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "futures",
  "heapless 0.9.3",
+ "log",
 ]
 
 [[package]]

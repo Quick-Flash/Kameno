@@ -36,7 +36,7 @@ use crate::ui::pages::common::{
 
 use crate::ui::pages::settings_group_data;
 
-const FONT_MED: UiFont<'static> = &[&FONT_9X15];
+pub(super) const FONT_MED: UiFont<'static> = &[&FONT_9X15];
 const FONT_MED_CHAR_W: i32 = 9;
 const FONT_MED_H: i32 = 15;
 

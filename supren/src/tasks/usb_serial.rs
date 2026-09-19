@@ -60,34 +60,24 @@ macro_rules! define_usb_task {
             handle: &'static task_runtime::task_handle::TaskHandle,
             usb: embassy_rp::Peri<'static, $usb>,
             _irq: $irq,
+            mass_storage: Option<(
+                $crate::driver::sd_init::SdBus,
+                embassy_rp::gpio::Output<'static>,
+            )>,
         ) {
-            $crate::tasks::usb_serial::usb_task_impl::<$usb, $irq>(handle, usb, _irq).await;
-        }
-    };
-}
-
-/// Mass-storage boot mode's USB task — bare `#[embassy_executor::task]`, not
-/// wrapped via `spawn_task!`/`spawn_all_tasks_core!`, so it never enters the
-/// CPU-stats linker section that Normal mode's `TOTAL_TASKS` indexing
-/// depends on.
-#[macro_export]
-macro_rules! define_usb_mass_storage_task {
-    (
-        usb = $usb:ty,
-        irq = $irq:ty
-    ) => {
-        #[embassy_executor::task]
-        pub async fn usb_mass_storage_task(
-            cdc_handle: &'static task_runtime::task_handle::TaskHandle,
-            usb: embassy_rp::Peri<'static, $usb>,
-            _irq: $irq,
-            spi: $crate::driver::sd_init::SdBus,
-            cs: embassy_rp::gpio::Output<'static>,
-        ) {
-            $crate::tasks::usb_serial::usb_task_mass_storage_impl::<$usb, $irq>(
-                cdc_handle, usb, _irq, spi, cs,
-            )
-            .await;
+            // Boot modes are exclusive. One task pool reserves the larger
+            // future, rather than permanently allocating both USB futures.
+            match mass_storage {
+                Some((spi, cs)) => {
+                    $crate::tasks::usb_serial::usb_task_mass_storage_impl::<$usb, $irq>(
+                        handle, usb, _irq, spi, cs,
+                    )
+                    .await;
+                }
+                None => {
+                    $crate::tasks::usb_serial::usb_task_impl::<$usb, $irq>(handle, usb, _irq).await;
+                }
+            }
         }
     };
 }
@@ -378,6 +368,69 @@ async fn send_file_error<T: FrameTransport>(
 
 // ── Request dispatch ──────────────────────────────────────────────────────────
 
+/// How to respond once `request_file_op`'s reply comes back — `List` needs
+/// the per-entry streaming loop, the other three just send one status frame
+/// with a request-specific `MessageType` on `Ok`. See `dispatch_request`'s
+/// single `file_op_request` call site for why this is split out as a sync
+/// (non-async) pre-match instead of being handled per-arm.
+enum FileOpResponseKind {
+    List,
+    Status(MessageType),
+}
+
+/// Builds the `FileOpRequest` (and which response shape to use) for any
+/// file-management `Request` variant, or `None` for everything else. Kept
+/// synchronous and small on purpose — see the doc comment at its call site
+/// in `dispatch_request` for why.
+fn file_op_request(
+    request: &supren_protocol::messages::Request,
+) -> Option<(FileOpRequest, FileOpResponseKind)> {
+    use supren_protocol::messages::Request;
+    match request {
+        Request::FileList {
+            path,
+            path_len,
+            start_index,
+        } => Some((
+            FileOpRequest::List {
+                path: *path,
+                path_len: *path_len,
+                start_index: *start_index,
+            },
+            FileOpResponseKind::List,
+        )),
+        Request::FileDelete { path, path_len } => Some((
+            FileOpRequest::Delete {
+                path: *path,
+                path_len: *path_len,
+            },
+            FileOpResponseKind::Status(MessageType::FileDeleteResp),
+        )),
+        Request::FileMkdir { path, path_len } => Some((
+            FileOpRequest::Mkdir {
+                path: *path,
+                path_len: *path_len,
+            },
+            FileOpResponseKind::Status(MessageType::FileMkdirResp),
+        )),
+        Request::FileRename {
+            old_path,
+            old_path_len,
+            new_path,
+            new_path_len,
+        } => Some((
+            FileOpRequest::Rename {
+                old_path: *old_path,
+                old_path_len: *old_path_len,
+                new_path: *new_path,
+                new_path_len: *new_path_len,
+            },
+            FileOpResponseKind::Status(MessageType::FileRenameResp),
+        )),
+        _ => None,
+    }
+}
+
 async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
     transport: &mut T,
     app: &mut A,
@@ -398,6 +451,89 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
     // union of "not actually concurrent" locals costs.
     let mut payload_buf = [0u8; 128];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
+
+    // File-management requests all shared the identical
+    // `request_file_op(...).await` shape but at four separate call sites
+    // (one per match arm below) — each one forced its own ~2.4KB
+    // `FileOpReply` slot into this function's async generator state
+    // (confirmed via `-Z print-type-sizes`: FILE_LIST_PAGE_MAX makes
+    // `FileOpReply` ~2.4KB, and the compiler does not coalesce that across
+    // syntactically distinct await points even though they're mutually
+    // exclusive at runtime). Routing all four through this single shared
+    // call site collapses that duplication to one slot instead of four —
+    // unlike extracting an async *handler* function (tried and reverted
+    // earlier for this same function: it added a slot rather than removing
+    // one, since the extracted Future still needs its own storage per call
+    // site), this only moves a `match` up front, so there's no extra Future
+    // introduced.
+    if let Some((file_request, kind)) = file_op_request(&request) {
+        let reply = request_file_op(file_request).await;
+        match kind {
+            FileOpResponseKind::List => match reply {
+                FileOpReply::List {
+                    entries,
+                    has_more,
+                    next_start_index,
+                } => {
+                    for entry in &entries {
+                        let name =
+                            core::str::from_utf8(&entry.name[..entry.name_len]).unwrap_or("");
+                        let n = encode_file_entry(
+                            entry.index,
+                            entry.is_dir,
+                            entry.size,
+                            name,
+                            &mut payload_buf,
+                        );
+                        send_frame(
+                            transport,
+                            MessageType::FileEntry,
+                            seq,
+                            &payload_buf[..n],
+                            &mut out_buf,
+                        )
+                        .await?;
+                    }
+                    let n = encode_file_list_done(
+                        entries.len() as u16,
+                        has_more,
+                        next_start_index,
+                        &mut payload_buf,
+                    );
+                    send_frame(
+                        transport,
+                        MessageType::FileListDone,
+                        seq,
+                        &payload_buf[..n],
+                        &mut out_buf,
+                    )
+                    .await?;
+                }
+                FileOpReply::Err(code) => {
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
+                }
+                _ => {}
+            },
+            FileOpResponseKind::Status(msg_type) => match reply {
+                FileOpReply::Ok => {
+                    let n = encode_file_status_resp(0, &mut payload_buf);
+                    send_frame(
+                        transport,
+                        msg_type,
+                        seq,
+                        &payload_buf[..n],
+                        &mut out_buf,
+                    )
+                    .await?;
+                }
+                FileOpReply::Err(code) => {
+                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
+                }
+                _ => {}
+            },
+        }
+        return Ok(());
+    }
 
     match request {
         // ── Subscriptions ────────────────────────────────────────────────────
@@ -460,146 +596,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         Request::GetAllTelemetry => send_all_telemetry(transport, seq).await?,
         Request::GetAllInstances => send_all_instances(transport, seq).await?,
         Request::GetTaskStats => send_task_stats(transport, seq).await?,
-
-        // ── File management ─────────────────────────────────────────────────
-        //
-        // Each arm sends one `FileOpRequest` on the depth-1 queue the
-        // SD-owning task (`audio_task`) drains, then awaits its reply. This
-        // is not a new category of blocking — every request here already
-        // fully runs before the next frame is read — and is bounded to
-        // roughly one SD operation (~ms scale) per request, not a whole
-        // multi-chunk transfer, since each `FileOpRequest` is exactly one
-        // list-page/chunk-write/delete. That bounds how long the 50ms
-        // telemetry/subscription tick just outside this loop gets delayed.
-        Request::FileList {
-            path,
-            path_len,
-            start_index,
-        } => {
-            match request_file_op(FileOpRequest::List {
-                path,
-                path_len,
-                start_index,
-            })
-            .await
-            {
-                FileOpReply::List {
-                    entries,
-                    has_more,
-                    next_start_index,
-                } => {
-                    for entry in &entries {
-                        let name =
-                            core::str::from_utf8(&entry.name[..entry.name_len]).unwrap_or("");
-                        let n = encode_file_entry(
-                            entry.index,
-                            entry.is_dir,
-                            entry.size,
-                            name,
-                            &mut payload_buf,
-                        );
-                        send_frame(
-                            transport,
-                            MessageType::FileEntry,
-                            seq,
-                            &payload_buf[..n],
-                            &mut out_buf,
-                        )
-                        .await?;
-                    }
-                    let n = encode_file_list_done(
-                        entries.len() as u16,
-                        has_more,
-                        next_start_index,
-                        &mut payload_buf,
-                    );
-                    send_frame(
-                        transport,
-                        MessageType::FileListDone,
-                        seq,
-                        &payload_buf[..n],
-                        &mut out_buf,
-                    )
-                    .await?;
-                }
-                FileOpReply::Err(code) => {
-                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
-                }
-                _ => {}
-            }
-        }
-
-        Request::FileDelete { path, path_len } => {
-            match request_file_op(FileOpRequest::Delete { path, path_len }).await {
-                FileOpReply::Ok => {
-                    let n = encode_file_status_resp(0, &mut payload_buf);
-                    send_frame(
-                        transport,
-                        MessageType::FileDeleteResp,
-                        seq,
-                        &payload_buf[..n],
-                        &mut out_buf,
-                    )
-                    .await?;
-                }
-                FileOpReply::Err(code) => {
-                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
-                }
-                _ => {}
-            }
-        }
-
-        Request::FileMkdir { path, path_len } => {
-            match request_file_op(FileOpRequest::Mkdir { path, path_len }).await {
-                FileOpReply::Ok => {
-                    let n = encode_file_status_resp(0, &mut payload_buf);
-                    send_frame(
-                        transport,
-                        MessageType::FileMkdirResp,
-                        seq,
-                        &payload_buf[..n],
-                        &mut out_buf,
-                    )
-                    .await?;
-                }
-                FileOpReply::Err(code) => {
-                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
-                }
-                _ => {}
-            }
-        }
-
-        Request::FileRename {
-            old_path,
-            old_path_len,
-            new_path,
-            new_path_len,
-        } => {
-            match request_file_op(FileOpRequest::Rename {
-                old_path,
-                old_path_len,
-                new_path,
-                new_path_len,
-            })
-            .await
-            {
-                FileOpReply::Ok => {
-                    let n = encode_file_status_resp(0, &mut payload_buf);
-                    send_frame(
-                        transport,
-                        MessageType::FileRenameResp,
-                        seq,
-                        &payload_buf[..n],
-                        &mut out_buf,
-                    )
-                    .await?;
-                }
-                FileOpReply::Err(code) => {
-                    send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?
-                }
-                _ => {}
-            }
-        }
 
         // ── Storage-level operations ──────────────────────────────────────────
         Request::Sync => {

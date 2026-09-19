@@ -16,11 +16,6 @@
 //! drift from the actual `gfx.bin`/`map.bin`.
 
 use super::screen::{SpriteFlagsRam, sget};
-use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, Ordering};
-
-static CIRCLE_FB_BUSY: AtomicBool = AtomicBool::new(false);
-static mut CIRCLE_FB: MaybeUninit<super::screen::IndexedFb> = MaybeUninit::uninit();
 
 // ── ColorTables (init_colors, hot_wax.p8:1994-2018) ─────────────────
 
@@ -119,23 +114,13 @@ impl CircleTables {
     /// itself actually draws — computing the half-widths independently
     /// (e.g. from the raw math) would risk exactly that kind of drift if
     /// `circfill`'s algorithm ever changes.
+    ///
+    /// Reuses the session framebuffer before drawing starts; clears it on return.
     #[inline(never)]
-    pub fn build(lit: &[u8; 16]) -> Self {
-        use super::screen::{HotWaxScreen, HotWaxState, IndexedFb};
+    pub fn build(lit: &[u8; 16], fb: &mut super::screen::IndexedFb) -> Self {
+        use super::screen::{HotWaxScreen, HotWaxState};
 
         let mut circles = [[0i32; 33]; 33];
-        while CIRCLE_FB_BUSY
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            core::hint::spin_loop();
-        }
-        let fb = unsafe {
-            // SAFETY: atomic guard gives this call exclusive access.
-            let slot = core::ptr::addr_of_mut!(CIRCLE_FB);
-            (*slot).write(IndexedFb::new());
-            &mut *(*slot).as_mut_ptr()
-        };
         let mut state = HotWaxState::new();
         static EMPTY_GFX: [u8; 8192] = [0u8; 8192];
         for r in 1..=32i32 {
@@ -152,7 +137,8 @@ impl CircleTables {
             }
         }
 
-        CIRCLE_FB_BUSY.store(false, Ordering::Release);
+        // Leave the session framebuffer ready for its first normal draw.
+        fb.cls(0);
 
         let mut light0 = [0u8; 256];
         let mut light1 = [0u8; 256];
@@ -477,7 +463,8 @@ mod tests {
 
     #[test]
     fn circle_tables_radius_one_matches_hline_plus_shape() {
-        let circles = CircleTables::build(&IDENTITY_LIT);
+        let circles =
+            CircleTables::build(&IDENTITY_LIT, &mut crate::hot_wax::screen::IndexedFb::new());
         // Radius 1: circfill(1,1,1,1) draws hline(0,2,0)+pset(1,-1)+pset(1,2)
         // in the real primitive... but our circfill uses the general
         // midpoint loop for every radius (see screen.rs's circfill doc
@@ -488,28 +475,28 @@ mod tests {
     }
 
     #[test]
-    fn circle_tables_radius_matches_pixel_derived_half_width() {
-        // Cross-check CIRCLES[8] against circfill's own output directly,
-        // rather than trusting CircleTables::build's internal use of the
-        // same primitive — this catches a bug in the *shared* geometry
-        // both rely on, which build()'s self-consistency alone can't.
-        use crate::hot_wax::screen::{HotWaxScreen, HotWaxState, IndexedFb};
+    fn circle_tables_match_every_radius_and_clear_reused_framebuffer() {
+        use crate::hot_wax::screen::{H, HotWaxScreen, HotWaxState, IndexedFb, W};
         let mut fb = IndexedFb::new();
+        fb.cls(15); // A restarted session can contain arbitrary old pixels.
+        let circles = CircleTables::build(&IDENTITY_LIT, &mut fb);
+        for y in 0..H {
+            for x in 0..W {
+                assert_eq!(fb.get(x, y), 0);
+            }
+        }
+
         let mut state = HotWaxState::new();
         static GFX: [u8; 8192] = [0u8; 8192];
         let mut screen = HotWaxScreen::new(&mut fb, &mut state, &GFX);
-        screen.circfill(8, 8, 8, 1);
-        let mut expected = [0i32; 9];
-        for y in 0..=8i32 {
-            for x in 0..=8i32 {
-                if screen.pget(x, y) == 1 {
-                    expected[(8 - y) as usize] = 8 - x;
-                    break;
-                }
+        for r in 1..=32 {
+            screen.cls(0);
+            screen.circfill(r, r, r, 1);
+            for offset in 0..=r {
+                let first = (0..=r).find(|&x| screen.pget(x, r - offset) == 1).unwrap();
+                assert_eq!(circles.circles[r as usize][offset as usize], r - first);
             }
         }
-        let circles = CircleTables::build(&IDENTITY_LIT);
-        assert_eq!(&circles.circles[8][0..9], &expected[..]);
     }
 
     #[test]
@@ -520,7 +507,7 @@ mod tests {
         let mut lit = IDENTITY_LIT;
         lit[7] = 12;
         lit[2] = 9;
-        let circles = CircleTables::build(&lit);
+        let circles = CircleTables::build(&lit, &mut crate::hot_wax::screen::IndexedFb::new());
         // i = 0x27: low nibble 7, high nibble 2.
         let i = 0x27usize;
         assert_eq!(circles.light0[i], (0x27u8 & 0xf0) | 12); // low nibble -> LIT[7]=12

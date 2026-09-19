@@ -620,6 +620,12 @@ impl crate::plugin::GamePlugin for SnakeLive {
         SnakeLive::strip_dirty_regions(self)
     }
 
+    // GamesHost::draw matches over every active game and calls this
+    // method; without a real call boundary each game's draw chain inlines
+    // together into that one dispatcher — same reasoning as draw_raw's
+    // own #[inline(never)] elsewhere in this codebase. See
+    // docs/stack-budget.md.
+    #[inline(never)]
     fn draw<D>(
         &mut self,
         target: &mut D,

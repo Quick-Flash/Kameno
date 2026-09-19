@@ -553,6 +553,13 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
 }
 
 pub fn test(project_root: &Path) -> Result<(), DynError> {
+    println!("▶ Running CYW43 Bluetooth-only queue regressions...");
+    run_command(
+        "cargo",
+        ["test", "-p", "cyw43", "--features", "bluetooth", "--lib"],
+        project_root,
+        &[],
+    )?;
     println!("▶ Running tests on embassy-executor...");
     // Unit tests need a platform pender on Windows; SMP integration tests
     // supply their own pender and must not link the thread executor's version.

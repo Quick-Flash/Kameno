@@ -83,10 +83,11 @@ impl HotWaxLive {
         let map_ram = MapRam::from_rom(data::MAP_ROM);
         let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
         let colors = ColorTables::build(data::GFX_DATA);
-        let circles = CircleTables::build(&colors.lit);
+        let mut fb = IndexedFb::new();
+        let circles = CircleTables::build(&colors.lit, &mut fb);
         let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
         let live = Self {
-            fb: IndexedFb::new(),
+            fb,
             state: HotWaxState::new(),
             flames: GfxFlames::new(),
             map_cache: MapBoardCache::new(),
@@ -110,7 +111,7 @@ impl HotWaxLive {
         let map_ram = MapRam::from_rom(data::MAP_ROM);
         let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
         let colors = ColorTables::build(data::GFX_DATA);
-        let circles = CircleTables::build(&colors.lit);
+        let circles = CircleTables::build(&colors.lit, &mut self.fb);
         let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
         let rng = self.game.rng;
         unsafe {
@@ -249,8 +250,10 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         // field without making a reference to the incomplete session. Fields
         // own no drop resources, so partial initialization needs no cleanup.
         unsafe {
-            HotWaxGame::init_from_rom(core::ptr::addr_of_mut!((*destination).game), rng);
-            core::ptr::addr_of_mut!((*destination).fb).write(IndexedFb::new());
+            let fb = core::ptr::addr_of_mut!((*destination).fb);
+            fb.write(IndexedFb::new());
+            // Only borrow the initialized framebuffer, disjoint from game storage.
+            HotWaxGame::init_from_rom(core::ptr::addr_of_mut!((*destination).game), rng, &mut *fb);
             core::ptr::addr_of_mut!((*destination).state).write(HotWaxState::new());
             core::ptr::addr_of_mut!((*destination).flames).write(GfxFlames::new());
             core::ptr::addr_of_mut!((*destination).map_cache).write(MapBoardCache::new());
@@ -277,6 +280,11 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         (true, crate::plugin::GameRequest::None)
     }
 
+    // GamesHost::tick_hot_wax calls this once per frame; without a real
+    // call boundary update_game's own chain inlines straight into that
+    // generated wrapper. Same reasoning as draw_raw's #[inline(never)]
+    // elsewhere in this codebase. See docs/stack-budget.md.
+    #[inline(never)]
     fn tick(
         &mut self,
         now_ms: u64,

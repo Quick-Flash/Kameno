@@ -73,8 +73,8 @@ const SCRATCH_SIZE: u32 = 64;
 ///
 /// Sizing discipline (same as `PatchCache`'s own module doc, for the same
 /// reason — Section 3's two crashes): start small, grow in small
-/// verified increments. `MAX_INK` must be at least as large as the
-/// largest font cell (`char_w * char_h`) any caller will ever cache —
+/// verified increments. `MAX_INK` must cover the largest measured ink count
+/// among the caller's glyphs; font cell area is a conservative upper bound —
 /// [`GlyphCache::insert`] refuses (and does not partially store) an
 /// oversized entry rather than risk silently truncating a glyph's shape.
 /// Structure-of-arrays glyph cache: the key array (`keys`) is scanned
@@ -262,11 +262,17 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const 
             continue;
         }
 
-        // Miss-resolution capacity: generous relative to any real font
-        // cell this codebase uses (largest today is 10x20=200) — a
-        // transient scratch-sink cost, paid at most once per distinct
-        // `(font_id, char)` for the process's whole lifetime.
-        match glyph_ink_offsets::<512, MAX_INK>(font, ch) {
+        // N == MAX_INK, not some larger margin: a CommandSink capacity
+        // overflow (drop) and a MAX_OUT offsets-vec overflow both hit the
+        // exact same `None` return below — this glyph becomes
+        // unresolvable/uncached either way, observably identical. So N
+        // only ever needs to be big enough to capture up to MAX_INK real
+        // ink pixels; anything beyond that was unused stack margin
+        // (previously 512, ~7x MAX_INK here — a real contributor to this
+        // function showing up in the stack-frame report, since
+        // CommandSink<N> embeds `heapless::Vec<DrawCommand, N>` inline,
+        // not in the shared render scratch arena).
+        match glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
             Some(offsets) => {
                 let _ = cache.insert(key, &offsets);
                 for &(dx, dy) in &offsets {
@@ -303,7 +309,14 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const 
 /// without the `CommandSink` detour.  If a miss can't be resolved
 /// (glyph too complex for `MAX_INK` — not expected in practice), that
 /// character is silently skipped.
+// Called from ~20 sites across every UI page (main_menu, settings_group,
+// profile_select, raw_inputs, music, common, stick_inputs), almost all
+// sharing the same StripBuffer/SLOTS/MAX_INK monomorphization — without a
+// real call boundary this body inlines into each of those call sites,
+// same reasoning as GamesHost::draw_raw's own #[inline(never)]. See
+// docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub fn draw_str_cached_direct<D, const SLOTS: usize, const MAX_INK: usize>(
     display: &mut D,
     window_y0: i32,
@@ -333,7 +346,9 @@ pub fn draw_str_cached_direct<D, const SLOTS: usize, const MAX_INK: usize>(
         // then get_by_index indexes directly into the data array.
         let idx = match cache.find_index(key) {
             Some(idx) => idx,
-            None => match glyph_ink_offsets::<512, MAX_INK>(font, ch) {
+            // See draw_str_cached's identical call above for why N ==
+            // MAX_INK exactly (was 512, ~7x oversized margin here too).
+            None => match glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
                 Some(offsets) => match cache.insert(key, &offsets) {
                     Some(idx) => idx,
                     None => continue,

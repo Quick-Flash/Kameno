@@ -535,3 +535,89 @@ normal playback CPU savings have not been measured.
 Hardware validation pending: repeated play/stop, rapid track skips, shuffle
 transitions, and underrun recovery. Check audio output, ADC loss counters, and
 maximum AUDIO_PLAYBACK poll time. IRQ-service and stack gates remain open.
+
+
+## RAM reductions: USB, renderer scratch, display cache (2026-09-18)
+
+Stack reservations remain unchanged. Matching release diagnostic builds
+(`cargo xtask build-diagnostics`) measured main RAM as follows:
+
+| Stage | Main RAM | Incremental saving |
+| --- | ---: | ---: |
+| Baseline | 407.76 KiB | — |
+| Shared USB task pool | 390.94 KiB | 16.82 KiB |
+| Target-sized renderer scratch | 370.30 KiB | 20.64 KiB |
+| Right-sized glyph cache | 362.30 KiB | 8.00 KiB |
+
+Total saving: 45.46 KiB. Option 6's `probe-release` profile separately
+measured 362.26 KiB / 512 KiB (70.75%). These figures exclude separate SRAM8/9
+regions and do not measure live stack usage. Core 0 stack uses remaining main
+RAM; core 1's 128 KiB reservation is included in the totals.
+
+- Normal USB and mass-storage boot now spawn the same one-slot Embassy task.
+  An exclusive async branch stores either future. Both underlying protocols,
+  their initialization delays, and normal-mode task registration stay intact.
+  No unsafe overlay or runtime mode switch was introduced.
+- Renderer scratch is derived from `size_of::<CommandSink<1400>>()`, the
+  largest current production batch. Embedded layout needs 27.36 KiB instead
+  of 48 KiB. Every pipeline instantiation checks capacity/alignment at compile
+  time. Existing command limits and rendering order remain unchanged.
+- Display glyph cache retains 32 slots but reserves 72 ink offsets per glyph
+  instead of 200. Exhaustive sweeps of all glyphs in actual small, large, and
+  medium UI fonts measured peaks of 20, 68, and 32. Tests cover cache misses,
+  hits, and unsupported-character fallback against uncached drawing.
+  Display task pool shrank from 76.23 to 68.23 KiB.
+
+Validation: full `cargo xtask test`, `cargo xtask clippy`, and release RTT
+diagnostic builds passed. Option 6 was exercised with a no-op probe runner;
+no device was flashed. Hardware checks remain: normal USB, mass-storage
+boot/read/write/reset, and UI/game rendering.
+
+
+### Audio DMA ring alignment
+
+The 512-word I2S ring uses a 2,048-byte DMA wrap. Its old 8,192-byte
+alignment padded the Rust type to 8 KiB. Matching alignment to the wrap
+boundary reduces storage to 2 KiB without changing samples or buffering time.
+Compile-time checks require power-of-two bytes, matching alignment, and no
+struct padding.
+
+Matching release diagnostic builds: 362.30 -> 356.30 KiB main RAM
+(69.59%), exactly 6 KiB saved. Linker map confirms the ring occupies 2,048
+bytes at an address divisible by 2,048. User reports continued hardware
+operation after this change.
+
+### Unused CYW43 Wi-Fi queue storage
+
+RM2 uses Bluetooth and discards the network device. The local CYW43 0.7.0
+patch reduces Wi-Fi RX/TX queues from four slots each to one each, the minimum
+accepted by the channel. Ethernet RX remains nonblocking when full; Bluetooth
+retains its independent four RX/four TX buffers and unchanged transport code.
+Patch provenance and upgrade checks: [CYW43 patch notes](../vendor/cyw43/SUPREN_PATCHES.md).
+
+`CYW43_STATE` shrank from 21,000 to 11,880 bytes, saving 8.91 KiB directly.
+Matching release diagnostic builds report main RAM falling from 356.30 to
+346.30 KiB (67.64% of 512 KiB), including linker-layout savings. Core stack
+reservations remain unchanged.
+
+Validation: `cargo xtask test`, `cargo xtask build-diagnostics`, and
+`cargo xtask clippy` passed. New host regressions exercise network queue
+saturation/recycling and Bluetooth TX capacity/HCI bytes while Wi-Fi RX is
+full. RM2 detection, advertising, sustained Bluetooth operation, and startup
+without a module still require hardware validation. Firmware was not flashed.
+
+### Hot Wax initialization framebuffer reuse
+
+Circle-table generation now borrows the session's existing 8 KiB indexed
+framebuffer instead of reserving a second static framebuffer and spinlock.
+The in-place constructor initializes that field before borrowing it; restart
+also reuses it. Table generation still calls the same circle rasterizer and
+clears the framebuffer before returning. Normal drawing repaints it afterward.
+
+Matching release diagnostic builds: 346.30 -> 338.30 KiB main RAM
+(66.07%), exactly 8 KiB saved. Linker map contains no `CIRCLE_FB`; display
+future storage and core stack reservations remain unchanged. The host
+regression checks all 32 radii against rasterized pixels and verifies that
+reusing a dirty framebuffer leaves it cleared. `cargo xtask test`,
+`cargo xtask build-diagnostics`, and `cargo xtask clippy` passed. Hardware
+entry/restart/exit validation remains pending; firmware was not flashed.

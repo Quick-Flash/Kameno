@@ -65,6 +65,17 @@ pub fn p8_rnd(rng: &mut Pico8Rng, max: f32) -> f32 {
 }
 
 /// `pico8 sin(x)` — PICO-8 sin is negated and uses turns (0..1 = full circle).
+// Tried `#[inline(never)]` here to keep libm's sinf body out of every
+// caller's stack frame (real, but the specific frame it fixed just got
+// backfilled by the games codebase's broader "fractal" stack-bloat
+// pattern anyway — see docs this session). Reverted: this function has
+// enough call sites across the games crate that de-inlining it shifted
+// flash code layout widely, and a real hardware DIAG capture showed
+// several *unrelated* flash-resident tasks (ADC_PROCESS, MCP23017)
+// regress in CPU cost — cross-core XIP flash-cache contention from the
+// layout shift, the same mechanism documented in
+// docs/smp-adc-validation.md, not a logic change. Not worth it for a
+// stack-frame win that didn't move the aggregate "frames over goal" count.
 #[inline]
 pub fn p8_sin(x: f32) -> f32 {
     -sinf(x * core::f32::consts::TAU)

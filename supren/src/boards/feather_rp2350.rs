@@ -283,7 +283,6 @@ pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTA
     Signal::new();
 
 define_usb_task!(usb = USB, irq = Irqs);
-crate::define_usb_mass_storage_task!(usb = USB, irq = Irqs);
 
 // ── Runtime peripheral selection ─────────────────────────────────────────────
 //
@@ -554,7 +553,7 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
             },
             {
                 name = "USB",
-                task = usb_task(p.USB, Irqs)
+                task = usb_task(p.USB, Irqs, None)
             },
             {
                 name = "STORAGE",
@@ -672,8 +671,7 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     static CDC_HANDLE: task_runtime::task_handle::TaskHandle =
         task_runtime::task_handle::TaskHandle::new("USB_MSC_CDC");
     spawner.spawn(
-        usb_mass_storage_task(&CDC_HANDLE, p.USB, Irqs, sd_spi, sd_cs)
-            .expect("Failed to create task"),
+        usb_task(&CDC_HANDLE, p.USB, Irqs, Some((sd_spi, sd_cs))).expect("Failed to create task"),
     );
 
     // The SD card's FAT layer isn't mounted in this boot mode (MSC owns the

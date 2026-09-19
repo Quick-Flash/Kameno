@@ -38,7 +38,10 @@ use crate::draw_target::CommandSink;
 use crate::raw_pixels::RawPixelBytes;
 use crate::strip::render_strip;
 
-const SCRATCH_BYTES: usize = 48 * 1024;
+// Largest production batch: Block Dude controls (1,400 commands).
+// Derive bytes from the target layout; host pointers make commands larger.
+const SCRATCH_COMMANDS: usize = 1400;
+const SCRATCH_BYTES: usize = core::mem::size_of::<CommandSink<'static, SCRATCH_COMMANDS>>();
 
 #[repr(align(8))]
 struct ScratchStorage([core::mem::MaybeUninit<u8>; SCRATCH_BYTES]);
@@ -123,7 +126,13 @@ pub fn render_via_commands_windowed<D, const N: usize>(
 ) where
     D: RawPixelBytes,
 {
-    assert!(core::mem::size_of::<CommandSink<'static, N>>() <= SCRATCH_BYTES);
+    const {
+        assert!(
+            N <= SCRATCH_COMMANDS,
+            "render batch exceeds shared scratch capacity"
+        );
+        assert!(core::mem::align_of::<CommandSink<'static, N>>() <= 8);
+    }
     let _guard = ScratchGuard::acquire();
     // SAFETY: guard gives exclusive access to scratch arena. CommandSink is
     // initialized before use and dropped before guard releases. DrawCommand

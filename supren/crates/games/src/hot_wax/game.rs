@@ -364,7 +364,11 @@ impl HotWaxGame {
     /// Build ROM-derived tables directly in final storage. Large table values
     /// never coexist as caller locals during session creation.
     #[inline(never)]
-    pub(super) unsafe fn init_from_rom(destination: *mut Self, rng: Pico8Rng) {
+    pub(super) unsafe fn init_from_rom(
+        destination: *mut Self,
+        rng: Pico8Rng,
+        fb: &mut super::screen::IndexedFb,
+    ) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).map_ram)
                 .write(MapRam::from_rom(super::data::MAP_ROM));
@@ -373,7 +377,8 @@ impl HotWaxGame {
             core::ptr::addr_of_mut!((*destination).colors)
                 .write(ColorTables::build(super::data::GFX_DATA));
             let colors = &*core::ptr::addr_of!((*destination).colors);
-            core::ptr::addr_of_mut!((*destination).circles).write(CircleTables::build(&colors.lit));
+            core::ptr::addr_of_mut!((*destination).circles)
+                .write(CircleTables::build(&colors.lit, fb));
             let map = &*core::ptr::addr_of!((*destination).map_ram);
             let flags = &mut *core::ptr::addr_of_mut!((*destination).flags_ram);
             core::ptr::addr_of_mut!((*destination).pieces).write(super::tables::init_pieces(

@@ -19,8 +19,17 @@ use task_runtime::task_handle::TaskHandle;
 
 const I2S_RING_WORDS: usize = 512;
 
-#[repr(C, align(8192))]
+// DMA wraps the low 11 address bits for this 2 KiB ring. Align to the
+// wrap boundary without padding the allocation to the old 8 KiB boundary.
+#[repr(C, align(2048))]
 struct I2sRing([u32; I2S_RING_WORDS]);
+
+const _: () = {
+    let ring_bytes = I2S_RING_WORDS * core::mem::size_of::<u32>();
+    assert!(ring_bytes.is_power_of_two());
+    assert!(core::mem::align_of::<I2sRing>() == ring_bytes);
+    assert!(core::mem::size_of::<I2sRing>() == ring_bytes);
+};
 
 static mut I2S_RING: I2sRing = I2sRing([0; I2S_RING_WORDS]);
 
