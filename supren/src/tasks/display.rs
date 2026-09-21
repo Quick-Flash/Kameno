@@ -2,16 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::boards::{
-    all_setting_descriptors, dispatch_apply_setting, dispatch_get, load_instance_into_cache,
-    update_and_queue_hardware_settings,
+use crate::board_settings::{
+    AppCache, all_setting_descriptors, dispatch_apply_setting, dispatch_get,
+    load_instance_into_cache, update_and_queue_hardware_settings,
 };
 use crate::driver::pio_spi::PioDisplay;
-use crate::tasks::adc::STICK_VALUES;
+use crate::tasks::adc::{STICK_VALUES, hid_axes};
 use crate::tasks::file_ops::{FILE_NAME_MAX_LEN, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
+use crate::tasks::game_audio::GAME_AUDIO_EVENTS;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::playback::{NOW_PLAYING, PLAYBACK_CONTROL};
 use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
+use crate::tasks::usb_serial::hid_buttons;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::future::Future;
 use core::sync::atomic::Ordering;
@@ -70,6 +72,79 @@ pub fn backlight_config(brightness: u8) -> PwmConfig {
     cfg
 }
 
+/// Applies one coherent cache snapshot. Both startup and cache-version changes
+/// use this path so renderer state cannot drift between them.
+fn apply_cache_snapshot<const TASKS: usize, const CORES: usize>(
+    renderer: &mut UiRenderer<TASKS, CORES>,
+    snapshot: &AppCache,
+) {
+    let hardware = snapshot.hardware_settings;
+    let hardware_bytes = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(&hardware).cast::<u8>(),
+            core::mem::size_of_val(&hardware),
+        )
+    };
+    renderer.update_hardware_snapshot(hardware_bytes);
+    renderer.set_calibration_center(hardware.io_config.ui.center);
+    renderer.update_settings_snapshot(
+        snapshot.global_settings,
+        snapshot.active_profiles,
+        snapshot._selection.profiles,
+    );
+}
+
+/// Services one music-list refresh request. File browsing owns a dedicated
+/// queue/reply pair because USB file operations have a different consumer.
+async fn refresh_music_list<const TASKS: usize, const CORES: usize>(
+    renderer: &mut UiRenderer<TASKS, CORES>,
+) {
+    if !renderer.take_request_music_list() {
+        return;
+    }
+
+    MUSIC_LIST_QUEUE.send(()).await;
+    let mut names = [[0u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX];
+    let mut lens = [0u8; FILE_LIST_PAGE_MAX];
+    let mut count = 0usize;
+    if let FileOpReply::List { entries, .. } = MUSIC_LIST_REPLY.wait().await {
+        for entry in entries.iter() {
+            if entry.is_dir || entry.name_len < 4 {
+                continue;
+            }
+            let name = &entry.name[..entry.name_len];
+            if !name[name.len() - 4..].eq_ignore_ascii_case(b".wav") {
+                continue;
+            }
+            names[count] = entry.name;
+            lens[count] = entry.name_len as u8;
+            count += 1;
+        }
+    }
+    renderer.update_music_list(&names, &lens, count);
+}
+
+/// Loads profile labels only after the profile selector requests them.
+async fn refresh_profile_names<const TASKS: usize, const CORES: usize>(
+    renderer: &mut UiRenderer<TASKS, CORES>,
+) {
+    if !renderer.take_profile_names_request() {
+        return;
+    }
+
+    let mut names = [[0u8; 16]; NUM_PROFILES];
+    for (idx, name) in names.iter_mut().enumerate() {
+        let mut cache = get_cached_app_cache();
+        cache.active_profiles = supren_core::settings::Profile::const_default();
+        load_instance_into_cache(PROFILES_ENTITY_GROUP, idx, &mut cache).await;
+        if let Some(EntityValue::Bytes(bytes)) = dispatch_get(PROFILE_NAME_SETTING_ID, &cache) {
+            let len = bytes.len().min(name.len());
+            name[..len].copy_from_slice(&bytes[..len]);
+        }
+    }
+    renderer.update_profile_names(&names);
+}
+
 /// Display task. The SPI bus, the cs/dc/reset GPIO lines, and the backlight PWM
 /// are constructed in the board's `init_and_spawn` (which picks the physical
 /// pins at runtime from the stored hardware settings) and handed in already
@@ -123,17 +198,7 @@ async fn display_task_impl(
     let snapshot = get_cached_app_cache();
     let mut settings = snapshot.global_settings;
     backlight.set_config(&backlight_config(settings.backlight));
-    let hw = snapshot.hardware_settings;
-    let hw_bytes = unsafe {
-        core::slice::from_raw_parts(
-            core::ptr::from_ref(&hw) as *const u8,
-            core::mem::size_of_val(&hw),
-        )
-    };
-    renderer.update_hardware_snapshot(hw_bytes);
-    renderer.set_calibration_center(hw.io_config.ui.center);
-    let active_idx = snapshot._selection.profiles;
-    renderer.update_settings_snapshot(settings, snapshot.active_profiles, active_idx);
+    apply_cache_snapshot(&mut renderer, &snapshot);
     let mut frame_interval =
         embassy_time::Duration::from_micros(looprate_to_interval_us(settings.target_fps as u32));
     let mut next_deadline = embassy_time::Instant::now() + frame_interval;
@@ -199,6 +264,7 @@ async fn display_task_impl(
         } else {
             false
         };
+        let hid_outputs_updated = renderer.update_hid_outputs(hid_axes(), hid_buttons());
 
         let cpu_stats_updated = if let Some(fresh) = CPU_STATE.try_take() {
             supren_core::telemetry::SYSTEM_TELEMETRY.set_cpu_load(
@@ -229,6 +295,13 @@ async fn display_task_impl(
             settings.startup_time_ms as u64,
             embassy_time::Instant::now().as_millis(),
         );
+        while let Some(event) = renderer.take_game_audio_event() {
+            if GAME_AUDIO_EVENTS.try_send(event).is_err() {
+                // SFX voice is replacement-only. Dropping a burst beyond this
+                // bounded queue keeps UI simulation non-blocking.
+                break;
+            }
+        }
         tick_us_accum += tick_t0.elapsed().as_micros();
         // Checkmate AI search limits each update chunk to 1 ms. Keep display
         // non-ready briefly so other tasks run.
@@ -249,35 +322,7 @@ async fn display_task_impl(
             }
         }
 
-        // Fetched once on Music-page-entry (not every frame) — mirrors the
-        // profile-names request just below. `.wav` filtering happens here,
-        // client-side; `handle_list` has no extension filter of its own.
-        // Uses its own dedicated queue/reply, not `FILE_OP_QUEUE`/
-        // `FILE_OP_REPLY` — those are single-consumer (see the warning on
-        // `FILE_OP_REPLY`) and already belong to `usb_serial.rs`'s
-        // dispatcher; sharing them from here can deadlock this task if a
-        // USB file request is ever in flight at the same time.
-        if renderer.take_request_music_list() {
-            MUSIC_LIST_QUEUE.send(()).await;
-            let mut names = [[0u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX];
-            let mut lens = [0u8; FILE_LIST_PAGE_MAX];
-            let mut count = 0usize;
-            if let FileOpReply::List { entries, .. } = MUSIC_LIST_REPLY.wait().await {
-                for entry in entries.iter() {
-                    if entry.is_dir || entry.name_len < 4 {
-                        continue;
-                    }
-                    let name = &entry.name[..entry.name_len];
-                    if !name[name.len() - 4..].eq_ignore_ascii_case(b".wav") {
-                        continue;
-                    }
-                    names[count] = entry.name;
-                    lens[count] = entry.name_len as u8;
-                    count += 1;
-                }
-            }
-            renderer.update_music_list(&names, &lens, count);
-        }
+        refresh_music_list(&mut renderer).await;
 
         if let Some(command) = renderer.take_pending_playback_command() {
             PLAYBACK_CONTROL.signal(command);
@@ -287,21 +332,7 @@ async fn display_task_impl(
             renderer.update_now_playing(now_playing);
         }
 
-        if renderer.take_profile_names_request() {
-            let mut names = [[0u8; 16]; NUM_PROFILES];
-            for (idx, name) in names.iter_mut().enumerate() {
-                let mut temp_cache = get_cached_app_cache();
-                temp_cache.active_profiles = supren_core::settings::Profile::const_default();
-                load_instance_into_cache(PROFILES_ENTITY_GROUP, idx, &mut temp_cache).await;
-                if let Some(EntityValue::Bytes(b)) =
-                    dispatch_get(PROFILE_NAME_SETTING_ID, &temp_cache)
-                {
-                    let len = b.len().min(name.len());
-                    name[..len].copy_from_slice(&b[..len]);
-                }
-            }
-            renderer.update_profile_names(&names);
-        }
+        refresh_profile_names(&mut renderer).await;
 
         if !game_data_loaded {
             game_data_loaded = true;
@@ -312,20 +343,28 @@ async fn display_task_impl(
         }
 
         while let Some(data) = renderer.take_next_pending_game_data() {
-            if let Err(e) = crate::tasks::storage::write_pending_game_data(&data) {
-                defmt::warn!("game data save failed: {:?}", defmt::Debug2Format(&e));
+            if let Err(error) = crate::tasks::storage::write_pending_game_data(&data) {
+                defmt::warn!("game data save failed: {:?}", defmt::Debug2Format(&error));
             }
         }
-
-        // Scores are now flushed via take_next_pending_game_data() above.
 
         if let Some(result) = renderer.take_calib_result() {
             let ui = result.ui;
             let enc = result.encoder;
+            let trims = result.trims;
+            let two_pos_count = result.two_pos_count;
+            let three_pos_count = result.three_pos_count;
+            let two_pos = result.two_pos;
+            let three_pos = result.three_pos;
             match update_and_queue_hardware_settings(|s| {
-                if result.updates_buttons() {
+                if result.updates_controls() {
                     s.io_config.ui = ui;
                     s.io_config.encoder = enc;
+                    s.io_config.trims = trims;
+                    s.io_config.two_pos_count = two_pos_count;
+                    s.io_config.three_pos_count = three_pos_count;
+                    s.io_config.switches.two_pos = two_pos;
+                    s.io_config.switches.three_pos = three_pos;
                 }
                 if result.updates_sticks() {
                     s.sticks = result.sticks;
@@ -356,21 +395,7 @@ async fn display_task_impl(
                 backlight.set_config(&backlight_config(new_settings.backlight));
             }
             settings = new_settings;
-            let new_hw = snapshot.hardware_settings;
-            let new_hw_bytes = unsafe {
-                core::slice::from_raw_parts(
-                    core::ptr::from_ref(&new_hw) as *const u8,
-                    core::mem::size_of_val(&new_hw),
-                )
-            };
-            renderer.update_hardware_snapshot(new_hw_bytes);
-            renderer.set_calibration_center(new_hw.io_config.ui.center);
-            let new_active_idx = snapshot._selection.profiles;
-            renderer.update_settings_snapshot(
-                new_settings,
-                snapshot.active_profiles,
-                new_active_idx,
-            );
+            apply_cache_snapshot(&mut renderer, &snapshot);
         }
 
         // ── Strip rendering ──────────────────────────────────────────────
@@ -391,6 +416,7 @@ async fn display_task_impl(
             || cache_changed
             || cpu_stats_updated
             || stick_values_updated
+            || hid_outputs_updated
             || blink_dirty
             || strip_bench
         {

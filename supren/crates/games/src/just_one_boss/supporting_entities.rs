@@ -62,7 +62,7 @@ pub fn update_entity(
                         0.0,
                     );
                 }
-                // sfx(25,2) — bunny spawn
+                game.pending_sfx = Some(25);
             }
         }
 
@@ -219,8 +219,13 @@ pub fn update_entity(
 
         // ── Entity 14: MagicTileSpawn ────────────────────────────────
         EntityKind::MagicTileSpawn => {
-            // Drawing handled elsewhere; on_death spawns magic_tile
-            // sfx(8,3) is triggered at frames_to_death==10
+            if game
+                .entities
+                .get(idx)
+                .is_some_and(|e| e.frames_to_death == 10)
+            {
+                game.pending_sfx = Some(8);
+            }
         }
 
         // ── Entity 15: MagicTile ─────────────────────────────────────
@@ -378,7 +383,7 @@ fn update_screen(game: &mut JustOneBossGame, idx: u8) {
 
     // If active and player presses right → activate
     if is_active && game.btnp(1) {
-        // sfx(24,3) — menu advance
+        game.pending_sfx = Some(24);
         // Slide off screen
         slide(game, idx, 1);
         // Mark no longer active
@@ -404,8 +409,8 @@ fn on_activated(game: &mut JustOneBossGame, _idx: u8, kind: EntityKind) {
     match kind {
         // TitleScreen: start the game
         EntityKind::TitleScreen(_) => {
-            // music(0) — "tutorial"
-            // sfx(9,3) — game start
+            game.pending_music = Some(0);
+            game.pending_sfx = Some(9);
             game.score = if game.starting_phase > 0 { 40 } else { 0 };
             game.timer_seconds = 0;
             // Clear entities except title_screen and curtains
@@ -439,7 +444,7 @@ fn on_activated(game: &mut JustOneBossGame, _idx: u8, kind: EntityKind) {
             if game.boss_phase <= 1 {
                 game.timer_seconds = 0;
             }
-            // sfx(9,3) — game start
+            game.pending_sfx = Some(9);
             game.start_game(game.boss_phase);
         }
         _ => {}
@@ -774,7 +779,7 @@ pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
             let x = e.x;
             let y = e.y;
             game.spawn_particle_burst(x, y, 0.0, 6, 6, 4.0);
-            // sfx(21,1) — coin death
+            game.pending_sfx = Some(21);
         }
 
         _ => {}
@@ -826,7 +831,7 @@ fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
     };
 
     game.score_mult = (game.score_mult + 1).min(8);
-    // sfx(9,3) — magic tile collect
+    game.pending_sfx = Some(9);
     game.score += game.score_mult;
 
     // Spawn points
@@ -889,7 +894,7 @@ fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
 /// Handle heart pickup.
 /// Matches PICO-8 heart `on_hurt` (player heals).
 fn on_hurt_heart(game: &mut JustOneBossGame, idx: u8) {
-    // sfx(18,0) — player heal
+    game.pending_sfx = Some(18);
     // PICO-8: spawn_particle_burst(self, 0, 6, 8, 4), then self:die().
     let (x, y) = game.entities.get(idx).map_or((0.0, 0.0), |e| (e.x, e.y));
     game.spawn_particle_burst(x, y, 0.0, 6, 8, 4.0);

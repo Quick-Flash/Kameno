@@ -4,6 +4,7 @@
 
 //! Playback control and PCM production, independent of I2S hardware.
 
+use super::game_audio::GAME_AUDIO_EVENTS;
 use super::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
 use super::sd_service::{ReplyReceiver, RequestSender, SdPlaybackReply, SdPlaybackRequest};
 use core::cell::UnsafeCell;
@@ -12,6 +13,22 @@ use core::task::Poll;
 use embassy_sync::waitqueue::AtomicWaker;
 use heapless::spsc::{Consumer, Producer, Queue};
 use static_cell::StaticCell;
+use supren_games::GameAudioEvent;
+use supren_games::blood_moon::data::{
+    MUSIC_DATA as BLOOD_MOON_MUSIC_DATA, SFX_DATA as BLOOD_MOON_SFX_DATA,
+};
+use supren_games::cryomancer::audio::{MusicPlayer, SfxVoice};
+use supren_games::cursed_flail::data::{
+    MUSIC_DATA as CURSED_FLAIL_MUSIC_DATA, SFX_DATA as CURSED_FLAIL_SFX_DATA,
+};
+use supren_games::fissure_blade::data::{
+    MUSIC_DATA as FISSURE_BLADE_MUSIC_DATA, SFX_DATA as FISSURE_BLADE_SFX_DATA,
+};
+use supren_games::hot_wax::data::{MUSIC_DATA as HOT_WAX_MUSIC_DATA, SFX_DATA as HOT_WAX_SFX_DATA};
+use supren_games::just_one_boss::data::{
+    MUSIC_DATA as JUST_ONE_BOSS_MUSIC_DATA, SFX_DATA as JUST_ONE_BOSS_SFX_DATA,
+};
+use supren_games::picozelda::data::SFX_DATA as PICOZELDA_SFX_DATA;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -52,7 +69,18 @@ impl AudioChunk {
 // shared spinlock, which cost more than the eliminated copy saved. This
 // mirrors sd_service.rs's PLAYBACK_REQUESTS/REPLIES rings, which pay no lock
 // cost at all for the payload, only for the AtomicWaker wake/register.
-const AUDIO_POOL_SLOTS: usize = 2;
+// Was 2 (~11.6ms of buffered audio ahead of the I2S DMA ring, itself another
+// ~11.6ms deep) — thin margin against any stall on the strictly-lockstep
+// SdPlaybackRequest::Read round trip. sd_card_task services that request
+// from the same single-threaded, unprioritized queue as FileOpRequest
+// (USB/GUI file browsing) and MUSIC_LIST_QUEUE (shuffle's full-directory
+// scan in pick_random_music_track) — either one running concurrently with
+// playback can delay the next Read past this pool's old margin, and
+// audio_underruns_total climbed in every DIAG capture taken this session,
+// including idle ones. Doubling the buffered depth doesn't fix a sustained
+// throughput shortfall, but it does absorb the transient stalls this
+// sharing can cause, at a small, fixed RAM cost (2 more ~1KB chunks).
+const AUDIO_POOL_SLOTS: usize = 4;
 // Usable capacity of heapless::spsc::Queue<T, N> is N-1. Both rings need to
 // hold up to AUDIO_POOL_SLOTS items: at most one slot is ever held mid-fill
 // by the producer (never two at once), so `ready` can hold the rest; `free`
@@ -66,16 +94,13 @@ struct AudioChunkCell(UnsafeCell<AudioChunk>);
 // `release`. The free/ready rings enforce that handoff.
 unsafe impl Sync for AudioChunkCell {}
 
-static AUDIO_CHUNK_POOL: [AudioChunkCell; AUDIO_POOL_SLOTS] = [
-    const {
-        AudioChunkCell(UnsafeCell::new(AudioChunk {
-            generation: 0,
-            frames: 0,
-            data: [0; AUDIO_BUFFER_FRAMES],
-        }))
-    };
-    AUDIO_POOL_SLOTS
-];
+static AUDIO_CHUNK_POOL: [AudioChunkCell; AUDIO_POOL_SLOTS] = [const {
+    AudioChunkCell(UnsafeCell::new(AudioChunk {
+        generation: 0,
+        frames: 0,
+        data: [0; AUDIO_BUFFER_FRAMES],
+    }))
+}; AUDIO_POOL_SLOTS];
 
 static AUDIO_READY_QUEUE: StaticCell<Queue<u8, AUDIO_QUEUE_CAP>> = StaticCell::new();
 static AUDIO_READY_WAKER: AtomicWaker = AtomicWaker::new();
@@ -218,6 +243,12 @@ fn playing(path: &[u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: bool) -> No
     NowPlaying::playing(&path[name_start..path_len], shuffle)
 }
 
+fn start_game_sfx(voices: &mut [SfxVoice; 2], data: &'static [u8], id: u8) {
+    if let Some(slot) = voices.iter().position(|voice| !voice.is_active()) {
+        voices[slot].start_from(data, id);
+    }
+}
+
 async fn open_track(
     requests: &mut RequestSender,
     replies: &mut ReplyReceiver,
@@ -277,12 +308,180 @@ pub async fn run(
     path[..11].copy_from_slice(b"STARTUP.WAV");
     let mut path_len = 11;
     let mut shuffle = false;
+    let mut game_voice = SfxVoice::new();
+    let mut game_voices = [SfxVoice::new(); 2];
+    let mut game_music = MusicPlayer::new();
+    // True after game-only PCM entered the pool. Publish one end marker once
+    // the voice drains so I2S stops cleanly instead of reporting an underrun.
+    let mut game_stream_active = false;
     // None is stopped: no reads or retries until an explicit play command.
     let mut channels = open_track(&mut requests, &mut replies, path, path_len, shuffle).await;
     loop {
         update_stats();
+        while let Ok(event) = GAME_AUDIO_EVENTS.try_receive() {
+            match event {
+                GameAudioEvent::StopGameAudio => {
+                    game_voice = SfxVoice::new();
+                    game_voices = [SfxVoice::new(); 2];
+                    game_music.stop();
+                }
+                GameAudioEvent::CryomancerSfx(id) => game_voice.start(id),
+                GameAudioEvent::FissureBladeSfx(id) => {
+                    game_voice.start_from(FISSURE_BLADE_SFX_DATA, id);
+                }
+                GameAudioEvent::FissureBladeMusic(track) => {
+                    game_music.start_from(
+                        FISSURE_BLADE_MUSIC_DATA,
+                        FISSURE_BLADE_SFX_DATA,
+                        track,
+                        7,
+                    );
+                }
+                GameAudioEvent::HotWaxSfx(id) => game_voice.start_from(HOT_WAX_SFX_DATA, id),
+                GameAudioEvent::HotWaxMusic(track) => {
+                    game_music.start_from(HOT_WAX_MUSIC_DATA, HOT_WAX_SFX_DATA, track, 8);
+                }
+                GameAudioEvent::JustOneBossSfx(id) => {
+                    game_voice.start_from(JUST_ONE_BOSS_SFX_DATA, id);
+                }
+                GameAudioEvent::JustOneBossMusic(track) => {
+                    game_music.start_from(
+                        JUST_ONE_BOSS_MUSIC_DATA,
+                        JUST_ONE_BOSS_SFX_DATA,
+                        track,
+                        0,
+                    );
+                }
+                GameAudioEvent::CursedFlailSfx(id) => {
+                    game_voice.start_from(CURSED_FLAIL_SFX_DATA, id)
+                }
+                GameAudioEvent::CursedFlailMusic(track) => {
+                    game_music.start_from(CURSED_FLAIL_MUSIC_DATA, CURSED_FLAIL_SFX_DATA, track, 0);
+                }
+                GameAudioEvent::PicoZeldaSfx(id) => game_voice.start_from(PICOZELDA_SFX_DATA, id),
+                GameAudioEvent::BloodMoonSfx(id) => {
+                    start_game_sfx(&mut game_voices, BLOOD_MOON_SFX_DATA, id)
+                }
+                GameAudioEvent::BloodMoonMusic(track) => {
+                    game_music.start_from(BLOOD_MOON_MUSIC_DATA, BLOOD_MOON_SFX_DATA, track, 0);
+                }
+                GameAudioEvent::CryomancerMusic {
+                    track,
+                    fade: _,
+                    mask,
+                } => {
+                    game_music.start(track, mask);
+                }
+            }
+        }
+
+        if channels.is_none()
+            && (game_voice.is_active()
+                || game_voices.iter().any(SfxVoice::is_active)
+                || game_music.is_active())
+        {
+            let mut slot = audio.acquire().await;
+            let chunk = slot.chunk_mut();
+            chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
+            chunk.frames = chunk.data.len();
+            chunk.data.fill(0);
+            game_voice.mix_into(&mut chunk.data, volume());
+            for voice in &mut game_voices {
+                voice.mix_into(&mut chunk.data, volume());
+            }
+            game_music.mix_into(&mut chunk.data, volume());
+            audio.publish(slot);
+            game_stream_active = true;
+            continue;
+        }
+        if channels.is_none() && game_stream_active {
+            let mut slot = audio.acquire().await;
+            *slot.chunk_mut() = AudioChunk::end();
+            audio.publish(slot);
+            game_stream_active = false;
+            continue;
+        }
+
         let command = if channels.is_none() {
-            Some(PLAYBACK_CONTROL.wait().await)
+            match embassy_futures::select::select(
+                PLAYBACK_CONTROL.wait(),
+                GAME_AUDIO_EVENTS.receive(),
+            )
+            .await
+            {
+                embassy_futures::select::Either::First(command) => Some(command),
+                embassy_futures::select::Either::Second(event) => {
+                    match event {
+                        GameAudioEvent::StopGameAudio => {
+                            game_voice = SfxVoice::new();
+                            game_voices = [SfxVoice::new(); 2];
+                            game_music.stop();
+                        }
+                        GameAudioEvent::CryomancerSfx(id) => game_voice.start(id),
+                        GameAudioEvent::FissureBladeSfx(id) => {
+                            game_voice.start_from(FISSURE_BLADE_SFX_DATA, id);
+                        }
+                        GameAudioEvent::FissureBladeMusic(track) => {
+                            game_music.start_from(
+                                FISSURE_BLADE_MUSIC_DATA,
+                                FISSURE_BLADE_SFX_DATA,
+                                track,
+                                7,
+                            );
+                        }
+                        GameAudioEvent::HotWaxSfx(id) => {
+                            game_voice.start_from(HOT_WAX_SFX_DATA, id);
+                        }
+                        GameAudioEvent::HotWaxMusic(track) => {
+                            game_music.start_from(HOT_WAX_MUSIC_DATA, HOT_WAX_SFX_DATA, track, 8);
+                        }
+                        GameAudioEvent::JustOneBossSfx(id) => {
+                            game_voice.start_from(JUST_ONE_BOSS_SFX_DATA, id);
+                        }
+                        GameAudioEvent::JustOneBossMusic(track) => {
+                            game_music.start_from(
+                                JUST_ONE_BOSS_MUSIC_DATA,
+                                JUST_ONE_BOSS_SFX_DATA,
+                                track,
+                                0,
+                            );
+                        }
+                        GameAudioEvent::CursedFlailSfx(id) => {
+                            game_voice.start_from(CURSED_FLAIL_SFX_DATA, id)
+                        }
+                        GameAudioEvent::CursedFlailMusic(track) => {
+                            game_music.start_from(
+                                CURSED_FLAIL_MUSIC_DATA,
+                                CURSED_FLAIL_SFX_DATA,
+                                track,
+                                0,
+                            );
+                        }
+                        GameAudioEvent::PicoZeldaSfx(id) => {
+                            game_voice.start_from(PICOZELDA_SFX_DATA, id)
+                        }
+                        GameAudioEvent::BloodMoonSfx(id) => {
+                            start_game_sfx(&mut game_voices, BLOOD_MOON_SFX_DATA, id)
+                        }
+                        GameAudioEvent::BloodMoonMusic(track) => {
+                            game_music.start_from(
+                                BLOOD_MOON_MUSIC_DATA,
+                                BLOOD_MOON_SFX_DATA,
+                                track,
+                                0,
+                            );
+                        }
+                        GameAudioEvent::CryomancerMusic {
+                            track,
+                            fade: _,
+                            mask,
+                        } => {
+                            game_music.start(track, mask);
+                        }
+                    }
+                    None
+                }
+            }
         } else {
             PLAYBACK_CONTROL.try_take()
         };
@@ -350,14 +549,19 @@ pub async fn run(
                     let mut slot = audio.acquire().await;
                     let chunk = slot.chunk_mut();
                     chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
+                    let level = volume();
                     let used = supren_core::audio_codec::pcm_to_words(
                         &data[..bytes],
                         channels_count,
-                        volume(),
+                        level,
                         &mut chunk.data,
                     )
                     .expect("validated PCM format");
                     chunk.frames = used / (channels_count as usize * 2);
+                    game_voice.mix_into(&mut chunk.data[..chunk.frames], level);
+                    for voice in &mut game_voices {
+                        voice.mix_into(&mut chunk.data[..chunk.frames], level);
+                    }
                     audio.publish(slot);
                 }
                 if end {

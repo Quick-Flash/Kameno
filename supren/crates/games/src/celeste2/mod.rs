@@ -39,6 +39,7 @@ use crate::celeste::{
     PAUSE_ITEM_COUNT, PAUSE_ITEM_RESUME, PAUSE_ITEM_SAVE, TITLE_ITEM_COUNT, TITLE_ITEM_QUIT,
     TITLE_ITEM_START,
 };
+#[cfg(test)]
 use crate::input::ButtonAction;
 use crate::pico8::Pico8;
 use crate::pico8::math::Pico8Rng;
@@ -748,17 +749,15 @@ impl Celeste2Game {
     /// (see `menu::render_title_menu_c2`). Same semantics as Celeste 1's
     /// `CelesteGame::title_input`.
     pub fn title_input(&mut self, c: &GameControls, p8: &mut dyn Pico8) -> (bool, GameRequest) {
-        let held =
-            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
-        if held(c.up) {
+        if c.menu_previous() {
             self.title_sel = (self.title_sel + TITLE_ITEM_COUNT - 1) % TITLE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if held(c.down) {
+        if c.menu_next() {
             self.title_sel = (self.title_sel + 1) % TITLE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             let req = match self.title_sel {
                 TITLE_ITEM_START => {
                     self.confirm_start(p8);
@@ -776,17 +775,15 @@ impl Celeste2Game {
     /// `celeste::menu::render_pause_overlay`, shared verbatim with
     /// Celeste 1). Same semantics as Celeste 1's `CelesteGame::pause_input`.
     pub fn pause_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
-        let held =
-            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
-        if held(c.up) {
+        if c.menu_previous() {
             self.pause_sel = (self.pause_sel + PAUSE_ITEM_COUNT - 1) % PAUSE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if held(c.down) {
+        if c.menu_next() {
             self.pause_sel = (self.pause_sel + 1) % PAUSE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             let req = match self.pause_sel {
                 PAUSE_ITEM_RESUME => GameRequest::Resume,
                 PAUSE_ITEM_SAVE => GameRequest::OpenSaveUi(SaveUiMode::Save),

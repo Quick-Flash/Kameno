@@ -62,11 +62,11 @@ use save::FissureBladeSaveData;
 use world::World;
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::{ButtonAction, EncoderAction};
+use crate::input::{ButtonAction, EncoderAction, apply_raw_menu_overrides};
 use crate::pico8::Pico8;
 use crate::pico8::math::Pico8Rng;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::GameControls;
+use crate::plugin::{GameAudioEvent, GameControls};
 
 // ── Active boss ──────────────────────────────────────────────────────
 
@@ -149,6 +149,9 @@ pub struct FissureBladeGame {
     /// `cartdata`/`dget`/`dset` persistence. Launches always start from the
     /// source's real entry room and title screen.
     title_screen: bool,
+    /// Last source `sfx()` call from simulation. Audio task owns playback.
+    pending_sfx: Option<u8>,
+    pending_music: Option<i16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +258,8 @@ impl FissureBladeGame {
             core::ptr::addr_of_mut!((*destination).next_entry).write(None);
             core::ptr::addr_of_mut!((*destination).ending_montage).write(None);
             core::ptr::addr_of_mut!((*destination).title_screen).write(true);
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
         }
     }
 
@@ -301,6 +306,8 @@ impl FissureBladeGame {
             next_entry: None,
             ending_montage: None,
             title_screen: true,
+            pending_sfx: None,
+            pending_music: None,
         }
     }
 
@@ -308,7 +315,20 @@ impl FissureBladeGame {
         for trigger in events.triggers {
             self.spawn_boss_from_trigger(trigger.kind, trigger.x, trigger.y);
         }
-        if events.stop_music {}
+        if let Some(track) = events.play_track {
+            self.pending_music = Some(track as i16);
+        }
+        if events.stop_music {
+            self.pending_music = Some(-1);
+        }
+    }
+
+    fn take_sfx(&mut self) -> Option<u8> {
+        self.pending_sfx.take()
+    }
+
+    fn take_music(&mut self) -> Option<i16> {
+        self.pending_music.take()
     }
 
     fn spawn_boss_from_trigger(&mut self, kind: world::TriggerKind, x: f32, y: f32) {
@@ -469,6 +489,12 @@ impl FissureBladeGame {
     }
 
     fn apply_boss_spawn_events(&mut self, ev: bosses::BossSpawnEvents) {
+        if let Some(track) = ev.play_track {
+            self.pending_music = Some(track as i16);
+        }
+        if let Some(sfx) = ev.sfx {
+            self.pending_sfx = Some(sfx);
+        }
         if let Some((color, time)) = ev.camera_flash {
             self.camera.flash(color as i32, time);
         }
@@ -665,6 +691,12 @@ impl FissureBladeGame {
 
     #[inline(never)]
     fn apply_player_events(&mut self, ev: PlayerFrameEvents) {
+        if let Some(sfx) = ev.sfx {
+            self.pending_sfx = Some(sfx);
+        }
+        if ev.stop_music {
+            self.pending_music = Some(-1);
+        }
         if let Some(ft) = ev.freeze_time {
             self.freeze_time = self.freeze_time.max(ft);
         }
@@ -949,10 +981,13 @@ impl FissureBladeGame {
         &mut self,
         particle_burst: Option<(f32, f32, u8)>,
         particle_charge: Option<(f32, f32, u8)>,
-        _sfx: Option<u8>,
+        sfx: Option<u8>,
         camera_shake: Option<(f32, bool)>,
         explosions: heapless::Vec<bosses::ExplosionEvents, { bosses::MAX_PENDING_EXPLOSIONS }>,
     ) {
+        if let Some(sfx) = sfx {
+            self.pending_sfx = Some(sfx);
+        }
         let mut rng = self.rng;
         if let Some((x, y, c)) = particle_burst {
             self.particle_pool.burst(&mut rng, x, y, c);
@@ -976,6 +1011,9 @@ impl FissureBladeGame {
     }
 
     fn apply_boss_finish_events(&mut self, ev: bosses::BossFinishEvents) {
+        if ev.stop_music {
+            self.pending_music = Some(-1);
+        }
         if let Some((color, time)) = ev.camera_flash {
             self.camera.flash(color as i32, time);
         }
@@ -1661,13 +1699,17 @@ impl FissureBladeLive {
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        let bits = Self::controls_to_bits(c);
+        let mut mapped = *c;
+        if self.game.title_screen {
+            apply_raw_menu_overrides(&mut mapped.raw, c.up, c.down, c.center, c.b, c.encoder);
+        }
+        let bits = Self::controls_to_bits(&mapped);
 
         if self.game.pause_menu != PauseMenu::Closed {
             self.game.prev_held = self.game.held_bits;
             self.game.held_bits = bits;
 
-            if c.start == ButtonAction::Pressed || c.back == ButtonAction::Pressed {
+            if c.pause_pressed() || c.cancel_pressed() {
                 self.game.pause_menu = PauseMenu::Closed;
                 return UpdateOutput {
                     redraw: true,
@@ -1684,7 +1726,7 @@ impl FissureBladeLive {
                     PauseMenu::Difficulty => PauseMenu::Resume,
                     PauseMenu::Closed => PauseMenu::Closed,
                 };
-            } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            } else if c.confirm_pressed() {
                 match self.game.pause_menu {
                     PauseMenu::Resume => self.game.pause_menu = PauseMenu::Closed,
                     PauseMenu::Difficulty => {
@@ -1702,7 +1744,7 @@ impl FissureBladeLive {
             };
         }
 
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
@@ -1710,7 +1752,7 @@ impl FissureBladeLive {
         }
         self.game.prev_held = self.game.held_bits;
         self.game.held_bits = bits;
-        if c.start == ButtonAction::Pressed && !self.game.title_screen {
+        if c.pause_pressed() && !self.game.title_screen {
             self.game.pause_menu = PauseMenu::Resume;
             return UpdateOutput {
                 redraw: true,
@@ -1744,6 +1786,13 @@ impl FissureBladeLive {
         }
         self.next_tick_ms = Some(deadline);
         HostRequest::None
+    }
+
+    fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        self.game
+            .take_music()
+            .map(GameAudioEvent::FissureBladeMusic)
+            .or_else(|| self.game.take_sfx().map(GameAudioEvent::FissureBladeSfx))
     }
 
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
@@ -2014,6 +2063,10 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
             HostRequest::Quit => crate::plugin::GameRequest::Quit,
             HostRequest::None => crate::plugin::GameRequest::None,
         }
+    }
+
+    fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        FissureBladeLive::take_audio_event(self)
     }
 
     fn is_frozen(&self) -> bool {

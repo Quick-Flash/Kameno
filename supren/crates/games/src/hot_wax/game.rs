@@ -220,6 +220,8 @@ pub struct HotWaxGame {
     pub gravity: gravity::GravityScratch,
 
     pub particles: particles::Particles,
+    pub pending_sfx: Option<u8>,
+    pub pending_music: Option<i16>,
 }
 
 impl HotWaxGame {
@@ -291,8 +293,11 @@ impl HotWaxGame {
             gravdrop: [None; BOARD_CELLS],
             gravity: gravity::GravityScratch::new(),
             particles: particles::Particles::new(),
+            pending_sfx: None,
+            pending_music: None,
         };
         game.init_game();
+        game.pending_music = Some(0);
         game
     }
 
@@ -358,6 +363,8 @@ impl HotWaxGame {
             core::ptr::addr_of_mut!((*destination).fire_active).write(false);
             core::ptr::addr_of_mut!((*destination).gravity).write(gravity::GravityScratch::new());
             core::ptr::addr_of_mut!((*destination).particles).write(particles::Particles::new());
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
         }
     }
 
@@ -425,11 +432,14 @@ impl HotWaxGame {
             core::ptr::addr_of_mut!((*destination).fire_active).write(false);
             core::ptr::addr_of_mut!((*destination).gravity).write(gravity::GravityScratch::new());
             core::ptr::addr_of_mut!((*destination).particles).write(particles::Particles::new());
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
         }
     }
 
     pub(super) fn start(&mut self) {
         self.init_game();
+        self.pending_music = Some(0);
     }
 
     /// `init_game()` — `hot_wax.p8:75-93`. The board-clearing loop is
@@ -514,7 +524,7 @@ pub fn new_turn(game: &mut HotWaxGame) {
     if game.player.prog >= 12 {
         game.player.lvl += 1;
         game.player.prog -= 12;
-        // sfx(18) — stub, audio not implemented on this platform.
+        game.pending_sfx = Some(18);
         game.lvlup = Some(game.t);
     }
 
@@ -600,7 +610,7 @@ pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
                 fire::update_fires(game);
             }
             game.title = false;
-            // sfx(4) — stub.
+            game.pending_sfx = Some(4);
         }
 
         let dd = if btnp(c, 1) {
@@ -611,7 +621,9 @@ pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
             0
         };
         game.diff = mid(game.diff + dd, 1, 3);
-        // if dd~=0 then sfx(5) end — stub.
+        if dd != 0 {
+            game.pending_sfx = Some(5);
+        }
         game.player.lvl = [1, 10, 15][(game.diff - 1) as usize];
     } else if game.game_over.is_some() {
         // elseif GAMEOVER then — empty branch in the source: once set,
@@ -643,11 +655,11 @@ pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
             game.dropping = true;
             dy = 2;
             game.playing = false;
-            // sfx(10) — stub.
+            game.pending_sfx = Some(10);
         } else if btn(c, 3) {
             // -- lower
             if game.holddown.is_none_or(|h| h <= 0) {
-                // sfx(_holddown or 8) — stub.
+                game.pending_sfx = Some(game.holddown.unwrap_or(8) as u8);
                 game.holddown = Some(2);
                 dy = 1;
             } else {

@@ -135,7 +135,7 @@ impl MinesweeperLive {
 
     fn input_menu(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         self.menu_nav.step(c, ms_menu::ITEM_COUNT);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.menu_nav.sel {
                 ms_menu::ITEM_START => {
                     self.start_game(c.now_ms, p);
@@ -149,17 +149,14 @@ impl MinesweeperLive {
                     return HostRequest::Quit;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             return HostRequest::Quit;
         }
         HostRequest::None
     }
 
     fn input_options(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed
-            || c.up == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::CounterClockwiseDetent
-        {
+        if c.menu_previous() {
             if self.opt_editing {
                 p.options.val.adjust(self.opt_sel, true);
             } else {
@@ -169,16 +166,13 @@ impl MinesweeperLive {
                     self.opt_sel - 1
                 };
             }
-        } else if c.down == ButtonAction::Pressed
-            || c.down == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.menu_next() {
             if self.opt_editing {
                 p.options.val.adjust(self.opt_sel, false);
             } else {
                 self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
             }
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        } else if c.confirm_pressed() {
             if self.opt_editing {
                 self.opt_editing = false;
                 p.options.persist();
@@ -188,7 +182,7 @@ impl MinesweeperLive {
                 p.options.snapshot();
                 self.opt_editing = true;
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             if self.opt_editing {
                 p.options.restore();
                 self.opt_editing = false;
@@ -239,13 +233,13 @@ impl MinesweeperLive {
                 self.start_game(c.now_ms, p);
                 return HostRequest::None;
             }
-            if c.back == ButtonAction::Pressed {
+            if c.cancel_pressed() {
                 self.page = Page::Menu;
                 self.game = None;
             }
             return HostRequest::None;
         }
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
@@ -258,7 +252,7 @@ impl MinesweeperLive {
 
     fn input_pause(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         self.pause_nav.step(c, 3);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms, p),
@@ -267,7 +261,7 @@ impl MinesweeperLive {
                     self.game = None;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             self.page = Page::Play;
         }
         HostRequest::None

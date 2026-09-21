@@ -7,20 +7,10 @@
 pub const CHANNEL_COUNT: usize = 4;
 pub const SAMPLES_PER_AXIS: usize = 64;
 pub const BLOCK_SAMPLES: usize = CHANNEL_COUNT * SAMPLES_PER_AXIS;
-/// Two blocks: one the DMA is actively filling, one ready for the service
-/// task to drain — the real minimum for a DMA-write/CPU-read double buffer.
-/// Previously four (double this), added as jitter-tolerance margin for the
-/// draining task running late; measured `max_late_us` on real hardware
-/// never approached even one full tick, so that margin was headroom that
-/// was never being used. Must stay a power of two (DMA ring-wrap hardware
-/// requirement, see `SampleRing`'s `align` assertion in adc.rs) — `* 2` is
-/// the only smaller option below `* 4`, since `* 3` isn't a power of two.
-/// One consequence: `stale_blocks` (below) can now never be nonzero — with
-/// only two blocks of capacity, any reader delay beyond the bare minimum
-/// goes straight to `overrun` (skip to the newest block) rather than the
-/// old graduated "skip one stale block, keep going" path, since that
-/// middle path needed a third block-width of headroom to exist at all.
-pub const RING_SAMPLES: usize = BLOCK_SAMPLES * 2;
+/// Four blocks: one DMA block, one CPU copy block, and two blocks of timing
+/// slack. ADC hardware runs 0.27% faster than the 1 kHz service timer, so
+/// the two-block minimum eventually reaches an unsafe copy boundary.
+pub const RING_SAMPLES: usize = BLOCK_SAMPLES * 4;
 pub type SampleBlock = [u16; BLOCK_SAMPLES];
 /// Sequence travels with samples, so overwrite accounting cannot race reception.
 /// Producer starts at one; consumer starts with previous sequence zero.
@@ -104,16 +94,12 @@ mod tests {
     #[test]
     fn timeout_uses_actual_divider_instead_of_requested_sample_rate() {
         assert_eq!(ADC_DIVIDER, 186);
-        assert_eq!(FULL_RING_US, 1994);
-        assert!(!copy_is_valid(0, 256, 256, 1995));
+        assert_eq!(FULL_RING_US, 3989);
+        assert!(!copy_is_valid(0, 256, 256, 3990));
     }
 
     #[test]
-    fn partial_block_waits_then_completed_block_has_no_reserve() {
-        // With only two blocks of ring depth, `stale_blocks` can never be
-        // nonzero (see RING_SAMPLES's doc comment) — a completed block is
-        // always immediately consumable, with no graduated "skip one
-        // stale block" middle path left to exercise.
+    fn partial_block_waits_then_completed_block_is_consumed() {
         assert!(select_block(0, 0, 255, 999).start.is_none());
         let next = select_block(0, 0, 256, 999);
         assert_eq!(next.start, Some(0));
@@ -122,15 +108,10 @@ mod tests {
     }
 
     #[test]
-    fn completed_block_across_wrap_resumes_at_consumed() {
-        // Producer wrapped past the ring end (500 -> 10) while the
-        // consumer is still mid-ring; still well within tolerance so no
-        // overrun. With `stale_blocks` always 0 at this ring depth, the
-        // reader always resumes exactly at `consumed` rather than skipping
-        // ahead within the ring.
+    fn backlog_across_wrap_discards_only_stale_blocks() {
         let next = select_block(256, 500, 10, 1000);
-        assert_eq!(next.start, Some(256));
-        assert_eq!(next.stale_blocks, 0);
+        assert_eq!(next.start, Some(512));
+        assert_eq!(next.stale_blocks, 1);
         assert!(!next.overrun);
     }
 
@@ -138,7 +119,7 @@ mod tests {
     fn full_lap_with_unchanged_cursor_is_loss_not_stale_drop() {
         let next = select_block(0, 10, 10, FULL_RING_US);
         assert!(next.overrun);
-        assert_eq!(next.start, Some(256));
+        assert_eq!(next.start, Some(768));
         assert_eq!(next.stale_blocks, 0);
         // An incomplete lap can also overwrite an already unread block.
         assert!(select_block(0, 450, 10, 1000).overrun);
@@ -157,26 +138,7 @@ mod tests {
         use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
         use embassy_sync::signal::Signal;
 
-        // Mirrors the real handoff (adc.rs's SAMPLE_BLOCK): `Signal`
-        // overwrites whatever the worker hasn't taken yet rather than
-        // queuing every produced block — see the design-correction section
-        // at the top of docs/smp-adc-validation.md. A worker that stalls
-        // must skip straight to the newest sample, never work through a
-        // backlog of increasingly stale ones, so there is no "every block
-        // gets processed" property to preserve here, unlike the FIFO this
-        // test used to validate.
-        //
-        // At RING_SAMPLES = BLOCK_SAMPLES * 2 there is no slack left beyond
-        // the bare double buffer (see that const's doc comment), so unlike
-        // the old 4-block ring this alternating-jitter pattern (700us/1300us
-        // ticks, averaging 1000us but with a small systematic rounding
-        // drift between them) does periodically overrun the ring itself —
-        // confirmed by running this test unchanged after the resize. That's
-        // the ring's own designed recovery path firing as intended, not a
-        // regression: this test now asserts overrun recovery always yields
-        // a valid block and never breaks the downstream worker's
-        // monotonic-advance guarantee, rather than asserting overrun never
-        // happens at all.
+        // Four blocks absorb this deliberately rough ±300us service jitter.
         let slot: Signal<CriticalSectionRawMutex, SampleBlock> = Signal::new();
         let mut consumed = 0;
         let mut last_produced = 0;
@@ -221,24 +183,9 @@ mod tests {
                 last_seen_tick = Some(seen_tick);
             }
         }
-        // Skipping is the expected cost of never buffering (adc_handoff_drops_total
-        // in production) — assert it actually happened under this stall
-        // pattern rather than pinning an exact count, which is an artifact
-        // of the stall/producer timing, not a contract.
         assert!(handoff_drops > 0);
         assert!(last_seen_tick.is_some());
-        // The ring does overrun sometimes at this depth (see this test's
-        // own doc comment) — that's expected, not asserted to be zero. But
-        // it must stay occasional (recovered every time via skip-to-newest,
-        // never a stuck or runaway state) rather than consuming most ticks,
-        // which would signal the ring is undersized for real timing, not
-        // just this synthetic jitter pattern. Measured ~15% of ticks under
-        // this deliberately-rough ±300us alternating pattern (real hardware
-        // observed max_late_us for the ADC service task stays under 100us,
-        // an order of magnitude gentler) — bounded well above that so this
-        // only trips on a real regression, not normal variance.
-        assert!(ring_overruns > 0);
-        assert!(ring_overruns < 10_000 / 4);
+        assert_eq!(ring_overruns, 0);
     }
 }
 

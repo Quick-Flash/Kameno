@@ -271,7 +271,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         c: &crate::plugin::GameControls,
         _data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
-        if c.back == crate::input::ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return (false, crate::plugin::GameRequest::Quit);
         }
         // Buffered; game logic runs in tick() at a fixed cadence, same
@@ -330,6 +330,19 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         self.next_tick_ms = Some(deadline);
 
         crate::plugin::GameRequest::None
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.game
+            .pending_music
+            .take()
+            .map(crate::plugin::GameAudioEvent::HotWaxMusic)
+            .or_else(|| {
+                self.game
+                    .pending_sfx
+                    .take()
+                    .map(crate::plugin::GameAudioEvent::HotWaxSfx)
+            })
     }
 
     fn is_frozen(&self) -> bool {

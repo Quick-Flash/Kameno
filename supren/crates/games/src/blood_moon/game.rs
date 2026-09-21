@@ -472,6 +472,9 @@ pub struct BloodMoonGame {
     /// `pause()`'s own entry/exit condition).
     pub btn_held: u8,
     pub btn_prev: u8,
+    pub pending_sfx: Option<u8>,
+    pub pending_music: Option<i16>,
+    pub boss_death_sfx_ticks: u8,
 }
 
 impl BloodMoonGame {
@@ -507,6 +510,20 @@ impl BloodMoonGame {
             boss_pickup_n: 0,
             btn_held: 0,
             btn_prev: 0,
+            pending_sfx: None,
+            pending_music: Some(36),
+            boss_death_sfx_ticks: 0,
+        }
+    }
+
+    /// `get_music()` (`blood_moon.p8:691-696`).
+    pub fn room_music(&self) -> i16 {
+        if self.my > 7 {
+            16
+        } else if self.mx > 13 {
+            36
+        } else {
+            2
         }
     }
 

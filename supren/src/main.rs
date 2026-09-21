@@ -6,6 +6,7 @@
 #![no_main]
 #![allow(clippy::too_many_arguments)]
 
+mod board_settings;
 mod boards;
 mod boot_config;
 mod bus;
@@ -15,7 +16,9 @@ mod diagnostics;
 mod driver;
 mod panic_handler;
 mod pin_pool;
+mod platform;
 mod protocol_handler;
+mod runtime;
 mod tasks;
 
 #[cfg(feature = "defmt-over-usb")]
@@ -36,7 +39,7 @@ use driver::smart_led::LedColor;
 use supren_core::boot_config::BootMode;
 use tasks::neopixel::{LED_BRIGHTNESS, LED_COLOR};
 
-pub use boards::{CPU_STATE, Irqs, TOTAL_CORES, TOTAL_TASKS};
+pub use platform::rp2350::{CPU_STATE, Irqs, TOTAL_CORES, TOTAL_TASKS};
 
 // SRAM8/SRAM9 (memory.x) are separate linker output sections, not swept
 // into `.data` the way `.data.ramfunc` is (that one rides along for free on

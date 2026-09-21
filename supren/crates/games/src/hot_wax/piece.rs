@@ -134,9 +134,10 @@ pub fn attempt_move(game: &mut HotWaxGame, dx: i32, dy: i32, da: i32) {
     if dx != 0 {
         if check_move(game, dx, 0, 0, false).0 {
             game.player.x += dx;
-            // sfx(8) — stub.
+            game.pending_sfx = Some(8);
+        } else {
+            game.pending_sfx = Some(9);
         }
-        // else sfx(9) — stub.
     }
 
     if da != 0 {
@@ -144,9 +145,10 @@ pub fn attempt_move(game: &mut HotWaxGame, dx: i32, dy: i32, da: i32) {
         if ok {
             game.player.a += da;
             game.player.x += ddx;
-            // sfx(player.cur ~= 0 and 6) — stub.
+            game.pending_sfx = Some(if game.player.cur != 0 { 6 } else { 0 });
+        } else {
+            game.pending_sfx = Some(9);
         }
-        // else sfx(9) — stub.
     }
 
     if dy != 0 {
@@ -181,11 +183,11 @@ pub fn place(game: &mut HotWaxGame) -> bool {
 
     if pce == 0 {
         let n = fire::spread_fire(game, game.player.x, game.player.y, 0.0, false);
-        let _ = n; // sfx(n>0 and 12 or 15) — stub.
+        game.pending_sfx = Some(if n > 0 { 12 } else { 15 });
         return true;
     }
 
-    // sfx(dropping and 7 or 11) — stub.
+    game.pending_sfx = Some(if game.dropping { 7 } else { 11 });
 
     let (xa, ya, xb, yb) = get_piece_bounds(&game.pieces, pce, a);
     x += p8_flr_i(-((xa + xb) as f32) * 0.5);
@@ -324,8 +326,10 @@ pub fn new_piece(game: &mut HotWaxGame) {
 
     while !check_move(game, 0, 0, 0, false).0 {
         game.player.y -= 1;
-        game.game_over = Some(game.t);
-        // music(3) — stub.
+        if game.game_over.is_none() {
+            game.game_over = Some(game.t);
+            game.pending_music = Some(3);
+        }
     }
 }
 

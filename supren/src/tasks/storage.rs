@@ -17,7 +17,7 @@ use sequential_storage::{
 use serde::{Deserialize, Serialize};
 use task_runtime::task_handle::TaskHandle;
 
-use crate::boards::{AppCache, ESTIMATED_STORAGE_USAGE, MAX_ENTITY_SIZE};
+use crate::board_settings::{AppCache, ESTIMATED_STORAGE_USAGE, MAX_ENTITY_SIZE};
 use supren_games::storage_size::{ESTIMATED_GAME_DATA_FLASH_USAGE, LARGEST_GAME_DATA_ENTITY_SIZE};
 
 // --- STORAGE CONFIGURATION ---
@@ -171,12 +171,12 @@ pub async fn init_storage<D>(
     // A version mismatch (or unreadable GlobalSettings) means the persisted layout is
     // stale — wipe and reinitialize to current defaults. Bumping `VERSION` after a
     // settings-layout change forces this one-time clean reinit (see settings.rs).
-    if !crate::boards::check_storage_version().await {
+    if !crate::board_settings::check_storage_version().await {
         erase_storage_region().await;
-        crate::boards::init_entity_defaults().await;
+        crate::board_settings::init_entity_defaults().await;
     }
 
-    crate::boards::refresh_cache().await;
+    crate::board_settings::refresh_cache().await;
 }
 
 // Serialize read/modify/enqueue/publish as one settings transaction.

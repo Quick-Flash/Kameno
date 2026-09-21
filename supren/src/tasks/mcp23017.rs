@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::boards::get_cached_hardware_settings;
-use crate::boards::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
+use crate::board_settings::get_cached_hardware_settings;
+use crate::board_settings::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
 use crate::bus::AnyI2c;
 use crate::driver::mcp23017::Mcp23017;
 use embassy_rp::gpio::Input;

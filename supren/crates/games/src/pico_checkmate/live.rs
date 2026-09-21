@@ -6,6 +6,7 @@
 
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
+use crate::input::apply_raw_menu_overrides;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::plugin::GameControls;
 
@@ -67,20 +68,27 @@ impl PicoCheckmateLive {
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
             };
         }
+        let mut mapped = *c;
+        if matches!(
+            self.game.phase,
+            super::game::GamePhase::Logo | super::game::GamePhase::Menu
+        ) {
+            apply_raw_menu_overrides(&mut mapped.raw, c.up, c.down, c.center, c.b, c.encoder);
+        }
         self.game
-            .set_buttons(Self::controls_to_bits(c), Self::repeated_to_bits(c));
+            .set_buttons(Self::controls_to_bits(&mapped), Self::repeated_to_bits(c));
         if self.game.phase == super::game::GamePhase::Game
             && self.game.ui_mode == super::game::UiMode::Over
-            && c.b == ButtonAction::Pressed
+            && c.confirm_pressed()
         {
             self.game.start_game();
-        } else if self.game.phase == super::game::GamePhase::Logo && c.b == ButtonAction::Pressed {
+        } else if self.game.phase == super::game::GamePhase::Logo && c.confirm_pressed() {
             self.game.show_menu();
         }
         UpdateOutput {

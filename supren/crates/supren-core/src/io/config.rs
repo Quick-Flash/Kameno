@@ -281,6 +281,8 @@ pub struct RadioIOConfig<const N2: usize, const N3: usize> {
     pub ui: UIButtonsConfig,
     pub encoder: EncoderConfig,
     pub trims: TrimButtonsConfig,
+    pub two_pos_count: u8,
+    pub three_pos_count: u8,
     pub switches: SwitchesConfig<N2, N3>,
 }
 
@@ -339,10 +341,12 @@ where
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut s = serializer.serialize_struct("RadioIOConfig", 4)?;
+        let mut s = serializer.serialize_struct("RadioIOConfig", 6)?;
         s.serialize_field("ui", &self.ui)?;
         s.serialize_field("encoder", &self.encoder)?;
         s.serialize_field("trims", &self.trims)?;
+        s.serialize_field("two_pos_count", &self.two_pos_count)?;
+        s.serialize_field("three_pos_count", &self.three_pos_count)?;
         s.serialize_field("switches", &self.switches)?;
         s.end()
     }
@@ -375,20 +379,35 @@ where
                 let trims = seq
                     .next_element::<TrimButtonsConfig>()?
                     .ok_or_else(|| serde::de::Error::invalid_length(2, &self))?;
+                let two_pos_count = seq
+                    .next_element::<u8>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(3, &self))?;
+                let three_pos_count = seq
+                    .next_element::<u8>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(4, &self))?;
                 let switches = seq
                     .next_element::<SwitchesConfig<N2, N3>>()?
-                    .ok_or_else(|| serde::de::Error::invalid_length(3, &self))?;
+                    .ok_or_else(|| serde::de::Error::invalid_length(5, &self))?;
                 Ok(RadioIOConfig {
                     ui,
                     encoder,
                     trims,
+                    two_pos_count,
+                    three_pos_count,
                     switches,
                 })
             }
         }
         deserializer.deserialize_struct(
             "RadioIOConfig",
-            &["ui", "encoder", "trims", "switches"],
+            &[
+                "ui",
+                "encoder",
+                "trims",
+                "two_pos_count",
+                "three_pos_count",
+                "switches",
+            ],
             V::<N2, N3>,
         )
     }

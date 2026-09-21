@@ -12,7 +12,7 @@
 use super::game::{BOARD_CELLS, BOARD_H, BOARD_W, BurnCell, DIRS, HotWaxGame, add_score};
 use super::particles;
 use super::screen::HotWaxScreen;
-use crate::pico8::math::{Pico8Rng, p8_cos, p8_flr_i, p8_rnd, p8_sin};
+use crate::pico8::math::{Pico8Rng, p8_cos, p8_flr_i, p8_rnd, p8_sin, p8_sqrt};
 
 /// `spread_fire(x,y,v,live)` — `hot_wax.p8:445-465`. For each of the 4
 /// board directions, threatens the neighbor tile that has a matching
@@ -40,9 +40,9 @@ pub fn spread_fire(game: &mut HotWaxGame, x: i32, y: i32, v: f32, live: bool) ->
             continue;
         }
         let idx = (ny * BOARD_W + nx) as usize;
-        // sfx(13) on the transition from "not yet threatened" to
-        // "threatened" (hot_wax.p8:452-454: `if not BURNIN[a] and
-        // bget(x,y)<16 then sfx(13) end`) — audio stub, not ported.
+        if game.burnin[idx].is_none() && tile < 16 {
+            game.pending_sfx = Some(13);
+        }
 
         let mut cell = game.burnin[idx].unwrap_or(BurnCell {
             dirs: [None, None, None, None],
@@ -71,11 +71,11 @@ pub fn burn(game: &mut HotWaxGame, x: i32, y: i32, v: f32) {
         particles::score_txt(game, v, x, y, Some(4.0));
         particles::score_txt(game, -1.0, x, y, None);
         add_score(game, (v * 4.0) as i32);
-        // sfx(14) — stub.
+        game.pending_sfx = Some(14);
     } else {
         particles::score_txt(game, v, x, y, None);
         add_score(game, v as i32);
-        // sfx(22+min(sqrt(v),8)) — stub.
+        game.pending_sfx = Some(22 + (p8_sqrt(v) as u8).min(8));
     }
 
     game.player.prog += 1;
@@ -148,7 +148,7 @@ pub fn catch_fire(game: &mut HotWaxGame, x: i32, y: i32, tl: i32) {
                 });
             }
         }
-        // sfx(16) — stub.
+        game.pending_sfx = Some(16);
     }
 }
 
@@ -174,7 +174,7 @@ pub fn check_snuf(game: &mut HotWaxGame) {
 
         if d.dirs.iter().all(|v| v.is_none()) {
             game.burnin[i] = None;
-            // sfx(15) — stub.
+            game.pending_sfx = Some(15);
         } else {
             game.burnin[i] = Some(d);
         }
@@ -242,7 +242,7 @@ pub fn boom(game: &mut HotWaxGame, x: i32, y: i32) {
         }
     }
 
-    // sfx(17) — stub.
+    game.pending_sfx = Some(17);
     particles::boom_fx(game, (8 + x * 8 + 4) as f32, (y * 6 + 2) as f32);
 
     let scr = n * n * game.player.lvl;
@@ -640,7 +640,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
         let r = 8.0 + entry.s * 2.0 + 2.5 * p8_cos(ti + v);
         let r = p8_flr_i(r.min(32.0));
         for yy in 0..=r {
-            let v = game.circles.circles[r as usize][yy as usize];
+            let v = i32::from(game.circles.circles[r as usize][yy as usize]);
             add_line(
                 &mut tbl,
                 &mut tbl2,
@@ -662,7 +662,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
         let r2 = r - 3;
         if r2 >= 0 {
             for yy in 0..=r2 {
-                let v = game.circles.circles[r2 as usize][yy as usize];
+                let v = i32::from(game.circles.circles[r2 as usize][yy as usize]);
                 add_line(
                     &mut tbl,
                     &mut tbl2,

@@ -38,7 +38,7 @@ cargo test -p supren-protocol
 supren/               # Firmware binary (no_std, thumbv8m target)
   src/
     main.rs           # Entry point: clock config, dual-core setup, task spawning
-    storage.rs        # Flash storage + double-buffered AppCache
+    tasks/storage.rs  # Flash storage + mutex-protected AppCache snapshots
     protocol_handler.rs # USB protocol request dispatcher
     telemetry.rs      # System telemetry (uptime, frame count)
     driver/           # Low-level hardware drivers (MCP23017, DFPlayer, NeoPixel)
@@ -56,7 +56,10 @@ xtask/                # Build tooling (runs on host/native)
 
 ### Dual-Core Task Model
 
-Core 0 runs `main_loop_task` (application logic). Core 1 runs everything else: display, MCP23017 (buttons/switches), NeoPixel, DFPlayer, USB serial, and CPU monitor.
+Core 0 starts both Embassy executors. Send tasks are placed across both cores at
+wake time; scheduler work stealing may move them. Hardware tasks that are not
+`Send` stay on core 0. Diagnostics record physical execution core and task
+migrations, so no task list here implies fixed core affinity.
 
 Tasks are defined with macros in `main.rs`:
 ```rust

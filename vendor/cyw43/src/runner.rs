@@ -140,7 +140,11 @@ where
         match BUS::TYPE {
             BusType::Spi => {
                 self.bus
-                    .write8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR, BACKPLANE_ALP_AVAIL_REQ)
+                    .write8(
+                        FUNC_BACKPLANE,
+                        REG_BACKPLANE_CHIP_CLOCK_CSR,
+                        BACKPLANE_ALP_AVAIL_REQ,
+                    )
                     .await;
 
                 // Not present in whd driver
@@ -148,7 +152,10 @@ where
                 self.bus
                     .write8(FUNC_BACKPLANE, REG_BACKPLANE_FUNCTION2_WATERMARK, 0x10)
                     .await;
-                let watermark = self.bus.read8(FUNC_BACKPLANE, REG_BACKPLANE_FUNCTION2_WATERMARK).await;
+                let watermark = self
+                    .bus
+                    .read8(FUNC_BACKPLANE, REG_BACKPLANE_FUNCTION2_WATERMARK)
+                    .await;
                 debug!("watermark = {:02x}", watermark);
                 assert!(watermark == 0x10);
             }
@@ -157,7 +164,9 @@ where
                     .write8(
                         FUNC_BACKPLANE,
                         REG_BACKPLANE_CHIP_CLOCK_CSR,
-                        BACKPLANE_FORCE_HW_CLKREQ_OFF | BACKPLANE_ALP_AVAIL_REQ | BACKPLANE_FORCE_ALP,
+                        BACKPLANE_FORCE_HW_CLKREQ_OFF
+                            | BACKPLANE_ALP_AVAIL_REQ
+                            | BACKPLANE_FORCE_ALP,
                     )
                     .await;
             }
@@ -165,7 +174,13 @@ where
 
         debug!("waiting for clock...");
         if !try_until(
-            async || self.bus.read8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR).await & BACKPLANE_ALP_AVAIL != 0,
+            async || {
+                self.bus
+                    .read8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR)
+                    .await
+                    & BACKPLANE_ALP_AVAIL
+                    != 0
+            },
             Duration::from_millis(100),
         )
         .await
@@ -177,7 +192,9 @@ where
 
         // clear request for ALP
         debug!("clear request for ALP");
-        self.bus.write8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR, 0).await;
+        self.bus
+            .write8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR, 0)
+            .await;
 
         let chip_id = match BUS::TYPE {
             BusType::Spi => self.bus.bp_read16(CHIPCOMMON_BASE_ADDRESS).await,
@@ -231,13 +248,21 @@ where
                         )
                         .await;
 
-                    let addr_low = self.bus.read8(FUNC_BACKPLANE, SBSDIO_FUNC1_SBADDRLOW).await as u32;
-                    let addr_mid = self.bus.read8(FUNC_BACKPLANE, SBSDIO_FUNC1_SBADDRMID).await as u32;
-                    let addr_high = self.bus.read8(FUNC_BACKPLANE, SBSDIO_FUNC1_SBADDRHIGH).await as u32;
+                    let addr_low =
+                        self.bus.read8(FUNC_BACKPLANE, SBSDIO_FUNC1_SBADDRLOW).await as u32;
+                    let addr_mid =
+                        self.bus.read8(FUNC_BACKPLANE, SBSDIO_FUNC1_SBADDRMID).await as u32;
+                    let addr_high = self
+                        .bus
+                        .read8(FUNC_BACKPLANE, SBSDIO_FUNC1_SBADDRHIGH)
+                        .await as u32;
 
-                    let reg_addr = ((addr_low << 8) | (addr_mid << 16) | (addr_high << 24)) + SDIO_CORE_CHIPID_REG;
+                    let reg_addr = ((addr_low << 8) | (addr_mid << 16) | (addr_high << 24))
+                        + SDIO_CORE_CHIPID_REG;
 
-                    self.bus.write8(FUNC_BACKPLANE, SBSDIO_DEVICE_CTL, devctrl).await;
+                    self.bus
+                        .write8(FUNC_BACKPLANE, SBSDIO_DEVICE_CTL, devctrl)
+                        .await;
 
                     self.bus.bp_read16(reg_addr).await
                 } else {
@@ -254,8 +279,12 @@ where
         self.core_reset(Core::SOCSRAM).await;
 
         // this is 4343x specific stuff: Disable remap for SRAM_3
-        self.bus.bp_write32(CHIP.socsram_base_address + 0x10, 3).await;
-        self.bus.bp_write32(CHIP.socsram_base_address + 0x44, 0).await;
+        self.bus
+            .bp_write32(CHIP.socsram_base_address + 0x10, 3)
+            .await;
+        self.bus
+            .bp_write32(CHIP.socsram_base_address + 0x44, 0)
+            .await;
 
         let ram_addr = CHIP.atcm_ram_base_address;
 
@@ -282,12 +311,21 @@ where
 
         // wait until HT clock is available; takes about 29ms
         debug!("waiting for HT clock...");
-        while self.bus.read8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR).await & 0x80 == 0 {}
+        while self
+            .bus
+            .read8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR)
+            .await
+            & 0x80
+            == 0
+        {}
 
         // "Set up the interrupt mask and enable interrupts"
         debug!("setup interrupt mask");
         self.bus
-            .bp_write32(CHIP.sdiod_core_base_address + SDIO_INT_HOST_MASK, I_HMB_SW_MASK)
+            .bp_write32(
+                CHIP.sdiod_core_base_address + SDIO_INT_HOST_MASK,
+                I_HMB_SW_MASK,
+            )
             .await;
 
         match BUS::TYPE {
@@ -299,7 +337,11 @@ where
                 // "Lower F2 Watermark to avoid DMA Hang in F2 when SD Clock is stopped."
                 // Sounds scary...
                 self.bus
-                    .write8(FUNC_BACKPLANE, REG_BACKPLANE_FUNCTION2_WATERMARK, SDIO_F2_WATERMARK)
+                    .write8(
+                        FUNC_BACKPLANE,
+                        REG_BACKPLANE_FUNCTION2_WATERMARK,
+                        SDIO_F2_WATERMARK,
+                    )
                     .await;
             }
 
@@ -308,7 +350,10 @@ where
                 if bt_fw.is_some() {
                     debug!("bluetooth setup interrupt mask");
                     self.bus
-                        .bp_write32(CHIP.sdiod_core_base_address + SDIO_INT_HOST_MASK, I_HMB_FC_CHANGE)
+                        .bp_write32(
+                            CHIP.sdiod_core_base_address + SDIO_INT_HOST_MASK,
+                            I_HMB_FC_CHANGE,
+                        )
                         .await;
                 }
 
@@ -319,7 +364,11 @@ where
                 // "Lower F2 Watermark to avoid DMA Hang in F2 when SD Clock is stopped."
                 // Sounds scary...
                 self.bus
-                    .write8(FUNC_BACKPLANE, REG_BACKPLANE_FUNCTION2_WATERMARK, SPI_F2_WATERMARK)
+                    .write8(
+                        FUNC_BACKPLANE,
+                        REG_BACKPLANE_FUNCTION2_WATERMARK,
+                        SPI_F2_WATERMARK,
+                    )
                     .await;
             }
         }
@@ -328,8 +377,12 @@ where
         debug!("waiting for F2 to be ready...");
         if !try_until(
             async || match BUS::TYPE {
-                BusType::Sdio => self.bus.read8(FUNC_BUS, SDIOD_CCCR_IORDY).await as u32 & SDIO_FUNC_READY_2 != 0,
-                BusType::Spi => self.bus.read32(FUNC_BUS, REG_BUS_STATUS).await & STATUS_F2_RX_READY != 0,
+                BusType::Sdio => {
+                    self.bus.read8(FUNC_BUS, SDIOD_CCCR_IORDY).await as u32 & SDIO_FUNC_READY_2 != 0
+                }
+                BusType::Spi => {
+                    self.bus.read32(FUNC_BUS, REG_BUS_STATUS).await & STATUS_F2_RX_READY != 0
+                }
             },
             Duration::from_millis(1000),
         )
@@ -342,14 +395,26 @@ where
         match BUS::TYPE {
             BusType::Sdio => {
                 self.bus
-                    .write8(FUNC_BACKPLANE, SDIO_SLEEP_CSR, SBSDIO_SLPCSR_KEEP_WL_KS as u8)
+                    .write8(
+                        FUNC_BACKPLANE,
+                        SDIO_SLEEP_CSR,
+                        SBSDIO_SLPCSR_KEEP_WL_KS as u8,
+                    )
                     .await;
 
                 self.bus
-                    .write8(FUNC_BACKPLANE, SDIO_SLEEP_CSR, SBSDIO_SLPCSR_KEEP_WL_KS as u8)
+                    .write8(
+                        FUNC_BACKPLANE,
+                        SDIO_SLEEP_CSR,
+                        SBSDIO_SLPCSR_KEEP_WL_KS as u8,
+                    )
                     .await;
 
-                assert!(self.bus.read8(FUNC_BACKPLANE, SDIO_SLEEP_CSR).await & SBSDIO_SLPCSR_KEEP_WL_KS as u8 != 0);
+                assert!(
+                    self.bus.read8(FUNC_BACKPLANE, SDIO_SLEEP_CSR).await
+                        & SBSDIO_SLPCSR_KEEP_WL_KS as u8
+                        != 0
+                );
             }
             BusType::Spi => {}
         }
@@ -373,7 +438,9 @@ where
 
         // clear pulls
         debug!("clear pad pulls");
-        self.bus.write8(FUNC_BACKPLANE, REG_BACKPLANE_PULL_UP, 0).await;
+        self.bus
+            .write8(FUNC_BACKPLANE, REG_BACKPLANE_PULL_UP, 0)
+            .await;
         let _ = self.bus.read8(FUNC_BACKPLANE, REG_BACKPLANE_PULL_UP).await;
 
         // start HT clock
@@ -381,7 +448,13 @@ where
             .write8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR, 0x10)
             .await; // SBSDIO_HT_AVAIL_REQ
         debug!("waiting for HT clock...");
-        while self.bus.read8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR).await & 0x80 == 0 {}
+        while self
+            .bus
+            .read8(FUNC_BACKPLANE, REG_BACKPLANE_CHIP_CLOCK_CSR)
+            .await
+            & 0x80
+            == 0
+        {}
         debug!("clock ok");
 
         #[cfg(feature = "firmware-logs")]
@@ -389,7 +462,11 @@ where
 
         #[cfg(feature = "bluetooth")]
         if let Some(bt_fw) = bt_fw {
-            self.bt.as_mut().unwrap().init_bluetooth(&mut self.bus, bt_fw).await;
+            self.bt
+                .as_mut()
+                .unwrap()
+                .init_bluetooth(&mut self.bus, bt_fw)
+                .await;
         }
 
         debug!("cyw43 runner init done");
@@ -435,7 +512,9 @@ where
             let b = buf[self.log.last_idx];
             if b == b'\r' || b == b'\n' {
                 if self.log.buf_count != 0 {
-                    let s = unsafe { core::str::from_utf8_unchecked(&self.log.buf[..self.log.buf_count]) };
+                    let s = unsafe {
+                        core::str::from_utf8_unchecked(&self.log.buf[..self.log.buf_count])
+                    };
                     debug!("LOGS: {}", s);
                     self.log.buf_count = 0;
                 }
@@ -486,7 +565,8 @@ where
                         cmd,
                         iface,
                     }) => {
-                        self.send_ioctl(kind, cmd, iface, unsafe { &*iobuf }, &mut buf).await;
+                        self.send_ioctl(kind, cmd, iface, unsafe { &*iobuf }, &mut buf)
+                            .await;
                         self.check_status(&mut buf).await;
                     }
                     Either4::Second(packet) => {
@@ -503,7 +583,8 @@ where
                         // and adds it to the header size her https://github.com/Infineon/wifi-host-driver/blob/c04fcbb6b0d049304f376cf483fd7b1b570c8cd5/WiFi_Host_Driver/src/whd_sdpcm.c#L597
                         // ¯\_(ツ)_/¯
                         const PADDING_SIZE: usize = 2;
-                        let total_len = SdpcmHeader::SIZE + PADDING_SIZE + BdcHeader::SIZE + packet.len();
+                        let total_len =
+                            SdpcmHeader::SIZE + PADDING_SIZE + BdcHeader::SIZE + packet.len();
 
                         let seq = self.sdpcm_seq;
                         self.sdpcm_seq = self.sdpcm_seq.wrapping_add(1);
@@ -564,7 +645,10 @@ where
                     BusType::Sdio => {
                         // whd_bus_sdio_poke_wlan
                         self.bus
-                            .bp_write32(CHIP.sdiod_core_base_address + SDIO_TO_SB_MAILBOX, SMB_DEV_INT)
+                            .bp_write32(
+                                CHIP.sdiod_core_base_address + SDIO_TO_SB_MAILBOX,
+                                SMB_DEV_INT,
+                            )
                             .await;
                     }
                     BusType::Spi => {}
@@ -583,7 +667,10 @@ where
                 self.check_status(buf).await;
 
                 // whd_bus_sdio_packet_available_to_read
-                let irq = self.bus.bp_read32(CHIP.sdiod_core_base_address + SDIO_INT_STATUS).await;
+                let irq = self
+                    .bus
+                    .bp_read32(CHIP.sdiod_core_base_address + SDIO_INT_STATUS)
+                    .await;
                 if irq & I_HMB_HOST_INT == 0 {
                     // return;
                 }
@@ -593,7 +680,10 @@ where
                     .bp_read32(CHIP.sdiod_core_base_address + SDIO_TO_HOST_MAILBOX_DATA)
                     .await;
                 self.bus
-                    .bp_write32(CHIP.sdiod_core_base_address + SDIO_TO_SB_MAILBOX, SMB_INT_ACK)
+                    .bp_write32(
+                        CHIP.sdiod_core_base_address + SDIO_TO_SB_MAILBOX,
+                        SMB_INT_ACK,
+                    )
                     .await;
 
                 trace!("hmb ack");
@@ -605,7 +695,10 @@ where
                 if irq & HOSTINTMASK != 0 {
                     trace!("clear irq");
                     self.bus
-                        .bp_write32(CHIP.sdiod_core_base_address + SDIO_INT_STATUS, irq & HOSTINTMASK)
+                        .bp_write32(
+                            CHIP.sdiod_core_base_address + SDIO_INT_STATUS,
+                            irq & HOSTINTMASK,
+                        )
                         .await;
                 }
             }
@@ -644,8 +737,13 @@ where
 
                     if status & STATUS_F2_PKT_AVAILABLE != 0 {
                         let len = (status & STATUS_F2_PKT_LEN_MASK) >> STATUS_F2_PKT_LEN_SHIFT;
-                        self.bus.wlan_read(&mut aligned_mut(buf)[..len as usize]).await;
-                        trace!("rx {:02x}", Bytes(&slice8_mut(buf)[..(len as usize).min(48)]));
+                        self.bus
+                            .wlan_read(&mut aligned_mut(buf)[..len as usize])
+                            .await;
+                        trace!(
+                            "rx {:02x}",
+                            Bytes(&slice8_mut(buf)[..(len as usize).min(48)])
+                        );
                         self.rx(&mut slice8_mut(buf)[..len as usize]);
                     } else {
                         break;
@@ -660,7 +758,10 @@ where
                     };
 
                     if (len | len_inv) == 0 || (len ^ len_inv) != 0xFFFF {
-                        trace!("hwtag mismatch (hwtag[0] = {}, hwtag[1] = {})", len, len_inv);
+                        trace!(
+                            "hwtag mismatch (hwtag[0] = {}, hwtag[1] = {})",
+                            len, len_inv
+                        );
                         break;
                     }
 
@@ -668,7 +769,9 @@ where
                     let len = len as usize;
                     if len > INITIAL_READ as usize {
                         self.bus
-                            .wlan_read(&mut aligned_mut(&mut buf[1..])[..len - INITIAL_READ as usize])
+                            .wlan_read(
+                                &mut aligned_mut(&mut buf[1..])[..len - INITIAL_READ as usize],
+                            )
                             .await;
                     } else {
                         // TODO: investigate this condition
@@ -677,7 +780,8 @@ where
                     }
 
                     if len == SdpcmHeader::SIZE {
-                        let Some((sdpcm_header, _)) = SdpcmHeader::parse(slice8_mut(&mut buf[..3])) else {
+                        let Some((sdpcm_header, _)) = SdpcmHeader::parse(slice8_mut(&mut buf[..3]))
+                        else {
                             debug!("failed to parse sdpcm header");
                             break;
                         };
@@ -861,10 +965,9 @@ where
                     // publish() is a deadlock risk in the current design as awaiting here prevents ioctls
                     // The `Runner` always yields when accessing the device, so consumers always have a chance to receive the event
                     // (if they are actively awaiting the queue)
-                    self.events
-                        .queue
-                        .immediate_publisher()
-                        .publish_immediate(events::Message::new(Status { event_type, status }, event_payload));
+                    self.events.queue.immediate_publisher().publish_immediate(
+                        events::Message::new(Status { event_type, status }, event_payload),
+                    );
                 }
             }
             CHANNEL_TYPE_DATA => {
@@ -896,10 +999,18 @@ where
     }
 
     fn has_credit(&self) -> bool {
-        self.sdpcm_seq != self.sdpcm_seq_max && self.sdpcm_seq_max.wrapping_sub(self.sdpcm_seq) & 0x80 == 0
+        self.sdpcm_seq != self.sdpcm_seq_max
+            && self.sdpcm_seq_max.wrapping_sub(self.sdpcm_seq) & 0x80 == 0
     }
 
-    async fn send_ioctl(&mut self, kind: IoctlType, cmd: Ioctl, iface: u32, data: &[u8], buf: &mut [u32; 512]) {
+    async fn send_ioctl(
+        &mut self,
+        kind: IoctlType,
+        cmd: Ioctl,
+        iface: u32,
+        data: &[u8],
+        buf: &mut [u32; 512],
+    ) {
         let buf8 = slice8_mut(buf);
 
         let total_len = SdpcmHeader::SIZE + CdcHeader::SIZE + data.len();
@@ -968,7 +1079,10 @@ where
 
         let base = core.base_addr();
         self.bus
-            .bp_write8(base + AI_IOCTRL_OFFSET, AI_IOCTRL_BIT_FGC | AI_IOCTRL_BIT_CLOCK_EN)
+            .bp_write8(
+                base + AI_IOCTRL_OFFSET,
+                AI_IOCTRL_BIT_FGC | AI_IOCTRL_BIT_CLOCK_EN,
+            )
             .await;
         let _ = self.bus.bp_read8(base + AI_IOCTRL_OFFSET).await;
 

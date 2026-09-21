@@ -125,6 +125,8 @@ pub struct JustOneBossGame {
     /// `filter_finished` frees up any newly-dead slots) until it
     /// succeeds; `None` means no retry is pending.
     pub pending_magic_tile: Option<i32>,
+    pub pending_sfx: Option<u8>,
+    pub pending_music: Option<i16>,
 }
 
 impl JustOneBossGame {
@@ -174,6 +176,8 @@ impl JustOneBossGame {
             core::ptr::addr_of_mut!((*destination).conjure_flowers_counter).write(1);
             core::ptr::addr_of_mut!((*destination).next_reflection_color).write(1);
             core::ptr::addr_of_mut!((*destination).pending_magic_tile).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
         }
     }
 
@@ -220,6 +224,8 @@ impl JustOneBossGame {
             conjure_flowers_counter: 1,
             next_reflection_color: 1,
             pending_magic_tile: None,
+            pending_sfx: None,
+            pending_music: None,
         }
     }
 

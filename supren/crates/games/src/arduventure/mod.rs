@@ -793,6 +793,35 @@ pub struct ArduventureGame {
 }
 
 impl ArduventureGame {
+    pub(crate) fn accepts_shared_menu_controls(&self) -> bool {
+        matches!(
+            self.game_state,
+            GameState::MenuIntro
+                | GameState::MenuMain
+                | GameState::MenuPlay
+                | GameState::MenuNew
+                | GameState::MenuSound
+                | GameState::MenuCredits
+                | GameState::ConfirmDeleteSave
+                | GameState::ConfirmQuit
+                | GameState::ConfirmExit
+                | GameState::GameInventory
+                | GameState::GameEquip
+                | GameState::GameStats
+                | GameState::GameOver
+                | GameState::GameItems
+                | GameState::GameWeapon
+                | GameState::GameArmor
+                | GameState::GameAmulet
+                | GameState::GameSave
+                | GameState::GameSound
+                | GameState::GameObjects
+                | GameState::GameShop
+                | GameState::GameInn
+                | GameState::BattleRewards
+        )
+    }
+
     /// Create a new game instance with default state.
     pub fn new() -> Self {
         Self {

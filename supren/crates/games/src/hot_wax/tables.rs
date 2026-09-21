@@ -84,7 +84,8 @@ pub struct CircleTables {
     /// centered at its own radius, the half-width at vertical offset
     /// `row` from the top (`row` in `0..=r`). Row 0 (radius-index 0) is
     /// unused padding — real radii start at 1, matching the source.
-    pub circles: [[i32; 33]; 33],
+    /// Half-widths are 0..=32; widen to i32 only for drawing arithmetic.
+    pub circles: [[u8; 33]; 33],
     /// `LIGHT0[i]` — brighten the *left* pixel of packed byte `i`.
     pub light0: [u8; 256],
     /// `LIGHT1[i]` — brighten the *right* pixel of packed byte `i`.
@@ -120,7 +121,7 @@ impl CircleTables {
     pub fn build(lit: &[u8; 16], fb: &mut super::screen::IndexedFb) -> Self {
         use super::screen::{HotWaxScreen, HotWaxState};
 
-        let mut circles = [[0i32; 33]; 33];
+        let mut circles = [[0u8; 33]; 33];
         let mut state = HotWaxState::new();
         static EMPTY_GFX: [u8; 8192] = [0u8; 8192];
         for r in 1..=32i32 {
@@ -130,7 +131,8 @@ impl CircleTables {
             for y in 0..=r {
                 for x in 0..=r {
                     if screen.pget(x, y) == 1 {
-                        circles[r as usize][(r - y) as usize] = r - x;
+                        // 0 <= r - x <= r <= 32: one byte is lossless.
+                        circles[r as usize][(r - y) as usize] = (r - x) as u8;
                         break;
                     }
                 }
@@ -494,7 +496,10 @@ mod tests {
             screen.circfill(r, r, r, 1);
             for offset in 0..=r {
                 let first = (0..=r).find(|&x| screen.pget(x, r - offset) == 1).unwrap();
-                assert_eq!(circles.circles[r as usize][offset as usize], r - first);
+                assert_eq!(
+                    i32::from(circles.circles[r as usize][offset as usize]),
+                    r - first
+                );
             }
         }
     }

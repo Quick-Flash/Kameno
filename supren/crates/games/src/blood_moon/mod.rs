@@ -29,7 +29,9 @@ pub mod state;
 pub mod world;
 
 use crate::host::{HostRequest, UpdateOutput};
+#[cfg(test)]
 use crate::input::ButtonAction;
+use crate::input::apply_raw_menu_overrides;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::plugin::GameControls;
 use game::{BloodMoonGame, BloodMoonSaveSlots};
@@ -101,40 +103,48 @@ impl BloodMoonLive {
     /// this port's own edge detection is the only edge detector now,
     /// instead of layering one edge detector's *lossy* output on top of
     /// another and hoping they stay in sync.
-    fn controls_to_bits(c: &GameControls) -> u8 {
+    fn controls_to_bits(c: &GameControls, menu_active: bool) -> u8 {
+        let mut raw = c.raw;
+        if menu_active {
+            apply_raw_menu_overrides(&mut raw, c.up, c.down, c.center, c.b, c.encoder);
+        }
         let mut b = 0u8;
-        if c.raw.left {
+        if raw.left {
             b |= 1 << 0;
         }
-        if c.raw.right {
+        if raw.right {
             b |= 1 << 1;
         }
-        if c.raw.up {
+        if raw.up {
             b |= 1 << 2;
         }
-        if c.raw.down {
+        if raw.down {
             b |= 1 << 3;
         }
-        if c.raw.a {
+        if raw.a {
             b |= 1 << 4;
         }
-        if c.raw.b {
+        if raw.b {
             b |= 1 << 5;
         }
-        if c.raw.start {
+        if raw.start {
             b |= 1 << 6;
         }
         b
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
             };
         }
-        let bits = Self::controls_to_bits(c);
+        let menu_active = matches!(
+            self.game.game_state,
+            game::GameState::Title { .. } | game::GameState::GameOver
+        );
+        let bits = Self::controls_to_bits(c, menu_active);
         self.game.btn_prev = self.game.btn_held;
         self.game.btn_held = bits;
         UpdateOutput {
@@ -184,6 +194,19 @@ impl BloodMoonLive {
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut screen = Pico8Screen::with_target(&mut self.pico8, target).with_gfx(data::GFX_DATA);
         draw::draw(&mut screen, &mut self.game);
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.game
+            .pending_music
+            .take()
+            .map(crate::plugin::GameAudioEvent::BloodMoonMusic)
+            .or_else(|| {
+                self.game
+                    .pending_sfx
+                    .take()
+                    .map(crate::plugin::GameAudioEvent::BloodMoonSfx)
+            })
     }
 }
 
@@ -448,6 +471,10 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
             crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
             crate::host::HostRequest::None => crate::plugin::GameRequest::None,
         }
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        BloodMoonLive::take_audio_event(self)
     }
 
     fn is_frozen(&self) -> bool {

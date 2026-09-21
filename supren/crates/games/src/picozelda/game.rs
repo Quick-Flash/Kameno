@@ -210,6 +210,7 @@ pub struct SwordData {
 #[derive(Clone)]
 pub struct PickupData {
     pub action: PickupAction,
+    pub sfx: u8,
 }
 
 /// What a pickup does when collected.
@@ -591,6 +592,7 @@ pub struct PicoZeldaGame {
     /// progress if `Some`. See [`Wipe`]'s doc comment for why this needs
     /// its own state instead of being a blocking call like the source.
     pub wipe: Option<Wipe>,
+    pub pending_sfx: Option<u8>,
 }
 
 /// `fancycls()`'s blocking `for y=0,3 do for x=0,16 do ... flip() end end`
@@ -692,6 +694,7 @@ impl PicoZeldaGame {
             start_py: 32.0,
             intro_step: 0,
             wipe: None,
+            pending_sfx: None,
         }
     }
 
@@ -702,6 +705,7 @@ impl PicoZeldaGame {
     /// Begin a [`Wipe`] instead of applying `action`'s transition
     /// immediately — see [`Wipe`]'s doc comment for why.
     pub(super) fn start_wipe(&mut self, action: WipeAction) {
+        self.pending_sfx = Some(17);
         self.wipe = Some(Wipe { step: 0, action });
     }
 
@@ -1161,6 +1165,7 @@ impl PicoZeldaGame {
                     p.vsp = 1.0;
                 }
             }
+            self.pending_sfx = Some(2);
             return true;
         }
         false
@@ -1226,6 +1231,7 @@ impl PicoZeldaGame {
                         en.vsp = 1.0;
                     }
                 }
+                self.pending_sfx = Some(6);
                 return Some(i);
             }
         }

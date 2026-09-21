@@ -79,6 +79,7 @@ pub static MAP_DATA: &[u8; 8192] = include_bytes!("data/map.bin");
 /// interact-trigger (pushable rock / keydoor / NPC), bit 7 = animated
 /// hflip.
 pub static TILE_FLAGS: &[u8; 256] = include_bytes!("data/tile_flags.bin");
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
 
 // ── Dimensions ─────────────────────────────────────────────────────────
 

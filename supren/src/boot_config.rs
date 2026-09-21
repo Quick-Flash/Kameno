@@ -136,7 +136,7 @@ pub async fn write_boot_mode(
 
 /// Called after any Set/SetMultiple: syncs boot config region if preset changed.
 pub async fn sync_boot_config_if_needed() {
-    let preset = crate::boards::get_cached_global_settings().overclock_preset;
+    let preset = crate::board_settings::get_cached_global_settings().overclock_preset;
     let current = read_boot_config_raw();
     if current.matches_preset(preset) {
         return;

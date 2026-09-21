@@ -15,8 +15,8 @@ use supren_protocol::{EntityValue, ProtocolSettings};
 //                 = 8 fields
 // active_profile/profiles index now lives in _SelectionState (auto-generated).
 const GS_COUNT: usize = 8;
-// Profile: name, counter = 2 fields
-const PROFILE_COUNT: usize = 2;
+// Profile: name, counter, four trim offsets = 6 fields
+const PROFILE_COUNT: usize = 6;
 // _SelectionState: profiles = 1 field
 const SELECTION_COUNT: usize = 1;
 

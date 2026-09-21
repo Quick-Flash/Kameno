@@ -8,8 +8,8 @@
 
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
-use crate::plugin::{CoreGame, GameControls};
 use crate::pico8::renderer::{Pico8Screen, ScreenTarget};
+use crate::plugin::{CoreGame, GameControls};
 
 use super::MarioGame;
 
@@ -35,7 +35,10 @@ impl MarioLive {
     pub fn new(now_ms: u64, _persisted: &MarioPersisted) -> Self {
         let mut game = MarioGame::new(now_ms as u32);
         game.game_init();
-        Self { game, paused: false }
+        Self {
+            game,
+            paused: false,
+        }
     }
 
     // ── Queries ───────────────────────────────────────────────────────
@@ -57,20 +60,29 @@ impl MarioLive {
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if self.paused {
             let request = self.input_pause(c);
-            return UpdateOutput { redraw: true, request };
+            return UpdateOutput {
+                redraw: true,
+                request,
+            };
         }
 
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.paused = true;
-            return UpdateOutput { redraw: true, request: HostRequest::None };
+            return UpdateOutput {
+                redraw: true,
+                request: HostRequest::None,
+            };
         }
 
         let (changed, _) = CoreGame::handle_input(&mut self.game, c);
-        UpdateOutput { redraw: changed, request: HostRequest::None }
+        UpdateOutput {
+            redraw: changed,
+            request: HostRequest::None,
+        }
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        if c.back == ButtonAction::Pressed || c.start == ButtonAction::Pressed {
+        if c.cancel_pressed() || c.pause_pressed() {
             self.paused = false;
         } else if c.b == ButtonAction::Pressed {
             return HostRequest::Quit;
@@ -98,8 +110,8 @@ impl MarioLive {
 
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut pico8 = self.game.pico8;
-        let mut screen = Pico8Screen::with_target(&mut pico8, target)
-            .with_gfx(crate::mario::data::GFX_DATA);
+        let mut screen =
+            Pico8Screen::with_target(&mut pico8, target).with_gfx(crate::mario::data::GFX_DATA);
         self.game.draw(&mut screen);
         self.game.pico8 = pico8;
     }
@@ -196,7 +208,10 @@ impl crate::plugin::GamePlugin for MarioLive {
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
-        Some((geo.origin_y.max(0), (geo.origin_y + geo.scaled_h).min(display_h)))
+        Some((
+            geo.origin_y.max(0),
+            (geo.origin_y + geo.scaled_h).min(display_h),
+        ))
     }
 
     // See arduventure/session.rs's `draw_raw` doc comment.

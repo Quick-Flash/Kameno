@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::EncoderAction;
-use crate::io::{ButtonAction, UIControls};
+use crate::io::{
+    ButtonAction, UIControls, is_menu_cancel, is_menu_confirm, is_menu_next, is_menu_previous,
+    is_system_menu_open,
+};
 use embassy_time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -15,6 +17,7 @@ pub enum MenuState {
     ButtonCalibration,
     StickCalibration,
     RawInputs,
+    HidOutputs,
     StickInputs,
     Settings,
     SettingsGroup(u8),
@@ -27,8 +30,7 @@ pub enum MenuState {
     /// pause, scores, and initials entry internally (see `GamesHost`), so
     /// this is the only games-related page the app-wide nav system needs.
     GamePlay,
-    /// Music list — currently just "Shuffle Play" (random track from the SD
-    /// card's `/MUSIC` folder) + "Back".
+    /// Music browser and now-playing controls for `/MUSIC`.
     Music,
 }
 
@@ -40,6 +42,7 @@ impl MenuState {
             MenuState::ButtonCalibration => 2,
             MenuState::StickCalibration => 11,
             MenuState::RawInputs => 9,
+            MenuState::HidOutputs => 13,
             MenuState::StickInputs => 10,
             MenuState::Settings => 3,
             MenuState::SettingsGroup(g) => 0x0100 | g as u16,
@@ -129,19 +132,11 @@ pub enum MenuAction {
 }
 
 fn encoder_direction(controls: UIControls) -> MenuAction {
-    if controls.up == ButtonAction::Pressed
-        || controls.up == ButtonAction::Held
-        || controls.up == ButtonAction::HeldRepeating
-        || controls.encoder == EncoderAction::ClockwiseDetent
-    {
+    if is_menu_previous(controls.up, controls.encoder) {
         MenuAction::FocusPrev
-    } else if controls.down == ButtonAction::Pressed
-        || controls.down == ButtonAction::Held
-        || controls.down == ButtonAction::HeldRepeating
-        || controls.encoder == EncoderAction::CounterClockwiseDetent
-    {
+    } else if is_menu_next(controls.down, controls.encoder) {
         MenuAction::FocusNext
-    } else if controls.center == ButtonAction::Pressed || controls.b == ButtonAction::Pressed {
+    } else if is_menu_confirm(controls.center, controls.b) {
         MenuAction::FocusTrigger
     } else {
         MenuAction::None
@@ -164,7 +159,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
     // Back for Left once here covers every arm instead of duplicating the
     // check per arm.
     let ui_controls = UIControls {
-        left: if ui_controls.back == ButtonAction::Pressed {
+        left: if is_menu_cancel(ui_controls.back) {
             ButtonAction::Pressed
         } else {
             ButtonAction::None
@@ -187,9 +182,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 MenuAction::None
             } else if ui_controls.right == ButtonAction::Held {
                 MenuAction::OpenProfileSelect
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -199,9 +192,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::SettingsGroup(_) => {
             if ui_controls.left == ButtonAction::Pressed {
                 MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -211,9 +202,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::ProfileSelect => {
             if ui_controls.left == ButtonAction::Pressed {
                 MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -223,9 +212,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         MenuState::MainMenu => {
             if ui_controls.right == ButtonAction::Held {
                 MenuAction::OpenProfileSelect
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -236,9 +223,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::Menu);
                 MenuAction::None
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -251,9 +236,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 // (leave the NowPlaying sub-view, or leave the page) — it
                 // needs to see this as an action, not a direct page jump.
                 MenuAction::MenuBack
-            } else if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {
@@ -273,9 +256,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
         // the wizard on the very input it's there to relearn. Nothing left
         // to special-case here for either.
         _ => {
-            if ui_controls.center == ButtonAction::Held
-                || ui_controls.start == ButtonAction::Pressed
-            {
+            if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None
             } else {

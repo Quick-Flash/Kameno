@@ -12,6 +12,7 @@ pub mod data;
 pub mod game;
 
 use crate::input::ButtonAction;
+use crate::input::apply_raw_menu_overrides;
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_cos, p8_flr_i, p8_sin};
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget, strip_screen_target};
@@ -472,10 +473,14 @@ impl GamePlugin for CursedFlailLive {
         c: &GameControls,
         _data: &mut GameData<Self>,
     ) -> (bool, GameRequest) {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return (false, GameRequest::Quit);
         }
-        self.controls = *c;
+        let mut mapped = *c;
+        if self.game.show_title {
+            apply_raw_menu_overrides(&mut mapped.raw, c.up, c.down, c.center, c.b, c.encoder);
+        }
+        self.controls = mapped;
         (true, GameRequest::None)
     }
 
@@ -495,6 +500,19 @@ impl GamePlugin for CursedFlailLive {
         }
         self.next_tick_ms = Some(deadline);
         GameRequest::None
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.game
+            .pending_music
+            .take()
+            .map(crate::plugin::GameAudioEvent::CursedFlailMusic)
+            .or_else(|| {
+                self.game
+                    .pending_sfx
+                    .take()
+                    .map(crate::plugin::GameAudioEvent::CursedFlailSfx)
+            })
     }
 
     fn is_frozen(&self) -> bool {

@@ -12,6 +12,7 @@ use heapless::String;
 use lcd_async::raw_framebuf::RawFrameBuf;
 use multi_mono_font::MultiMonoTextStyle;
 
+use crate::io::Active;
 use crate::ui::calibration::CalibrationWizard;
 use crate::ui::display::{
     ACCENT_TITLE, BODY_FONT, DISPLAY_WIDTH, RawPixelBytes, TITLE_FONT, TOKYO_BG, TOKYO_FG,
@@ -95,8 +96,8 @@ fn render_strip_inner<D>(
     let mut body: String<256> = String::new();
 
     if w.settling {
-        let _ = writeln!(body, "DON'T PRESS");
-        let _ = writeln!(body, "ANYTHING");
+        let _ = writeln!(body, "SET DEFAULT SWITCHES");
+        let _ = writeln!(body, "RELEASE INPUTS");
         let _ = writeln!(body);
         let _ = writeln!(body, "Learning");
         let _ = writeln!(body, "resting state");
@@ -108,6 +109,23 @@ fn render_strip_inner<D>(
         let (action, name) = w.step.prompt();
         let _ = writeln!(body, "{action}");
         let _ = writeln!(body, "{name}");
+        if let Some(count) = w.selected_switch_count() {
+            let _ = writeln!(body);
+            let _ = writeln!(body, "COUNT {count}");
+        }
+        if let Some(input) = w.last_detected() {
+            let polarity = match input.active {
+                Active::Low => "LOW",
+                Active::High => "HIGH",
+            };
+            let _ = writeln!(body);
+            let _ = writeln!(body, "LAST PIN {} {polarity}", input.pin);
+        }
+        if w.can_restart() {
+            let _ = writeln!(body);
+            let _ = writeln!(body, "HOLD START + BACK");
+            let _ = writeln!(body, "TO RESTART");
+        }
     }
 
     // Draw body text line by line (centered). BODY_FONT is FONT_6X10, 10px high.

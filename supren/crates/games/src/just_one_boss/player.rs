@@ -191,6 +191,11 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
         }
     }
 
+    let had_step = game
+        .entities
+        .get(player_idx)
+        .is_some_and(|e| pd_ref(e).step_dir.is_some());
+
     // Check inputs
     {
         let e = game.entities.get_mut(player_idx).unwrap();
@@ -213,6 +218,18 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
         }
     }
 
+    let started_tutorial_step = !had_step
+        && game
+            .entities
+            .get(player_idx)
+            .is_some_and(|e| pd_ref(e).step_dir.is_some())
+        && game.boss.is_none()
+        && game.boss_phase <= 0
+        && game.get_boss_health() <= 0;
+    if started_tutorial_step {
+        game.pending_sfx = Some(29);
+    }
+
     // Save previous position, apply movement
     let (col, prev_col, prev_row) = {
         let e = game.entities.get_mut(player_idx).unwrap();
@@ -233,9 +250,9 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
             if pc != col || pr != row {
                 // Teeter off edge
                 if !(1..=8).contains(&col) || !(1..=5).contains(&row) {
-                    // sfx(19,3) -- player teeter
                     player_undo_step(e);
                     pd_mut(e).teeter_frames = 11;
+                    game.pending_sfx = Some(19);
                 }
             }
             (e.col(), pc, pr)
@@ -271,6 +288,7 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
                 player_bump(e)
             };
             game.freeze_and_shake_screen(freeze, shake);
+            game.pending_sfx = Some(20);
 
             // Bump the occupant
             if let Some(occ) = occupant {
@@ -428,7 +446,7 @@ pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
         return false;
     }
 
-    // sfx(17,0) -- player hurt
+    game.pending_sfx = Some(17);
     game.freeze_and_shake_screen(6, 10);
 
     // Set player invincibility and stun
@@ -492,7 +510,7 @@ pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
         let figment_idx = game.entities.spawn(figment);
         game.player_figment = figment_idx;
 
-        // music(-1) — stop music
+        game.pending_music = Some(-1);
 
         // Spawn game_over_screen (entity 9)
         let gos = Entity::new(

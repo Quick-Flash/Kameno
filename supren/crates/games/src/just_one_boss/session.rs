@@ -148,7 +148,7 @@ impl JustOneBossLive {
     }
 
     fn input_play(&mut self, c: &GameControls) -> (bool, HostRequest) {
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.paused = true;
             self.game.is_paused = true;
             return (true, HostRequest::None);
@@ -162,7 +162,7 @@ impl JustOneBossLive {
     /// title-screen handling (see `supporting_entities::on_activated`)
     /// never fires while this is active — no double-handling.
     fn input_title_menu(&mut self, c: &GameControls) -> HostRequest {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             if self.showing_scores {
                 self.showing_scores = false;
             } else {
@@ -172,7 +172,7 @@ impl JustOneBossLive {
         }
 
         if self.showing_scores {
-            if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            if c.confirm_pressed() {
                 self.showing_scores = false;
             }
             return HostRequest::None;
@@ -197,7 +197,7 @@ impl JustOneBossLive {
             _ => {}
         }
 
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match item {
                 TitleMenuItem::Start => self.activate_title_start(),
                 TitleMenuItem::Scores => self.showing_scores = true,
@@ -230,7 +230,7 @@ impl JustOneBossLive {
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        if c.back == ButtonAction::Pressed || c.start == ButtonAction::Pressed {
+        if c.cancel_pressed() || c.pause_pressed() {
             self.paused = false;
             self.game.is_paused = false;
             return HostRequest::None;
@@ -270,6 +270,19 @@ impl JustOneBossLive {
             }
         }
         HostRequest::None
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.game
+            .pending_music
+            .take()
+            .map(crate::plugin::GameAudioEvent::JustOneBossMusic)
+            .or_else(|| {
+                self.game
+                    .pending_sfx
+                    .take()
+                    .map(crate::plugin::GameAudioEvent::JustOneBossSfx)
+            })
     }
 }
 
@@ -378,6 +391,10 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
             HostRequest::Quit => crate::plugin::GameRequest::Quit,
             HostRequest::None => crate::plugin::GameRequest::None,
         }
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        JustOneBossLive::take_audio_event(self)
     }
 
     fn is_frozen(&self) -> bool {

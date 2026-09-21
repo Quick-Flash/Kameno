@@ -14,7 +14,6 @@
 //! persisted data (Celeste always starts at its own title screen).
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
-use crate::input::ButtonAction;
 use crate::plugin::{CoreGame, GameControls, GameRequest, SaveUiMode};
 
 use crate::pico8::renderer::{Pico8Screen, Pico8State};
@@ -117,7 +116,7 @@ impl CelesteLive {
 
     #[inline(never)]
     fn input_play(&mut self, c: &GameControls) -> (bool, HostRequest) {
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.paused = true;
             return (true, HostRequest::None);
         }
@@ -152,7 +151,7 @@ impl CelesteLive {
 
     #[inline(never)]
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             self.paused = false;
             return HostRequest::None;
         }
@@ -181,19 +180,19 @@ impl CelesteLive {
         let Some(mode) = self.game.save_ui else {
             return HostRequest::None;
         };
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             self.game.save_ui = None;
             return HostRequest::None;
         }
-        if c.up == ButtonAction::Pressed || c.up == ButtonAction::HeldRepeating {
+        if c.menu_previous() {
             self.game.save_sel = (self.game.save_sel + SAVE_SLOTS - 1) % SAVE_SLOTS;
             return HostRequest::None;
         }
-        if c.down == ButtonAction::Pressed || c.down == ButtonAction::HeldRepeating {
+        if c.menu_next() {
             self.game.save_sel = (self.game.save_sel + 1) % SAVE_SLOTS;
             return HostRequest::None;
         }
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match mode {
                 SaveUiMode::Save => {
                     p.saves.val.slots[self.game.save_sel] = Some(self.game.checkpoint());

@@ -45,6 +45,10 @@ pub static TILE_FLAGS: &[u8; 128] = include_bytes!("data/tile_flags.bin");
 /// 128×64 tilemap — one byte per tile, row-major. Rooms are 16×16 tiles;
 /// room (rx, ry) starts at tile (rx*16, ry*16) — 8 rooms wide × 4 tall.
 pub static TILEMAP_DATA: &[u8; 8192] = include_bytes!("data/tilemap.bin");
+/// Raw PICO-8 SFX bank. Stays in flash; decoder reads one note at a time.
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
+pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
+/// Raw PICO-8 SFX bank. Stays in flash; decoder reads one note at a time.
 
 // ── Dimensions ─────────────────────────────────────────────────────────
 

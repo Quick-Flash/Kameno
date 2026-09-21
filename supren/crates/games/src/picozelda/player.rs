@@ -86,6 +86,7 @@ impl PicoZeldaGame {
             let is_water_with_flips = curs == 21 && self.save.has_flips != 0;
             if !is_water_with_flips {
                 e.hp -= 1;
+                self.pending_sfx = Some(10);
                 e.state = 6;
                 e.timer = 8.0;
             }
@@ -128,6 +129,7 @@ impl PicoZeldaGame {
         if e.z <= 0.0 {
             e.z = 0.0;
             e.state = 0;
+            self.pending_sfx = Some(1);
         }
     }
 
@@ -234,6 +236,7 @@ impl PicoZeldaGame {
                 p.jsp = 2.0;
             }
             e.state = 2;
+            self.pending_sfx = Some(0);
         }
     }
 

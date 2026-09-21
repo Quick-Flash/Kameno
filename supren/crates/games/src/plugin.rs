@@ -18,7 +18,10 @@
 //! scores, and save data — one instance per game in `PersistedGames`.
 
 use crate::GameId;
-use crate::input::{ButtonAction, EncoderAction, RawButtons};
+use crate::input::{
+    ButtonAction, EncoderAction, RawButtons, is_game_pause, is_menu_cancel, is_menu_confirm,
+    is_menu_next, is_menu_previous,
+};
 use crate::scores::ScoreEntry;
 
 /// Storage for a session initialized after its enum variant reaches final
@@ -97,6 +100,33 @@ pub struct GameControls {
     pub now_ms: u64,
 }
 
+impl GameControls {
+    /// Shared menu contract: Up/CCW moves toward earlier item; Down/CW moves
+    /// toward later item. Held d-pad input repeats through a list.
+    pub fn menu_previous(self) -> bool {
+        is_menu_previous(self.up, self.encoder)
+    }
+
+    pub fn menu_next(self) -> bool {
+        is_menu_next(self.down, self.encoder)
+    }
+
+    /// Shared menu confirm control.
+    pub fn confirm_pressed(self) -> bool {
+        is_menu_confirm(self.center, self.b)
+    }
+
+    /// Shared cancel/back control.
+    pub fn cancel_pressed(self) -> bool {
+        is_menu_cancel(self.back)
+    }
+
+    /// Shared gameplay pause control.
+    pub fn pause_pressed(self) -> bool {
+        is_game_pause(self.start)
+    }
+}
+
 /// What a game needs from the framework to create a session.
 #[derive(Copy, Clone)]
 pub struct SessionContext {
@@ -132,6 +162,34 @@ pub enum GameRequest {
     /// this is purely the interface, treated as a no-op by the framework
     /// until real audio lands. Lets game code be written against it now.
     PlaySound(u16),
+}
+
+/// One short audio event emitted by an active game.
+///
+/// Events cross the games/firmware boundary after simulation, never from a
+/// draw call. The firmware decides how to render and mix them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GameAudioEvent {
+    /// Active game ended. Stop its generated voices without affecting SD
+    /// music playback.
+    StopGameAudio,
+    CryomancerSfx(u8),
+    CryomancerMusic {
+        track: i16,
+        fade: i16,
+        mask: i16,
+    },
+    FissureBladeSfx(u8),
+    FissureBladeMusic(i16),
+    HotWaxSfx(u8),
+    HotWaxMusic(i16),
+    JustOneBossSfx(u8),
+    JustOneBossMusic(i16),
+    CursedFlailSfx(u8),
+    CursedFlailMusic(i16),
+    PicoZeldaSfx(u8),
+    BloodMoonSfx(u8),
+    BloodMoonMusic(i16),
 }
 
 /// Which save-slot flow the save-slot picker overlay is showing — reached
@@ -459,6 +517,12 @@ pub trait GamePlugin: Sized {
     /// Advance time-based state for the current frame.
     fn tick(&mut self, now_ms: u64, data: &mut GameData<Self>) -> GameRequest;
 
+    /// Drains one audio event produced by simulation. Called until empty once
+    /// per UI frame, before strip rendering begins.
+    fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        None
+    }
+
     /// True when the session is in a frozen end-state (game over, sprint
     /// complete, etc.) and awaiting a post-game action from the player.
     fn is_frozen(&self) -> bool;
@@ -532,6 +596,28 @@ mod session_storage_tests {
     extern crate std;
     use super::*;
     use core::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn shared_menu_controls_match_firmware_navigation() {
+        let clockwise = GameControls {
+            encoder: EncoderAction::ClockwiseDetent,
+            ..GameControls::default()
+        };
+        assert!(clockwise.menu_next());
+        assert!(!clockwise.menu_previous());
+
+        let confirm = GameControls {
+            center: ButtonAction::Pressed,
+            ..GameControls::default()
+        };
+        assert!(confirm.confirm_pressed());
+
+        let cancel = GameControls {
+            back: ButtonAction::Pressed,
+            ..GameControls::default()
+        };
+        assert!(cancel.cancel_pressed());
+    }
 
     struct Tracked(&'static AtomicU32);
     impl Drop for Tracked {

@@ -4,7 +4,6 @@
 
 //! Wrapping menu-cursor driven by buttons or rotary encoder.
 
-use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::GameControls;
 
 /// Single wrapping cursor for any fixed-size list.
@@ -41,14 +40,14 @@ impl MenuNav {
         if count == 0 {
             return false;
         }
-        if c.up == ButtonAction::Pressed || c.encoder == EncoderAction::CounterClockwiseDetent {
+        if c.menu_previous() {
             self.sel = if self.sel == 0 {
                 count - 1
             } else {
                 self.sel - 1
             };
             true
-        } else if c.down == ButtonAction::Pressed || c.encoder == EncoderAction::ClockwiseDetent {
+        } else if c.menu_next() {
             self.sel = (self.sel + 1) % count;
             true
         } else {

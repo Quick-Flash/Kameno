@@ -26,6 +26,10 @@ use super::game::{EntityKind, EntityTyp};
 use super::player::{self, TileEffect};
 use super::world::{self, SecretEffect};
 
+// SFX 15 has 32 notes at 13 PICO-8 ticks each. The source keeps attempting
+// SFX 0 until this sound ends; at the game's 60 Hz update rate that is 208 frames.
+const BOSS_DEATH_SFX_TICKS: u8 = 208;
+
 const TRANSITION_STEPS: i32 = 16;
 /// `boss_cut()`'s `for i=0,12 do` (`blood_moon.p8:1559`) — 13 iterations.
 const BOSS_CUT_STEPS: i32 = 13;
@@ -42,6 +46,10 @@ const ITEM_FANFARE_FRAMES: i32 = 45;
 /// corresponds to a *different* top-level function the source calls
 /// instead of `_update60` while a blocking loop is in progress.
 pub fn game_update(game: &mut BloodMoonGame) {
+    if game.boss_death_sfx_ticks > 0 && game.pending_sfx.is_none() {
+        game.pending_sfx = Some(0);
+        game.boss_death_sfx_ticks -= 1;
+    }
     game.an += 1;
     if game.an > 20 {
         game.an = 0;
@@ -121,6 +129,7 @@ fn full_reset(game: &mut BloodMoonGame) {
 #[inline(never)]
 fn title_update(game: &mut BloodMoonGame, aty: i32, x_hold: i32) {
     let x_hold = if game.btn(4) { x_hold + 1 } else { 0 };
+    let previous_aty = aty;
     let mut aty = aty;
     if game.btnp(3) {
         aty += 1;
@@ -129,8 +138,12 @@ fn title_update(game: &mut BloodMoonGame, aty: i32, x_hold: i32) {
         aty -= 1;
     }
     aty = aty.clamp(0, 2);
+    if aty != previous_aty {
+        game.pending_sfx = Some(8);
+    }
 
     if x_hold == 60 || game.btnp(5) {
+        game.pending_sfx = Some(1);
         let empty = !game.slots.slots[aty as usize]
             .map(|s| s.has_save())
             .unwrap_or(false);
@@ -189,6 +202,9 @@ fn cutscene_update(game: &mut BloodMoonGame, kind: CutsceneKind, word_idx: i32) 
 // See `title_update`'s doc comment.
 #[inline(never)]
 fn transition_out_update(game: &mut BloodMoonGame, step: i32, next: TransitionOutNext) {
+    if step == 0 {
+        game.pending_music = Some(-1);
+    }
     let advanced = step + 1;
     if advanced < TRANSITION_STEPS {
         game.game_state = GameState::TransitionOut {
@@ -261,6 +277,7 @@ fn boot_active_slot(game: &mut BloodMoonGame) {
     let Some(slot) = game.active_slot else { return };
     let save = game.slots.slots[slot].unwrap_or_default();
     game.load_save_fields(&save);
+    game.pending_music = Some(game.room_music());
     // `an = 0` (`blood_moon.p8:66`) -- the water-tile-flip/shadow-blink
     // animation counter, explicitly reset as part of the boot sequence
     // (it may already be nonzero from having incremented all through
@@ -322,7 +339,9 @@ fn finish_boot_after_secret(game: &mut BloodMoonGame) {
 /// returns (`blood_moon.p8:355`).
 fn finish_door_arrival(game: &mut BloodMoonGame) {
     world::load_objs(game);
+    game.pending_music = Some(game.room_music());
     game.game_state = GameState::Playing;
+    game.pending_music = Some(game.room_music());
 }
 
 /// `_update60`'s room-transition branch's own remaining statements
@@ -469,6 +488,7 @@ fn scrolling_update(game: &mut BloodMoonGame, ox: i32, oy: i32, ox2: i32, oy2: i
 // See `title_update`'s doc comment.
 #[inline(never)]
 fn pause_update(game: &mut BloodMoonGame) {
+    let previous_item = game.i_ch;
     if game.btnp(1) {
         game.i_ch += 1;
     }
@@ -476,6 +496,9 @@ fn pause_update(game: &mut BloodMoonGame) {
         game.i_ch -= 1;
     }
     game.i_ch = game.i_ch.clamp(1, 6);
+    if game.i_ch != previous_item {
+        game.pending_sfx = Some(8);
+    }
     if game.btnp(6) {
         game.game_state = GameState::Playing;
     }
@@ -486,6 +509,9 @@ fn pause_update(game: &mut BloodMoonGame) {
 // See `title_update`'s doc comment.
 #[inline(never)]
 fn game_over_update(game: &mut BloodMoonGame) {
+    if game.pending_music.is_none() {
+        game.pending_music = Some(63);
+    }
     if game.btn(5) {
         full_reset(game);
     }
@@ -504,6 +530,7 @@ fn boss_cut_update(
 ) {
     if step == 0 {
         bosses::lock_boss(game);
+        game.pending_music = Some(-1);
     }
     if let Some(p) = game.pl_mut() {
         p.y -= 1.0;
@@ -523,6 +550,7 @@ fn boss_cut_update(
     }
     game.boss_pickup_n = pickup_n;
     spawn_boss_set(game, boss, pickup_n);
+    game.pending_music = Some(52);
     match resume {
         BossCutResume::BootRemainder => finish_boot_after_secret(game),
         BossCutResume::ScrollArrivalRemainder => finish_scroll_arrival(game),
@@ -569,6 +597,9 @@ fn item_fanfare_update(
     pickup_idx: usize,
     resume: ItemFanfareResume,
 ) {
+    if step == 0 {
+        game.pending_music = Some(0);
+    }
     let advanced = step + 1;
     if advanced < ITEM_FANFARE_FRAMES {
         game.game_state = GameState::ItemFanfare {
@@ -587,8 +618,12 @@ fn item_fanfare_update(
     }
     game.entities.remove(pickup_idx);
     match resume {
-        ItemFanfareResume::Playing => game.game_state = GameState::Playing,
+        ItemFanfareResume::Playing => {
+            game.game_state = GameState::Playing;
+            game.pending_music = Some(game.room_music());
+        }
         ItemFanfareResume::Outro => {
+            game.pending_music = Some(36);
             game.game_state = GameState::Cutscene {
                 kind: CutsceneKind::Outro,
                 word_idx: 0,
@@ -676,6 +711,7 @@ fn apply_tile_effect(game: &mut BloodMoonGame, effect: TileEffect) {
     match effect {
         TileEffect::None => {}
         TileEffect::DoorTeleport => {
+            game.pending_sfx = Some(6);
             game.game_state = GameState::TransitionOut {
                 step: 0,
                 next: TransitionOutNext::DoorTeleport,
@@ -695,6 +731,7 @@ fn apply_tile_effect(game: &mut BloodMoonGame, effect: TileEffect) {
                 p.hsp = 0.0;
                 p.vsp = 0.0;
             }
+            game.pending_sfx = Some(3);
         }
     }
 }
@@ -779,6 +816,9 @@ fn update_all_entities(game: &mut BloodMoonGame) -> bool {
                 if !result.alive {
                     game.entities.remove(idx);
                     if let Some(pickup_n) = result.defeated {
+                        game.pending_sfx = Some(15);
+                        game.pending_music = Some(-1);
+                        game.boss_death_sfx_ticks = BOSS_DEATH_SFX_TICKS;
                         let _ = game.entities.add(entities::pickup(64.0, 56.0, pickup_n));
                     }
                 }
@@ -853,6 +893,7 @@ fn update_all_entities(game: &mut BloodMoonGame) -> bool {
             }
             EntityKind::Interactable { .. } => {
                 if world::update_interactable(game, idx) {
+                    game.pending_sfx = Some(11);
                     game.save_exit = true;
                 }
             }

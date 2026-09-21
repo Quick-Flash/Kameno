@@ -175,6 +175,7 @@ fn des_tile(game: &mut BloodMoonGame, e: &Entity) {
         let (tx, ty) = (libm::floorf(px / 8.0) as i32, libm::floorf(py / 8.0) as i32);
         if game.fget_at(tx, ty, 4) {
             game.mset(tx, ty, 1);
+            game.pending_sfx = Some(5);
         }
     }
 }
@@ -282,6 +283,7 @@ pub fn update_bomb(game: &mut BloodMoonGame, idx: usize) -> bool {
     e.s_time -= 1.0;
     let expired = e.s_time < 1.0;
     if expired {
+        game.pending_sfx = Some(4);
         let (x, y) = (e.x, e.y);
         for i in 0..3i32 {
             for j in 0..3i32 {
@@ -634,6 +636,7 @@ pub fn update_enemy(game: &mut BloodMoonGame, idx: usize) -> bool {
         }
         if let Some((hx, hy, hlv)) = hit {
             damage(&mut e, hx, hy, hlv);
+            game.pending_sfx = Some(e.hsf.max(0) as u8);
         }
     }
 
@@ -736,6 +739,7 @@ pub fn update_pickup(game: &mut BloodMoonGame, idx: usize) -> (bool, PickupResul
         && box_col(&e, p)
     {
         collected = true;
+        game.pending_sfx = Some(10);
         if n == 1 {
             game.mhp += 1;
             let mhp = game.mhp;

@@ -325,6 +325,7 @@ fn ps_update(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
             e.z += jsp;
             if e.z <= 0.0 {
                 e.state = 1;
+                game.pending_sfx = Some(9);
             }
         }
         _ => r_to_id(e),
@@ -365,6 +366,7 @@ fn ch_tab(game: &mut BloodMoonGame, e: &mut Entity, new_state: i32) {
             e.typ = EntityTyp::Player;
         }
         2 => {
+            game.pending_sfx = Some(2);
             let (offx, offy) = base_it_st(e);
             let s = entities::sword(e.x + offx, e.y + offy, 112, e.dir, e.lv, e.s_time, 0);
             let _ = game.entities.add(s);
@@ -394,6 +396,7 @@ fn ch_tab(game: &mut BloodMoonGame, e: &mut Entity, new_state: i32) {
             game.arrows -= 1;
         }
         6 if !game.flame => {
+            game.pending_sfx = Some(29);
             let (offx, offy) = base_it_st(e);
             let mut p =
                 entities::projectile(e.x + offx, e.y + offy, 0, e.dir, e.lv, 10.0, 1, None, 0);
@@ -418,6 +421,7 @@ fn ch_tab(game: &mut BloodMoonGame, e: &mut Entity, new_state: i32) {
             game.flame = true;
         }
         7 => {
+            game.pending_sfx = Some(29);
             let (offx, offy) = base_it_st(e);
             let p = entities::projectile(
                 e.x + offx,
@@ -433,10 +437,12 @@ fn ch_tab(game: &mut BloodMoonGame, e: &mut Entity, new_state: i32) {
             let _ = game.entities.add(p);
         }
         8 => {
+            game.pending_sfx = Some(7);
             e.set_jsp(3.0);
             e.typ = EntityTyp::Jump;
         }
         9 => {
+            game.pending_sfx = Some(12);
             let (offx, offy) = base_it_st(e);
             e.hsp = offx / 8.0;
             e.vsp = offy / 8.0;
@@ -512,6 +518,7 @@ pub fn update_player(
         }
         if let Some((hx, hy, hlv)) = hit {
             damage(&mut e, hx, hy, hlv);
+            game.pending_sfx = Some(e.hsf.max(0) as u8);
         }
     }
 

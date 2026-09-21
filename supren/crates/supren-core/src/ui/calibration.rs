@@ -2,7 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::io::{Active, EncoderConfig, InputConfig, StickCalibration, UIButtonsConfig};
+use crate::io::{
+    Active, EncoderConfig, InputConfig, StickCalibration, ThreePosSwitchConfig, TrimButtonsConfig,
+    TwoPosSwitchConfig, UIButtonsConfig,
+};
 
 /// Wall-clock settling duration before detection begins.
 /// During this time the wizard observes the resting pin state so it can
@@ -10,9 +13,12 @@ use crate::io::{Active, EncoderConfig, InputConfig, StickCalibration, UIButtonsC
 /// frame-based) so it completes on schedule regardless of how often — or
 /// whether — the wizard is fed samples while idle.
 const SETTLE_MS: u64 = 2000;
-const STICK_STABLE_MS: u64 = 1000;
+// Give operator time to release controls and let sticks return to rest before
+// accepting center or endpoint samples.
+const STICK_STABLE_MS: u64 = 2000;
 const STICK_STABLE_COUNTS: u16 = 24;
 const STICK_ENDPOINT_COUNTS: u16 = 256;
+const RESTART_HOLD_MS: u64 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CalibrationStep {
@@ -29,6 +35,28 @@ pub enum CalibrationStep {
     ButtonBack,
     EncoderA,
     EncoderB,
+    TwoPosCount,
+    ThreePosCount,
+    TrimRollUp,
+    TrimRollDown,
+    TrimPitchUp,
+    TrimPitchDown,
+    TrimYawUp,
+    TrimYawDown,
+    TrimThrottleUp,
+    TrimThrottleDown,
+    TwoPos0,
+    TwoPos1,
+    TwoPos2,
+    TwoPos3,
+    ThreePos0Low,
+    ThreePos0High,
+    ThreePos1Low,
+    ThreePos1High,
+    ThreePos2Low,
+    ThreePos2High,
+    ThreePos3Low,
+    ThreePos3High,
     StickCenter,
     Stick0Min,
     Stick0Max,
@@ -49,7 +77,7 @@ pub enum CalibrationMode {
 }
 
 impl CalibrationStep {
-    pub const TOTAL: u8 = 22;
+    pub const TOTAL: u8 = 44;
 
     pub fn index(self) -> u8 {
         match self {
@@ -66,21 +94,43 @@ impl CalibrationStep {
             Self::ButtonBack => 10,
             Self::EncoderA => 11,
             Self::EncoderB => 12,
-            Self::StickCenter => 13,
-            Self::Stick0Min => 14,
-            Self::Stick0Max => 15,
-            Self::Stick1Min => 16,
-            Self::Stick1Max => 17,
-            Self::Stick2Min => 18,
-            Self::Stick2Max => 19,
-            Self::Stick3Min => 20,
-            Self::Stick3Max => 21,
-            Self::Done => 22,
+            Self::TwoPosCount => 13,
+            Self::ThreePosCount => 14,
+            Self::TrimRollUp => 15,
+            Self::TrimRollDown => 16,
+            Self::TrimPitchUp => 17,
+            Self::TrimPitchDown => 18,
+            Self::TrimYawUp => 19,
+            Self::TrimYawDown => 20,
+            Self::TrimThrottleUp => 21,
+            Self::TrimThrottleDown => 22,
+            Self::TwoPos0 => 23,
+            Self::TwoPos1 => 24,
+            Self::TwoPos2 => 25,
+            Self::TwoPos3 => 26,
+            Self::ThreePos0Low => 27,
+            Self::ThreePos0High => 28,
+            Self::ThreePos1Low => 29,
+            Self::ThreePos1High => 30,
+            Self::ThreePos2Low => 31,
+            Self::ThreePos2High => 32,
+            Self::ThreePos3Low => 33,
+            Self::ThreePos3High => 34,
+            Self::StickCenter => 35,
+            Self::Stick0Min => 36,
+            Self::Stick0Max => 37,
+            Self::Stick1Min => 38,
+            Self::Stick1Max => 39,
+            Self::Stick2Min => 40,
+            Self::Stick2Max => 41,
+            Self::Stick3Min => 42,
+            Self::Stick3Max => 43,
+            Self::Done => 44,
         }
     }
 
     fn next(self, mode: CalibrationMode) -> Self {
-        if matches!(mode, CalibrationMode::Buttons) && self == Self::EncoderB {
+        if matches!(mode, CalibrationMode::Buttons) && self == Self::ThreePos3High {
             return Self::Done;
         }
         if matches!(mode, CalibrationMode::Sticks) && self == Self::Stick3Max {
@@ -99,7 +149,29 @@ impl CalibrationStep {
             Self::ButtonStart => Self::ButtonBack,
             Self::ButtonBack => Self::EncoderA,
             Self::EncoderA => Self::EncoderB,
-            Self::EncoderB => Self::StickCenter,
+            Self::EncoderB => Self::TwoPosCount,
+            Self::TwoPosCount => Self::ThreePosCount,
+            Self::ThreePosCount => Self::TrimRollUp,
+            Self::TrimRollUp => Self::TrimRollDown,
+            Self::TrimRollDown => Self::TrimPitchUp,
+            Self::TrimPitchUp => Self::TrimPitchDown,
+            Self::TrimPitchDown => Self::TrimYawUp,
+            Self::TrimYawUp => Self::TrimYawDown,
+            Self::TrimYawDown => Self::TrimThrottleUp,
+            Self::TrimThrottleUp => Self::TrimThrottleDown,
+            Self::TrimThrottleDown => Self::TwoPos0,
+            Self::TwoPos0 => Self::TwoPos1,
+            Self::TwoPos1 => Self::TwoPos2,
+            Self::TwoPos2 => Self::TwoPos3,
+            Self::TwoPos3 => Self::ThreePos0Low,
+            Self::ThreePos0Low => Self::ThreePos0High,
+            Self::ThreePos0High => Self::ThreePos1Low,
+            Self::ThreePos1Low => Self::ThreePos1High,
+            Self::ThreePos1High => Self::ThreePos2Low,
+            Self::ThreePos2Low => Self::ThreePos2High,
+            Self::ThreePos2High => Self::ThreePos3Low,
+            Self::ThreePos3Low => Self::ThreePos3High,
+            Self::ThreePos3High => Self::StickCenter,
             Self::StickCenter => Self::Stick0Min,
             Self::Stick0Min => Self::Stick0Max,
             Self::Stick0Max => Self::Stick1Min,
@@ -130,6 +202,28 @@ impl CalibrationStep {
             // Direction given so the user knows which way to turn for consistency.
             Self::EncoderA => ("TURN CW", "ENCODER"),
             Self::EncoderB => ("TURN CW", "ENCODER"),
+            Self::TwoPosCount => ("UP/DOWN, CENTER", "2-POS COUNT"),
+            Self::ThreePosCount => ("UP/DOWN, CENTER", "3-POS COUNT"),
+            Self::TrimRollUp => ("PRESS", "ROLL TRIM +"),
+            Self::TrimRollDown => ("PRESS", "ROLL TRIM -"),
+            Self::TrimPitchUp => ("PRESS", "PITCH TRIM +"),
+            Self::TrimPitchDown => ("PRESS", "PITCH TRIM -"),
+            Self::TrimYawUp => ("PRESS", "YAW TRIM +"),
+            Self::TrimYawDown => ("PRESS", "YAW TRIM -"),
+            Self::TrimThrottleUp => ("PRESS", "THROTTLE TRIM +"),
+            Self::TrimThrottleDown => ("PRESS", "THROTTLE TRIM -"),
+            Self::TwoPos0 => ("MOVE HIGH", "SWITCH 1"),
+            Self::TwoPos1 => ("MOVE HIGH", "SWITCH 2"),
+            Self::TwoPos2 => ("MOVE HIGH", "SWITCH 3"),
+            Self::TwoPos3 => ("MOVE HIGH", "SWITCH 4"),
+            Self::ThreePos0Low => ("MOVE MIDDLE", "3-POS SWITCH 1"),
+            Self::ThreePos0High => ("MOVE END", "3-POS SWITCH 1"),
+            Self::ThreePos1Low => ("MOVE MIDDLE", "3-POS SWITCH 2"),
+            Self::ThreePos1High => ("MOVE END", "3-POS SWITCH 2"),
+            Self::ThreePos2Low => ("MOVE MIDDLE", "3-POS SWITCH 3"),
+            Self::ThreePos2High => ("MOVE END", "3-POS SWITCH 3"),
+            Self::ThreePos3Low => ("MOVE MIDDLE", "3-POS SWITCH 4"),
+            Self::ThreePos3High => ("MOVE END", "3-POS SWITCH 4"),
             Self::StickCenter => ("CENTER STICKS", "PRESS CENTER BUTTON"),
             Self::Stick0Min => ("HOLD LEFT", "STICK 1 X"),
             Self::Stick0Max => ("HOLD RIGHT", "STICK 1 X"),
@@ -149,12 +243,21 @@ pub struct CalibrationResult {
     pub mode: CalibrationMode,
     pub ui: UIButtonsConfig,
     pub encoder: EncoderConfig,
+    pub two_pos_count: u8,
+    pub three_pos_count: u8,
+    pub trims: TrimButtonsConfig,
+    pub two_pos: [TwoPosSwitchConfig; 4],
+    pub three_pos: [ThreePosSwitchConfig; 4],
     pub sticks: StickCalibration,
 }
 
 impl CalibrationResult {
     pub fn updates_buttons(self) -> bool {
         matches!(self.mode, CalibrationMode::Buttons | CalibrationMode::Full)
+    }
+
+    pub fn updates_controls(self) -> bool {
+        self.updates_buttons()
     }
 
     pub fn updates_sticks(self) -> bool {
@@ -200,6 +303,9 @@ pub struct CalibrationWizard {
     stick_sources: [Option<usize>; 4],
     stick_source_candidate: Option<usize>,
     stick_endpoint_side: [i8; 4],
+    last_detected: Option<InputConfig>,
+    restart_since_ms: Option<u64>,
+    restart_requested: bool,
     pub result: CalibrationResult,
 }
 
@@ -242,6 +348,9 @@ impl CalibrationWizard {
             stick_sources: [None; 4],
             stick_source_candidate: None,
             stick_endpoint_side: [0; 4],
+            last_detected: None,
+            restart_since_ms: None,
+            restart_requested: false,
             result: CalibrationResult {
                 mode,
                 ui: UIButtonsConfig {
@@ -300,6 +409,110 @@ impl CalibrationWizard {
                         active: Active::Low,
                     },
                 },
+                two_pos_count: 0,
+                three_pos_count: 0,
+                trims: TrimButtonsConfig {
+                    roll_up: InputConfig {
+                        pin: 13,
+                        active: Active::Low,
+                    },
+                    roll_down: InputConfig {
+                        pin: 14,
+                        active: Active::Low,
+                    },
+                    pitch_up: InputConfig {
+                        pin: 15,
+                        active: Active::Low,
+                    },
+                    pitch_down: InputConfig {
+                        pin: 16,
+                        active: Active::Low,
+                    },
+                    yaw_up: InputConfig {
+                        pin: 17,
+                        active: Active::Low,
+                    },
+                    yaw_down: InputConfig {
+                        pin: 18,
+                        active: Active::Low,
+                    },
+                    throttle_up: InputConfig {
+                        pin: 19,
+                        active: Active::Low,
+                    },
+                    throttle_down: InputConfig {
+                        pin: 20,
+                        active: Active::Low,
+                    },
+                },
+                two_pos: [
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: 21,
+                            active: Active::Low,
+                        },
+                    },
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: 22,
+                            active: Active::Low,
+                        },
+                    },
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: 23,
+                            active: Active::Low,
+                        },
+                    },
+                    TwoPosSwitchConfig {
+                        pin: InputConfig {
+                            pin: 24,
+                            active: Active::Low,
+                        },
+                    },
+                ],
+                three_pos: [
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: 25,
+                            active: Active::Low,
+                        },
+                        low: InputConfig {
+                            pin: 26,
+                            active: Active::Low,
+                        },
+                    },
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: 27,
+                            active: Active::Low,
+                        },
+                        low: InputConfig {
+                            pin: 28,
+                            active: Active::Low,
+                        },
+                    },
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: 29,
+                            active: Active::Low,
+                        },
+                        low: InputConfig {
+                            pin: 30,
+                            active: Active::Low,
+                        },
+                    },
+                    ThreePosSwitchConfig {
+                        high: InputConfig {
+                            pin: 31,
+                            active: Active::Low,
+                        },
+                        low: InputConfig {
+                            pin: 30,
+                            active: Active::Low,
+                        },
+                    },
+                ],
                 sticks: StickCalibration::default(),
             },
         }
@@ -307,8 +520,8 @@ impl CalibrationWizard {
 
     pub fn progress(&self) -> (u8, u8) {
         match self.mode {
-            CalibrationMode::Buttons => (self.step.index() + 1, 13),
-            CalibrationMode::Sticks => (self.step.index() - 13 + 1, 9),
+            CalibrationMode::Buttons => (self.step.index() + 1, 35),
+            CalibrationMode::Sticks => (self.step.index() - 35 + 1, 9),
             CalibrationMode::Full => (self.step.index() + 1, CalibrationStep::TOTAL),
         }
     }
@@ -320,6 +533,12 @@ impl CalibrationWizard {
     pub fn tick(&mut self, now_ms: u64) {
         if self.settling && self.baseline_valid && now_ms >= self.settle_deadline_ms {
             self.settling = false;
+        }
+        if self
+            .restart_since_ms
+            .is_some_and(|since| now_ms.saturating_sub(since) >= RESTART_HOLD_MS)
+        {
+            self.restart_requested = true;
         }
     }
 
@@ -345,6 +564,15 @@ impl CalibrationWizard {
             return false;
         }
 
+        if self.can_restart()
+            && input_is_active(gpio, self.result.ui.start)
+            && input_is_active(gpio, self.result.ui.back)
+        {
+            self.restart_since_ms.get_or_insert(now_ms);
+            return false;
+        }
+        self.restart_since_ms = None;
+
         // Stick steps are driven by ADC samples, not MCP GPIO edges.
         if self.step.is_stick() {
             let edges = gpio ^ self.prev_io;
@@ -364,6 +592,59 @@ impl CalibrationWizard {
                 return true;
             }
             return false;
+        }
+
+        if self.step.is_switch_count() {
+            let edges = gpio ^ self.prev_io;
+            self.prev_io = gpio;
+            let activated = edges & (gpio ^ self.baseline);
+            if activated & (1u32 << self.result.ui.up.pin) != 0 {
+                let max = self.switch_count_max();
+                let count = self.switch_count_mut();
+                *count = count.saturating_add(1).min(max);
+                return true;
+            }
+            if activated & (1u32 << self.result.ui.down.pin) != 0 {
+                let count = self.switch_count_mut();
+                *count = count.saturating_sub(1);
+                return true;
+            }
+            if activated & (1u32 << self.result.ui.center.pin) != 0 {
+                self.step = self.step.next(self.mode);
+                self.skip_unused_switch_steps();
+                return true;
+            }
+            return false;
+        }
+
+        // Three-position switches start in their default end position during
+        // settling. Moving to middle releases that contact, so learn its
+        // polarity from the baseline state instead of treating middle as an
+        // activation.
+        if self.step.is_three_pos_default_contact() {
+            let edges = gpio ^ self.prev_io;
+            self.prev_io = gpio;
+            let changed = edges & !self.used_mask;
+            if changed == 0 {
+                return false;
+            }
+            let pin = changed.trailing_zeros() as u8;
+            let config = InputConfig {
+                pin,
+                active: active_at_baseline(self.baseline, pin),
+            };
+            match self.step {
+                CalibrationStep::ThreePos0Low => self.result.three_pos[0].low = config,
+                CalibrationStep::ThreePos1Low => self.result.three_pos[1].low = config,
+                CalibrationStep::ThreePos2Low => self.result.three_pos[2].low = config,
+                CalibrationStep::ThreePos3Low => self.result.three_pos[3].low = config,
+                _ => unreachable!(),
+            }
+            self.last_detected = Some(config);
+            self.used_mask |= 1u32 << pin;
+            self.step = self.step.next(self.mode);
+            self.skip_unused_switch_steps();
+            return true;
         }
 
         let pin = if self.step == CalibrationStep::EncoderA {
@@ -412,6 +693,27 @@ impl CalibrationWizard {
             CalibrationStep::ButtonBack => self.result.ui.back = config,
             CalibrationStep::EncoderA => self.result.encoder.a = config,
             CalibrationStep::EncoderB => self.result.encoder.b = config,
+            CalibrationStep::TwoPosCount | CalibrationStep::ThreePosCount => {}
+            CalibrationStep::TrimRollUp => self.result.trims.roll_up = config,
+            CalibrationStep::TrimRollDown => self.result.trims.roll_down = config,
+            CalibrationStep::TrimPitchUp => self.result.trims.pitch_up = config,
+            CalibrationStep::TrimPitchDown => self.result.trims.pitch_down = config,
+            CalibrationStep::TrimYawUp => self.result.trims.yaw_up = config,
+            CalibrationStep::TrimYawDown => self.result.trims.yaw_down = config,
+            CalibrationStep::TrimThrottleUp => self.result.trims.throttle_up = config,
+            CalibrationStep::TrimThrottleDown => self.result.trims.throttle_down = config,
+            CalibrationStep::TwoPos0 => self.result.two_pos[0].pin = config,
+            CalibrationStep::TwoPos1 => self.result.two_pos[1].pin = config,
+            CalibrationStep::TwoPos2 => self.result.two_pos[2].pin = config,
+            CalibrationStep::TwoPos3 => self.result.two_pos[3].pin = config,
+            CalibrationStep::ThreePos0Low => self.result.three_pos[0].low = config,
+            CalibrationStep::ThreePos0High => self.result.three_pos[0].high = config,
+            CalibrationStep::ThreePos1Low => self.result.three_pos[1].low = config,
+            CalibrationStep::ThreePos1High => self.result.three_pos[1].high = config,
+            CalibrationStep::ThreePos2Low => self.result.three_pos[2].low = config,
+            CalibrationStep::ThreePos2High => self.result.three_pos[2].high = config,
+            CalibrationStep::ThreePos3Low => self.result.three_pos[3].low = config,
+            CalibrationStep::ThreePos3High => self.result.three_pos[3].high = config,
             CalibrationStep::StickCenter
             | CalibrationStep::Stick0Min
             | CalibrationStep::Stick0Max
@@ -423,8 +725,10 @@ impl CalibrationWizard {
             | CalibrationStep::Stick3Max => {}
             CalibrationStep::Done => {}
         }
+        self.last_detected = Some(config);
         self.used_mask |= 1u32 << pin;
         self.step = self.step.next(self.mode);
+        self.skip_unused_switch_steps();
         true
     }
 
@@ -540,6 +844,80 @@ impl CalibrationWizard {
         }
     }
 
+    fn switch_count_mut(&mut self) -> &mut u8 {
+        if self.step == CalibrationStep::TwoPosCount {
+            &mut self.result.two_pos_count
+        } else {
+            &mut self.result.three_pos_count
+        }
+    }
+
+    fn switch_count_max(&self) -> u8 {
+        if self.step == CalibrationStep::TwoPosCount {
+            4
+        } else {
+            ((11 - self.result.two_pos_count) / 2).min(4)
+        }
+    }
+
+    fn skip_unused_switch_steps(&mut self) {
+        loop {
+            let skip = match self.step {
+                CalibrationStep::TwoPos0 => self.result.two_pos_count == 0,
+                CalibrationStep::TwoPos1 => self.result.two_pos_count < 2,
+                CalibrationStep::TwoPos2 => self.result.two_pos_count < 3,
+                CalibrationStep::TwoPos3 => self.result.two_pos_count < 4,
+                CalibrationStep::ThreePos0High | CalibrationStep::ThreePos0Low => {
+                    self.result.three_pos_count == 0
+                }
+                CalibrationStep::ThreePos1High | CalibrationStep::ThreePos1Low => {
+                    self.result.three_pos_count < 2
+                }
+                CalibrationStep::ThreePos2High | CalibrationStep::ThreePos2Low => {
+                    self.result.three_pos_count < 3
+                }
+                CalibrationStep::ThreePos3High | CalibrationStep::ThreePos3Low => {
+                    self.result.three_pos_count < 4
+                }
+                _ => false,
+            };
+            if !skip {
+                break;
+            }
+            self.step = self.step.next(self.mode);
+        }
+    }
+
+    pub fn selected_switch_count(&self) -> Option<u8> {
+        match self.step {
+            CalibrationStep::TwoPosCount => Some(self.result.two_pos_count),
+            CalibrationStep::ThreePosCount => Some(self.result.three_pos_count),
+            _ => None,
+        }
+    }
+
+    pub fn last_detected(&self) -> Option<InputConfig> {
+        self.last_detected
+    }
+
+    pub fn can_restart(&self) -> bool {
+        self.step.index() > CalibrationStep::ButtonBack.index()
+    }
+
+    pub fn take_restart_requested(&mut self) -> bool {
+        core::mem::take(&mut self.restart_requested)
+    }
+
+    pub fn restart(&mut self, now_ms: u64) {
+        let mode = self.mode;
+        let center = self.result.ui.center;
+        *self = match mode {
+            CalibrationMode::Full => Self::new(now_ms),
+            CalibrationMode::Buttons => Self::new_buttons(now_ms),
+            CalibrationMode::Sticks => Self::new_sticks(now_ms, center),
+        };
+    }
+
     /// Returns the final result only when all steps are complete.
     pub fn final_result(&self) -> Option<CalibrationResult> {
         (self.step == CalibrationStep::Done).then_some(self.result)
@@ -547,6 +925,17 @@ impl CalibrationWizard {
 }
 
 impl CalibrationStep {
+    fn is_switch_count(self) -> bool {
+        matches!(self, Self::TwoPosCount | Self::ThreePosCount)
+    }
+
+    fn is_three_pos_default_contact(self) -> bool {
+        matches!(
+            self,
+            Self::ThreePos0Low | Self::ThreePos1Low | Self::ThreePos2Low | Self::ThreePos3Low
+        )
+    }
+
     fn is_stick(self) -> bool {
         matches!(
             self,
@@ -596,6 +985,23 @@ fn polarity(baseline: u32, pin: u8) -> Active {
     } else {
         Active::High
     }
+}
+
+/// Polarity when resting baseline itself is active. Used for a three-position
+/// switch's default end contact, which is learned when moving away from it.
+#[inline]
+fn active_at_baseline(baseline: u32, pin: u8) -> Active {
+    if (baseline >> pin) & 1 == 1 {
+        Active::High
+    } else {
+        Active::Low
+    }
+}
+
+#[inline]
+fn input_is_active(gpio: u32, config: InputConfig) -> bool {
+    let high = (gpio >> config.pin) & 1 != 0;
+    matches!(config.active, Active::High) == high
 }
 
 #[cfg(test)]
@@ -713,6 +1119,92 @@ mod tests {
     }
 
     #[test]
+    fn test_control_calibration_learns_trim_inputs() {
+        let mut wizard = CalibrationWizard::new_buttons(0);
+        let baseline: u16 = 0xFFFF;
+        settle(&mut wizard, baseline);
+
+        for pin in 0..13 {
+            assert!(press_and_release(&mut wizard, baseline, pin));
+        }
+        wizard.step = CalibrationStep::TrimRollUp;
+        assert_eq!(wizard.step, CalibrationStep::TrimRollUp);
+        assert!(press_and_release(&mut wizard, baseline, 13));
+        assert!(press_and_release(&mut wizard, baseline, 14));
+        assert_eq!(wizard.result.trims.roll_up.pin, 13);
+        assert_eq!(wizard.result.trims.roll_down.pin, 14);
+    }
+
+    #[test]
+    fn test_control_calibration_learns_switch_positions() {
+        let mut wizard = CalibrationWizard::new_buttons(0);
+        let baseline: u16 = 0xFFFF;
+        settle(&mut wizard, baseline);
+
+        wizard.step = CalibrationStep::TwoPos0;
+        wizard.result.two_pos_count = 1;
+        assert!(press_and_release(&mut wizard, baseline, 13));
+        assert_eq!(wizard.result.two_pos[0].pin.pin, 13);
+
+        wizard.step = CalibrationStep::ThreePos0Low;
+        wizard.result.three_pos_count = 1;
+        assert!(press_and_release(&mut wizard, baseline, 14));
+        assert!(press_and_release(&mut wizard, baseline, 15));
+        assert_eq!(wizard.result.three_pos[0].low.pin, 14);
+        assert_eq!(wizard.result.three_pos[0].high.pin, 15);
+    }
+
+    #[test]
+    fn test_three_pos_switch_maps_default_middle_then_end() {
+        let mut wizard = CalibrationWizard::new_buttons(0);
+        let baseline: u16 = 0xFFFF;
+        settle(&mut wizard, baseline);
+
+        wizard.step = CalibrationStep::ThreePos0Low;
+        wizard.result.three_pos_count = 1;
+        assert_eq!(wizard.step.prompt().0, "MOVE MIDDLE");
+        assert!(press_and_release(&mut wizard, baseline, 13));
+        assert_eq!(wizard.step.prompt().0, "MOVE END");
+        assert!(press_and_release(&mut wizard, baseline, 14));
+        assert_eq!(wizard.result.three_pos[0].low.pin, 13);
+        assert_eq!(wizard.result.three_pos[0].low.active, Active::High);
+        assert_eq!(wizard.result.three_pos[0].high.pin, 14);
+    }
+
+    #[test]
+    fn test_zero_switch_counts_still_prompt_for_counts() {
+        let mut wizard = CalibrationWizard::new_buttons(0);
+        let baseline: u16 = 0xFFFF;
+        settle(&mut wizard, baseline);
+
+        wizard.step = CalibrationStep::TwoPosCount;
+        assert_eq!(wizard.selected_switch_count(), Some(0));
+        assert!(press_and_release(&mut wizard, baseline, 1));
+        assert_eq!(wizard.selected_switch_count(), Some(1));
+        assert!(press_and_release(&mut wizard, baseline, 4));
+        assert_eq!(wizard.step, CalibrationStep::ThreePosCount);
+        assert_eq!(wizard.selected_switch_count(), Some(0));
+    }
+
+    #[test]
+    fn test_start_and_back_hold_requests_restart_after_mapping_them() {
+        let mut wizard = CalibrationWizard::new_buttons(0);
+        let baseline: u16 = 0xFFFF;
+        settle(&mut wizard, baseline);
+        wizard.step = CalibrationStep::TrimRollUp;
+
+        let held = baseline ^ (1 << wizard.result.ui.start.pin) ^ (1 << wizard.result.ui.back.pin);
+        assert!(!wizard.update(gpio_sample(held), SETTLE_MS));
+        wizard.tick(SETTLE_MS + RESTART_HOLD_MS - 1);
+        assert!(!wizard.take_restart_requested());
+        wizard.tick(SETTLE_MS + RESTART_HOLD_MS);
+        assert!(wizard.take_restart_requested());
+        wizard.restart(1234);
+        assert_eq!(wizard.step, CalibrationStep::ButtonLeft);
+        assert!(wizard.settling);
+    }
+
+    #[test]
     fn test_encoder_a_prefers_intcap_first_changed_pin() {
         let mut wizard = CalibrationWizard::new(0);
         let baseline: u16 = 0xFFFF;
@@ -773,6 +1265,9 @@ mod tests {
             assert!(wizard.final_result().is_none());
             assert!(press_and_release(&mut wizard, baseline, pin));
         }
+        // GPIO test fixture models one MCP23017 bank (16 pins). Stick
+        // calibration starts after all control inputs on real hardware.
+        wizard.step = CalibrationStep::StickCenter;
         for (stage, values) in [
             [2048, 2048, 2048, 2048],
             [100, 2048, 2048, 2048],
@@ -793,11 +1288,11 @@ mod tests {
             wizard.update_sticks(values, start + 200);
             wizard.update_sticks(values, start + 250);
             if stage == 0 {
-                assert!(!wizard.update_sticks(values, start + 1500));
-                assert!(wizard.update(gpio_sample(baseline ^ (1 << 4)), start + 1500));
-                wizard.update(gpio_sample(baseline), start + 1500);
+                assert!(!wizard.update_sticks(values, start + 2500));
+                assert!(wizard.update(gpio_sample(baseline ^ (1 << 4)), start + 2500));
+                wizard.update(gpio_sample(baseline), start + 2500);
             } else {
-                assert!(wizard.update_sticks(values, start + 1500));
+                assert!(wizard.update_sticks(values, start + 2500));
             }
         }
 
@@ -832,6 +1327,7 @@ mod tests {
         for pin in 0..13 {
             press_and_release(&mut wizard, baseline, pin);
         }
+        wizard.step = CalibrationStep::StickCenter;
         for (stage, values) in [
             [2048, 2048, 2048, 2048],
             [100, 2048, 2048, 2048],
@@ -852,11 +1348,11 @@ mod tests {
             wizard.update_sticks(values, start + 200);
             wizard.update_sticks(values, start + 250);
             if stage == 0 {
-                assert!(!wizard.update_sticks(values, start + 1500));
-                assert!(wizard.update(gpio_sample(baseline ^ (1 << 4)), start + 1500));
-                wizard.update(gpio_sample(baseline), start + 1500);
+                assert!(!wizard.update_sticks(values, start + 2500));
+                assert!(wizard.update(gpio_sample(baseline ^ (1 << 4)), start + 2500));
+                wizard.update(gpio_sample(baseline), start + 2500);
             } else {
-                assert!(wizard.update_sticks(values, start + 1500));
+                assert!(wizard.update_sticks(values, start + 2500));
             }
         }
         assert_eq!(wizard.step, CalibrationStep::Done);

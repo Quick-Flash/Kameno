@@ -5,10 +5,8 @@
 //! Host lifecycle for Cryomancer.
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::ButtonAction;
-use crate::pico8::Pico8;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::GameControls;
+use crate::plugin::{GameAudioEvent, GameControls};
 
 use super::{CryomancerGame, CryomancerSaveData, data};
 
@@ -87,7 +85,7 @@ impl CryomancerLive {
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
@@ -120,6 +118,21 @@ impl CryomancerLive {
         HostRequest::None
     }
 
+    pub fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        self.game
+            .take_sfx()
+            .map(GameAudioEvent::CryomancerSfx)
+            .or_else(|| {
+                self.game
+                    .take_music()
+                    .map(|(track, fade, mask)| GameAudioEvent::CryomancerMusic {
+                        track,
+                        fade,
+                        mask,
+                    })
+            })
+    }
+
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut screen = Pico8Screen::with_target(&mut self.pico8, target)
             .with_gfx(data::GFX_DATA)
@@ -129,12 +142,8 @@ impl CryomancerLive {
                 data::MAP_W as i32,
                 data::MAP_H as i32,
             );
-        while let Some(id) = self.game.take_sfx() {
-            screen.sfx(id as i32);
-        }
-        while let Some((track, fade, mask)) = self.game.take_music() {
-            screen.music(track as i32, fade as i32, mask as i32);
-        }
+        // Audio events drain through GamePlugin::take_audio_event once per UI
+        // frame. Strip drawing may run several times and must stay side-effect free.
         self.game.draw(&mut screen);
     }
 }
@@ -192,6 +201,10 @@ impl crate::plugin::GamePlugin for CryomancerLive {
             data.mark_save_dirty();
         }
         crate::plugin::GameRequest::None
+    }
+
+    fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        CryomancerLive::take_audio_event(self)
     }
 
     fn is_frozen(&self) -> bool {

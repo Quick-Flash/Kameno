@@ -187,6 +187,7 @@ pub fn break_blocks(game: &mut CursedFlailGame) {
                 );
                 game.map.set(mx, my, 43);
                 game.shake += 2.0;
+                game.pending_sfx = Some(7 + game.rng.random(3) as u8);
             } else if MapRam::flags(tile) & (1 << 2) != 0 {
                 toggle_switch(game);
             }
@@ -195,6 +196,7 @@ pub fn break_blocks(game: &mut CursedFlailGame) {
 }
 
 pub fn toggle_switch(game: &mut CursedFlailGame) {
+    game.pending_sfx = Some(16);
     if game.switch_wait > 0 {
         return;
     }

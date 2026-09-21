@@ -77,26 +77,26 @@ impl Pico2048Live {
     ) -> UpdateOutput {
         if self.initials_entry.is_some() {
             self.handle_initials(c, persisted);
-        } else if c.back == ButtonAction::Pressed && self.high_scores_open {
+        } else if c.cancel_pressed() && self.high_scores_open {
             self.high_scores_open = false;
-        } else if c.back == ButtonAction::Pressed && !self.menu_open {
+        } else if c.cancel_pressed() && !self.menu_open {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
             };
         }
         if self.high_scores_open {
-            if c.start == ButtonAction::Pressed || c.center == ButtonAction::Pressed {
+            if c.pause_pressed() || c.confirm_pressed() || c.cancel_pressed() {
                 self.high_scores_open = false;
             }
         } else if self.menu_open {
-            if c.start == ButtonAction::Pressed || c.back == ButtonAction::Pressed {
+            if c.pause_pressed() || c.cancel_pressed() {
                 self.menu_open = false;
-            } else if c.up == ButtonAction::Pressed {
+            } else if c.menu_previous() {
                 self.menu_selection = (self.menu_selection + 2) % 3;
-            } else if c.down == ButtonAction::Pressed {
+            } else if c.menu_next() {
                 self.menu_selection = (self.menu_selection + 1) % 3;
-            } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+            } else if c.confirm_pressed() {
                 match self.menu_selection {
                     0 => self.sfx_on = !self.sfx_on,
                     1 => self.music_on = !self.music_on,
@@ -112,14 +112,10 @@ impl Pico2048Live {
             && matches!(self.game.state, super::game::GameState::Title)
         {
             self.high_scores_open = true;
-        } else if self.game.game_over
-            && (c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed)
-        {
+        } else if self.game.game_over && (c.confirm_pressed()) {
             self.game.reset_game();
             self.high_scores_open = false;
-        } else if c.start == ButtonAction::Pressed
-            && matches!(self.game.state, super::game::GameState::Game)
-        {
+        } else if c.pause_pressed() && matches!(self.game.state, super::game::GameState::Game) {
             self.menu_open = true;
             self.menu_selection = 2;
         }
@@ -160,7 +156,7 @@ impl Pico2048Live {
             self.initials_cursor = (self.initials_cursor + 1).min(2);
         } else if c.left == ButtonAction::Pressed {
             self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if (c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed)
+        } else if (c.confirm_pressed())
             && let Some(mut entry) = self.initials_entry.take()
         {
             entry.initials = self.initials;

@@ -44,6 +44,7 @@ pub use crate::pico8::Pico8;
 pub use crate::pico8::math::Pico8Rng;
 pub use save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
 
+#[cfg(test)]
 use crate::input::ButtonAction;
 use crate::pico8::math::{
     appr, clamp, maybe, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd,
@@ -787,24 +788,22 @@ impl CelesteGame {
     }
 
     /// Cursor nav + selection for the title screen's START/LOAD/QUIT menu
-    /// (see `menu::render_title_menu`). Up/down move the cursor; center or
-    /// B picks the highlighted item. START calls `confirm_start` directly
+    /// (see `menu::render_title_menu`). Up/CCW and down/CW move the cursor;
+    /// center or B picks the highlighted item. START calls `confirm_start` directly
     /// (bypassing the original jump/dash-button trigger entirely); LOAD
     /// asks the framework to open the save-slot picker in Load mode; QUIT
     /// asks the framework to leave for the games list — the framework owns
     /// both the save-slot storage and the actual page navigation.
     pub fn title_input(&mut self, c: &GameControls, p8: &mut dyn Pico8) -> (bool, GameRequest) {
-        let held =
-            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
-        if held(c.up) {
+        if c.menu_previous() {
             self.title_sel = (self.title_sel + TITLE_ITEM_COUNT - 1) % TITLE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if held(c.down) {
+        if c.menu_next() {
             self.title_sel = (self.title_sel + 1) % TITLE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             let req = match self.title_sel {
                 TITLE_ITEM_START => {
                     self.confirm_start(p8);
@@ -821,19 +820,17 @@ impl CelesteGame {
     /// Cursor nav + selection for the pause menu's RESUME/SAVE/QUIT (see
     /// `menu::render_pause_overlay`). The framework handles the
     /// back-always-resumes shortcut itself before calling this — only
-    /// up/down/center/B reach here.
+    /// up/CCW, down/CW, center, and B reach here.
     pub fn pause_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
-        let held =
-            |b: ButtonAction| matches!(b, ButtonAction::Pressed | ButtonAction::HeldRepeating);
-        if held(c.up) {
+        if c.menu_previous() {
             self.pause_sel = (self.pause_sel + PAUSE_ITEM_COUNT - 1) % PAUSE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if held(c.down) {
+        if c.menu_next() {
             self.pause_sel = (self.pause_sel + 1) % PAUSE_ITEM_COUNT;
             return (true, GameRequest::None);
         }
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             let req = match self.pause_sel {
                 PAUSE_ITEM_RESUME => GameRequest::Resume,
                 PAUSE_ITEM_SAVE => GameRequest::OpenSaveUi(SaveUiMode::Save),

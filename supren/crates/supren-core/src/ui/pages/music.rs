@@ -21,12 +21,20 @@ use crate::ui::pages::common::{
 };
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
-/// Renders a track name, trimming trailing `\0` padding.
-fn push_name(out: &mut String<40>, bytes: &[u8]) {
+/// Renders a track name, trimming padding and clipping to available columns.
+fn push_name(out: &mut String<40>, bytes: &[u8], max_chars: usize) {
     let Ok(s) = core::str::from_utf8(bytes) else {
         return;
     };
-    let _ = out.push_str(s.trim_end_matches('\0'));
+    let name = s.trim_end_matches('\0');
+    if name.chars().count() <= max_chars {
+        let _ = out.push_str(name);
+        return;
+    }
+    for ch in name.chars().take(max_chars.saturating_sub(3)) {
+        let _ = out.push(ch);
+    }
+    let _ = out.push_str("...");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -46,9 +54,10 @@ pub fn render_strip_browse<D>(
     D: RawPixelBytes,
 {
     let window_y1 = window_y0 + window_height;
-    let shuffle_all_idx = track_count;
-    let back_idx = track_count + 1;
-    let item_count = track_count + 2;
+    let now_playing_idx = 0;
+    let shuffle_all_idx = track_count + 1;
+    let back_idx = track_count + 2;
+    let item_count = track_count + 3;
 
     common::blit_background_rows_windowed(display, window_y0, window_height);
 
@@ -95,16 +104,24 @@ pub fn render_strip_browse<D>(
         };
 
         let mut line: String<40> = String::new();
-        if i == back_idx {
+        if i == now_playing_idx {
+            let _ = line.push_str(if now_playing_name.is_empty() {
+                "Now Playing"
+            } else {
+                "> Now Playing"
+            });
+        } else if i == back_idx {
             let _ = line.push_str("Back");
         } else if i == shuffle_all_idx {
             let _ = line.push_str("Shuffle All");
         } else {
-            let name = &track_names[i][..track_lens[i] as usize];
+            let track_idx = i - 1;
+            let name = &track_names[track_idx][..track_lens[track_idx] as usize];
             let is_playing = name == now_playing_name;
             let _ = line.push(if is_playing { '>' } else { ' ' });
             let _ = line.push(' ');
-            push_name(&mut line, name);
+            let max_chars = if is_selected { 22 } else { 37 };
+            push_name(&mut line, name, max_chars);
         }
 
         supren_render::draw_str_cached_direct(
@@ -137,7 +154,7 @@ pub fn render_now_playing<D>(
 
     let mut name_line: String<40> = String::new();
     if playing {
-        push_name(&mut name_line, name);
+        push_name(&mut name_line, name, 22);
     } else {
         let _ = name_line.push_str("Not playing");
     }
@@ -158,8 +175,9 @@ pub fn render_now_playing<D>(
     let mut status_line: String<40> = String::new();
     let _ = write!(
         status_line,
-        "Shuffle: {}",
-        if shuffle { "on" } else { "off" }
+        "{}  Shuffle: {}",
+        if playing { "Playing" } else { "Stopped" },
+        if shuffle { "on" } else { "off" },
     );
     let status_x = 120 - (status_line.chars().count() as i32 * common::FONT_SMALL_CHAR_W) / 2;
     supren_render::draw_str_cached_direct(
@@ -175,7 +193,7 @@ pub fn render_now_playing<D>(
         common::TEXT_COLOR,
     );
 
-    let hint = "Y shuffle   X next   Back list";
+    let hint = "Left prev  Right restart  X next";
     let hint_x = 120 - (hint.chars().count() as i32 * common::FONT_SMALL_CHAR_W) / 2;
     supren_render::draw_str_cached_direct(
         display,
@@ -186,6 +204,21 @@ pub fn render_now_playing<D>(
         common::FONT_SMALL_ID,
         hint,
         Point::new(hint_x, CENTER_Y + ROW_HEIGHT * 3),
+        common::FONT_SMALL_CHAR_W,
+        common::TEXT_COLOR,
+    );
+
+    let back_hint = "A stop  Y shuffle  Back: list";
+    let back_hint_x = 120 - (back_hint.chars().count() as i32 * common::FONT_SMALL_CHAR_W) / 2;
+    supren_render::draw_str_cached_direct(
+        display,
+        window_y0,
+        window_height,
+        glyph_cache,
+        FONT_SMALL,
+        common::FONT_SMALL_ID,
+        back_hint,
+        Point::new(back_hint_x, CENTER_Y + ROW_HEIGHT * 4),
         common::FONT_SMALL_CHAR_W,
         common::TEXT_COLOR,
     );

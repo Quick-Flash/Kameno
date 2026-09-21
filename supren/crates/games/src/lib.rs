@@ -52,8 +52,8 @@ pub use minesweeper::Minesweeper;
 pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
 pub use pico_checkmate::PicoCheckmateLive;
 pub use plugin::{
-    CoreGame, GameControls, GameData, GameFrame, GamePlugin, GameRequest, SaveUiMode,
-    SessionContext,
+    CoreGame, GameAudioEvent, GameControls, GameData, GameFrame, GamePlugin, GameRequest,
+    SaveUiMode, SessionContext,
 };
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use snake::Snake;

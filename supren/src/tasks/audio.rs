@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use super::audio_client::{self, AUDIO_GENERATION, AudioConsumer, AudioProducer};
 
 pub use super::audio_client::split_audio_pool;
-use crate::boards::get_cached_global_settings;
+use crate::board_settings::get_cached_global_settings;
 use crate::driver::pio_i2s::PioI2sRing;
 use embassy_rp::peripherals::PIO1;
 use embassy_time::{Instant, Timer};
@@ -175,7 +175,10 @@ async fn audio_playback_task_impl(
                     ) {
                         // End marker needs only a stop. Otherwise recover every
                         // underrun, preserving the pending chunk and its offset.
-                        if pending.as_ref().is_some_and(|chunk| chunk.get().frames == 0) {
+                        if pending
+                            .as_ref()
+                            .is_some_and(|chunk| chunk.get().frames == 0)
+                        {
                             // DMA may have prefetched the tail into PIO. Keep
                             // those words playing while future reads see silence.
                             silence_ring(0, I2S_RING_WORDS);

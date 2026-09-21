@@ -43,8 +43,9 @@ fn b_dm(e: &mut Entity, flash: &mut bool) {
 }
 
 /// `b_ch_dm(this)` (`blood_moon.p8:1573-1576`).
-fn b_ch_dm(e: &mut Entity) {
+fn b_ch_dm(game: &mut BloodMoonGame, e: &mut Entity) {
     e.typ = EntityTyp::Shield;
+    game.pending_sfx = Some(0);
 }
 
 /// `poof(xx,yy)` (`blood_moon.p8:1853-1859`) — a 2×2 grid of poof
@@ -196,7 +197,7 @@ fn boss1_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
             e.x = 128.0;
             e.y = 128.0;
         }
-        3 => b_ch_dm(e),
+        3 => b_ch_dm(game, e),
         4 | 5 => e.s_time = 120.0,
         _ => {}
     }
@@ -240,11 +241,11 @@ fn boss2_s_table(
 }
 
 /// `boss_2`'s `c_table` (`blood_moon.p8:1683-1693`).
-fn boss2_c_table(e: &mut Entity) {
+fn boss2_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
     match e.state {
         1 => e.s_time = 1200.0,
         2 => e.s_time = 240.0,
-        3 => b_ch_dm(e),
+        3 => b_ch_dm(game, e),
         _ => {}
     }
 }
@@ -381,7 +382,7 @@ fn boss4_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
                 poof(game, x1, y1);
             }
         }
-        3 => b_ch_dm(e),
+        3 => b_ch_dm(game, e),
         4 | 5 => {
             e.typ = EntityTyp::Enemy;
             e.s_time = 360.0;
@@ -462,13 +463,14 @@ pub fn update_boss(game: &mut BloodMoonGame, idx: usize, pickup_n: i32) -> BossU
         }
         if let Some((hx, hy, hlv)) = hit {
             damage(&mut e, hx, hy, hlv);
+            game.pending_sfx = Some(e.hsf.max(0) as u8);
         }
     }
 
     if e.state != starting_state {
         match e.kind.clone() {
             EntityKind::Boss1 => boss1_c_table(game, &mut e),
-            EntityKind::Boss2 { .. } => boss2_c_table(&mut e),
+            EntityKind::Boss2 { .. } => boss2_c_table(game, &mut e),
             EntityKind::Boss3 => boss3_c_table(&mut e, &mut flash),
             EntityKind::Boss4 => boss4_c_table(game, &mut e),
             _ => {}

@@ -12,7 +12,6 @@
 use crate::blockdude::plugin::BlockDudeOptions;
 use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
-use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::ui::MenuNav;
 
@@ -174,7 +173,7 @@ impl BlockDudeLive {
 
     fn input_menu(&mut self, c: &GameControls) -> HostRequest {
         self.menu_nav.step(c, bd_menu::ITEM_COUNT);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.menu_nav.sel {
                 bd_menu::ITEM_START => {
                     self.level = 0;
@@ -188,7 +187,7 @@ impl BlockDudeLive {
                     return HostRequest::Quit;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             return HostRequest::Quit;
         }
         HostRequest::None
@@ -196,27 +195,21 @@ impl BlockDudeLive {
 
     fn input_levels(&mut self, c: &GameControls) -> HostRequest {
         let last = NUM_LEVELS.saturating_sub(1);
-        if c.up == ButtonAction::Pressed
-            || c.up == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::CounterClockwiseDetent
-        {
+        if c.menu_previous() {
             self.level_sel = self.level_sel.saturating_sub(1);
-        } else if c.down == ButtonAction::Pressed
-            || c.down == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.menu_next() {
             self.level_sel = (self.level_sel + 1).min(last);
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        } else if c.confirm_pressed() {
             self.level = self.level_sel;
             self.start_game(c.now_ms);
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             self.page = Page::Menu;
         }
         HostRequest::None
     }
 
     fn input_play(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> HostRequest {
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
@@ -243,7 +236,7 @@ impl BlockDudeLive {
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         self.pause_nav.step(c, 3);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms),
@@ -252,7 +245,7 @@ impl BlockDudeLive {
                     self.game = None;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             self.page = Page::Play;
         }
         HostRequest::None

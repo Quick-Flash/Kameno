@@ -88,6 +88,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
                 *rainbow_frames = 15;
             }
             if old_health < new_health {
+                game.pending_sfx = Some(10);
                 handle_boss_health_milestone(game, new_health);
             }
             ActionResult::Done
@@ -131,6 +132,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
                 let x = e.x;
                 let y = e.y;
                 game.spawn_poof(x + dx, y + dy, 0.0, 0.0);
+                game.pending_sfx = Some(11);
             }
             ActionResult::Wait(12)
         }
@@ -170,6 +172,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
                 card.is_boss_generated = true;
                 card.hitbox_channel = 1; // hits player
                 game.entities.spawn(card);
+                game.pending_sfx = Some(13);
             }
             ActionResult::Done
         }
@@ -181,6 +184,9 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
                 } = &mut e.kind
             {
                 *is_holding_bouquet = holding;
+            }
+            if holding {
+                game.pending_sfx = Some(16);
             }
             ActionResult::Done
         }
@@ -225,6 +231,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
                 );
                 hat.is_boss_generated = true;
                 game.entities.spawn(hat);
+                game.pending_sfx = Some(26);
             }
             ActionResult::Done
         }
@@ -309,7 +316,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
                 e.hitbox_channel = 5; // player + coin channels
             }
             game.freeze_and_shake_screen(2, 2);
-            // sfx(22,1) — coin land
+            game.pending_sfx = Some(22);
 
             // Hard mode: spawn coin_slam in 4 cardinal directions
             if game.hard_mode {
@@ -334,18 +341,20 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
             ActionResult::Done
         }
 
-        Action::Music { track: _ } => {
-            // TODO: audio system
+        Action::Music { track } => {
+            game.pending_music = Some(track as i16);
             ActionResult::Done
         }
 
         Action::SpawnPlayerReflection => {
             game.spawn_player_reflection();
+            game.pending_sfx = Some(30);
             ActionResult::Done
         }
 
         Action::SpawnBossReflection => {
             game.spawn_boss_reflection();
+            game.pending_sfx = Some(30);
             // Move main boss home_x += 20 for phase 3
             if let Some(bi) = game.boss
                 && let Some(e) = game.entities.get_mut(bi)
@@ -365,6 +374,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
             boss,
             long_duration,
         } => {
+            game.pending_sfx = Some(if long_duration { 7 } else { 14 });
             let (bx, by) = game.entities.get(boss).map_or((40.0, 0.0), |e| (e.x, e.y));
             let mut laser = Entity::new(
                 25,
@@ -494,6 +504,9 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
             // per flower — up to ~80 for a single cast — out of a 128-slot
             // pool shared with every other in-flight attack).
             let loc_count = spawn_flower_patches(game, boss);
+            if loc_count > 0 {
+                game.pending_sfx = Some(15);
+            }
             ActionResult::Wait(loc_count + post_wait)
         }
 
@@ -503,7 +516,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
         }
 
         Action::BloomFlowers { boss } => {
-            // sfx(16,1) — flower bloom
+            game.pending_sfx = Some(16);
             // Collect indices of all flower patches owned by this boss
             let mut flower_indices = [0u8; 40];
             let mut count = 0;
@@ -716,6 +729,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
         }
 
         Action::QueueBouquetHide { boss } => {
+            game.pending_sfx = Some(28);
             if let (Some(left), _) = boss_hand_indices(game, boss) {
                 game.entity_promise_sequence(
                     left,
@@ -745,6 +759,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
         }
 
         Action::SpawnPhaseOneReflections => {
+            game.pending_sfx = Some(31);
             use crate::pico8::math::{p8_cos, p8_sin};
 
             let persistent_reflection = game.boss_reflection;
@@ -1064,6 +1079,7 @@ fn dispatch_entity_method(
         }
 
         EntityMethod::Pound => {
+            game.pending_sfx = Some(12);
             let child = if matches!(
                 game.entities.get(entity).map(|e| e.kind),
                 Some(EntityKind::MagicMirror(_) | EntityKind::MagicMirrorReflection(_))
@@ -1096,6 +1112,7 @@ fn dispatch_entity_method(
         }
 
         EntityMethod::FlourishWand => {
+            game.pending_sfx = Some(23);
             build_hand_flourish_wand(game, entity).map_or(ActionResult::Done, ActionResult::Chain)
         }
 
@@ -2571,7 +2588,7 @@ fn spawn_coin_towards(game: &mut JustOneBossGame, boss: u8, target: EntityIdx) {
         .get(boss)
         .map_or((40.0, -28.0), |e| (e.x, e.y));
 
-    // sfx(21,1) — coin flip
+    game.pending_sfx = Some(21);
 
     // Spawn coin entity at boss position
     let mut coin = Entity::new(

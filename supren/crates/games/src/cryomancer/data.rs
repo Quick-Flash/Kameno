@@ -7,7 +7,8 @@
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 pub static MAP_DATA: &[u8; 8192] = include_bytes!("data/map.bin");
 pub static SPRITE_FLAGS: &[u8; 256] = include_bytes!("data/sprite_flags.bin");
-pub static SFX_DATA: &[u8; 4096] = include_bytes!("data/sfx.bin");
+pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
 
 pub const MAP_W: usize = 128;
 pub const MAP_H: usize = 64;
@@ -34,7 +35,8 @@ mod tests {
         assert_eq!(GFX_DATA.len(), 8192);
         assert_eq!(MAP_DATA.len(), 8192);
         assert_eq!(SPRITE_FLAGS.len(), 256);
-        assert_eq!(SFX_DATA.len(), 4096);
+        assert_eq!(MUSIC_DATA.len(), 256);
+        assert_eq!(SFX_DATA.len(), 4352);
     }
 
     #[test]

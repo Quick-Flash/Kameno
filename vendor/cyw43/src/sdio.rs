@@ -46,7 +46,12 @@ fn cmd53_arg(write: bool, func: u32, addr: u32, mode: Mode, len: usize) -> u32 {
 
     let op_code = 1;
 
-    (write as u32) << 31 | func << 28 | block_mode << 27 | op_code << 26 | (addr & 0x1ffff) << 9 | len as u32
+    (write as u32) << 31
+        | func << 28
+        | block_mode << 27
+        | op_code << 26
+        | (addr & 0x1ffff) << 9
+        | len as u32
 }
 
 /// Custom Spi Trait that _only_ supports the bus operation of the cyw43
@@ -62,16 +67,32 @@ pub trait SdioBusCyw43<const SIZE: usize> {
     async fn cmd52(&mut self, arg: u32) -> Result<u16, Self::Error>;
 
     /// Issue CMD53 in block read mode
-    async fn cmd53_block_read(&mut self, arg: u32, blocks: &mut [Aligned<A4, [u8; SIZE]>]) -> Result<(), Self::Error>;
+    async fn cmd53_block_read(
+        &mut self,
+        arg: u32,
+        blocks: &mut [Aligned<A4, [u8; SIZE]>],
+    ) -> Result<(), Self::Error>;
 
     /// Issue CMD53 in byte read mode
-    async fn cmd53_byte_read(&mut self, arg: u32, buffer: &mut Aligned<A4, [u8]>) -> Result<(), Self::Error>;
+    async fn cmd53_byte_read(
+        &mut self,
+        arg: u32,
+        buffer: &mut Aligned<A4, [u8]>,
+    ) -> Result<(), Self::Error>;
 
     /// Issue CMD53 in block write mode
-    async fn cmd53_block_write(&mut self, arg: u32, blocks: &[Aligned<A4, [u8; SIZE]>]) -> Result<(), Self::Error>;
+    async fn cmd53_block_write(
+        &mut self,
+        arg: u32,
+        blocks: &[Aligned<A4, [u8; SIZE]>],
+    ) -> Result<(), Self::Error>;
 
     /// Issue CMD53 in byte write mode
-    async fn cmd53_byte_write(&mut self, arg: u32, buffer: &Aligned<A4, [u8]>) -> Result<(), Self::Error>;
+    async fn cmd53_byte_write(
+        &mut self,
+        arg: u32,
+        buffer: &Aligned<A4, [u8]>,
+    ) -> Result<(), Self::Error>;
 
     /// Wait for events from the Device. A typical implementation would wait for the IRQ pin to be high.
     /// The default implementation always reports ready, resulting in active polling of the device.
@@ -91,19 +112,35 @@ impl<const SIZE: usize, T: SdioBusCyw43<SIZE>> SdioBusCyw43<SIZE> for &mut T {
         T::cmd52(self, arg).await
     }
 
-    async fn cmd53_block_read(&mut self, arg: u32, blocks: &mut [Aligned<A4, [u8; SIZE]>]) -> Result<(), Self::Error> {
+    async fn cmd53_block_read(
+        &mut self,
+        arg: u32,
+        blocks: &mut [Aligned<A4, [u8; SIZE]>],
+    ) -> Result<(), Self::Error> {
         T::cmd53_block_read(self, arg, blocks).await
     }
 
-    async fn cmd53_byte_read(&mut self, arg: u32, buffer: &mut Aligned<A4, [u8]>) -> Result<(), Self::Error> {
+    async fn cmd53_byte_read(
+        &mut self,
+        arg: u32,
+        buffer: &mut Aligned<A4, [u8]>,
+    ) -> Result<(), Self::Error> {
         T::cmd53_byte_read(self, arg, buffer).await
     }
 
-    async fn cmd53_block_write(&mut self, arg: u32, blocks: &[Aligned<A4, [u8; SIZE]>]) -> Result<(), Self::Error> {
+    async fn cmd53_block_write(
+        &mut self,
+        arg: u32,
+        blocks: &[Aligned<A4, [u8; SIZE]>],
+    ) -> Result<(), Self::Error> {
         T::cmd53_block_write(self, arg, blocks).await
     }
 
-    async fn cmd53_byte_write(&mut self, arg: u32, buffer: &Aligned<A4, [u8]>) -> Result<(), Self::Error> {
+    async fn cmd53_byte_write(
+        &mut self,
+        arg: u32,
+        buffer: &Aligned<A4, [u8]>,
+    ) -> Result<(), Self::Error> {
         T::cmd53_byte_write(self, arg, buffer).await
     }
 
@@ -145,7 +182,10 @@ where
             Word::U32 => self.read32(FUNC_BACKPLANE, bus_addr).await,
         };
 
-        trace!("backplane_readn addr = {:08x} len = {} val = {:08x}", addr, word, val);
+        trace!(
+            "backplane_readn addr = {:08x} len = {} val = {:08x}",
+            addr, word, val
+        );
 
         self.backplane_set_window(CHIPCOMMON_BASE_ADDRESS).await;
 
@@ -153,7 +193,10 @@ where
     }
 
     async fn backplane_writen(&mut self, addr: u32, val: u32, word: Word) {
-        trace!("backplane_writen addr = {:08x} len = {} val = {:08x}", addr, word, val);
+        trace!(
+            "backplane_writen addr = {:08x} len = {} val = {:08x}",
+            addr, word, val
+        );
 
         self.backplane_set_window(addr).await;
 
@@ -163,8 +206,14 @@ where
         }
 
         let _ = match word {
-            Word::U8 => self.write8(FUNC_BACKPLANE, bus_addr, val.try_into().unwrap()).await,
-            Word::U16 => self.write16(FUNC_BACKPLANE, bus_addr, val.try_into().unwrap()).await,
+            Word::U8 => {
+                self.write8(FUNC_BACKPLANE, bus_addr, val.try_into().unwrap())
+                    .await
+            }
+            Word::U16 => {
+                self.write16(FUNC_BACKPLANE, bus_addr, val.try_into().unwrap())
+                    .await
+            }
             Word::U32 => self.write32(FUNC_BACKPLANE, bus_addr, val).await,
         };
 
@@ -202,7 +251,8 @@ where
     }
 
     async fn cmd52(&mut self, write: bool, func: u32, addr: u32, val: u8) -> u8 {
-        let arg: u32 = (write as u32) << 31 | func << 28 | (addr & 0x1ffff) << 9 | (val as u32 & 0xff);
+        let arg: u32 =
+            (write as u32) << 31 | func << 28 | (addr & 0x1ffff) << 9 | (val as u32 & 0xff);
 
         let result = self.sdio.cmd52(arg).await.unwrap_or(u16::MAX) as u8;
 
@@ -220,9 +270,12 @@ where
 
             if self
                 .sdio
-                .cmd53_block_write(cmd53_arg(true, func, addr, Mode::Block, buf.len()), unsafe {
-                    slice::from_raw_parts(buf.as_ptr() as *mut _, size_of_val(buf) / BLOCK_SIZE)
-                })
+                .cmd53_block_write(
+                    cmd53_arg(true, func, addr, Mode::Block, buf.len()),
+                    unsafe {
+                        slice::from_raw_parts(buf.as_ptr() as *mut _, size_of_val(buf) / BLOCK_SIZE)
+                    },
+                )
                 .await
                 .is_err()
             {
@@ -255,9 +308,15 @@ where
 
             if self
                 .sdio
-                .cmd53_block_read(cmd53_arg(false, func, addr, Mode::Block, buf.len()), unsafe {
-                    slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut _, size_of_val(buf) / BLOCK_SIZE)
-                })
+                .cmd53_block_read(
+                    cmd53_arg(false, func, addr, Mode::Block, buf.len()),
+                    unsafe {
+                        slice::from_raw_parts_mut(
+                            buf.as_mut_ptr() as *mut _,
+                            size_of_val(buf) / BLOCK_SIZE,
+                        )
+                    },
+                )
                 .await
                 .is_err()
             {
@@ -294,7 +353,8 @@ where
         // set up backplane
         if !try_until(
             async || {
-                self.write8(FUNC_BUS, SDIOD_CCCR_IOEN, SDIO_FUNC_ENABLE_1 as u8).await;
+                self.write8(FUNC_BUS, SDIOD_CCCR_IOEN, SDIO_FUNC_ENABLE_1 as u8)
+                    .await;
 
                 self.read8(FUNC_BUS, SDIOD_CCCR_IOEN).await as u32 == SDIO_FUNC_ENABLE_1
             },
@@ -321,7 +381,8 @@ where
         // Set the block size
         if !try_until(
             async || {
-                self.write8(FUNC_BUS, SDIOD_CCCR_BLKSIZE_0, SDIO_64B_BLOCK as u8).await;
+                self.write8(FUNC_BUS, SDIOD_CCCR_BLKSIZE_0, SDIO_64B_BLOCK as u8)
+                    .await;
 
                 self.read8(FUNC_BUS, SDIOD_CCCR_BLKSIZE_0).await as u32 == SDIO_64B_BLOCK
             },
@@ -333,7 +394,8 @@ where
             return;
         }
 
-        self.write8(FUNC_BUS, SDIOD_CCCR_BLKSIZE_0, SDIO_64B_BLOCK as u8).await;
+        self.write8(FUNC_BUS, SDIOD_CCCR_BLKSIZE_0, SDIO_64B_BLOCK as u8)
+            .await;
         self.write8(FUNC_BUS, SDIOD_CCCR_F1BLKSIZE_0, SDIO_64B_BLOCK as u8)
             .await;
         self.write8(FUNC_BUS, SDIOD_CCCR_F2BLKSIZE_0, SDIO_64B_BLOCK as u8)
@@ -353,8 +415,12 @@ where
         // enable more than 25MHz bus
         let reg = self.read8(FUNC_BUS, SDIOD_CCCR_SPEED_CONTROL).await as u32;
         if reg & 1 != 0 {
-            self.write8(FUNC_BUS, SDIOD_CCCR_SPEED_CONTROL, (reg | SDIO_SPEED_EHS) as u8)
-                .await;
+            self.write8(
+                FUNC_BUS,
+                SDIOD_CCCR_SPEED_CONTROL,
+                (reg | SDIO_SPEED_EHS) as u8,
+            )
+            .await;
 
             self.sdio.set_bus_to_high_speed(50_000_000).unwrap();
         }
@@ -489,19 +555,22 @@ where
 
     async fn read16(&mut self, func: u32, addr: u32) -> u16 {
         let mut val = [0u32];
-        self.cmd53_read(func, addr, &mut aligned_mut(&mut val)[..2]).await;
+        self.cmd53_read(func, addr, &mut aligned_mut(&mut val)[..2])
+            .await;
 
         u16::from_be_bytes(val[0].to_be_bytes()[..2].try_into().unwrap())
     }
 
     #[allow(unused)]
     async fn write16(&mut self, func: u32, addr: u32, val: u16) {
-        self.cmd53_write(func, addr, &aligned_ref(&[val as u32])[..2]).await;
+        self.cmd53_write(func, addr, &aligned_ref(&[val as u32])[..2])
+            .await;
     }
 
     async fn read32(&mut self, func: u32, addr: u32) -> u32 {
         let mut val = [0u32];
-        self.cmd53_read(func, addr, &mut aligned_mut(&mut val)).await;
+        self.cmd53_read(func, addr, &mut aligned_mut(&mut val))
+            .await;
 
         val[0]
     }

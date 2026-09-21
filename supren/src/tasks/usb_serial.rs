@@ -5,6 +5,7 @@
 use embassy_rp::Peri;
 use embassy_rp::usb::{Driver, InterruptHandler};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
+use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter};
 use embassy_usb::{Builder, Config};
 use static_cell::StaticCell;
 use task_runtime::event_task;
@@ -25,10 +26,203 @@ use supren_protocol::{
     },
 };
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_time::Instant;
 
+use crate::board_settings::{get_cached_active_profiles, update_and_queue_profiles};
 use crate::protocol_handler::{SuprenApp, send_all_instances, send_all_telemetry, send_task_stats};
+use crate::tasks::adc::hid_axes;
 use crate::tasks::file_ops::{FileOpReply, FileOpRequest, request_file_op};
+use crate::tasks::mcp23017::IO_STATE;
+
+const HID_REPORT_SIZE: usize = 12;
+const HID_POLL_INTERVAL_MS: u64 = 10;
+const HID_REPORT_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01, // Usage Page (Generic Desktop)
+    0x09, 0x05, // Usage (Game Pad)
+    0xA1, 0x01, // Collection (Application)
+    0x09, 0x30, //   Usage (X)
+    0x09, 0x31, //   Usage (Y)
+    0x09, 0x32, //   Usage (Z)
+    0x09, 0x35, //   Usage (Rz)
+    0x16, 0x00, 0x80, //   Logical Minimum (-32768)
+    0x26, 0xFF, 0x7F, //   Logical Maximum (32767)
+    0x75, 0x10, //   Report Size (16)
+    0x95, 0x04, //   Report Count (4)
+    0x81, 0x02, //   Input (Data,Var,Abs)
+    0x05, 0x09, //   Usage Page (Button)
+    0x19, 0x01, //   Usage Minimum (1)
+    0x29, 0x20, //   Usage Maximum (32)
+    0x15, 0x00, //   Logical Minimum (0)
+    0x25, 0x01, //   Logical Maximum (1)
+    0x75, 0x01, //   Report Size (1)
+    0x95, 0x20, //   Report Count (32)
+    0x81, 0x02, //   Input (Data,Var,Abs)
+    0xC0, // End Collection
+];
+const TRIM_STEP: i16 = 2;
+static HID_BUTTONS: AtomicU32 = AtomicU32::new(0);
+
+pub fn hid_buttons() -> u32 {
+    HID_BUTTONS.load(Ordering::Acquire)
+}
+
+fn apply_trim(action: supren_core::io::TrimButtonAction, offset: &mut i16, direction: i16) -> bool {
+    if matches!(
+        action,
+        supren_core::io::TrimButtonAction::Pressed
+            | supren_core::io::TrimButtonAction::Held
+            | supren_core::io::TrimButtonAction::HeldRepeating
+    ) {
+        *offset = offset
+            .saturating_add(direction * TRIM_STEP)
+            .clamp(-100, 100);
+        return true;
+    }
+    false
+}
+
+fn gamepad_buttons(
+    state: &supren_core::RadioIOState<
+        { crate::board_settings::TWO_POS_SWITCH_MAX_COUNT },
+        { crate::board_settings::THREE_POS_SWITCH_MAX_COUNT },
+    >,
+) -> u32 {
+    let raw = state.ui.raw;
+    let mut buttons = u32::from(raw.left)
+        | (u32::from(raw.up) << 1)
+        | (u32::from(raw.right) << 2)
+        | (u32::from(raw.down) << 3)
+        | (u32::from(raw.center) << 4)
+        | (u32::from(raw.a) << 5)
+        | (u32::from(raw.b) << 6)
+        | (u32::from(raw.x) << 7)
+        | (u32::from(raw.y) << 8)
+        | (u32::from(raw.start) << 9)
+        | (u32::from(raw.back) << 10);
+    for (index, position) in state.switches.two_pos[..usize::from(
+        crate::board_settings::get_cached_hardware_settings()
+            .io_config
+            .two_pos_count
+            .min(state.switches.two_pos.len() as u8),
+    )]
+        .iter()
+        .enumerate()
+    {
+        if matches!(position, supren_core::TwoPosSwitchPosition::High) {
+            buttons |= 1 << (11 + index);
+        }
+    }
+    let mut bit = 11
+        + usize::from(
+            crate::board_settings::get_cached_hardware_settings()
+                .io_config
+                .two_pos_count,
+        );
+    let three_pos_count = usize::from(
+        crate::board_settings::get_cached_hardware_settings()
+            .io_config
+            .three_pos_count
+            .min(state.switches.three_pos.len() as u8),
+    );
+    for position in &state.switches.three_pos[..three_pos_count] {
+        match position {
+            supren_core::ThreePosSwitchPosition::High => buttons |= 1 << bit,
+            supren_core::ThreePosSwitchPosition::Low => buttons |= 1 << (bit + 1),
+            supren_core::ThreePosSwitchPosition::Middle => {}
+        }
+        bit += 2;
+    }
+    buttons
+}
+
+fn encode_gamepad_report(
+    axes: [i16; 4],
+    trim_offsets: [i16; 4],
+    buttons: u32,
+) -> [u8; HID_REPORT_SIZE] {
+    let mut report = [0; HID_REPORT_SIZE];
+    for (index, axis) in axes.iter().enumerate() {
+        let trimmed = i32::from(*axis) + i32::from(trim_offsets[index]) * 327;
+        report[index * 2..index * 2 + 2]
+            .copy_from_slice(&(trimmed.clamp(-32767, 32767) as i16).to_le_bytes());
+    }
+    report[8..12].copy_from_slice(&buttons.to_le_bytes());
+    report
+}
+
+async fn run_hid<'d, D: embassy_usb::driver::Driver<'d>>(
+    mut writer: HidWriter<'d, D, HID_REPORT_SIZE>,
+) {
+    let profile = get_cached_active_profiles();
+    let mut trim_offsets = [
+        profile.trim_offsets.roll,
+        profile.trim_offsets.pitch,
+        profile.trim_offsets.yaw,
+        profile.trim_offsets.throttle,
+    ];
+    let mut buttons = 0;
+    let mut save_deadline = None;
+
+    loop {
+        writer.ready().await;
+        let mut last_report = None;
+        loop {
+            use embassy_futures::select::{Either, select};
+            match select(
+                IO_STATE.wait(),
+                embassy_time::Timer::after_millis(HID_POLL_INTERVAL_MS),
+            )
+            .await
+            {
+                Either::First(state) => {
+                    buttons = gamepad_buttons(&state);
+                    HID_BUTTONS.store(buttons, Ordering::Release);
+                    let trims = state.trims;
+                    let changed = apply_trim(trims.roll_up, &mut trim_offsets[0], 1)
+                        | apply_trim(trims.roll_down, &mut trim_offsets[0], -1)
+                        | apply_trim(trims.pitch_up, &mut trim_offsets[1], 1)
+                        | apply_trim(trims.pitch_down, &mut trim_offsets[1], -1)
+                        | apply_trim(trims.yaw_up, &mut trim_offsets[2], 1)
+                        | apply_trim(trims.yaw_down, &mut trim_offsets[2], -1)
+                        | apply_trim(trims.throttle_up, &mut trim_offsets[3], 1)
+                        | apply_trim(trims.throttle_down, &mut trim_offsets[3], -1);
+                    if changed {
+                        save_deadline = Some(
+                            embassy_time::Instant::now() + embassy_time::Duration::from_millis(750),
+                        );
+                    }
+                }
+                Either::Second(()) => {}
+            }
+
+            if save_deadline.is_some_and(|deadline| embassy_time::Instant::now() >= deadline) {
+                let offsets = trim_offsets;
+                if update_and_queue_profiles(|profile| {
+                    profile.trim_offsets.roll = offsets[0];
+                    profile.trim_offsets.pitch = offsets[1];
+                    profile.trim_offsets.yaw = offsets[2];
+                    profile.trim_offsets.throttle = offsets[3];
+                })
+                .await
+                .is_err()
+                {
+                    defmt::warn!("trim save queue full");
+                }
+                save_deadline = None;
+            }
+
+            let report = encode_gamepad_report(hid_axes(), trim_offsets, buttons);
+            if last_report == Some(report) {
+                continue;
+            }
+            if writer.write(&report).await.is_err() {
+                break;
+            }
+            last_report = Some(report);
+        }
+    }
+}
 
 // ── CDC ACM transport wrapper ─────────────────────────────────────────────────
 
@@ -113,27 +307,41 @@ pub async fn usb_task_impl<USB, IRQ>(
     config.device_protocol = 0x01;
     config.composite_with_iads = true;
 
-    static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
+    static CONFIG_DESC: StaticCell<[u8; 320]> = StaticCell::new();
     static BOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
-    static STATE: StaticCell<State> = StaticCell::new();
+    static CDC_STATE: StaticCell<State> = StaticCell::new();
+    static HID_STATE: StaticCell<embassy_usb::class::hid::State<'static>> = StaticCell::new();
 
     let mut builder = Builder::new(
         driver,
         config,
-        CONFIG_DESC.init([0; 256]),
+        CONFIG_DESC.init([0; 320]),
         BOS_DESC.init([0; 256]),
         &mut [],
         CONTROL_BUF.init([0; 64]),
     );
 
-    let class = CdcAcmClass::new(&mut builder, STATE.init(State::new()), 64);
+    let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
+    let hid = HidWriter::new(
+        &mut builder,
+        HID_STATE.init(embassy_usb::class::hid::State::new()),
+        HidConfig {
+            report_descriptor: HID_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: HID_POLL_INTERVAL_MS as u8,
+            max_packet_size: HID_REPORT_SIZE as u16,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
     let mut usb = builder.build();
 
     let usb_fut = usb.run();
     let serial_fut = run_protocol(handle, class);
+    let hid_fut = run_hid(hid);
 
-    embassy_futures::join::join(usb_fut, serial_fut).await;
+    embassy_futures::join::join3(usb_fut, serial_fut, hid_fut).await;
 }
 
 /// Mass-storage boot mode's USB task: the same CDC-ACM control channel
@@ -517,14 +725,7 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             FileOpResponseKind::Status(msg_type) => match reply {
                 FileOpReply::Ok => {
                     let n = encode_file_status_resp(0, &mut payload_buf);
-                    send_frame(
-                        transport,
-                        msg_type,
-                        seq,
-                        &payload_buf[..n],
-                        &mut out_buf,
-                    )
-                    .await?;
+                    send_frame(transport, msg_type, seq, &payload_buf[..n], &mut out_buf).await?;
                 }
                 FileOpReply::Err(code) => {
                     send_file_error(transport, seq, code, &mut payload_buf, &mut out_buf).await?

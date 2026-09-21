@@ -3,34 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_executor::Spawner;
-use embassy_rp::executor::{Executor, InterruptExecutor};
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::i2c::{Config as I2cConfig, I2c};
-use embassy_rp::multicore::{Stack, spawn_core1};
 // Only types named directly (in `bind_interrupts!` and the neopixel/usb task macros)
 // are imported here. The runtime pin matches reach pins as fields of `p`
 // (`p.PIN_22`, `p.SPI0`, …), which needs no type import.
-use embassy_rp::interrupt::InterruptExt;
-use embassy_rp::peripherals::{
-    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, DMA_CH5, DMA_CH6, DMA_CH7, I2C0, I2C1, PIO0, PIO1,
-    PIO2, USB,
-};
+use embassy_rp::dma;
 use embassy_rp::pio::Pio;
 use embassy_rp::pio_programs::spi::Spi as PioSpi;
 use embassy_rp::pio_programs::ws2812::{PioWs2812, PioWs2812Program};
 use embassy_rp::pwm::Pwm;
-use embassy_rp::{bind_interrupts, dma, i2c, interrupt, usb};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
-use static_cell::StaticCell;
 pub const TWO_POS_SWITCH_MAX_COUNT: usize = 4;
 /// 3, not 4 — freed up one three-position switch's worth of bits (2 bits) so
 /// the 6 new face/start/back buttons (`ui.a/b/x/y/start/back`, pins 7-12,
 /// placed right after up/down/left/right/center/encoder) still fit inside
-/// the single `u32` GPIO word (`RadioIO::update`'s `io` param) without
-/// widening it: 11 ui buttons + 2 encoder + 8 trims + 4 two-pos + 3*2
-/// three-pos = 31 bits used, pin 31 free.
-pub const THREE_POS_SWITCH_MAX_COUNT: usize = 3;
+/// Physical capacity is 32 MCP GPIO inputs. Calibration enforces
+/// `two_pos + 2 * three_pos <= 11`, so four three-position switches fit
+/// when at most three two-position switches are selected.
+pub const THREE_POS_SWITCH_MAX_COUNT: usize = 4;
 
 #[allow(unused_imports)]
 use supren_core::io::{
@@ -39,31 +29,18 @@ use supren_core::io::{
     TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
 };
 use supren_settings_macros::extend_registry;
-use task_runtime::cpu_monitor::CpuStats;
-use task_runtime::{define_cpu_monitor_task, spawn_all_tasks_core, spawn_task};
-
-// Trace attribution must use physical core for both workers and IRQ executors.
-#[unsafe(no_mangle)]
-pub extern "Rust" fn __supren_trace_current_core() -> u8 {
-    embassy_rp::multicore::current_core() as u8
-}
 
 use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
-use crate::define_usb_task;
 use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
-use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
-use crate::tasks::audio::{audio_playback_task, audio_sd_client_task};
-use crate::tasks::display::{backlight_config, display_task};
-use crate::tasks::main_loop_task;
-use crate::tasks::mcp23017::mcp23017_task;
-use crate::tasks::neopixel::neopixel_task;
-use crate::tasks::rm2::rm2_bluetooth_task;
-use crate::tasks::sd_card::sd_card_task;
-use crate::tasks::sd_service::split_playback_channels;
-use crate::tasks::storage::storage_task;
+use crate::platform::rp2350::{Irqs, initialize_storage};
+use crate::runtime::radio_profile::{
+    AdcResources, AudioResources, DisplayResources, MassStorageResources, Mcp23017Resources,
+    NormalResources, Rm2Resources, SdResources, run_mass_storage, run_normal,
+};
+use crate::tasks::display::backlight_config;
 use crate::ws2812_take_pin;
 use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
 
@@ -165,6 +142,8 @@ extend_registry! {
                     active: Active = Active::Low,
                 },
             },
+            two_pos_count: u8 = 0 in 0..=4,
+            three_pos_count: u8 = 0 in 0..=4,
             switches: SwitchesConfig {
                 two_pos: [TwoPosSwitchConfig; TWO_POS_SWITCH_MAX_COUNT = 4] {
                     pin: InputConfig {
@@ -172,13 +151,14 @@ extend_registry! {
                         active: Active = Active::Low,
                     },
                 },
-                three_pos: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT = 3] {
+                three_pos: [ThreePosSwitchConfig; THREE_POS_SWITCH_MAX_COUNT = 4] {
                     high: InputConfig {
-                        pin: u8 = (21 + TWO_POS_SWITCH_MAX_COUNT) as u8 step 2 in 0..=32,
+                        pin: u8 = 25 step 2 in 0..=31,
                         active: Active = Active::Low,
                     },
                     low: InputConfig {
-                        pin: u8 = (21 + TWO_POS_SWITCH_MAX_COUNT + 1) as u8 step 2 in 0..=32,
+                        // Defaults only; calibration replaces enabled inputs.
+                        pin: u8 = 24 step 2 in 0..=31,
                         active: Active = Active::Low,
                     },
                 },
@@ -229,61 +209,6 @@ extend_registry! {
     }
 }
 
-pub const TOTAL_TASKS: usize = 13;
-pub const TOTAL_CORES: usize = 2;
-
-const CORE1_STACK_SIZE: usize = 128 * 1024;
-const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;
-
-// Generated game constructors are kept out of `enter_game` and write through
-// a destination pointer, so entry itself stays small. Individual constructors
-// can still need close to two active-game-sized temporaries while assembling a
-// large session. Reject growth that consumes core1's constructor/ISR reserve.
-const _: () = assert!(
-    CORE1_STACK_SIZE
-        >= supren_games::host::ACTIVE_GAME_STORAGE_BYTES * 2 + GAME_ENTRY_STACK_RESERVE
-);
-
-// SUPREN: was `Stack<4096>`. Movable Send tasks can run on core1, including
-// DISPLAY, whose selected game constructor can transiently retain multiple
-// large session values. Retain room for constructor frames and ISRs.
-// Compile-time guard above keeps stack size coupled to active-game storage.
-// Stable symbol for halted-debugger stack dumps. Paint only before core 1 starts.
-#[unsafe(no_mangle)]
-static mut SUPREN_CORE1_STACK: Stack<CORE1_STACK_SIZE> = Stack::new();
-static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
-static ADC_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
-
-struct AdcExecutorInterrupt;
-
-impl interrupt::typelevel::Handler<interrupt::typelevel::SWI_IRQ_0> for AdcExecutorInterrupt {
-    unsafe fn on_interrupt() {
-        unsafe { ADC_EXECUTOR.on_interrupt() };
-    }
-}
-
-// Every candidate instance's interrupt is bound up front. `bind_interrupts!` is a
-// link-time manifest of vectors → handlers (instance-level, never pin-level); binding
-// an instance the board ends up not using just leaves a dead ISR symbol. SPI needs no
-// entry — it is DMA-driven, covered by DMA_IRQ_0.
-bind_interrupts!(pub struct Irqs {
-    I2C0_IRQ => i2c::InterruptHandler<I2C0>;
-    I2C1_IRQ => i2c::InterruptHandler<I2C1>;
-    PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
-    PIO1_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO1>;
-    PIO2_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO2>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>, dma::InterruptHandler<DMA_CH5>, dma::InterruptHandler<DMA_CH6>, dma::InterruptHandler<DMA_CH7>;
-    ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
-    USBCTRL_IRQ => usb::InterruptHandler<USB>;
-    SWI_IRQ_0 => AdcExecutorInterrupt;
-});
-
-define_cpu_monitor_task!(task_count = TOTAL_TASKS, core_count = TOTAL_CORES);
-pub static CPU_STATE: Signal<CriticalSectionRawMutex, CpuStats<TOTAL_TASKS, TOTAL_CORES>> =
-    Signal::new();
-
-define_usb_task!(usb = USB, irq = Irqs);
-
 // ── Runtime peripheral selection ─────────────────────────────────────────────
 //
 // Two kinds of choice happen here, both resolved at boot from the hardware-settings
@@ -307,7 +232,12 @@ define_usb_task!(usb = USB, irq = Irqs);
 // default arm, and unknown/duplicate GPIO values fall back to the line's default pin.
 
 pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
-    crate::tasks::storage::init_storage(p.FLASH, p.DMA_CH2, Irqs).await;
+    run_normal(spawner, build_normal_resources(p).await);
+}
+
+/// Builds Feather's normal-mode hardware resources after settings load.
+async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
+    initialize_storage(p.FLASH, p.DMA_CH2).await;
 
     // Storage is loaded, so the hardware-settings cache (pin assignments) is live.
     let hw = get_cached_hardware_settings();
@@ -506,116 +436,43 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     let rm2_cs = Some(claim_output!(gpio, 10, default 10, Level::High));
     let rm2_reg_on = Some(claim_output!(gpio, 11, default 11, Level::Low));
 
-    // SUPREN: normal tasks are spawned right here, via core0's own Spawner,
-    // entirely BEFORE core1 is started below. Regular (unpinned) tasks get
-    // idle-aware placed across both cores' local run queues at wake time
-    // (see vendored executor's `placement_target`). Non-Send tasks stay
-    // pinned to this executor.
-    //
-    // Spawning everything from one place, to completion, before core1 even
-    // exists removes that race entirely and makes the boot code honestly
-    // reflect the runtime model: core1 is a pure worker for later wakes of
-    // movable tasks. ADC remains explicitly registered so its timing and
-    // overrun counters stay visible in telemetry. Which physical core actually runs a movable task is
-    // recorded from physical core ID in trace hooks (`TaskHandle::core`)
-    // rather than assigned at spawn time.
-    let ((playback_requests_tx, playback_requests_rx), (playback_replies_tx, playback_replies_rx)) =
-        split_playback_channels();
-    let (audio_producer, audio_consumer) = crate::tasks::audio::split_audio_pool();
-
-    spawn_all_tasks_core!(
-        spawner = spawner,
-        task_count = TOTAL_TASKS - 3,
-        tasks = [
-            {
-                name = "CPU_MONITOR",
-                task = cpu_monitor_task(1_000_000, &CPU_STATE)
-            },
-            {
-                name = "DISPLAY",
-                task = display_task(disp, backlight_pwm)
-            },
-            {
-                name = "MCP23017",
-                task = mcp23017_task(i2c, inta, intb, inta2, intb2)
-            },
-            {
-                name = "NEOPIXEL",
-                task = neopixel_task(ws2812)
-            },
-            {
-                name = "AUDIO_PLAYBACK",
-                task = audio_playback_task(i2s, audio_consumer)
-            },
-            {
-                name = "AUDIO_SD_CLIENT",
-                task = audio_sd_client_task(playback_requests_tx, playback_replies_rx, audio_producer)
-            },
-            {
-                name = "USB",
-                task = usb_task(p.USB, Irqs, None)
-            },
-            {
-                name = "STORAGE",
-                task = storage_task()
-            },
-            {
-                name = "RM2_BLUETOOTH",
-                task = rm2_bluetooth_task(
-                    spawner,
-                    Some(p.PIO2),
-                    rm2_dio,
-                    rm2_clk,
-                    Some(p.DMA_CH4),
-                    rm2_reg_on,
-                    rm2_cs
-                )
-            },
-            { name = "MAIN_LOOP", task = main_loop_task() },
-        ]
-    );
-
-    // Pure worker: movable Send tasks can be queued here after releasing
-    // their boot pin. Non-Send driver tasks remain on core0.
-    // SAFETY: core 1 has not started; no executor or ISR uses this storage yet.
-    // Use the reset-time core-0 paint value so both dumps share one decoder.
-    unsafe {
-        core::ptr::addr_of_mut!(SUPREN_CORE1_STACK)
-            .cast::<u8>()
-            .write_bytes(cortex_m_rt::STACK_PAINT_VALUE as u8, CORE1_STACK_SIZE);
-    }
-    spawn_core1(
-        p.CORE1,
-        unsafe { &mut *core::ptr::addr_of_mut!(SUPREN_CORE1_STACK) },
-        move || {
-            let sampler = init_adc(p.ADC, p.DMA_CH3, adc_pin26, adc_pin27, adc_pin28, adc_pin29);
-            interrupt::SWI_IRQ_0.set_priority(interrupt::Priority::P1);
-            let adc_spawner = ADC_EXECUTOR.start(interrupt::SWI_IRQ_0);
-            task_runtime::spawn_task!(
-                spawner = adc_spawner,
-                name = "ADC",
-                task = adc_task(sampler)
-            );
-            let executor = EXECUTOR1.init(Executor::new_for_core(1));
-            executor.run(|spawner| {
-                task_runtime::spawn_task!(
-                    spawner = spawner,
-                    name = "ADC_PROCESS",
-                    task = adc_process_task()
-                );
-                task_runtime::spawn_task!(
-                    spawner = spawner,
-                    name = "SD_CARD",
-                    task = sd_card_task(
-                        sd_spi,
-                        audio_cs,
-                        playback_requests_rx,
-                        playback_replies_tx
-                    )
-                );
-            });
+    NormalResources {
+        usb: p.USB,
+        display: DisplayResources {
+            display: disp,
+            backlight: backlight_pwm,
         },
-    );
+        mcp23017: Mcp23017Resources {
+            i2c,
+            inta,
+            intb,
+            inta2,
+            intb2,
+        },
+        neopixel: ws2812,
+        audio: AudioResources { i2s },
+        sd: SdResources {
+            spi: sd_spi,
+            cs: audio_cs,
+        },
+        adc: AdcResources {
+            adc: p.ADC,
+            dma: p.DMA_CH3,
+            pin26: adc_pin26,
+            pin27: adc_pin27,
+            pin28: adc_pin28,
+            pin29: adc_pin29,
+        },
+        rm2: Rm2Resources {
+            pio: Some(p.PIO2),
+            dio: rm2_dio,
+            clk: rm2_clk,
+            dma: Some(p.DMA_CH4),
+            power: rm2_reg_on,
+            cs: rm2_cs,
+        },
+        core1: p.CORE1,
+    }
 }
 
 /// Mass-storage boot mode: a small, standalone task set with no
@@ -625,27 +482,14 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
 /// only the SD SPI pins and the USB peripheral, none of the runtime
 /// hardware-settings/PinPool machinery the normal boot path needs.
 ///
-/// Tasks are spawned via bare `Spawner::spawn`, not `spawn_task!`/
-/// `spawn_all_tasks_core!` — those macros add entries to a linker section
-/// that Normal mode's `cpu_monitor_task` indexes via the manually-maintained
-/// `TOTAL_TASKS` constant. Adding entries here (this function is compiled
-/// into the same binary as `init_and_spawn` regardless of which one runs)
-/// would perturb that bookkeeping and risk breaking CPU stats, or worse, an
-/// out-of-bounds panic, in Normal mode. Bare `spawn` sidesteps this
-/// entirely; mass-storage mode has no use for per-task CPU telemetry.
+/// Shared runtime spawns bare tasks, avoiding normal-mode task accounting.
 pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Peripherals) {
-    crate::tasks::storage::init_storage(p.FLASH, p.DMA_CH2, Irqs).await;
+    run_mass_storage(spawner, build_mass_storage_resources(p).await).await;
+}
 
-    // Fail-safe: clear the flag before doing anything else, so a crash or
-    // power loss while in mass-storage mode falls back to Normal on the
-    // next boot instead of getting stuck here.
-    crate::tasks::storage::write_boot_mode(supren_core::boot_config::BootMode::Normal).await;
-
-    static STORAGE_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("STORAGE");
-    spawner.spawn(
-        crate::tasks::storage::storage_task(&STORAGE_HANDLE).expect("Failed to create task"),
-    );
+/// Builds Feather's mass-storage USB and SD resources.
+async fn build_mass_storage_resources(p: embassy_rp::Peripherals) -> MassStorageResources {
+    initialize_storage(p.FLASH, p.DMA_CH2).await;
 
     // Same SD SPI wiring as the normal audio/file-management path
     // (`init_and_spawn`'s `sd_spi`/`audio_cs` construction) — PIO0 sm2,
@@ -668,30 +512,9 @@ pub async fn init_and_spawn_mass_storage(spawner: Spawner, p: embassy_rp::Periph
     );
     let sd_cs = Output::new(p.PIN_13, Level::High);
 
-    static CDC_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("USB_MSC_CDC");
-    spawner.spawn(
-        usb_task(&CDC_HANDLE, p.USB, Irqs, Some((sd_spi, sd_cs))).expect("Failed to create task"),
-    );
-
-    // The SD card's FAT layer isn't mounted in this boot mode (MSC owns the
-    // raw block device instead) — any FileList/Delete/Mkdir/Rename that
-    // still arrives over the CDC channel (e.g. the GUI's own reconnect
-    // auto-refresh) must get a fast `Err` rather than hang `dispatch_request`
-    // forever waiting on a reply nobody will send.
-    static FILE_OP_STUB_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB");
-    // Own split of the playback rings: this boot mode never runs alongside
-    // `init_and_spawn`'s audio_client, so nothing else contends for either
-    // half.
-    let ((_playback_requests_tx, playback_requests_rx), (playback_replies_tx, _playback_replies_rx)) =
-        split_playback_channels();
-    spawner.spawn(
-        crate::tasks::sd_card::file_op_stub_task(
-            &FILE_OP_STUB_HANDLE,
-            playback_requests_rx,
-            playback_replies_tx,
-        )
-        .expect("Failed to create task"),
-    );
+    MassStorageResources {
+        usb: p.USB,
+        sd_spi,
+        sd_cs,
+    }
 }

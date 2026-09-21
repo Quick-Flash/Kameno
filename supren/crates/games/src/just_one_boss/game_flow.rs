@@ -53,7 +53,7 @@ impl JustOneBossGame {
     /// Game initialization — equivalent to PICO-8 `_init()`.
     /// Spawns curtains and title screen, starts menu music.
     pub fn game_init(&mut self) {
-        // music(37) — menu music (handled by audio system)
+        self.pending_music = Some(37);
 
         // starting_phase = max(starting_phase, ternary(dget(0) > 0, 1, 0))
         // dget(0) > 0 means a score was previously saved; best_score > 0 is
@@ -254,7 +254,7 @@ impl JustOneBossGame {
         }
         self.entity_promise_sequence(ri, &actions[..2 + count]);
 
-        // sfx(30,2) — reflection spawn
+        self.pending_sfx = Some(30);
         refl_idx
     }
 
@@ -287,8 +287,8 @@ impl JustOneBossGame {
 /// Handle title screen activation (player pressed start).
 /// Matches PICO-8 `title_screen:on_activated()`.
 pub fn on_activated_title_screen(game: &mut JustOneBossGame) {
-    // music(0) — "tutorial"
-    // sfx(9,3) — game start
+    game.pending_music = Some(0);
+    game.pending_sfx = Some(9);
     game.score = if game.starting_phase > 0 { 40 } else { 0 };
     game.timer_seconds = 0;
 
@@ -327,7 +327,7 @@ pub fn on_activated_game_over(game: &mut JustOneBossGame) {
     if bp <= 1 {
         game.timer_seconds = 0;
     }
-    // sfx(9,3) — game start
+    game.pending_sfx = Some(9);
     game.start_game(bp);
 }
 
@@ -359,7 +359,7 @@ pub fn on_activated_credit(game: &mut JustOneBossGame) {
 /// Handle game over "give up" (player pressed left on game over screen).
 /// Matches PICO-8 game_over_screen left button handler.
 pub fn on_game_over_give_up(game: &mut JustOneBossGame) {
-    // music(37) — menu music
+    game.pending_music = Some(37);
 
     if let Some(goi) = find_game_over_screen(game) {
         slide(game, goi, -1);

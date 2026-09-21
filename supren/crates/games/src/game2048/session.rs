@@ -158,7 +158,7 @@ impl Game2048Live {
 
     fn input_menu(&mut self, c: &GameControls) -> HostRequest {
         self.menu_nav.step(c, g2048_menu::ITEM_COUNT);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.menu_nav.sel {
                 g2048_menu::ITEM_START => {
                     self.start_game(c.now_ms);
@@ -171,7 +171,7 @@ impl Game2048Live {
                     return HostRequest::Quit;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             return HostRequest::Quit;
         }
         HostRequest::None
@@ -179,10 +179,7 @@ impl Game2048Live {
 
     fn input_play(&mut self, c: &GameControls) -> HostRequest {
         if self.is_frozen() {
-            if c.center == ButtonAction::Pressed
-                || c.b == ButtonAction::Pressed
-                || c.back == ButtonAction::Pressed
-            {
+            if c.confirm_pressed() || c.cancel_pressed() {
                 if self.initials_entry.is_some() {
                     self.page = Page::Initials;
                 } else if self.hs_your_score.is_some() {
@@ -194,7 +191,7 @@ impl Game2048Live {
             }
             return HostRequest::None;
         }
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
@@ -207,7 +204,7 @@ impl Game2048Live {
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         self.pause_nav.step(c, 3);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms),
@@ -216,17 +213,14 @@ impl Game2048Live {
                     self.game = None;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             self.page = Page::Play;
         }
         HostRequest::None
     }
 
     fn input_scores(&mut self, c: &GameControls) -> HostRequest {
-        if c.back == ButtonAction::Pressed
-            || c.center == ButtonAction::Pressed
-            || c.b == ButtonAction::Pressed
-        {
+        if c.cancel_pressed() || c.confirm_pressed() {
             self.page = Page::Menu;
         }
         HostRequest::None
@@ -258,7 +252,7 @@ impl Game2048Live {
             self.initials_cursor = (self.initials_cursor + 1).min(2);
         } else if c.left == ButtonAction::Pressed {
             self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        } else if c.confirm_pressed() {
             if let Some(mut entry) = self.initials_entry.take() {
                 entry.initials = self.initials;
                 let changed = p.scores.submit(entry);

@@ -13,11 +13,28 @@ use supren_settings_macros::define_settings;
 /// same way `supren`'s own storage task and the build-size report do.
 pub use supren_games::storage_size::ESTIMATED_GAME_DATA_FLASH_USAGE;
 
-pub const VERSION: u16 = 0;
+pub const VERSION: u16 = 3;
 pub const NUM_PROFILES: usize = 64;
 /// `entity_group` index of the `Profile` registry entry — matches its
 /// position (0-based) in the `registry { ... }` block below.
 pub const PROFILES_ENTITY_GROUP: u8 = 1;
+
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
+#[repr(C)]
+pub struct TrimOffsets {
+    pub roll: i16,
+    pub pitch: i16,
+    pub yaw: i16,
+    pub throttle: i16,
+}
 
 define_settings! {
     pub struct GlobalSettings {
@@ -35,6 +52,12 @@ define_settings! {
     pub struct Profile {
         name: [u8; 16] = "",
         counter: u32 = 0 in 0..=4294967295,
+        trim_offsets: TrimOffsets {
+            roll: i16 = 0 in -100..=100,
+            pitch: i16 = 0 in -100..=100,
+            yaw: i16 = 0 in -100..=100,
+            throttle: i16 = 0 in -100..=100,
+        },
     }
 
     registry {

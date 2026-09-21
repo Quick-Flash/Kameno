@@ -11,19 +11,18 @@
 //! game is active and when it requests `Quit`.
 //!
 //! Split into two halves, since only one game is ever played at a time:
-//! - [`PersistedGames`] — ten small, always-resident structs (options,
+//! - [`PersistedGames`] — one small, always-resident struct per registered
+//!   game (options,
 //!   scores, save slots). Loaded once from flash at boot, read/written
 //!   whenever that game is (re)entered, polled by the display task's
 //!   flash-write drain every frame — so these have to survive regardless
 //!   of which game (if any) is currently active.
 //! - [`ActiveGame`] — an enum holding *only* the currently active game's
 //!   gameplay + chrome/menu state, sized to its largest variant rather
-//!   than the sum of all ten. Switching to a different game discards
+//!   than the sum of all registered games. Switching to a different game discards
 //!   whatever run was in progress (options/scores/saves are unaffected —
 //!   they live in `PersistedGames`, never touched by this); re-entering
 //!   the game you're already in is a no-op.
-use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
-
 // ── Persisted<T> ──────────────────────────────────────────────────────
 
 /// A value with snapshot/restore (for edit-cancel) and a pending slot
@@ -120,41 +119,7 @@ define_games! {
 
 // ── GamesHost bridge methods ──────────────────────────────────────────
 //
-// These expose the renderer's legacy per-game persistence API while the
-// firmware display task migrates to the unified take_next_pending_game_data()
-// path. They will shrink away once that migration is complete.
-
 impl GamesHost {
-    /// Feed a game's high-score table (called at boot by the display task).
-    pub fn set_high_scores(&mut self, game: GameId, scores: HighScores) {
-        match game {
-            GameId::Tetris => self.persisted.tetris.scores.marathon = scores,
-            GameId::Snake => self.persisted.snake.scores = scores,
-            GameId::Game2048 => self.persisted.game2048.scores = scores,
-            GameId::UncleWorm => self.persisted.uncle_worm.scores = scores,
-            GameId::JustOneBoss => self.persisted.just_one_boss.scores = scores,
-            _ => {}
-        }
-    }
-
-    /// Drain a pending score entry. Returns `None` in the new model —
-    /// scores are now flushed via `take_next_pending_game_data()`.
-    pub fn take_pending_score(&mut self) -> Option<(GameId, ScoreEntry)> {
-        None
-    }
-
-    /// Feed Tetris sprint scores (called at boot by the display task).
-    pub fn set_sprint_scores(&mut self, scores: SprintScores) {
-        self.persisted.tetris.scores.sprint = scores;
-    }
-
-    /// Drain a pending sprint result. Returns `None` in the new model —
-    /// sprint is now part of `TetrisScores`, flushed via
-    /// `take_next_pending_game_data()`.
-    pub fn take_pending_sprint(&mut self) -> Option<SprintEntry> {
-        None
-    }
-
     /// Per-phase Balmung render timings — `None` unless Balmung is active.
     pub fn balmung_draw_timings(&self) -> Option<crate::balmung::game::DrawPhaseTimings> {
         match &self.active {

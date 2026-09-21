@@ -31,6 +31,8 @@ pub static SPRITE_FLAGS: &[u8; 256] = include_bytes!("data/sprite_flags.bin");
 /// Map data — 128×32 tiles, one byte per tile. Mostly empty (sparse).
 /// Used to draw the decorative background pattern.
 pub static MAP_DATA: &[u8; 4096] = include_bytes!("data/map.bin");
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
+pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
 
 // ── Dimensions ─────────────────────────────────────────────────────────
 

@@ -699,6 +699,18 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 crate::host::HostRequest::None
             }
 
+            /// Drains one audio event from the active game's simulation.
+            pub fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+                match &mut self.active {
+                    ActiveGame::None => None,
+                    #(
+                        ActiveGame::#variant_names(live) => {
+                            <#live_types as crate::plugin::GamePlugin>::take_audio_event(live)
+                        }
+                    )*
+                }
+            }
+
             /// Render the active game via the embedded-graphics `DrawTarget` path.
             /// Returns `true` if the draw was handled, `false` if no game is active
             /// (the caller should fall back to raw-framebuffer rendering instead).

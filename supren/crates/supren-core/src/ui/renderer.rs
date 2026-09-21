@@ -15,11 +15,12 @@ use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
-    about, calibration as page_cal, common, games, main_menu, music, nav_menu, profile_select,
-    raw_inputs, settings, settings_group, settings_group_data, startup, stick_inputs,
+    about, calibration as page_cal, common, games, hid_outputs, main_menu, music, nav_menu,
+    profile_select, raw_inputs, settings, settings_group, settings_group_data, startup,
+    stick_inputs,
 };
+use supren_games::GamesHost;
 use supren_games::plugin::GameControls;
-use supren_games::{GameId, GamesHost, HighScores, ScoreEntry, SprintEntry, SprintScores};
 
 /// Sub-mode within `MenuState::Music` — not a separate `MenuState`, same
 /// pattern as `SgrpState.editing`: page-local mode, not a new page.
@@ -263,6 +264,8 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     raw_io: u64,
     stick_values: [u16; 4],
     stick_normalized: [f32; 4],
+    hid_axes: [i16; 4],
+    hid_buttons: u32,
     stick_trails: [[stick_inputs::TrailPoint; stick_inputs::TRAIL_LEN]; 2],
     last_stick_trail_ms: u64,
     /// Selection/scroll-animation state shared by all menu
@@ -284,6 +287,9 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     pending_calib_result: Option<CalibrationResult>,
     /// Games-crate wrapper managing every game's session and rendering.
     games_host: GamesHost,
+    /// One audio control event emitted after a game requests exit. This must
+    /// survive `GamesHost::leave_game()`, which drops its game-local queue.
+    pending_game_audio: Option<supren_games::GameAudioEvent>,
     last_game_strip_key: u64,
     startup_instant: Instant,
 
@@ -312,6 +318,10 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// `/MUSIC` listing, same pattern as `request_profile_names`.
     request_music_list: bool,
     now_playing: NowPlaying,
+    /// Last confirmed track. Kept after Stop so Restart and transport controls
+    /// remain useful from the player page.
+    last_played_name: [u8; FILE_NAME_MAX_LEN],
+    last_played_name_len: usize,
     /// Set whenever `update_now_playing` sees an actual change, so the
     /// NowPlaying sub-view (which has no list animation to key a redraw
     /// off) still updates promptly — drained once per frame, same idiom
@@ -345,6 +355,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             raw_io: 0,
             stick_values: [0; 4],
             stick_normalized: [0.0; 4],
+            hid_axes: [0; 4],
+            hid_buttons: 0,
             stick_trails: [[stick_inputs::TrailPoint::default(); stick_inputs::TRAIL_LEN]; 2],
             last_stick_trail_ms: 0,
             menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
@@ -352,6 +364,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             buffer_page_kind: None,
             pending_calib_result: None,
             games_host: GamesHost::new(),
+            pending_game_audio: None,
             last_game_strip_key: u64::MAX,
             startup_instant: Instant::now(),
 
@@ -376,6 +389,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             music_track_count: 0,
             request_music_list: false,
             now_playing: NowPlaying::stopped(false),
+            last_played_name: [0u8; FILE_NAME_MAX_LEN],
+            last_played_name_len: 0,
             now_playing_dirty: false,
             pending_playback_command: None,
 
@@ -386,27 +401,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             profile_names: [[0; 16]; crate::settings::NUM_PROFILES],
             request_profile_names: false,
         }
-    }
-
-    /// Fed by the display task at startup: persisted high scores.
-    /// Delegates to GamesHost for managed games.
-    pub fn set_high_scores(&mut self, game: GameId, scores: HighScores) {
-        self.games_host.set_high_scores(game, scores);
-    }
-
-    /// A finished game's result for the display task to merge and persist.
-    pub fn take_pending_score(&mut self) -> Option<(GameId, ScoreEntry)> {
-        self.games_host.take_pending_score()
-    }
-
-    /// Fed by the display task: sprint bests at startup and after merges.
-    pub fn set_sprint_scores(&mut self, scores: SprintScores) {
-        self.games_host.set_sprint_scores(scores);
-    }
-
-    /// A finished sprint for the display task to merge and persist.
-    pub fn take_pending_sprint(&mut self) -> Option<SprintEntry> {
-        self.games_host.take_pending_sprint()
     }
 
     /// Apply raw flash bytes to the matching game-data persisted slot,
@@ -421,6 +415,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// until `None` to flush all pending options/saves/progress to flash.
     pub fn take_next_pending_game_data(&mut self) -> Option<PendingGameData> {
         self.games_host.take_next_pending_game_data()
+    }
+
+    /// Drains one simulation-produced game audio event.
+    pub fn take_game_audio_event(&mut self) -> Option<supren_games::GameAudioEvent> {
+        self.pending_game_audio
+            .take()
+            .or_else(|| self.games_host.take_audio_event())
     }
 
     pub fn set_descriptor_table(&mut self, table: &'static [SettingDescriptor]) {
@@ -503,8 +504,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.music_track_lens = *lens;
         self.music_track_count = count;
         if matches!(self.menu_system.current_page, MenuState::Music) {
-            // Shuffle All + Back always follow the tracks.
-            self.menu_anim = common::MenuAnim::new(count + 2);
+            // Now Playing precedes tracks; Shuffle All + Back follow them.
+            self.menu_anim = common::MenuAnim::new(count + 3);
             self.buffer_page_kind = None;
         }
     }
@@ -519,6 +520,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             || now_playing.name_len != self.now_playing.name_len
             || now_playing.name[..now_playing.name_len]
                 != self.now_playing.name[..self.now_playing.name_len];
+        if now_playing.status == PlaybackStatus::Playing {
+            self.last_played_name = now_playing.name;
+            self.last_played_name_len = now_playing.name_len;
+        }
         self.now_playing = now_playing;
         if changed {
             self.now_playing_dirty = true;
@@ -589,6 +594,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             let gc = to_game_controls(&controls, Instant::now().as_millis());
             let out = self.games_host.handle_input(&gc);
             if matches!(out.request, supren_games::host::HostRequest::Quit) {
+                self.pending_game_audio = Some(supren_games::GameAudioEvent::StopGameAudio);
                 self.menu_system.goto_page(MenuState::Games);
             }
             return out.redraw;
@@ -615,6 +621,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
         let action = handle_ui_controls(&mut self.menu_system, controls);
         let acted = !matches!(action, MenuAction::None);
+        let had_pending_playback_command = self.pending_playback_command.is_some();
 
         match (prev_page, action) {
             (
@@ -681,15 +688,20 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 if self.music_view == MusicView::Browse =>
             {
                 let idx = self.menu_anim.selected();
-                let back_idx = self.music_track_count + 1;
-                let shuffle_all_idx = self.music_track_count;
-                if idx == back_idx {
+                let now_playing_idx = 0;
+                let shuffle_all_idx = self.music_track_count + 1;
+                let back_idx = self.music_track_count + 2;
+                if idx == now_playing_idx {
+                    self.music_view = MusicView::NowPlaying;
+                } else if idx == back_idx {
                     self.menu_system.goto_page(MenuState::Menu);
                 } else if idx == shuffle_all_idx {
                     self.pending_playback_command = Some(PlaybackCommand::ShuffleNext);
                     self.music_view = MusicView::NowPlaying;
                 } else {
-                    let name = &self.music_track_names[idx][..self.music_track_lens[idx] as usize];
+                    let track_idx = idx - 1;
+                    let name = &self.music_track_names[track_idx]
+                        [..self.music_track_lens[track_idx] as usize];
                     let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
                     let prefix = b"MUSIC/";
                     let path_len = (prefix.len() + name.len())
@@ -709,12 +721,21 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MusicView::NowPlaying => self.music_view = MusicView::Browse,
                 MusicView::Browse => self.menu_system.goto_page(MenuState::Menu),
             },
-            (MenuState::Music, MenuAction::None) => {
-                if controls.y == ButtonAction::Pressed {
+            (MenuState::Music, MenuAction::None) if self.music_view == MusicView::NowPlaying => {
+                if controls.left == ButtonAction::Pressed {
+                    if !self.music_reference_name().is_empty() {
+                        self.pending_playback_command =
+                            Some(self.previous_track_command_wrapping());
+                    }
+                } else if controls.right == ButtonAction::Pressed {
+                    self.pending_playback_command = self.restart_track_command();
+                } else if controls.a == ButtonAction::Pressed {
+                    self.pending_playback_command = Some(PlaybackCommand::Stop);
+                } else if controls.y == ButtonAction::Pressed {
                     self.pending_playback_command =
                         Some(PlaybackCommand::SetShuffle(!self.now_playing.shuffle));
                 } else if controls.x == ButtonAction::Pressed
-                    && self.now_playing.status == PlaybackStatus::Playing
+                    && !self.music_reference_name().is_empty()
                 {
                     self.pending_playback_command = Some(if self.now_playing.shuffle {
                         PlaybackCommand::ShuffleNext
@@ -834,13 +855,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.request_music_list = true;
                     // Reset to empty rather than leaving a stale count from
                     // a previous visit — `menu_anim` below only supports
-                    // indices 0/1 (Shuffle All/Back) until the real list
+                    // indices 0/1/2 (Now Playing/Shuffle All/Back) until the real list
                     // arrives via `update_music_list`, so `music_track_count`
                     // must agree with that placeholder in the meantime, or
                     // `shuffle_all_idx`/`back_idx` (computed from the old
                     // count) won't match what's actually selectable.
                     self.music_track_count = 0;
-                    self.menu_anim = common::MenuAnim::new(2);
+                    self.menu_anim = common::MenuAnim::new(3);
                 }
                 MenuState::ProfileSelect => {
                     self.menu_anim = common::MenuAnim::new_at(
@@ -852,8 +873,11 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             }
         }
         // A non-`None` action always did something; a `None` action still
-        // matters if it changed pages (open/close menu, back).
-        acted || self.menu_system.current_page != prev_page
+        // matters if it changed pages (open/close menu, back) or queued player
+        // control for the display task.
+        acted
+            || self.menu_system.current_page != prev_page
+            || (!had_pending_playback_command && self.pending_playback_command.is_some())
     }
 
     /// Flags the SettingsGroup page for a full redraw on the next frame.
@@ -882,6 +906,33 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.sgrp.field_is_text(g, self.descriptor_table)
     }
 
+    fn music_reference_name(&self) -> &[u8] {
+        if self.now_playing.status == PlaybackStatus::Playing {
+            &self.now_playing.name[..self.now_playing.name_len]
+        } else {
+            &self.last_played_name[..self.last_played_name_len]
+        }
+    }
+
+    fn play_name_command(name: &[u8], shuffle: bool) -> PlaybackCommand {
+        let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
+        let prefix = b"MUSIC/";
+        let path_len = (prefix.len() + name.len()).min(path.len());
+        path[..prefix.len()].copy_from_slice(prefix);
+        let name_room = path_len - prefix.len();
+        path[prefix.len()..path_len].copy_from_slice(&name[..name_room]);
+        PlaybackCommand::Play {
+            path,
+            path_len,
+            shuffle,
+        }
+    }
+
+    fn restart_track_command(&self) -> Option<PlaybackCommand> {
+        let name = self.music_reference_name();
+        (!name.is_empty()).then(|| Self::play_name_command(name, self.now_playing.shuffle))
+    }
+
     /// Computes an explicit `Play{...}` for "the track after whatever's
     /// currently playing" (by name-match against the already-fetched
     /// `/MUSIC` list), wrapping to the first track past the end — used for
@@ -891,7 +942,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// the user didn't ask for. Falls back to `ShuffleNext` only when there
     /// are no tracks at all.
     fn next_track_command_wrapping(&self) -> PlaybackCommand {
-        let current = &self.now_playing.name[..self.now_playing.name_len];
+        let current = self.music_reference_name();
         let count = self.music_track_count;
         if count == 0 {
             return PlaybackCommand::ShuffleNext;
@@ -903,18 +954,26 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             None => 0,
         };
         let name = &self.music_track_names[next_idx][..self.music_track_lens[next_idx] as usize];
-        let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
-        let prefix = b"MUSIC/";
-        let path_len =
-            (prefix.len() + name.len()).min(supren_protocol::file_ops::FILE_PATH_MAX_LEN);
-        path[..prefix.len()].copy_from_slice(prefix);
-        let name_room = path_len - prefix.len();
-        path[prefix.len()..path_len].copy_from_slice(&name[..name_room]);
-        PlaybackCommand::Play {
-            path,
-            path_len,
-            shuffle: false,
+        Self::play_name_command(name, false)
+    }
+
+    /// Plays preceding listed track, wrapping from first to last. Shuffle
+    /// remains enabled for natural end-of-track continuation.
+    fn previous_track_command_wrapping(&self) -> PlaybackCommand {
+        let current = self.music_reference_name();
+        let count = self.music_track_count;
+        if count == 0 {
+            return Self::play_name_command(current, self.now_playing.shuffle);
         }
+        let current_idx = (0..count)
+            .find(|&i| self.music_track_names[i][..self.music_track_lens[i] as usize] == *current);
+        let previous_idx = match current_idx {
+            Some(0) | None => count - 1,
+            Some(i) => i - 1,
+        };
+        let name =
+            &self.music_track_names[previous_idx][..self.music_track_lens[previous_idx] as usize];
+        Self::play_name_command(name, self.now_playing.shuffle)
     }
 
     /// Scrolls so the selected row stays at least `MARGIN` rows from the
@@ -1010,6 +1069,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         matches!(self.menu_system.current_page, MenuState::StickInputs)
     }
 
+    pub fn update_hid_outputs(&mut self, axes: [i16; 4], buttons: u32) -> bool {
+        let changed = self.hid_axes != axes || self.hid_buttons != buttons;
+        self.hid_axes = axes;
+        self.hid_buttons = buttons;
+        changed && matches!(self.menu_system.current_page, MenuState::HidOutputs)
+    }
+
     pub fn update(&mut self, startup_time_ms: u64, now_ms: u64) {
         self.menu_system.transition(startup_time_ms);
 
@@ -1035,6 +1101,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.games_host.tick(now_ms),
                     supren_games::host::HostRequest::Quit
                 ) {
+                    self.pending_game_audio = Some(supren_games::GameAudioEvent::StopGameAudio);
                     self.menu_system.goto_page(MenuState::Games);
                 }
             }
@@ -1049,6 +1116,15 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // if the user (correctly) presses nothing during the settling prompt.
         if let Some(w) = self.calib_wizard.as_mut() {
             w.tick(now_ms);
+        }
+        if self
+            .calib_wizard
+            .as_mut()
+            .is_some_and(|wizard| wizard.take_restart_requested())
+        {
+            if let Some(wizard) = self.calib_wizard.as_mut() {
+                wizard.restart(now_ms);
+            }
         }
 
         if let Some(result) = self.calib_wizard.as_ref().and_then(|w| w.final_result()) {
@@ -1157,6 +1233,16 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     display,
                     &mut self.glyph_cache,
                     self.raw_io,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::HidOutputs => {
+                hid_outputs::render_strip(
+                    display,
+                    &mut self.glyph_cache,
+                    self.hid_axes,
+                    self.hid_buttons,
                     window_y0,
                     window_height,
                 );
@@ -1344,7 +1430,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // Calibration is continuous (wizard state changes each step).
         if matches!(
             self.menu_system.current_page,
-            MenuState::Startup { .. } | MenuState::ButtonCalibration | MenuState::StickCalibration
+            MenuState::Startup { .. }
+                | MenuState::ButtonCalibration
+                | MenuState::StickCalibration
+                | MenuState::HidOutputs
         ) {
             return true;
         }
@@ -1428,7 +1517,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         let rows = match self.menu_system.current_page {
             MenuState::Startup { .. }
             | MenuState::ButtonCalibration
-            | MenuState::StickCalibration => (0, DISPLAY_HEIGHT),
+            | MenuState::StickCalibration
+            | MenuState::HidOutputs => (0, DISPLAY_HEIGHT),
             MenuState::GamePlay => {
                 if let Some(regions) = self.games_host.dirty_regions(DISPLAY_HEIGHT) {
                     return regions;
@@ -1608,6 +1698,10 @@ mod music_tests {
         r
     }
 
+    fn music_controls() -> UIControls {
+        crate::io::RadioIOState::<0, 0>::empty().ui
+    }
+
     fn play_path(
         command: PlaybackCommand,
     ) -> ([u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN], usize) {
@@ -1648,5 +1742,64 @@ mod music_tests {
             r.next_track_command_wrapping(),
             PlaybackCommand::ShuffleNext
         ));
+    }
+
+    #[test]
+    fn previous_track_wraps_from_first_to_last() {
+        let mut r = renderer_with_tracks(&["a.wav", "b.wav", "c.wav"]);
+        r.now_playing = NowPlaying::playing(b"a.wav", false);
+        let (path, len) = play_path(r.previous_track_command_wrapping());
+        assert_eq!(&path[..len], b"MUSIC/c.wav");
+    }
+
+    #[test]
+    fn restart_uses_last_confirmed_track_after_stop() {
+        let mut r = renderer_with_tracks(&["a.wav"]);
+        r.update_now_playing(NowPlaying::playing(b"a.wav", false));
+        r.update_now_playing(NowPlaying::stopped(false));
+
+        let (path, len) = play_path(r.restart_track_command().unwrap());
+        assert_eq!(&path[..len], b"MUSIC/a.wav");
+    }
+
+    #[test]
+    fn now_playing_item_opens_player_without_starting_a_track() {
+        let mut r = renderer_with_tracks(&["a.wav"]);
+        r.menu_system.goto_page(MenuState::Music);
+        r.menu_anim = common::MenuAnim::new_at(4, 0);
+        let mut controls = music_controls();
+        controls.center = ButtonAction::Pressed;
+
+        assert!(r.handle_input(controls));
+        assert!(matches!(r.music_view, MusicView::NowPlaying));
+        assert!(r.take_pending_playback_command().is_none());
+    }
+
+    #[test]
+    fn music_stop_is_available_only_from_now_playing() {
+        let mut r = renderer_with_tracks(&["a.wav"]);
+        r.menu_system.goto_page(MenuState::Music);
+        r.music_view = MusicView::NowPlaying;
+        let mut controls = music_controls();
+        controls.a = ButtonAction::Pressed;
+
+        assert!(r.handle_input(controls));
+        assert!(matches!(
+            r.take_pending_playback_command(),
+            Some(PlaybackCommand::Stop)
+        ));
+    }
+
+    #[test]
+    fn first_track_starts_after_now_playing_item() {
+        let mut r = renderer_with_tracks(&["a.wav"]);
+        r.menu_system.goto_page(MenuState::Music);
+        r.menu_anim = common::MenuAnim::new_at(4, 1);
+        let mut controls = music_controls();
+        controls.center = ButtonAction::Pressed;
+
+        assert!(r.handle_input(controls));
+        let (path, len) = play_path(r.take_pending_playback_command().unwrap());
+        assert_eq!(&path[..len], b"MUSIC/a.wav");
     }
 }

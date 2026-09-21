@@ -263,6 +263,7 @@ pub fn sec(game: &BloodMoonGame, x: f32, y: f32, be: i32, sub: i32) -> Entity {
 /// and (switch gate, `sp==48`) flip its sprite to the "activated" frame,
 /// or (door gate, `be_k==1`) open the specific door tile it guards.
 fn run_secret(game: &mut BloodMoonGame, e: &mut Entity, be: i32) {
+    game.pending_sfx = Some(14);
     clr_door(game);
     if e.sp == 48 {
         e.sp = 49;
@@ -492,6 +493,10 @@ fn sec_table_dispatch(
     spx: i32,
     spy: i32,
 ) -> SecretEffect {
+    if matches!(n1, 2 | 3 | 4 | 8 | 9) {
+        // `sec(...)` starts with `sfx(13)` for every gate instance.
+        game.pending_sfx = Some(13);
+    }
     let (x, y) = (spx as f32 * 8.0, spy as f32 * 8.0);
     match n1 {
         1 => {

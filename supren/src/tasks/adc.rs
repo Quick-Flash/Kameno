@@ -12,6 +12,7 @@ use embassy_rp::pac;
 use embassy_rp::peripherals::{ADC, DMA_CH3, PIN_26, PIN_27, PIN_28, PIN_29};
 use embassy_rp::spinlock_mutex::SpinlockRawMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel as SampleBlockQueue;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
 use pac::dma::vals::{DataSize, TransCountMode, TreqSel};
@@ -19,7 +20,7 @@ use static_cell::StaticCell;
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
-use crate::boards::get_cached_hardware_settings;
+use crate::board_settings::get_cached_hardware_settings;
 
 // 4 channels on the current RP2350A Feather board (PIN_26-29, ADC0-3). The
 // planned RP2350B board exposes 8 (PIN_40-47, ADC0-7) — bump this to 8 and
@@ -32,13 +33,13 @@ use supren_core::adc_ring::{
 };
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 
-#[repr(C, align(1024))]
+#[repr(C, align(2048))]
 struct SampleRing([u16; RING_SAMPLES]);
 
 // The DMA ring-wrap (CTRL_TRIG.RING_SIZE, set from RING_BYTES below) only
 // works if the buffer's actual alignment matches its size exactly — bumping
 // CHANNEL_COUNT or adc_ring::RING_SAMPLES changes RING_BYTES, so
-// `align(1024)` above must be bumped to match by hand (repr(align) needs a
+// `align(2048)` above must be bumped to match by hand (repr(align) needs a
 // literal, it can't reference RING_BYTES directly). This catches a
 // forgotten update at compile time instead of a silently-corrupted ring at
 // runtime.
@@ -61,38 +62,47 @@ pub struct StickValues {
 // Reverted pending a clean isolated re-test; don't retry without one.
 pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::new();
 
+// HID and display both need latest stick state. `Signal` has one consumer, so
+// HID reads this atomic mirror while display keeps consuming STICK_VALUES.
+static HID_AXES_01: AtomicU32 = AtomicU32::new(0);
+static HID_AXES_23: AtomicU32 = AtomicU32::new(0);
+
+pub fn hid_axes() -> [i16; 4] {
+    let first = HID_AXES_01.load(Ordering::Acquire);
+    let second = HID_AXES_23.load(Ordering::Acquire);
+    [
+        first as u16 as i16,
+        (first >> 16) as u16 as i16,
+        second as u16 as i16,
+        (second >> 16) as u16 as i16,
+    ]
+}
+
+fn publish_hid_axes(normalized: [f32; CHANNEL_COUNT]) {
+    let axes = normalized.map(|value| (value.clamp(-1.0, 1.0) * 32767.0) as i16);
+    HID_AXES_01.store(
+        (axes[0] as u16 as u32) | ((axes[1] as u16 as u32) << 16),
+        Ordering::Release,
+    );
+    HID_AXES_23.store(
+        (axes[2] as u16 as u32) | ((axes[3] as u16 as u32) << 16),
+        Ordering::Release,
+    );
+}
+
 static ADC_DMA_OVERRUNS: AtomicU32 = AtomicU32::new(0);
 
 pub fn adc_dma_overruns() -> u32 {
     ADC_DMA_OVERRUNS.load(Ordering::Relaxed)
 }
 
-// Overwrite-latest, not a queue: this device must emit stick reports on a
-// rigid 1kHz cadence, so a worker that falls behind must skip straight to
-// the newest sample, never work through a backlog of increasingly stale
-// ones. A FIFO here would trade "never miss a block" for "sometimes report
-// stale positions late" — wrong tradeoff for a fixed-rate command stream.
-// `Signal` already gives exactly this: publishing overwrites whatever the
-// worker hasn't consumed yet, and the worker always wakes to the latest.
-//
-// Dedicated hardware spinlock (SIO spinlock 0, unused elsewhere) instead of
-// CriticalSectionRawMutex: this is now the single hottest handoff in the
-// firmware (1kHz, two lock acquisitions per block), and the shared global
-// spinlock measurably dragged up unrelated tasks (MCP23017, SD_CARD) when
-// this ran on it — see DIAG comparison in the ADC overwrite-latest change.
-// Also placed in a dedicated, non-striped bank (see memory.x / RING's own
-// doc comment above) for the same reason: same class of change already
-// helped this exact handoff once (the spinlock), so it's worth an isolated
-// DIAG A/B — but note STICK_VALUES right above tried the *identical*
-// "give it a dedicated resource" idea and regressed for no identified
-// reason, so don't trust this without measuring it.
+// Two blocks preserve the fixed 1kHz ADC-to-worker cadence across a short
+// scheduler delay. This costs one extra 512-byte block over `Signal`.
 #[unsafe(link_section = ".sram9")]
-static SAMPLE_BLOCK: Signal<SpinlockRawMutex<0>, SequencedBlock> = Signal::new();
+static SAMPLE_BLOCK: SampleBlockQueue<SpinlockRawMutex<0>, SequencedBlock, 2> =
+    SampleBlockQueue::new();
 static ADC_STALE_BLOCKS: AtomicU32 = AtomicU32::new(0);
-// Counts a sample overwritten before the worker ever read it — i.e. an
-// input sample that got skipped, not "lost" data needing recovery. Nonzero
-// under load is expected and fine; it's the visible cost of never buffering.
-// Worker counts sequence gaps on reception; pending overwrites appear then.
+// Counts a block rejected because both handoff slots were full.
 static ADC_HANDOFF_DROPS: AtomicU32 = AtomicU32::new(0);
 
 pub fn adc_stale_blocks() -> u32 {
@@ -268,10 +278,15 @@ fn adc_poll_once(
         } else {
             *consumed = (start + BLOCK_SAMPLES) & RING_MASK;
             *sequence = sequence.wrapping_add(1);
-            SAMPLE_BLOCK.signal(SequencedBlock {
-                sequence: *sequence,
-                samples,
-            });
+            if SAMPLE_BLOCK
+                .try_send(SequencedBlock {
+                    sequence: *sequence,
+                    samples,
+                })
+                .is_err()
+            {
+                ADC_HANDOFF_DROPS.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -310,17 +325,6 @@ pub async fn adc_task(_handle: &'static TaskHandle, sampler: AdcSampler) {
 }
 
 /// Worker owns averaging, calibration/settings access, and publication.
-///
-/// Tried pinning this to its spawning core (core1, alongside SD_CARD) to
-/// kill its near-100%-of-wakes migration rate — measured DIAG data instead:
-/// migrations did go to 0 and this task's own cpu_pm dropped ~1pp, but
-/// concentrating SD_CARD + ADC + this task permanently on core1 (vs.
-/// sharing this task's load across both cores via migration) measurably
-/// worsened AUDIO_PLAYBACK's worst-case scheduling latency (max_late_us
-/// 3-4x higher, consistently, across repeated captures) and coincided with
-/// a steadily climbing audio_underruns_total. Reverted: an inaudible ~1pp
-/// CPU saving isn't worth trading for audible underruns. Migrating stays
-/// the better trade here until core1's other residents get lighter.
 /// Sums each channel's `SAMPLES_PER_AXIS` samples and averages. This is the
 /// actual CPU-heavy part of every `adc_process_task` iteration (256 loop
 /// iterations, ~1kHz) — pulled out as its own sync (no `.await`) function
@@ -350,16 +354,15 @@ pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()>
         unsafe { embassy_executor::raw::release_boot_pin().await };
         let mut previous_sequence = 0;
         loop {
-            let block = SAMPLE_BLOCK.wait().await;
+            let block = SAMPLE_BLOCK.receive().await;
             let skipped = block.skipped_since(&mut previous_sequence);
             if skipped != 0 {
                 ADC_HANDOFF_DROPS.fetch_add(skipped, Ordering::Relaxed);
             }
             let values = average_block(&block.samples);
-            STICK_VALUES.signal(StickValues {
-                values,
-                normalized: get_cached_hardware_settings().sticks.normalize(values),
-            });
+            let normalized = get_cached_hardware_settings().sticks.normalize(values);
+            publish_hid_axes(normalized);
+            STICK_VALUES.signal(StickValues { values, normalized });
             handle.update_stats();
         }
     }

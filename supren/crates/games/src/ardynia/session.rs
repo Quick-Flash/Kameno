@@ -162,7 +162,7 @@ impl ArdyniaLive {
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
@@ -363,10 +363,9 @@ impl ArdyniaLive {
 
         let max_rows: u8 = if self.save.has_user_saved() { 2 } else { 1 };
 
-        if c.up == ButtonAction::Pressed && self.title_row > 0 {
+        if c.menu_previous() && self.title_row > 0 {
             self.title_row -= 1;
-        }
-        if c.down == ButtonAction::Pressed && self.title_row < max_rows {
+        } else if c.menu_next() && self.title_row < max_rows {
             self.title_row += 1;
         }
     }
@@ -719,10 +718,9 @@ impl ArdyniaLive {
     fn update_menu(&mut self, c: &GameControls) {
         // InGameMenu::update — navigate rows.
         let max_rows = self.save.num_acquired_items.max(0) as u8;
-        if c.up == ButtonAction::Pressed && self.menu_row > 0 {
+        if c.menu_previous() && self.menu_row > 0 {
             self.menu_row -= 1;
-        }
-        if c.down == ButtonAction::Pressed && self.menu_row < max_rows.saturating_sub(1) {
+        } else if c.menu_next() && self.menu_row < max_rows.saturating_sub(1) {
             self.menu_row += 1;
         }
         self.menu_chosen_item = self.menu_row + 1;
@@ -739,9 +737,9 @@ impl ArdyniaLive {
     /// ardynia:src/game.cpp:92 Game::updateGameOver
     #[inline(never)]
     fn update_game_over(&mut self, c: &GameControls) {
-        if c.up == ButtonAction::Pressed {
+        if c.menu_previous() {
             self.title_row = 0;
-        } else if c.down == ButtonAction::Pressed {
+        } else if c.menu_next() {
             self.title_row = 1;
         } else if c.a == ButtonAction::Pressed {
             // row 0 = continue (load save, straight to play)

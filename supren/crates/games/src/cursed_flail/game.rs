@@ -193,6 +193,8 @@ pub struct CursedFlailGame {
     pub parts: heapless::Vec<Particle, MAX_PARTICLES>,
     pub overparts: heapless::Vec<Particle, MAX_PARTICLES>,
     pub rng: crate::pico8::math::Pico8Rng,
+    pub pending_sfx: Option<u8>,
+    pub pending_music: Option<i16>,
 }
 
 impl CursedFlailGame {
@@ -258,6 +260,8 @@ impl CursedFlailGame {
             core::ptr::addr_of_mut!((*destination).parts).write(heapless::Vec::new());
             core::ptr::addr_of_mut!((*destination).overparts).write(heapless::Vec::new());
             core::ptr::addr_of_mut!((*destination).rng).write(rng);
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_music).write(Some(6));
             (*destination).load_room(false);
         }
     }
@@ -323,6 +327,8 @@ impl CursedFlailGame {
             parts: heapless::Vec::new(),
             overparts: heapless::Vec::new(),
             rng,
+            pending_sfx: None,
+            pending_music: Some(6),
         };
         game.load_room(false);
         game
@@ -344,6 +350,7 @@ impl CursedFlailGame {
     pub fn load_room(&mut self, next: bool) {
         if next {
             if self.room.id + 1 >= ROOMS.len() {
+                self.pending_music = Some(-1);
                 self.ending = true;
                 self.logo_wait = 0;
                 return;
@@ -383,6 +390,10 @@ impl CursedFlailGame {
         } else {
             self.flail.timer = -30;
             self.flail.launch = 0;
+        }
+        if self.room.id == 7 && !self.boss_start {
+            self.boss_start = true;
+            self.pending_music = Some(0);
         }
         super::actors::spawn_room_actors(self);
     }
@@ -648,6 +659,7 @@ impl CursedFlailGame {
                 self.player.sprite = 34;
                 self.player.jump = 4.0;
                 self.player.dj = 3.0;
+                self.pending_sfx = Some(10);
             }
             if self.title_wait > 35 {
                 let angle_offset = self.idle as f32 / 30.0;
@@ -739,6 +751,7 @@ impl CursedFlailGame {
         {
             self.player.jump = 3.0;
             self.player.dj = 2.5;
+            self.pending_sfx = Some(10);
         }
 
         if self.player.jump <= 0.0 {
@@ -808,6 +821,7 @@ impl CursedFlailGame {
             {
                 self.show_title = true;
                 self.title_wait = 0;
+                self.pending_sfx = Some(3);
             }
             if self.show_title {
                 self.title_wait += 1;
@@ -838,6 +852,7 @@ impl CursedFlailGame {
                 if self.flail.mood > 0 {
                     self.flail.mood = 0;
                     self.shake += 4.0;
+                    self.pending_sfx = Some(4 + self.rng.random(3) as u8);
                 }
                 super::actors::break_blocks(self);
                 self.flail.launch -= 7;
@@ -853,6 +868,9 @@ impl CursedFlailGame {
                 return;
             }
             self.flail.timer += 1;
+            if self.flail.timer == self.flail.timer_max - 10 {
+                self.pending_sfx = Some(12);
+            }
             if self.flail.timer == self.flail.timer_max - 15 {
                 self.flail.mood = 2;
             }
@@ -863,6 +881,7 @@ impl CursedFlailGame {
                     self.flail.y + FLAIL_LAUNCH_DISTANCE * (self.player.y - self.flail.y) / pfd;
                 self.flail.timer = 0;
                 self.flail.launch = 40;
+                self.pending_sfx = Some(16);
             }
         }
     }

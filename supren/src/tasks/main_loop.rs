@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::boards::{
+use crate::board_settings::{
     get_cached_active_profiles, get_cached_global_settings, update_and_queue_profiles,
 };
 use embassy_time::Instant;

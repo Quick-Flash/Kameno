@@ -299,7 +299,7 @@ impl TetrisLive {
 
     fn input_menu(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
         self.menu_nav.step(c, tetris_menu::ITEM_COUNT);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.menu_nav.sel {
                 tetris_menu::ITEM_START => {
                     self.mode = GameMode::Marathon;
@@ -324,17 +324,14 @@ impl TetrisLive {
                     return HostRequest::Quit;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             return HostRequest::Quit;
         }
         HostRequest::None
     }
 
     fn input_options(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> HostRequest {
-        if c.up == ButtonAction::Pressed
-            || c.up == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::CounterClockwiseDetent
-        {
+        if c.menu_previous() {
             if self.opt_editing {
                 p.options.val.adjust(self.opt_sel, true);
             } else {
@@ -344,16 +341,13 @@ impl TetrisLive {
                     self.opt_sel - 1
                 };
             }
-        } else if c.down == ButtonAction::Pressed
-            || c.down == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
+        } else if c.menu_next() {
             if self.opt_editing {
                 p.options.val.adjust(self.opt_sel, false);
             } else {
                 self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
             }
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        } else if c.confirm_pressed() {
             if self.opt_editing {
                 self.opt_editing = false;
                 p.options.persist();
@@ -363,7 +357,7 @@ impl TetrisLive {
                 p.options.snapshot();
                 self.opt_editing = true;
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             if self.opt_editing {
                 p.options.restore();
                 self.opt_editing = false;
@@ -376,15 +370,12 @@ impl TetrisLive {
 
     fn input_play(&mut self, c: &GameControls) -> HostRequest {
         if self.is_frozen() {
-            if c.center == ButtonAction::Pressed
-                || c.b == ButtonAction::Pressed
-                || c.back == ButtonAction::Pressed
-            {
+            if c.confirm_pressed() || c.cancel_pressed() {
                 self.advance_after_game_over();
             }
             return HostRequest::None;
         }
-        if c.start == ButtonAction::Pressed {
+        if c.pause_pressed() {
             self.pause_nav.reset();
             self.page = Page::Pause;
             return HostRequest::None;
@@ -397,7 +388,7 @@ impl TetrisLive {
 
     fn input_pause(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
         self.pause_nav.step(c, 3);
-        if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        if c.confirm_pressed() {
             match self.pause_nav.sel {
                 0 => self.page = Page::Play,
                 1 => self.start_game(c.now_ms, p),
@@ -406,7 +397,7 @@ impl TetrisLive {
                     self.game = None;
                 }
             }
-        } else if c.back == ButtonAction::Pressed {
+        } else if c.cancel_pressed() {
             self.page = Page::Play;
         }
         HostRequest::None
@@ -419,10 +410,7 @@ impl TetrisLive {
             || c.encoder == EncoderAction::CounterClockwiseDetent
         {
             self.hs_view ^= 1;
-        } else if c.back == ButtonAction::Pressed
-            || c.center == ButtonAction::Pressed
-            || c.b == ButtonAction::Pressed
-        {
+        } else if c.cancel_pressed() || c.confirm_pressed() {
             self.page = Page::Menu;
         }
         HostRequest::None
@@ -454,7 +442,7 @@ impl TetrisLive {
             self.initials_cursor = (self.initials_cursor + 1).min(2);
         } else if c.left == ButtonAction::Pressed {
             self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if c.center == ButtonAction::Pressed || c.b == ButtonAction::Pressed {
+        } else if c.confirm_pressed() {
             if let Some(pending) = self.pending_initials.take() {
                 match pending {
                     PendingResult::Marathon(mut entry) => {

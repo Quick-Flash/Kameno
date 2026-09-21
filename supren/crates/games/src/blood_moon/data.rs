@@ -26,6 +26,8 @@ pub static MAP_DATA: &[u8; 8192] = include_bytes!("data/map.bin");
 
 /// Per-tile flags (`fget`), indexed by sprite id 0..255.
 pub static TILE_FLAGS: &[u8; 256] = include_bytes!("data/tile_flags.bin");
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
+pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
 
 /// Extended memory `load_mem()` produces (`blood_moon.p8:305-314`),
 /// addresses 0x8000-0xA69F inclusive (9888 bytes). Indexed here as

@@ -439,6 +439,7 @@ impl PicoZeldaGame {
             kind: EntityKind::ThrownItem { sp },
         };
         self.entities.add(e);
+        self.pending_sfx = Some(12);
     }
 
     /// `newproj(sp,player).update` (`picozelda.p8:877-884`): falls until
@@ -539,8 +540,8 @@ impl PicoZeldaGame {
     /// directly into `e.y` (corrupting the pickup's actual world
     /// position over time, not just its drawn position).
     fn update_pickup(&mut self, _idx: usize, e: &mut Entity) -> bool {
-        let action = if let EntityKind::Pickup(ref p) = e.kind {
-            p.action
+        let (action, sfx) = if let EntityKind::Pickup(ref p) = e.kind {
+            (p.action, p.sfx)
         } else {
             return false;
         };
@@ -554,6 +555,7 @@ impl PicoZeldaGame {
         let (pl, pt, pr, pb) = PicoZeldaGame::getbbox(p);
         if PicoZeldaGame::boxcol(l, t, r, b, pl, pt, pr, pb) {
             self.apply_pickup(action);
+            self.pending_sfx = Some(sfx);
             return false;
         }
         true
@@ -743,10 +745,12 @@ impl PicoZeldaGame {
         match action {
             NoEnemiesAction::Room40BossCleared => {
                 self.spawn_bigheart(28.0, 28.0, 4);
+                self.pending_sfx = Some(13);
             }
             NoEnemiesAction::Room41RocReward => {
                 self.spawn_rocpup(32.0, 24.0);
                 self.spawn_debris(32.0, 24.0, 177);
+                self.pending_sfx = Some(13);
             }
             NoEnemiesAction::Room60 => {
                 self.setat(24.0, 8.0, 15);
@@ -1311,6 +1315,7 @@ impl PicoZeldaGame {
         if self.rnd(100.0) < 20.0 {
             self.spawn_heartpup(ex, ey);
         }
+        self.pending_sfx = Some(5);
     }
 
     /// `octodraw(this)` — direction-dependent sprite/flip selection for
@@ -1388,6 +1393,7 @@ impl PicoZeldaGame {
             }),
         };
         self.entities.add(e);
+        self.pending_sfx = Some(4);
     }
 
     /// `newheld(sp,player)` (`picozelda.p8:835-861`): spawns at exactly
@@ -1417,6 +1423,7 @@ impl PicoZeldaGame {
             kind: EntityKind::Held { sp },
         };
         self.entities.add(e);
+        self.pending_sfx = Some(11);
     }
 
     /// `project(x, y, direction, sp)` — an enemy-fired shot (only ever
@@ -1486,6 +1493,7 @@ impl PicoZeldaGame {
             kind: EntityKind::Debris { sp },
         };
         self.entities.add(e);
+        self.pending_sfx = Some(3);
     }
 
     /// `newblock(x,y,player)` (`picozelda.p8:1773-1795`): speed 1, not
@@ -1694,7 +1702,7 @@ impl PicoZeldaGame {
     /// height (0 for small keys, 4 for most other pickups per each
     /// caller's own `this.z = ...` line — passed in here, not
     /// hardcoded).
-    fn spawn_pickup(&mut self, sp: i32, x: f32, y: f32, z: f32, action: PickupAction) {
+    fn spawn_pickup(&mut self, sp: i32, x: f32, y: f32, z: f32, action: PickupAction, sfx: u8) {
         let e = Entity {
             alive: true,
             x,
@@ -1714,7 +1722,7 @@ impl PicoZeldaGame {
             hflip: false,
             vflip: false,
             name: EntityName::Generic,
-            kind: EntityKind::Pickup(PickupData { action }),
+            kind: EntityKind::Pickup(PickupData { action, sfx }),
         };
         self.entities.add(e);
     }
@@ -1728,7 +1736,7 @@ impl PicoZeldaGame {
             return;
         }
         self.spawn_debris(x, y, 177);
-        self.spawn_pickup(161, x, y, 0.0, PickupAction::SmallKey { place });
+        self.spawn_pickup(161, x, y, 0.0, PickupAction::SmallKey { place }, 14);
     }
 
     /// `bigheart(x,y,place)` (`picozelda.p8:1863-1879`): sprite 176,
@@ -1738,25 +1746,25 @@ impl PicoZeldaGame {
             return;
         }
         self.spawn_debris(x, y, 177);
-        self.spawn_pickup(176, x, y, 4.0, PickupAction::BigHeart { place });
+        self.spawn_pickup(176, x, y, 4.0, PickupAction::BigHeart { place }, 14);
     }
 
     /// `heartpup(x,y)` (`picozelda.p8:1883-1895`): sprite 178 — an
     /// earlier pass here used 175 (wrong).
     pub fn spawn_heartpup(&mut self, x: f32, y: f32) {
-        self.spawn_pickup(178, x, y, 4.0, PickupAction::Heart);
+        self.spawn_pickup(178, x, y, 4.0, PickupAction::Heart, 7);
     }
 
     /// `rocpup(x,y)` (`picozelda.p8:1897-1906`): sprite 180 — an earlier
     /// pass here used 158 (wrong).
     pub fn spawn_rocpup(&mut self, x: f32, y: f32) {
-        self.spawn_pickup(180, x, y, 4.0, PickupAction::RocFeather);
+        self.spawn_pickup(180, x, y, 4.0, PickupAction::RocFeather, 14);
     }
 
     /// `powpup(x,y)` (`picozelda.p8:1908-1917`): sprite 181 — an earlier
     /// pass here used 159 (wrong).
     pub fn spawn_powpup(&mut self, x: f32, y: f32) {
-        self.spawn_pickup(181, x, y, 4.0, PickupAction::PowerBracelet);
+        self.spawn_pickup(181, x, y, 4.0, PickupAction::PowerBracelet, 14);
     }
 
     /// `flippup(x,y)` (`picozelda.p8:1919-1929`): sprite 185 (an earlier
@@ -1768,7 +1776,7 @@ impl PicoZeldaGame {
         if self.save.has_flips == 1 {
             return;
         }
-        self.spawn_pickup(185, x, y, 4.0, PickupAction::Flippers);
+        self.spawn_pickup(185, x, y, 4.0, PickupAction::Flippers, 14);
     }
 
     /// `orepup(x,y,place)` (`picozelda.p8:1931-1941`): sprite 139 — an
@@ -1777,7 +1785,7 @@ impl PicoZeldaGame {
         if place < self.save.dungeonsave.len() && self.save.dungeonsave[place] == 0 {
             return;
         }
-        self.spawn_pickup(139, x, y, 4.0, PickupAction::OrePickup { place });
+        self.spawn_pickup(139, x, y, 4.0, PickupAction::OrePickup { place }, 14);
     }
 
     /// `triforce()` (`picozelda.p8:1847-1861`): takes **no** position

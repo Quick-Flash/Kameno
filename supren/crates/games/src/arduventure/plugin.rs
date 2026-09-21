@@ -11,6 +11,7 @@
 //! the renderer because it interacts with framework-level save state.
 
 use crate::GameId;
+use crate::input::apply_raw_menu_overrides;
 use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
@@ -27,16 +28,20 @@ impl CoreGame for ArduventureGame {
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
+        let mut raw = c.raw;
+        if self.accepts_shared_menu_controls() {
+            apply_raw_menu_overrides(&mut raw, c.up, c.down, c.center, c.b, c.encoder);
+        }
         let buttons = ButtonState {
-            up: c.raw.up,
-            down: c.raw.down,
-            left: c.raw.left,
-            right: c.raw.right,
-            a: c.raw.a,
-            b: c.raw.b,
-            y: c.raw.y,
-            start: c.raw.start,
-            back: c.raw.back,
+            up: raw.up,
+            down: raw.down,
+            left: raw.left,
+            right: raw.right,
+            a: raw.a,
+            b: raw.b,
+            y: raw.y,
+            start: raw.start,
+            back: raw.back,
         };
         self.set_buttons(buttons);
         (true, GameRequest::None)

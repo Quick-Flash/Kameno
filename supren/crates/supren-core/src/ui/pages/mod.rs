@@ -20,6 +20,7 @@ pub mod about;
 pub mod calibration;
 pub mod common;
 pub mod games;
+pub mod hid_outputs;
 pub mod main_menu;
 pub mod music;
 pub mod nav_menu;

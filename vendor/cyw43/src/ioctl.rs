@@ -99,8 +99,12 @@ impl IoctlState {
     }
 
     pub async fn do_ioctl(&self, kind: IoctlType, cmd: Ioctl, iface: u32, buf: &mut [u8]) -> usize {
-        self.state
-            .set(IoctlStateInner::Pending(PendingIoctl { buf, kind, cmd, iface }));
+        self.state.set(IoctlStateInner::Pending(PendingIoctl {
+            buf,
+            kind,
+            cmd,
+            iface,
+        }));
         self.wake_runner();
         self.wait_complete().await
     }

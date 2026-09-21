@@ -621,3 +621,20 @@ regression checks all 32 radii against rasterized pixels and verifies that
 reusing a dirty framebuffer leaves it cleared. `cargo xtask test`,
 `cargo xtask build-diagnostics`, and `cargo xtask clippy` passed. Hardware
 entry/restart/exit validation remains pending; firmware was not flashed.
+
+### Compact Hot Wax circle half-widths
+
+The 33×33 circle table now stores `u8` half-widths instead of `i32`.
+Generation guarantees 0..=32; rendering widens each value to `i32` before
+coordinate arithmetic. Circle generation, table dimensions, and game behavior
+are unchanged. The exhaustive raster comparison checks every used radius/row.
+
+Release diagnostic linker map: display task storage fell from 68.23 to
+65.04 KiB, saving 3,264 bytes after alignment. Current main RAM is 329.46 KiB
+(64.35%). The preceding map already included other RAM changes since the
+338.30 KiB measurement above, so that entire difference is not attributable
+to this table change. Core stack reservations remain unchanged.
+
+Validation: `cargo xtask test`, `cargo xtask build-diagnostics`, and
+`cargo xtask clippy` passed. Hot Wax lighting/gameplay checks remain pending
+on hardware; firmware was not flashed.

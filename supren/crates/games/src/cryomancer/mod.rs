@@ -4,6 +4,7 @@
 
 //! Cryomancer level metadata and persistent progress.
 
+pub mod audio;
 pub mod data;
 pub mod game;
 pub mod session;

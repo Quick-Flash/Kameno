@@ -21,7 +21,9 @@
 //! font-rendering and other documented gaps.
 
 use crate::host::{HostRequest, UpdateOutput};
+#[cfg(test)]
 use crate::input::ButtonAction;
+use crate::input::apply_raw_menu_overrides;
 use crate::plugin::GameControls;
 use save::BalmungSaveData;
 
@@ -237,32 +239,36 @@ impl BalmungLive {
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
-        if c.back == ButtonAction::Pressed {
+        if c.cancel_pressed() {
             return UpdateOutput {
                 redraw: false,
                 request: HostRequest::Quit,
             };
         }
+        let mut controls = c.raw;
+        if matches!(self.session.state, game::GameState::Menu) {
+            apply_raw_menu_overrides(&mut controls, c.up, c.down, c.center, c.b, c.encoder);
+        }
         let mut raw = 0u8;
-        if c.raw.up {
+        if controls.up {
             raw |= BTN_UP;
         }
-        if c.raw.down {
+        if controls.down {
             raw |= BTN_DOWN;
         }
-        if c.raw.left {
+        if controls.left {
             raw |= BTN_LEFT;
         }
-        if c.raw.right {
+        if controls.right {
             raw |= BTN_RIGHT;
         }
-        if c.raw.a {
+        if controls.a {
             raw |= BTN_A;
         }
-        if c.raw.b {
+        if controls.b {
             raw |= BTN_B;
         }
-        if c.raw.y {
+        if controls.y {
             raw |= BTN_Y;
         }
         self.buttons = raw;

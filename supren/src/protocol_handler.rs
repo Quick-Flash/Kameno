@@ -23,7 +23,7 @@ use supren_protocol::{
     session::{AppDispatch, FrameTransport, flush_value_chunk, send_frame},
 };
 
-use crate::boards::{
+use crate::board_settings::{
     SCHEMA_HASH, all_entity_group_names, all_setting_descriptors, dispatch_apply_setting,
     dispatch_get, dispatch_get_default, dispatch_set_instance, dispatch_set_multiple,
     entity_instance_count, load_instance_into_cache, reset_all_to_defaults,

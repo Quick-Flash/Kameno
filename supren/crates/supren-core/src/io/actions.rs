@@ -4,7 +4,10 @@
 
 // Canonical definitions live in `supren_games::input`; re-exported here so
 // existing supren-core call-sites compile unchanged.
-pub use supren_games::input::{ButtonAction, EncoderAction, RawButtons};
+pub use supren_games::input::{
+    ButtonAction, EncoderAction, RawButtons, is_game_pause, is_menu_cancel, is_menu_confirm,
+    is_menu_next, is_menu_previous, is_system_menu_open,
+};
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum TrimButtonAction {

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+mod cryomancer_audio;
+
 use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -163,6 +165,10 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
+fn extract_cryomancer_audio(root: &Path) -> Result<(), DynError> {
+    cryomancer_audio::extract(root)
+}
+
 const TASKS: &[Task] = &[
     Task {
         command: "build-debug",
@@ -283,6 +289,41 @@ const TASKS: &[Task] = &[
         command: "pre-commit",
         label: "Pre-Commit",
         handler: pre_commit,
+    },
+    Task {
+        command: "extract-cryomancer-audio",
+        label: "Extract Cryomancer audio assets",
+        handler: extract_cryomancer_audio,
+    },
+    Task {
+        command: "extract-fissure-blade-audio",
+        label: "Extract Fissure Blade audio assets",
+        handler: cryomancer_audio::extract_fissure_blade,
+    },
+    Task {
+        command: "extract-hot-wax-audio",
+        label: "Extract Hot Wax audio assets",
+        handler: cryomancer_audio::extract_hot_wax,
+    },
+    Task {
+        command: "extract-just-one-boss-audio",
+        label: "Extract Just One Boss audio assets",
+        handler: cryomancer_audio::extract_just_one_boss,
+    },
+    Task {
+        command: "extract-cursed-flail-audio",
+        label: "Extract Cursed Flail audio assets",
+        handler: cryomancer_audio::extract_cursed_flail,
+    },
+    Task {
+        command: "extract-picozelda-audio",
+        label: "Extract PicoZelda audio assets",
+        handler: cryomancer_audio::extract_picozelda,
+    },
+    Task {
+        command: "extract-blood-moon-audio",
+        label: "Extract Blood Moon audio assets",
+        handler: cryomancer_audio::extract_blood_moon,
     },
 ];
 

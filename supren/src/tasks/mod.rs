@@ -7,6 +7,7 @@ pub mod audio;
 mod audio_client;
 pub mod display;
 pub mod file_ops;
+pub mod game_audio;
 pub mod main_loop;
 pub mod mcp23017;
 pub mod neopixel;

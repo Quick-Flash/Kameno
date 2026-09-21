@@ -28,6 +28,7 @@ impl PicoZeldaGame {
     /// does the same save-state prep but shows the title screen first —
     /// see its doc comment.
     pub fn startgame(&mut self, has_existing_save: bool) {
+        self.pending_sfx = Some(16);
         if has_existing_save {
             self.load_game_state();
         } else {
@@ -45,6 +46,7 @@ impl PicoZeldaGame {
     /// nothing ever entered it, so the title screen simply never
     /// rendered ("there is no intro screen").
     pub fn start_at_title(&mut self, has_existing_save: bool) {
+        self.pending_sfx = Some(16);
         if has_existing_save {
             self.load_game_state();
         } else {
