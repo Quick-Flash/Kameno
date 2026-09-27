@@ -73,7 +73,11 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8) -> EntityType {
 /// out — only while actively poking out (`Pursue`).
 ///
 /// ardynia:src/entities/spike.cpp:58 Spike::onCollide
-pub fn on_collide(me: &mut Entity, other: &Entity) -> EntityType {
+pub fn on_collide(
+    me: &mut Entity,
+    other: &Entity,
+    audio: &mut crate::ardynia::audio::Audio,
+) -> EntityType {
     if me.health != PURSUE {
         return entity_types::UNSET;
     }
@@ -85,8 +89,9 @@ pub fn on_collide(me: &mut Entity, other: &Entity) -> EntityType {
         } else {
             RETREAT_VELOCITY
         };
-        // Sfx::play(metalCling) on a spike-vs-spike hit — audio stubbed
-        // project-wide.
+        if other.kind == entity_types::SPIKE {
+            audio.play(crate::ardynia::audio::Effect::MetalCling);
+        }
     }
 
     entity_types::UNSET
@@ -152,12 +157,20 @@ mod tests {
             kind: entity_types::PLAYER,
             ..Entity::default()
         };
-        on_collide(&mut spike, &other);
+        on_collide(
+            &mut spike,
+            &other,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(spike.health, IDLE);
 
         spike.health = PURSUE;
         spike.vy = PURSUE_VELOCITY;
-        on_collide(&mut spike, &other);
+        on_collide(
+            &mut spike,
+            &other,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(spike.health, RETREAT);
         assert_eq!(spike.vy, -RETREAT_VELOCITY);
     }

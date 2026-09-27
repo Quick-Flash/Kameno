@@ -36,7 +36,11 @@ use crate::tasks::file_ops::{FileOpReply, FileOpRequest, request_file_op};
 use crate::tasks::mcp23017::IO_STATE;
 
 const HID_REPORT_SIZE: usize = 12;
-const HID_POLL_INTERVAL_MS: u64 = 10;
+// 1ms = bInterval 1 frame, the fastest a Full-Speed USB device can be
+// polled (this board's USB is FS-only, no microframes). Matches the stick
+// sampler's existing 1kHz cadence (see adc.rs's SAMPLE_BLOCK) instead of
+// throwing 9 of every 10 fresh samples away on a slower resend tick.
+const HID_POLL_INTERVAL_MS: u64 = 1;
 const HID_REPORT_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, // Usage Page (Generic Desktop)
     0x09, 0x05, // Usage (Game Pad)

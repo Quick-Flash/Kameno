@@ -11,18 +11,16 @@ pub mod actors;
 pub mod data;
 pub mod game;
 
-use crate::input::ButtonAction;
-use crate::input::apply_raw_menu_overrides;
+use crate::input::GameControls;
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_cos, p8_flr_i, p8_sin};
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget, strip_screen_target};
-use crate::plugin::{GameControls, GameData, GamePlugin, GameRequest, SessionContext, StripBuf};
+use crate::plugin::{GameData, GamePlugin, GameRequest, SessionContext, StripBuf};
 
 use actors::{ActorKind, ParticleKind};
 use game::CursedFlailGame;
 
 const FRAME_MS: u64 = 33;
-const MAX_CATCHUP: u8 = 4;
 
 pub struct CursedFlailLive {
     game: CursedFlailGame,
@@ -477,26 +475,18 @@ impl GamePlugin for CursedFlailLive {
             return (false, GameRequest::Quit);
         }
         let mut mapped = *c;
-        if self.game.show_title {
-            apply_raw_menu_overrides(&mut mapped.raw, c.up, c.down, c.center, c.b, c.encoder);
-        }
+        mapped.raw = c.raw_for_menu(self.game.show_title);
         self.controls = mapped;
         (true, GameRequest::None)
     }
 
     fn tick(&mut self, now_ms: u64, _data: &mut GameData<Self>) -> GameRequest {
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.game.update(&self.controls);
             self.stamp = self.stamp.wrapping_add(1);
-            self.controls.a = ButtonAction::None;
-            self.controls.b = ButtonAction::None;
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
+            self.controls.clear_events();
         }
         self.next_tick_ms = Some(deadline);
         GameRequest::None

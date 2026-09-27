@@ -53,6 +53,7 @@ pub struct Pico2048Game {
     pub intensity: f32,
     pub ripples: Vec<Ripple, MAX_EFFECTS>,
     pub scores: Vec<FloatingScore, MAX_EFFECTS>,
+    pending_sfx: Vec<u8, 2>,
 }
 
 impl Pico2048Game {
@@ -76,6 +77,7 @@ impl Pico2048Game {
             intensity: 0.0,
             ripples: Vec::new(),
             scores: Vec::new(),
+            pending_sfx: Vec::new(),
         }
     }
 
@@ -91,6 +93,7 @@ impl Pico2048Game {
         self.intensity = 0.0;
         self.ripples.clear();
         self.scores.clear();
+        self.pending_sfx.clear();
         self.board.clear();
         self.board.add_2_or_4(Direction::Up);
         self.board.add_2_or_4(Direction::Up);
@@ -139,6 +142,7 @@ impl Pico2048Game {
             });
         }
         if turn_score > 0 {
+            let _ = self.pending_sfx.push(34);
             let digits = self.score.max(1).to_string_digits();
             let _ = self.scores.push(FloatingScore {
                 val: turn_score,
@@ -152,6 +156,7 @@ impl Pico2048Game {
         for tile in merged {
             if tile.val.saturating_mul(2) > self.highest_seen {
                 self.highest_seen = tile.val.saturating_mul(2);
+                let _ = self.pending_sfx.push(33);
                 self.frozen = true;
                 self.freeze_t = 0;
             }
@@ -199,6 +204,14 @@ impl Pico2048Game {
                 }
             }
             GameState::Game => self.tick_game(held, previous),
+        }
+    }
+
+    pub fn take_sfx(&mut self) -> Option<u8> {
+        if self.pending_sfx.is_empty() {
+            None
+        } else {
+            Some(self.pending_sfx.remove(0))
         }
     }
 

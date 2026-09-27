@@ -11,6 +11,8 @@
 //! Original: 128×64 monochrome at 60 fps. This port renders into a 128×64
 //! monochrome framebuffer that the UI layer scales/colors to the display.
 
+pub mod audio;
+mod audio_data;
 pub mod data;
 pub mod draw;
 pub mod plugin;
@@ -362,7 +364,7 @@ impl Region {
     }
 }
 
-/// Song identifiers for audio stubs.
+/// Original ATMlib soundtrack identifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SongId {
@@ -694,6 +696,9 @@ pub struct ArduventureGame {
     pub text_reset: bool,
     pub global_frame: u8,
     pub song_playing: u8,
+    sound_enabled: bool,
+    current_song: SongId,
+    pending_audio: Option<crate::plugin::GameAudioEvent>,
 
     // ── Shop ────────────────────────────────────────────────────────
     pub need_more_money: bool,
@@ -761,8 +766,7 @@ pub struct ArduventureGame {
     /// also has an "Exit" row, but it just closes the menu like pressing
     /// A — it doesn't set this.)
     exit_requested: bool,
-    /// Where `GameState::MenuSound` (a shared "not implemented yet"
-    /// placeholder) returns to when closed, and which row to land the
+    /// Where the shared sound menu returns when closed, and which row to land the
     /// cursor on there — it's reachable from both the main menu (row 1)
     /// and the in-game Inventory menu (row 5).
     sound_return_state: GameState,
@@ -793,6 +797,31 @@ pub struct ArduventureGame {
 }
 
 impl ArduventureGame {
+    fn play_song(&mut self, song: SongId) {
+        if self.current_song == song {
+            return;
+        }
+        self.current_song = song;
+        if self.sound_enabled {
+            self.pending_audio = Some(crate::plugin::GameAudioEvent::ArduventureMusic(song));
+        }
+    }
+
+    fn toggle_sound(&mut self) {
+        self.sound_enabled = !self.sound_enabled;
+        self.pending_audio = Some(crate::plugin::GameAudioEvent::ArduventureMusic(
+            if self.sound_enabled {
+                self.current_song
+            } else {
+                SongId::None
+            },
+        ));
+    }
+
+    pub fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.pending_audio.take()
+    }
+
     pub(crate) fn accepts_shared_menu_controls(&self) -> bool {
         matches!(
             self.game_state,
@@ -855,6 +884,11 @@ impl ArduventureGame {
             text_reset: true,
             global_frame: 0,
             song_playing: 0,
+            sound_enabled: true,
+            current_song: SongId::Title,
+            pending_audio: Some(crate::plugin::GameAudioEvent::ArduventureMusic(
+                SongId::Title,
+            )),
 
             need_more_money: false,
 
@@ -986,6 +1020,10 @@ impl ArduventureGame {
     pub fn load_save(&mut self, data: &ArduventureSaveData) {
         self.player = data.to_player();
         self.first_game = false;
+        self.play_song(SongId::None);
+        self.song_playing = 0;
+        self.update_player();
+        self.check_region();
         self.game_state = GameState::GamePlaying;
     }
 
@@ -1015,22 +1053,14 @@ impl ArduventureGame {
     /// Returns whether at least one simulation frame ran.
     pub fn advance(&mut self, _now_ms: u64) -> bool {
         const FRAME_MS: u64 = 16; // ~60 Hz
-        const MAX_CATCHUP: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(_now_ms + FRAME_MS);
-        let mut ticked = false;
-        let mut caught_up = 0u8;
-        while _now_ms >= deadline && caught_up < MAX_CATCHUP {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, _now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.update();
-            deadline += FRAME_MS;
-            ticked = true;
-            caught_up += 1;
-        }
-        if _now_ms >= deadline {
-            deadline = _now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
-        ticked
+        frames > 0
     }
 
     /// Access the internal 128×64 monochrome framebuffer (Arduboy page layout).
@@ -1186,14 +1216,15 @@ impl ArduventureGame {
             GameState::ConfirmQuit => self.state_confirm_quit(),
             GameState::ConfirmExit => self.state_confirm_exit(),
             GameState::MenuNew => self.state_menu_new(),
-            // Sound is not implemented — just return to wherever it was
-            // selected from (main menu row 1, or in-game Inventory row 5 —
-            // see `sound_return_state`/`sound_return_cursor`).
-            GameState::MenuSound if self.just_pressed_b() || self.just_pressed_a() => {
-                self.game_state = self.sound_return_state;
-                self.cursor_y = self.sound_return_cursor;
+            GameState::MenuSound => {
+                if self.just_pressed_b() {
+                    self.toggle_sound();
+                }
+                if self.just_pressed_a() || self.just_pressed_b() {
+                    self.game_state = self.sound_return_state;
+                    self.cursor_y = self.sound_return_cursor;
+                }
             }
-            GameState::MenuSound => {}
             GameState::MenuCredits => self.state_menu_credits(),
             GameState::GamePlaying => self.state_game_playing(),
             GameState::WalkingThroughDoor => self.state_walking_through_door(),
@@ -1230,7 +1261,7 @@ impl ArduventureGame {
             GameState::MenuIntro => self.draw_menu_intro(),
             GameState::MenuMain => self.draw_menu_main(),
             GameState::MenuSound => {
-                // Placeholder: "SOUND TODO" centered on screen.
+                // Sound state; confirm toggles, cancel returns.
                 self.fb.fill(0);
                 // S=19 O=15 U=21 N=14 D=4
                 let word: [u8; 5] = [19, 15, 21, 14, 4];
@@ -1239,12 +1270,20 @@ impl ArduventureGame {
                     self.fb
                         .draw_font_glyph(x0 + i as i16 * 6, 24, &data::FONT, g, true);
                 }
-                // T=20 O=15 D=4 O=15
-                let todo: [u8; 4] = [20, 15, 4, 15];
-                let x1 = 64 - (todo.len() as i16 * 6) / 2;
-                for (i, &g) in todo.iter().enumerate() {
+                let status: &[u8] = if self.sound_enabled {
+                    &[15, 14]
+                } else {
+                    &[15, 6, 6]
+                };
+                let x1 = 64 - (status.len() as i16 * 6) / 2;
+                for (i, &g) in status.iter().enumerate() {
                     self.fb
                         .draw_font_glyph(x1 + i as i16 * 6, 36, &data::FONT, g, true);
+                }
+                // TOGGLE: uses shared confirm input; cancel leaves state unchanged.
+                for (i, glyph) in [20, 15, 7, 7, 12, 5].into_iter().enumerate() {
+                    self.fb
+                        .draw_font_glyph(46 + i as i16 * 6, 54, &data::FONT, glyph, true);
                 }
             }
             GameState::MenuCredits => self.draw_menu_credits(),
@@ -1879,6 +1918,7 @@ impl ArduventureGame {
             if self.fade_counter > DITHER_LEVELS {
                 self.fade_counter = 0;
                 self.global_counter = 0;
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuMain;
                 self.cursor_y = 0;
             }
@@ -1889,6 +1929,7 @@ impl ArduventureGame {
                 // Still on the splash text -- skip straight to the main
                 // menu, no need for the logo's fade-out ceremony.
                 self.global_counter = 0;
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuMain;
                 self.cursor_y = 0;
             } else if self.global_counter >= LOGO_SHOWN_AT {
@@ -1977,11 +2018,13 @@ impl ArduventureGame {
         {
             self.slot_delete_selected = !self.slot_delete_selected;
         } else if self.just_pressed_a() {
+            self.play_song(SongId::Title);
             self.game_state = GameState::MenuMain;
             self.cursor_y = 0;
             self.slot_delete_selected = false;
         } else if self.just_pressed_b() {
             if self.cursor_y == back_row {
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuMain;
                 self.clear_cursor();
                 self.slot_delete_selected = false;
@@ -2037,6 +2080,7 @@ impl ArduventureGame {
             if self.cursor_yes_no_y {
                 self.exit_requested = true;
             } else {
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuMain;
                 self.cursor_y = 3;
             }
@@ -2057,6 +2101,7 @@ impl ArduventureGame {
                 // the splash entirely) — same as backing out of name
                 // entry, see state_game_new's cancel-to-first-letter
                 // branch.
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuIntro;
                 self.global_counter = LOGO_SHOWN_AT;
             } else {
@@ -2072,6 +2117,7 @@ impl ArduventureGame {
 
     fn state_menu_credits(&mut self) {
         if self.just_pressed_b() {
+            self.play_song(SongId::Title);
             self.game_state = GameState::MenuMain;
             self.cursor_y = 0;
         }
@@ -2080,6 +2126,7 @@ impl ArduventureGame {
     #[inline(never)]
 
     fn state_menu_new(&mut self) {
+        self.play_song(SongId::Name);
         self.game_state = GameState::GameNew;
     }
 
@@ -2123,6 +2170,7 @@ impl ArduventureGame {
                 self.player.name[0] = self.current_letter;
                 self.current_letter = 0;
                 self.clear_cursor();
+                self.play_song(SongId::BadNews);
                 self.game_state = GameState::GameIntro;
             } else {
                 let idx = self.current_letter as usize + 1;
@@ -2141,6 +2189,7 @@ impl ArduventureGame {
             } else {
                 // Jump straight to the logo being fully shown, skipping
                 // the splash entirely.
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuIntro;
                 self.global_counter = LOGO_SHOWN_AT;
             }
@@ -2519,6 +2568,7 @@ impl ArduventureGame {
 
     fn setup_battle(&mut self) {
         self.song_playing = 0;
+        self.play_song(SongId::Battle);
         self.found_something = false;
         self.game_state = GameState::GameBattle;
         self.battle_progress = BattleState::EnemyIntro;
@@ -2870,6 +2920,7 @@ impl ArduventureGame {
                                 self.battle_progress = BattleState::NextTurn;
                             }
                         } else {
+                            self.play_song(SongId::YouDied);
                             self.game_state = GameState::GameOver;
                         }
                     }
@@ -3118,6 +3169,9 @@ impl ArduventureGame {
     fn state_game_sound(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
+            if self.sound_enabled != self.cursor_yes_no_y {
+                self.toggle_sound();
+            }
             self.game_state = GameState::GameEnd;
             self.cursor_yes_no_y = false;
         }
@@ -3129,6 +3183,7 @@ impl ArduventureGame {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
             if self.cursor_yes_no_y {
+                self.play_song(SongId::Title);
                 self.game_state = GameState::MenuMain;
                 self.cursor_y = 0;
             } else {
@@ -3142,6 +3197,7 @@ impl ArduventureGame {
 
     fn state_game_over(&mut self) {
         if self.just_pressed_b() {
+            self.play_song(SongId::Title);
             self.game_state = GameState::MenuMain;
             self.cursor_y = 0;
         }
@@ -3228,6 +3284,26 @@ impl ArduventureGame {
     fn check_region(&mut self) {
         self.player.current_region =
             world::get_region(self.player_reduced_x, self.player_reduced_y);
+        let song = match Region::from_u8(self.player.current_region) {
+            Region::Fields
+            | Region::LongRoad
+            | Region::AppleFarm
+            | Region::FieldsCanyons
+            | Region::FieldsSwamp => SongId::Field,
+            Region::Swamp
+            | Region::SwampIslandOne
+            | Region::SwampIslandTwo
+            | Region::SwampForest => SongId::Swamp,
+            Region::Forest | Region::ForestCanyon => SongId::DarkForest,
+            Region::Canyons => SongId::Canyon,
+            Region::CaveInterior => SongId::BadNews,
+            Region::YourGarden => SongId::Name,
+            _ => return,
+        };
+        if self.song_playing != song as u8 || self.current_song != song {
+            self.song_playing = song as u8;
+            self.play_song(song);
+        }
     }
 
     fn check_cam(&mut self) {
@@ -5197,6 +5273,58 @@ mod tests {
         g.player.y = PLAYER_START_Y;
         g.check_cam();
         g
+    }
+
+    #[test]
+    fn music_follows_new_game_battle_region_and_mute() {
+        use crate::plugin::GameAudioEvent::ArduventureMusic;
+        let mut g = game_at_start();
+        assert!(matches!(
+            g.take_audio_event(),
+            Some(ArduventureMusic(SongId::Title))
+        ));
+        assert!(g.take_audio_event().is_none());
+        g.state_menu_new();
+        assert!(matches!(
+            g.take_audio_event(),
+            Some(ArduventureMusic(SongId::Name))
+        ));
+        // Forest fallback, outside special region rectangles.
+        g.player_reduced_x = 255;
+        g.player_reduced_y = 255;
+        g.check_region();
+        let region_song = g.current_song;
+        assert_eq!(region_song, SongId::DarkForest);
+        g.take_audio_event();
+        g.setup_battle();
+        assert!(matches!(
+            g.take_audio_event(),
+            Some(ArduventureMusic(SongId::Battle))
+        ));
+        g.check_region();
+        assert!(
+            matches!(g.take_audio_event(), Some(ArduventureMusic(song)) if song == region_song)
+        );
+        g.check_region();
+        assert!(
+            g.take_audio_event().is_none(),
+            "same region must not restart each frame"
+        );
+        g.toggle_sound();
+        assert!(matches!(
+            g.take_audio_event(),
+            Some(ArduventureMusic(SongId::None))
+        ));
+        g.setup_battle();
+        assert!(
+            g.take_audio_event().is_none(),
+            "muted battle must stay silent"
+        );
+        g.toggle_sound();
+        assert!(matches!(
+            g.take_audio_event(),
+            Some(ArduventureMusic(SongId::Battle))
+        ));
     }
 
     #[test]

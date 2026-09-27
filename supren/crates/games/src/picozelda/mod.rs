@@ -27,9 +27,8 @@ mod world;
 use crate::host::{HostRequest, UpdateOutput};
 #[cfg(test)]
 use crate::input::ButtonAction;
-use crate::input::apply_raw_menu_overrides;
+use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::GameControls;
 use game::{PicoZeldaGame, PicoZeldaSaveData};
 
 /// Only resident while PicoZelda is the active game.
@@ -85,30 +84,8 @@ impl PicoZeldaLive {
     /// Convert `GameControls` to the PICO-8 button bitmask used by the game.
     /// PICO-8 layout: 0=left, 1=right, 2=up, 3=down, 4=O (jump/interact), 5=X (attack/use)
     fn controls_to_bits(c: &GameControls, menu_active: bool) -> u8 {
-        let mut raw = c.raw;
-        if menu_active {
-            apply_raw_menu_overrides(&mut raw, c.up, c.down, c.center, c.b, c.encoder);
-        }
-        let mut b = 0u8;
-        if raw.left {
-            b |= 1 << 0;
-        }
-        if raw.right {
-            b |= 1 << 1;
-        }
-        if raw.up {
-            b |= 1 << 2;
-        }
-        if raw.down {
-            b |= 1 << 3;
-        }
-        if raw.a {
-            b |= 1 << 4;
-        }
-        if raw.b {
-            b |= 1 << 5;
-        }
-        b
+        let raw = c.raw_for_menu(menu_active);
+        raw.pico8_bits()
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
@@ -152,11 +129,10 @@ impl PicoZeldaLive {
     /// `_update60`).
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 33; // 1000/30 Hz, matching PICO-8's own rate.
-        const MAX_CATCHUP_FRAMES: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             let save_before = self.game.save;
             self.game.stamp = self.game.stamp.wrapping_add(1);
             self.game.tick_anim();
@@ -172,11 +148,6 @@ impl PicoZeldaLive {
             if self.game.save != save_before {
                 self.save_dirty = true;
             }
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
         HostRequest::None
@@ -276,7 +247,7 @@ mod tests {
 
         // Press O again (close) -- but this sample lands inside a
         // multi-frame catch-up burst (`now_ms` jumps 3 simulated frames
-        // ahead in one `tick()` call, capped at `MAX_CATCHUP_FRAMES`),
+        // ahead in one `tick()` call, capped at four frames),
         // exactly like a real stutter: `handle_input` is called once here
         // for the new press, then `tick` alone replays the backlog.
         live.game.btn_prev = live.game.btn_held;
@@ -407,7 +378,7 @@ impl crate::plugin::GamePlugin for PicoZeldaLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = PicoZeldaLive::handle_input(self, c);

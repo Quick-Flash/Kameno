@@ -9,7 +9,8 @@
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::pico8::renderer::{Pico8Screen, ScreenTarget};
-use crate::plugin::{CoreGame, GameControls};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, };
 
 use super::MarioGame;
 
@@ -169,7 +170,7 @@ impl crate::plugin::GamePlugin for MarioLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = MarioLive::handle_input(self, c);

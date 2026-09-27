@@ -17,7 +17,7 @@ use super::entity_types::{self, EntityType};
 use super::game::{ChestState, Game, RoomType};
 use super::state::ArdyniaSaveData;
 use crate::input::ButtonAction;
-use crate::plugin::GameControls;
+use crate::input::GameControls;
 
 pub const MAX_PLAYER_ENTITIES: usize = 2;
 pub const MAX_BOMB_COUNT: u8 = 6;
@@ -27,6 +27,7 @@ const PLAYER_VELOCITY: i16 = 2;
 
 /// ardynia:src/entities/player.h:13 class Player
 pub struct Player {
+    pub audio: super::audio::Audio,
     /// The base `Entity` fields (`Player : public Entity` in the
     /// original) — composition instead of inheritance.
     pub entity: Entity,
@@ -58,6 +59,7 @@ impl Player {
         entity.move_to(px, py, true);
 
         Player {
+            audio: super::audio::Audio::default(),
             entity,
             moved_this_frame: false,
             receive_item_count: 0,
@@ -102,7 +104,7 @@ impl Player {
             return;
         }
         Game::load_entity(&mut self.entities[0], entity_types::SWORD);
-        // Sfx::play(sword) — audio stubbed project-wide.
+        self.audio.play(super::audio::Effect::Sword);
     }
 
     /// ardynia:src/entities/player.cpp:47 Player::bButtonAction
@@ -213,7 +215,7 @@ impl Player {
             let player_copy = game.player.entity;
             let other_copy = game.entities[other_index];
             game.player.entity.bounce_back(&player_copy, &other_copy);
-            // Sfx::play(playerDamage) — audio stubbed project-wide.
+            game.player.audio.play(super::audio::Effect::PlayerDamage);
             game.player.entity.took_damage_count = 30;
         }
 
@@ -221,23 +223,20 @@ impl Player {
             game.entities[other_index].kind = entity_types::UNSET;
             game.player.entity.health =
                 ((game.player.entity.health as i16 + 1).min(save.total_health as i16)) as i8;
-            // Sfx::play(pickUpItem) — dropped.
+            game.player.audio.play(super::audio::Effect::PickUpItem);
         }
 
         if game.entities[other_index].kind == entity_types::BOMB {
             game.entities[other_index].kind = entity_types::UNSET;
             game.player.num_bombs = game.player.num_bombs.saturating_add(3).min(MAX_BOMB_COUNT);
-            // Sfx::play(pickUpItem) — dropped.
+            game.player.audio.play(super::audio::Effect::PickUpItem);
         }
 
         if game.entities[other_index].kind == entity_types::KEY {
             game.entities[other_index].kind = entity_types::UNSET;
             save.num_keys[save.current_dungeon as usize] += 1;
             game.set_current_room_triggered(save);
-            // Sfx::play(successJingle) + toast(gotKey) — the toast
-            // display is deferred to the rendering phase (port phase
-            // 7), same as every `Sfx::play` call being a no-op
-            // project-wide.
+            game.player.audio.play(super::audio::Effect::SuccessJingle);
         }
 
         entity_types::UNSET
@@ -261,13 +260,13 @@ impl Player {
                         game.player.received_item = entity_types::KEY;
                     }
                     ChestState::ChestsOpenCorrectlySoFar => {
-                        // Sfx::play(successJingle) — dropped.
+                        game.player.audio.play(super::audio::Effect::SuccessJingle);
                         game.player.received_item = entity_types::HAPPY_FACE;
                         return;
                     }
                     ChestState::ChestsOpenedWrong => {
                         game.player.received_item = entity_types::SAD_FACE;
-                        // Sfx::play(playerDamage) — dropped.
+                        game.player.audio.play(super::audio::Effect::PlayerDamage);
                         game.player.entity.health =
                             (game.player.entity.health as i16 - 1).max(0) as i8;
                         let player_copy = game.player.entity;
@@ -316,10 +315,9 @@ impl Player {
                 // toast(gotBossKey) — deferred.
             }
 
-            // Sfx::play(successJingle) — dropped.
+            game.player.audio.play(super::audio::Effect::SuccessJingle);
             game.set_current_room_triggered(save);
-            // toast(...) — deferred to the rendering phase (port phase
-            // 7), same reasoning as every `Sfx::play` call above.
+            // toast(...) — deferred to the rendering phase.
         }
     }
 }

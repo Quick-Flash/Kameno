@@ -16,7 +16,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 /// and `uint8_t frame` — both dropped here, not just unused.
 ///
 /// ardynia:src/entities/bomb.cpp:4 Bomb::update
-pub fn update(me: &mut Entity) -> EntityType {
+pub fn update(me: &mut Entity, audio: &mut crate::ardynia::audio::Audio) -> EntityType {
     if me.health == 0 {
         return entity_types::UNSET;
     }
@@ -30,7 +30,7 @@ pub fn update(me: &mut Entity) -> EntityType {
 
         entity_types::UNSET
     } else {
-        // Sfx::play(boomerang) — audio stubbed project-wide.
+        audio.play(crate::ardynia::audio::Effect::Boomerang);
         entity_types::EXPLOSION
     }
 }
@@ -46,7 +46,10 @@ mod tests {
             duration: 10,
             ..Entity::default()
         };
-        assert_eq!(update(&mut e), entity_types::UNSET);
+        assert_eq!(
+            update(&mut e, &mut crate::ardynia::audio::Audio::default()),
+            entity_types::UNSET
+        );
         assert_eq!(e.duration, 10);
     }
 
@@ -57,14 +60,17 @@ mod tests {
             duration: 60,
             ..Entity::default()
         };
-        update(&mut e);
+        update(&mut e, &mut crate::ardynia::audio::Audio::default());
         assert_eq!(e.duration, 59);
         assert_eq!(e.took_damage_count, 60);
 
         for _ in 0..59 {
-            update(&mut e);
+            update(&mut e, &mut crate::ardynia::audio::Audio::default());
         }
         assert_eq!(e.duration, 0);
-        assert_eq!(update(&mut e), entity_types::EXPLOSION);
+        assert_eq!(
+            update(&mut e, &mut crate::ardynia::audio::Audio::default()),
+            entity_types::EXPLOSION
+        );
     }
 }

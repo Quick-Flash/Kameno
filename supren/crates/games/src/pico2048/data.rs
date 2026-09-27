@@ -5,6 +5,8 @@
 //! Sprite data extracted from `2048.p8.png`.
 
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
+pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
 
 #[inline]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {

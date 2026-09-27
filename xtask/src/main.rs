@@ -325,6 +325,31 @@ const TASKS: &[Task] = &[
         label: "Extract Blood Moon audio assets",
         handler: cryomancer_audio::extract_blood_moon,
     },
+    Task {
+        command: "extract-2048-audio",
+        label: "Extract 2048 audio assets",
+        handler: cryomancer_audio::extract_pico2048,
+    },
+    Task {
+        command: "extract-pico-checkmate-audio",
+        label: "Extract Pico Checkmate audio assets",
+        handler: cryomancer_audio::extract_pico_checkmate,
+    },
+    Task {
+        command: "extract-celeste2-audio",
+        label: "Extract Celeste 2 audio assets",
+        handler: cryomancer_audio::extract_celeste2,
+    },
+    Task {
+        command: "extract-celeste-audio",
+        label: "Extract Celeste audio assets",
+        handler: cryomancer_audio::extract_celeste,
+    },
+    Task {
+        command: "extract-arduventure-audio",
+        label: "Extract Arduventure audio scores",
+        handler: cryomancer_audio::extract_arduventure,
+    },
 ];
 
 fn interactive_menu() -> Result<(), DynError> {

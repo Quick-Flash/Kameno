@@ -5,8 +5,9 @@
 //! GamePlugin implementation for Block Dude.
 
 use crate::GameId;
+use crate::input::GameControls;
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::{Action, BlockDude};

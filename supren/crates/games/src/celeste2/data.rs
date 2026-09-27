@@ -20,6 +20,33 @@ pub const GFX_ROW_BYTES: usize = GFX_W / 2; // 64
 
 pub static GFX_DATA: &[u8; 4096] = include_bytes!("data/gfx.bin");
 
+pub fn audio_bank(bank: u8) -> (&'static [u8; 256], &'static [u8; 4352]) {
+    const MUSIC: [&[u8; 256]; 9] = [
+        include_bytes!("data/music0.bin"),
+        include_bytes!("data/music1.bin"),
+        include_bytes!("data/music2.bin"),
+        include_bytes!("data/music3.bin"),
+        include_bytes!("data/music4.bin"),
+        include_bytes!("data/music5.bin"),
+        include_bytes!("data/music6.bin"),
+        include_bytes!("data/music7.bin"),
+        include_bytes!("data/music8.bin"),
+    ];
+    const SFX: [&[u8; 4352]; 9] = [
+        include_bytes!("data/sfx0.bin"),
+        include_bytes!("data/sfx1.bin"),
+        include_bytes!("data/sfx2.bin"),
+        include_bytes!("data/sfx3.bin"),
+        include_bytes!("data/sfx4.bin"),
+        include_bytes!("data/sfx5.bin"),
+        include_bytes!("data/sfx6.bin"),
+        include_bytes!("data/sfx7.bin"),
+        include_bytes!("data/sfx8.bin"),
+    ];
+    let index = bank.min(8) as usize;
+    (MUSIC[index], SFX[index])
+}
+
 /// Read a single pixel from the sprite sheet.
 /// Returns a 4-bit color index (0–15), or 0 if out of range / no data.
 #[inline]

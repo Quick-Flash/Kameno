@@ -43,7 +43,6 @@ use tables::{CircleTables, ColorTables};
 /// independent of the display's own refresh rate, the same pattern
 /// `ArdyniaLive::tick` already uses.
 const FRAME_MS: u64 = 33;
-const MAX_CATCHUP: u8 = 4;
 
 pub struct HotWaxLive {
     fb: IndexedFb,
@@ -73,7 +72,7 @@ pub struct HotWaxLive {
     /// happens exactly once rather than repeatedly during the reveal.
     /// Reset in [`Self::restart`].
     game_over_score_saved: bool,
-    latest_controls: crate::plugin::GameControls,
+    latest_controls: crate::input::GameControls,
     next_tick_ms: Option<u64>,
     stamp: u32,
 }
@@ -95,7 +94,7 @@ impl HotWaxLive {
             ui_score: 0.0,
             high_score_display: 0.0,
             game_over_score_saved: false,
-            latest_controls: crate::plugin::GameControls::default(),
+            latest_controls: crate::input::GameControls::default(),
             next_tick_ms: None,
             stamp: 0,
         };
@@ -268,7 +267,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         _data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         if c.cancel_pressed() {
@@ -290,9 +289,9 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         now_ms: u64,
         data: &mut crate::plugin::GameData<Self>,
     ) -> crate::plugin::GameRequest {
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0u8;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             game::update_game(&mut self.game, &self.latest_controls);
             self.stamp = self.stamp.wrapping_add(1);
             // Presentation-only side effects normally in `_draw()`; see
@@ -306,26 +305,14 @@ impl crate::plugin::GamePlugin for HotWaxLive {
             // `ArdyniaLive::advance_one_frame`: `self.latest_controls`
             // is a buffered snapshot that can outlive a single logic
             // frame (this loop can run it through `update_game`/`btnp`
-            // up to `MAX_CATCHUP` times before the next real
+            // up to four times before the next real
             // `handle_input` call refreshes it), so leaving a
             // `Pressed`/`HeldRepeating` edge in place would re-fire it
             // on every extra catch-up iteration instead of exactly
             // once — pieces sliding/rotating many cells per real
             // button press instead of one. `raw` (continuous held
             // state, read by `btn` for soft-drop) is untouched.
-            self.latest_controls.left = crate::input::ButtonAction::None;
-            self.latest_controls.right = crate::input::ButtonAction::None;
-            self.latest_controls.up = crate::input::ButtonAction::None;
-            self.latest_controls.down = crate::input::ButtonAction::None;
-            self.latest_controls.a = crate::input::ButtonAction::None;
-            self.latest_controls.b = crate::input::ButtonAction::None;
-
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            // Fallen too far behind — skip ahead rather than spiral.
-            deadline = now_ms + FRAME_MS;
+            self.latest_controls.clear_events();
         }
         self.next_tick_ms = Some(deadline);
 

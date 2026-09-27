@@ -10,6 +10,7 @@
 
 pub mod arduventure;
 pub mod ardynia;
+pub mod audio;
 pub mod balmung;
 pub mod blockdude;
 pub mod blood_moon;
@@ -19,6 +20,7 @@ pub mod color;
 pub mod cryomancer;
 pub mod cursed_flail;
 pub mod fissure_blade;
+pub mod frame_clock;
 pub mod game2048;
 pub mod host;
 pub mod hot_wax;
@@ -47,13 +49,13 @@ pub use color::Color;
 pub use cryomancer::{CryomancerSaveData, LevelDescriptor};
 pub use game2048::Game2048;
 pub use host::{GameId, GamesHost, PendingGameData, Persisted, UpdateOutput};
-pub use input::{ButtonAction, EncoderAction, RawButtons};
+pub use input::{ButtonAction, EncoderAction, GameControls, RawButtons};
 pub use minesweeper::Minesweeper;
 pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
 pub use pico_checkmate::PicoCheckmateLive;
 pub use plugin::{
-    CoreGame, GameAudioEvent, GameControls, GameData, GameFrame, GamePlugin, GameRequest,
-    SaveUiMode, SessionContext,
+    CoreGame, GameAudioEvent, GameData, GameFrame, GamePlugin, GameRequest, SaveUiMode,
+    SessionContext,
 };
 pub use scores::{HighScores, NUM_SCORES, ScoreEntry, SprintEntry, SprintScores};
 pub use snake::Snake;

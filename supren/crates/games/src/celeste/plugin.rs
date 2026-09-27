@@ -15,7 +15,8 @@
 //! outside `CelesteGame`.
 
 use crate::GameId;
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::CelesteGame;
@@ -35,25 +36,7 @@ impl CoreGame for CelesteGame {
         // `Pico8` next tick (see `renderer.rs`'s `update()`). Title/pause/
         // save UI input stays in the renderer (framework navigation) — see
         // `title_input`/`pause_input`.
-        let mut btns: u8 = 0;
-        if c.raw.left {
-            btns |= 1;
-        }
-        if c.raw.right {
-            btns |= 1 << 1;
-        }
-        if c.raw.up {
-            btns |= 1 << 2;
-        }
-        if c.raw.down {
-            btns |= 1 << 3;
-        }
-        if c.raw.a {
-            btns |= 1 << 4;
-        }
-        if c.raw.b {
-            btns |= 1 << 5;
-        }
+        let btns = c.raw.pico8_bits();
         let changed = self.buttons != btns;
         self.buttons = btns;
         (changed, GameRequest::None)

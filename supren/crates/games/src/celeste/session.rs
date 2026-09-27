@@ -14,9 +14,11 @@
 //! persisted data (Celeste always starts at its own title screen).
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
-use crate::plugin::{CoreGame, GameControls, GameRequest, SaveUiMode};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameAudioEvent, GameRequest, SaveUiMode};
+use heapless::Vec;
 
-use crate::pico8::renderer::{Pico8Screen, Pico8State};
+use crate::pico8::renderer::{Pico8AudioEvent, Pico8Screen, Pico8State};
 
 use super::CelesteGame;
 use super::data;
@@ -56,6 +58,7 @@ impl CelestePersisted {
 pub struct CelesteLive {
     game: CelesteGame,
     paused: bool,
+    pending_audio: Vec<GameAudioEvent, 8>,
 }
 
 impl Default for CelesteLive {
@@ -70,6 +73,7 @@ impl CelesteLive {
             (*destination).game.reset(seed);
             init_game(&mut (*destination).game);
             core::ptr::addr_of_mut!((*destination).paused).write(false);
+            core::ptr::addr_of_mut!((*destination).pending_audio).write(Vec::new());
         }
     }
 
@@ -79,6 +83,7 @@ impl CelesteLive {
         Self {
             game,
             paused: false,
+            pending_audio: Vec::new(),
         }
     }
 
@@ -111,6 +116,7 @@ impl CelesteLive {
         } else {
             self.input_play(c)
         };
+        self.collect_audio();
         UpdateOutput { redraw, request }
     }
 
@@ -180,32 +186,27 @@ impl CelesteLive {
         let Some(mode) = self.game.save_ui else {
             return HostRequest::None;
         };
-        if c.cancel_pressed() {
-            self.game.save_ui = None;
-            return HostRequest::None;
+        use crate::ui::controls::{SlotAction, select_slot};
+        match select_slot(c, &mut self.game.save_sel, SAVE_SLOTS) {
+            SlotAction::Cancel => {
+                self.game.save_ui = None;
+                return HostRequest::None;
+            }
+            SlotAction::None => return HostRequest::None,
+            SlotAction::Confirm => {}
         }
-        if c.menu_previous() {
-            self.game.save_sel = (self.game.save_sel + SAVE_SLOTS - 1) % SAVE_SLOTS;
-            return HostRequest::None;
-        }
-        if c.menu_next() {
-            self.game.save_sel = (self.game.save_sel + 1) % SAVE_SLOTS;
-            return HostRequest::None;
-        }
-        if c.confirm_pressed() {
-            match mode {
-                SaveUiMode::Save => {
-                    p.saves.val.slots[self.game.save_sel] = Some(self.game.checkpoint());
-                    p.saves.persist();
+        match mode {
+            SaveUiMode::Save => {
+                p.saves.val.slots[self.game.save_sel] = Some(self.game.checkpoint());
+                p.saves.persist();
+                self.game.save_ui = None;
+            }
+            SaveUiMode::Load => {
+                if let Some(cp) = p.saves.val.slots[self.game.save_sel] {
+                    self.load_checkpoint(c.now_ms as u32, cp);
                     self.game.save_ui = None;
                 }
-                SaveUiMode::Load => {
-                    if let Some(cp) = p.saves.val.slots[self.game.save_sel] {
-                        self.load_checkpoint(c.now_ms as u32, cp);
-                        self.game.save_ui = None;
-                    }
-                    // Empty slot: nothing to load, stay in the picker.
-                }
+                // Empty slot: nothing to load, stay in the picker.
             }
         }
         HostRequest::None
@@ -237,11 +238,30 @@ impl CelesteLive {
             return;
         }
         self.game.tick(now_ms);
+        self.collect_audio();
     }
 
     /// Monotonic frame counter for render gating.
     pub fn stamp(&self) -> u32 {
         self.game.stamp()
+    }
+
+    fn collect_audio(&mut self) {
+        while let Some(event) = self.game.pico8.take_audio_event() {
+            let event = match event {
+                Pico8AudioEvent::Sfx(id) => GameAudioEvent::CelesteSfx(id),
+                Pico8AudioEvent::Music { track, .. } => GameAudioEvent::CelesteMusic(track),
+            };
+            let _ = self.pending_audio.push(event);
+        }
+    }
+
+    fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        if self.pending_audio.is_empty() {
+            None
+        } else {
+            Some(self.pending_audio.remove(0))
+        }
     }
 }
 
@@ -330,7 +350,7 @@ impl crate::plugin::GamePlugin for CelesteLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = CelestePersisted {
@@ -371,6 +391,10 @@ impl crate::plugin::GamePlugin for CelesteLive {
 
     fn stamp(&self) -> u32 {
         CelesteLive::stamp(self)
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        CelesteLive::take_audio_event(self)
     }
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {

@@ -4,6 +4,7 @@
 
 pub(crate) mod calibration;
 pub mod display;
+pub mod ink;
 pub(crate) mod menu;
 pub(crate) mod pages;
 pub mod renderer;

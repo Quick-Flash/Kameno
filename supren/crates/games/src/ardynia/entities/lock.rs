@@ -19,7 +19,7 @@ use crate::ardynia::state::ArdyniaSaveData;
 pub fn on_collide(
     me: &mut Entity,
     other: &Entity,
-    game: &Game,
+    game: &mut Game,
     save: &mut ArdyniaSaveData,
 ) -> EntityType {
     if other.kind == entity_types::PLAYER {
@@ -36,10 +36,12 @@ pub fn on_collide(
 }
 
 /// ardynia:src/entities/lock.cpp:6 triggerLock
-fn trigger_lock(me: &mut Entity, game: &Game, save: &mut ArdyniaSaveData) {
+fn trigger_lock(me: &mut Entity, game: &mut Game, save: &mut ArdyniaSaveData) {
     game.set_current_room_triggered(save);
     me.kind = entity_types::UNSET;
-    // Sfx::play(pickUpItem) — audio stubbed project-wide.
+    game.player
+        .audio
+        .play(crate::ardynia::audio::Effect::PickUpItem);
 }
 
 #[cfg(test)]
@@ -48,7 +50,7 @@ mod tests {
 
     #[test]
     fn key_unlocks_and_consumes_a_key() {
-        let game = Game::default();
+        let mut game = Game::default();
         let mut save = ArdyniaSaveData::default();
         save.current_dungeon = 1;
         save.num_keys[1] = 2;
@@ -60,14 +62,14 @@ mod tests {
             kind: entity_types::PLAYER,
             ..Entity::default()
         };
-        on_collide(&mut lock, &player, &game, &mut save);
+        on_collide(&mut lock, &player, &mut game, &mut save);
         assert_eq!(lock.kind, entity_types::UNSET);
         assert_eq!(save.num_keys[1], 1);
     }
 
     #[test]
     fn no_key_leaves_lock_in_place() {
-        let game = Game::default();
+        let mut game = Game::default();
         let mut save = ArdyniaSaveData::default();
         save.num_keys[0] = 0;
         let mut lock = Entity {
@@ -78,13 +80,13 @@ mod tests {
             kind: entity_types::PLAYER,
             ..Entity::default()
         };
-        on_collide(&mut lock, &player, &game, &mut save);
+        on_collide(&mut lock, &player, &mut game, &mut save);
         assert_eq!(lock.kind, entity_types::LOCK);
     }
 
     #[test]
     fn boss_lock_needs_boss_key_not_regular_key() {
-        let game = Game::default();
+        let mut game = Game::default();
         let mut save = ArdyniaSaveData::default();
         save.num_keys[0] = 5; // plenty of regular keys, shouldn't matter
         save.boss_keys[0] = 1;
@@ -96,7 +98,7 @@ mod tests {
             kind: entity_types::PLAYER,
             ..Entity::default()
         };
-        on_collide(&mut lock, &player, &game, &mut save);
+        on_collide(&mut lock, &player, &mut game, &mut save);
         assert_eq!(lock.kind, entity_types::UNSET);
         assert_eq!(save.num_keys[0], 5); // untouched
     }

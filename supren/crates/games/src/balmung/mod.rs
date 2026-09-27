@@ -23,8 +23,7 @@
 use crate::host::{HostRequest, UpdateOutput};
 #[cfg(test)]
 use crate::input::ButtonAction;
-use crate::input::apply_raw_menu_overrides;
-use crate::plugin::GameControls;
+use crate::input::GameControls;
 use save::BalmungSaveData;
 
 pub mod bosses;
@@ -44,17 +43,6 @@ pub mod save;
 pub mod tic80;
 pub mod util;
 pub mod world_objects;
-
-/// balmung.lua's TIC-80 button indices this port actually uses (0-3
-/// d-pad, 4/5 attack+block, 7 map-toggle — see the port plan's Input
-/// Mapping table; button 6/X is unused).
-const BTN_UP: u8 = 1 << 0;
-const BTN_DOWN: u8 = 1 << 1;
-const BTN_LEFT: u8 = 1 << 2;
-const BTN_RIGHT: u8 = 1 << 3;
-const BTN_A: u8 = 1 << 4;
-const BTN_B: u8 = 1 << 5;
-const BTN_Y: u8 = 1 << 7;
 
 /// Only resident while Balmung is the active game.
 pub struct BalmungLive {
@@ -245,33 +233,9 @@ impl BalmungLive {
                 request: HostRequest::Quit,
             };
         }
-        let mut controls = c.raw;
-        if matches!(self.session.state, game::GameState::Menu) {
-            apply_raw_menu_overrides(&mut controls, c.up, c.down, c.center, c.b, c.encoder);
-        }
-        let mut raw = 0u8;
-        if controls.up {
-            raw |= BTN_UP;
-        }
-        if controls.down {
-            raw |= BTN_DOWN;
-        }
-        if controls.left {
-            raw |= BTN_LEFT;
-        }
-        if controls.right {
-            raw |= BTN_RIGHT;
-        }
-        if controls.a {
-            raw |= BTN_A;
-        }
-        if controls.b {
-            raw |= BTN_B;
-        }
-        if controls.y {
-            raw |= BTN_Y;
-        }
-        self.buttons = raw;
+        let controls = c.raw_for_menu(matches!(self.session.state, game::GameState::Menu));
+        // Source game uses A/B/Y only; X remains intentionally unused.
+        self.buttons = controls.tic80_bits() & !(1 << 6);
         UpdateOutput {
             redraw: false,
             request: HostRequest::None,
@@ -293,22 +257,16 @@ impl BalmungLive {
     /// backlog) if it falls further behind than that.
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 17; // ~58.8 Hz, closest integer-ms cadence to 60 Hz.
-        const MAX_CATCHUP_FRAMES: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.tic_state.set_buttons_raw(self.buttons);
             let mut tic = renderer::Tic80Screen::state_only(&mut self.tic_state);
             self.session.tick(&mut tic);
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
-        if caught_up > 0 {
+        if frames > 0 {
             self.tick_stamp = self.tick_stamp.wrapping_add(1);
         }
         HostRequest::None
@@ -798,7 +756,7 @@ mod tests {
         c.raw.right = true;
         c.raw.a = true;
         live.handle_input(&c);
-        assert_eq!(live.buttons, BTN_RIGHT | BTN_A);
+        assert_eq!(live.buttons, (1 << 3) | (1 << 4));
     }
 
     #[test]
@@ -906,7 +864,7 @@ impl crate::plugin::GamePlugin for BalmungLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = BalmungLive::handle_input(self, c);

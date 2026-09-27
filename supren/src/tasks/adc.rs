@@ -80,14 +80,48 @@ pub fn hid_axes() -> [i16; 4] {
 
 fn publish_hid_axes(normalized: [f32; CHANNEL_COUNT]) {
     let axes = normalized.map(|value| (value.clamp(-1.0, 1.0) * 32767.0) as i16);
-    HID_AXES_01.store(
-        (axes[0] as u16 as u32) | ((axes[1] as u16 as u32) << 16),
-        Ordering::Release,
-    );
-    HID_AXES_23.store(
-        (axes[2] as u16 as u32) | ((axes[3] as u16 as u32) << 16),
-        Ordering::Release,
-    );
+    let first = (axes[0] as u16 as u32) | ((axes[1] as u16 as u32) << 16);
+    let second = (axes[2] as u16 as u32) | ((axes[3] as u16 as u32) << 16);
+    HID_AXES_01.store(first, Ordering::Release);
+    HID_AXES_23.store(second, Ordering::Release);
+
+    // Stick page draws the real 1kHz path between display frames from this
+    // ring. Single producer; the count doubles as a 1ms-resolution clock.
+    let count = STICK_HISTORY_COUNT.load(Ordering::Relaxed);
+    let slot = &STICK_HISTORY[count as usize % STICK_HISTORY_LEN];
+    slot[0].store(first, Ordering::Relaxed);
+    slot[1].store(second, Ordering::Relaxed);
+    STICK_HISTORY_COUNT.store(count.wrapping_add(1), Ordering::Release);
+}
+
+const STICK_HISTORY_LEN: usize = 64;
+static STICK_HISTORY: [[AtomicU32; 2]; STICK_HISTORY_LEN] =
+    [const { [AtomicU32::new(0), AtomicU32::new(0)] }; STICK_HISTORY_LEN];
+static STICK_HISTORY_COUNT: AtomicU32 = AtomicU32::new(0);
+
+/// Calls `f(sequence, axes)` for every stick sample published since
+/// `cursor`, oldest first. Visual-only history: a reader that falls behind
+/// gets at most half the ring, so a slot is never read while the producer
+/// could be rewriting it.
+pub fn drain_stick_history(cursor: &mut u32, mut f: impl FnMut(u32, [i16; 4])) {
+    let end = STICK_HISTORY_COUNT.load(Ordering::Acquire);
+    let pending = end.wrapping_sub(*cursor).min(STICK_HISTORY_LEN as u32 / 2);
+    for offset in (1..=pending).rev() {
+        let sequence = end.wrapping_sub(offset);
+        let slot = &STICK_HISTORY[sequence as usize % STICK_HISTORY_LEN];
+        let first = slot[0].load(Ordering::Relaxed);
+        let second = slot[1].load(Ordering::Relaxed);
+        f(
+            sequence,
+            [
+                first as u16 as i16,
+                (first >> 16) as u16 as i16,
+                second as u16 as i16,
+                (second >> 16) as u16 as i16,
+            ],
+        );
+    }
+    *cursor = end;
 }
 
 static ADC_DMA_OVERRUNS: AtomicU32 = AtomicU32::new(0);

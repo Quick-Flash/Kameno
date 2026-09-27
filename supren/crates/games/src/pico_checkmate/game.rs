@@ -50,6 +50,7 @@ pub struct BigText {
     pub dy: f32,
     pub timer: i16,
     pub moving: bool,
+    pub music: i16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +183,7 @@ pub struct CheckmateGame {
     pub animations: Vec<Animation, 32>,
     animation_to: Option<(i8, i8)>,
     pub big_text: Vec<BigText, 4>,
+    pending_music: Option<i16>,
 }
 
 impl CheckmateGame {
@@ -238,6 +240,7 @@ impl CheckmateGame {
             animations: Vec::new(),
             animation_to: None,
             big_text: Vec::new(),
+            pending_music: None,
         };
         game.show_logo();
         game
@@ -295,6 +298,7 @@ impl CheckmateGame {
             core::ptr::addr_of_mut!((*destination).animations).write(Vec::new());
             core::ptr::addr_of_mut!((*destination).animation_to).write(None);
             core::ptr::addr_of_mut!((*destination).big_text).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
             (*destination).show_logo();
         }
     }
@@ -1010,6 +1014,7 @@ impl CheckmateGame {
             dy: 58.0,
             timer: 60,
             moving: true,
+            music: 0,
         });
     }
 
@@ -1025,6 +1030,7 @@ impl CheckmateGame {
             dy: 58.0,
             timer: 0,
             moving: true,
+            music: 0,
         });
         let _ = self.big_text.push(BigText {
             kind: BigTextKind::Mate,
@@ -1037,6 +1043,7 @@ impl CheckmateGame {
             dy: 58.0,
             timer: 70,
             moving: true,
+            music: 1,
         });
     }
 
@@ -1052,6 +1059,7 @@ impl CheckmateGame {
             dy: 58.0,
             timer: 0,
             moving: true,
+            music: 0,
         });
     }
 
@@ -1060,6 +1068,7 @@ impl CheckmateGame {
         let mut open_menu = false;
         while index < self.big_text.len() {
             let mut remove = false;
+            let mut started_music = None;
             {
                 let text = &mut self.big_text[index];
                 if text.moving {
@@ -1083,6 +1092,7 @@ impl CheckmateGame {
                         && text.dy < 128.0
                     {
                         text.moving = false;
+                        started_music = Some(text.music);
                     }
                     if matches!(text.kind, BigTextKind::Mate | BigTextKind::Draw) && !text.moving {
                         open_menu = true;
@@ -1103,6 +1113,9 @@ impl CheckmateGame {
                     text.moving = true;
                 }
             }
+            if let Some(music) = started_music {
+                self.pending_music = Some(music);
+            }
             if remove {
                 self.big_text.remove(index);
             } else {
@@ -1120,6 +1133,10 @@ impl CheckmateGame {
             self.big_text.clear();
             self.ui_mode = UiMode::GameMenu;
         }
+    }
+
+    pub fn take_music(&mut self) -> Option<i16> {
+        self.pending_music.take()
     }
 
     /// Cart `update_game()` core dispatch.

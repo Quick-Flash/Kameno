@@ -5,9 +5,10 @@
 //! Runtime wrapper for the source-faithful PICO-8 2048 game.
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::{ButtonAction, EncoderAction};
+use crate::input::ButtonAction;
+use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::GameControls;
+use crate::plugin::GameAudioEvent;
 use crate::scores::{HighScores, ScoreEntry};
 
 use super::game::Pico2048Game;
@@ -28,6 +29,7 @@ pub struct Pico2048Live {
     menu_selection: u8,
     pub music_on: bool,
     pub sfx_on: bool,
+    pending_music: Option<i16>,
 }
 
 impl Pico2048Live {
@@ -47,27 +49,12 @@ impl Pico2048Live {
             menu_selection: 0,
             music_on: settings.music_on,
             sfx_on: settings.sfx_on,
+            pending_music: settings.music_on.then_some(0),
         }
     }
 
     fn controls_to_bits(c: &GameControls) -> u8 {
-        let mut bits = 0;
-        if c.raw.left {
-            bits |= 1 << 0;
-        }
-        if c.raw.right {
-            bits |= 1 << 1;
-        }
-        if c.raw.up {
-            bits |= 1 << 2;
-        }
-        if c.raw.down {
-            bits |= 1 << 3;
-        }
-        if c.raw.b {
-            bits |= 1 << 5;
-        }
-        bits
+        c.raw.pico8_bits() & !(1 << 4)
     }
 
     pub fn handle_input(
@@ -99,7 +86,10 @@ impl Pico2048Live {
             } else if c.confirm_pressed() {
                 match self.menu_selection {
                     0 => self.sfx_on = !self.sfx_on,
-                    1 => self.music_on = !self.music_on,
+                    1 => {
+                        self.music_on = !self.music_on;
+                        self.pending_music = Some(if self.music_on { 0 } else { -1 });
+                    }
                     _ => self.menu_open = false,
                 }
                 let settings = Pico2048Settings {
@@ -132,31 +122,7 @@ impl Pico2048Live {
         c: &GameControls,
         persisted: &mut crate::game2048::session::Game2048Persisted,
     ) {
-        let step_letter = |ch: u8, up: bool| -> u8 {
-            match (ch, up) {
-                (b'Z', true) => b'A',
-                (b'A', false) => b'Z',
-                (_, true) => ch + 1,
-                (_, false) => ch - 1,
-            }
-        };
-        if c.up == ButtonAction::Pressed
-            || c.up == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
-            self.initials[self.initials_cursor] =
-                step_letter(self.initials[self.initials_cursor], true);
-        } else if c.down == ButtonAction::Pressed
-            || c.down == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::CounterClockwiseDetent
-        {
-            self.initials[self.initials_cursor] =
-                step_letter(self.initials[self.initials_cursor], false);
-        } else if c.right == ButtonAction::Pressed {
-            self.initials_cursor = (self.initials_cursor + 1).min(2);
-        } else if c.left == ButtonAction::Pressed {
-            self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if (c.confirm_pressed())
+        if crate::ui::controls::edit_initials(c, &mut self.initials, &mut self.initials_cursor)
             && let Some(mut entry) = self.initials_entry.take()
         {
             entry.initials = self.initials;
@@ -172,19 +138,14 @@ impl Pico2048Live {
         persisted: &mut crate::game2048::session::Game2048Persisted,
     ) -> HostRequest {
         const FRAME_MS: u64 = 16;
-        const MAX_CATCHUP_FRAMES: u8 = 4;
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             if !self.menu_open && self.initials_entry.is_none() {
                 self.game.tick(self.held, self.previous);
             }
             self.previous = self.held;
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
         if self.game.game_over && !self.score_reported {
@@ -221,6 +182,18 @@ impl Pico2048Live {
 
     pub fn is_playing(&self) -> bool {
         true
+    }
+
+    fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
+        if let Some(track) = self.pending_music.take() {
+            return Some(GameAudioEvent::Pico2048Music(track));
+        }
+        while let Some(sfx) = self.game.take_sfx() {
+            if self.sfx_on {
+                return Some(GameAudioEvent::Pico2048Sfx(sfx));
+            }
+        }
+        None
     }
 
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
@@ -287,7 +260,7 @@ impl crate::plugin::GamePlugin for Pico2048Live {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = crate::game2048::session::Game2048Persisted {
@@ -344,6 +317,10 @@ impl crate::plugin::GamePlugin for Pico2048Live {
 
     fn stamp(&self) -> u32 {
         self.game.clock
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        Pico2048Live::take_audio_event(self)
     }
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {

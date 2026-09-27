@@ -19,6 +19,7 @@
 //! and save/flash wiring land in later phases — entering this game
 //! currently just shows a blank cleared screen.
 
+pub mod audio;
 pub mod dispatch;
 pub mod dungeons_data;
 pub mod entities;

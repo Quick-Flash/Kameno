@@ -4,7 +4,7 @@
 
 //! Wrapping menu-cursor driven by buttons or rotary encoder.
 
-use crate::plugin::GameControls;
+use crate::input::GameControls;
 
 /// Single wrapping cursor for any fixed-size list.
 ///

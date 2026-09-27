@@ -13,22 +13,7 @@ use core::task::Poll;
 use embassy_sync::waitqueue::AtomicWaker;
 use heapless::spsc::{Consumer, Producer, Queue};
 use static_cell::StaticCell;
-use supren_games::GameAudioEvent;
-use supren_games::blood_moon::data::{
-    MUSIC_DATA as BLOOD_MOON_MUSIC_DATA, SFX_DATA as BLOOD_MOON_SFX_DATA,
-};
-use supren_games::cryomancer::audio::{MusicPlayer, SfxVoice};
-use supren_games::cursed_flail::data::{
-    MUSIC_DATA as CURSED_FLAIL_MUSIC_DATA, SFX_DATA as CURSED_FLAIL_SFX_DATA,
-};
-use supren_games::fissure_blade::data::{
-    MUSIC_DATA as FISSURE_BLADE_MUSIC_DATA, SFX_DATA as FISSURE_BLADE_SFX_DATA,
-};
-use supren_games::hot_wax::data::{MUSIC_DATA as HOT_WAX_MUSIC_DATA, SFX_DATA as HOT_WAX_SFX_DATA};
-use supren_games::just_one_boss::data::{
-    MUSIC_DATA as JUST_ONE_BOSS_MUSIC_DATA, SFX_DATA as JUST_ONE_BOSS_SFX_DATA,
-};
-use supren_games::picozelda::data::SFX_DATA as PICOZELDA_SFX_DATA;
+use supren_games::audio::GameAudioPlayer;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -243,12 +228,6 @@ fn playing(path: &[u8; FILE_PATH_MAX_LEN], path_len: usize, shuffle: bool) -> No
     NowPlaying::playing(&path[name_start..path_len], shuffle)
 }
 
-fn start_game_sfx(voices: &mut [SfxVoice; 2], data: &'static [u8], id: u8) {
-    if let Some(slot) = voices.iter().position(|voice| !voice.is_active()) {
-        voices[slot].start_from(data, id);
-    }
-}
-
 async fn open_track(
     requests: &mut RequestSender,
     replies: &mut ReplyReceiver,
@@ -308,9 +287,7 @@ pub async fn run(
     path[..11].copy_from_slice(b"STARTUP.WAV");
     let mut path_len = 11;
     let mut shuffle = false;
-    let mut game_voice = SfxVoice::new();
-    let mut game_voices = [SfxVoice::new(); 2];
-    let mut game_music = MusicPlayer::new();
+    let mut game_audio = GameAudioPlayer::default();
     // True after game-only PCM entered the pool. Publish one end marker once
     // the voice drains so I2S stops cleanly instead of reporting an underrun.
     let mut game_stream_active = false;
@@ -319,77 +296,16 @@ pub async fn run(
     loop {
         update_stats();
         while let Ok(event) = GAME_AUDIO_EVENTS.try_receive() {
-            match event {
-                GameAudioEvent::StopGameAudio => {
-                    game_voice = SfxVoice::new();
-                    game_voices = [SfxVoice::new(); 2];
-                    game_music.stop();
-                }
-                GameAudioEvent::CryomancerSfx(id) => game_voice.start(id),
-                GameAudioEvent::FissureBladeSfx(id) => {
-                    game_voice.start_from(FISSURE_BLADE_SFX_DATA, id);
-                }
-                GameAudioEvent::FissureBladeMusic(track) => {
-                    game_music.start_from(
-                        FISSURE_BLADE_MUSIC_DATA,
-                        FISSURE_BLADE_SFX_DATA,
-                        track,
-                        7,
-                    );
-                }
-                GameAudioEvent::HotWaxSfx(id) => game_voice.start_from(HOT_WAX_SFX_DATA, id),
-                GameAudioEvent::HotWaxMusic(track) => {
-                    game_music.start_from(HOT_WAX_MUSIC_DATA, HOT_WAX_SFX_DATA, track, 8);
-                }
-                GameAudioEvent::JustOneBossSfx(id) => {
-                    game_voice.start_from(JUST_ONE_BOSS_SFX_DATA, id);
-                }
-                GameAudioEvent::JustOneBossMusic(track) => {
-                    game_music.start_from(
-                        JUST_ONE_BOSS_MUSIC_DATA,
-                        JUST_ONE_BOSS_SFX_DATA,
-                        track,
-                        0,
-                    );
-                }
-                GameAudioEvent::CursedFlailSfx(id) => {
-                    game_voice.start_from(CURSED_FLAIL_SFX_DATA, id)
-                }
-                GameAudioEvent::CursedFlailMusic(track) => {
-                    game_music.start_from(CURSED_FLAIL_MUSIC_DATA, CURSED_FLAIL_SFX_DATA, track, 0);
-                }
-                GameAudioEvent::PicoZeldaSfx(id) => game_voice.start_from(PICOZELDA_SFX_DATA, id),
-                GameAudioEvent::BloodMoonSfx(id) => {
-                    start_game_sfx(&mut game_voices, BLOOD_MOON_SFX_DATA, id)
-                }
-                GameAudioEvent::BloodMoonMusic(track) => {
-                    game_music.start_from(BLOOD_MOON_MUSIC_DATA, BLOOD_MOON_SFX_DATA, track, 0);
-                }
-                GameAudioEvent::CryomancerMusic {
-                    track,
-                    fade: _,
-                    mask,
-                } => {
-                    game_music.start(track, mask);
-                }
-            }
+            game_audio.handle_event(event);
         }
 
-        if channels.is_none()
-            && (game_voice.is_active()
-                || game_voices.iter().any(SfxVoice::is_active)
-                || game_music.is_active())
-        {
+        if channels.is_none() && game_audio.is_active() {
             let mut slot = audio.acquire().await;
             let chunk = slot.chunk_mut();
             chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
             chunk.frames = chunk.data.len();
             chunk.data.fill(0);
-            game_voice.mix_into(&mut chunk.data, volume());
-            for voice in &mut game_voices {
-                voice.mix_into(&mut chunk.data, volume());
-            }
-            game_music.mix_into(&mut chunk.data, volume());
+            game_audio.mix_into(&mut chunk.data, volume());
             audio.publish(slot);
             game_stream_active = true;
             continue;
@@ -411,74 +327,7 @@ pub async fn run(
             {
                 embassy_futures::select::Either::First(command) => Some(command),
                 embassy_futures::select::Either::Second(event) => {
-                    match event {
-                        GameAudioEvent::StopGameAudio => {
-                            game_voice = SfxVoice::new();
-                            game_voices = [SfxVoice::new(); 2];
-                            game_music.stop();
-                        }
-                        GameAudioEvent::CryomancerSfx(id) => game_voice.start(id),
-                        GameAudioEvent::FissureBladeSfx(id) => {
-                            game_voice.start_from(FISSURE_BLADE_SFX_DATA, id);
-                        }
-                        GameAudioEvent::FissureBladeMusic(track) => {
-                            game_music.start_from(
-                                FISSURE_BLADE_MUSIC_DATA,
-                                FISSURE_BLADE_SFX_DATA,
-                                track,
-                                7,
-                            );
-                        }
-                        GameAudioEvent::HotWaxSfx(id) => {
-                            game_voice.start_from(HOT_WAX_SFX_DATA, id);
-                        }
-                        GameAudioEvent::HotWaxMusic(track) => {
-                            game_music.start_from(HOT_WAX_MUSIC_DATA, HOT_WAX_SFX_DATA, track, 8);
-                        }
-                        GameAudioEvent::JustOneBossSfx(id) => {
-                            game_voice.start_from(JUST_ONE_BOSS_SFX_DATA, id);
-                        }
-                        GameAudioEvent::JustOneBossMusic(track) => {
-                            game_music.start_from(
-                                JUST_ONE_BOSS_MUSIC_DATA,
-                                JUST_ONE_BOSS_SFX_DATA,
-                                track,
-                                0,
-                            );
-                        }
-                        GameAudioEvent::CursedFlailSfx(id) => {
-                            game_voice.start_from(CURSED_FLAIL_SFX_DATA, id)
-                        }
-                        GameAudioEvent::CursedFlailMusic(track) => {
-                            game_music.start_from(
-                                CURSED_FLAIL_MUSIC_DATA,
-                                CURSED_FLAIL_SFX_DATA,
-                                track,
-                                0,
-                            );
-                        }
-                        GameAudioEvent::PicoZeldaSfx(id) => {
-                            game_voice.start_from(PICOZELDA_SFX_DATA, id)
-                        }
-                        GameAudioEvent::BloodMoonSfx(id) => {
-                            start_game_sfx(&mut game_voices, BLOOD_MOON_SFX_DATA, id)
-                        }
-                        GameAudioEvent::BloodMoonMusic(track) => {
-                            game_music.start_from(
-                                BLOOD_MOON_MUSIC_DATA,
-                                BLOOD_MOON_SFX_DATA,
-                                track,
-                                0,
-                            );
-                        }
-                        GameAudioEvent::CryomancerMusic {
-                            track,
-                            fade: _,
-                            mask,
-                        } => {
-                            game_music.start(track, mask);
-                        }
-                    }
+                    game_audio.handle_event(event);
                     None
                 }
             }
@@ -558,10 +407,7 @@ pub async fn run(
                     )
                     .expect("validated PCM format");
                     chunk.frames = used / (channels_count as usize * 2);
-                    game_voice.mix_into(&mut chunk.data[..chunk.frames], level);
-                    for voice in &mut game_voices {
-                        voice.mix_into(&mut chunk.data[..chunk.frames], level);
-                    }
+                    game_audio.mix_over_sd(&mut chunk.data[..chunk.frames], level);
                     audio.publish(slot);
                 }
                 if end {

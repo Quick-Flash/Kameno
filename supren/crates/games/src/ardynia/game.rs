@@ -456,7 +456,7 @@ impl Game {
             if room_is_triggered {
                 self.emerge_all_bridges(Some(tile_room_offset));
             } else {
-                // Sfx::play(bossRoar) — audio stubbed.
+                self.player.audio.play(super::audio::Effect::BossRoar);
                 self.boss_delay_count = 100;
             }
         }

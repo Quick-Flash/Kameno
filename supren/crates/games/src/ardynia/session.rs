@@ -26,8 +26,8 @@ use super::player::MAX_PLAYER_ENTITIES;
 use super::render::Renderer;
 use super::state::ArdyniaSaveData;
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::GameControls;
+use crate::input::ButtonAction;
+use crate::input::GameControls;
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -186,18 +186,11 @@ impl ArdyniaLive {
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         // Fixed 60 Hz simulation rate, independent of display refresh.
         const FRAME_MS: u64 = 16; // ~60 Hz
-        const MAX_CATCHUP: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0u8;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.advance_one_frame();
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            // Fallen too far behind — skip ahead.
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
 
@@ -245,18 +238,7 @@ impl ArdyniaLive {
         // Clear edge-triggered button actions after processing so they
         // don't repeat on the next tick.  Level-triggered state (`raw`)
         // is kept — it reflects physical button-down state.
-        self.latest_controls.up = ButtonAction::None;
-        self.latest_controls.down = ButtonAction::None;
-        self.latest_controls.left = ButtonAction::None;
-        self.latest_controls.right = ButtonAction::None;
-        self.latest_controls.a = ButtonAction::None;
-        self.latest_controls.b = ButtonAction::None;
-        self.latest_controls.x = ButtonAction::None;
-        self.latest_controls.y = ButtonAction::None;
-        self.latest_controls.center = ButtonAction::None;
-        self.latest_controls.start = ButtonAction::None;
-        self.latest_controls.back = ButtonAction::None;
-        self.latest_controls.encoder = EncoderAction::None;
+        self.latest_controls.clear_events();
 
         // Apply pending state transition (push/pop).
         // swap_rooms is NOT applied here — it is deferred to the start
@@ -358,7 +340,9 @@ impl ArdyniaLive {
                 self.save = ArdyniaSaveData::default();
                 self.save_dirty = true; // State::clearEEPROM()
             }
-            // SFX_ON_OFF: audio toggle — stubbed.
+            if self.title_row == SFX_ON_OFF {
+                self.game.player.audio.toggle();
+            }
         }
 
         let max_rows: u8 = if self.save.has_user_saved() { 2 } else { 1 };
@@ -1249,7 +1233,15 @@ impl ArdyniaLive {
         };
 
         self.renderer.draw_string(42, 42, label);
-        self.renderer.draw_string(42, 50, &SFX_ON_STRING);
+        self.renderer.draw_string(
+            42,
+            50,
+            if self.game.player.audio.enabled {
+                &SFX_ON_STRING
+            } else {
+                &SFX_OFF_STRING
+            },
+        );
 
         if self.save.has_user_saved() {
             self.renderer.draw_string(42, 58, &DELETE_SAVE_STRING);
@@ -1459,6 +1451,40 @@ impl ArdyniaLive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sword_event_reaches_host_and_title_toggle_mutes_it() {
+        use super::super::audio::Effect;
+        use crate::plugin::{GameAudioEvent, GamePlugin};
+        let mut live = ArdyniaLive::new(&ArdyniaSaveData::default(), 0);
+        // Unowned sword must not produce a cue.
+        live.game.player.use_sword(&live.save);
+        assert_eq!(live.take_audio_event(), None);
+        live.save.has_sword = 1;
+        live.game.player.use_sword(&live.save);
+        assert_eq!(
+            live.take_audio_event(),
+            Some(GameAudioEvent::ArdyniaSfx(Effect::Sword))
+        );
+        assert_eq!(live.take_audio_event(), None);
+        live.title_row = SFX_ON_OFF;
+        let c = GameControls {
+            a: ButtonAction::Pressed,
+            ..GameControls::default()
+        };
+        live.update_title(&c);
+        assert_eq!(live.take_audio_event(), Some(GameAudioEvent::StopGameAudio));
+        live.game.player.entities[0].kind = entity_types::UNSET;
+        live.game.player.use_sword(&live.save);
+        assert_eq!(live.take_audio_event(), None);
+        live.update_title(&c);
+        live.game.player.entities[0].kind = entity_types::UNSET;
+        live.game.player.use_sword(&live.save);
+        assert_eq!(
+            live.take_audio_event(),
+            Some(GameAudioEvent::ArdyniaSfx(Effect::Sword))
+        );
+    }
 
     #[test]
     fn new_session_starts_at_title() {
@@ -1693,7 +1719,7 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = ArdyniaLive::handle_input(self, c);
@@ -1722,6 +1748,10 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
             crate::host::HostRequest::Quit => crate::plugin::GameRequest::Quit,
             crate::host::HostRequest::None => crate::plugin::GameRequest::None,
         }
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.game.player.audio.take_event()
     }
 
     fn is_frozen(&self) -> bool {

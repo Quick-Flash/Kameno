@@ -439,7 +439,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 #[inline(never)]
                 fn #input_helpers(
                     live: &mut crate::plugin::SessionSlot<#live_types>,
-                    c: &crate::plugin::GameControls,
+                    c: &crate::input::GameControls,
                     data: &mut crate::plugin::GameData<#live_types>,
                 ) -> (bool, crate::plugin::GameRequest) {
                     <#live_types as crate::plugin::GamePlugin>::handle_input(live, c, data)
@@ -651,7 +651,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             #[inline(never)]
             pub fn handle_input(
                 &mut self,
-                c: &crate::plugin::GameControls,
+                c: &crate::input::GameControls,
             ) -> crate::host::UpdateOutput {
                 let out = match &mut self.active {
                     ActiveGame::None => crate::host::UpdateOutput {

@@ -9,6 +9,7 @@ supren-games = { path = "../games" }
 supren-protocol = { path = "../supren-protocol" }
 supren-settings-macros = { path = "../supren-settings-macros" }
 supren-render = { path = "../render-engine" }
+libm = "0.2"
 
 embassy-time = { workspace = true }
 embedded-io-async = "0.7.0"

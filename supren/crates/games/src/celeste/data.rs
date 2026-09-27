@@ -23,6 +23,8 @@ pub static TILE_FLAGS: &[u8; 128] = include_bytes!("data/tile_flags.bin");
 /// Sprite sheet — 128×64 pixels, 4-bit packed (high nibble = left pixel).
 /// 16 sprites per row, each 8×8 px. Sprites 0–127 (8 rows of 16).
 pub static GFX_DATA: &[u8; 4096] = include_bytes!("data/gfx.bin");
+pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
+pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
 
 // ── Dimensions ─────────────────────────────────────────────────────────
 

@@ -41,12 +41,13 @@ use crate::celeste::{
 };
 #[cfg(test)]
 use crate::input::ButtonAction;
+use crate::input::GameControls;
 use crate::pico8::Pico8;
 use crate::pico8::math::Pico8Rng;
 use crate::pico8::math::{
     appr, clamp, p8_abs, p8_cos, p8_flr, p8_flr_i, p8_max, p8_min, p8_modulo, p8_rnd, p8_sin, sign,
 };
-use crate::plugin::{GameControls, GameRequest, SaveUiMode};
+use crate::plugin::{GameRequest, SaveUiMode};
 use input::InputState;
 
 // ── Constants ───────────────────────────────────────────────────────────
@@ -698,23 +699,15 @@ impl Celeste2Game {
     /// Same pattern as Celeste 1 — see its docs for details.
     pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
         const FRAME_MS: u64 = 33;
-        const MAX_CATCHUP_FRAMES: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut ticked = false;
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.update(p8);
             self.total_frames = self.total_frames.wrapping_add(1);
-            deadline += FRAME_MS;
-            ticked = true;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
-        ticked
+        frames > 0
     }
 
     /// Monotonic frame counter for render gating.

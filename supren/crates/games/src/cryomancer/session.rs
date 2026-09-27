@@ -5,8 +5,9 @@
 //! Host lifecycle for Cryomancer.
 
 use crate::host::{HostRequest, UpdateOutput};
+use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::{GameAudioEvent, GameControls};
+use crate::plugin::GameAudioEvent;
 
 use super::{CryomancerGame, CryomancerSaveData, data};
 
@@ -62,26 +63,7 @@ impl CryomancerLive {
     }
 
     fn controls_to_bits(c: &GameControls) -> u8 {
-        let mut bits = 0;
-        if c.raw.left {
-            bits |= 1 << 0;
-        }
-        if c.raw.right {
-            bits |= 1 << 1;
-        }
-        if c.raw.up {
-            bits |= 1 << 2;
-        }
-        if c.raw.down {
-            bits |= 1 << 3;
-        }
-        if c.raw.a {
-            bits |= 1 << 4;
-        }
-        if c.raw.b {
-            bits |= 1 << 5;
-        }
-        bits
+        c.raw.pico8_bits()
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
@@ -179,7 +161,7 @@ impl crate::plugin::GamePlugin for CryomancerLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = CryomancerLive::handle_input(self, c);

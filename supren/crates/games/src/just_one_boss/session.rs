@@ -8,7 +8,8 @@
 
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
-use crate::plugin::{CoreGame, GameControls};
+use crate::input::GameControls;
+use crate::plugin::CoreGame;
 use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
 
@@ -361,7 +362,7 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = JustOneBossLive::handle_input(self, c);

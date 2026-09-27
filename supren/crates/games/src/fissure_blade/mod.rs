@@ -62,11 +62,12 @@ use save::FissureBladeSaveData;
 use world::World;
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::{ButtonAction, EncoderAction, apply_raw_menu_overrides};
+use crate::input::GameControls;
+use crate::input::{ButtonAction, EncoderAction};
 use crate::pico8::Pico8;
 use crate::pico8::math::Pico8Rng;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::{GameAudioEvent, GameControls};
+use crate::plugin::GameAudioEvent;
 
 // ── Active boss ──────────────────────────────────────────────────────
 
@@ -1676,33 +1677,12 @@ impl FissureBladeLive {
     /// ("tap x-slash", "tap z-dash") and `player.lua`'s own
     /// `get_btn_pressed(4)`/`get_btn_pressed(5)` usage exactly.
     fn controls_to_bits(c: &GameControls) -> u8 {
-        let mut b = 0u8;
-        if c.raw.left {
-            b |= 1 << 0;
-        }
-        if c.raw.right {
-            b |= 1 << 1;
-        }
-        if c.raw.up {
-            b |= 1 << 2;
-        }
-        if c.raw.down {
-            b |= 1 << 3;
-        }
-        if c.raw.a {
-            b |= 1 << 4;
-        }
-        if c.raw.b {
-            b |= 1 << 5;
-        }
-        b
+        c.raw.pico8_bits()
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         let mut mapped = *c;
-        if self.game.title_screen {
-            apply_raw_menu_overrides(&mut mapped.raw, c.up, c.down, c.center, c.b, c.encoder);
-        }
+        mapped.raw = c.raw_for_menu(self.game.title_screen);
         let bits = Self::controls_to_bits(&mapped);
 
         if self.game.pause_menu != PauseMenu::Closed {
@@ -1772,17 +1752,11 @@ impl FissureBladeLive {
     #[inline(never)]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 33;
-        const MAX_CATCHUP_FRAMES: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.game.tick_frame();
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
         HostRequest::None
@@ -2034,7 +2008,7 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = FissureBladeLive::handle_input(self, c);

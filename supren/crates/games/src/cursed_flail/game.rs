@@ -4,10 +4,10 @@
 
 //! Cursed Flail update-side state. Names and frame math follow the Lua cart.
 
-use crate::input::{ButtonAction, RawButtons};
+use crate::input::GameControls;
+use crate::input::RawButtons;
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_atan2, p8_mid, p8_rnd, p8_sqrt};
-use crate::plugin::GameControls;
 
 use super::actors::{Actor, MAX_ACTORS, MAX_PARTICLES, Particle};
 use super::data::MapRam;
@@ -402,13 +402,6 @@ impl CursedFlailGame {
         p8_sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
     }
 
-    fn button(_raw: RawButtons, action: ButtonAction, held: bool) -> bool {
-        held || matches!(
-            action,
-            ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
-        )
-    }
-
     fn any_button(raw: RawButtons) -> bool {
         raw.left
             || raw.right
@@ -563,7 +556,9 @@ impl CursedFlailGame {
         if self.ending {
             if self.logo_wait < 120 {
                 self.logo_wait += 1;
-            } else if Self::button(c.raw, c.a, c.raw.a) || Self::button(c.raw, c.b, c.raw.b) {
+            } else if (c.raw.a || c.a.pressed_or_repeated())
+                || (c.raw.b || c.b.pressed_or_repeated())
+            {
                 self.restart_preserving_rng();
             }
             return;
@@ -745,7 +740,7 @@ impl CursedFlailGame {
         {
             self.next_room();
         }
-        if (Self::button(raw, c.a, raw.a) || Self::button(raw, c.b, raw.b))
+        if ((raw.a || c.a.pressed_or_repeated()) || (raw.b || c.b.pressed_or_repeated()))
             && self.player.jump_wait <= 0
             && self.player.jump <= 0.0
         {
@@ -925,6 +920,7 @@ impl CursedFlailGame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::ButtonAction;
 
     #[test]
     fn fresh_game_matches_cart_start_room() {

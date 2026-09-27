@@ -115,6 +115,12 @@ pub fn strip_screen_target(
 /// button state all outlive any single `update()`/`draw()` call, so this is
 /// owned by the caller (alongside the game itself) rather than by the
 /// transient [`Pico8Screen`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Pico8AudioEvent {
+    Music { track: i16, fade: i16, mask: i16 },
+    Sfx(u8),
+}
+
 #[derive(Clone, Copy)]
 pub struct Pico8State {
     /// Palette swap table: when drawing color `c`, actually store `palette[c]`.
@@ -126,6 +132,8 @@ pub struct Pico8State {
     cam_y: i32,
     /// Button state — bit `b` is set when button `b` is held.
     buttons: u8,
+    audio_events: [Option<Pico8AudioEvent>; 8],
+    audio_event_len: u8,
 }
 
 impl Pico8State {
@@ -139,6 +147,8 @@ impl Pico8State {
             cam_x: 0,
             cam_y: 0,
             buttons: 0,
+            audio_events: [None; 8],
+            audio_event_len: 0,
         }
     }
 
@@ -156,6 +166,26 @@ impl Pico8State {
                 self.buttons &= !(1 << b);
             }
         }
+    }
+
+    fn push_audio_event(&mut self, event: Pico8AudioEvent) {
+        let index = self.audio_event_len as usize;
+        if index < self.audio_events.len() {
+            self.audio_events[index] = Some(event);
+            self.audio_event_len += 1;
+        }
+    }
+
+    pub fn take_audio_event(&mut self) -> Option<Pico8AudioEvent> {
+        if self.audio_event_len == 0 {
+            return None;
+        }
+        let event = self.audio_events[0].take();
+        self.audio_events
+            .copy_within(1..self.audio_event_len as usize, 0);
+        self.audio_event_len -= 1;
+        self.audio_events[self.audio_event_len as usize] = None;
+        event
     }
 }
 
@@ -1142,11 +1172,19 @@ impl Pico8 for Pico8Screen<'_> {
         }
     }
 
-    // ── Audio (stubs) ───────────────────────────────────────────────────
+    fn music(&mut self, track: i32, fade: i32, mask: i32) {
+        self.state.push_audio_event(Pico8AudioEvent::Music {
+            track: track as i16,
+            fade: fade as i16,
+            mask: mask as i16,
+        });
+    }
 
-    fn music(&mut self, _track: i32, _fade: i32, _mask: i32) {}
-
-    fn sfx(&mut self, _id: i32) {}
+    fn sfx(&mut self, id: i32) {
+        if let Ok(id) = u8::try_from(id) {
+            self.state.push_audio_event(Pico8AudioEvent::Sfx(id));
+        }
+    }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────

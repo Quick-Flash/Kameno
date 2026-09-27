@@ -7,7 +7,7 @@ use crate::board_settings::{
     load_instance_into_cache, update_and_queue_hardware_settings,
 };
 use crate::driver::pio_spi::PioDisplay;
-use crate::tasks::adc::{STICK_VALUES, hid_axes};
+use crate::tasks::adc::{STICK_VALUES, drain_stick_history, hid_axes};
 use crate::tasks::file_ops::{FILE_NAME_MAX_LEN, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
 use crate::tasks::game_audio::GAME_AUDIO_EVENTS;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
@@ -22,6 +22,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
+use supren_core::ui::ink::Ink;
 use supren_core::ui::renderer::UiRenderer;
 use supren_protocol::entity::EntityValue;
 use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
@@ -47,6 +48,7 @@ type AboutStrip = supren_render::StripBuffer<
 >;
 static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
+static mut INK: Ink = Ink::new();
 
 pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
 
@@ -182,6 +184,8 @@ async fn display_task_impl(
         unsafe { &mut *core::ptr::addr_of_mut!(STRIP_BUF_B) };
 
     let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new();
+    // SAFETY: only named here; ownership moves into the renderer.
+    renderer.set_ink(unsafe { &mut *core::ptr::addr_of_mut!(INK) });
 
     let mut last_cpu_stats: supren_core::cpu_stats::CpuStats<TOTAL_TASKS, TOTAL_CORES> =
         supren_core::cpu_stats::CpuStats::new();
@@ -204,6 +208,7 @@ async fn display_task_impl(
     let mut next_deadline = embassy_time::Instant::now() + frame_interval;
 
     let mut input_received = false;
+    let mut stick_history_cursor = 0u32;
 
     // Rough tick-vs-render CPU split, `defmt`-logged every
     // `TICK_RENDER_LOG_EVERY` render passes — a coarse diagnostic to
@@ -255,6 +260,11 @@ async fn display_task_impl(
             }
         }
 
+        if renderer.is_stick_inputs_page() {
+            drain_stick_history(&mut stick_history_cursor, |sequence, axes| {
+                renderer.push_stick_sample(sequence, axes)
+            });
+        }
         let stick_values_updated = if let Some(stick_values) = STICK_VALUES.try_take() {
             renderer.update_stick_values(
                 stick_values.values,

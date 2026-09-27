@@ -13,6 +13,7 @@ use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
+use crate::ui::ink::Ink;
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 use crate::ui::pages::{
     about, calibration as page_cal, common, games, hid_outputs, main_menu, music, nav_menu,
@@ -20,7 +21,7 @@ use crate::ui::pages::{
     stick_inputs,
 };
 use supren_games::GamesHost;
-use supren_games::plugin::GameControls;
+use supren_games::input::GameControls;
 
 /// Sub-mode within `MenuState::Music` — not a separate `MenuState`, same
 /// pattern as `SgrpState.editing`: page-local mode, not a new page.
@@ -266,8 +267,17 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     stick_normalized: [f32; 4],
     hid_axes: [i16; 4],
     hid_buttons: u32,
-    stick_trails: [[stick_inputs::TrailPoint; stick_inputs::TRAIL_LEN]; 2],
-    last_stick_trail_ms: u64,
+    stick_trails: [stick_inputs::Trail; 2],
+    stick_plot_dirty: bool,
+    stick_text_dirty: bool,
+    /// Rows the stick trails covered when last drawn.
+    stick_plot_rows: (i32, i32),
+    last_stick_text_ms: u64,
+    /// Stick page's fluid background. Lives in a static owned by the display
+    /// task (too big to build on the stack); `None` falls back to the image.
+    ink: Option<&'static mut Ink>,
+    /// Time of the last ink step; `None` until the stick page renders.
+    ink_last_step: Option<Instant>,
     /// Selection/scroll-animation state shared by all menu
     /// pages (`nav_menu`/`settings`/`games`/`profile_select`;
     /// `about` has no item list) — bypasses `FocusState` entirely, see
@@ -357,8 +367,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             stick_normalized: [0.0; 4],
             hid_axes: [0; 4],
             hid_buttons: 0,
-            stick_trails: [[stick_inputs::TrailPoint::default(); stick_inputs::TRAIL_LEN]; 2],
-            last_stick_trail_ms: 0,
+            stick_trails: [stick_inputs::Trail::new(), stick_inputs::Trail::new()],
+            stick_plot_dirty: false,
+            stick_text_dirty: false,
+            stick_plot_rows: stick_inputs::PLOT_ROWS,
+            last_stick_text_ms: 0,
+            ink: None,
+            ink_last_step: None,
             menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
             glyph_cache: common::GlyphCache::new(),
             buffer_page_kind: None,
@@ -1036,37 +1051,37 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    /// Feeds one 1kHz stick sample (HID axis scale) to the stick page's
+    /// trails, so they follow the real path between display frames.
+    pub fn push_stick_sample(&mut self, sequence: u32, axes: [i16; 4]) {
+        let [first, second] = &mut self.stick_trails;
+        self.stick_plot_dirty |= first.push(sequence, axes[0], axes[1]);
+        self.stick_plot_dirty |= second.push(sequence, axes[2], axes[3]);
+    }
+
     pub fn update_stick_values(
         &mut self,
         values: [u16; 4],
         normalized: [f32; 4],
         now_ms: u64,
     ) -> bool {
-        self.stick_values = values;
-        self.stick_normalized = normalized;
-        if now_ms.saturating_sub(self.last_stick_trail_ms) >= 16 {
-            for (trail, (x, y)) in self.stick_trails.iter_mut().zip([
-                (normalized[0], normalized[1]),
-                (normalized[2], normalized[3]),
-            ]) {
-                for index in (1..stick_inputs::TRAIL_LEN).rev() {
-                    trail[index] = trail[index - 1];
-                    trail[index].age = trail[index].age.saturating_add(1);
-                }
-                trail[0] = stick_inputs::TrailPoint {
-                    x: (x.clamp(-1.0, 1.0) * 1000.0) as i16,
-                    y: (y.clamp(-1.0, 1.0) * 1000.0) as i16,
-                    age: 0,
-                    valid: true,
-                };
-            }
-            self.last_stick_trail_ms = now_ms;
+        // Readouts change with every bit of ADC noise; 10Hz is as fast as
+        // they can be read and avoids re-rendering the text band each frame.
+        if now_ms.saturating_sub(self.last_stick_text_ms) >= 100
+            && (values != self.stick_values || normalized != self.stick_normalized)
+        {
+            self.stick_values = values;
+            self.stick_normalized = normalized;
+            self.stick_text_dirty = true;
+            self.last_stick_text_ms = now_ms;
         }
+        self.stick_plot_dirty |= self.stick_trails.iter().any(stick_inputs::Trail::is_fading);
         if let Some(ref mut wizard) = self.calib_wizard {
             wizard.update_sticks(values, now_ms);
         }
 
         matches!(self.menu_system.current_page, MenuState::StickInputs)
+            && (self.stick_plot_dirty || self.stick_text_dirty)
     }
 
     pub fn update_hid_outputs(&mut self, axes: [i16; 4], buttons: u32) -> bool {
@@ -1167,6 +1182,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         matches!(self.menu_system.current_page, MenuState::About)
     }
 
+    pub fn is_stick_inputs_page(&self) -> bool {
+        matches!(self.menu_system.current_page, MenuState::StickInputs)
+    }
+
     /// Rendering overhaul Phase 8: per-strip-render-frame preparation —
     /// call once, before the display task's per-strip loop starts (i.e.
     /// before the first [`UiRenderer::render_strip_window`] call for this
@@ -1174,7 +1193,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// needs this (rebuilds `sgrp.strip_cache` — see
     /// `settings_group::SgrpStripCache`'s own doc comment for why);
     /// every other page is a no-op here.
+    pub fn set_ink(&mut self, ink: &'static mut Ink) {
+        self.ink = Some(ink);
+    }
+
     pub fn prepare_strip_frame(&mut self) {
+        if self.menu_system.current_page != MenuState::StickInputs {
+            self.ink_last_step = None;
+        }
         match self.menu_system.current_page {
             MenuState::SettingsGroup(g) => {
                 let total =
@@ -1189,6 +1215,21 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             }
             MenuState::GamePlay => {
                 self.games_host.prepare_draw();
+            }
+            MenuState::StickInputs => {
+                if let Some(ink) = self.ink.as_deref_mut() {
+                    let now = Instant::now();
+                    // Clamped so a stalled frame can't destabilize the solver.
+                    let dt = match self.ink_last_step {
+                        Some(last) => ((now - last).as_micros() as f32 / 1e6).min(0.05),
+                        None => {
+                            ink.reset();
+                            0.0
+                        }
+                    };
+                    self.ink_last_step = Some(now);
+                    ink.step(dt, stick_inputs::ink_nozzles(&self.stick_trails));
+                }
             }
             _ => {}
         }
@@ -1254,6 +1295,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.stick_values,
                     self.stick_normalized,
                     &self.stick_trails,
+                    self.ink.as_deref(),
                     window_y0,
                     window_height,
                 );
@@ -1437,6 +1479,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         ) {
             return true;
         }
+        // Stick page's ink background moves every frame.
+        if self.menu_system.current_page == MenuState::StickInputs && self.ink.is_some() {
+            return true;
+        }
         // GamePlay: render when visible state changes. Unlike the mutation
         // stamp, this includes time-driven visuals such as Tetris line-clear
         // blinking and clocks.
@@ -1506,6 +1552,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // First frame on this page → full screen.
         let page_id = self.menu_system.current_page.page_id();
         if self.buffer_page_kind != Some(page_id) {
+            self.stick_plot_rows = stick_inputs::PLOT_ROWS;
             return [Some((0, DISPLAY_HEIGHT)), None, None];
         }
 
@@ -1528,7 +1575,21 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     .unwrap_or((0, DISPLAY_HEIGHT))
             }
             MenuState::About => (title_y0, title_y1),
-            MenuState::StickInputs => return stick_inputs::dirty_regions(),
+            MenuState::StickInputs if self.ink.is_some() => (0, DISPLAY_HEIGHT),
+            MenuState::StickInputs => {
+                // Repaint rows the trails cover now plus rows they covered
+                // last frame, so faded or moved-away pixels get erased.
+                let plot = self.stick_plot_dirty.then(|| {
+                    let rows = stick_inputs::content_rows(&self.stick_trails);
+                    let previous = self.stick_plot_rows;
+                    self.stick_plot_rows = rows;
+                    (rows.0.min(previous.0), rows.1.max(previous.1))
+                });
+                let regions = stick_inputs::dirty_regions(plot, self.stick_text_dirty);
+                self.stick_plot_dirty = false;
+                self.stick_text_dirty = false;
+                return regions;
+            }
             MenuState::MainMenu | MenuState::RawInputs => (0, DISPLAY_HEIGHT),
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
                 let selected = self.menu_anim.selected();

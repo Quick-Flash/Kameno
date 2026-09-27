@@ -18,10 +18,7 @@
 //! scores, and save data — one instance per game in `PersistedGames`.
 
 use crate::GameId;
-use crate::input::{
-    ButtonAction, EncoderAction, RawButtons, is_game_pause, is_menu_cancel, is_menu_confirm,
-    is_menu_next, is_menu_previous,
-};
+use crate::input::GameControls;
 use crate::scores::ScoreEntry;
 
 /// Storage for a session initialized after its enum variant reaches final
@@ -76,56 +73,6 @@ impl<G> Drop for SessionSlot<G> {
 }
 
 // ── Types fed into / returned from the trait ────────────────────────
-
-/// Controls fed to the game each frame, mirroring UIControls but owned
-/// by the games crate so the trait has no supren-core dependency.
-#[derive(Copy, Clone, Default)]
-pub struct GameControls {
-    pub up: ButtonAction,
-    pub down: ButtonAction,
-    pub left: ButtonAction,
-    pub right: ButtonAction,
-    pub a: ButtonAction,
-    pub b: ButtonAction,
-    pub x: ButtonAction,
-    pub y: ButtonAction,
-    pub center: ButtonAction,
-    pub start: ButtonAction,
-    pub back: ButtonAction,
-    pub encoder: EncoderAction,
-    pub raw: RawButtons,
-    /// Current wall-clock time, for games whose input needs a timestamp
-    /// (e.g. Minesweeper stamping `end_ms` on the revealing move that wins
-    /// or loses).
-    pub now_ms: u64,
-}
-
-impl GameControls {
-    /// Shared menu contract: Up/CCW moves toward earlier item; Down/CW moves
-    /// toward later item. Held d-pad input repeats through a list.
-    pub fn menu_previous(self) -> bool {
-        is_menu_previous(self.up, self.encoder)
-    }
-
-    pub fn menu_next(self) -> bool {
-        is_menu_next(self.down, self.encoder)
-    }
-
-    /// Shared menu confirm control.
-    pub fn confirm_pressed(self) -> bool {
-        is_menu_confirm(self.center, self.b)
-    }
-
-    /// Shared cancel/back control.
-    pub fn cancel_pressed(self) -> bool {
-        is_menu_cancel(self.back)
-    }
-
-    /// Shared gameplay pause control.
-    pub fn pause_pressed(self) -> bool {
-        is_game_pause(self.start)
-    }
-}
 
 /// What a game needs from the framework to create a session.
 #[derive(Copy, Clone)]
@@ -188,6 +135,22 @@ pub enum GameAudioEvent {
     CursedFlailSfx(u8),
     CursedFlailMusic(i16),
     PicoZeldaSfx(u8),
+    Pico2048Sfx(u8),
+    Pico2048Music(i16),
+    PicoCheckmateSfx(u8),
+    PicoCheckmateMusic(i16),
+    Celeste2Sfx {
+        bank: u8,
+        id: u8,
+    },
+    Celeste2Music {
+        bank: u8,
+        track: i16,
+    },
+    ArdyniaSfx(crate::ardynia::audio::Effect),
+    ArduventureMusic(crate::arduventure::SongId),
+    CelesteSfx(u8),
+    CelesteMusic(i16),
     BloodMoonSfx(u8),
     BloodMoonMusic(i16),
 }
@@ -593,6 +556,7 @@ pub trait GamePlugin: Sized {
 
 #[cfg(test)]
 mod session_storage_tests {
+    use crate::input::{ButtonAction, EncoderAction};
     extern crate std;
     use super::*;
     use core::sync::atomic::{AtomicU32, Ordering};

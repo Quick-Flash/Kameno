@@ -13,6 +13,8 @@ use embedded_graphics::text::{Alignment, Text};
 use multi_mono_font::MultiMonoTextStyle;
 
 use crate::Color;
+use crate::input::GameControls;
+use crate::ui::MenuNav;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
 use crate::ui::game_theme::{draw_menu_button, draw_title_text, fill};
 
@@ -32,10 +34,32 @@ fn item_rect(i: usize) -> Rectangle {
 }
 
 /// What the player picked on the pause menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseAction {
     Resume,
     Restart,
     Quit,
+}
+
+/// Navigate first, then activate selected row. Confirm wins over simultaneous
+/// Back, matching existing sessions; Back alone resumes from any row.
+pub fn handle_input(c: &GameControls, nav: &mut MenuNav) -> Option<PauseAction> {
+    nav.step(c, ITEM_COUNT);
+    if c.confirm_pressed() {
+        Some(selected_action(nav.sel))
+    } else if c.cancel_pressed() {
+        Some(PauseAction::Resume)
+    } else {
+        None
+    }
+}
+
+fn selected_action(selected: usize) -> PauseAction {
+    match selected {
+        0 => PauseAction::Resume,
+        1 => PauseAction::Restart,
+        _ => PauseAction::Quit,
+    }
 }
 
 /// Render the pause overlay.  The caller is responsible for drawing its
@@ -60,11 +84,7 @@ where
     }
 
     if activate {
-        return Some(match selected {
-            0 => PauseAction::Resume,
-            1 => PauseAction::Restart,
-            _ => PauseAction::Quit,
-        });
+        return Some(selected_action(selected));
     }
 
     HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
@@ -78,4 +98,82 @@ where
     .ok();
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{ButtonAction, EncoderAction};
+
+    #[test]
+    fn confirm_selects_each_action_and_back_always_resumes() {
+        for (sel, expected) in [PauseAction::Resume, PauseAction::Restart, PauseAction::Quit]
+            .into_iter()
+            .enumerate()
+        {
+            let mut nav = MenuNav { sel };
+            for c in [
+                GameControls {
+                    center: ButtonAction::Pressed,
+                    ..GameControls::default()
+                },
+                GameControls {
+                    b: ButtonAction::Pressed,
+                    ..GameControls::default()
+                },
+            ] {
+                assert_eq!(handle_input(&c, &mut nav), Some(expected));
+            }
+            let back = GameControls {
+                back: ButtonAction::Pressed,
+                ..GameControls::default()
+            };
+            assert_eq!(handle_input(&back, &mut nav), Some(PauseAction::Resume));
+            assert_eq!(nav.sel, sel);
+        }
+    }
+
+    #[test]
+    fn navigation_wraps_and_runs_before_confirmation() {
+        let mut nav = MenuNav::new();
+        let up = GameControls {
+            up: ButtonAction::HeldRepeating,
+            ..GameControls::default()
+        };
+        assert_eq!(handle_input(&up, &mut nav), None);
+        assert_eq!(nav.sel, ITEM_COUNT - 1);
+        let clockwise = GameControls {
+            encoder: EncoderAction::ClockwiseDetent,
+            ..GameControls::default()
+        };
+        assert_eq!(handle_input(&clockwise, &mut nav), None);
+        assert_eq!(nav.sel, 0);
+        let combined = GameControls {
+            down: ButtonAction::Pressed,
+            b: ButtonAction::Pressed,
+            back: ButtonAction::Pressed,
+            ..GameControls::default()
+        };
+        assert_eq!(
+            handle_input(&combined, &mut nav),
+            Some(PauseAction::Restart)
+        );
+    }
+
+    #[test]
+    fn idle_held_confirm_and_start_do_not_activate() {
+        let mut nav = MenuNav { sel: 2 };
+        for c in [
+            GameControls::default(),
+            GameControls {
+                b: ButtonAction::Held,
+                center: ButtonAction::HeldRepeating,
+                start: ButtonAction::Pressed,
+                ..GameControls::default()
+            },
+        ] {
+            assert_eq!(handle_input(&c, &mut nav), None);
+            assert_eq!(nav.sel, 2);
+        }
+    }
 }

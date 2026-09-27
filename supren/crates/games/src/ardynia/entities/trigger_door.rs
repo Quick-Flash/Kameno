@@ -12,11 +12,14 @@ use crate::ardynia::sprites::{HORIZONTAL_TRIGGER_DOOR_TILES, VERTICAL_TRIGGER_DO
 /// "not yet physically present"), waits for the player to step off
 /// before actually materializing (picks vertical/horizontal tiles by
 /// its own width) — avoids trapping the player inside a wall the
-/// instant a room's puzzle locks it shut. (Plays the door-crash sfx in
-/// the original — audio is a no-op project-wide, see other games.)
+/// instant a room's puzzle locks it shut. Plays door-crash SFX when it materializes.
 ///
 /// ardynia:src/entities/triggerDoor.cpp:5 TriggerDoor::update
-pub fn update(me: &mut Entity, player: &Entity) -> EntityType {
+pub fn update(
+    me: &mut Entity,
+    player: &Entity,
+    audio: &mut crate::ardynia::audio::Audio,
+) -> EntityType {
     if me.health == 0 && !player.overlaps(me) {
         me.tiles = Some(if me.width == 8 {
             &VERTICAL_TRIGGER_DOOR_TILES
@@ -24,7 +27,7 @@ pub fn update(me: &mut Entity, player: &Entity) -> EntityType {
             &HORIZONTAL_TRIGGER_DOOR_TILES
         });
         me.health = 1;
-        // Sfx::play(doorCrash) — audio stubbed project-wide.
+        audio.play(crate::ardynia::audio::Effect::DoorCrash);
     }
 
     entity_types::UNSET
@@ -63,7 +66,11 @@ mod tests {
             height: 8,
             ..Entity::default()
         };
-        update(&mut door, &player);
+        update(
+            &mut door,
+            &player,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(door.health, 0);
         assert!(door.tiles.is_none());
     }
@@ -86,7 +93,11 @@ mod tests {
             height: 8,
             ..Entity::default()
         };
-        update(&mut door, &player);
+        update(
+            &mut door,
+            &player,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(door.health, 1);
         assert_eq!(door.tiles, Some(&HORIZONTAL_TRIGGER_DOOR_TILES[..]));
     }
@@ -103,7 +114,11 @@ mod tests {
             x: 100,
             ..Entity::default()
         };
-        update(&mut door, &player);
+        update(
+            &mut door,
+            &player,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(door.tiles, Some(&VERTICAL_TRIGGER_DOOR_TILES[..]));
     }
 

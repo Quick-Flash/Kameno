@@ -6,6 +6,7 @@
 //! kit, grid-board geometry, and shared UI helpers.
 
 pub mod board;
+pub mod controls;
 pub mod display;
 pub mod game_theme;
 pub mod initials;

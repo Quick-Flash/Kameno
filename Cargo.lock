@@ -7103,6 +7103,7 @@ dependencies = [
  "enum-iterator",
  "heapless 0.9.3",
  "lcd-async",
+ "libm",
  "matrix-gui",
  "multi-mono-font",
  "postcard",

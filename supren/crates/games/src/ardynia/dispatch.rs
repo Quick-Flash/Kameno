@@ -93,18 +93,25 @@ pub fn update_game_entity(
     match kind {
         entity_types::SWORD => sword::update(&mut game.entities[entity_index], &player_entity),
         entity_types::CHEST => chest::update(&mut game.entities[entity_index], &player_entity),
-        entity_types::TRIGGER_DOOR => {
-            trigger_door::update(&mut game.entities[entity_index], &player_entity)
-        }
+        entity_types::TRIGGER_DOOR => trigger_door::update(
+            &mut game.entities[entity_index],
+            &player_entity,
+            &mut game.player.audio,
+        ),
         entity_types::SPIKE => {
             spike::update(&mut game.entities[entity_index], &player_entity, frame)
         }
-        entity_types::PROJECTILE => {
-            projectile::update(&mut game.entities[entity_index], &player_entity, frame)
-        }
+        entity_types::PROJECTILE => projectile::update(
+            &mut game.entities[entity_index],
+            &player_entity,
+            frame,
+            &mut game.player.audio,
+        ),
         entity_types::EXPLOSION => explosion::update(&mut game.entities[entity_index], frame),
         entity_types::TORCH => torch::update(&mut game.entities[entity_index], frame),
-        entity_types::BOMB => bomb::update(&mut game.entities[entity_index]),
+        entity_types::BOMB => {
+            bomb::update(&mut game.entities[entity_index], &mut game.player.audio)
+        }
         entity_types::BLOB => blob::update(
             &mut game.entities[entity_index],
             &player_entity,
@@ -205,11 +212,16 @@ pub fn update_player_entity(game: &mut Game, pe_index: usize, frame: u8) -> Enti
             game.player.entities[pe_index] = me;
             r
         }
-        entity_types::BOMB => bomb::update(&mut game.player.entities[pe_index]),
-        entity_types::EXPLOSION => explosion::update(&mut game.player.entities[pe_index], frame),
-        entity_types::PROJECTILE => {
-            projectile::update(&mut game.player.entities[pe_index], &player_entity, frame)
+        entity_types::BOMB => {
+            bomb::update(&mut game.player.entities[pe_index], &mut game.player.audio)
         }
+        entity_types::EXPLOSION => explosion::update(&mut game.player.entities[pe_index], frame),
+        entity_types::PROJECTILE => projectile::update(
+            &mut game.player.entities[pe_index],
+            &player_entity,
+            frame,
+            &mut game.player.audio,
+        ),
         _ => entity_types::UNSET,
     }
 }
@@ -270,7 +282,9 @@ pub fn on_collide_game_entity(
             game.entities[me_index] = me;
             r
         }
-        entity_types::SPIKE => spike::on_collide(&mut game.entities[me_index], other),
+        entity_types::SPIKE => {
+            spike::on_collide(&mut game.entities[me_index], other, &mut game.player.audio)
+        }
         entity_types::LOCK | entity_types::BOSS_LOCK => {
             let mut me = game.entities[me_index];
             let r = lock::on_collide(&mut me, other, game, save);
@@ -435,8 +449,8 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
                 let a = game.entities[ge];
                 let b = game.entities[e];
                 if a.overlaps(&b) {
-                    spike::on_collide(&mut game.entities[ge], &b);
-                    spike::on_collide(&mut game.entities[e], &a);
+                    spike::on_collide(&mut game.entities[ge], &b, &mut game.player.audio);
+                    spike::on_collide(&mut game.entities[e], &a, &mut game.player.audio);
                 }
             }
         }
@@ -523,12 +537,61 @@ fn player_take_damage_from(game: &mut Game, other: &Entity) {
         let player_copy = game.player.entity;
         game.player.entity.bounce_back(&player_copy, other);
         game.player.entity.took_damage_count = 30;
+        game.player
+            .audio
+            .play(crate::ardynia::audio::Effect::PlayerDamage);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bomb_and_projectile_dispatch_emit_original_throw_effect() {
+        use crate::ardynia::audio::Effect;
+        use crate::plugin::GameAudioEvent;
+        let mut game = Game::default();
+        Game::load_entity(&mut game.player.entities[1], entity_types::BOMB);
+        game.player.entities[1].health = 1;
+        game.player.entities[1].duration = 1;
+        update_player_entity(&mut game, 1, 0);
+        assert_eq!(game.player.audio.take_event(), None);
+        assert_eq!(
+            update_player_entity(&mut game, 1, 0),
+            entity_types::EXPLOSION
+        );
+        assert_eq!(
+            game.player.audio.take_event(),
+            Some(GameAudioEvent::ArdyniaSfx(Effect::Boomerang))
+        );
+        Game::load_entity(&mut game.player.entities[1], entity_types::PROJECTILE);
+        update_player_entity(&mut game, 1, 0);
+        assert_eq!(
+            game.player.audio.take_event(),
+            Some(GameAudioEvent::ArdyniaSfx(Effect::Boomerang))
+        );
+        update_player_entity(&mut game, 1, 0);
+        assert_eq!(game.player.audio.take_event(), None);
+    }
+
+    #[test]
+    fn damage_cue_obeys_invulnerability() {
+        use crate::ardynia::audio::Effect;
+        use crate::plugin::GameAudioEvent;
+        let mut game = Game::default();
+        let damager = Entity {
+            damage: 1,
+            ..Entity::default()
+        };
+        player_take_damage_from(&mut game, &damager);
+        assert_eq!(
+            game.player.audio.take_event(),
+            Some(GameAudioEvent::ArdyniaSfx(Effect::PlayerDamage))
+        );
+        player_take_damage_from(&mut game, &damager);
+        assert_eq!(game.player.audio.take_event(), None);
+    }
 
     #[test]
     fn unset_entity_update_is_noop() {

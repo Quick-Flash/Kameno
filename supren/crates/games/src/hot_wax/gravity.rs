@@ -624,7 +624,7 @@ mod tests {
         game.burning = false;
         game.falling = true;
 
-        let controls = crate::plugin::GameControls::default();
+        let controls = crate::input::GameControls::default();
         let mut ticks = 0u32;
         while game.falling && ticks < 200 {
             ticks += 1;

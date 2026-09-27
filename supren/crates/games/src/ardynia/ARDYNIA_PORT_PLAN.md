@@ -33,7 +33,7 @@ codebase so far:
 | `state.h`/`state.cpp`        | `GameState` (EEPROM save blob), room-triggered bitset, per-dungeon minimap bitset |
 | `renderer.h`/`renderer.cpp`  | 1bpp `drawBitmap` with "plus mask" interlaced transparency, `Invert`/`Xor`/mirror draw modes, HUD, menu, toast |
 | `strings.h`                  | Tiny custom font + canned UI strings |
-| `sfx.h`                      | 18 SFX call sites — no-op in this port (audio is stubbed project-wide) |
+| `sfx.h`                      | 8 Playtune scores — flash-backed playback and source gameplay cues |
 
 ---
 
@@ -77,8 +77,11 @@ codebase so far:
 - **Self-managed game.** Like Arduventure/Celeste — owns its own
   title/game-over/save internally, no shared menu/scores/initials flow,
   `wants_game_over_flow = false`, no options page.
-- **Audio.** All 18 `Sfx::play()` call sites are no-ops, matching every
-  other game in this project (DFPlayer being replaced).
+- **Audio.** Eight original Playtune scores run from flash through a two-channel
+  square-wave player. All 17 source gameplay call sites plus detached-player
+  damage dispatch emit cues. Title SFX toggle stops playback and mutes cues
+  for the current session; leaving the game stops its audio. Hardware listening
+  verification remains.
 - **Input.** D-pad → arrows, A → sword, B → equipped item throw (confirmed
   against `player.cpp`'s actual button reads, matches `GameControls`'
   `a`/`b` fields).

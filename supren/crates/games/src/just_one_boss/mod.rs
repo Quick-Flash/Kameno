@@ -256,21 +256,14 @@ impl JustOneBossGame {
     /// Advance game state by one frame if enough time has passed.
     /// Returns `true` if a tick was consumed.
     pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
-        const MAX_CATCHUP_FRAMES: u8 = 4;
-
-        let mut deadline = *self.next_frame_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut advanced = 0;
-        while now_ms >= deadline && advanced < MAX_CATCHUP_FRAMES {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_frame_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.total_frames += 1;
             self.update(p8);
-            deadline += FRAME_MS;
-            advanced += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_frame_ms = Some(deadline);
-        advanced > 0
+        frames > 0
     }
 
     /// One frame of game logic (equivalent to PICO-8 `_update()`).

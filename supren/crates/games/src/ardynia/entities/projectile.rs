@@ -24,14 +24,19 @@ const SPAWN_DATA: [(i8, i8, i8, i8); 4] = [
 /// `tookDamageCount`, and fizzles out at zero duration.
 ///
 /// ardynia:src/entities/projectile.cpp:17 Projectile::update
-pub fn update(me: &mut Entity, player: &Entity, frame: u8) -> EntityType {
+pub fn update(
+    me: &mut Entity,
+    player: &Entity,
+    frame: u8,
+    audio: &mut crate::ardynia::audio::Audio,
+) -> EntityType {
     if me.duration == 20 {
         let (ox, oy, vx, vy) = SPAWN_DATA[player.dir as usize];
         me.x = player.x + ox as i16;
         me.y = (player.y as i16 + oy as i16) as i8;
         me.vx = vx;
         me.vy = vy;
-        // Sfx::play(boomerang) — audio stubbed project-wide.
+        audio.play(crate::ardynia::audio::Effect::Boomerang);
     }
 
     me.duration = me.duration.wrapping_sub(1);
@@ -65,7 +70,12 @@ mod tests {
             dir: Direction::Right,
             ..Entity::default()
         };
-        update(&mut e, &player, 0);
+        update(
+            &mut e,
+            &player,
+            0,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(e.x, 50 + 11 + PROJECTILE_VELOCITY as i16);
         assert_eq!(e.y, 30 - 4);
         assert_eq!(e.vx, PROJECTILE_VELOCITY);
@@ -79,7 +89,12 @@ mod tests {
             ..Entity::default()
         };
         let player = Entity::default();
-        update(&mut e, &player, 0);
+        update(
+            &mut e,
+            &player,
+            0,
+            &mut crate::ardynia::audio::Audio::default(),
+        );
         assert_eq!(e.duration, 0);
         assert_eq!(e.kind, entity_types::UNSET);
     }

@@ -137,7 +137,7 @@ impl SfxVoice {
         self.samples_left = self.samples_per_note;
         let pitch = (packed & 0x3f) as u8;
         self.waveform = ((packed >> 6) & 0x07) as u8;
-        self.volume = (((packed >> 9) & 0x07) as i16 * 5_000) / 7;
+        self.volume = ((((packed >> 9) & 0x07) as i32 * 5_000) / 7) as i16;
         self.phase_step = phase_step(pitch);
     }
 
@@ -328,6 +328,29 @@ fn mix_word(word: u32, sample: i16) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_note_volumes_scale_without_signed_overflow() {
+        static NOTES: [u8; SFX_RECORD_BYTES] = {
+            let mut data = [0; SFX_RECORD_BYTES];
+            let mut volume = 0;
+            while volume < 8 {
+                let packed = (volume as u16) << 9;
+                let bytes = packed.to_le_bytes();
+                data[volume * 2] = bytes[0];
+                data[volume * 2 + 1] = bytes[1];
+                volume += 1;
+            }
+            data
+        };
+        let mut voice = SfxVoice::new();
+        voice.data = &NOTES;
+        for volume in 0..8 {
+            voice.load_note();
+            assert_eq!(voice.volume, (volume * 5000 / 7) as i16);
+        }
+        assert_eq!(voice.volume, 5000);
+    }
 
     #[test]
     fn valid_effect_produces_audio_then_ends() {

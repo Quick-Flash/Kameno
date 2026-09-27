@@ -31,9 +31,8 @@ pub mod world;
 use crate::host::{HostRequest, UpdateOutput};
 #[cfg(test)]
 use crate::input::ButtonAction;
-use crate::input::apply_raw_menu_overrides;
+use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::GameControls;
 use game::{BloodMoonGame, BloodMoonSaveSlots};
 
 /// Only resident while Blood Moon is the active game.
@@ -104,33 +103,8 @@ impl BloodMoonLive {
     /// instead of layering one edge detector's *lossy* output on top of
     /// another and hoping they stay in sync.
     fn controls_to_bits(c: &GameControls, menu_active: bool) -> u8 {
-        let mut raw = c.raw;
-        if menu_active {
-            apply_raw_menu_overrides(&mut raw, c.up, c.down, c.center, c.b, c.encoder);
-        }
-        let mut b = 0u8;
-        if raw.left {
-            b |= 1 << 0;
-        }
-        if raw.right {
-            b |= 1 << 1;
-        }
-        if raw.up {
-            b |= 1 << 2;
-        }
-        if raw.down {
-            b |= 1 << 3;
-        }
-        if raw.a {
-            b |= 1 << 4;
-        }
-        if raw.b {
-            b |= 1 << 5;
-        }
-        if raw.start {
-            b |= 1 << 6;
-        }
-        b
+        let raw = c.raw_for_menu(menu_active);
+        raw.pico8_bits() | (u8::from(raw.start) << 6)
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
@@ -165,11 +139,10 @@ impl BloodMoonLive {
     /// 58.8 is closer to 60 than 62.5 is).
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 17;
-        const MAX_CATCHUP_FRAMES: u8 = 4;
 
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut caught_up = 0;
-        while now_ms >= deadline && caught_up < MAX_CATCHUP_FRAMES {
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             let slots_before = self.game.slots;
             self.game.stamp = self.game.stamp.wrapping_add(1);
             state::game_update(&mut self.game);
@@ -181,11 +154,6 @@ impl BloodMoonLive {
             if self.game.slots != slots_before {
                 self.save_dirty = true;
             }
-            deadline += FRAME_MS;
-            caught_up += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
         }
         self.next_tick_ms = Some(deadline);
         HostRequest::None
@@ -442,7 +410,7 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = BloodMoonLive::handle_input(self, c);

@@ -381,7 +381,7 @@ supren/crates/games/src/arduventure/
 - [x] Implement minimap player indicator
 - [x] Implement save/load serialization (map to supren storage or in-memory)
 - [x] Implement screen flash effects (battle start/end)
-- [x] Audio stubs or integration with DFPlayer if applicable
+- [x] Native ATMlib soundtrack integration through shared game-audio mixer
 - [x] Test complete playthrough
 - [x] Edge case testing (inventory full, max level, all bosses, etc.)
 
@@ -396,7 +396,7 @@ supren/crates/games/src/arduventure/
 - [x] Handle display output: render 128×64 monochrome → scale/center on 240×320
       (temporary; sprites will later be redrawn at higher resolution to fill 240px width)
 - [x] Save/load via supren flash storage system (key 0x400C)
-- [x] Audio: stub `play_song(SongId)` calls; sound system integration comes later
+- [x] Audio: all nine original ATMlib scores, native playback, region/menu/battle cues, sound toggle, host exit cleanup
 
 ---
 
@@ -433,14 +433,25 @@ missed.
 - `_BV(n)` → `1u8 << n`
 
 ### 7.6  Sound
-ATMlib is an Arduboy-specific sound engine. Options:
-1. Skip audio entirely (silent)
-2. Map song triggers to DFPlayer commands if the supren hardware supports it
-3. Stub with a `play_song(id)` callback the caller can implement
+`cargo xtask extract-arduventure-audio` extracts all nine original scores from
+`FOSS-games-source/in-progress/ID-46-Arduventure-master/ARDU_AB/songs.h`.
+Generated score bytes total 855 bytes and remain in flash; no PCM asset buffers.
 
-Recommend option 3: stub the audio with IDs, integrate later.
+`audio::MusicVoice` interprets the commands used by those scores, including
+nested track calls, repeats, tempo changes, slides, transposition, note cut,
+tremolo/vibrato and long delays. Four oscillators reproduce ATMlib's pulse,
+square, triangle and noise channels at 31,250 Hz, resampled to 44,100 Hz.
+Unsupported/malformed commands stop playback instead of reading outside scores.
+Reference implementation: [ATMlib](https://github.com/MrBlinky/Arduboy-homemade-package/blob/master/board-package-source/libraries/ATMlib/src/ATMlib.cpp).
 
-Yes, the plan is option 3 the rest of the system will be upgrading its audio system later.
+Game events restore title, naming, intro, region, battle and death music.
+Sound menu displays ON/OFF; confirm toggles and returns, cancel returns unchanged.
+Mute lasts for current game session. Re-enabling starts current state's song.
+Firmware mixes into existing PCM slots and resets player on `StopGameAudio`.
+
+Host tests cover all nine tracks, nested calls, timing, oscillators, malformed
+scores, region/battle transitions and mute. Hardware listening remains required.
+
 ---
 
 ## 8  Memory Estimate
@@ -485,7 +496,7 @@ const (PROGMEM in the original).
 
 1. **Palette/Sprites**: Monochrome for now; all assets will be redrawn later in
    color at higher resolution to fill the 240px-wide screen.
-2. **Audio**: Stub with `SongId` enum. A proper sound system will be added later.
+2. **Audio**: Original ATMlib scores play through the shared game-audio mixer; see §7.6.
 3. **Save**: Use supren's flash storage system.
 4. **Input**: D-pad from MCP23017 buttons. Encoder CW/CCW mapped to A/B
    temporarily. Dedicated A/B + Menu buttons will be added to the hardware later.

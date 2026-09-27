@@ -9,8 +9,9 @@
 //! pulse, sprint clock) via the `now_ms` parameter.
 
 use crate::GameId;
+use crate::input::GameControls;
 use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::options::TetrisOptions;
@@ -41,18 +42,11 @@ impl CoreGame for TetrisSession {
     }
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
-        let pressed = |b: ButtonAction| {
-            matches!(
-                b,
-                ButtonAction::Pressed | ButtonAction::Held | ButtonAction::HeldRepeating
-            )
-        };
-
         let mut changed = false;
-        if pressed(c.left) {
+        if c.left.pressed_or_repeated() {
             changed |= self.move_left();
         }
-        if pressed(c.right) {
+        if c.right.pressed_or_repeated() {
             changed |= self.move_right();
         }
         if c.b == ButtonAction::Pressed || c.center == ButtonAction::Pressed {

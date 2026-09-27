@@ -6,7 +6,8 @@
 
 use crate::GameId;
 use crate::input::ButtonAction;
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::options::SnakeOptions;

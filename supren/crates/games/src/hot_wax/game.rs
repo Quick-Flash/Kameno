@@ -54,8 +54,8 @@ use super::camera::Camera;
 use super::screen::{MapRam, SpriteFlagsRam};
 use super::tables::{CircleTables, ColorTables, PieceTables};
 use super::{fire, gravity, particles, piece};
+use crate::input::GameControls;
 use crate::pico8::math::{Pico8Rng, p8_flr, p8_rnd};
-use crate::plugin::GameControls;
 
 /// `DIRS={[0]={-1,0}, {1,0}, {0,-1}, {0,1}}` (`hot_wax.p8:15`) — left,
 /// right, up, down, in that index order (matches `fget`'s flag-bit
@@ -546,16 +546,7 @@ pub fn new_turn(game: &mut HotWaxGame) {
 /// `HotWaxLive::tick`'s doc comment), so checking them here for "is
 /// still held" would go stale after a single logic frame.
 pub(super) fn btn(c: &GameControls, b: i32) -> bool {
-    let held = match b {
-        0 => c.raw.left,
-        1 => c.raw.right,
-        2 => c.raw.up,
-        3 => c.raw.down,
-        4 => c.raw.a,
-        5 => c.raw.b,
-        _ => return false,
-    };
-    held
+    (0..6).contains(&b) && c.raw.pico8_bits() & (1 << b) != 0
 }
 
 /// `btnp(b)` — "just pressed, held, or auto-repeat pulse", using the
@@ -574,17 +565,11 @@ pub(super) fn btnp(c: &GameControls, b: i32) -> bool {
         3 => c.down,
         _ => return false,
     };
-    action_active(a)
-}
-
-fn action_active(action: crate::input::ButtonAction) -> bool {
-    use crate::input::ButtonAction::{Held, HeldRepeating, Pressed};
-    matches!(action, Pressed | Held | HeldRepeating)
+    a.pressed_or_repeated()
 }
 
 pub(super) fn accept(c: &GameControls) -> bool {
-    use crate::input::ButtonAction::Pressed;
-    c.b == Pressed || c.center == Pressed
+    c.confirm_pressed()
 }
 
 /// `mid(a,b,c)` clamp, PICO-8's three-argument median (`hot_wax.p8:108`).

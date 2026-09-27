@@ -12,8 +12,8 @@
 
 use crate::game2048::Game2048;
 use crate::host::{HostRequest, UpdateOutput};
-use crate::input::{ButtonAction, EncoderAction};
-use crate::plugin::{CoreGame, GameControls, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
 
@@ -203,18 +203,15 @@ impl Game2048Live {
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        self.pause_nav.step(c, 3);
-        if c.confirm_pressed() {
-            match self.pause_nav.sel {
-                0 => self.page = Page::Play,
-                1 => self.start_game(c.now_ms),
-                _ => {
-                    self.page = Page::Menu;
-                    self.game = None;
-                }
+        use crate::ui::pause::{PauseAction, handle_input};
+        match handle_input(c, &mut self.pause_nav) {
+            Some(PauseAction::Resume) => self.page = Page::Play,
+            Some(PauseAction::Restart) => self.start_game(c.now_ms),
+            Some(PauseAction::Quit) => {
+                self.page = Page::Menu;
+                self.game = None;
             }
-        } else if c.cancel_pressed() {
-            self.page = Page::Play;
+            None => {}
         }
         HostRequest::None
     }
@@ -227,32 +224,7 @@ impl Game2048Live {
     }
 
     fn input_initials(&mut self, c: &GameControls, p: &mut Game2048Persisted) -> HostRequest {
-        let step_letter = |ch: u8, up: bool| -> u8 {
-            match (ch, up) {
-                (b'Z', true) => b'A',
-                (b'A', false) => b'Z',
-                (_, true) => ch + 1,
-                (_, false) => ch - 1,
-            }
-        };
-
-        if c.up == ButtonAction::Pressed
-            || c.up == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::ClockwiseDetent
-        {
-            self.initials[self.initials_cursor] =
-                step_letter(self.initials[self.initials_cursor], true);
-        } else if c.down == ButtonAction::Pressed
-            || c.down == ButtonAction::HeldRepeating
-            || c.encoder == EncoderAction::CounterClockwiseDetent
-        {
-            self.initials[self.initials_cursor] =
-                step_letter(self.initials[self.initials_cursor], false);
-        } else if c.right == ButtonAction::Pressed {
-            self.initials_cursor = (self.initials_cursor + 1).min(2);
-        } else if c.left == ButtonAction::Pressed {
-            self.initials_cursor = self.initials_cursor.saturating_sub(1);
-        } else if c.confirm_pressed() {
+        if crate::ui::controls::edit_initials(c, &mut self.initials, &mut self.initials_cursor) {
             if let Some(mut entry) = self.initials_entry.take() {
                 entry.initials = self.initials;
                 let changed = p.scores.submit(entry);

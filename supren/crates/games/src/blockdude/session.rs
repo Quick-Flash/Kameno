@@ -12,7 +12,8 @@
 use crate::blockdude::plugin::BlockDudeOptions;
 use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::ui::MenuNav;
 
 use super::menu as bd_menu;
@@ -235,18 +236,15 @@ impl BlockDudeLive {
     }
 
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
-        self.pause_nav.step(c, 3);
-        if c.confirm_pressed() {
-            match self.pause_nav.sel {
-                0 => self.page = Page::Play,
-                1 => self.start_game(c.now_ms),
-                _ => {
-                    self.page = Page::Menu;
-                    self.game = None;
-                }
+        use crate::ui::pause::{PauseAction, handle_input};
+        match handle_input(c, &mut self.pause_nav) {
+            Some(PauseAction::Resume) => self.page = Page::Play,
+            Some(PauseAction::Restart) => self.start_game(c.now_ms),
+            Some(PauseAction::Quit) => {
+                self.page = Page::Menu;
+                self.game = None;
             }
-        } else if c.cancel_pressed() {
-            self.page = Page::Play;
+            None => {}
         }
         HostRequest::None
     }
@@ -352,7 +350,7 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = BlockDudePersisted {

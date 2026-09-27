@@ -5,7 +5,8 @@
 //! GamePlugin implementation for the Mario port.
 
 use crate::GameId;
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 
 use super::MarioGame;
 
@@ -19,13 +20,7 @@ impl CoreGame for MarioGame {
 
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         // PICO-8 button layout: 0=left, 1=right, 2=up, 3=down, 4=O(jump), 5=X(run)
-        let mut btns: u8 = 0;
-        if c.raw.left  { btns |= 1; }
-        if c.raw.right { btns |= 1 << 1; }
-        if c.raw.up    { btns |= 1 << 2; }
-        if c.raw.down  { btns |= 1 << 3; }
-        if c.raw.a     { btns |= 1 << 4; }
-        if c.raw.b     { btns |= 1 << 5; }
+        let btns = c.raw.pico8_bits();
         let changed = self.buttons != btns;
         self.buttons = btns;
         (changed, GameRequest::None)

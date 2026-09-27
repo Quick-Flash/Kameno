@@ -6,9 +6,9 @@
 
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
-use crate::input::apply_raw_menu_overrides;
+use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use crate::plugin::GameControls;
+use heapless::Vec;
 
 use super::{data, game::CheckmateGame, render};
 
@@ -16,6 +16,10 @@ pub struct PicoCheckmateLive {
     pub game: CheckmateGame,
     pico8: Pico8State,
     next_tick_ms: Option<u64>,
+    pending_sfx: Vec<u8, 4>,
+    pending_music: Option<i16>,
+    reported_cursor: (i8, i8),
+    reported_mode: super::game::UiMode,
 }
 
 impl PicoCheckmateLive {
@@ -24,47 +28,26 @@ impl PicoCheckmateLive {
             game: CheckmateGame::new(),
             pico8: Pico8State::new(),
             next_tick_ms: None,
+            pending_sfx: Vec::new(),
+            pending_music: None,
+            reported_cursor: (3, 3),
+            reported_mode: super::game::UiMode::Select,
         }
     }
 
     fn controls_to_bits(c: &GameControls) -> u8 {
-        let mut bits = 0;
-        if c.raw.left {
-            bits |= 1 << 0;
-        }
-        if c.raw.right {
-            bits |= 1 << 1;
-        }
-        if c.raw.up {
-            bits |= 1 << 2;
-        }
-        if c.raw.down {
-            bits |= 1 << 3;
-        }
-        if c.raw.a {
-            bits |= 1 << 4;
-        }
-        if c.raw.b {
-            bits |= 1 << 5;
-        }
-        bits
+        c.raw.pico8_bits()
     }
 
     fn repeated_to_bits(c: &GameControls) -> u8 {
-        let mut bits = 0;
-        if c.left == ButtonAction::HeldRepeating {
-            bits |= 1 << 0;
+        crate::input::RawButtons {
+            left: c.left == ButtonAction::HeldRepeating,
+            right: c.right == ButtonAction::HeldRepeating,
+            up: c.up == ButtonAction::HeldRepeating,
+            down: c.down == ButtonAction::HeldRepeating,
+            ..crate::input::RawButtons::default()
         }
-        if c.right == ButtonAction::HeldRepeating {
-            bits |= 1 << 1;
-        }
-        if c.up == ButtonAction::HeldRepeating {
-            bits |= 1 << 2;
-        }
-        if c.down == ButtonAction::HeldRepeating {
-            bits |= 1 << 3;
-        }
-        bits
+        .pico8_bits()
     }
 
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
@@ -75,12 +58,10 @@ impl PicoCheckmateLive {
             };
         }
         let mut mapped = *c;
-        if matches!(
+        mapped.raw = c.raw_for_menu(matches!(
             self.game.phase,
             super::game::GamePhase::Logo | super::game::GamePhase::Menu
-        ) {
-            apply_raw_menu_overrides(&mut mapped.raw, c.up, c.down, c.center, c.b, c.encoder);
-        }
+        ));
         self.game
             .set_buttons(Self::controls_to_bits(&mapped), Self::repeated_to_bits(c));
         if self.game.phase == super::game::GamePhase::Game
@@ -99,19 +80,49 @@ impl PicoCheckmateLive {
 
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 16;
-        const MAX_CATCHUP: u8 = 4;
-        let mut deadline = *self.next_tick_ms.get_or_insert(now_ms + FRAME_MS);
-        let mut count = 0;
-        while now_ms >= deadline && count < MAX_CATCHUP {
+
+        let (frames, deadline) =
+            crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
+        for _ in 0..frames {
             self.game.tick();
-            deadline += FRAME_MS;
-            count += 1;
-        }
-        if now_ms >= deadline {
-            deadline = now_ms + FRAME_MS;
+            self.collect_audio();
         }
         self.next_tick_ms = Some(deadline);
         HostRequest::None
+    }
+
+    fn collect_audio(&mut self) {
+        if let Some(track) = self.game.take_music() {
+            self.pending_music = Some(track);
+        }
+        let cursor = (self.game.cursor_x, self.game.cursor_y);
+        if cursor != self.reported_cursor {
+            let _ = self.pending_sfx.push(0);
+            self.reported_cursor = cursor;
+        }
+        let mode = self.game.ui_mode;
+        if mode != self.reported_mode {
+            let sfx = match (self.reported_mode, mode) {
+                (super::game::UiMode::Move, super::game::UiMode::Select) => 1,
+                (_, super::game::UiMode::Move | super::game::UiMode::Animation) => 3,
+                _ => 3,
+            };
+            let _ = self.pending_sfx.push(sfx);
+            self.reported_mode = mode;
+        }
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        if let Some(track) = self.pending_music.take() {
+            return Some(crate::plugin::GameAudioEvent::PicoCheckmateMusic(track));
+        }
+        if self.pending_sfx.is_empty() {
+            None
+        } else {
+            Some(crate::plugin::GameAudioEvent::PicoCheckmateSfx(
+                self.pending_sfx.remove(0),
+            ))
+        }
     }
 
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
@@ -158,6 +169,11 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
             (*destination).game.reseed(ctx.seed as u32);
             core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
             core::ptr::addr_of_mut!((*destination).next_tick_ms).write(None);
+            core::ptr::addr_of_mut!((*destination).pending_sfx).write(Vec::new());
+            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
+            core::ptr::addr_of_mut!((*destination).reported_cursor).write((3, 3));
+            core::ptr::addr_of_mut!((*destination).reported_mode)
+                .write(super::game::UiMode::Select);
         }
     }
 
@@ -231,6 +247,10 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
 
     fn stamp(&self) -> u32 {
         self.game.frame
+    }
+
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        PicoCheckmateLive::take_audio_event(self)
     }
 
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {

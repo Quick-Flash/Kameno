@@ -15,7 +15,8 @@
 //! push a boot-time flash load into otherwise.
 
 use crate::host::{HostRequest, UpdateOutput};
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 
 use super::{ArduventureGame, ArduventureSaveSlots};
 
@@ -185,6 +186,10 @@ mod render_impl {
 }
 
 impl crate::plugin::GamePlugin for ArduventureLive {
+    fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
+        self.game.take_audio_event()
+    }
+
     const DISPLAY_NAME: &'static str = "Arduventure";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"ARDUVENTURE",
@@ -207,7 +212,7 @@ impl crate::plugin::GamePlugin for ArduventureLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let out = ArduventureLive::handle_input(self, c);

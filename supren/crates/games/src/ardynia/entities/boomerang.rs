@@ -26,7 +26,9 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, game: &mut Game) -> E
         me.dir = player.dir;
         me.x = player.x;
         me.y = player.y.wrapping_sub(6);
-        // Sfx::play(boomerang) — audio stubbed project-wide.
+        game.player
+            .audio
+            .play(crate::ardynia::audio::Effect::Boomerang);
 
         if game.room_type == RoomType::ThreeSwitchesOneBoomerang {
             game.set_all_switches(0);

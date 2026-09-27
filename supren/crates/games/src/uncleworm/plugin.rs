@@ -5,7 +5,8 @@
 //! GamePlugin implementation for Uncle Worm.
 
 use crate::GameId;
-use crate::plugin::{CoreGame, GameControls, GameRequest, SessionContext};
+use crate::input::GameControls;
+use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
 
 use super::UncleWorm;

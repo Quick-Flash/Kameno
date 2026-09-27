@@ -10,14 +10,15 @@
 //! (gameplay + chrome) — see `snake/session.rs`'s module doc for why.
 
 use crate::host::{HostRequest, Persisted, UpdateOutput};
+use crate::input::GameControls;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::minesweeper::Minesweeper;
 use crate::minesweeper::options::MinesweeperOptions;
-use crate::plugin::{CoreGame, GameControls, SessionContext};
+use crate::plugin::{CoreGame, SessionContext};
 use crate::ui::MenuNav;
 
 use super::menu as ms_menu;
-use super::options::{ITEM_BACK as OPT_BACK, ITEM_COUNT as OPT_COUNT};
+use super::options::ITEM_COUNT as OPT_COUNT;
 
 // ── Internal page ────────────────────────────────────────────────────
 
@@ -156,39 +157,15 @@ impl MinesweeperLive {
     }
 
     fn input_options(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> HostRequest {
-        if c.menu_previous() {
-            if self.opt_editing {
-                p.options.val.adjust(self.opt_sel, true);
-            } else {
-                self.opt_sel = if self.opt_sel == 0 {
-                    OPT_COUNT - 1
-                } else {
-                    self.opt_sel - 1
-                };
-            }
-        } else if c.menu_next() {
-            if self.opt_editing {
-                p.options.val.adjust(self.opt_sel, false);
-            } else {
-                self.opt_sel = (self.opt_sel + 1) % OPT_COUNT;
-            }
-        } else if c.confirm_pressed() {
-            if self.opt_editing {
-                self.opt_editing = false;
-                p.options.persist();
-            } else if self.opt_sel == OPT_BACK {
-                self.page = Page::Menu;
-            } else {
-                p.options.snapshot();
-                self.opt_editing = true;
-            }
-        } else if c.cancel_pressed() {
-            if self.opt_editing {
-                p.options.restore();
-                self.opt_editing = false;
-            } else {
-                self.page = Page::Menu;
-            }
+        if crate::ui::controls::edit_options(
+            c,
+            &mut self.opt_sel,
+            &mut self.opt_editing,
+            OPT_COUNT,
+            &mut p.options,
+            |options, row, increase| options.adjust(row, increase),
+        ) {
+            self.page = Page::Menu;
         }
         HostRequest::None
     }
@@ -251,18 +228,15 @@ impl MinesweeperLive {
     }
 
     fn input_pause(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
-        self.pause_nav.step(c, 3);
-        if c.confirm_pressed() {
-            match self.pause_nav.sel {
-                0 => self.page = Page::Play,
-                1 => self.start_game(c.now_ms, p),
-                _ => {
-                    self.page = Page::Menu;
-                    self.game = None;
-                }
+        use crate::ui::pause::{PauseAction, handle_input};
+        match handle_input(c, &mut self.pause_nav) {
+            Some(PauseAction::Resume) => self.page = Page::Play,
+            Some(PauseAction::Restart) => self.start_game(c.now_ms, p),
+            Some(PauseAction::Quit) => {
+                self.page = Page::Menu;
+                self.game = None;
             }
-        } else if c.cancel_pressed() {
-            self.page = Page::Play;
+            None => {}
         }
         HostRequest::None
     }
@@ -405,7 +379,7 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
 
     fn handle_input(
         &mut self,
-        c: &crate::plugin::GameControls,
+        c: &crate::input::GameControls,
         data: &mut crate::plugin::GameData<Self>,
     ) -> (bool, crate::plugin::GameRequest) {
         let mut p = MinesweeperPersisted {

@@ -6,12 +6,13 @@ use core::fmt::Write as _;
 
 use embedded_graphics::Drawable;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{Point, Primitive, Size};
+use embedded_graphics::prelude::{DrawTargetExt, Point, Primitive, Size};
 use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle, RoundedRectangle};
 use heapless::String;
 use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 
 use crate::ui::display::RawPixelBytes;
+use crate::ui::ink::Ink;
 use crate::ui::pages::common::{
     self, FONT_SMALL, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
@@ -20,22 +21,135 @@ const PLOT_Y: i32 = 52;
 const PLOT_SIZE: u32 = 88;
 const DATA_TOP: i32 = 180;
 const LINE_H: i32 = 32;
-pub const TRAIL_LEN: usize = 30;
+/// Pixels from plot centre to full deflection.
+const TRAVEL: i32 = PLOT_SIZE as i32 / 2 - 5;
+const TRAIL_LEN: usize = 64;
+/// Trail lifetime in 1ms stick samples.
+const TRAIL_MS: u32 = 600;
+/// A 1kHz sample only becomes a trail point once it is this far (in plot
+/// pixels) from the previous one, so a still stick adds nothing and a moving
+/// one keeps its real curve without drawing hundreds of 1px segments.
+const TRAIL_STEP_PX: i8 = 2;
+const TRAIL_MAX_ALPHA: u32 = 200;
 
-pub fn dirty_regions() -> [Option<(i32, i32)>; 3] {
-    [
-        Some((PLOT_Y - 2, PLOT_Y + PLOT_SIZE as i32 + 2)),
-        Some((DATA_TOP - LINE_H, DATA_TOP + 4 * LINE_H)),
-        None,
-    ]
+/// Every row either plot can touch.
+pub const PLOT_ROWS: (i32, i32) = (PLOT_Y - 2, PLOT_Y + PLOT_SIZE as i32 + 2);
+const PLOT_CENTER_Y: i32 = PLOT_Y + PLOT_SIZE as i32 / 2;
+const PLOT_XS: [i32; 2] = [12, 140];
+
+/// Rows the readout lines' glyphs cover (text is drawn on its baseline).
+const TEXT_ROWS: (i32, i32) = (
+    DATA_TOP - FONT_SMALL[0].baseline as i32,
+    DATA_TOP + 3 * LINE_H - FONT_SMALL[0].baseline as i32
+        + FONT_SMALL[0].character_size.height as i32,
+);
+
+pub fn dirty_regions(plot: Option<(i32, i32)>, text: bool) -> [Option<(i32, i32)>; 3] {
+    [plot, text.then_some(TEXT_ROWS), None]
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct TrailPoint {
-    pub x: i16,
-    pub y: i16,
-    pub age: u8,
-    pub valid: bool,
+/// Rows the trails and dots of both plots currently cover. Everything else
+/// in the plots is static, so only these rows (plus last frame's) need
+/// redrawing.
+pub fn content_rows(trails: &[Trail; 2]) -> (i32, i32) {
+    let (first_low, first_high) = trails[0].y_extent();
+    let (second_low, second_high) = trails[1].y_extent();
+    // 6 covers the dot's radius, which also covers the 3px line brush.
+    let high = i32::from(first_high.max(second_high));
+    let low = i32::from(first_low.min(second_low));
+    (PLOT_CENTER_Y - high - 6, PLOT_CENTER_Y - low + 6)
+}
+
+/// Screen position of each stick's dot; the ink nozzles sit under them.
+pub fn ink_nozzles(trails: &[Trail; 2]) -> [(f32, f32); 2] {
+    core::array::from_fn(|n| {
+        let (x, y) = trails[n].position;
+        (
+            (PLOT_XS[n] + PLOT_SIZE as i32 / 2 + i32::from(x)) as f32,
+            (PLOT_CENTER_Y - i32::from(y)) as f32,
+        )
+    })
+}
+
+#[derive(Clone, Copy)]
+struct TrailPoint {
+    x: i8,
+    y: i8,
+    sequence: u32,
+}
+
+/// One stick's recent path, in pixel offsets from its plot centre.
+pub struct Trail {
+    points: [TrailPoint; TRAIL_LEN],
+    newest: usize,
+    len: usize,
+    position: (i8, i8),
+    /// Sequence of the newest sample; the fade clock.
+    now: u32,
+}
+
+impl Trail {
+    pub const fn new() -> Self {
+        Self {
+            points: [TrailPoint {
+                x: 0,
+                y: 0,
+                sequence: 0,
+            }; TRAIL_LEN],
+            newest: 0,
+            len: 0,
+            position: (0, 0),
+            now: 0,
+        }
+    }
+
+    /// Feeds one 1kHz sample (HID axis scale). Returns whether anything
+    /// drawn changed.
+    pub fn push(&mut self, sequence: u32, x: i16, y: i16) -> bool {
+        self.now = sequence;
+        let to_px = |value: i16| (i32::from(value) * TRAVEL / i32::from(i16::MAX)) as i8;
+        let position = (to_px(x), to_px(y));
+        let newest = self.points[self.newest];
+        let far_enough = (position.0 - newest.x).abs() >= TRAIL_STEP_PX
+            || (position.1 - newest.y).abs() >= TRAIL_STEP_PX;
+        let added = self.len == 0 || far_enough;
+        if added {
+            self.newest = (self.newest + 1) % TRAIL_LEN;
+            self.points[self.newest] = TrailPoint {
+                x: position.0,
+                y: position.1,
+                sequence,
+            };
+            self.len = (self.len + 1).min(TRAIL_LEN);
+        }
+        let moved = position != self.position;
+        self.position = position;
+        added || moved
+    }
+
+    /// True while any segment is still fading out.
+    pub fn is_fading(&self) -> bool {
+        self.len >= 2 && self.now.wrapping_sub(self.point(1).sequence) < TRAIL_MS
+    }
+
+    /// Lowest and highest y offset of the dot and every point still drawn.
+    fn y_extent(&self) -> (i8, i8) {
+        let (mut low, mut high) = (self.position.1, self.position.1);
+        for age in 0..self.len {
+            let point = self.point(age);
+            if age > 0 && self.now.wrapping_sub(point.sequence) >= TRAIL_MS {
+                break;
+            }
+            low = low.min(point.y);
+            high = high.max(point.y);
+        }
+        (low, high)
+    }
+
+    /// `age` 0 is the newest point.
+    fn point(&self, age: usize) -> TrailPoint {
+        self.points[(self.newest + TRAIL_LEN - age) % TRAIL_LEN]
+    }
 }
 
 pub fn render_strip<D>(
@@ -43,14 +157,26 @@ pub fn render_strip<D>(
     glyph_cache: &mut common::GlyphCache,
     values: [u16; 4],
     normalized: [f32; 4],
-    trails: &[[TrailPoint; TRAIL_LEN]; 2],
+    trails: &[Trail; 2],
+    ink: Option<&Ink>,
     window_y0: i32,
     window_height: i32,
 ) where
     D: RawPixelBytes,
 {
     let window_y1 = window_y0 + window_height;
-    common::blit_background_rows_windowed(display, window_y0, window_height);
+    match ink {
+        Some(ink) => {
+            let stride = display.width_px() * 2;
+            ink.render_rows(
+                display.as_mut_rgb565_bytes(),
+                stride,
+                window_y0,
+                window_height,
+            );
+        }
+        None => common::blit_background_rows_windowed(display, window_y0, window_height),
+    }
 
     let title_y0 = TITLE_Y - TITLE_MARGIN;
     let title_y1 = TITLE_Y + TITLE_MARGIN;
@@ -75,24 +201,8 @@ pub fn render_strip<D>(
             width,
             window_height as usize,
         );
-        draw_plot(
-            &mut fbuf,
-            12,
-            PLOT_Y,
-            normalized[0],
-            normalized[1],
-            &trails[0],
-            window_y0,
-        );
-        draw_plot(
-            &mut fbuf,
-            140,
-            PLOT_Y,
-            normalized[2],
-            normalized[3],
-            &trails[1],
-            window_y0,
-        );
+        draw_plot(&mut fbuf, PLOT_XS[0], PLOT_Y, &trails[0], window_y0);
+        draw_plot(&mut fbuf, PLOT_XS[1], PLOT_Y, &trails[1], window_y0);
     }
 
     if 56 > window_y0 && 36 < window_y1 {
@@ -162,49 +272,32 @@ fn draw_plot<BUF>(
     display: &mut RawFrameBuf<Rgb565, BUF>,
     x: i32,
     y: i32,
-    x_value: f32,
-    y_value: f32,
-    trail: &[TrailPoint; TRAIL_LEN],
+    trail: &Trail,
     window_y0: i32,
 ) where
     BUF: RawBufferBackendMut,
 {
     let y = y - window_y0;
-    let size = PLOT_SIZE as i32;
-    let outline = PrimitiveStyle::with_stroke(TEXT_COLOR, 2);
-    RoundedRectangle::with_equal_corners(
-        Rectangle::new(Point::new(x, y), Size::new(PLOT_SIZE, PLOT_SIZE)),
-        Size::new(5, 5),
-    )
-    .into_styled(outline)
-    .draw(display)
-    .ok();
+    draw_outline(display, x, y);
 
-    let center_x = x + size / 2;
-    let center_y = y + size / 2;
-    let travel = size / 2 - 5;
+    let center_x = x + PLOT_SIZE as i32 / 2;
+    let center_y = y + PLOT_SIZE as i32 / 2;
+    let point = |px: i8, py: i8| Point::new(center_x + i32::from(px), center_y - i32::from(py));
 
-    let point = |trail_point: TrailPoint| {
-        Point::new(
-            center_x + (i32::from(trail_point.x) * travel) / 1000,
-            center_y - (i32::from(trail_point.y) * travel) / 1000,
-        )
-    };
-    for segment in trail.windows(2).rev() {
-        let newer = segment[0];
-        let older = segment[1];
-        if !newer.valid || !older.valid {
+    let height = display.height() as i32;
+    for age in 1..trail.len {
+        let older = trail.point(age);
+        let elapsed = trail.now.wrapping_sub(older.sequence);
+        if elapsed >= TRAIL_MS {
+            break;
+        }
+        let newer = trail.point(age - 1);
+        let newer = point(newer.x, newer.y);
+        let older = point(older.x, older.y);
+        if newer.y.max(older.y) < -1 || newer.y.min(older.y) > height {
             continue;
         }
-        let fade = 48u16.saturating_sub(u16::from(older.age));
-        let alpha = (8 + fade * 2).min(110) as u8;
-        let newer = point(newer);
-        let older = point(older);
-        let min_y = newer.y.min(older.y) - 1;
-        let max_y = newer.y.max(older.y) + 1;
-        if max_y < 0 || min_y >= display.height() as i32 {
-            continue;
-        }
+        let alpha = TRAIL_MAX_ALPHA * (TRAIL_MS - elapsed) / TRAIL_MS;
         blend_line(display, newer, older, alpha);
     }
 
@@ -224,36 +317,83 @@ fn draw_plot<BUF>(
     .draw(display)
     .ok();
 
-    let x_value = x_value.clamp(-1.0, 1.0);
-    let y_value = y_value.clamp(-1.0, 1.0);
-    let circle_x = center_x + (x_value * travel as f32) as i32;
-    let circle_y = center_y - (y_value * travel as f32) as i32;
-    Circle::new(Point::new(circle_x - 5, circle_y - 5), 10)
+    let circle = point(trail.position.0, trail.position.1);
+    Circle::new(Point::new(circle.x - 5, circle.y - 5), 10)
         .into_styled(PrimitiveStyle::with_fill(TEXT_COLOR))
         .draw(display)
         .ok();
 }
 
-fn blend_line<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, start: Point, end: Point, alpha: u8)
+/// Same pixels as a 2px-stroked, 5px-radius `RoundedRectangle` around the
+/// plot. embedded-graphics walks every scanline of that shape on every
+/// strip; only the corner bands need it, and a plain `Rectangle` (four
+/// fills) draws the straight sides.
+fn draw_outline<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, x: i32, y: i32)
 where
     BUF: RawBufferBackendMut,
 {
+    // Deeper than corner radius plus the stroke's outer half.
+    const CORNER_ROWS: i32 = 8;
+    let size = PLOT_SIZE as i32;
+    let width = display.width() as u32;
+    let height = display.height() as i32;
+    let style = PrimitiveStyle::with_stroke(TEXT_COLOR, 2);
+    let rows = |y0: i32, y1: i32| {
+        let (y0, y1) = (y0.max(0), y1.min(height));
+        (y0 < y1).then(|| Rectangle::new(Point::new(0, y0), Size::new(width, (y1 - y0) as u32)))
+    };
+
+    if let Some(clip) = rows(y + CORNER_ROWS, y + size - CORNER_ROWS) {
+        Rectangle::new(Point::new(x, y), Size::new(PLOT_SIZE, PLOT_SIZE))
+            .into_styled(style)
+            .draw(&mut display.clipped(&clip))
+            .ok();
+    }
+    // A short rounded rectangle has the same corner rows as the full one;
+    // 3x the band keeps its opposite edge outside the clip.
+    let band = 3 * CORNER_ROWS;
+    for (band_y, clip) in [
+        (y, rows(y - 2, y + CORNER_ROWS)),
+        (y + size - band, rows(y + size - CORNER_ROWS, y + size + 2)),
+    ] {
+        let Some(clip) = clip else { continue };
+        RoundedRectangle::with_equal_corners(
+            Rectangle::new(Point::new(x, band_y), Size::new(PLOT_SIZE, band as u32)),
+            Size::new(5, 5),
+        )
+        .into_styled(style)
+        .draw(&mut display.clipped(&clip))
+        .ok();
+    }
+}
+
+/// 3px-wide line from `start` up to (not including) `end`, blended toward
+/// white. The brush spans the minor axis only, so every pixel is blended
+/// once per segment, and skipping `end` avoids double-blending polyline
+/// joints.
+fn blend_line<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, start: Point, end: Point, alpha: u32)
+where
+    BUF: RawBufferBackendMut,
+{
+    let width = display.width() as i32;
+    let height = display.height() as i32;
+    let bytes = display.as_mut_bytes();
     let mut x = start.x;
     let mut y = start.y;
     let dx = (end.x - start.x).abs();
     let sx = if start.x < end.x { 1 } else { -1 };
     let dy = -(end.y - start.y).abs();
     let sy = if start.y < end.y { 1 } else { -1 };
+    let (brush_x, brush_y) = if dx >= -dy { (0, 1) } else { (1, 0) };
     let mut error = dx + dy;
 
-    loop {
-        for offset_y in -1..=1 {
-            for offset_x in -1..=1 {
-                blend_pixel(display, x + offset_x, y + offset_y, alpha);
+    while x != end.x || y != end.y {
+        for offset in -1..=1 {
+            let px = x + offset * brush_x;
+            let py = y + offset * brush_y;
+            if px >= 0 && py >= 0 && px < width && py < height {
+                blend_pixel(bytes, (py * width + px) as usize * 2, alpha);
             }
-        }
-        if x == end.x && y == end.y {
-            break;
         }
         let twice_error = 2 * error;
         if twice_error >= dy {
@@ -267,24 +407,49 @@ where
     }
 }
 
-fn blend_pixel<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, x: i32, y: i32, alpha: u8)
-where
-    BUF: RawBufferBackendMut,
-{
-    if x < 0 || y < 0 || x >= display.width() as i32 || y >= display.height() as i32 {
-        return;
-    }
-    let index = (y as usize * display.width() + x as usize) * 2;
-    let bytes = display.as_mut_bytes();
-    let background = u16::from_be_bytes([bytes[index], bytes[index + 1]]);
-    let background_r = (background >> 11) & 0x1F;
-    let background_g = (background >> 5) & 0x3F;
-    let background_b = background & 0x1F;
-    let alpha = u16::from(alpha);
-    let inverse = 255 - alpha;
-    let red = (background_r * inverse + 31 * alpha) / 255;
-    let green = (background_g * inverse + 63 * alpha) / 255;
-    let blue = (background_b * inverse + 31 * alpha) / 255;
-    let blended = (red << 11) | (green << 5) | blue;
+/// Blends one big-endian Rgb565 pixel toward white by `alpha`/256.
+fn blend_pixel(bytes: &mut [u8], index: usize, alpha: u32) {
+    let background = u32::from(u16::from_be_bytes([bytes[index], bytes[index + 1]]));
+    let red = background >> 11;
+    let green = (background >> 5) & 0x3F;
+    let blue = background & 0x1F;
+    let red = red + (((31 - red) * alpha) >> 8);
+    let green = green + (((63 - green) * alpha) >> 8);
+    let blue = blue + (((31 - blue) * alpha) >> 8);
+    let blended = ((red << 11) | (green << 5) | blue) as u16;
     bytes[index..index + 2].copy_from_slice(&blended.to_be_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDTH: usize = 240;
+    const STRIP: usize = 32;
+
+    #[test]
+    fn outline_matches_rounded_rectangle_in_every_strip() {
+        for window_y0 in PLOT_Y - STRIP as i32..PLOT_Y + PLOT_SIZE as i32 + 2 {
+            let mut expected = [0u8; WIDTH * STRIP * 2];
+            let mut actual = [0u8; WIDTH * STRIP * 2];
+            let y = PLOT_Y - window_y0;
+            RoundedRectangle::with_equal_corners(
+                Rectangle::new(Point::new(12, y), Size::new(PLOT_SIZE, PLOT_SIZE)),
+                Size::new(5, 5),
+            )
+            .into_styled(PrimitiveStyle::with_stroke(TEXT_COLOR, 2))
+            .draw(&mut RawFrameBuf::<Rgb565, _>::new(
+                &mut expected[..],
+                WIDTH,
+                STRIP,
+            ))
+            .ok();
+            draw_outline(
+                &mut RawFrameBuf::<Rgb565, _>::new(&mut actual[..], WIDTH, STRIP),
+                12,
+                y,
+            );
+            assert!(expected == actual, "strip at y={window_y0}");
+        }
+    }
 }
