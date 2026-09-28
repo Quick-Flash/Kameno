@@ -105,7 +105,7 @@ Custom binary protocol over USB CDC serial using COBS framing. The USB task (`ta
 
 ### Telemetry
 
-`telemetry.rs` holds `SYSTEM_TELEMETRY` (uptime_ms, frame_count as `AtomicU32`). Updated each frame in `main_loop_task`. Exposed via `GetAllTelemetry` using IDs `0x8001` (uptime) and `0x8002` (frame_count).
+`telemetry.rs` holds `SYSTEM_TELEMETRY`. Uptime is read from the clock on request; `frame_count` counts rendered display frames (incremented by the display task). Exposed via `GetAllTelemetry` using IDs `0x8001` (uptime) and `0x8002` (frame_count).
 
 ### Embedded vs. Host Crates
 

@@ -98,12 +98,79 @@ impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
                 task.migrations
             );
         }
+        emit_zones(seq, Duration::from_ticks(self.ticks).as_micros()).await;
+        emit_stats(seq).await;
         Timer::after_millis(1).await;
         defmt::info!(
             "DIAG end seq={} emit_wall_us={}",
             seq,
             started.elapsed().as_micros()
         );
+    }
+}
+
+/// One row per zone and core that ran during the window.
+#[cfg(target_os = "none")]
+async fn emit_zones(seq: u32, window_us: u64) {
+    unsafe extern "Rust" {
+        fn __supren_diag_cycles_per_us() -> u32;
+    }
+    let cycles_per_us = u64::from(unsafe { __supren_diag_cycles_per_us() }).max(1);
+    for zone in crate::perf::all_zones() {
+        for core in 0..crate::trace::MAX_CORES {
+            let (count, cycles, max) = zone.take_window(core);
+            if count == 0 {
+                continue;
+            }
+            embassy_time::Timer::after_millis(1).await;
+            let cycles = u64::from(cycles);
+            defmt::info!(
+                "DIAG zone seq={} name={} core={} count={} avg_ns={} max_ns={} pm={}",
+                seq,
+                zone.name,
+                core,
+                count,
+                cycles * 1000 / cycles_per_us / u64::from(count),
+                u64::from(max) * 1000 / cycles_per_us,
+                permille(cycles / cycles_per_us, window_us)
+            );
+        }
+    }
+}
+
+/// One row per stat that recorded anything during the window. Spans are
+/// microseconds, with `hist` counts below 1/2/4/8/16/32 ms and above.
+#[cfg(target_os = "none")]
+async fn emit_stats(seq: u32) {
+    for stat in crate::perf::all_stats() {
+        let window = stat.take_window();
+        if window.count == 0 {
+            continue;
+        }
+        embassy_time::Timer::after_millis(1).await;
+        let avg = window.sum / window.count;
+        if stat.is_span {
+            defmt::info!(
+                "DIAG span seq={} name={} count={} avg_us={} min_us={} max_us={} hist={}",
+                seq,
+                stat.name,
+                window.count,
+                avg,
+                window.min,
+                window.max,
+                window.buckets
+            );
+        } else {
+            defmt::info!(
+                "DIAG value seq={} name={} count={} avg={} min={} max={}",
+                seq,
+                stat.name,
+                window.count,
+                avg,
+                window.min,
+                window.max
+            );
+        }
     }
 }
 

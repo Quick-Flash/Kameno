@@ -15,6 +15,7 @@ use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
 use crate::ui::ink::Ink;
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
+pub use crate::ui::pages::common::GlyphCache;
 use crate::ui::pages::{
     about, calibration as page_cal, common, games, hid_outputs, main_menu, music, nav_menu,
     profile_select, raw_inputs, settings, settings_group, settings_group_data, startup,
@@ -286,13 +287,11 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// page is next (see the `MenuState::Menu`-entry reset block below,
     /// mirrored for Settings/Games).
     menu_anim: common::MenuAnim,
-    /// Shared glyph ink-coverage cache (rendering overhaul Phase 5) for
-    /// every UI page that draws text — see `common::GlyphCache`'s
-    /// doc comment. One instance for the whole renderer, same reasoning as
-    /// `menu_anim`: only one UI page is ever on screen at a time, and
-    /// cached glyph shapes are valid regardless of which page drew them
-    /// (the cache key is just `(font_id, char)`, not page-specific).
-    glyph_cache: common::GlyphCache,
+    /// Shared glyph bitmap cache for every UI page that draws text — see
+    /// `common::GlyphCache`'s doc comment. Glyph shapes are valid regardless
+    /// of which page drew them. Lives in a static owned by the display task:
+    /// at ~12 KB, building it inside `new()` put it on the task's stack.
+    glyph_cache: &'static mut common::GlyphCache,
     buffer_page_kind: Option<u16>,
     pending_calib_result: Option<CalibrationResult>,
     /// Games-crate wrapper managing every game's session and rendering.
@@ -358,7 +357,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
 }
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
-    pub fn new() -> Self {
+    pub fn new(glyph_cache: &'static mut GlyphCache) -> Self {
         Self {
             menu_system: MenuSystem::new(),
             calib_wizard: None,
@@ -375,7 +374,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             ink: None,
             ink_last_step: None,
             menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
-            glyph_cache: common::GlyphCache::new(),
+            glyph_cache,
             buffer_page_kind: None,
             pending_calib_result: None,
             games_host: GamesHost::new(),
@@ -1132,14 +1131,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         if let Some(w) = self.calib_wizard.as_mut() {
             w.tick(now_ms);
         }
-        if self
-            .calib_wizard
-            .as_mut()
-            .is_some_and(|wizard| wizard.take_restart_requested())
+        if let Some(wizard) = self.calib_wizard.as_mut()
+            && wizard.take_restart_requested()
         {
-            if let Some(wizard) = self.calib_wizard.as_mut() {
-                wizard.restart(now_ms);
-            }
+            wizard.restart(now_ms);
         }
 
         if let Some(result) = self.calib_wizard.as_ref().and_then(|w| w.final_result()) {
@@ -1216,23 +1211,32 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::GamePlay => {
                 self.games_host.prepare_draw();
             }
-            MenuState::StickInputs => {
+            // Fresh ink on page entry; stepping happens in `advance_background`.
+            MenuState::StickInputs if self.ink_last_step.is_none() => {
                 if let Some(ink) = self.ink.as_deref_mut() {
-                    let now = Instant::now();
-                    // Clamped so a stalled frame can't destabilize the solver.
-                    let dt = match self.ink_last_step {
-                        Some(last) => ((now - last).as_micros() as f32 / 1e6).min(0.05),
-                        None => {
-                            ink.reset();
-                            0.0
-                        }
-                    };
-                    self.ink_last_step = Some(now);
-                    ink.step(dt, stick_inputs::ink_nozzles(&self.stick_trails));
+                    ink.reset();
+                    self.ink_last_step = Some(Instant::now());
                 }
             }
             _ => {}
         }
+    }
+
+    /// Advances animated backgrounds for the NEXT frame. The display task
+    /// runs this alongside the frame's final SPI send, so the work overlaps
+    /// DMA instead of delaying the next frame's first strip.
+    pub fn advance_background(&mut self) {
+        if self.menu_system.current_page != MenuState::StickInputs {
+            return;
+        }
+        let (Some(ink), Some(last)) = (self.ink.as_deref_mut(), self.ink_last_step) else {
+            return;
+        };
+        let now = Instant::now();
+        // Clamped so a stalled frame can't destabilize the solver.
+        let dt = ((now - last).as_micros() as f32 / 1e6).min(0.05);
+        self.ink_last_step = Some(now);
+        ink.step(dt, stick_inputs::ink_nozzles(&self.stick_trails));
     }
 
     /// Renders one strip/DMA window of the current UI page — dispatches
@@ -1272,7 +1276,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::RawInputs => {
                 raw_inputs::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     self.raw_io,
                     window_y0,
                     window_height,
@@ -1281,7 +1285,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::HidOutputs => {
                 hid_outputs::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     self.hid_axes,
                     self.hid_buttons,
                     window_y0,
@@ -1291,7 +1295,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::StickInputs => {
                 stick_inputs::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     self.stick_values,
                     self.stick_normalized,
                     &self.stick_trails,
@@ -1329,7 +1333,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let (position, bounce) = self.menu_anim.positions_scaled();
                 nav_menu::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     position,
                     bounce,
                     selected,
@@ -1343,7 +1347,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let active_name = self.settings_profile.name_str();
                 settings::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     position,
                     bounce,
                     selected,
@@ -1358,7 +1362,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let (position, bounce) = self.menu_anim.positions_scaled();
                 games::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     position,
                     bounce,
                     selected,
@@ -1372,7 +1376,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     let (position, bounce) = self.menu_anim.positions_scaled();
                     music::render_strip_browse(
                         display,
-                        &mut self.glyph_cache,
+                        &mut *self.glyph_cache,
                         position,
                         bounce,
                         selected,
@@ -1387,7 +1391,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 MusicView::NowPlaying => {
                     music::render_now_playing(
                         display,
-                        &mut self.glyph_cache,
+                        &mut *self.glyph_cache,
                         &self.now_playing.name[..self.now_playing.name_len],
                         self.now_playing.status == PlaybackStatus::Playing,
                         self.now_playing.shuffle,
@@ -1397,12 +1401,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 }
             },
             MenuState::About => {
-                about::render_strip(display, &mut self.glyph_cache, window_y0, window_height);
+                about::render_strip(display, &mut *self.glyph_cache, window_y0, window_height);
             }
             MenuState::MainMenu => {
                 main_menu::render_strip::<_, TASKS, CORES>(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     cpu_stats,
                     window_y0,
                     window_height,
@@ -1414,7 +1418,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let active_name = self.settings_profile.name_str();
                 profile_select::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     position,
                     bounce,
                     selected,
@@ -1451,7 +1455,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 };
                 settings_group::render_strip(
                     display,
-                    &mut self.glyph_cache,
+                    &mut *self.glyph_cache,
                     &ctx,
                     window_y0,
                     window_height,
@@ -1627,12 +1631,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 }
 
-impl<const TASKS: usize, const CORES: usize> Default for UiRenderer<TASKS, CORES> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod sgrp_state_tests {
     use super::*;
@@ -1750,7 +1748,8 @@ mod music_tests {
     }
 
     fn renderer_with_tracks(names: &[&str]) -> UiRenderer<1, 1> {
-        let mut r = UiRenderer::<1, 1>::new();
+        extern crate std;
+        let mut r = UiRenderer::<1, 1>::new(std::boxed::Box::leak(std::boxed::Box::default()));
         for (i, name) in names.iter().enumerate() {
             r.music_track_names[i] = track_name(name);
             r.music_track_lens[i] = name.len() as u8;

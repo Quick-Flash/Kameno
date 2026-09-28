@@ -23,7 +23,7 @@ use embassy_sync::signal::Signal;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::ink::Ink;
-use supren_core::ui::renderer::UiRenderer;
+use supren_core::ui::renderer::{GlyphCache, UiRenderer};
 use supren_protocol::entity::EntityValue;
 use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
 use supren_protocol::messages::CalibrationTarget;
@@ -49,6 +49,7 @@ type AboutStrip = supren_render::StripBuffer<
 static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
 static mut INK: Ink = Ink::new();
+static mut GLYPH_CACHE: GlyphCache = GlyphCache::new();
 
 pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
 
@@ -183,7 +184,10 @@ async fn display_task_impl(
     let strip_buf_b: &'static mut AboutStrip =
         unsafe { &mut *core::ptr::addr_of_mut!(STRIP_BUF_B) };
 
-    let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new();
+    // SAFETY: only named here; ownership moves into the renderer.
+    let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new(unsafe {
+        &mut *core::ptr::addr_of_mut!(GLYPH_CACHE)
+    });
     // SAFETY: only named here; ownership moves into the renderer.
     renderer.set_ink(unsafe { &mut *core::ptr::addr_of_mut!(INK) });
 
@@ -222,6 +226,7 @@ async fn display_task_impl(
     let mut render_us_accum: u64 = 0;
     let mut strip_cpu_us_accum: u64 = 0;
     let mut tick_render_sample_count: u32 = 0;
+    let mut tick_render_window_t0 = embassy_time::Instant::now();
 
     event_task!(handle = handle, {
         if let Some(target) = CALIBRATION_REQUEST.try_take() {
@@ -436,16 +441,24 @@ async fn display_task_impl(
                 renderer.strip_dirty_regions()
             };
 
-            renderer.prepare_strip_frame();
-
             let frame_t0 = embassy_time::Instant::now();
-            let mut cpu_render_us: u64 = 0;
+            renderer.prepare_strip_frame();
+            let mut cpu_render_us: u64 = frame_t0.elapsed().as_micros();
             let mut strips_rendered = 0usize;
+            // A region's final strip stays pending until the next region's
+            // window opens, so the frame's very last send can overlap work.
+            // Stored as (buffer is A, bytes), not a reference, so the
+            // buffers can be borrowed mutably again in the next region.
+            let mut pending_last: Option<(bool, usize)> = None;
             for region in dirty_regions.into_iter().flatten() {
                 let window_y0 = region.0.clamp(0, DISPLAY_HEIGHT);
                 let window_y1 = region.1.clamp(window_y0, DISPLAY_HEIGHT);
                 if window_y0 == window_y1 {
                     continue;
+                }
+                if let Some((is_a, bytes)) = pending_last.take() {
+                    let buf: &AboutStrip = if is_a { &*strip_buf_a } else { &*strip_buf_b };
+                    disp.send_pixels(&buf.as_bytes()[..bytes]).await;
                 }
                 let window_count = ((window_y1 - window_y0) as usize).div_ceil(STRIP_HEIGHT);
                 strips_rendered += window_count;
@@ -489,20 +502,32 @@ async fn display_task_impl(
                     prev_sent = Some(strip_bytes);
                     cur_is_a = !cur_is_a;
                 }
-                if let Some(last_bytes) = prev_sent {
-                    let last_buf: &AboutStrip = if cur_is_a {
-                        &*strip_buf_b
-                    } else {
-                        &*strip_buf_a
-                    };
-                    disp.send_pixels(&last_buf.as_bytes()[..last_bytes]).await;
-                }
+                // The last rendered strip is in the buffer just toggled away from.
+                pending_last = prev_sent.map(|bytes| (!cur_is_a, bytes));
             }
+            // Next frame's background animation runs while the final strip
+            // streams out, instead of before the next frame's first strip.
+            let last_buf: Option<&AboutStrip> =
+                pending_last.map(|(is_a, _)| if is_a { &*strip_buf_a } else { &*strip_buf_b });
+            embassy_futures::join::join(
+                async {
+                    if let (Some(buf), Some((_, bytes))) = (last_buf, pending_last) {
+                        disp.send_pixels(&buf.as_bytes()[..bytes]).await;
+                    }
+                },
+                async {
+                    let advance_t0 = embassy_time::Instant::now();
+                    renderer.advance_background();
+                    cpu_render_us += advance_t0.elapsed().as_micros();
+                },
+            )
+            .await;
 
             let frame_us = frame_t0.elapsed().as_micros();
             render_us_accum += frame_us;
             strip_cpu_us_accum += cpu_render_us;
             renderer.mark_strip_rendered();
+            supren_core::telemetry::SYSTEM_TELEMETRY.count_frame();
 
             tick_render_sample_count += 1;
             if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
@@ -513,8 +538,9 @@ async fn display_task_impl(
                     render_us_accum / tick_render_sample_count as u64,
                     strip_cpu_us_accum / tick_render_sample_count as u64,
                     (render_us_accum - strip_cpu_us_accum) / tick_render_sample_count as u64,
+                    // Wall clock, so time outside the render block counts too.
                     (1_000_000u64 * tick_render_sample_count as u64)
-                        .checked_div(render_us_accum)
+                        .checked_div(tick_render_window_t0.elapsed().as_micros())
                         .unwrap_or(0),
                     strips_rendered,
                     NUM_STRIPS,
@@ -528,6 +554,7 @@ async fn display_task_impl(
                         t.hud_us,
                     );
                 }
+                tick_render_window_t0 = embassy_time::Instant::now();
                 tick_us_accum = 0;
                 render_us_accum = 0;
                 strip_cpu_us_accum = 0;

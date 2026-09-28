@@ -14,8 +14,6 @@
 //! whole session; [`ScreenTarget`] only exists for the duration of one
 //! draw pass.
 
-use libm::sqrtf;
-
 use super::data;
 use super::tic80::Tic80;
 
@@ -868,7 +866,7 @@ impl Tic80 for Tic80Screen<'_> {
             }
         }
         for dy in -r..=r {
-            let span = sqrtf((r * r - dy * dy) as f32) as i32;
+            let span = supren_math::sqrt((r * r - dy * dy) as f32) as i32;
             self.fill_run(cx - span, cx + span, cy + dy, color);
         }
     }

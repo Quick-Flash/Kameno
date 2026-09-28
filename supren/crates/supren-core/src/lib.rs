@@ -5,7 +5,6 @@
 #![no_std]
 
 pub mod adc_ring;
-pub mod app;
 pub mod audio_codec;
 pub mod boot_config;
 pub mod cpu_stats;
@@ -16,7 +15,6 @@ pub mod telemetry;
 pub mod ui;
 
 // Re-export key types
-pub use app::{App, AppConfig, AppState};
 pub use boot_config::{BootConfig, OverclockPreset};
 pub use io::{
     ButtonAction, EncoderAction, RadioIO, RadioIOConfig, RadioIOState, Switches,

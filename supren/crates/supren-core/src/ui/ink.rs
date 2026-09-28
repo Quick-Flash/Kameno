@@ -23,7 +23,7 @@ const MIN_FLING_PX: f32 = 20.0;
 /// Nozzle speed that gives full ink rate; faster moves are clamped.
 const MAX_FLING_PX: f32 = 1000.0;
 /// Fluid velocity per unit of nozzle velocity.
-const FLING_GAIN: f32 = 5.0;
+const FLING_GAIN: f32 = 6.5;
 const JET_GRIP: f32 = 0.6;
 const DYE_RATE: f32 = 14.0;
 const IDLE_DYE_RATE: f32 = 1.0;
@@ -33,12 +33,12 @@ const VEL_FADE: f32 = 0.05;
 const VORTICITY: f32 = 6.0;
 /// Ink spread in cells²/s; blends the two inks where they touch.
 const DYE_DIFFUSE: f32 = 3.0;
-const PRESSURE_ITERS: usize = 16;
+const PRESSURE_ITERS: usize = 8;
 
 // Colors as 0..1 RGB. Background stays dark so white menu text reads.
 const BG: [f32; 3] = [0.02, 0.02, 0.06];
 /// Fire (stick 1) and ice (stick 2).
-const INK: [[f32; 3]; 2] = [[1.0, 0.08, 0.04], [0.04, 0.18, 1.0]];
+const INK: [[f32; 3]; 2] = [[0.05, 1.0, 0.1], [0.04, 0.18, 1.0]];
 /// Share of an even fire/ice mix added to the flash hue, so a flash whose
 /// inks have fully burned away still has a color (the even-mix magenta).
 const FUSE_BIAS: f32 = 0.05;
@@ -53,7 +53,7 @@ const FLASH_GAIN: f32 = 8.0;
 /// Flash fades much faster than ink so it reads as a flare.
 const FLASH_FADE: f32 = 2.5;
 const MAX_BRIGHT: f32 = 1.0;
-const SATURATION_K: f32 = 0.2;
+const SATURATION_K: f32 = 0.3;
 
 const BAYER4: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
@@ -63,7 +63,7 @@ pub struct Ink {
     /// Fire, ice, and the white-hot flash where they burn each other off.
     dye: [[f32; N]; 3],
     p: [f32; N],
-    tmp: [[f32; N]; 2],
+    tmp: [[f32; N]; 3],
     /// Per-node output color, 16.16 fixed point in RGB565 channel units.
     rgb: [[i32; 3]; N],
     prev_nozzles: [Option<(f32, f32)>; 2],
@@ -74,17 +74,53 @@ fn idx(i: usize, j: usize) -> usize {
     j * GW + i
 }
 
-/// Bilinear sample at grid coords, clamped to cell centers.
-fn sample(f: &[f32; N], x: f32, y: f32) -> f32 {
-    let x = x.clamp(0.0, (GW - 1) as f32);
-    let y = y.clamp(0.0, (GH - 1) as f32);
-    let i0 = (x as usize).min(GW - 2);
-    let j0 = (y as usize).min(GH - 2);
-    let fx = x - i0 as f32;
-    let fy = y - j0 as f32;
-    let a = f[idx(i0, j0)] + (f[idx(i0 + 1, j0)] - f[idx(i0, j0)]) * fx;
-    let b = f[idx(i0, j0 + 1)] + (f[idx(i0 + 1, j0 + 1)] - f[idx(i0, j0 + 1)]) * fx;
-    a + (b - a) * fy
+/// Bilinear sample position (clamped to cell centers), computed once and
+/// reused for every field sampled at the same point.
+#[derive(Clone, Copy)]
+struct Sample {
+    k: usize,
+    fx: f32,
+    fy: f32,
+}
+
+impl Sample {
+    #[inline(always)]
+    fn at(x: f32, y: f32) -> Self {
+        let x = x.clamp(0.0, (GW - 1) as f32);
+        let y = y.clamp(0.0, (GH - 1) as f32);
+        let i0 = (x as usize).min(GW - 2);
+        let j0 = (y as usize).min(GH - 2);
+        Self {
+            k: idx(i0, j0),
+            fx: x - i0 as f32,
+            fy: y - j0 as f32,
+        }
+    }
+
+    #[inline(always)]
+    fn of(self, f: &[f32; N]) -> f32 {
+        let k = self.k;
+        let a = f[k] + (f[k + 1] - f[k]) * self.fx;
+        let b = f[k + GW] + (f[k + GW + 1] - f[k + GW]) * self.fx;
+        a + (b - a) * self.fy
+    }
+}
+
+/// Calls `f(k, left, right, down, up)` for every cell, where neighbors past
+/// an edge clamp to the cell itself. Interior cells skip the clamping.
+#[inline(always)]
+fn for_each_cell(mut f: impl FnMut(usize, usize, usize, usize, usize)) {
+    for j in 0..GH {
+        let row = j * GW;
+        let down = if j == 0 { 0 } else { GW };
+        let up = if j == GH - 1 { 0 } else { GW };
+        f(row, row, row + 1, row - down, row + up);
+        for k in row + 1..row + GW - 1 {
+            f(k, k - 1, k + 1, k - down, k + up);
+        }
+        let k = row + GW - 1;
+        f(k, k - 1, k, k - down, k + up);
+    }
 }
 
 impl Ink {
@@ -94,13 +130,14 @@ impl Ink {
             v: [0.0; N],
             dye: [[0.0; N]; 3],
             p: [0.0; N],
-            tmp: [[0.0; N]; 2],
+            tmp: [[0.0; N]; 3],
             rgb: [[0; 3]; N],
             prev_nozzles: [None; 2],
         }
     }
 
-    /// Clears all ink and motion in place (no 30 KB stack temporary).
+    /// Clears all ink and motion in place (no 30 KB stack temporary), so the
+    /// next render shows an empty background.
     pub fn reset(&mut self) {
         self.u.fill(0.0);
         self.v.fill(0.0);
@@ -109,10 +146,14 @@ impl Ink {
             dye.fill(0.0);
         }
         self.prev_nozzles = [None; 2];
+        self.update_colors();
     }
 
     /// Advances the simulation. `nozzles` are the two ink sources in screen
     /// pixels; ink is flung the way each nozzle moved since the last step.
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn step(&mut self, dt: f32, nozzles: [(f32, f32); 2]) {
         for (ink, &nozzle) in nozzles.iter().enumerate() {
             let prev = self.prev_nozzles[ink].unwrap_or(nozzle);
@@ -143,9 +184,11 @@ impl Ink {
 
     /// Stamps ink and momentum along the nozzle's path this step, one stamp
     /// per cell travelled so fast flicks leave a continuous streak.
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn inject(&mut self, ink: usize, dt: f32, from: (f32, f32), to: (f32, f32)) {
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        let dist = libm::sqrtf(dx * dx + dy * dy);
+        let dist = supren_math::sqrt(dx * dx + dy * dy);
         let speed = dist / dt;
         let (tx, ty, strength) = if speed > MIN_FLING_PX {
             let scale = speed.min(MAX_FLING_PX) * FLING_GAIN / speed / CELL_F;
@@ -185,22 +228,19 @@ impl Ink {
         }
     }
 
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn confine_vorticity(&mut self, dt: f32) {
         let curl = &mut self.tmp[0];
-        for j in 0..GH {
-            for i in 0..GW {
-                let (il, ir) = (i.saturating_sub(1), (i + 1).min(GW - 1));
-                let (jd, ju) = (j.saturating_sub(1), (j + 1).min(GH - 1));
-                curl[idx(i, j)] = 0.5
-                    * (self.v[idx(ir, j)] - self.v[idx(il, j)] - self.u[idx(i, ju)]
-                        + self.u[idx(i, jd)]);
-            }
-        }
+        let (u, v) = (&self.u, &self.v);
+        for_each_cell(|k, l, r, d, up| {
+            curl[k] = 0.5 * (v[r] - v[l] - u[up] + u[d]);
+        });
         for j in 1..GH - 1 {
             for i in 1..GW - 1 {
                 let gx = curl[idx(i + 1, j)].abs() - curl[idx(i - 1, j)].abs();
                 let gy = curl[idx(i, j + 1)].abs() - curl[idx(i, j - 1)].abs();
-                let len = libm::sqrtf(gx * gx + gy * gy) + 1e-5;
+                let len = supren_math::sqrt(gx * gx + gy * gy) + 1e-5;
                 let w = curl[idx(i, j)];
                 let k = idx(i, j);
                 self.u[k] += VORTICITY * dt * (gy / len) * w;
@@ -209,51 +249,48 @@ impl Ink {
         }
     }
 
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn advect_velocity(&mut self, dt: f32) {
-        let [nu, nv] = &mut self.tmp;
+        let [nu, nv, _] = &mut self.tmp;
         for j in 0..GH {
             for i in 0..GW {
                 let k = idx(i, j);
-                let x = i as f32 - dt * self.u[k];
-                let y = j as f32 - dt * self.v[k];
-                nu[k] = sample(&self.u, x, y);
-                nv[k] = sample(&self.v, x, y);
+                let at = Sample::at(i as f32 - dt * self.u[k], j as f32 - dt * self.v[k]);
+                nu[k] = at.of(&self.u);
+                nv[k] = at.of(&self.v);
             }
         }
         self.u = *nu;
         self.v = *nv;
     }
 
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn advect_dye(&mut self, dt: f32) {
-        for ink in 0..3 {
-            let out = &mut self.tmp[0];
-            for j in 0..GH {
-                for i in 0..GW {
-                    let k = idx(i, j);
-                    out[k] = sample(
-                        &self.dye[ink],
-                        i as f32 - dt * self.u[k],
-                        j as f32 - dt * self.v[k],
-                    );
+        // All three inks share each cell's back-traced sample position.
+        for j in 0..GH {
+            for i in 0..GW {
+                let k = idx(i, j);
+                let at = Sample::at(i as f32 - dt * self.u[k], j as f32 - dt * self.v[k]);
+                for ink in 0..3 {
+                    self.tmp[ink][k] = at.of(&self.dye[ink]);
                 }
             }
-            // One explicit diffusion pass (stable while DYE_DIFFUSE * dt < 0.25).
-            let src = &self.tmp[0];
-            let k_d = DYE_DIFFUSE * dt;
-            for j in 0..GH {
-                for i in 0..GW {
-                    let (il, ir) = (i.saturating_sub(1), (i + 1).min(GW - 1));
-                    let (jd, ju) = (j.saturating_sub(1), (j + 1).min(GH - 1));
-                    let c = src[idx(i, j)];
-                    self.dye[ink][idx(i, j)] = c + k_d
-                        * (src[idx(il, j)] + src[idx(ir, j)] + src[idx(i, jd)] + src[idx(i, ju)]
-                            - 4.0 * c);
-                }
-            }
+        }
+        // One explicit diffusion pass (stable while DYE_DIFFUSE * dt < 0.25).
+        let k_d = DYE_DIFFUSE * dt;
+        for (dye, src) in self.dye.iter_mut().zip(&self.tmp) {
+            for_each_cell(|k, l, r, d, u| {
+                let c = src[k];
+                dye[k] = c + k_d * (src[l] + src[r] + src[d] + src[u] - 4.0 * c);
+            });
         }
     }
 
     /// Makes velocity divergence-free (Jacobi pressure solve, closed walls).
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn project(&mut self) {
         for i in 0..GW {
             self.v[idx(i, 0)] = 0.0;
@@ -264,84 +301,85 @@ impl Ink {
             self.u[idx(GW - 1, j)] = 0.0;
         }
 
-        let [div, next] = &mut self.tmp;
-        for j in 0..GH {
-            for i in 0..GW {
-                let (il, ir) = (i.saturating_sub(1), (i + 1).min(GW - 1));
-                let (jd, ju) = (j.saturating_sub(1), (j + 1).min(GH - 1));
-                div[idx(i, j)] = 0.5
-                    * (self.u[idx(ir, j)] - self.u[idx(il, j)] + self.v[idx(i, ju)]
-                        - self.v[idx(i, jd)]);
-            }
+        let [div, next, _] = &mut self.tmp;
+        let (u, v) = (&self.u, &self.v);
+        for_each_cell(|k, l, r, d, up| {
+            div[k] = 0.5 * (u[r] - u[l] + v[up] - v[d]);
+        });
+
+        // Warm-started from last frame's pressure. Passes ping-pong between
+        // `p` and `next`; an even count leaves the result in `p`.
+        const _: () = assert!(PRESSURE_ITERS.is_multiple_of(2));
+        let jacobi = |src: &[f32; N], dst: &mut [f32; N]| {
+            for_each_cell(|k, l, r, d, u| {
+                dst[k] = 0.25 * (src[l] + src[r] + src[d] + src[u] - div[k]);
+            });
+        };
+        for _ in 0..PRESSURE_ITERS / 2 {
+            jacobi(&self.p, next);
+            jacobi(next, &mut self.p);
         }
 
-        // Warm-started from last frame's pressure.
-        for _ in 0..PRESSURE_ITERS {
-            for j in 0..GH {
-                for i in 0..GW {
-                    let (il, ir) = (i.saturating_sub(1), (i + 1).min(GW - 1));
-                    let (jd, ju) = (j.saturating_sub(1), (j + 1).min(GH - 1));
-                    next[idx(i, j)] = 0.25
-                        * (self.p[idx(il, j)]
-                            + self.p[idx(ir, j)]
-                            + self.p[idx(i, jd)]
-                            + self.p[idx(i, ju)]
-                            - div[idx(i, j)]);
-                }
-            }
-            self.p = *next;
-        }
-
-        for j in 0..GH {
-            for i in 0..GW {
-                let (il, ir) = (i.saturating_sub(1), (i + 1).min(GW - 1));
-                let (jd, ju) = (j.saturating_sub(1), (j + 1).min(GH - 1));
-                let k = idx(i, j);
-                self.u[k] -= 0.5 * (self.p[idx(ir, j)] - self.p[idx(il, j)]);
-                self.v[k] -= 0.5 * (self.p[idx(i, ju)] - self.p[idx(i, jd)]);
-            }
-        }
+        let p = &self.p;
+        let (u, v) = (&mut self.u, &mut self.v);
+        for_each_cell(|k, l, r, d, up| {
+            u[k] -= 0.5 * (p[r] - p[l]);
+            v[k] -= 0.5 * (p[up] - p[d]);
+        });
     }
 
     /// Maps ink amounts to a color per node. Inks blend by ratio (paint-like
     /// hue mix), total amount sets brightness with soft saturation, and
     /// the burn flash flares toward the inks' additive (light) mix so
     /// collisions stand out.
+    // Runs every frame: RAM keeps it off the shared XIP cache.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn update_colors(&mut self) {
         const SCALE: [f32; 3] = [31.0 * 65536.0, 63.0 * 65536.0, 31.0 * 65536.0];
+        const EMPTY: f32 = 1e-4;
+        let bg: [i32; 3] = core::array::from_fn(|c| (BG[c] * SCALE[c]) as i32);
         for k in 0..N {
             let a = self.dye[0][k].max(0.0);
             let b = self.dye[1][k].max(0.0);
+            let flash = self.dye[2][k].max(0.0);
             let total = a + b;
+            // Most of the screen holds no ink.
+            if total + flash < EMPTY {
+                self.rgb[k] = bg;
+                continue;
+            }
             let bright = MAX_BRIGHT * total / (total + SATURATION_K);
             let inv = if total > 1e-6 { 1.0 / total } else { 0.0 };
-            let flash = self.dye[2][k].max(0.0);
             let fuse = flash / (flash + FUSE_K);
             // Flash adds the inks' light like overlapping glows (red + blue =
             // magenta), tilted by whichever ink is local, at full brightness.
-            let glow: [f32; 3] = core::array::from_fn(|c| {
-                (a + FUSE_BIAS) * INK[0][c] + (b + FUSE_BIAS) * INK[1][c]
-            });
-            let glow_max = glow[0].max(glow[1]).max(glow[2]);
+            let glow: [f32; 3] =
+                core::array::from_fn(|c| (a + FUSE_BIAS) * INK[0][c] + (b + FUSE_BIAS) * INK[1][c]);
+            let inv_glow = 1.0 / glow[0].max(glow[1]).max(glow[2]);
             for c in 0..3 {
                 let hue = (a * INK[0][c] + b * INK[1][c]) * inv;
                 let value = BG[c] + (hue - BG[c]) * bright;
-                let edge = glow[c] / glow_max;
+                let edge = glow[c] * inv_glow;
                 let edge = edge + (1.0 - edge) * FUSE_WHITE;
                 let value = value + (edge - value) * fuse;
-                self.rgb[k][c] = (value * SCALE[c]) as i32;
+                // render_rows relies on this range to skip per-pixel clamps.
+                self.rgb[k][c] = (value.clamp(0.0, 1.0) * SCALE[c]) as i32;
             }
         }
     }
 
     /// Fills screen rows `[window_y0, window_y0 + rows)` into a strip buffer
     /// of big-endian RGB565 whose row 0 is screen row `window_y0`.
+    // Per-pixel hot loop: RAM keeps it off the shared XIP cache.
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn render_rows(&self, buf: &mut [u8], stride: usize, window_y0: i32, rows: i32) {
         const HALF: usize = CELL / 2;
         let mut row = [[0i32; 3]; GW];
         for local_y in 0..rows as usize {
             let y = window_y0 as usize + local_y;
             // Vertical lerp between the two node rows around this pixel row.
+            // Multiply before shifting so the result never undershoots.
             let gy = ((y as f32 + 0.5) / CELL_F - 0.5).clamp(0.0, (GH - 1) as f32);
             let j0 = (gy as usize).min(GH - 2);
             let fy = ((gy - j0 as f32) * 256.0) as i32;
@@ -349,43 +387,49 @@ impl Ink {
                 let top = self.rgb[idx(i, j0)];
                 let bot = self.rgb[idx(i, j0 + 1)];
                 for c in 0..3 {
-                    out[c] = top[c] + (((bot[c] - top[c]) >> 8) * fy);
+                    out[c] = top[c] + (((bot[c] - top[c]) * fy) >> 8);
                 }
             }
 
-            let bayer = &BAYER4[(y & 3) * 4..(y & 3) * 4 + 4];
+            let b = (y & 3) * 4;
+            let dither = [
+                BAYER4[b] << 12,
+                BAYER4[b + 1] << 12,
+                BAYER4[b + 2] << 12,
+                BAYER4[b + 3] << 12,
+            ];
             let line = &mut buf[local_y * stride..local_y * stride + DISPLAY_WIDTH as usize * 2];
-            let mut px = line.chunks_exact_mut(2).enumerate();
-            let mut put = |color: [i32; 3]| {
-                if let Some((x, out)) = px.next() {
-                    let d = bayer[x & 3] << 12;
-                    let r = ((color[0] + d) >> 16).clamp(0, 31) as u16;
-                    let g = ((color[1] + d) >> 16).clamp(0, 63) as u16;
-                    let b = ((color[2] + d) >> 16).clamp(0, 31) as u16;
-                    out.copy_from_slice(&((r << 11) | (g << 5) | b).to_be_bytes());
-                }
-            };
 
-            // Edge half-cells hold flat; between node centers step linearly.
-            for _ in 0..HALF {
-                put(row[0]);
+            // Flat half-cells at both edges; linear steps between node centers.
+            let (left, rest) = line.split_at_mut(HALF * 2);
+            fill_span(left, 0, row[0], [0; 3], &dither);
+            let (middle, right) = rest.split_at_mut((GW - 1) * CELL * 2);
+            for (i, span) in middle.chunks_exact_mut(CELL * 2).enumerate() {
+                let step = core::array::from_fn(|c| (row[i + 1][c] - row[i][c]) / CELL as i32);
+                fill_span(span, HALF + i * CELL, row[i], step, &dither);
             }
-            for i in 0..GW - 1 {
-                let mut c = row[i];
-                let step = [
-                    (row[i + 1][0] - c[0]) / CELL as i32,
-                    (row[i + 1][1] - c[1]) / CELL as i32,
-                    (row[i + 1][2] - c[2]) / CELL as i32,
-                ];
-                for _ in 0..CELL {
-                    put(c);
-                    c = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
-                }
-            }
-            for _ in 0..HALF {
-                put(row[GW - 1]);
-            }
+            fill_span(
+                right,
+                DISPLAY_WIDTH as usize - HALF,
+                row[GW - 1],
+                [0; 3],
+                &dither,
+            );
         }
+    }
+}
+
+/// Writes one horizontal run of pixels starting at screen column `x0`.
+/// Colors must stay within `[0, channel max]` (guaranteed by
+/// `update_colors`); dither adds under one LSB, so no clamping is needed.
+#[inline(always)]
+fn fill_span(out: &mut [u8], x0: usize, mut c: [i32; 3], step: [i32; 3], dither: &[i32; 4]) {
+    for (n, px) in out.chunks_exact_mut(2).enumerate() {
+        let d = dither[(x0 + n) & 3];
+        let pixel =
+            (((c[0] + d) >> 5) & 0xF800) | (((c[1] + d) >> 11) & 0x07E0) | ((c[2] + d) >> 16);
+        px.copy_from_slice(&(pixel as u16).to_be_bytes());
+        c = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
     }
 }
 

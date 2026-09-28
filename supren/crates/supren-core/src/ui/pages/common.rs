@@ -48,11 +48,9 @@ pub(super) const FONT_LARGE_H: i32 = 20;
 // next free id (2) rather than colliding with these.
 pub(super) const FONT_SMALL_ID: u8 = 0;
 pub(super) const FONT_LARGE_ID: u8 = 1;
-/// Shared 32-slot ink-offset cache. Exhaustive tests over all three UI
-/// fonts measure a maximum of 68 ink pixels per glyph (10x20 cell area is
-/// not ink count). Keep 72 offsets per slot, including small headroom.
-/// Font changes must pass the exhaustive cache/pixel-equivalence test.
-pub(crate) type GlyphCache = supren_render::GlyphCache<32, 72>;
+/// Shared glyph bitmap cache for the three UI fonts (ids 0-2). Font
+/// changes must pass the exhaustive cache/pixel-equivalence test.
+pub type GlyphCache = supren_render::GlyphCache<3>;
 // `FONT_10X20`'s fixed per-character advance — needed by
 // `draw_monospace_via_commands` to place each character when a long
 // `FONT_LARGE` string has to be split glyph-by-glyph (see that fn's doc
@@ -858,7 +856,7 @@ mod glyph_capacity_tests {
     use super::*;
     use embedded_graphics::text::Text;
     use multi_mono_font::MultiMonoTextStyle;
-    use supren_render::{CommandSink, GlyphKey};
+    use supren_render::CommandSink;
 
     #[test]
     fn every_ui_glyph_fits_cache_and_matches_uncached_pixels() {
@@ -900,14 +898,10 @@ mod glyph_capacity_tests {
                         font[0].character_size.width as i32,
                         TEXT_COLOR,
                     );
-                    assert!(
-                        cache
-                            .get(GlyphKey {
-                                font_id: font_id as u8,
-                                ch
-                            })
-                            .is_some(),
-                        "glyph {ch:?} in font {font_id} exceeds cache capacity"
+                    assert_eq!(
+                        cache.is_cached(font_id as u8, ch),
+                        ch.is_ascii_graphic() || ch == ' ',
+                        "printable ASCII glyph {ch:?} in font {font_id} must be cached"
                     );
                     assert_eq!(cached.dropped(), 0);
                     assert_eq!(

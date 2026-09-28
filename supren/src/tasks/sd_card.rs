@@ -318,12 +318,14 @@ pub async fn sd_card_task(
         match selected {
             embassy_futures::select::Either::First(file_request) => match file_request {
                 embassy_futures::select::Either::First(request) => {
+                    task_runtime::perf_span!("sd_file_op");
                     FILE_OP_REPLY.signal(crate::tasks::file_ops::FileOpResponse {
                         id: request.id,
                         reply: handle_file_op(fs, request.request).await,
                     });
                 }
                 embassy_futures::select::Either::Second(()) => {
+                    task_runtime::perf_span!("sd_music_list");
                     MUSIC_LIST_REPLY.signal(handle_list(fs, b"MUSIC", 0).await);
                 }
             },
@@ -349,14 +351,21 @@ pub async fn sd_card_task(
                     SdPlaybackRequest::Read => {
                         let mut data = [0u8; AUDIO_READ_BYTES];
                         let reply = match current_file.as_mut() {
-                            Some(file) => match file.read_pcm(&mut data).await {
-                                Ok(bytes) => SdPlaybackReply::Data {
-                                    bytes,
-                                    end: file.is_finished(),
-                                    data,
-                                },
-                                Err(_) => SdPlaybackReply::Failed,
-                            },
+                            Some(file) => {
+                                let read = {
+                                    // SD work alone, excluding queueing.
+                                    task_runtime::perf_span!("sd_read_pcm");
+                                    file.read_pcm(&mut data).await
+                                };
+                                match read {
+                                    Ok(bytes) => SdPlaybackReply::Data {
+                                        bytes,
+                                        end: file.is_finished(),
+                                        data,
+                                    },
+                                    Err(_) => SdPlaybackReply::Failed,
+                                }
+                            }
                             None => SdPlaybackReply::Failed,
                         };
                         if matches!(reply, SdPlaybackReply::Failed) {

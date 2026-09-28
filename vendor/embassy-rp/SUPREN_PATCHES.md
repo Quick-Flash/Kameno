@@ -1,6 +1,6 @@
 # Supren patches to `embassy-rp`
 
-Exact `embassy-rp` **0.10.0** source from crates.io, plus two small,
+Exact `embassy-rp` **0.10.0** source from crates.io, plus three small,
 targeted patches. Search `SUPREN PATCH` for every inline marker:
 
 ```sh
@@ -50,6 +50,32 @@ before calling `pause_core1()` — CORE1 could already be waiting for that
 same lock with its own interrupts disabled, which would deadlock invoking
 this from CORE0 in the first place.
 
+### `src/flash.rs` — XIP read configuration survives flash writes
+
+Stock: `write_flash_inner` (RP235x) ends with the bootrom's
+`flash_enter_cmd_xip`, which installs the bootrom's own generic XIP read
+setup and discards whatever QMI window-0 read configuration the firmware
+had. Any tuning of flash reads was silently lost after the first flash
+erase/program (settings save, game save).
+
+Patched:
+
+- New `XipReadConfig` (`M0_TIMING`, `M0_RFMT`, `M0_RCMD`) with
+  `current()`, and `pub fn set_xip_read_config(cfg)`, which installs a
+  config inside `in_ram` (CORE1 paused, interrupts off, flash DMA drained).
+- The RAM-resident `apply_xip_read_config` writes the registers. A config
+  without a command prefix (continuous-read mode) is entered by one
+  uncached read with the prefix first; if the flash is already in
+  continuous mode, one read with mode bits `0x00` takes it out first.
+- `write_flash_inner` saves `XipReadConfig::current()` before the bootrom
+  calls and reapplies it after `flash_enter_cmd_xip`.
+- `try_xip_read_config(cfg, check_bytes)` for configs that may not read
+  reliably: a RAM-resident routine checksums flash through the uncached
+  alias, applies `cfg`, checksums again, and reinstates the previous config
+  on mismatch before returning to flash code.
+
+Used by `supren/src/platform/flash_timing.rs`.
+
 ## Verification checklist for a version bump
 
 1. Diff the new upstream release against this project's unpatched 0.10.0
@@ -57,7 +83,7 @@ this from CORE0 in the first place.
    dependency in particular will break loudly (compile error) if
    `embassy-executor` hasn't been bumped and re-patched first; bump that
    crate before this one.
-2. Re-apply both patches above to the new tree.
+2. Re-apply all patches above to the new tree.
 3. `cargo xtask build-release` / `cargo xtask clippy` / `cargo xtask test`
    must all be clean.
 4. Flash and confirm boot succeeds with the flash pause/resume handshake
@@ -65,3 +91,5 @@ this from CORE0 in the first place.
    this patch exists specifically to prevent a real deadlock this project
    hit, so don't skip a real hardware check here even though it's hard to
    cover with a host test (it depends on CORE0's actual IRQ being enabled).
+5. After a settings write, the `DIAG flash` line (diagnostics builds) must
+   still show `flash_timing`'s configuration, not the bootrom's.

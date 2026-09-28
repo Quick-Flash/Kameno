@@ -17,7 +17,6 @@
 //!   100 = Level finished
 
 use super::*;
-use libm::sqrtf;
 
 impl Celeste2Game {
     // ── Init ────────────────────────────────────────────────────────
@@ -1081,7 +1080,7 @@ impl Celeste2Game {
             // clamp distance
             let dx = sx - last_x;
             let dy = sy - last_y;
-            let dist = sqrtf(dx * dx + dy * dy);
+            let dist = supren_math::sqrt(dx * dx + dy * dy);
             if dist > 1.5 {
                 let nx = dx / dist;
                 let ny = dy / dist;

@@ -8,6 +8,8 @@
 mod audio_client;
 #[path = "../../../src/tasks/file_ops.rs"]
 mod file_ops;
+#[path = "../../../src/tasks/game_audio.rs"]
+mod game_audio;
 #[path = "../../../src/tasks/playback.rs"]
 mod playback;
 #[path = "../../../src/tasks/sd_service.rs"]

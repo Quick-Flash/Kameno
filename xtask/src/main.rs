@@ -165,10 +165,6 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
-fn extract_cryomancer_audio(root: &Path) -> Result<(), DynError> {
-    cryomancer_audio::extract(root)
-}
-
 const TASKS: &[Task] = &[
     Task {
         command: "build-debug",
@@ -291,64 +287,9 @@ const TASKS: &[Task] = &[
         handler: pre_commit,
     },
     Task {
-        command: "extract-cryomancer-audio",
-        label: "Extract Cryomancer audio assets",
-        handler: extract_cryomancer_audio,
-    },
-    Task {
-        command: "extract-fissure-blade-audio",
-        label: "Extract Fissure Blade audio assets",
-        handler: cryomancer_audio::extract_fissure_blade,
-    },
-    Task {
-        command: "extract-hot-wax-audio",
-        label: "Extract Hot Wax audio assets",
-        handler: cryomancer_audio::extract_hot_wax,
-    },
-    Task {
-        command: "extract-just-one-boss-audio",
-        label: "Extract Just One Boss audio assets",
-        handler: cryomancer_audio::extract_just_one_boss,
-    },
-    Task {
-        command: "extract-cursed-flail-audio",
-        label: "Extract Cursed Flail audio assets",
-        handler: cryomancer_audio::extract_cursed_flail,
-    },
-    Task {
-        command: "extract-picozelda-audio",
-        label: "Extract PicoZelda audio assets",
-        handler: cryomancer_audio::extract_picozelda,
-    },
-    Task {
-        command: "extract-blood-moon-audio",
-        label: "Extract Blood Moon audio assets",
-        handler: cryomancer_audio::extract_blood_moon,
-    },
-    Task {
-        command: "extract-2048-audio",
-        label: "Extract 2048 audio assets",
-        handler: cryomancer_audio::extract_pico2048,
-    },
-    Task {
-        command: "extract-pico-checkmate-audio",
-        label: "Extract Pico Checkmate audio assets",
-        handler: cryomancer_audio::extract_pico_checkmate,
-    },
-    Task {
-        command: "extract-celeste2-audio",
-        label: "Extract Celeste 2 audio assets",
-        handler: cryomancer_audio::extract_celeste2,
-    },
-    Task {
-        command: "extract-celeste-audio",
-        label: "Extract Celeste audio assets",
-        handler: cryomancer_audio::extract_celeste,
-    },
-    Task {
-        command: "extract-arduventure-audio",
-        label: "Extract Arduventure audio scores",
-        handler: cryomancer_audio::extract_arduventure,
+        command: "extract-game-audio",
+        label: "Extract all game audio assets",
+        handler: cryomancer_audio::extract_all,
     },
 ];
 

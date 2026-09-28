@@ -27,7 +27,6 @@ use crate::platform::rp2350::{
 use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
 use crate::tasks::audio::{audio_playback_task, audio_sd_client_task, split_audio_pool};
 use crate::tasks::display::display_task;
-use crate::tasks::main_loop_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::rm2::rm2_bluetooth_task;
@@ -156,7 +155,6 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
                     rm2.cs
                 )
             },
-            { name = "MAIN_LOOP", task = main_loop_task() },
         ]
     );
 
@@ -166,6 +164,8 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
         core1,
         unsafe { &mut *core::ptr::addr_of_mut!(SUPREN_CORE1_STACK) },
         move || {
+            #[cfg(feature = "diagnostics")]
+            task_runtime::perf::enable_cycle_counter();
             let sampler = init_adc(adc.adc, adc.dma, adc.pin26, adc.pin27, adc.pin28, adc.pin29);
             embassy_rp::interrupt::SWI_IRQ_0.set_priority(embassy_rp::interrupt::Priority::P1);
             let adc_spawner = ADC_EXECUTOR.start(embassy_rp::interrupt::SWI_IRQ_0);

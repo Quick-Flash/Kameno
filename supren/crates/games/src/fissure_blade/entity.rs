@@ -65,7 +65,7 @@ pub mod layer {
 /// hit by any real call site, since every caller passes a direction that
 /// came from at least one nonzero component).
 pub fn clamp_vec_to_length(x: f32, y: f32, target_length: f32) -> (f32, f32) {
-    let magnitude = libm::sqrtf(x * x + y * y);
+    let magnitude = supren_math::sqrt(x * x + y * y);
     if magnitude == 0.0 {
         return (0.0, 0.0);
     }

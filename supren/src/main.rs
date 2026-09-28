@@ -85,6 +85,9 @@ async fn main(spawner: Spawner) {
     config.clocks.core_voltage = boot_config::core_voltage_enum(&boot_cfg);
 
     let p = embassy_rp::init(config);
+    platform::flash_timing::apply();
+    #[cfg(feature = "diagnostics")]
+    task_runtime::perf::enable_cycle_counter();
 
     match boot_cfg.boot_mode() {
         BootMode::MassStorage => {

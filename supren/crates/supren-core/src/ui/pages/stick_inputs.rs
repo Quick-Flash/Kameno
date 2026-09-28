@@ -152,6 +152,7 @@ impl Trail {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,

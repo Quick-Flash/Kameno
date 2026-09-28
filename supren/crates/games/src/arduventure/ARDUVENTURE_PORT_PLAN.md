@@ -433,7 +433,7 @@ missed.
 - `_BV(n)` → `1u8 << n`
 
 ### 7.6  Sound
-`cargo xtask extract-arduventure-audio` extracts all nine original scores from
+`cargo xtask extract-game-audio` extracts all nine original scores from
 `FOSS-games-source/in-progress/ID-46-Arduventure-master/ARDU_AB/songs.h`.
 Generated score bytes total 855 bytes and remain in flash; no PCM asset buffers.
 

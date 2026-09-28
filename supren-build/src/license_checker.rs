@@ -78,7 +78,13 @@ fn should_skip(path: &Path) -> bool {
     path.components().any(|c| {
         matches!(
             c.as_os_str().to_str(),
-            Some("target") | Some(".git") | Some(".cargo") | Some("out") | Some("build")
+            Some("target")
+                | Some(".git")
+                | Some(".cargo")
+                | Some("out")
+                | Some("build")
+                // Third-party crates keep their upstream licenses.
+                | Some("vendor")
         )
     })
 }
@@ -109,6 +115,13 @@ mod tests {
     fn test_should_skip_build_dir() {
         assert!(should_skip(&PathBuf::from("target/debug/build/foo")));
         assert!(should_skip(&PathBuf::from("out/artifacts")));
+    }
+
+    #[test]
+    fn test_should_skip_vendored_crates() {
+        assert!(should_skip(&PathBuf::from(
+            "vendor/embassy-rp/src/flash.rs"
+        )));
     }
 
     #[test]

@@ -7103,16 +7103,17 @@ dependencies = [
  "enum-iterator",
  "heapless 0.9.3",
  "lcd-async",
- "libm",
  "matrix-gui",
  "multi-mono-font",
  "postcard",
  "serde",
  "static_cell",
  "supren-games",
+ "supren-math",
  "supren-protocol",
  "supren-render",
  "supren-settings-macros",
+ "task-runtime",
 ]
 
 [[package]]
@@ -7128,6 +7129,7 @@ dependencies = [
  "postcard",
  "serde",
  "supren-games-macros",
+ "supren-math",
  "supren-render",
 ]
 
@@ -7159,6 +7161,10 @@ dependencies = [
  "ui",
  "wav-header",
 ]
+
+[[package]]
+name = "supren-math"
+version = "0.1.0"
 
 [[package]]
 name = "supren-protocol"

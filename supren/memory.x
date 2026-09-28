@@ -63,6 +63,24 @@ SECTIONS {
     } > FLASH
 } INSERT BEFORE .data;
 
+SECTIONS {
+    .perf_zones : ALIGN(4)
+    {
+        __start___perf_zones = .;
+        KEEP(*(.perf_zones))
+        __stop___perf_zones = .;
+    } > FLASH
+} INSERT BEFORE .data;
+
+SECTIONS {
+    .perf_stats : ALIGN(4)
+    {
+        __start___perf_stats = .;
+        KEEP(*(.perf_stats))
+        __stop___perf_stats = .;
+    } > FLASH
+} INSERT BEFORE .data;
+
 /* SRAM8 - dedicated bank for core 0 */
 SECTIONS {
     .sram8 : ALIGN(4)

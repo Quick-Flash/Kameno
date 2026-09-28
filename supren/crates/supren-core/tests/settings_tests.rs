@@ -3,25 +3,27 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use supren_core::settings::{
-    _SelectionState, AppCache, GlobalSettings, PROFILE_COUNTER_SETTING_ID, PROFILE_NAME_SETTING_ID,
-    Profile, all_setting_descriptors, apply_global_settings_setting, apply_profiles_setting,
-    dispatch_get, dispatch_get_default, find_setting_descriptor, validate_setting,
+    _SelectionState, AppCache, GLOBAL_SETTINGS_VOLUME_SETTING_ID, GlobalSettings,
+    PROFILE_NAME_SETTING_ID, Profile, all_setting_descriptors, apply_global_settings_setting,
+    apply_profiles_setting, dispatch_get, dispatch_get_default, find_setting_descriptor,
+    validate_setting,
 };
 use supren_protocol::storage::entity_key;
 use supren_protocol::{EntityValue, ProtocolSettings};
 
-// GlobalSettings: version, auto_save_interval, target_fps, volume, backlight,
-//                 startup_time_ms, animation_time_ms, overclock_preset
-//                 = 8 fields
+// GlobalSettings: version, target_fps, volume, backlight, startup_time_ms,
+//                 animation_time_ms, overclock_preset = 7 fields
 // active_profile/profiles index now lives in _SelectionState (auto-generated).
-const GS_COUNT: usize = 8;
-// Profile: name, counter, four trim offsets = 6 fields
-const PROFILE_COUNT: usize = 6;
+const GS_COUNT: usize = 7;
+// Profile: name, four trim offsets = 5 fields
+const PROFILE_COUNT: usize = 5;
 // _SelectionState: profiles = 1 field
 const SELECTION_COUNT: usize = 1;
 
 // Profile IDs start immediately after GlobalSettings
-// GS_COUNT+1=name, GS_COUNT+2=counter
+// GS_COUNT+1=name, GS_COUNT+2..=GS_COUNT+5=trim offsets (roll first)
+const VOLUME: u16 = GLOBAL_SETTINGS_VOLUME_SETTING_ID;
+const TRIM_ROLL: u16 = PROFILE_NAME_SETTING_ID + 1;
 
 #[test]
 fn test_settings_validation() {
@@ -86,7 +88,7 @@ fn test_descriptors() {
     assert_eq!(gs_descs.len(), GS_COUNT);
     assert_eq!(gs_descs[0].id, 1);
     assert_eq!(gs_descs[0].name, "version");
-    assert_eq!(gs_descs[3].name, "volume"); // volume is now 4th field (index 3)
+    assert_eq!(gs_descs[2].name, "volume");
 
     let p_descs = Profile::settings();
     assert_eq!(p_descs.len(), PROFILE_COUNT);
@@ -102,8 +104,7 @@ fn test_descriptors() {
 fn test_dispatch_get_volume() {
     let cache = AppCache::default();
     assert!(dispatch_get(1, &cache).is_some());
-    // ID 4 = volume (u8 = 25), shifted by removal of active_profile from GlobalSettings
-    let val = dispatch_get(4, &cache).unwrap();
+    let val = dispatch_get(VOLUME, &cache).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 25);
     } else {
@@ -113,9 +114,9 @@ fn test_dispatch_get_volume() {
 
 #[test]
 fn test_validate_setting() {
-    // ID 4 = volume (0..=100)
-    assert!(validate_setting(4, &[100u8]).is_ok());
-    assert!(validate_setting(4, &[101u8]).is_err());
+    // volume (0..=100)
+    assert!(validate_setting(VOLUME, &[100u8]).is_ok());
+    assert!(validate_setting(VOLUME, &[101u8]).is_err());
     // version (id=1, readonly)
     assert!(validate_setting(1, &[0u8, 0u8]).is_err());
 }
@@ -144,7 +145,7 @@ fn test_partial_eq_generated() {
     assert_eq!(a, b);
 
     let mut c = Profile::default();
-    c.counter = 1;
+    c.trim_offsets.roll = 1;
     assert_ne!(a, c);
 }
 
@@ -163,52 +164,56 @@ fn test_global_settings_partial_eq() {
 fn test_apply_global_settings_setting() {
     let mut gs = GlobalSettings::default();
 
-    // ID 4 = volume (u8, default=25, max=100)
-    assert!(apply_global_settings_setting(4, &[50u8], &mut gs));
+    // volume (u8, default=25, max=100)
+    assert!(apply_global_settings_setting(VOLUME, &[50u8], &mut gs));
     assert_eq!(gs.volume, 50);
 
     // Readonly field (id=1=version) must fail
     assert!(!apply_global_settings_setting(1, &[2u8, 0u8], &mut gs));
 
     // Out-of-range (volume max=100) must fail
-    assert!(!apply_global_settings_setting(4, &[101u8], &mut gs));
+    assert!(!apply_global_settings_setting(VOLUME, &[101u8], &mut gs));
 
-    // Wrong group (Profile id=10=counter) must fail
-    assert!(!apply_global_settings_setting(10, &[200u8], &mut gs));
+    // Wrong group (Profile trim roll) must fail
+    assert!(!apply_global_settings_setting(
+        TRIM_ROLL,
+        &[10u8, 0u8],
+        &mut gs
+    ));
 }
 
 #[test]
 fn test_apply_profiles_setting() {
     let mut profile = Profile::default();
 
-    // ID 10 = counter (u32, default=0, range 0..=4294967295)
+    // trim roll (i16, default=0, range -100..=100)
     assert!(apply_profiles_setting(
-        PROFILE_COUNTER_SETTING_ID,
-        &42u32.to_le_bytes(),
+        TRIM_ROLL,
+        &42i16.to_le_bytes(),
         &mut profile
     ));
-    assert_eq!(profile.counter, 42);
+    assert_eq!(profile.trim_offsets.roll, 42);
 
-    // Wrong group (GlobalSettings id=4=volume) must fail
-    assert!(!apply_profiles_setting(4, &[50u8], &mut profile));
+    // Wrong group (GlobalSettings volume) must fail
+    assert!(!apply_profiles_setting(VOLUME, &[50u8], &mut profile));
 }
 
 #[test]
 fn test_dispatch_get_default() {
-    // ID 4 = volume, default=25
-    let val = dispatch_get_default(4).unwrap();
+    // volume, default=25
+    let val = dispatch_get_default(VOLUME).unwrap();
     if let EntityValue::U8(v) = val {
         assert_eq!(v, 25);
     } else {
         panic!("expected U8");
     }
 
-    // ID 10 = counter, default=0
-    let val = dispatch_get_default(PROFILE_COUNTER_SETTING_ID).unwrap();
-    if let EntityValue::U32(v) = val {
+    // trim roll, default=0
+    let val = dispatch_get_default(TRIM_ROLL).unwrap();
+    if let EntityValue::I16(v) = val {
         assert_eq!(v, 0);
     } else {
-        panic!("expected U32");
+        panic!("expected I16");
     }
 }
 

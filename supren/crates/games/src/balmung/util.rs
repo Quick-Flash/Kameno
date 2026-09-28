@@ -6,7 +6,7 @@
 //! verbatim port of `balmung.lua`'s top-level utility functions
 //! (balmung.lua:52-95).
 
-use libm::{atan2f, ceilf, cosf, floorf, sinf, sqrtf};
+use libm::{atan2f, ceilf, cosf, floorf, sinf};
 
 /// 8-direction unit-vector components, indexed by the same `dir: u8`
 /// (0-7) every `Mob`/`Projectile` uses. *Not* true trigonometric
@@ -150,7 +150,7 @@ pub fn sin(radians: f32) -> f32 {
 }
 
 pub fn sqrt(x: f32) -> f32 {
-    sqrtf(x)
+    supren_math::sqrt(x)
 }
 
 /// Lua's `math.atan(y, x)` (real, continuous `atan2` — Lua 5.3+'s

@@ -9,7 +9,7 @@ supren-games = { path = "../games" }
 supren-protocol = { path = "../supren-protocol" }
 supren-settings-macros = { path = "../supren-settings-macros" }
 supren-render = { path = "../render-engine" }
-libm = "0.2"
+supren-math = { path = "../supren-math" }
 
 embassy-time = { workspace = true }
 embedded-io-async = "0.7.0"
@@ -26,6 +26,8 @@ serde = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]
+# tests/audio_service.rs compiles firmware sources that use its perf macros.
+task-runtime = { path = "../task-runtime" }
 embassy-sync = { workspace = true }
 embassy-futures = "0.1.2"
 critical-section = { workspace = true, features = ["std"] }

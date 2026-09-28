@@ -181,7 +181,7 @@ pub fn damage(this: &mut Entity, hit_x: f32, hit_y: f32, hit_lv: i32) {
 
 /// `dist(x1,y1,x2,y2)` (`blood_moon.p8:290-294`).
 pub fn dist(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
-    libm::sqrtf((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+    supren_math::sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
 }
 
 /// `EntityTyp` values that can be damage sources — used by callers

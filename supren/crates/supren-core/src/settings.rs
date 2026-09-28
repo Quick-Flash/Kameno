@@ -40,7 +40,6 @@ define_settings! {
     pub struct GlobalSettings {
         #[readonly]
         version: u16 = VERSION,
-        auto_save_interval: u8 = 250 in 1..=250,
         target_fps: u16 = 60 in 60..=120,
         volume: u8 = 25 in 0..=100,
         backlight: u8 = 80 in 5..=100,
@@ -51,7 +50,6 @@ define_settings! {
 
     pub struct Profile {
         name: [u8; 16] = "",
-        counter: u32 = 0 in 0..=4294967295,
         trim_offsets: TrimOffsets {
             roll: i16 = 0 in -100..=100,
             pitch: i16 = 0 in -100..=100,

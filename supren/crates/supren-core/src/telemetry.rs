@@ -5,7 +5,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub struct SystemTelemetry {
-    pub uptime_ms: AtomicU32,
+    /// Display frames rendered since boot.
     pub frame_count: AtomicU32,
     /// Core 0 total CPU load, scaled ×10 (0–1000 = 0.0–100.0 %).
     pub cpu0_load_x10: AtomicU32,
@@ -21,7 +21,6 @@ pub struct SystemTelemetry {
 impl SystemTelemetry {
     pub const fn new() -> Self {
         Self {
-            uptime_ms: AtomicU32::new(0),
             frame_count: AtomicU32::new(0),
             cpu0_load_x10: AtomicU32::new(0),
             cpu1_load_x10: AtomicU32::new(0),
@@ -31,11 +30,15 @@ impl SystemTelemetry {
     }
 
     pub fn uptime_ms(&self) -> u32 {
-        self.uptime_ms.load(Ordering::Relaxed)
+        (embassy_time::Instant::now().as_millis() & 0xFFFF_FFFF) as u32
     }
 
     pub fn frame_count(&self) -> u32 {
         self.frame_count.load(Ordering::Relaxed)
+    }
+
+    pub fn count_frame(&self) {
+        self.frame_count.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn cpu0_load_x10(&self) -> u32 {
@@ -89,9 +92,3 @@ impl Default for SystemTelemetry {
 }
 
 pub static SYSTEM_TELEMETRY: SystemTelemetry = SystemTelemetry::new();
-
-pub fn update_system_telemetry() {
-    let uptime = (embassy_time::Instant::now().as_millis() & 0xFFFF_FFFF) as u32;
-    SYSTEM_TELEMETRY.uptime_ms.store(uptime, Ordering::Relaxed);
-    SYSTEM_TELEMETRY.frame_count.fetch_add(1, Ordering::Relaxed);
-}

@@ -15,6 +15,28 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
         env!("SUPREN_BUILD_OPT"),
         embassy_rp::clocks::clk_sys_freq()
     );
+    // Live flash (QMI window 0) read setup; see platform::flash_timing.
+    // Flash SCK = clk_sys / clkdiv.
+    let qmi = embassy_rp::pac::QMI.mem(0);
+    let timing = qmi.timing().read();
+    let clkdiv = timing.clkdiv();
+    defmt::info!(
+        "DIAG flash seq={} applied={} rxdelay_pass={=u8:#010b} clkdiv={} rxdelay={} cooldown={} flash_hz={} timing={=u32:#010x} rfmt={=u32:#010x} rcmd={=u32:#010x}",
+        seq,
+        match crate::platform::flash_timing::STATUS.load(core::sync::atomic::Ordering::Relaxed) {
+            crate::platform::flash_timing::KEPT => "kept",
+            crate::platform::flash_timing::REVERTED => "reverted",
+            _ => "no",
+        },
+        crate::platform::flash_timing::RXDELAY_PASSES.load(core::sync::atomic::Ordering::Relaxed),
+        clkdiv,
+        timing.rxdelay(),
+        timing.cooldown(),
+        embassy_rp::clocks::clk_sys_freq() / u32::from(clkdiv.max(1)),
+        timing.0,
+        qmi.rfmt().read().0,
+        qmi.rcmd().read().0
+    );
     let audio = crate::tasks::audio::audio_health_stats();
     defmt::info!(
         "DIAG health seq={} audio_underruns_total={} dma_stop_delays_total={} adc_overruns_total={} adc_stale_total={} adc_handoff_drops_total={} playback_protocol_violations_total={}",
@@ -32,4 +54,10 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
         seq,
         crate::defmt_transport::dropped_frames()
     );
+}
+
+/// Converts perf-zone cycle counts to time in the report.
+#[unsafe(no_mangle)]
+pub extern "Rust" fn __supren_diag_cycles_per_us() -> u32 {
+    embassy_rp::clocks::clk_sys_freq() / 1_000_000
 }

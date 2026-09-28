@@ -697,6 +697,10 @@ mod ram_helpers {
     #[cfg(feature = "_rp235x")]
     unsafe fn write_flash_inner(addr: u32, len: u32, data: Option<&[u8]>, ptrs: *const FlashFunctionPointers) {
         let data = data.map(|d| d.as_ptr()).unwrap_or(core::ptr::null());
+        // SUPREN PATCH: the bootrom's flash_enter_cmd_xip below installs its
+        // own generic XIP read setup, discarding whatever the firmware had
+        // configured. Save it here and reinstall it afterwards.
+        let xip_read = super::XipReadConfig::current();
         ((*ptrs).connect_internal_flash)();
         ((*ptrs).flash_exit_xip)();
         if (*ptrs).flash_range_erase.is_some() {
@@ -707,6 +711,7 @@ mod ram_helpers {
         }
         ((*ptrs).flash_flush_cache)();
         ((*ptrs).flash_enter_cmd_xip)();
+        super::apply_xip_read_config(xip_read);
     }
 
     #[repr(C)]
@@ -930,6 +935,128 @@ mod ram_helpers {
             clobber_abi("C"),
         );
     }
+}
+
+// SUPREN PATCH: XIP read configuration (QMI window 0) that survives flash
+// operations — see `write_flash_inner` and SUPREN_PATCHES.md.
+
+/// QMI window-0 read configuration: `M0_TIMING`, `M0_RFMT`, `M0_RCMD`.
+#[cfg(feature = "_rp235x")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XipReadConfig {
+    /// `M0_TIMING`: clock divider, sample delay, chip-select timing.
+    pub timing: u32,
+    /// `M0_RFMT`: bus width and length of each read transfer phase.
+    pub rfmt: u32,
+    /// `M0_RCMD`: command prefix (bits 7:0) and suffix/mode bits (15:8).
+    pub rcmd: u32,
+}
+
+#[cfg(feature = "_rp235x")]
+impl XipReadConfig {
+    /// The configuration currently installed.
+    #[inline(always)]
+    pub fn current() -> Self {
+        let m0 = pac::QMI.mem(0);
+        Self {
+            timing: m0.timing().read().0,
+            rfmt: m0.rfmt().read().0,
+            rcmd: m0.rcmd().read().0,
+        }
+    }
+}
+
+/// `M0_RFMT.PREFIX_LEN`: set = command byte sent on every read. Clear =
+/// continuous-read mode (the flash stays in read mode between bursts).
+#[cfg(feature = "_rp235x")]
+const RFMT_PREFIX_LEN_8: u32 = 1 << 12;
+
+/// Installs `cfg`. A config without a command prefix (continuous-read
+/// mode) is entered by first issuing one read with the prefix, which puts
+/// the flash into continuous mode via the mode bits in `rcmd`'s suffix.
+/// If the flash is already in continuous mode, one read with mode bits
+/// `0x00` takes it out first.
+///
+/// # Safety
+/// Nothing may access flash while this runs: interrupts disabled, the
+/// other core paused, and no DMA reading flash (see [`in_ram`]).
+#[cfg(feature = "_rp235x")]
+#[inline(never)]
+#[unsafe(link_section = ".data.ram_func")]
+unsafe fn apply_xip_read_config(cfg: XipReadConfig) {
+    let m0 = pac::QMI.mem(0);
+    let timing = m0.timing().as_ptr() as *mut u32;
+    let rfmt = m0.rfmt().as_ptr() as *mut u32;
+    let rcmd = m0.rcmd().as_ptr() as *mut u32;
+    unsafe {
+        if core::ptr::read_volatile(rfmt) & RFMT_PREFIX_LEN_8 == 0 {
+            let prefix = core::ptr::read_volatile(rcmd) & 0xff;
+            core::ptr::write_volatile(rcmd, prefix);
+            core::ptr::read_volatile(0x1400_0000 as *const u32);
+        }
+        core::ptr::write_volatile(timing, cfg.timing);
+        core::ptr::write_volatile(rcmd, cfg.rcmd);
+        if cfg.rfmt & RFMT_PREFIX_LEN_8 == 0 {
+            core::ptr::write_volatile(rfmt, cfg.rfmt | RFMT_PREFIX_LEN_8);
+            // Uncached read: forces one real transfer with the prefix.
+            core::ptr::read_volatile(0x1400_0000 as *const u32);
+        }
+        core::ptr::write_volatile(rfmt, cfg.rfmt);
+        // Inline, not cortex_m::asm: those may call helpers in flash.
+        core::arch::asm!("dsb", "isb", options(nostack, preserves_flags));
+    }
+}
+
+/// Installs `cfg` as the XIP read configuration, pausing CORE1 and waiting
+/// out any flash DMA while it changes. Flash writes through [`Flash`]
+/// preserve it. Must be called from CORE0.
+#[cfg(feature = "_rp235x")]
+pub fn set_xip_read_config(cfg: XipReadConfig) -> Result<(), Error> {
+    unsafe { in_ram(|| apply_xip_read_config(cfg)) }
+}
+
+/// Checksums the first `words` words of flash through the uncached alias.
+#[cfg(feature = "_rp235x")]
+#[inline(always)]
+unsafe fn flash_checksum(words: usize) -> u32 {
+    let base = 0x1400_0000 as *const u32;
+    let mut sum = 0u32;
+    for i in 0..words {
+        sum = sum.rotate_left(5) ^ unsafe { core::ptr::read_volatile(base.add(i)) };
+    }
+    sum
+}
+
+/// Applies `cfg` only if flash reads back identically under it; otherwise
+/// reinstates the previous config before any code runs from flash again.
+///
+/// # Safety
+/// Same as [`apply_xip_read_config`].
+#[cfg(feature = "_rp235x")]
+#[inline(never)]
+#[unsafe(link_section = ".data.ram_func")]
+unsafe fn apply_xip_read_config_verified(cfg: XipReadConfig, words: usize) -> bool {
+    let previous = XipReadConfig::current();
+    unsafe {
+        let expected = flash_checksum(words);
+        apply_xip_read_config(cfg);
+        if flash_checksum(words) == expected {
+            return true;
+        }
+        apply_xip_read_config(previous);
+    }
+    false
+}
+
+/// Like [`set_xip_read_config`], for configs that may not read reliably
+/// (e.g. a flash clock above the part's rating): checksums the first
+/// `check_bytes` of flash before and after, and keeps `cfg` only if they
+/// match. Returns whether `cfg` was kept.
+#[cfg(feature = "_rp235x")]
+pub fn try_xip_read_config(cfg: XipReadConfig, check_bytes: usize) -> Result<bool, Error> {
+    let mut kept = false;
+    unsafe { in_ram(|| kept = apply_xip_read_config_verified(cfg, check_bytes / 4))? };
+    Ok(kept)
 }
 
 /// Make sure to uphold the contract points with rp2040-flash.

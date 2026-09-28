@@ -186,6 +186,7 @@ async fn audio_playback_task_impl(
                                 .await;
                         } else {
                             AUDIO_UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+                            task_runtime::perf_value!("audio_underruns", 1);
                         }
                         stop_i2s(&mut i2s, handle).await;
                         clear_ring();
@@ -262,11 +263,14 @@ async fn audio_playback_task_impl(
                     // never reaches the half-ring mark that would call
                     // `start()` at all — silently wedging playback with no
                     // stall ever detected (`started` never flips true).
-                    let read_position = if started {
-                        i2s.read_position(ring_base, I2S_RING_WORDS)
-                    } else {
-                        0
-                    };
+                    //
+                    // Once started, measure free space from the position this
+                    // tick's underrun check recorded, not a fresh read. Filling
+                    // up to a fresher position lets `write_position` land exactly
+                    // on `last_read_position` (the DMA moved one word between the
+                    // two reads), which the next check cannot tell from an empty
+                    // ring: a false underrun that stops and rebuffers playback.
+                    let read_position = if started { last_read_position } else { 0 };
                     let used = write_position.wrapping_sub(read_position) & (I2S_RING_WORDS - 1);
                     let free = I2S_RING_WORDS - used - 1;
                     let remaining = chunk.frames - pending_offset;
@@ -302,6 +306,20 @@ async fn audio_playback_task_impl(
                     {
                         audio.release(finished);
                     }
+                }
+
+                // Audio buffered ahead of the DMA after this refill; the
+                // window minimum is the low-water mark before an underrun.
+                if started {
+                    task_runtime::perf_value!(
+                        "audio_ring_frames",
+                        write_position.wrapping_sub(i2s.read_position(ring_base, I2S_RING_WORDS))
+                            & (I2S_RING_WORDS - 1)
+                    );
+                    task_runtime::perf_value!(
+                        "audio_ready_chunks",
+                        audio.ready_len() + usize::from(pending.is_some())
+                    );
                 }
             }
         );

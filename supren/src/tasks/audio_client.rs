@@ -54,18 +54,12 @@ impl AudioChunk {
 // shared spinlock, which cost more than the eliminated copy saved. This
 // mirrors sd_service.rs's PLAYBACK_REQUESTS/REPLIES rings, which pay no lock
 // cost at all for the payload, only for the AtomicWaker wake/register.
-// Was 2 (~11.6ms of buffered audio ahead of the I2S DMA ring, itself another
-// ~11.6ms deep) — thin margin against any stall on the strictly-lockstep
-// SdPlaybackRequest::Read round trip. sd_card_task services that request
-// from the same single-threaded, unprioritized queue as FileOpRequest
-// (USB/GUI file browsing) and MUSIC_LIST_QUEUE (shuffle's full-directory
-// scan in pick_random_music_track) — either one running concurrently with
-// playback can delay the next Read past this pool's old margin, and
-// audio_underruns_total climbed in every DIAG capture taken this session,
-// including idle ones. Doubling the buffered depth doesn't fix a sustained
-// throughput shortfall, but it does absorb the transient stalls this
-// sharing can cause, at a small, fixed RAM cost (2 more ~1KB chunks).
-const AUDIO_POOL_SLOTS: usize = 4;
+// Chunks buffered ahead of the I2S DMA ring. Measured SD read round trips
+// (`sd_read_rtt`) stay under ~2.5 ms, well inside one chunk. An earlier 4-slot
+// pool was sized for underruns that turned out to be a false detection in
+// audio.rs, not SD stalls. Watch `audio_ready_chunks` and `sd_file_op` in
+// diagnostics builds if file browsing during playback ever glitches.
+const AUDIO_POOL_SLOTS: usize = 2;
 // Usable capacity of heapless::spsc::Queue<T, N> is N-1. Both rings need to
 // hold up to AUDIO_POOL_SLOTS items: at most one slot is ever held mid-fill
 // by the producer (never two at once), so `ready` can hold the rest; `free`
@@ -176,6 +170,12 @@ impl AudioConsumer {
         self.ready.dequeue().map(PooledChunk)
     }
 
+    /// Chunks decoded and waiting to be played.
+    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+    pub fn ready_len(&self) -> usize {
+        self.ready.len()
+    }
+
     /// Never actually full: mirror of `AudioProducer::publish`'s reasoning.
     pub fn release(&mut self, chunk: PooledChunk) {
         let _ = self.free.enqueue(chunk.0);
@@ -240,6 +240,7 @@ async fn open_track(
         return None;
     }
     requests.send(SdPlaybackRequest::Open { path, path_len });
+    task_runtime::perf_span!("sd_open_rtt");
     match replies.receive().await {
         SdPlaybackReply::Opened {
             channels: channels @ (1 | 2),
@@ -388,14 +389,23 @@ pub async fn run(
             continue;
         };
         requests.send(SdPlaybackRequest::Read);
-        match replies.receive().await {
+        let reply = {
+            // Request to reply, including time queued behind file ops.
+            task_runtime::perf_span!("sd_read_rtt");
+            replies.receive().await
+        };
+        match reply {
             SdPlaybackReply::Data { bytes, end, data }
                 if bytes <= data.len()
                     && bytes % (channels_count as usize * 2) == 0
                     && (bytes > 0 || end) =>
             {
                 if bytes > 0 {
-                    let mut slot = audio.acquire().await;
+                    // Long waits here are good: the pool is full.
+                    let mut slot = {
+                        task_runtime::perf_span!("audio_pool_wait");
+                        audio.acquire().await
+                    };
                     let chunk = slot.chunk_mut();
                     chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
                     let level = volume();

@@ -6,7 +6,7 @@
 //! ccleste's float-mode path. These must match the original's behaviour
 //! exactly (modulo, sin, rng) to keep gameplay 1:1.
 
-use libm::{atan2f, fabsf, floorf, fmaxf, fminf, fmodf, sinf, sqrtf};
+use libm::{atan2f, fabsf, floorf, fmaxf, fminf, fmodf, sinf};
 
 // ── PICO-8 RNG (decomp'd) ──────────────────────────────────────────────
 
@@ -134,7 +134,7 @@ pub fn p8_modulo(a: f32, b: f32) -> f32 {
 /// `pico8 sqrt(x)` — 0 for negative input, matching real PICO-8 (no NaN).
 #[inline]
 pub fn p8_sqrt(x: f32) -> f32 {
-    if x < 0.0 { 0.0 } else { sqrtf(x) }
+    if x < 0.0 { 0.0 } else { supren_math::sqrt(x) }
 }
 
 /// `pico8 atan2(dx, dy)` — angle to point `(dx, dy)` in turns `[0, 1)`,

@@ -7,6 +7,7 @@ members = [
     "supren/crates/games",
     "supren/crates/supren-core",
     "supren/crates/task-runtime",
+    "supren/crates/supren-math",
     "supren/crates/supren-protocol",
     "supren/crates/supren-settings-macros",
     "supren/crates/supren-games-macros",

@@ -27,13 +27,15 @@
 //! `GlyphReader`, doing real per-frame bit-level RLE decoding), decoded
 //! from scratch on every single draw regardless of whether that exact
 //! glyph was just decoded last frame. This cache stores the *coverage* —
-//! a list of `(dx, dy)` ink-pixel offsets relative to a glyph's own
-//! baseline-anchor — keyed by `(font_id, char)`, with no color and no
-//! background in the key at all: color is applied uniformly at draw
-//! time (any color can reuse the same coverage shape), and background
-//! is never touched (only ink pixels are ever pushed as commands, same
-//! as the uncached path). A cache hit skips the RLE decode entirely and
-//! replaces it with iterating a short list of precomputed offsets.
+//! each glyph's ink as row bitmasks relative to its baseline anchor —
+//! indexed by `(font_id, char)`, with no color and no background at all:
+//! color is applied uniformly at draw time, and background is never
+//! touched (only ink pixels are written, same as the uncached path).
+//!
+//! It holds every printable ASCII glyph of every font (no eviction). An
+//! earlier 32-slot round-robin version thrashed: the nav menu alone needs
+//! 64 glyphs per frame while scrolling, so nearly every lookup missed and
+//! paid the ~53 µs RLE decode.
 
 use embedded_graphics::Drawable;
 use embedded_graphics::draw_target::DrawTarget;
@@ -45,127 +47,121 @@ use multi_mono_font::{MultiMonoFontList, MultiMonoTextStyle};
 use crate::command::DrawCommand;
 use crate::draw_target::CommandSink;
 
-/// Identifies one glyph shape: a caller-assigned small id for which font
-/// list is in use (this crate has no visibility into `multi_mono_font`
-/// font identity beyond the type itself, so callers pick their own
-/// stable ids — e.g. `common`'s `FONT_SMALL_ID`/`FONT_LARGE_ID`) plus
-/// the character itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GlyphKey {
-    pub font_id: u8,
-    pub ch: char,
-}
-
-/// The reference anchor a cache-miss glyph is rendered at to capture its
-/// ink offsets — chosen with enough clearance that no real font's ascent,
+/// The reference anchor a glyph is rendered at to capture its ink
+/// offsets — chosen with enough clearance that no real font's ascent,
 /// descent, or left bearing pushes an ink pixel negative (every font
 /// actually used in this codebase is well under 32px in any direction).
 const REF_ORIGIN: Point = Point::new(32, 32);
-/// Scratch canvas size for the one-glyph miss-resolution render —
-/// unrelated to the real screen, just large enough to safely contain one
-/// glyph cell around `REF_ORIGIN` with margin.
+/// Scratch canvas size for the one-glyph decode — unrelated to the real
+/// screen, just large enough to safely contain one glyph cell around
+/// `REF_ORIGIN` with margin.
 const SCRATCH_SIZE: u32 = 64;
 
-/// A fixed-capacity, direct-mapped (linear-scan) cache of `SLOTS` glyph
-/// coverage entries, each up to `MAX_INK` ink-pixel offsets. Eviction is
-/// round-robin once full, same reasoning as `PatchCache` (Sections 8-9):
-/// at this scale, true LRU bookkeeping isn't obviously worth its cost.
-///
-/// Sizing discipline (same as `PatchCache`'s own module doc, for the same
-/// reason — Section 3's two crashes): start small, grow in small
-/// verified increments. `MAX_INK` must cover the largest measured ink count
-/// among the caller's glyphs; font cell area is a conservative upper bound —
-/// [`GlyphCache::insert`] refuses (and does not partially store) an
-/// oversized entry rather than risk silently truncating a glyph's shape.
-/// Structure-of-arrays glyph cache: the key array (`keys`) is scanned
-/// separately from the heavy offset data (`data`/`counts`), so a
-/// lookup only touches ~`SLOTS × 8` bytes instead of striding through
-/// `SLOTS × (8 + 2 × MAX_INK)` — a critical difference when `MAX_INK`
-/// is 200 (400 bytes per slot, 12.8 KB for 32 slots) and the MCU has
-/// no hardware data cache.
-pub struct GlyphCache<const SLOTS: usize, const MAX_INK: usize> {
-    keys: [Option<GlyphKey>; SLOTS],
-    data: [[(i8, i8); MAX_INK]; SLOTS],
-    counts: [u16; SLOTS],
-    next_evict: usize,
+/// Printable ASCII (`' '..='~'`): the characters the cache stores.
+const FIRST_CHAR: u32 = 0x20;
+const CHAR_COUNT: usize = 95;
+/// Largest glyph box stored (width is one `u16` row). Covers the UI's
+/// 6x10, 9x15 and 10x20 fonts.
+const MAX_ROWS: usize = 20;
+const MAX_COLS: i32 = 16;
+/// Ink pixels one glyph decode may capture. Exhaustive tests over the UI
+/// fonts measure a maximum of 68 ('M', 10x20).
+const MAX_INK: usize = 72;
+
+#[derive(Clone, Copy, PartialEq)]
+enum GlyphState {
+    Empty,
+    Ready,
+    /// Too big for the bitmap; decoded again on every draw.
+    Uncacheable,
 }
 
-impl<const SLOTS: usize, const MAX_INK: usize> GlyphCache<SLOTS, MAX_INK> {
+/// One glyph's ink as row bitmasks: bit `b` of `rows[r]` is ink at
+/// `(origin.x + left + b, origin.y + top + r)`, relative to the glyph's
+/// baseline-anchored draw origin.
+#[derive(Clone, Copy)]
+struct Glyph {
+    state: GlyphState,
+    left: i8,
+    top: i8,
+    rows: [u16; MAX_ROWS],
+}
+
+impl Glyph {
+    const EMPTY: Self = Self {
+        state: GlyphState::Empty,
+        left: 0,
+        top: 0,
+        rows: [0; MAX_ROWS],
+    };
+
+    fn from_offsets(offsets: &[(i8, i8)]) -> Self {
+        let mut glyph = Self::EMPTY;
+        glyph.state = GlyphState::Ready;
+        let Some(left) = offsets.iter().map(|o| o.0).min() else {
+            return glyph;
+        };
+        let top = offsets.iter().map(|o| o.1).min().unwrap_or(0);
+        glyph.left = left;
+        glyph.top = top;
+        for &(dx, dy) in offsets {
+            let (col, row) = (i32::from(dx - left), (dy - top) as usize);
+            if col >= MAX_COLS || row >= MAX_ROWS {
+                glyph.state = GlyphState::Uncacheable;
+                return glyph;
+            }
+            glyph.rows[row] |= 1 << col;
+        }
+        glyph
+    }
+}
+
+/// Decoded glyph bitmaps for `FONTS` fonts, indexed directly by
+/// `(font_id, char)`. Every printable ASCII glyph of every font fits, so
+/// nothing is ever evicted: each glyph is decoded once, on first use.
+/// Characters outside printable ASCII, font ids `>= FONTS`, and glyphs
+/// too big for the bitmap are decoded on every draw instead.
+pub struct GlyphCache<const FONTS: usize> {
+    glyphs: [[Glyph; CHAR_COUNT]; FONTS],
+}
+
+impl<const FONTS: usize> GlyphCache<FONTS> {
     pub const fn new() -> Self {
         Self {
-            keys: [None; SLOTS],
-            data: [[(0, 0); MAX_INK]; SLOTS],
-            counts: [0; SLOTS],
-            next_evict: 0,
+            glyphs: [[Glyph::EMPTY; CHAR_COUNT]; FONTS],
         }
     }
 
-    /// Returns the slot index for `key`, or `None` on a cache miss.
-    /// Scans only the compact `keys` array (~`SLOTS × 8` bytes).
-    #[inline]
-    pub fn find_index(&self, key: GlyphKey) -> Option<usize> {
-        self.keys.iter().position(|k| *k == Some(key))
-    }
-
-    /// Returns the cached ink offsets at `index` (returned by
-    /// [`find_index`] or [`insert`]).
-    #[inline]
-    pub fn get_by_index(&self, index: usize) -> &[(i8, i8)] {
-        &self.data[index][..self.counts[index] as usize]
-    }
-
-    /// Looks up `key`; `None` on a cache miss. Never blocks/resolves the
-    /// miss itself (same "never block rendering on a cache fill"
-    /// discipline as `PatchCache`, Section 16) — callers resolve a miss
-    /// via [`glyph_ink_offsets`] and then [`GlyphCache::insert`].
-    pub fn get(&self, key: GlyphKey) -> Option<&[(i8, i8)]> {
-        self.find_index(key).map(|i| self.get_by_index(i))
-    }
-
-    /// Inserts (or overwrites) `key`'s coverage. Returns the slot index
-    /// on success, or `None` if `offsets.len()` exceeds `MAX_INK` — this
-    /// should never happen if `MAX_INK` is sized correctly for the fonts
-    /// in use (see this type's own doc comment), but refusing beats
-    /// silently truncating a glyph's real ink shape.
-    pub fn insert(&mut self, key: GlyphKey, offsets: &[(i8, i8)]) -> Option<usize> {
-        if offsets.len() > MAX_INK {
-            return None;
+    /// Returns the glyph's bitmap, decoding it on first use, or `None` if
+    /// it can't be cached.
+    fn glyph(&mut self, font: MultiMonoFontList<'static>, font_id: u8, ch: char) -> Option<&Glyph> {
+        let index = (ch as u32).checked_sub(FIRST_CHAR)? as usize;
+        let slot = self.glyphs.get_mut(usize::from(font_id))?.get_mut(index)?;
+        if slot.state == GlyphState::Empty {
+            *slot = match glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
+                Some(offsets) => Glyph::from_offsets(&offsets),
+                None => Glyph {
+                    state: GlyphState::Uncacheable,
+                    ..Glyph::EMPTY
+                },
+            };
         }
-        let idx = if let Some(i) = self.keys.iter().position(|k| *k == Some(key)) {
-            i
-        } else if let Some(i) = self.keys.iter().position(|k| k.is_none()) {
-            i
-        } else {
-            let i = self.next_evict;
-            self.next_evict = (i + 1) % SLOTS;
-            i
+        (slot.state == GlyphState::Ready).then_some(&*slot)
+    }
+
+    /// Whether `(font_id, ch)` has a decoded bitmap.
+    pub fn is_cached(&self, font_id: u8, ch: char) -> bool {
+        let Some(index) = (ch as u32).checked_sub(FIRST_CHAR) else {
+            return false;
         };
-        self.keys[idx] = Some(key);
-        self.data[idx][..offsets.len()].copy_from_slice(offsets);
-        self.counts[idx] = offsets.len() as u16;
-        Some(idx)
-    }
-
-    pub fn clear(&mut self) {
-        self.keys = [None; SLOTS];
-        self.counts = [0; SLOTS];
-        self.next_evict = 0;
-    }
-
-    pub fn len(&self) -> usize {
-        self.keys.iter().filter(|k| k.is_some()).count()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub const fn capacity(&self) -> usize {
-        SLOTS
+        self.glyphs
+            .get(usize::from(font_id))
+            .and_then(|font| font.get(index as usize))
+            .is_some_and(|glyph| glyph.state == GlyphState::Ready)
     }
 }
 
-impl<const SLOTS: usize, const MAX_INK: usize> Default for GlyphCache<SLOTS, MAX_INK> {
+impl<const FONTS: usize> Default for GlyphCache<FONTS> {
     fn default() -> Self {
         Self::new()
     }
@@ -218,29 +214,18 @@ fn glyph_ink_offsets<const N: usize, const MAX_OUT: usize>(
 }
 
 /// Draws `text` (a fixed-advance, monospace string) into `sink`, one
-/// glyph at a time, using `cache` to skip the font's RLE decode on a
-/// repeat `(font_id, char)` — pixel-for-pixel identical to drawing the
-/// same string directly via `Text::with_alignment`, just cheaper on a
-/// cache hit. `start` is the *already alignment-resolved* baseline
-/// position of the first character (callers resolve Center/Right
-/// themselves, same contract as `common::draw_monospace_via_commands`
-/// — this fn only ever draws left-to-right from a known start column).
+/// glyph at a time, using `cache` to skip the font's RLE decode —
+/// pixel-for-pixel identical to drawing the same string directly via
+/// `Text::with_alignment`. `start` is the *already alignment-resolved*
+/// baseline position of the first character (callers resolve
+/// Center/Right themselves); this fn only draws left-to-right.
 ///
-/// On a miss that can't be resolved (see [`glyph_ink_offsets`]'s doc
-/// comment for when that happens — not expected in practice), falls back
-/// to drawing that one character directly via `Text::with_alignment`
-/// rather than dropping it, so a cache-sizing edge case degrades to
-/// "uncached for this glyph," never "missing ink."
-///
-/// Generic over any `DrawTarget<Color = Rgb565>` (not hardcoded to
-/// `CommandSink`) — every call in this codebase happens to pass a
-/// `CommandSink` (inside a `render_via_commands` closure, same as every
-/// other migrated page's text draws), but nothing here actually needs
-/// that specific type; it only ever calls the trait's own `draw_iter`.
+/// Uncacheable glyphs fall back to drawing that one character directly via
+/// `Text::with_alignment`, so they are never dropped.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const MAX_INK: usize>(
+pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const FONTS: usize>(
     sink: &mut D,
-    cache: &mut GlyphCache<SLOTS, MAX_INK>,
+    cache: &mut GlyphCache<FONTS>,
     font: MultiMonoFontList<'static>,
     font_id: u8,
     text: &str,
@@ -250,78 +235,53 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const SLOTS: usize, const 
 ) {
     for (i, ch) in text.chars().enumerate() {
         let origin = Point::new(start.x + i as i32 * char_w, start.y);
-        let key = GlyphKey { font_id, ch };
-
-        if let Some(offsets) = cache.get(key) {
-            for &(dx, dy) in offsets {
-                let _ = sink.draw_iter(core::iter::once(embedded_graphics::Pixel(
-                    Point::new(origin.x + dx as i32, origin.y + dy as i32),
-                    color,
-                )));
-            }
-            continue;
-        }
-
-        // N == MAX_INK, not some larger margin: a CommandSink capacity
-        // overflow (drop) and a MAX_OUT offsets-vec overflow both hit the
-        // exact same `None` return below — this glyph becomes
-        // unresolvable/uncached either way, observably identical. So N
-        // only ever needs to be big enough to capture up to MAX_INK real
-        // ink pixels; anything beyond that was unused stack margin
-        // (previously 512, ~7x MAX_INK here — a real contributor to this
-        // function showing up in the stack-frame report, since
-        // CommandSink<N> embeds `heapless::Vec<DrawCommand, N>` inline,
-        // not in the shared render scratch arena).
-        match glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
-            Some(offsets) => {
-                let _ = cache.insert(key, &offsets);
-                for &(dx, dy) in &offsets {
+        if let Some(glyph) = cache.glyph(font, font_id, ch) {
+            for (r, &mask) in glyph.rows.iter().enumerate() {
+                let y = origin.y + i32::from(glyph.top) + r as i32;
+                let mut bits = mask;
+                while bits != 0 {
+                    let x = origin.x + i32::from(glyph.left) + bits.trailing_zeros() as i32;
+                    bits &= bits - 1;
                     let _ = sink.draw_iter(core::iter::once(embedded_graphics::Pixel(
-                        Point::new(origin.x + dx as i32, origin.y + dy as i32),
+                        Point::new(x, y),
                         color,
                     )));
                 }
             }
-            None => {
-                let mut buf = [0u8; 4];
-                let s = ch.encode_utf8(&mut buf);
-                let style = MultiMonoTextStyle::new(font, color);
-                Text::with_alignment(s, origin, style, Alignment::Left)
-                    .draw(sink)
-                    .ok();
-            }
+            continue;
         }
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        let style = MultiMonoTextStyle::new(font, color);
+        Text::with_alignment(s, origin, style, Alignment::Left)
+            .draw(sink)
+            .ok();
     }
 }
 
 /// Draws `text` directly into a [`RawPixelBytes`] buffer, bypassing the
-/// `CommandSink`/`render_strip` pipeline entirely.  Each glyph's cached
-/// ink offsets are rasterized straight to the buffer — no intermediate
-/// `DrawCommand`s, no per-pixel Y-intersection checks in `render_strip`,
-/// just direct byte writes.
+/// `CommandSink`/`render_strip` pipeline entirely. Each glyph's cached
+/// bitmap rows that fall inside the window are written straight to the
+/// buffer, visiting only ink bits.
 ///
 /// For full-frame rendering, pass `window_y0 = 0` and
-/// `window_height = screen_height`.  For strip rendering, pass the
+/// `window_height = screen_height`. For strip rendering, pass the
 /// strip's own window parameters.
 ///
-/// On a cache miss, resolves the glyph and inserts it into the cache
-/// before rasterizing — same behaviour as [`draw_str_cached`], just
-/// without the `CommandSink` detour.  If a miss can't be resolved
-/// (glyph too complex for `MAX_INK` — not expected in practice), that
-/// character is silently skipped.
+/// Uncacheable glyphs are decoded on every draw rather than dropped.
 // Called from ~20 sites across every UI page (main_menu, settings_group,
 // profile_select, raw_inputs, music, common, stick_inputs), almost all
-// sharing the same StripBuffer/SLOTS/MAX_INK monomorphization — without a
-// real call boundary this body inlines into each of those call sites,
-// same reasoning as GamesHost::draw_raw's own #[inline(never)]. See
+// sharing the same StripBuffer/FONTS monomorphization — without a real
+// call boundary this body inlines into each of those call sites, same
+// reasoning as GamesHost::draw_raw's own #[inline(never)]. See
 // docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub fn draw_str_cached_direct<D, const SLOTS: usize, const MAX_INK: usize>(
+pub fn draw_str_cached_direct<D, const FONTS: usize>(
     display: &mut D,
     window_y0: i32,
     window_height: i32,
-    cache: &mut GlyphCache<SLOTS, MAX_INK>,
+    cache: &mut GlyphCache<FONTS>,
     font: MultiMonoFontList<'static>,
     font_id: u8,
     text: &str,
@@ -336,38 +296,39 @@ pub fn draw_str_cached_direct<D, const SLOTS: usize, const MAX_INK: usize>(
     let stride_bytes = strip_width as usize * 2;
     let buf = display.as_mut_rgb565_bytes();
     let window_y1 = window_y0 + window_height;
+    let mut put = |px: i32, py: i32| {
+        if px < 0 || px >= strip_width || py < window_y0 || py >= window_y1 {
+            return;
+        }
+        let off = (py - window_y0) as usize * stride_bytes + px as usize * 2;
+        if let Some(dst) = buf.get_mut(off..off + 2) {
+            dst.copy_from_slice(&color_bytes);
+        }
+    };
 
     for (i, ch) in text.chars().enumerate() {
         let origin_x = start.x + i as i32 * char_w;
         let origin_y = start.y;
-        let key = GlyphKey { font_id, ch };
 
-        // Single lookup: find_index scans only the compact key array,
-        // then get_by_index indexes directly into the data array.
-        let idx = match cache.find_index(key) {
-            Some(idx) => idx,
-            // See draw_str_cached's identical call above for why N ==
-            // MAX_INK exactly (was 512, ~7x oversized margin here too).
-            None => match glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
-                Some(offsets) => match cache.insert(key, &offsets) {
-                    Some(idx) => idx,
-                    None => continue,
-                },
-                None => continue,
-            },
+        let Some(glyph) = cache.glyph(font, font_id, ch) else {
+            if let Some(offsets) = glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
+                for &(dx, dy) in &offsets {
+                    put(origin_x + i32::from(dx), origin_y + i32::from(dy));
+                }
+            }
+            continue;
         };
 
-        for &(dx, dy) in cache.get_by_index(idx) {
-            let px = origin_x + dx as i32;
-            let py = origin_y + dy as i32;
-            if px < 0 || px >= strip_width || py < window_y0 || py >= window_y1 {
-                continue;
-            }
-            let row = (py - window_y0) as usize;
-            let off = row * stride_bytes + px as usize * 2;
-            if off + 2 <= buf.len() {
-                buf[off] = color_bytes[0];
-                buf[off + 1] = color_bytes[1];
+        // Only the glyph rows inside this window.
+        let top = origin_y + i32::from(glyph.top);
+        let r0 = (window_y0 - top).clamp(0, MAX_ROWS as i32) as usize;
+        let r1 = (window_y1 - top).clamp(0, MAX_ROWS as i32) as usize;
+        let left = origin_x + i32::from(glyph.left);
+        for (r, &mask) in glyph.rows[r0..r1.max(r0)].iter().enumerate() {
+            let mut bits = mask;
+            while bits != 0 {
+                put(left + bits.trailing_zeros() as i32, top + (r0 + r) as i32);
+                bits &= bits - 1;
             }
         }
     }
@@ -384,131 +345,17 @@ mod tests {
     const FONT_LARGE: MultiMonoFontList<'static> = &[&FONT_10X20];
 
     #[test]
-    fn miss_on_empty_cache() {
-        let cache: GlyphCache<4, 8> = GlyphCache::new();
+    fn glyphs_decode_once_per_font_and_skip_non_ascii() {
+        let mut cache: GlyphCache<2> = GlyphCache::new();
+        assert!(!cache.is_cached(0, 'A'));
+        assert!(cache.glyph(FONT_SMALL, 0, 'A').is_some());
+        assert!(cache.is_cached(0, 'A'));
+        assert!(!cache.is_cached(1, 'A'), "font ids are separate");
+        assert!(cache.glyph(FONT_SMALL, 0, 'é').is_none());
         assert!(
-            cache
-                .get(GlyphKey {
-                    font_id: 0,
-                    ch: 'A'
-                })
-                .is_none()
+            cache.glyph(FONT_SMALL, 2, 'A').is_none(),
+            "font id out of range"
         );
-        assert!(cache.is_empty());
-        assert_eq!(cache.capacity(), 4);
-    }
-
-    #[test]
-    fn insert_then_hit() {
-        let mut cache: GlyphCache<4, 8> = GlyphCache::new();
-        let key = GlyphKey {
-            font_id: 0,
-            ch: 'A',
-        };
-        assert!(cache.insert(key, &[(1, 2), (3, 4)]).is_some());
-        assert_eq!(cache.get(key), Some(&[(1i8, 2i8), (3, 4)][..]));
-        assert_eq!(cache.len(), 1);
-    }
-
-    #[test]
-    fn different_font_id_is_a_different_key_even_for_the_same_char() {
-        let mut cache: GlyphCache<4, 8> = GlyphCache::new();
-        cache.insert(
-            GlyphKey {
-                font_id: 0,
-                ch: 'A',
-            },
-            &[(1, 1)],
-        );
-        cache.insert(
-            GlyphKey {
-                font_id: 1,
-                ch: 'A',
-            },
-            &[(2, 2)],
-        );
-        assert_eq!(
-            cache.get(GlyphKey {
-                font_id: 0,
-                ch: 'A'
-            }),
-            Some(&[(1i8, 1i8)][..])
-        );
-        assert_eq!(
-            cache.get(GlyphKey {
-                font_id: 1,
-                ch: 'A'
-            }),
-            Some(&[(2i8, 2i8)][..])
-        );
-    }
-
-    #[test]
-    fn insert_overwrites_existing_key_in_place() {
-        let mut cache: GlyphCache<4, 8> = GlyphCache::new();
-        let key = GlyphKey {
-            font_id: 0,
-            ch: 'A',
-        };
-        cache.insert(key, &[(1, 1)]);
-        cache.insert(key, &[(2, 2), (3, 3)]);
-        assert_eq!(cache.get(key), Some(&[(2i8, 2i8), (3, 3)][..]));
-        assert_eq!(
-            cache.len(),
-            1,
-            "must not grow when overwriting the same key"
-        );
-    }
-
-    #[test]
-    fn eviction_is_round_robin_once_full() {
-        let mut cache: GlyphCache<2, 4> = GlyphCache::new();
-        let a = GlyphKey {
-            font_id: 0,
-            ch: 'A',
-        };
-        let b = GlyphKey {
-            font_id: 0,
-            ch: 'B',
-        };
-        let c = GlyphKey {
-            font_id: 0,
-            ch: 'C',
-        };
-        cache.insert(a, &[(1, 1)]);
-        cache.insert(b, &[(2, 2)]);
-        cache.insert(c, &[(3, 3)]);
-        assert!(cache.get(a).is_none(), "key A should have been evicted");
-        assert_eq!(cache.get(b), Some(&[(2i8, 2i8)][..]));
-        assert_eq!(cache.get(c), Some(&[(3i8, 3i8)][..]));
-    }
-
-    #[test]
-    fn oversized_insert_is_refused_not_truncated() {
-        let mut cache: GlyphCache<4, 2> = GlyphCache::new();
-        let key = GlyphKey {
-            font_id: 0,
-            ch: 'A',
-        };
-        assert!(cache.insert(key, &[(1, 1), (2, 2), (3, 3)]).is_none());
-        assert!(
-            cache.get(key).is_none(),
-            "a refused insert must not leave a partial/wrong entry behind"
-        );
-    }
-
-    #[test]
-    fn clear_empties_every_slot() {
-        let mut cache: GlyphCache<4, 8> = GlyphCache::new();
-        cache.insert(
-            GlyphKey {
-                font_id: 0,
-                ch: 'A',
-            },
-            &[(1, 1)],
-        );
-        cache.clear();
-        assert!(cache.is_empty());
     }
 
     /// The real correctness proof: drawing through the cache (miss then
@@ -542,7 +389,7 @@ mod tests {
                 // across strings within the same font) get exercised
                 // across the full test — but compare within one string's
                 // own draw so the assertion stays meaningful per-case.
-                let mut cache: GlyphCache<64, 200> = GlyphCache::new();
+                let mut cache: GlyphCache<1> = GlyphCache::new();
                 let mut cached: CommandSink<'_, 4096> = CommandSink::new(CANVAS, CANVAS);
                 draw_str_cached(&mut cached, &mut cache, font, 0, text, start, char_w, color);
                 // Draw again (now all cache hits) into a second sink —
@@ -625,7 +472,7 @@ mod tests {
 
                 let mut ground_truth: StripBuffer<CANVAS_W, FULL_H, { CANVAS_W * FULL_H * 2 }> =
                     StripBuffer::new();
-                let mut gt_cache: GlyphCache<64, 200> = GlyphCache::new();
+                let mut gt_cache: GlyphCache<1> = GlyphCache::new();
                 draw_str_cached_direct(
                     &mut ground_truth,
                     0,
@@ -640,7 +487,7 @@ mod tests {
                 );
 
                 let mut stitched = [0u8; CANVAS_W * FULL_H * 2];
-                let mut strip_cache: GlyphCache<64, 200> = GlyphCache::new();
+                let mut strip_cache: GlyphCache<1> = GlyphCache::new();
                 for s in 0..NUM_STRIPS {
                     let window_y0 = (s * STRIP_H) as i32;
                     let mut strip: StripBuffer<CANVAS_W, STRIP_H, { CANVAS_W * STRIP_H * 2 }> =

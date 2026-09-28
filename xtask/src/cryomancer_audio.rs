@@ -16,7 +16,28 @@ const SFX_START: usize = 0x3200;
 const SFX_LEN: usize = 0x1100;
 const SFX_RECORD_BYTES: usize = 68;
 
-pub fn extract(root: &Path) -> Result<(), DynError> {
+/// Extracts every game's audio, stopping at the first failure.
+pub fn extract_all(root: &Path) -> Result<(), DynError> {
+    for extract in [
+        extract_cryomancer,
+        extract_fissure_blade,
+        extract_hot_wax,
+        extract_just_one_boss,
+        extract_cursed_flail,
+        extract_picozelda,
+        extract_blood_moon,
+        extract_pico2048,
+        extract_pico_checkmate,
+        extract_celeste2,
+        extract_celeste,
+        extract_arduventure,
+    ] {
+        extract(root)?;
+    }
+    Ok(())
+}
+
+fn extract_cryomancer(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/todo/cyromancer-master/cryomancer.p8.png",
@@ -25,7 +46,7 @@ pub fn extract(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_fissure_blade(root: &Path) -> Result<(), DynError> {
+fn extract_fissure_blade(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/in-progress/Fissure Blade - Full Source Code/fissure_blade.p8.png",
@@ -34,7 +55,7 @@ pub fn extract_fissure_blade(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_hot_wax(root: &Path) -> Result<(), DynError> {
+fn extract_hot_wax(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/in-progress/hot-wax-master/hot_wax.p8.png",
@@ -43,7 +64,7 @@ pub fn extract_hot_wax(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_just_one_boss(root: &Path) -> Result<(), DynError> {
+fn extract_just_one_boss(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/in-progress/just-one-boss-master/just_one_boss.p8.png",
@@ -52,7 +73,7 @@ pub fn extract_just_one_boss(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_cursed_flail(root: &Path) -> Result<(), DynError> {
+fn extract_cursed_flail(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/todo/cursed-flail-master/cursed_flail.p8.png",
@@ -61,7 +82,7 @@ pub fn extract_cursed_flail(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_picozelda(root: &Path) -> Result<(), DynError> {
+fn extract_picozelda(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/in-progress/picozelda-master/picozelda.p8.png",
@@ -70,7 +91,7 @@ pub fn extract_picozelda(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_blood_moon(root: &Path) -> Result<(), DynError> {
+fn extract_blood_moon(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/in-progress/blood-moon-master/bloodmoon.p8.png",
@@ -79,7 +100,7 @@ pub fn extract_blood_moon(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_pico2048(root: &Path) -> Result<(), DynError> {
+fn extract_pico2048(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/in-progress/2048-master/2048.p8.png",
@@ -88,7 +109,7 @@ pub fn extract_pico2048(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_pico_checkmate(root: &Path) -> Result<(), DynError> {
+fn extract_pico_checkmate(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/todo/pico-checkmate-master/pico_checkmate.p8.png",
@@ -97,7 +118,7 @@ pub fn extract_pico_checkmate(root: &Path) -> Result<(), DynError> {
     )
 }
 
-pub fn extract_celeste2(root: &Path) -> Result<(), DynError> {
+fn extract_celeste2(root: &Path) -> Result<(), DynError> {
     const CARTS: [&str; 9] = ["core", "1", "2", "3", "4", "5", "6", "7", "8"];
     let base = root.join("FOSS-games-source/mostly-done/Celeste2-main/Celeste2-main");
     let destination = root.join("supren/crates/games/src/celeste2/data");
@@ -111,7 +132,7 @@ pub fn extract_celeste2(root: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
-pub fn extract_celeste(root: &Path) -> Result<(), DynError> {
+fn extract_celeste(root: &Path) -> Result<(), DynError> {
     extract_cart_audio(
         root,
         "FOSS-games-source/mostly-done/ccleste-master/celeste.p8.png",
@@ -222,7 +243,7 @@ fn decode_text_cart_audio(path: &Path) -> Result<(Vec<u8>, Vec<u8>), DynError> {
 }
 
 fn hex_bytes(text: &str) -> Result<Vec<u8>, DynError> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return Err("hex input has odd length".into());
     }
     (0..text.len())
@@ -232,7 +253,7 @@ fn hex_bytes(text: &str) -> Result<Vec<u8>, DynError> {
 }
 
 /// Extract the original C score expressions without a C compiler or Python.
-pub fn extract_arduventure(root: &Path) -> Result<(), DynError> {
+fn extract_arduventure(root: &Path) -> Result<(), DynError> {
     let source = std::fs::read_to_string(
         root.join("FOSS-games-source/in-progress/ID-46-Arduventure-master/ARDU_AB/songs.h"),
     )?;
@@ -242,7 +263,7 @@ pub fn extract_arduventure(root: &Path) -> Result<(), DynError> {
         .collect::<Vec<_>>()
         .join("\n");
     let mut output = String::from(
-        "/* This Source Code Form is subject to the terms of the Mozilla Public\n * License, v. 2.0. If a copy of the MPL was not distributed with this\n * file, You can obtain one at https://mozilla.org/MPL/2.0/. */\n\n// Generated by cargo xtask extract-arduventure-audio from ARDU_AB/songs.h.\npub static SONGS: [&[u8]; 10] = [\n    &[],\n",
+        "/* This Source Code Form is subject to the terms of the Mozilla Public\n * License, v. 2.0. If a copy of the MPL was not distributed with this\n * file, You can obtain one at https://mozilla.org/MPL/2.0/. */\n\n// Generated by cargo xtask extract-game-audio from ARDU_AB/songs.h.\npub static SONGS: [&[u8]; 10] = [\n    &[],\n",
     );
     for name in [
         "fieldSong",
