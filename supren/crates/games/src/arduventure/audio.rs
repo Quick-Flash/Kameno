@@ -313,6 +313,11 @@ impl MusicVoice {
         (sum * 48).clamp(i16::MIN as i32, i16::MAX as i32) as i16
     }
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
+        // Every path that clears `active` also leaves `sample` at 0, and
+        // `start` resets `fraction`, so skipping adds the same silence.
+        if !self.active {
+            return;
+        }
         for word in words {
             self.fraction += 31_250;
             if self.fraction >= 44_100 {

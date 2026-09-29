@@ -14,6 +14,9 @@
 //! `.await` in a `Send` task is a compile error (suspended time and core
 //! migration would corrupt the measurement).
 //!
+//! `perf_poll!("name", future)` charges a zone with the CPU a future uses
+//! inside its own polls, across `.await`s: `count` is polls, `pm` its share.
+//!
 //! For waits (I/O latency, queue round trips) use `perf_span!("name")`
 //! instead: wall-clock microseconds, `.await`-safe, with a latency
 //! histogram. `perf_value!("name", n)` records any number (e.g. a buffer
@@ -148,6 +151,33 @@ pub fn enable_cycle_counter() {
     let mut peripherals = unsafe { cortex_m::Peripherals::steal() };
     peripherals.DCB.enable_trace();
     peripherals.DWT.enable_cycle_counter();
+}
+
+/// Future adapter that times each `poll` of `inner` as a zone run, so the
+/// zone reports the CPU the future itself uses, never time spent pending.
+pub struct PollTimed<F> {
+    zone: &'static Zone,
+    inner: F,
+}
+
+impl<F> PollTimed<F> {
+    pub fn new(zone: &'static Zone, inner: F) -> Self {
+        Self { zone, inner }
+    }
+}
+
+impl<F: core::future::Future> core::future::Future for PollTimed<F> {
+    type Output = F::Output;
+
+    fn poll(
+        self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<F::Output> {
+        // SAFETY: `inner` is structurally pinned and never moved out.
+        let this = unsafe { self.get_unchecked_mut() };
+        let _zone = Guard::enter(this.zone);
+        unsafe { core::pin::Pin::new_unchecked(&mut this.inner) }.poll(cx)
+    }
 }
 
 /// Every zone that has been compiled in, gathered by the linker.
@@ -336,6 +366,28 @@ macro_rules! perf_zone {
 #[macro_export]
 macro_rules! perf_zone {
     ($name:literal) => {};
+}
+
+/// Wraps a future so the named zone records the CPU it uses in each poll.
+/// Expands to the bare future unless the `diagnostics` feature is on.
+#[cfg(feature = "diagnostics")]
+#[macro_export]
+macro_rules! perf_poll {
+    ($name:literal, $future:expr) => {{
+        static ZONE: $crate::perf::Zone = $crate::perf::Zone::new($name);
+        #[used]
+        #[unsafe(link_section = ".perf_zones")]
+        static ZONE_REF: &'static $crate::perf::Zone = &ZONE;
+        $crate::perf::PollTimed::new(&ZONE, $future)
+    }};
+}
+
+#[cfg(not(feature = "diagnostics"))]
+#[macro_export]
+macro_rules! perf_poll {
+    ($name:literal, $future:expr) => {
+        $future
+    };
 }
 
 #[cfg(test)]

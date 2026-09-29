@@ -221,8 +221,8 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
     pending(client.as_mut());
     assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
-    let mut data = [0; AUDIO_READ_BYTES];
-    data[..4].copy_from_slice(&[1, 0, 2, 0]);
+    let mut data = PcmBytes([0; AUDIO_READ_BYTES]);
+    data.0[..4].copy_from_slice(&[1, 0, 2, 0]);
     reply(
         &mut replies_tx,
         SdPlaybackReply::Data {

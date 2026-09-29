@@ -14,14 +14,18 @@ use static_cell::StaticCell;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use supren_protocol::messages::ErrorCode;
 
-// 1 SD sector. WAV data isn't sector-aligned on disk (44-byte header), and
-// since any multiple of 512 preserves that misalignment's offset residue,
-// going bigger here (e.g. 1024) makes every read span 3 physical sectors
-// instead of 2 - more command/token-wait handshakes per read, not fewer,
-// which regressed both switch latency and playback smoothness with no CPU
-// win. Revisit only after WAV assets are aligned with tools/align_wav.py,
-// which removes the misalignment this constant can't work around alone.
-pub const AUDIO_READ_BYTES: usize = 512;
+// 4 SD sectors per request. For sector-aligned WAV data (the GUI converter
+// writes it that way; its "align WAV" tool fixes older files) each read is one
+// multi-block SD command straight into `PcmBytes`, amortizing command, token
+// wait, FAT seek and task round trip over 2 KB instead of 512 bytes.
+// Unaligned data still plays, one cached sector at a time.
+pub const AUDIO_READ_BYTES: usize = 2048;
+
+/// PCM read buffer. 4-byte alignment lets the block layer read sectors
+/// directly into it instead of through its one-sector cache.
+#[derive(Clone, Copy)]
+#[repr(C, align(4))]
+pub struct PcmBytes(pub [u8; AUDIO_READ_BYTES]);
 
 pub enum SdPlaybackRequest {
     Open {
@@ -42,7 +46,7 @@ pub enum SdPlaybackReply {
     Data {
         bytes: usize,
         end: bool,
-        data: [u8; AUDIO_READ_BYTES],
+        data: PcmBytes,
     },
     Complete,
     Failed,

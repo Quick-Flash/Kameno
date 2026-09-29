@@ -396,7 +396,7 @@ pub async fn run(
         };
         match reply {
             SdPlaybackReply::Data { bytes, end, data }
-                if bytes <= data.len()
+                if bytes <= data.0.len()
                     && bytes % (channels_count as usize * 2) == 0
                     && (bytes > 0 || end) =>
             {
@@ -410,7 +410,7 @@ pub async fn run(
                     chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
                     let level = volume();
                     let used = supren_core::audio_codec::pcm_to_words(
-                        &data[..bytes],
+                        &data.0[..bytes],
                         channels_count,
                         level,
                         &mut chunk.data,

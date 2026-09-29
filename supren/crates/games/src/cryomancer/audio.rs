@@ -104,6 +104,10 @@ impl SfxVoice {
 
     /// Mixes next mono SFX samples into packed stereo I2S words.
     pub fn mix_into(&mut self, words: &mut [u32], master_volume: u8) {
+        // Inactive voices add silence and change no state.
+        if !self.active {
+            return;
+        }
         for word in words {
             let sample = (self.next_sample() as i32 * master_volume.min(100) as i32 / 100) as i16;
             *word = mix_word(*word, sample);

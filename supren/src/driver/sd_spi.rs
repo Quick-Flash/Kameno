@@ -3,8 +3,25 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Small SD protocol exchanges use PIO directly; sector payloads retain DMA.
+//!
+//! Measured while streaming music (2 KB reads, 50 µs poll backoff): SD_CARD
+//! ~33‰ of one core. Byte transfers, DMA and the filesystem layers account
+//! for under ~10‰; up to ~20‰ (~115 µs per 512-byte block) is software
+//! inside `sdspi` and `embedded_hal_bus::ExclusiveDevice`. Next step if it
+//! matters: vendor `sdspi` and instrument it; suspects are its per-call
+//! `with_timeout` (a fresh timer armed for every token/response wait) and
+//! per-byte transaction handling.
 use super::sd_init::{SD_SPI_FREQUENCY, SdBus};
 use embedded_hal_async::spi::{ErrorType, SpiBus};
+
+/// Consecutive small transfers since the last command or DMA block before
+/// polling backs off. Command responses arrive within 8 bytes; longer runs
+/// are the card preparing a block (data token) or finishing a write (busy).
+const POLL_BACKOFF_AFTER: u8 = 8;
+/// Pause between polls once backed off. Each poll resumes the whole
+/// fatfs/sdspi future stack, so polling a card that is still preparing a
+/// block mostly burns CPU; a block becomes available at most this much later.
+const POLL_BACKOFF_US: u64 = 50;
 
 pub struct SdSpiBus {
     inner: SdBus,
@@ -31,12 +48,11 @@ impl SdSpiBus {
             self.small_calls = 0;
             return false;
         }
-        // Busy/token loops must suspend even when every SPI call finishes inline.
-        // Keep card timeout futures and executor peers live during slow responses.
-        self.small_calls += 1;
-        if self.small_calls == 32 {
-            self.small_calls = 0;
-            embassy_time::Timer::after_micros(1).await;
+        // Busy/token loops must suspend even when every SPI call finishes
+        // inline, keeping card timeouts and executor peers live.
+        self.small_calls = self.small_calls.saturating_add(1);
+        if self.small_calls > POLL_BACKOFF_AFTER {
+            embassy_time::Timer::after_micros(POLL_BACKOFF_US).await;
         }
         true
     }
@@ -55,6 +71,8 @@ impl SpiBus for SdSpiBus {
         }
     }
     async fn write(&mut self, words: &[u8]) -> Result<(), Self::Error> {
+        // A write starts a new command; its response polls count from here.
+        self.small_calls = 0;
         if self.use_fifo(words.len()).await {
             self.inner.blocking_write(words)
         } else {

@@ -126,6 +126,14 @@ where
     Ok(())
 }
 
+/// Log environment for builds with a defmt transport. defmt 1.0 defaults to
+/// Error-only when DEFMT_LOG is unset (info!/debug!/trace! compile to no-ops);
+/// enable info reports without hot-path trace logging. The RTT buffer is
+/// raised from defmt-rtt's 1 KB default because diagnostics builds use
+/// non-blocking RTT, which drops (and can corrupt) output once a full DIAG
+/// group outpaces the host's reads.
+const DEFMT_ENV: &[(&str, &str)] = &[("DEFMT_LOG", "info"), ("DEFMT_RTT_BUFFER_SIZE", "8192")];
+
 fn diagnostics_enabled() -> bool {
     std::env::var("SUPREN_DIAGNOSTICS").is_ok_and(|value| value == "1")
 }
@@ -223,10 +231,8 @@ fn build_with_options(
         }
     }
 
-    // defmt 1.0 defaults to Error-only when DEFMT_LOG is unset; info!/debug!/trace! compile
-    // to no-ops. Enable info reports without enabling hot-path trace logging.
     let env_vars: &[(&str, &str)] = if !transport.is_empty() {
-        &[("DEFMT_LOG", "info")]
+        DEFMT_ENV
     } else {
         &[]
     };
@@ -325,7 +331,7 @@ fn run_probe_with_options(
     // RTT session. Keep cargo run afterward to preserve the configured runner.
     let mut build_args = run_args.clone();
     build_args[0] = "build".to_string();
-    run_command("cargo", build_args, project_root, &[("DEFMT_LOG", "info")])?;
+    run_command("cargo", build_args, project_root, DEFMT_ENV)?;
     crate::analyze::analyze(project_root)?;
     let elf_path = project_root
         .join("target")
@@ -335,7 +341,7 @@ fn run_probe_with_options(
     report_stack_frames(&elf_path);
 
     // Same arguments/environment reuse the build above without recompiling.
-    run_command("cargo", run_args, project_root, &[("DEFMT_LOG", "info")])?;
+    run_command("cargo", run_args, project_root, DEFMT_ENV)?;
     println!("✓ Flashed via probe-rs 0.31.0, RTT session ended");
 
     Ok(())

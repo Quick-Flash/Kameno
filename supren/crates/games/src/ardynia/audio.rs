@@ -143,6 +143,10 @@ impl ScoreVoice {
     }
 
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
+        // Inactive voices add silence and change no state.
+        if !self.is_active() {
+            return;
+        }
         for word in words {
             let sample = (i32::from(self.next_sample()) * i32::from(volume.min(100)) / 100) as i16;
             let left = ((*word >> 16) as u16 as i16).saturating_add(sample);

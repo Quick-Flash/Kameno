@@ -9,7 +9,7 @@
 //! FAT objects across tasks. Initialization failures still receive replies.
 
 use super::sd_service::{
-    AUDIO_READ_BYTES, ReplySender, RequestReceiver, SdPlaybackReply, SdPlaybackRequest,
+    AUDIO_READ_BYTES, PcmBytes, ReplySender, RequestReceiver, SdPlaybackReply, SdPlaybackRequest,
     reject_unavailable_request,
 };
 use crate::driver::sd_init::{SdBus, init_sd_card};
@@ -341,6 +341,14 @@ pub async fn sd_card_task(
                         {
                             current_file = WavReader::open(file).await.ok();
                         }
+                        // 0 = sector-aligned PCM: reads take the multi-block path.
+                        #[cfg(feature = "diagnostics")]
+                        if let Some(file) = current_file.as_ref() {
+                            task_runtime::perf_value!(
+                                "wav_data_offset_mod512",
+                                file.data_offset() % 512
+                            );
+                        }
                         match current_file.as_ref() {
                             Some(file) => SdPlaybackReply::Opened {
                                 channels: file.channels(),
@@ -349,13 +357,13 @@ pub async fn sd_card_task(
                         }
                     }
                     SdPlaybackRequest::Read => {
-                        let mut data = [0u8; AUDIO_READ_BYTES];
+                        let mut data = PcmBytes([0; AUDIO_READ_BYTES]);
                         let reply = match current_file.as_mut() {
                             Some(file) => {
                                 let read = {
                                     // SD work alone, excluding queueing.
                                     task_runtime::perf_span!("sd_read_pcm");
-                                    file.read_pcm(&mut data).await
+                                    file.read_pcm(&mut data.0).await
                                 };
                                 match read {
                                     Ok(bytes) => SdPlaybackReply::Data {

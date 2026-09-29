@@ -89,6 +89,8 @@ fn short_reads_join_frames_and_stop_before_trailing_metadata() {
     for channels in [1, 2] {
         let mut reader = ready(WavReader::open(file(channels, &[1, 0, 2, 0, 3, 0, 4, 0]))).unwrap();
         assert_eq!(reader.channels(), channels);
+        // RIFF 12 + padded JUNK 10 + extended fmt 26 + data header 8.
+        assert_eq!(reader.data_offset(), 56);
         let mut output = [0xee; 6];
         let first = ready(reader.read_pcm(&mut output)).unwrap();
         assert_eq!(first, if channels == 1 { 6 } else { 4 });

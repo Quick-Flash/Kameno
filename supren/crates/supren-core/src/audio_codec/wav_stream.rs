@@ -9,6 +9,7 @@ pub struct WavReader<R> {
     reader: R,
     channels: u16,
     remaining: u32,
+    data_offset: u64,
 }
 
 async fn read_exact(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), WavError> {
@@ -80,6 +81,7 @@ impl<R: Read + Seek> WavReader<R> {
                         reader,
                         channels,
                         remaining: size,
+                        data_offset: position,
                     });
                 }
                 _ => {}
@@ -95,6 +97,10 @@ impl<R: Read + Seek> WavReader<R> {
 
     pub fn channels(&self) -> u16 {
         self.channels
+    }
+    /// File offset where PCM data starts.
+    pub fn data_offset(&self) -> u64 {
+        self.data_offset
     }
     pub fn is_finished(&self) -> bool {
         self.remaining == 0
