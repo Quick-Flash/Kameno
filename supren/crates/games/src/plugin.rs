@@ -117,6 +117,7 @@ pub enum GameRequest {
 /// draw call. The firmware decides how to render and mix them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GameAudioEvent {
+    Mario(crate::mario::audio::Command),
     /// Active game ended. Stop its generated voices without affecting SD
     /// music playback.
     StopGameAudio,
@@ -428,6 +429,9 @@ impl<G: GamePlugin> GameData<G> {
 /// Use `()` for absent data categories — `()` serializes to 0 bytes in
 /// postcard, so phantom flash key slots are allocated but never written.
 pub trait GamePlugin: Sized {
+    /// Conservative constructor stack estimate, independent of resident size.
+    /// In-place overrides require release disassembly checks.
+    const SESSION_ENTRY_STACK_BYTES: usize = core::mem::size_of::<Self>() * 2;
     /// UI display name, e.g. `"Snake"`.
     const DISPLAY_NAME: &'static str;
     /// Scores-page header and formatting metadata.

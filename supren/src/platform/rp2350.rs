@@ -27,12 +27,10 @@ pub const TOTAL_CORES: usize = 2;
 pub(crate) const CORE1_STACK_SIZE: usize = 128 * 1024;
 const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;
 
-// Generated game constructors write directly into final session storage, but
-// can still retain close to two active-game-sized values while assembling it.
-// Keep the core-1 worker reserve coupled to that real product requirement.
+// Default constructors can retain two session values. Mario initializes pools
+// in place, so charge its constructor stack estimate rather than resident RAM.
 const _: () = assert!(
-    CORE1_STACK_SIZE
-        >= supren_games::host::ACTIVE_GAME_STORAGE_BYTES * 2 + GAME_ENTRY_STACK_RESERVE
+    CORE1_STACK_SIZE >= supren_games::host::GAME_ENTRY_STACK_BYTES + GAME_ENTRY_STACK_RESERVE
 );
 
 // Trace attribution must use physical core for both workers and IRQ executors.

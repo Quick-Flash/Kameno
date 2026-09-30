@@ -33,6 +33,7 @@ pub const MENU_ORDER: [GameId; GameId::COUNT] = [
     GameId::PicoZelda,
     GameId::BloodMoon,
     GameId::FissureBlade,
+    GameId::Mario,
     GameId::Cryomancer,
     GameId::CursedFlail,
     GameId::HotWax,

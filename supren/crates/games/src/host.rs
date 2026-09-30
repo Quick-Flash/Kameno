@@ -110,11 +110,11 @@ define_games! {
     PicoZelda:    crate::picozelda::PicoZeldaLive,
     BloodMoon:    crate::blood_moon::BloodMoonLive,
     FissureBlade: crate::fissure_blade::FissureBladeLive,
-    // Mario:        crate::mario::session::MarioLive, // re-enable once it works
     Cryomancer:   crate::cryomancer::CryomancerLive,
     CursedFlail:  crate::cursed_flail::CursedFlailLive,
     HotWax:       crate::hot_wax::HotWaxLive,
     Checkmate:    crate::pico_checkmate::PicoCheckmateLive,
+    Mario:        crate::mario::session::MarioLive,
 }
 
 // ── GamesHost bridge methods ──────────────────────────────────────────
@@ -184,6 +184,9 @@ mod tests {
     #[test]
     fn active_game_size_is_known_and_bounded() {
         let size = super::ACTIVE_GAME_STORAGE_BYTES;
+        // Mario pool bounds still need tightening; preserve current packing.
+        // Oracle tests retain extra trace queues, so this also bounds firmware.
+        // Linker checks complete RP2350 RAM too.
         let limit = 57 * 1024;
         assert!(
             size <= limit,

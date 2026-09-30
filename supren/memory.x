@@ -122,4 +122,7 @@ PROVIDE(start_to_end = __end_block_addr - __start_block_addr);
 PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
 
 ASSERT(__end_block_addr <= ORIGIN(BOOT_CONFIG), "Program overflowed into BOOT_CONFIG region");
+/* Core 0 executes migrated tasks too. Leave room for synchronous task frames
+ * and IRQs; a successful data-region link alone does not reserve a stack. */
+ASSERT(ORIGIN(RAM) + LENGTH(RAM) - __euninit >= 32K, "Core 0 stack reserve fell below 32 KiB");
 ASSERT(ORIGIN(BOOT_CONFIG) + LENGTH(BOOT_CONFIG) == ORIGIN(PERSISTENT_FLASH), "BOOT_CONFIG and PERSISTENT_FLASH must be adjacent");

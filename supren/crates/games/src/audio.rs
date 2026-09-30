@@ -27,6 +27,7 @@ use crate::pico2048::data::{MUSIC_DATA as PICO2048_MUSIC_DATA, SFX_DATA as PICO2
 use crate::picozelda::data::SFX_DATA as PICOZELDA_SFX_DATA;
 
 pub struct GameAudioPlayer {
+    mario: crate::mario::playback::AudioPlayer,
     game_voice: SfxVoice,
     game_voices: [SfxVoice; 2],
     game_music: MusicPlayer,
@@ -37,6 +38,7 @@ pub struct GameAudioPlayer {
 impl Default for GameAudioPlayer {
     fn default() -> Self {
         Self {
+            mario: crate::mario::playback::AudioPlayer::default(),
             game_voice: SfxVoice::new(),
             game_voices: [SfxVoice::new(); 2],
             game_music: MusicPlayer::new(),
@@ -55,7 +57,9 @@ impl GameAudioPlayer {
 
     pub fn handle_event(&mut self, event: GameAudioEvent) {
         match event {
+            GameAudioEvent::Mario(command) => self.mario.handle(command),
             GameAudioEvent::StopGameAudio => {
+                self.mario = crate::mario::playback::AudioPlayer::default();
                 self.game_voice = SfxVoice::new();
                 self.game_voices = [SfxVoice::new(); 2];
                 self.game_music.stop();
@@ -149,7 +153,8 @@ impl GameAudioPlayer {
     }
 
     pub fn is_active(&self) -> bool {
-        self.game_voice.is_active()
+        self.mario.is_active()
+            || self.game_voice.is_active()
             || self.game_voices.iter().any(SfxVoice::is_active)
             || self.game_music.is_active()
             || self.ardynia_voice.is_active()
@@ -157,6 +162,7 @@ impl GameAudioPlayer {
     }
 
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
+        self.mario.mix_into(words, volume);
         self.game_voice.mix_into(words, volume);
         for voice in &mut self.game_voices {
             voice.mix_into(words, volume);
@@ -170,6 +176,7 @@ impl GameAudioPlayer {
     /// while SD audio plays; effects and Arduboy voices continue over SD PCM.
     /// Mixing order stays unchanged because saturated sums are order-sensitive.
     pub fn mix_over_sd(&mut self, words: &mut [u32], volume: u8) {
+        self.mario.mix_over_sd(words, volume);
         self.game_voice.mix_into(words, volume);
         self.ardynia_voice.mix_into(words, volume);
         self.arduventure_voice.mix_into(words, volume);

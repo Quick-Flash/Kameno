@@ -311,6 +311,11 @@ async fn display_task_impl(
             embassy_time::Instant::now().as_millis(),
         );
         while let Some(event) = renderer.take_game_audio_event() {
+            if matches!(event, supren_games::GameAudioEvent::Mario(_)) {
+                // Packed RAM writes and playback calls must retain source order.
+                GAME_AUDIO_EVENTS.send(event).await;
+                continue;
+            }
             if GAME_AUDIO_EVENTS.try_send(event).is_err() {
                 // SFX voice is replacement-only. Dropping a burst beyond this
                 // bounded queue keeps UI simulation non-blocking.

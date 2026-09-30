@@ -26,7 +26,7 @@ pub mod host;
 pub mod hot_wax;
 pub mod input;
 pub mod just_one_boss;
-// pub mod mario;
+pub mod mario;
 pub mod minesweeper;
 pub mod pico2048;
 pub mod pico8;

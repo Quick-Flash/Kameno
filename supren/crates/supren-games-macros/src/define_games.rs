@@ -361,9 +361,19 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             #(#variant_names(crate::plugin::SessionSlot<#live_types>),)*
         }
 
-        /// Bytes occupied by active-game enum. Firmware uses this to keep
-        /// worker-stack sizing tied to current largest game session.
+        /// Bytes occupied by resident active-game storage.
         pub const ACTIVE_GAME_STORAGE_BYTES: usize = core::mem::size_of::<ActiveGame>();
+
+        /// Conservative construction stack bound; in-place sessions provide
+        /// their own estimate rather than charging resident pools to stack.
+        pub const GAME_ENTRY_STACK_BYTES: usize = {
+            let mut largest = 0;
+            #(
+                let bytes = <#live_types as crate::plugin::GamePlugin>::SESSION_ENTRY_STACK_BYTES;
+                if bytes > largest { largest = bytes; }
+            )*
+            largest
+        };
 
         impl ActiveGame {
             /// Monotonic frame counter from the live session, or 0 if idle.
