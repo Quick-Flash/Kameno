@@ -300,6 +300,27 @@ impl Default for AudioPlayer {
 }
 
 impl AudioPlayer {
+    /// Destination must be aligned, writable, and exclusively owned.
+    pub(crate) unsafe fn init_in_place(destination: *mut Self) {
+        unsafe {
+            AudioMemory::init_in_place(core::ptr::addr_of_mut!((*destination).memory));
+            core::ptr::addr_of_mut!((*destination).channels).write([Channel::EMPTY; 4]);
+            core::ptr::addr_of_mut!((*destination).pattern).write(None);
+            core::ptr::addr_of_mut!((*destination).clock).write(0);
+            core::ptr::addr_of_mut!((*destination).duration).write(0);
+            core::ptr::addr_of_mut!((*destination).music_ids).write([None; 4]);
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.memory.reset();
+        self.channels.fill(Channel::EMPTY);
+        self.pattern = None;
+        self.clock = 0;
+        self.duration = 0;
+        self.music_ids.fill(None);
+    }
+
     pub fn handle(&mut self, command: Command) {
         self.memory.apply(command);
         match command {
@@ -438,6 +459,43 @@ impl AudioPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_matches_fresh_player_after_music_and_effects() {
+        let mut player = AudioPlayer::default();
+        player.handle(Command::Track {
+            id: 1,
+            hurried: true,
+        });
+        player.handle(Command::Sound { id: 3, slot: 2 });
+        player.mix_into(&mut [0; 512], 100);
+        player.reset();
+        let mut fresh = AudioPlayer::default();
+        for id in 0..64 {
+            assert_eq!(player.memory.sound(id), fresh.memory.sound(id));
+        }
+        for id in 0..64 {
+            assert_eq!(player.memory.pattern(id), fresh.memory.pattern(id));
+        }
+        assert!(!player.is_active());
+        for command in [
+            Command::Track {
+                id: 2,
+                hurried: false,
+            },
+            Command::Sound { id: 7, slot: 1 },
+        ] {
+            player.handle(command);
+            fresh.handle(command);
+        }
+        for _ in 0..16 {
+            let mut actual = [0; 256];
+            let mut expected = [0; 256];
+            player.mix_into(&mut actual, 75);
+            fresh.mix_into(&mut expected, 75);
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn source_slots_select_ram_records_not_physical_channels() {

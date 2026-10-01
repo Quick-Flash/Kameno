@@ -687,9 +687,9 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
                     has_more,
                     next_start_index,
                 } => {
-                    for entry in &entries {
-                        let name =
-                            core::str::from_utf8(&entry.name[..entry.name_len]).unwrap_or("");
+                    for entry in entries.as_slice() {
+                        let name = core::str::from_utf8(&entry.name[..usize::from(entry.name_len)])
+                            .unwrap_or("");
                         let n = encode_file_entry(
                             entry.index,
                             entry.is_dir,

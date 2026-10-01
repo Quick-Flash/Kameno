@@ -8,3 +8,5 @@ pub mod ink;
 pub(crate) mod menu;
 pub(crate) mod pages;
 pub mod renderer;
+
+pub(crate) mod session;

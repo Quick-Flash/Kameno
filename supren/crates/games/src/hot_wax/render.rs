@@ -210,7 +210,7 @@ pub fn draw_stub(
             };
             wick.draw(screen);
             if let Some(b) = burnin
-                && let Some(v) = b.dirs[0]
+                && let Some(v) = b.dirs.get(0)
             {
                 flame_at(flames, x - 3, y + stb[0] as i32 + 4, v, Some(wick));
             }
@@ -237,7 +237,7 @@ pub fn draw_stub(
             };
             wick.draw(screen);
             if let Some(b) = burnin
-                && let Some(v) = b.dirs[1]
+                && let Some(v) = b.dirs.get(1)
             {
                 flame_at(flames, x + 11, y + stb[1] as i32 + 4, v, Some(wick));
             }
@@ -264,7 +264,7 @@ pub fn draw_stub(
             };
             wick.draw(screen);
             if let Some(b) = burnin
-                && let Some(v) = b.dirs[2]
+                && let Some(v) = b.dirs.get(2)
             {
                 flame_at(flames, x + stb[2] as i32 + 4, y - 3, v, Some(wick));
             }
@@ -291,7 +291,7 @@ pub fn draw_stub(
             };
             wick.draw(screen);
             if let Some(b) = burnin
-                && let Some(v) = b.dirs[3]
+                && let Some(v) = b.dirs.get(3)
             {
                 flame_at(flames, x + stb[3] as i32 + 4, y + 10, v, Some(wick));
             }
@@ -400,6 +400,15 @@ impl MapBoardCache {
         Self {
             fb: IndexedFb::new(),
             camera: None,
+        }
+    }
+
+    /// Caller supplies aligned, writable, exclusively owned storage.
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: initialize both fields without a full cached-frame temporary.
+        unsafe {
+            IndexedFb::init(core::ptr::addr_of_mut!((*destination).fb));
+            core::ptr::addr_of_mut!((*destination).camera).write(None);
         }
     }
 
@@ -1039,7 +1048,7 @@ mod tests {
         game.map_ram.bset(0, 5, tl);
         game.flags_ram.fset(tl, 0x0f);
         game.burnin[5 * BOARD_W as usize] = Some(game::BurnCell {
-            dirs: [Some(1.0), None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(1.0), None, None, None]),
             new: false,
             caught: false,
         });

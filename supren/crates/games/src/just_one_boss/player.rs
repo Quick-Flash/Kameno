@@ -486,7 +486,7 @@ pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
 
     if player_died {
         // Clear all promises
-        game.promises = super::promise::PromisePool::new();
+        game.promises.clear();
         game.is_paused = true;
 
         // Set player_health render_layer to 16 (above curtains)

@@ -55,8 +55,138 @@ fn stopped() {
 
 #[test]
 fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
+    // Two listings coexist without copies. Resetting stale USB reply returns
+    // only its slot, leaving Music data intact during reuse.
+    let entry = |index: u16, marker: u8| FileEntryData {
+        index,
+        is_dir: index % 2 == 0,
+        size: u32::from(index) * 4096,
+        name: [marker; FILE_NAME_MAX_LEN],
+        name_len: FILE_NAME_MAX_LEN as u8,
+    };
+    let mut usb_entries = FileEntries::acquire().unwrap();
+    let mut music_entries = FileEntries::acquire().unwrap();
+    assert!(FileEntries::acquire().is_none());
+    for index in 0..supren_protocol::file_ops::FILE_LIST_PAGE_MAX {
+        usb_entries.push(entry(index as u16, b'U')).ok().unwrap();
+        music_entries.push(entry(index as u16, b'M')).ok().unwrap();
+    }
+    assert!(usb_entries.push(entry(33, b'X')).is_err());
+    FILE_OP_REPLY.signal(FileOpResponse {
+        id: 99,
+        reply: FileOpReply::List {
+            entries: usb_entries,
+            has_more: true,
+            next_start_index: 32,
+        },
+    });
+    MUSIC_LIST_REPLY.signal(FileOpReply::List {
+        entries: music_entries,
+        has_more: false,
+        next_start_index: 32,
+    });
+    assert!(FileEntries::acquire().is_none());
+    FILE_OP_REPLY.reset();
+    let mut next_entries = FileEntries::acquire().unwrap();
+    assert_eq!(next_entries.len(), 0);
+    next_entries.push(entry(77, b'N')).ok().unwrap();
+    let FileOpReply::List {
+        entries: music_entries,
+        ..
+    } = MUSIC_LIST_REPLY.try_take().unwrap()
+    else {
+        panic!("missing Music list")
+    };
+    for (index, entry) in music_entries.as_slice().iter().enumerate() {
+        assert_eq!(entry.index, index as u16);
+        assert_eq!(entry.size, index as u32 * 4096);
+        assert_eq!(entry.name, [b'M'; FILE_NAME_MAX_LEN]);
+    }
+    drop(music_entries);
+    FILE_OP_REPLY.signal(FileOpResponse {
+        id: 100,
+        reply: FileOpReply::List {
+            entries: next_entries,
+            has_more: false,
+            next_start_index: 78,
+        },
+    });
+    let mut consumer = Box::pin(async {
+        let response = FILE_OP_REPLY.wait().await;
+        let FileOpReply::List { entries, .. } = &response.reply else {
+            panic!("missing USB list")
+        };
+        assert_eq!(entries.as_slice()[0].name, [b'N'; FILE_NAME_MAX_LEN]);
+        std::future::pending::<()>().await;
+        drop(response);
+    });
+    pending(consumer.as_mut());
+    let other = FileEntries::acquire().unwrap();
+    assert!(FileEntries::acquire().is_none());
+    drop(consumer);
+    let recovered = FileEntries::acquire().unwrap();
+    assert_eq!(recovered.len(), 0);
+    drop((other, recovered));
+    assert!(core::mem::size_of::<FileOpReply>() < 64);
+
+    // Clearing stale values must retain current dispatcher's registered waker.
+    struct CountWake(std::sync::atomic::AtomicUsize);
+    impl std::task::Wake for CountWake {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let wake = std::sync::Arc::new(CountWake(std::sync::atomic::AtomicUsize::new(0)));
+    let waker = Waker::from(wake.clone());
+    let mut waiting = Box::pin(FILE_OP_REPLY.wait());
+    assert!(
+        waiting
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    FILE_OP_REPLY.reset();
+    FILE_OP_REPLY.signal(FileOpResponse {
+        id: 101,
+        reply: FileOpReply::Ok,
+    });
+    assert_eq!(wake.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert!(poll(waiting.as_mut()).is_ready());
+    drop(waiting);
+
+    // Lease prevents overlapping reads; dropping rejected replies restores it.
+    let mut pcm = PcmBuffer::acquire().unwrap();
+    assert!(PcmBuffer::acquire().is_none());
+    assert_eq!(pcm.bytes().as_ptr() as usize % 4, 0);
+    pcm.bytes_mut().fill(0x5a);
+    let address = pcm.bytes().as_ptr();
+    drop(SdPlaybackReply::Data {
+        bytes: AUDIO_READ_BYTES,
+        end: false,
+        data: pcm,
+    });
+    let pcm = PcmBuffer::acquire().unwrap();
+    assert_eq!(pcm.bytes().as_ptr(), address);
+    assert!(pcm.bytes().iter().all(|&byte| byte == 0x5a));
+    drop(pcm);
+    assert!(core::mem::size_of::<SdPlaybackReply>() < AUDIO_READ_BYTES / 4);
+
     let ((mut requests_tx, mut requests_rx), (mut replies_tx, mut replies_rx)) =
         split_playback_channels();
+    replies_tx.try_send(SdPlaybackReply::Complete).ok().unwrap();
+    let rejected = replies_tx.try_send(SdPlaybackReply::Data {
+        bytes: 0,
+        end: true,
+        data: PcmBuffer::acquire().unwrap(),
+    });
+    assert!(rejected.is_err());
+    assert!(PcmBuffer::acquire().is_none());
+    drop(rejected);
+    assert!(PcmBuffer::acquire().is_some());
+    assert!(matches!(
+        replies_rx.try_receive(),
+        Some(SdPlaybackReply::Complete)
+    ));
     let path = [0; FILE_PATH_MAX_LEN];
     for request in [
         FileOpRequest::List {
@@ -152,12 +282,12 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     }
 
     let (audio_producer, mut audio_consumer) = audio_client::split_audio_pool();
-    let mut client = pin!(audio_client::run(
+    let mut client = Box::pin(audio_client::run(
         requests_tx,
         replies_rx,
         audio_producer,
         || {},
-        || 100
+        || 100,
     ));
     pending(client.as_mut());
     assert!(matches!(
@@ -221,8 +351,8 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
     pending(client.as_mut());
     assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
-    let mut data = PcmBytes([0; AUDIO_READ_BYTES]);
-    data.0[..4].copy_from_slice(&[1, 0, 2, 0]);
+    let mut data = PcmBuffer::acquire().unwrap();
+    data.bytes_mut()[..4].copy_from_slice(&[1, 0, 2, 0]);
     reply(
         &mut replies_tx,
         SdPlaybackReply::Data {
@@ -276,6 +406,8 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
     let generation = audio_client::AUDIO_GENERATION.load(core::sync::atomic::Ordering::Acquire);
     PLAYBACK_CONTROL.signal(PlaybackCommand::Stop);
+    let mut data = PcmBuffer::acquire().unwrap();
+    data.bytes_mut()[..4].copy_from_slice(&[1, 0, 2, 0]);
     reply(
         &mut replies_tx,
         SdPlaybackReply::Data {
@@ -303,4 +435,50 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     stopped();
     assert!(audio_consumer.try_receive().is_none());
     assert!(requests_rx.try_receive().is_none());
+    // Fill both decoded chunks, then cancel while third PCM reply waits for
+    // a free chunk. Lease must survive backpressure and release on cancellation.
+    play();
+    pending(client.as_mut());
+    assert!(matches!(
+        request(&mut requests_rx),
+        SdPlaybackRequest::Open { .. }
+    ));
+    reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
+    pending(client.as_mut());
+    assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
+    for sample in 1..=3 {
+        let mut data = PcmBuffer::acquire().unwrap();
+        for frame in data.bytes_mut().chunks_exact_mut(2) {
+            frame.copy_from_slice(&[sample, 0]);
+        }
+        reply(
+            &mut replies_tx,
+            SdPlaybackReply::Data {
+                bytes: AUDIO_READ_BYTES,
+                end: false,
+                data,
+            },
+        );
+        pending(client.as_mut());
+        if sample < 3 {
+            assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
+        }
+    }
+    assert!(PcmBuffer::acquire().is_none());
+    assert!(requests_rx.try_receive().is_none());
+    drop(client);
+    assert!(PcmBuffer::acquire().is_some());
+    for sample in 1..=2 {
+        let chunk = audio_consumer.try_receive().unwrap();
+        assert_eq!(chunk.get().frames, AUDIO_READ_BYTES / 2);
+        assert!(
+            chunk
+                .get()
+                .data
+                .iter()
+                .all(|&word| word == sample * 0x0001_0001)
+        );
+        audio_consumer.release(chunk);
+    }
+    assert!(audio_consumer.try_receive().is_none());
 }

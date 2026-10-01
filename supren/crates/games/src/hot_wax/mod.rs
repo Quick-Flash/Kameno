@@ -107,23 +107,10 @@ impl HotWaxLive {
     /// [`HotWaxGame::new_with_rng`] instead of [`HotWaxGame::new`])
     /// matches that instead of reseeding from a fixed value every time.
     fn restart(&mut self) {
-        let map_ram = MapRam::from_rom(data::MAP_ROM);
-        let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
-        let colors = ColorTables::build(data::GFX_DATA);
-        let circles = CircleTables::build(&colors.lit, &mut self.fb);
-        let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
         let rng = self.game.rng;
         unsafe {
             core::ptr::drop_in_place(core::ptr::addr_of_mut!(self.game));
-            HotWaxGame::init_unstarted(
-                core::ptr::addr_of_mut!(self.game),
-                map_ram,
-                flags_ram,
-                colors,
-                circles,
-                pieces,
-                rng,
-            );
+            HotWaxGame::init_from_rom(core::ptr::addr_of_mut!(self.game), rng, &mut self.fb);
         }
         self.game.start();
         self.ui_score = 0.0;
@@ -215,6 +202,9 @@ impl Default for HotWaxLive {
 }
 
 impl crate::plugin::GamePlugin for HotWaxLive {
+    // In-place entry chain uses 1,112 B in audited release graph.
+    // Resident pools never become constructor temporaries.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Hot Wax";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"HOT WAX",
@@ -250,12 +240,12 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         // own no drop resources, so partial initialization needs no cleanup.
         unsafe {
             let fb = core::ptr::addr_of_mut!((*destination).fb);
-            fb.write(IndexedFb::new());
+            IndexedFb::init(fb);
             // Only borrow the initialized framebuffer, disjoint from game storage.
             HotWaxGame::init_from_rom(core::ptr::addr_of_mut!((*destination).game), rng, &mut *fb);
             core::ptr::addr_of_mut!((*destination).state).write(HotWaxState::new());
-            core::ptr::addr_of_mut!((*destination).flames).write(GfxFlames::new());
-            core::ptr::addr_of_mut!((*destination).map_cache).write(MapBoardCache::new());
+            GfxFlames::init(core::ptr::addr_of_mut!((*destination).flames));
+            MapBoardCache::init(core::ptr::addr_of_mut!((*destination).map_cache));
             core::ptr::addr_of_mut!((*destination).ui_score).write(0.0);
             core::ptr::addr_of_mut!((*destination).high_score_display).write(0.0);
             core::ptr::addr_of_mut!((*destination).game_over_score_saved).write(false);
@@ -382,23 +372,89 @@ impl crate::plugin::GamePlugin for HotWaxLive {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use crate::plugin::GameData;
 
     #[test]
+    fn poisoned_session_initializes_pixels_and_flame_storage() {
+        use crate::plugin::{GamePlugin, SessionContext};
+        let mut storage = std::boxed::Box::<HotWaxLive>::new_uninit();
+        unsafe {
+            storage
+                .as_mut_ptr()
+                .cast::<u8>()
+                .write_bytes(0xa5, core::mem::size_of::<HotWaxLive>());
+            HotWaxLive::init_session(
+                storage.as_mut_ptr(),
+                SessionContext {
+                    now_ms: 0,
+                    seed: 42,
+                },
+                &GameData::default(),
+            );
+        }
+        let mut live = unsafe { storage.assume_init() };
+        live.post_start();
+        assert_eq!(live.flames.count(), 0);
+        for y in 0..screen::H {
+            for x in 0..screen::W {
+                assert_eq!(live.fb.get(x, y), 0);
+            }
+        }
+        live.prepare_draw();
+    }
+
+    #[test]
+    fn restart_matches_original_table_construction_and_preserves_rng() {
+        use crate::plugin::GamePlugin;
+        let mut live = HotWaxLive::new(42);
+        let mut expected = HotWaxLive::new(99);
+        live.game.rng.random(100);
+        let map = MapRam::from_rom(data::MAP_ROM);
+        let mut flags = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
+        let colors = ColorTables::build(data::GFX_DATA);
+        let circles = CircleTables::build(&colors.lit, &mut expected.fb);
+        let pieces = tables::init_pieces(&map, &mut flags, data::GFX_DATA, &colors);
+        expected.game =
+            HotWaxGame::new_with_rng(map, flags, colors, circles, pieces, live.game.rng);
+        live.restart();
+        assert_eq!(live.game.rng.lo, expected.game.rng.lo);
+        assert_eq!(live.game.rng.hi, expected.game.rng.hi);
+        let mut live_data = GameData::default();
+        let mut expected_data = GameData::default();
+        for frame in 0..30 {
+            live.tick(frame * 33, &mut live_data);
+            expected.tick(frame * 33, &mut expected_data);
+            live.prepare_draw();
+            expected.prepare_draw();
+            for y in 0..screen::H {
+                for x in 0..screen::W {
+                    assert_eq!(live.fb.get(x, y), expected.fb.get(x, y));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn in_place_session_matches_value_constructor_through_frames() {
-        use crate::plugin::{GamePlugin, SessionContext, SessionSlot};
+        use crate::plugin::{GamePlugin, InPlaceSlot, SessionContext};
         let mut direct = HotWaxLive::new(42);
-        let mut placed = SessionSlot::<HotWaxLive>::empty();
+        let mut placed = InPlaceSlot::<HotWaxLive>::empty();
         let mut direct_data = GameData::default();
         let mut placed_data = GameData::default();
-        placed.initialize(
-            SessionContext {
-                now_ms: 0,
-                seed: 42,
-            },
-            &placed_data,
-        );
+        unsafe {
+            placed.initialize(|destination| {
+                HotWaxLive::init_session(
+                    destination,
+                    SessionContext {
+                        now_ms: 0,
+                        seed: 42,
+                    },
+                    &placed_data,
+                )
+            });
+        }
         placed.post_start();
         for frame in 0..30 {
             direct.tick(frame * 33, &mut direct_data);

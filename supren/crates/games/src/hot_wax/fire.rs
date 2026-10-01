@@ -45,11 +45,12 @@ pub fn spread_fire(game: &mut HotWaxGame, x: i32, y: i32, v: f32, live: bool) ->
         }
 
         let mut cell = game.burnin[idx].unwrap_or(BurnCell {
-            dirs: [None, None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, None, None, None]),
             new: !live,
             caught: false,
         });
-        cell.dirs[sd] = Some(cell.dirs[sd].unwrap_or(0.0) + v);
+        cell.dirs
+            .set(sd, Some(cell.dirs.get(sd).unwrap_or(0.0) + v));
         game.burnin[idx] = Some(cell);
         n += 1;
     }
@@ -118,7 +119,7 @@ pub fn catch_fire(game: &mut HotWaxGame, x: i32, y: i32, tl: i32) {
             }
             if let Some(found) = game.burnin[src]
                 && !found.caught
-                && let Some(need) = found.dirs[j]
+                && let Some(need) = found.dirs.get(j)
             {
                 v = v.max(need);
             }
@@ -135,14 +136,16 @@ pub fn catch_fire(game: &mut HotWaxGame, x: i32, y: i32, tl: i32) {
             Some(mut exburn) if exburn.dirs.iter().any(|d| d.is_some()) => {
                 for (i, &v) in burn_dirs.iter().enumerate() {
                     if let Some(v) = v {
-                        exburn.dirs[i] = Some(exburn.dirs[i].unwrap_or(0.0).max(v));
+                        exburn
+                            .dirs
+                            .set(i, Some(exburn.dirs.get(i).unwrap_or(0.0).max(v)));
                     }
                 }
                 game.burnin[a] = Some(exburn);
             }
             _ => {
                 game.burnin[a] = Some(BurnCell {
-                    dirs: burn_dirs,
+                    dirs: crate::hot_wax::game::BurnDirs::new(burn_dirs),
                     new: false,
                     caught: true,
                 });
@@ -167,8 +170,8 @@ pub fn check_snuf(game: &mut HotWaxGame) {
         for (j, &(dx, dy)) in DIRS.iter().enumerate() {
             let nx = x + dx;
             let ny = y + dy;
-            if d.dirs[j].is_some() && (game.map_ram.bget(nx, ny) != 0 || ny >= 20) {
-                d.dirs[j] = particles::score_txt(game, 0.0, nx, ny, None);
+            if d.dirs.get(j).is_some() && (game.map_ram.bget(nx, ny) != 0 || ny >= 20) {
+                d.dirs.set(j, particles::score_txt(game, 0.0, nx, ny, None));
             }
         }
 
@@ -380,6 +383,18 @@ impl GfxFlames {
         Self {
             entries: [FlameEntry::EMPTY; Self::CAP],
             len: 0,
+        }
+    }
+
+    /// Caller supplies aligned, writable, exclusively owned storage.
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: write every entry and length without borrowing incomplete Self.
+        unsafe {
+            let entries = core::ptr::addr_of_mut!((*destination).entries).cast::<FlameEntry>();
+            for index in 0..Self::CAP {
+                entries.add(index).write(FlameEntry::EMPTY);
+            }
+            core::ptr::addr_of_mut!((*destination).len).write(0);
         }
     }
 
@@ -800,7 +815,7 @@ mod tests {
 
         assert_eq!(n, 1);
         let cell = game.burnin[4 * 9 + 6].expect("neighbor must be threatened");
-        assert_eq!(cell.dirs[0], Some(3.0));
+        assert_eq!(cell.dirs.get(0), Some(3.0));
     }
 
     #[test]
@@ -830,7 +845,7 @@ mod tests {
         game.map_ram.bset(6, 4, 5);
         spread_fire(&mut game, 5, 4, 2.0, true);
         spread_fire(&mut game, 5, 4, 3.0, true);
-        assert_eq!(game.burnin[4 * 9 + 6].unwrap().dirs[0], Some(5.0));
+        assert_eq!(game.burnin[4 * 9 + 6].unwrap().dirs.get(0), Some(5.0));
     }
 
     #[test]
@@ -912,7 +927,7 @@ mod tests {
         // j=1 (same as i) would instead point back at the tile's own
         // cell, a different, also-real case not what this test targets.
         game.burnin[4 * 9 + 4] = Some(BurnCell {
-            dirs: [None, None, Some(7.0), None],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, None, Some(7.0), None]),
             new: false,
             caught: false,
         });
@@ -920,7 +935,7 @@ mod tests {
         catch_fire(&mut game, 3, 3, 9);
 
         let entry = game.burnin[3 * 9 + 3].expect("catch_fire must register a threat");
-        assert_eq!(entry.dirs[1], Some(7.0));
+        assert_eq!(entry.dirs.get(1), Some(7.0));
         assert!(
             entry.caught,
             "fresh entry via the replace path must be marked caught"
@@ -940,7 +955,7 @@ mod tests {
     fn check_snuf_clears_blocked_direction_and_drops_empty_entry() {
         let mut game = fresh_game();
         game.burnin[3 * 9 + 3] = Some(BurnCell {
-            dirs: [Some(1.0), None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(1.0), None, None, None]),
             new: false,
             caught: false,
         });
@@ -959,15 +974,15 @@ mod tests {
     fn check_snuf_keeps_entry_with_a_still_open_direction() {
         let mut game = fresh_game();
         game.burnin[3 * 9 + 3] = Some(BurnCell {
-            dirs: [Some(1.0), Some(2.0), None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(1.0), Some(2.0), None, None]),
             new: false,
             caught: false,
         });
         game.map_ram.bset(2, 3, 1); // blocks direction 0 only
         check_snuf(&mut game);
         let entry = game.burnin[3 * 9 + 3].expect("must survive with direction 1 still open");
-        assert!(entry.dirs[0].is_none());
-        assert_eq!(entry.dirs[1], Some(2.0));
+        assert!(entry.dirs.get(0).is_none());
+        assert_eq!(entry.dirs.get(1), Some(2.0));
     }
 
     #[test]
@@ -975,7 +990,7 @@ mod tests {
         let mut game = fresh_game();
         // Direction 3 = down: (x, 19+1)=(x,20) is off-board (y>=20).
         game.burnin[19 * 9 + 4] = Some(BurnCell {
-            dirs: [None, None, None, Some(1.0)],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, None, None, Some(1.0)]),
             new: false,
             caught: false,
         });
@@ -996,7 +1011,7 @@ mod tests {
     fn check_bombs_detonates_threatened_unburnt_tiles_only() {
         let mut game = fresh_game();
         game.burnin[3 * 9 + 3] = Some(BurnCell {
-            dirs: [Some(1.0), None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(1.0), None, None, None]),
             new: false,
             caught: false,
         });
@@ -1010,7 +1025,7 @@ mod tests {
     fn check_bombs_ignores_new_and_caught_entries() {
         let mut game = fresh_game();
         game.burnin[3 * 9 + 3] = Some(BurnCell {
-            dirs: [Some(1.0), None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(1.0), None, None, None]),
             new: true,
             caught: false,
         });
@@ -1061,7 +1076,7 @@ mod tests {
         // true regardless of what this test adds.
         game.burnin = [None; BOARD_CELLS];
         game.burnin[0] = Some(BurnCell {
-            dirs: [Some(1.0), None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(1.0), None, None, None]),
             new: true,
             caught: false,
         });
@@ -1083,12 +1098,12 @@ mod tests {
         game.map_ram.bset(2, 0, 9);
         // Board index 2 = (x=2,y=0), matching the tile placed there.
         game.burnin[2] = Some(BurnCell {
-            dirs: [None, Some(2.0), None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, Some(2.0), None, None]),
             new: false,
             caught: false,
         });
         game.burnin[1] = Some(BurnCell {
-            dirs: [None, None, Some(3.0), None],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, None, Some(3.0), None]),
             new: false,
             caught: false,
         });
@@ -1122,7 +1137,7 @@ mod tests {
         game.title = false;
         game.map_ram.bset(1, 0, 9);
         game.burnin[0] = Some(BurnCell {
-            dirs: [None, Some(1.0), None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, Some(1.0), None, None]),
             new: false,
             caught: false,
         });

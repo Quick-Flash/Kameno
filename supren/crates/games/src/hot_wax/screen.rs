@@ -60,6 +60,12 @@ impl IndexedFb {
         Self { px: [0; FB_BYTES] }
     }
 
+    /// Caller supplies aligned, writable, exclusively owned storage.
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: IndexedFb contains only u8 pixels; all-zero bytes are valid.
+        unsafe { destination.write_bytes(0, 1) };
+    }
+
     /// `pget(x, y)` — raw index, ignoring camera. 0 out of bounds, matching
     /// real PICO-8.
     #[inline]
@@ -173,6 +179,16 @@ pub struct MapRam {
 impl MapRam {
     pub fn from_rom(rom: &[u8; 4096]) -> Self {
         Self { cells: *rom }
+    }
+
+    /// Caller supplies aligned, writable, exclusively owned storage.
+    pub(super) unsafe fn init(destination: *mut Self, rom: &[u8; 4096]) {
+        // SAFETY: cells is entire map; copy initializes every byte in place.
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).cells)
+                .cast::<u8>()
+                .copy_from_nonoverlapping(rom.as_ptr(), rom.len());
+        }
     }
 
     #[inline]

@@ -45,14 +45,14 @@ const BOARD: Rectangle = Rectangle::new(Point::new(0, 22), Size::new(240, 298));
 // cells)=308, arrows(3 simultaneous — up+down can never both be
 // active at once at this board's max vertical scroll range)=33,
 // cell(single)=8, end-game overlay (3-digit revealed/total text)=826.
-// Each constant below keeps ~30-35% headroom over its real measured
-// worst case.
+// Overlay header and details now use separate batches in same draw order.
+// Command-count tests check every batch; other bounds retain headroom.
 const HUD_MAX_COMMANDS: usize = 340;
 const BOARD_BG_MAX_COMMANDS: usize = 10;
 const ROW_MAX_COMMANDS: usize = 420;
 const ARROWS_MAX_COMMANDS: usize = 45;
 const CELL_MAX_COMMANDS: usize = 20;
-const OVERLAY_MAX_COMMANDS: usize = 1100;
+const OVERLAY_MAX_COMMANDS: usize = 600;
 
 /// Full repaint of the minesweeper game — called on entry, after a reveal, or
 /// after a cursor move. `now_ms` drives the live timer in the HUD.
@@ -306,105 +306,75 @@ where
     (y0, y1)
 }
 
-fn render_game_over_overlay<D>(target: &mut D, m: &Minesweeper)
-where
-    D: RawPixelBytes,
-{
-    render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        let panel_w: u32 = 160;
-        let panel_h: u32 = 80;
-        let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
-        let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
-        let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
+fn draw_overlay_header<D: DrawTarget<Color = Rgb565>>(target: &mut D, title: &str, color: Rgb565) {
+    let panel_w: u32 = 160;
+    let panel_h: u32 = 80;
+    let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+    let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+    let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
+    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    panel
+        .into_styled(
+            PrimitiveStyleBuilder::new()
+                .stroke_color(color)
+                .stroke_width(2)
+                .build(),
+        )
+        .draw(target)
+        .ok();
+    Text::with_alignment(
+        title,
+        Point::new(px + panel_w as i32 / 2, py + 28),
+        MultiMonoTextStyle::new(TITLE_FONT, color),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
+}
 
-        panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-        panel
-            .into_styled(
-                PrimitiveStyleBuilder::new()
-                    .stroke_color(CELL_MINE)
-                    .stroke_width(2)
-                    .build(),
-            )
-            .draw(sink)
-            .ok();
-        Text::with_alignment(
-            "GAME OVER",
-            Point::new(px + panel_w as i32 / 2, py + 28),
-            MultiMonoTextStyle::new(TITLE_FONT, CELL_MINE),
-            Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
-        let mut info: String<24> = String::new();
-        let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
-        Text::with_alignment(
-            &info,
-            Point::new(px + panel_w as i32 / 2, py + 50),
-            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-            Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
-        Text::with_alignment(
-            "move: browse   ctr: new",
-            Point::new(px + panel_w as i32 / 2, py + 68),
-            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-            Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
+fn draw_overlay_details<D: DrawTarget<Color = Rgb565>>(target: &mut D, info: &str, color: Rgb565) {
+    let panel_w: u32 = 160;
+    let panel_h: u32 = 80;
+    let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+    let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+    Text::with_alignment(
+        info,
+        Point::new(px + panel_w as i32 / 2, py + 50),
+        MultiMonoTextStyle::new(BODY_FONT, color),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
+    Text::with_alignment(
+        "move: browse   ctr: new",
+        Point::new(px + panel_w as i32 / 2, py + 68),
+        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
+}
+
+fn render_game_over_overlay<D: RawPixelBytes>(target: &mut D, m: &Minesweeper) {
+    render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        draw_overlay_header(sink, "GAME OVER", CELL_MINE);
+    });
+    let mut info: String<24> = String::new();
+    let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
+    render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        draw_overlay_details(sink, &info, TOKYO_COMMENT);
     });
 }
 
-fn render_win_overlay<D>(target: &mut D, m: &Minesweeper, now_ms: u64)
-where
-    D: RawPixelBytes,
-{
+fn render_win_overlay<D: RawPixelBytes>(target: &mut D, m: &Minesweeper, now_ms: u64) {
     render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-        let panel_w: u32 = 160;
-        let panel_h: u32 = 80;
-        let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
-        let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
-        let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
-
-        let win_color = number_color(2); // green
-        panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-        panel
-            .into_styled(
-                PrimitiveStyleBuilder::new()
-                    .stroke_color(win_color)
-                    .stroke_width(2)
-                    .build(),
-            )
-            .draw(sink)
-            .ok();
-        Text::with_alignment(
-            "YOU WIN!",
-            Point::new(px + panel_w as i32 / 2, py + 28),
-            MultiMonoTextStyle::new(TITLE_FONT, win_color),
-            Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
-        let elapsed_s = m.elapsed_ms(now_ms) / 1000;
-        let mut time_str: String<16> = String::new();
-        let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
-        Text::with_alignment(
-            &time_str,
-            Point::new(px + panel_w as i32 / 2, py + 50),
-            MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
-            Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
-        Text::with_alignment(
-            "move: browse   ctr: new",
-            Point::new(px + panel_w as i32 / 2, py + 68),
-            MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-            Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
+        draw_overlay_header(sink, "YOU WIN!", number_color(2));
+    });
+    let elapsed_s = m.elapsed_ms(now_ms) / 1000;
+    let mut time_str: String<16> = String::new();
+    let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
+    render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        draw_overlay_details(sink, &time_str, TOKYO_FG);
     });
 }
 
@@ -835,6 +805,38 @@ mod minesweeper_command_pipeline_tests {
         );
     }
 
+    #[test]
+    fn split_overlay_matches_direct_draw_across_strip_boundaries() {
+        let mut game = Minesweeper::new(2, MinesweeperOptions::default());
+        game.game_over = true;
+        game.revealed = 999;
+        game.non_mine_cells = 999;
+        let mut expected = FakeFramebuf::new();
+        direct::render(&mut expected, &game, 65_000, true);
+        let stride = DISPLAY_WIDTH as usize * 2;
+        for strip_height in [7, 32] {
+            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+            for y0 in (0..DISPLAY_HEIGHT as usize).step_by(strip_height) {
+                let height = strip_height.min(DISPLAY_HEIGHT as usize - y0);
+                bytes.fill(0);
+                let mut target = supren_render::WindowedTarget::new(
+                    &mut bytes[..height * stride],
+                    DISPLAY_WIDTH as usize,
+                    height,
+                    y0 as i32,
+                    DISPLAY_WIDTH,
+                    DISPLAY_HEIGHT,
+                );
+                render(&mut target, &game, 65_000, true);
+                assert_eq!(
+                    &bytes[..height * stride],
+                    &expected.bytes[y0 * stride..(y0 + height) * stride],
+                    "strip y={y0}, height={height}"
+                );
+            }
+        }
+    }
+
     // ── Command-count measurements — never guess a *_MAX_COMMANDS bound ──
 
     const PROBE_CAPACITY: usize = 8192;
@@ -994,12 +996,29 @@ mod minesweeper_command_pipeline_tests {
         let win = command_count_for::<PROBE_CAPACITY>(|sink| {
             direct::render_win_overlay(sink, &m, 359_999);
         });
-        let count = go.max(win);
-        assert!(
-            count <= OVERLAY_MAX_COMMANDS,
-            "a Minesweeper end-game overlay produced {count} commands — re-measure \
-             and update OVERLAY_MAX_COMMANDS if this genuinely grew"
-        );
-        assert!(count > 0);
+        let go_header = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_overlay_header(sink, "GAME OVER", CELL_MINE)
+        });
+        let win_header = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_overlay_header(sink, "YOU WIN!", number_color(2))
+        });
+        let go_details = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_overlay_details(sink, "999 / 999 revealed", TOKYO_COMMENT)
+        });
+        let elapsed_s = m.elapsed_ms(359_999) / 1000;
+        let mut time_str: String<16> = String::new();
+        let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
+        let win_details = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_overlay_details(sink, &time_str, TOKYO_FG)
+        });
+        for count in [go_header, win_header, go_details, win_details] {
+            assert!((1..=OVERLAY_MAX_COMMANDS).contains(&count));
+        }
+        assert_eq!(go_header + go_details, go);
+        assert_eq!(win_header + win_details, win);
+        let longest = command_count_for::<PROBE_CAPACITY>(|sink| {
+            draw_overlay_details(sink, "65535 / 65535 revealed", TOKYO_COMMENT)
+        });
+        assert!(longest <= OVERLAY_MAX_COMMANDS);
     }
 }

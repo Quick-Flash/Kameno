@@ -20,7 +20,7 @@ pub struct XorShift64 {
 }
 
 impl XorShift64 {
-    pub fn new(seed: u64) -> Self {
+    pub const fn new(seed: u64) -> Self {
         Self {
             // xorshift state must be non-zero.
             state: seed | 1,

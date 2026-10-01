@@ -59,6 +59,16 @@ unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
         core::arch::asm!("cpsid i", options(nomem, nostack));
     }
     defmt::error!("HARDFAULT pc=0x{:08x} lr=0x{:08x}", frame.pc(), frame.lr());
+    defmt::error!(
+        "FRAME addr=0x{:08x} r0=0x{:08x} r1=0x{:08x} r2=0x{:08x} r3=0x{:08x} r12=0x{:08x} xpsr=0x{:08x}",
+        frame as *const cortex_m_rt::ExceptionFrame as usize,
+        frame.r0(),
+        frame.r1(),
+        frame.r2(),
+        frame.r3(),
+        frame.r12(),
+        frame.xpsr(),
+    );
     let cfsr = unsafe { core::ptr::read_volatile(0xe000_ed28 as *const u32) };
     let hfsr = unsafe { core::ptr::read_volatile(0xe000_ed2c as *const u32) };
     let mmfar = unsafe { core::ptr::read_volatile(0xe000_ed34 as *const u32) };

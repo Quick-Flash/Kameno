@@ -214,10 +214,10 @@ pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     }
     if game.ui_mode != UiMode::Animation {
         if let Some(mov) = game.last_move {
-            let sx = game.mailbox.mailbox120x[mov.from] as i32 * 16 + 8;
-            let sy = BOARD_OFFSET + game.mailbox.mailbox120y[mov.from] as i32 * 14 + 7;
-            let dx = game.mailbox.mailbox120x[mov.to] as i32 * 16 + 8;
-            let dy = BOARD_OFFSET + game.mailbox.mailbox120y[mov.to] as i32 * 14 + 7;
+            let sx = game.mailbox.mailbox120x[mov.from()] as i32 * 16 + 8;
+            let sy = BOARD_OFFSET + game.mailbox.mailbox120y[mov.from()] as i32 * 14 + 7;
+            let dx = game.mailbox.mailbox120x[mov.to()] as i32 * 16 + 8;
+            let dy = BOARD_OFFSET + game.mailbox.mailbox120y[mov.to()] as i32 * 14 + 7;
             draw_arrow(p, sx, sy, dx, dy, 5, true);
         }
     }

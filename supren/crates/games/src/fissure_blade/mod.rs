@@ -1082,7 +1082,7 @@ impl FissureBladeGame {
 
     #[inline(never)]
     fn tick_physics(&mut self) {
-        let live_map = *self.world.live_map();
+        let live_map = self.world.live_map();
         let rtx = self.world.room_tile_x;
         let rty = self.world.room_tile_y;
         let count = self.pool.next_index();
@@ -1090,7 +1090,7 @@ impl FissureBladeGame {
             if let Some(e) = self.pool.get_mut(idx)
                 && e.active
             {
-                update_physics(&live_map, rtx, rty, e);
+                update_physics(live_map, rtx, rty, e);
             }
         }
     }
@@ -1978,6 +1978,9 @@ mod tests {
 }
 
 impl crate::plugin::GamePlugin for FissureBladeLive {
+    // In-place entry chain uses 156 B in audited release graph.
+    // Resident pools never become constructor temporaries.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Fissure Blade";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"FISSURE BLADE",

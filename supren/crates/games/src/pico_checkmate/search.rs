@@ -121,13 +121,54 @@ pub fn evalpos(pos: &Position, mailbox: &Mailbox) -> i16 {
     score
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PvEntry {
     key: u32,
     mov: Move,
 }
 
+// Expert is deepest supported difficulty. Classic game starts with 32 pieces;
+// promotions preserve piece count, and each quiescence move captures one piece.
+const MAX_SEARCH_DEPTH: i8 = 5;
+const MAX_SEARCH_FRAMES: usize = MAX_SEARCH_DEPTH as usize + 32 + 1;
+
+#[derive(Debug)]
+struct SearchFrame {
+    order: [u8; MAX_MOVES],
+    best: Option<Move>,
+    pending: Option<Move>,
+    pv_move: Option<(u8, u8, i8)>,
+    alpha: i16,
+    beta: i16,
+    oldalpha: i16,
+    index: u16,
+    len: u16,
+    depth: i8,
+    generation_cancastle: i8,
+    started: bool,
+}
+
+impl SearchFrame {
+    fn new(depth: i8, alpha: i16, beta: i16) -> Self {
+        Self {
+            order: [0; MAX_MOVES],
+            best: None,
+            pending: None,
+            pv_move: None,
+            alpha,
+            beta,
+            oldalpha: alpha,
+            index: 0,
+            len: 0,
+            depth,
+            generation_cancastle: -1,
+            started: false,
+        }
+    }
+}
+
 pub struct SearchState {
+    frames: Vec<SearchFrame, MAX_SEARCH_FRAMES>,
     pv: [Option<PvEntry>; 64],
     position: Option<Position>,
     depth: i8,
@@ -153,6 +194,7 @@ pub struct SearchState {
 impl SearchState {
     pub const fn new() -> Self {
         Self {
+            frames: Vec::new(),
             pv: [None; 64],
             position: None,
             depth: 0,
@@ -179,6 +221,7 @@ impl SearchState {
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: caller supplies aligned, uninitialized SearchState storage.
         unsafe {
+            core::ptr::addr_of_mut!((*destination).frames).write(Vec::new());
             core::ptr::addr_of_mut!((*destination).pv).write([None; 64]);
             core::ptr::addr_of_mut!((*destination).position).write(None);
             core::ptr::addr_of_mut!((*destination).depth).write(0);
@@ -219,13 +262,14 @@ impl SearchState {
                     .is_some_and(|deadline| Instant::now() >= deadline))
     }
 
+    #[cfg(test)]
     fn awardpv(&self, moves: &mut Vec<Move, MAX_MOVES>, key: u32) {
         if let Some(entry) = self.pv[(key as usize) % self.pv.len()]
             && entry.key == key
         {
             for mov in moves.iter_mut() {
-                if mov.from == entry.mov.from
-                    && mov.to == entry.mov.to
+                if mov.from() == entry.mov.from()
+                    && mov.to() == entry.mov.to()
                     && mov.promo == entry.mov.promo
                 {
                     mov.val = 32_000;
@@ -239,11 +283,11 @@ impl SearchState {
     }
 
     /// Lua `picknextmove()`.
-    fn picknextmove(&mut self, moves: &mut Vec<Move, MAX_MOVES>, index: usize) -> Move {
+    fn picknextmove(rng: &mut Pico8Rng, moves: &mut Vec<Move, MAX_MOVES>, index: usize) -> Move {
         let mut best = index;
         for j in index..moves.len() {
             if moves[j].val > moves[best].val
-                || (moves[j].val == moves[best].val && self.rng.random(2) == 0)
+                || (moves[j].val == moves[best].val && rng.random(2) == 0)
             {
                 best = j;
             }
@@ -252,7 +296,177 @@ impl SearchState {
         moves[index]
     }
 
-    fn quiescence(
+    // One move buffer serves every node. Frames retain permutations rather than
+    // 256 full Move records; restoring a parent regenerates its original list.
+    #[inline(never)]
+    fn alphabeta(
+        &mut self,
+        pos: &mut Position,
+        mailbox: &Mailbox,
+        depth: i8,
+        alpha: i16,
+        beta: i16,
+    ) -> i16 {
+        assert!(depth <= MAX_SEARCH_DEPTH);
+        self.frames.clear();
+        self.frames
+            .push(SearchFrame::new(depth, alpha, beta))
+            .unwrap();
+        let mut moves = Vec::new();
+        let mut returned: Option<i16> = None;
+        loop {
+            let level = self.frames.len() - 1;
+            if let Some(child_value) = returned.take() {
+                engine::takemove(pos);
+                let frame = &mut self.frames[level];
+                let value = -child_value;
+                if value > frame.alpha {
+                    if value >= frame.beta {
+                        returned = Some(frame.beta);
+                        self.frames.pop();
+                        if self.frames.is_empty() {
+                            return returned.unwrap();
+                        }
+                        continue;
+                    }
+                    frame.alpha = value;
+                    frame.best = frame.pending;
+                }
+                // Child overwrote shared move buffer. Rebuild only if parent
+                // still has work, using its original castling/PV snapshot.
+                if frame.index < frame.len {
+                    let cancastle = pos.cancastle;
+                    // Source undo does not decrement ply. Regeneration is not
+                    // another search visit; discard these filter-only counts.
+                    let ply = pos.ply;
+                    pos.ply = 0;
+                    pos.cancastle = frame.generation_cancastle;
+                    moves.clear();
+                    engine::getallmoves(pos, mailbox, &mut moves, pos.side, frame.depth <= 0);
+                    engine::purgebadmoves(pos, mailbox, &mut moves);
+                    pos.cancastle = cancastle;
+                    pos.ply = ply;
+                    Self::award_saved_pv(&mut moves, frame.pv_move);
+                    assert_eq!(moves.len(), usize::from(frame.len));
+                }
+            }
+
+            if !self.frames[level].started {
+                let depth = self.frames[level].depth;
+                let mut result = None;
+                if depth >= 0 && self.budget_exhausted() {
+                    result = Some(evalpos(pos, mailbox) * pos.side as i16);
+                } else if depth >= 0 && pos.fiftymove >= 100 {
+                    result = Some(0);
+                } else if depth <= 0 {
+                    let score = evalpos(pos, mailbox) * pos.side as i16;
+                    self.addleaf();
+                    if self.budget_exhausted() {
+                        result = Some(score);
+                    } else if score >= self.frames[level].beta {
+                        result = Some(self.frames[level].beta);
+                    } else {
+                        self.frames[level].alpha = self.frames[level].alpha.max(score);
+                    }
+                }
+                if let Some(value) = result {
+                    self.frames.pop();
+                    if self.frames.is_empty() {
+                        return value;
+                    }
+                    returned = Some(value);
+                    continue;
+                }
+                let generation_cancastle = pos.cancastle;
+                moves.clear();
+                engine::getallmoves(pos, mailbox, &mut moves, pos.side, depth <= 0);
+                engine::purgebadmoves(pos, mailbox, &mut moves);
+                if depth > 0 && moves.is_empty() {
+                    let value = if engine::ischeck(pos, pos.side) {
+                        -MATE
+                    } else {
+                        0
+                    };
+                    self.frames.pop();
+                    if self.frames.is_empty() {
+                        return value;
+                    }
+                    returned = Some(value);
+                    continue;
+                }
+                let pv_move = self.pv[(pos.poskey as usize) % self.pv.len()]
+                    .filter(|entry| entry.key == pos.poskey)
+                    .map(|entry| (entry.mov.from, entry.mov.to, entry.mov.promo));
+                Self::award_saved_pv(&mut moves, pv_move);
+                let frame = &mut self.frames[level];
+                frame.started = true;
+                frame.oldalpha = frame.alpha;
+                frame.generation_cancastle = generation_cancastle;
+                frame.pv_move = pv_move;
+                frame.len = moves.len() as u16;
+                for (index, slot) in frame.order.iter_mut().take(moves.len()).enumerate() {
+                    *slot = index as u8;
+                }
+            }
+
+            let frame = &mut self.frames[level];
+            if frame.index == frame.len {
+                let value = frame.alpha;
+                let best = frame.best.filter(|_| value != frame.oldalpha);
+                if let Some(mov) = best {
+                    self.store_pv(pos.poskey, mov);
+                }
+                self.frames.pop();
+                if self.frames.is_empty() {
+                    return value;
+                }
+                returned = Some(value);
+                continue;
+            }
+            let index = usize::from(frame.index);
+            let mut best = index;
+            for j in index..usize::from(frame.len) {
+                let candidate = moves[usize::from(frame.order[j])].val;
+                let current = moves[usize::from(frame.order[best])].val;
+                if candidate > current || (candidate == current && self.rng.random(2) == 0) {
+                    best = j;
+                }
+            }
+            frame.order.swap(index, best);
+            let mov = moves[usize::from(frame.order[index])];
+            frame.index += 1;
+            if frame.depth > 0
+                && frame.len > 1
+                && pos.history.len() as u16 == self.root_ply
+                && self
+                    .avoid
+                    .is_some_and(|(from, to)| mov.from() == from && mov.to() == to)
+            {
+                continue;
+            }
+            frame.pending = Some(mov);
+            // Negative depth marks quiescence descendants: unlike alpha-beta
+            // entry, they must add a leaf before testing budget/fifty-move rules.
+            let child = SearchFrame::new(frame.depth - 1, -frame.beta, -frame.alpha);
+            engine::makemove(pos, mov);
+            self.frames
+                .push(child)
+                .expect("chess search exceeds legal-game depth bound");
+        }
+    }
+
+    fn award_saved_pv(moves: &mut Vec<Move, MAX_MOVES>, pv_move: Option<(u8, u8, i8)>) {
+        if let Some((from, to, promo)) = pv_move {
+            for mov in moves.iter_mut() {
+                if mov.from == from && mov.to == to && mov.promo == promo {
+                    mov.val = 32_000;
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn quiescence_reference(
         &mut self,
         pos: &mut Position,
         mailbox: &Mailbox,
@@ -277,9 +491,9 @@ impl SearchState {
         self.awardpv(&mut moves, pos.poskey);
         let mut bestmove = None;
         for i in 0..moves.len() {
-            let mov = self.picknextmove(&mut moves, i);
+            let mov = Self::picknextmove(&mut self.rng, &mut moves, i);
             engine::makemove(pos, mov);
-            let value = -self.quiescence(pos, mailbox, -beta, -alpha);
+            let value = -self.quiescence_reference(pos, mailbox, -beta, -alpha);
             engine::takemove(pos);
             if value > alpha {
                 if value >= beta {
@@ -297,8 +511,8 @@ impl SearchState {
         alpha
     }
 
-    #[inline(never)]
-    fn alphabeta(
+    #[cfg(test)]
+    fn alphabeta_reference(
         &mut self,
         pos: &mut Position,
         mailbox: &Mailbox,
@@ -313,7 +527,7 @@ impl SearchState {
             return 0;
         }
         if depth <= 0 {
-            return self.quiescence(pos, mailbox, alpha, beta);
+            return self.quiescence_reference(pos, mailbox, alpha, beta);
         }
         let mut moves = Vec::new();
         engine::getallmoves(pos, mailbox, &mut moves, pos.side, false);
@@ -332,12 +546,14 @@ impl SearchState {
             .avoid
             .filter(|_| pos.history.len() as u16 == self.root_ply);
         for i in 0..moves.len() {
-            let mov = self.picknextmove(&mut moves, i);
-            if moves.len() > 1 && avoid.is_some_and(|(from, to)| mov.from == from && mov.to == to) {
+            let mov = Self::picknextmove(&mut self.rng, &mut moves, i);
+            if moves.len() > 1
+                && avoid.is_some_and(|(from, to)| mov.from() == from && mov.to() == to)
+            {
                 continue;
             }
             engine::makemove(pos, mov);
-            let value = -self.alphabeta(pos, mailbox, depth - 1, -beta, -alpha);
+            let value = -self.alphabeta_reference(pos, mailbox, depth - 1, -beta, -alpha);
             engine::takemove(pos);
             if value > alpha {
                 if value >= beta {
@@ -365,6 +581,7 @@ impl SearchState {
         depth_limit: i8,
         repetitions: &[u32],
     ) {
+        assert!(depth_limit <= MAX_SEARCH_DEPTH);
         self.position = Some(board.clone_position());
         self.depth = 0;
         self.depth_limit = depth_limit;
@@ -392,12 +609,13 @@ impl SearchState {
 
     #[inline(never)]
     fn initialize_root(&mut self, pos: &mut Position, mailbox: &Mailbox) {
-        let mut root_moves = Vec::new();
-        let side = pos.side;
-        engine::getallmoves(pos, mailbox, &mut root_moves, side, false);
-        engine::purgebadmoves(pos, mailbox, &mut root_moves);
-        self.awardpv(&mut root_moves, pos.poskey);
-        self.root_moves = root_moves;
+        self.root_moves.clear();
+        engine::getallmoves(pos, mailbox, &mut self.root_moves, pos.side, false);
+        engine::purgebadmoves(pos, mailbox, &mut self.root_moves);
+        let pv_move = self.pv[(pos.poskey as usize) % self.pv.len()]
+            .filter(|entry| entry.key == pos.poskey)
+            .map(|entry| (entry.mov.from, entry.mov.to, entry.mov.promo));
+        Self::award_saved_pv(&mut self.root_moves, pv_move);
         self.root_index = 0;
         self.root_alpha = -32_767;
         self.root_best = None;
@@ -407,14 +625,12 @@ impl SearchState {
 
     #[inline(never)]
     fn process_root_move(&mut self, pos: &mut Position, mailbox: &Mailbox) {
-        let mut root_moves = core::mem::take(&mut self.root_moves);
-        let root_len = root_moves.len();
-        let mov = self.picknextmove(&mut root_moves, self.root_index);
-        self.root_moves = root_moves;
+        let root_len = self.root_moves.len();
+        let mov = Self::picknextmove(&mut self.rng, &mut self.root_moves, self.root_index);
         let avoid = self
             .avoid
             .filter(|_| pos.history.len() as u16 == self.root_ply);
-        if !(root_len > 1 && avoid.is_some_and(|(from, to)| mov.from == from && mov.to == to)) {
+        if !(root_len > 1 && avoid.is_some_and(|(from, to)| mov.from() == from && mov.to() == to)) {
             engine::makemove(pos, mov);
             let repeated = self.repeated_positions.contains(&pos.poskey);
             let value = if repeated {
@@ -497,14 +713,15 @@ impl SearchState {
     #[inline(never)]
     pub fn random_move(&mut self, board: &Position, mailbox: &Mailbox) -> Option<Move> {
         let pos = self.position.get_or_insert_with(|| board.clone());
-        let mut moves = Vec::new();
-        engine::getallmoves(pos, mailbox, &mut moves, board.side, false);
-        engine::purgebadmoves(pos, mailbox, &mut moves);
-        if moves.is_empty() {
+        self.root_moves.clear();
+        engine::getallmoves(pos, mailbox, &mut self.root_moves, board.side, false);
+        engine::purgebadmoves(pos, mailbox, &mut self.root_moves);
+        if self.root_moves.is_empty() {
             return None;
         }
-        let result = moves
-            .get(self.rng.random(moves.len() as u32) as usize)
+        let result = self
+            .root_moves
+            .get(self.rng.random(self.root_moves.len() as u32) as usize)
             .copied();
         self.position = None;
         result
@@ -526,6 +743,142 @@ impl Default for SearchState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_same_position(actual: &Position, expected: &Position) {
+        assert_eq!(actual.piece120, expected.piece120);
+        assert_eq!(actual.color120, expected.color120);
+        assert_eq!(actual.history, expected.history);
+        assert_eq!(actual.king_w, expected.king_w);
+        assert_eq!(actual.king_b, expected.king_b);
+        assert_eq!(actual.enpas, expected.enpas);
+        assert_eq!(actual.castleperm, expected.castleperm);
+        assert_eq!(actual.cancastle, expected.cancastle);
+        assert_eq!(actual.fiftymove, expected.fiftymove);
+        assert_eq!(actual.ply, expected.ply);
+        assert_eq!(actual.poskey, expected.poskey);
+        assert_eq!(actual.side, expected.side);
+    }
+
+    fn compare_recursive_search(board: &Position, mailbox: &Mailbox) {
+        for depth in 0..=MAX_SEARCH_DEPTH {
+            for budget in [0, 1, 8, 64, 512] {
+                for (alpha, beta) in [(-32_767, 32_767), (-1, 1), (499, 500)] {
+                    let mut actual = SearchState::new();
+                    let mut expected = SearchState::new();
+                    actual.node_budget = budget;
+                    expected.node_budget = budget;
+                    actual.root_ply = board.history.len() as u16;
+                    expected.root_ply = actual.root_ply;
+                    actual.rng.srand(19);
+                    expected.rng.srand(19);
+                    let mut candidates = Vec::new();
+                    let mut source = board.clone();
+                    engine::getallmoves(&mut source, mailbox, &mut candidates, board.side, false);
+                    engine::purgebadmoves(&mut source, mailbox, &mut candidates);
+                    if let Some(&mov) = candidates.first() {
+                        actual.store_pv(board.poskey, mov);
+                        expected.store_pv(board.poskey, mov);
+                        actual.avoid = Some((mov.from(), mov.to()));
+                        expected.avoid = actual.avoid;
+                    }
+                    let mut actual_board = board.clone();
+                    let mut expected_board = board.clone();
+                    assert_eq!(
+                        actual.alphabeta(&mut actual_board, mailbox, depth, alpha, beta),
+                        expected.alphabeta_reference(
+                            &mut expected_board,
+                            mailbox,
+                            depth,
+                            alpha,
+                            beta
+                        ),
+                        "depth={depth} budget={budget} window={alpha},{beta}",
+                    );
+                    assert_same_position(&actual_board, &expected_board);
+                    assert_eq!(actual.pv, expected.pv);
+                    assert_eq!(actual.nodes_used, expected.nodes_used);
+                    assert_eq!(
+                        (actual.leaf1, actual.leaf2),
+                        (expected.leaf1, expected.leaf2)
+                    );
+                    for _ in 0..16 {
+                        assert_eq!(actual.rng.random(u32::MAX), expected.rng.random(u32::MAX));
+                    }
+                    assert!(actual.frames.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn iterative_search_matches_recursive_scores_rng_pv_and_undo() {
+        let mailbox = Mailbox::new();
+        let mut board = Position::new();
+        engine::startboard_classic(&mut board, &mailbox);
+        let mut rng = Pico8Rng::new();
+        rng.srand(47);
+        for ply in 0..=80 {
+            if [0, 12, 24, 48, 80].contains(&ply) {
+                compare_recursive_search(&board, &mailbox);
+            }
+            let mut moves = Vec::new();
+            let side = board.side;
+            engine::getallmoves(&mut board, &mailbox, &mut moves, side, false);
+            engine::purgebadmoves(&mut board, &mailbox, &mut moves);
+            if moves.is_empty() {
+                break;
+            }
+            engine::makemove(&mut board, moves[rng.random(moves.len() as u32) as usize]);
+        }
+    }
+
+    #[test]
+    fn iterative_capture_search_matches_recursive_promotions_and_fifty_move_rules() {
+        let mailbox = Mailbox::new();
+        let mut board = Position::new();
+        for (square, piece, side) in [
+            (91, T_KING, T_WHITE),
+            (28, T_KING, -T_WHITE),
+            (33, T_PAWN, T_WHITE),
+            (24, T_ROOK, -T_WHITE),
+            (43, T_QUEEN, -T_WHITE),
+            (44, T_ROOK, T_WHITE),
+            (53, T_ROOK, T_WHITE),
+            (54, T_BISHOP, -T_WHITE),
+            (63, T_QUEEN, -T_WHITE),
+            (64, T_BISHOP, T_WHITE),
+        ] {
+            board.piece120[square] = piece;
+            board.color120[square] = side;
+        }
+        board.king_w = 91;
+        board.king_b = 28;
+        board.castleperm = 0;
+        compare_recursive_search(&board, &mailbox);
+        board.fiftymove = 100;
+        compare_recursive_search(&board, &mailbox);
+    }
+
+    #[test]
+    fn random_move_reuses_resident_buffer_without_changing_sequence() {
+        let mailbox = Mailbox::new();
+        let mut board = Position::new();
+        engine::startboard_classic(&mut board, &mailbox);
+        let mut search = SearchState::new();
+        let mut rng = search.rng;
+        for _ in 0..64 {
+            let mut position = board.clone();
+            let mut moves = Vec::new();
+            engine::getallmoves(&mut position, &mailbox, &mut moves, board.side, false);
+            engine::purgebadmoves(&mut position, &mailbox, &mut moves);
+            let expected = moves[rng.random(moves.len() as u32) as usize];
+            assert_eq!(search.random_move(&board, &mailbox), Some(expected));
+            assert!(!search.searching());
+        }
+        search.begin(&board, board.poskey, None, 2, &[]);
+        while !search.step(&mailbox) {}
+        assert!(search.bestmove.is_some());
+    }
 
     #[test]
     fn starting_position_evaluates_neutral() {

@@ -17,7 +17,7 @@ use embassy_rp::dma;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals::{DMA_CH4, PIN_7, PIN_19, PIO2};
 use embassy_rp::pio::Pio;
-use static_cell::StaticCell;
+use static_cell::ConstStaticCell;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
@@ -25,7 +25,9 @@ use crate::Irqs;
 
 // Local cyw43 patch retains only one Wi-Fi RX/TX slot: this task discards
 // the network device and uses Bluetooth's independent four-slot queues.
-static CYW43_STATE: StaticCell<cyw43::State> = StaticCell::new();
+// State is !Send; retain core-0-only ownership rather than implementing Send.
+// Const initialization avoids copying 11 KiB through task's poll stack.
+static mut CYW43_STATE: ConstStaticCell<cyw43::State> = ConstStaticCell::new(cyw43::State::new());
 
 #[embassy_executor::task]
 async fn cyw43_runner(
@@ -184,7 +186,9 @@ pub async fn rm2_bluetooth_task(
         }
     }
 
-    let state = CYW43_STATE.init(cyw43::State::new());
+    // SAFETY: only this boot-pinned task accesses cell. ConstStaticCell::take
+    // enforces one acquisition; Bluetooth state and runner stay on core 0.
+    let state = unsafe { (&*core::ptr::addr_of!(CYW43_STATE)).take() };
     let init = cyw43::new_with_bluetooth(
         state,
         power,

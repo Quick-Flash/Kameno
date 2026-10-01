@@ -16,7 +16,7 @@ use core::fmt::Write;
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::{Alignment, Baseline, Text, renderer::TextRenderer};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -69,7 +69,7 @@ const BOARD_FRAME_MAX_COMMANDS: usize = 65;
 const SEGMENT_MAX_COMMANDS: usize = 30;
 const FOOD_MAX_COMMANDS: usize = 30;
 const CLEAR_CELL_MAX_COMMANDS: usize = 10;
-const GAME_OVER_PANEL_MAX_COMMANDS: usize = 700;
+const GAME_OVER_PANEL_MAX_COMMANDS: usize = 600;
 const GAME_OVER_LETTER_MAX_COMMANDS: usize = 110;
 
 #[inline]
@@ -152,8 +152,8 @@ where
 }
 
 /// The game-over overlay (drawn over whatever board is already on screen).
-/// The panel + score text is one call (all plain `Rectangle`/`Text` —
-/// cheap); each block-letter glyph of "GAME"/"OVER" is its own call (see
+/// Panel and score text use separate calls; each block-letter glyph
+/// of "GAME"/"OVER" is its own call (see
 /// `theme::draw_snake_glyph`'s doc comment — a whole 4-letter word in
 /// rounded cells would be tens of KB batched together).
 fn draw_game_over<D>(target: &mut D, s: &Snake, accent: Rgb565)
@@ -180,16 +180,33 @@ where
                 )
                 .draw(sink)
                 .ok();
-            let mut sc: String<20> = String::new();
-            let _ = write!(sc, "SCORE {}", s.score);
-            Text::with_alignment(
-                &sc,
-                Point::new(px + panel_w as i32 / 2, py + 98),
-                MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
-                Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
+        },
+    );
+    let mut sc: String<20> = String::new();
+    let _ = write!(sc, "SCORE {}", s.score);
+    let style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
+    // Same center offset as embedded-graphics Text; drawing label returns
+    // exact start of digits. Neither batch needs whole-line command storage.
+    let advance = style
+        .measure_string(&sc, Point::zero(), Baseline::Alphabetic)
+        .next_position;
+    let origin = Point::new(px + panel_w as i32 / 2, py + 98) - (advance - Point::new(1, 0)) / 2;
+    let (label, digits) = sc.split_at(6);
+    let mut next = origin;
+    render_via_commands::<_, GAME_OVER_PANEL_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            next = Text::new(label, origin, style).draw(sink).unwrap();
+        },
+    );
+    render_via_commands::<_, GAME_OVER_PANEL_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            Text::new(digits, next, style).draw(sink).ok();
         },
     );
 
@@ -746,6 +763,61 @@ mod snake_command_pipeline_tests {
              update GAME_OVER_PANEL_MAX_COMMANDS if this genuinely grew"
         );
         assert!(count > 0);
+    }
+
+    #[test]
+    fn split_game_over_panel_bounds_all_digits_and_matches_strips() {
+        for digit in b'0'..=b'9' {
+            let mut score: String<20> = String::new();
+            for _ in 0..10 {
+                score.push(digit as char).unwrap();
+            }
+            for part in ["SCORE ", score.as_str()] {
+                let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+                    Text::new(
+                        part,
+                        Point::new(120, 216),
+                        MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
+                    )
+                    .draw(sink)
+                    .ok();
+                });
+                assert!(
+                    count <= GAME_OVER_PANEL_MAX_COMMANDS,
+                    "digit={digit} count={count}"
+                );
+            }
+        }
+        let (w, h) = SnakeSize::Small.dims();
+        let mut game = Snake::with_size(0, w, h, false);
+        game.score = u32::MAX;
+        let accent = Rgb565::WHITE;
+        let mut expected = FakeFramebuf::new();
+        let mut actual = FakeFramebuf::new();
+        direct::draw_game_over(&mut expected, &game, accent);
+        draw_game_over(&mut actual, &game, accent);
+        assert_eq!(actual.bytes, expected.bytes);
+        let stride = DISPLAY_WIDTH as usize * 2;
+        for rows in [7, 32] {
+            for y0 in (0..DISPLAY_HEIGHT as usize).step_by(rows) {
+                let height = rows.min(DISPLAY_HEIGHT as usize - y0);
+                let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+                let mut target = supren_render::WindowedTarget::new(
+                    &mut bytes[..height * stride],
+                    DISPLAY_WIDTH as usize,
+                    height,
+                    y0 as i32,
+                    DISPLAY_WIDTH,
+                    DISPLAY_HEIGHT,
+                );
+                draw_game_over(&mut target, &game, accent);
+                assert_eq!(
+                    &bytes[..height * stride],
+                    &expected.bytes[y0 * stride..(y0 + height) * stride],
+                    "strip y={y0}, height={height}"
+                );
+            }
+        }
     }
 
     #[test]

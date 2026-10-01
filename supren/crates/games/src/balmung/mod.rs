@@ -831,6 +831,9 @@ mod tests {
 }
 
 impl crate::plugin::GamePlugin for BalmungLive {
+    // In-place entry chain uses 168 B in audited release graph.
+    // Resident pools never become constructor temporaries.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Balmung";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"BALMUNG",

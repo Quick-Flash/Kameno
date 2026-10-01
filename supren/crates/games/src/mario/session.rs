@@ -2,21 +2,33 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Mario's own title/demo plus host pause and ordered audio delivery.
+//! Mario title and pause menus, manual saves, and ordered audio delivery.
 
-use super::{MarioGame, audio::Command, blocks::MAX_AUDIO_COMMANDS};
+use super::{
+    MarioGame,
+    audio::Command,
+    blocks::MAX_AUDIO_COMMANDS,
+    game::{Character, Scene},
+    save::{MarioSaveSlots, SAVE_SLOTS},
+};
 use crate::pico8::{
     Pico8,
     renderer::{Pico8Screen, Pico8State, ScreenTarget},
 };
 use crate::{
     input::GameControls,
-    plugin::{GameAudioEvent, GameData, GamePlugin, GameRequest, SessionContext, StripBuf},
+    plugin::{
+        GameAudioEvent, GameData, GamePlugin, GameRequest, SaveUiMode, SessionContext, StripBuf,
+    },
 };
+use core::fmt::Write;
 
 pub struct MarioLive {
     game: MarioGame,
     paused: bool,
+    pause_selection: usize,
+    save_ui: Option<SaveUiMode>,
+    save_notice: bool,
     // Game caps catchup at four frames. Keep every command from those frames.
     audio: heapless::Vec<u8, { 4 * MAX_AUDIO_COMMANDS }>,
 }
@@ -81,6 +93,11 @@ mod tests {
             let now_ms = 100 + (frame + 1) * 1000 / 60;
             let controls = GameControls {
                 now_ms,
+                b: if frame == 0 {
+                    ButtonAction::Pressed
+                } else {
+                    ButtonAction::None
+                },
                 raw: crate::input::RawButtons {
                     a: frame == 0 || frame % 120 < 10,
                     right: frame > 160,
@@ -199,10 +216,27 @@ mod tests {
         live.tick(5017, &mut data);
         assert_eq!(live.stamp(), frame + 1);
         assert!(!live.is_frozen());
+        live.handle_input(
+            &GameControls {
+                start: ButtonAction::Pressed,
+                ..Default::default()
+            },
+            &mut data,
+        );
+        assert!(live.is_frozen());
+        for _ in 0..3 {
+            live.handle_input(
+                &GameControls {
+                    down: ButtonAction::Pressed,
+                    ..Default::default()
+                },
+                &mut data,
+            );
+        }
         assert!(matches!(
             live.handle_input(
                 &GameControls {
-                    back: ButtonAction::Pressed,
+                    b: ButtonAction::Pressed,
                     ..Default::default()
                 },
                 &mut data
@@ -210,6 +244,248 @@ mod tests {
             .1,
             GameRequest::Quit
         ));
+    }
+
+    #[test]
+    fn pause_save_slots_are_manual_persistent_and_strip_consistent() {
+        let mut data = GameData::<MarioLive>::default();
+        let mut live = in_place(0);
+        live.game.set_buttons(16);
+        for frame in 1..=160 {
+            live.tick((frame * 1000_u64).div_ceil(60), &mut data);
+            live.game.set_buttons(0);
+            while live.take_audio_event().is_some() {}
+        }
+        let entry = live.game.checkpoint().unwrap();
+        live.game.blocks.lives -= 1;
+        live.game.blocks.coins = 42;
+        assert!(data.take_save_if_dirty().is_none());
+
+        let mut c = GameControls {
+            start: ButtonAction::Pressed,
+            now_ms: 3000,
+            ..Default::default()
+        };
+        live.handle_input(&c, &mut data);
+        let key = live.visual_key(3000);
+        c.start = ButtonAction::None;
+        c.down = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        assert_ne!(key, live.visual_key(3000));
+        c.down = ButtonAction::None;
+        c.b = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        assert!(live.save_ui == Some(SaveUiMode::Save));
+        c.b = ButtonAction::None;
+        c.down = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        assert_eq!(live.pause_selection, 1);
+        assert_eq!(render(&mut live, &data, 128), render(&mut live, &data, 16));
+        c.down = ButtonAction::None;
+        c.b = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        assert_eq!(data.save.slots, [None, Some(entry), None]);
+        assert_eq!(data.take_save_if_dirty(), Some(data.save));
+        assert!(data.take_save_if_dirty().is_none());
+        assert!(live.save_notice);
+        assert!(live.is_frozen());
+
+        let pending = crate::host::PendingGameData::MarioSave(data.save);
+        let mut buffer =
+            [0; <MarioSaveSlots as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE];
+        let bytes = pending.serialize_to(&mut buffer).unwrap();
+        assert!(crate::host::ALL_GAME_DATA_KEY_SLOTS.iter().any(|&(key, size)| key == pending.flash_key() && size == <MarioSaveSlots as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE));
+        let mut restored = GameData::<MarioLive>::default();
+        restored.save = postcard::from_bytes(bytes).unwrap();
+        let mut reentered = in_place(9000);
+        c = GameControls {
+            down: ButtonAction::Pressed,
+            now_ms: 9000,
+            ..Default::default()
+        };
+        reentered.handle_input(&c, &mut restored);
+        reentered.handle_input(&c, &mut restored);
+        c.down = ButtonAction::None;
+        c.b = ButtonAction::Pressed;
+        reentered.handle_input(&c, &mut restored);
+        assert!(reentered.save_ui == Some(SaveUiMode::Load));
+        reentered.handle_input(&c, &mut restored); // Empty slot cannot load.
+        assert!(reentered.is_frozen());
+        c.b = ButtonAction::None;
+        c.down = ButtonAction::Pressed;
+        reentered.handle_input(&c, &mut restored);
+        c.down = ButtonAction::None;
+        c.b = ButtonAction::Pressed;
+        reentered.handle_input(&c, &mut restored);
+        assert!(!reentered.is_frozen());
+        assert_eq!(reentered.game.checkpoint(), Some(entry));
+        assert_eq!(reentered.game.blocks.lives, entry.lives);
+        assert_eq!(reentered.game.blocks.coins, entry.coins);
+        assert!(restored.take_save_if_dirty().is_none());
+        let frame = reentered.stamp();
+        reentered.tick(9000, &mut restored);
+        assert_eq!(reentered.stamp(), frame);
+    }
+
+    #[test]
+    fn title_menu_preserves_source_background_logo_and_font() {
+        let data = GameData::<MarioLive>::default();
+        let mut live = in_place(0);
+        let mut original = std::vec![0; 128 * 128 * 2];
+        live.game.draw(crate::pico8::renderer::strip_screen_target(
+            StripBuf {
+                dst: &mut original,
+                stride_px: 128,
+                strip_height: 128,
+                window_y0: 0,
+                display_w: 128,
+                display_h: 128,
+                back_idx: 0,
+            },
+            Some(128),
+        ));
+        for selection in 0..4 {
+            live.pause_selection = selection;
+            let menu = render(&mut live, &data, 128);
+            assert_eq!(menu, render(&mut live, &data, 16));
+            assert_ne!(menu, original);
+            let geometry = crate::pico8::renderer::fit_geometry(128, 128);
+            for y in 0..128 {
+                for x in 0..128 {
+                    let native_x =
+                        (x as i32 - geometry.origin_x) / geometry.scale + geometry.crop_x;
+                    let native_y = (y as i32 - geometry.origin_y) / geometry.scale;
+                    // Only mushroom cursor, menu rows and relocated score may change.
+                    if ((38..46).contains(&native_x) && (70..112).contains(&native_y))
+                        || ((47..99).contains(&native_x) && (70..119).contains(&native_y))
+                    {
+                        continue;
+                    }
+                    let pixel = (y * 128 + x) * 2;
+                    assert_eq!(
+                        menu[pixel..pixel + 2],
+                        original[pixel..pixel + 2],
+                        "background pixel ({x}, {y}), selection {selection}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn title_uses_shared_controls_and_load_picker_returns_without_time_catchup() {
+        let mut data = GameData::<MarioLive>::default();
+        for confirm_center in [false, true] {
+            let mut live = in_place(0);
+            let mut c = GameControls {
+                encoder: crate::input::EncoderAction::ClockwiseDetent,
+                b: ButtonAction::Pressed,
+                ..Default::default()
+            };
+            live.handle_input(&c, &mut data);
+            assert_eq!(live.pause_selection, 1); // Navigation wins over confirm.
+            live.tick(17, &mut data);
+            assert_eq!(live.game.scene(), Scene::Title);
+            c.encoder = crate::input::EncoderAction::None;
+            if confirm_center {
+                c.b = ButtonAction::None;
+                c.center = ButtonAction::Pressed;
+            }
+            live.handle_input(&c, &mut data);
+            live.tick(34, &mut data);
+            assert!(matches!(live.game.scene(), Scene::Intro { .. }));
+            assert_eq!(live.game.selected_character(), Character::Luigi);
+        }
+
+        let mut live = in_place(0);
+        let mut c = GameControls {
+            raw: crate::input::RawButtons {
+                a: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        live.handle_input(&c, &mut data);
+        live.tick(17, &mut data);
+        assert_eq!(live.game.scene(), Scene::Title); // Gameplay A is not menu confirm.
+        for (index, (left, right)) in [(false, true), (true, false)].into_iter().enumerate() {
+            c.raw = crate::input::RawButtons {
+                left,
+                right,
+                ..Default::default()
+            };
+            c.left = ButtonAction::Pressed;
+            c.right = ButtonAction::Pressed;
+            live.handle_input(&c, &mut data);
+            live.tick(34 + index as u64 * 17, &mut data);
+            assert_eq!(live.game.selected_level(), 1);
+        }
+        c.left = ButtonAction::None;
+        c.right = ButtonAction::None;
+        c.raw = Default::default();
+        c.down = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        live.handle_input(&c, &mut data);
+        c.down = ButtonAction::None;
+        c.center = ButtonAction::Pressed;
+        c.now_ms = 17;
+        live.handle_input(&c, &mut data);
+        assert!(live.save_ui == Some(SaveUiMode::Load));
+        assert!(!live.paused);
+        assert!(live.is_frozen());
+        assert_eq!(render(&mut live, &data, 128), render(&mut live, &data, 16));
+        let frame = live.stamp();
+        live.tick(5000, &mut data);
+        assert_eq!(live.stamp(), frame);
+        c.center = ButtonAction::None;
+        c.back = ButtonAction::Pressed;
+        c.now_ms = 5000;
+        live.handle_input(&c, &mut data);
+        assert!(live.save_ui.is_none());
+        assert_eq!(live.pause_selection, 2);
+        assert!(!live.is_frozen());
+        live.tick(5000, &mut data);
+        assert_eq!(live.stamp(), frame);
+        assert_eq!(render(&mut live, &data, 128), render(&mut live, &data, 16));
+        assert!(matches!(
+            live.handle_input(&c, &mut data).1,
+            GameRequest::Quit
+        ));
+    }
+
+    #[test]
+    fn title_save_disabled_and_picker_cancel_returns_to_pause() {
+        let mut data = GameData::<MarioLive>::default();
+        let mut live = in_place(0);
+        let mut c = GameControls {
+            start: ButtonAction::Pressed,
+            ..Default::default()
+        };
+        live.handle_input(&c, &mut data);
+        c.start = ButtonAction::None;
+        c.down = ButtonAction::Pressed;
+        c.b = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data); // Navigation consumes simultaneous confirm.
+        assert!(live.save_ui.is_none());
+        c.down = ButtonAction::None;
+        live.handle_input(&c, &mut data);
+        assert!(live.save_ui.is_none());
+        assert!(data.take_save_if_dirty().is_none());
+        c.b = ButtonAction::None;
+        c.down = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        c.down = ButtonAction::None;
+        c.b = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        assert!(live.save_ui == Some(SaveUiMode::Load));
+        c.b = ButtonAction::None;
+        c.back = ButtonAction::Pressed;
+        live.handle_input(&c, &mut data);
+        assert!(live.save_ui.is_none());
+        assert!(live.is_frozen());
+        assert_eq!(live.pause_selection, 2);
+        live.handle_input(&c, &mut data);
+        assert!(!live.is_frozen());
     }
 }
 
@@ -224,12 +500,15 @@ impl GamePlugin for MarioLive {
     const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
     type Options = ();
     type Scores = ();
-    type Save = ();
+    type Save = MarioSaveSlots;
 
     fn new_session(ctx: SessionContext, _: &GameData<Self>) -> Self {
         Self {
             game: MarioGame::new(ctx.now_ms, 0).expect("verified Mario map"),
             paused: false,
+            pause_selection: 0,
+            save_ui: None,
+            save_notice: false,
             audio: heapless::Vec::new(),
         }
     }
@@ -239,6 +518,9 @@ impl GamePlugin for MarioLive {
             MarioGame::init_in_place(core::ptr::addr_of_mut!((*destination).game), ctx.now_ms, 0)
                 .expect("verified Mario map");
             core::ptr::addr_of_mut!((*destination).paused).write(false);
+            core::ptr::addr_of_mut!((*destination).pause_selection).write(0);
+            core::ptr::addr_of_mut!((*destination).save_ui).write(None);
+            core::ptr::addr_of_mut!((*destination).save_notice).write(false);
             core::ptr::addr_of_mut!((*destination).audio).write(heapless::Vec::new());
         }
     }
@@ -246,25 +528,136 @@ impl GamePlugin for MarioLive {
     fn handle_input(
         &mut self,
         controls: &GameControls,
-        _: &mut GameData<Self>,
+        data: &mut GameData<Self>,
     ) -> (bool, GameRequest) {
-        if controls.cancel_pressed() {
-            return (true, GameRequest::Quit);
+        if let Some(mode) = self.save_ui {
+            use crate::ui::controls::{SlotAction, select_slot};
+            let previous = self.pause_selection;
+            let action = if controls.pause_pressed() {
+                SlotAction::Cancel
+            } else {
+                select_slot(controls, &mut self.pause_selection, SAVE_SLOTS)
+            };
+            match action {
+                SlotAction::Cancel => {
+                    self.save_ui = None;
+                    self.pause_selection = if mode == SaveUiMode::Save { 1 } else { 2 };
+                    if !self.paused {
+                        self.game.synchronize_clock(controls.now_ms);
+                    }
+                }
+                SlotAction::Confirm => match mode {
+                    SaveUiMode::Save => {
+                        if let Some(checkpoint) = self.game.checkpoint() {
+                            data.save.slots[self.pause_selection] = Some(checkpoint);
+                            data.mark_save_dirty();
+                            self.save_ui = None;
+                            self.pause_selection = 1;
+                            self.save_notice = true;
+                        }
+                    }
+                    SaveUiMode::Load => {
+                        if let Some(checkpoint) = data.save.slots[self.pause_selection] {
+                            if self.game.load_checkpoint(checkpoint, controls.now_ms) {
+                                self.audio.clear();
+                                for &command in &self.game.blocks.audio_commands {
+                                    self.audio.push(command.pack()).expect("Mario level audio");
+                                }
+                                self.save_ui = None;
+                                self.paused = false;
+                                self.save_notice = false;
+                            }
+                        }
+                    }
+                },
+                SlotAction::None => return (previous != self.pause_selection, GameRequest::None),
+            }
+            return (true, GameRequest::None);
         }
-        if controls.pause_pressed() {
+        if !self.paused && self.game.scene() == Scene::Title {
+            if controls.cancel_pressed() {
+                return (true, GameRequest::Quit);
+            }
+            let previous = self.pause_selection;
+            self.game.set_buttons(0);
+            if controls.menu_previous() {
+                self.pause_selection = self.pause_selection.saturating_sub(1);
+            } else if controls.menu_next() {
+                self.pause_selection = (self.pause_selection + 1).min(3);
+            } else if controls.confirm_pressed() {
+                match self.pause_selection {
+                    0 | 1 => {
+                        self.game.start_title_game(if self.pause_selection == 0 {
+                            Character::Mario
+                        } else {
+                            Character::Luigi
+                        });
+                        self.pause_selection = 0;
+                    }
+                    2 => {
+                        self.save_ui = Some(SaveUiMode::Load);
+                        self.pause_selection = 0;
+                        self.game.set_buttons(0);
+                        self.game.synchronize_clock(controls.now_ms);
+                    }
+                    3 => return (true, GameRequest::Quit),
+                    _ => unreachable!(),
+                }
+                return (true, GameRequest::None);
+            }
+            if !controls.pause_pressed() {
+                return (previous != self.pause_selection, GameRequest::None);
+            }
+        }
+        if controls.pause_pressed() || controls.cancel_pressed() {
             self.paused = !self.paused;
+            self.pause_selection = 0;
+            self.save_notice = false;
             self.game.synchronize_clock(controls.now_ms);
+            self.game.set_buttons(0);
+            return (true, GameRequest::None);
         }
-        self.game.set_buttons(if self.paused {
-            0
-        } else {
-            controls.raw.pico8_bits()
-        });
-        (controls.pause_pressed(), GameRequest::None)
+        if self.paused {
+            let previous = self.pause_selection;
+            if controls.menu_previous() {
+                self.pause_selection = self.pause_selection.saturating_sub(1);
+            } else if controls.menu_next() {
+                self.pause_selection = (self.pause_selection + 1).min(3);
+            }
+            let changed = previous != self.pause_selection;
+            if changed {
+                self.save_notice = false;
+            }
+            if controls.menu_previous() || controls.menu_next() {
+                return (changed, GameRequest::None);
+            }
+            if controls.confirm_pressed() {
+                match self.pause_selection {
+                    0 => {
+                        self.paused = false;
+                        self.game.synchronize_clock(controls.now_ms);
+                    }
+                    1 if self.game.checkpoint().is_some() => {
+                        self.save_ui = Some(SaveUiMode::Save);
+                        self.pause_selection = 0;
+                    }
+                    2 => {
+                        self.save_ui = Some(SaveUiMode::Load);
+                        self.pause_selection = 0;
+                    }
+                    3 => return (true, GameRequest::Quit),
+                    _ => {}
+                }
+                return (true, GameRequest::None);
+            }
+            return (changed, GameRequest::None);
+        }
+        self.game.set_buttons(controls.raw.pico8_bits());
+        (false, GameRequest::None)
     }
 
     fn tick(&mut self, now_ms: u64, _: &mut GameData<Self>) -> GameRequest {
-        if self.paused {
+        if self.is_frozen() {
             self.game.synchronize_clock(now_ms);
         } else {
             self.game
@@ -279,13 +672,18 @@ impl GamePlugin for MarioLive {
     }
 
     fn is_frozen(&self) -> bool {
-        self.paused
+        self.paused || self.save_ui.is_some()
     }
     fn stamp(&self) -> u32 {
         self.game.frame()
     }
     fn visual_key(&self, _: u64) -> u64 {
-        u64::from(self.game.frame()) | (u64::from(self.paused) << 32)
+        u64::from(self.game.frame())
+            | (u64::from(self.paused) << 32)
+            | ((self.pause_selection as u64) << 33)
+            | (u64::from(self.save_notice) << 35)
+            | (u64::from(self.save_ui.is_some()) << 36)
+            | (u64::from(self.save_ui == Some(SaveUiMode::Load)) << 37)
     }
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         if self.audio.is_empty() {
@@ -301,28 +699,95 @@ impl GamePlugin for MarioLive {
             (geo.origin_y + geo.scaled_h).min(display_h),
         ))
     }
-    fn draw_raw(&mut self, buf: StripBuf<'_>, _: &GameData<Self>) -> bool {
+    fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
         let target = crate::pico8::renderer::strip_screen_target(
             buf,
             Some(crate::pico8::renderer::NATIVE_H),
         );
-        self.game.draw(ScreenTarget {
-            buf: &mut *target.buf,
-            stride_px: target.stride_px,
-            origin_x: target.origin_x,
-            origin_y: target.origin_y,
-            scale: target.scale,
-            crop_x: target.crop_x,
-            native_h: target.native_h,
-        });
-        if self.paused {
+        self.game.draw_with_title_menu(
+            ScreenTarget {
+                buf: &mut *target.buf,
+                stride_px: target.stride_px,
+                origin_x: target.origin_x,
+                origin_y: target.origin_y,
+                scale: target.scale,
+                crop_x: target.crop_x,
+                native_h: target.native_h,
+            },
+            Some(self.pause_selection),
+        );
+        if self.paused || self.save_ui.is_some() {
             let mut state = Pico8State::new();
             let mut screen = Pico8Screen::with_target(&mut state, target);
-            screen.rectfill(20, 44, 108, 84, 7);
-            screen.rectfill(21, 45, 107, 83, 0);
-            screen.print("PAUSED", 52, 50, 7);
-            screen.print("START: RESUME", 40, 62, 7);
-            screen.print("BACK: QUIT", 44, 72, 7);
+            screen.rectfill(20, 26, 108, 105, 7);
+            screen.rectfill(21, 27, 107, 104, 0);
+            if let Some(mode) = self.save_ui {
+                screen.print(
+                    if mode == SaveUiMode::Save {
+                        "SAVE PROGRESS"
+                    } else {
+                        "LOAD PROGRESS"
+                    },
+                    40,
+                    33,
+                    7,
+                );
+                for (index, slot) in data.save.slots.iter().enumerate() {
+                    let y = 48 + index as i32 * 14;
+                    let mut label = heapless::String::<32>::new();
+                    if let Some(checkpoint) = slot.filter(|checkpoint| checkpoint.is_valid()) {
+                        write!(
+                            label,
+                            "{}: {}-{} L{} C{}",
+                            index + 1,
+                            (checkpoint.level + 3) / 4,
+                            (checkpoint.level - 1) % 4 + 1,
+                            checkpoint.lives,
+                            checkpoint.coins
+                        )
+                        .unwrap();
+                    } else {
+                        write!(label, "{}: EMPTY", index + 1).unwrap();
+                    }
+                    if index == self.pause_selection {
+                        screen.print(">", 26, y, 10);
+                    }
+                    screen.print(&label, 34, y, 7);
+                }
+                screen.print(
+                    if self.paused {
+                        "BACK: PAUSE MENU"
+                    } else {
+                        "BACK: TITLE"
+                    },
+                    32,
+                    94,
+                    7,
+                );
+            } else {
+                screen.print("PAUSED", 52, 33, 7);
+                for (index, label) in ["RESUME", "SAVE PROGRESS", "LOAD PROGRESS", "QUIT"]
+                    .iter()
+                    .enumerate()
+                {
+                    let y = 46 + index as i32 * 10;
+                    if index == self.pause_selection {
+                        screen.print(">", 28, y, 10);
+                    }
+                    let enabled = index != 1 || self.game.checkpoint().is_some();
+                    screen.print(label, 36, y, if enabled { 7 } else { 5 });
+                }
+                screen.print(
+                    if self.save_notice {
+                        "PROGRESS SAVED"
+                    } else {
+                        "BACK: RESUME"
+                    },
+                    36,
+                    94,
+                    7,
+                );
+            }
         }
         true
     }

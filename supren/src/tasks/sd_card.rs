@@ -9,7 +9,7 @@
 //! FAT objects across tasks. Initialization failures still receive replies.
 
 use super::sd_service::{
-    AUDIO_READ_BYTES, PcmBytes, ReplySender, RequestReceiver, SdPlaybackReply, SdPlaybackRequest,
+    PcmBuffer, ReplySender, RequestReceiver, SdPlaybackReply, SdPlaybackRequest,
     reject_unavailable_request,
 };
 use crate::driver::sd_init::{SdBus, init_sd_card};
@@ -21,16 +21,15 @@ use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use task_runtime::task_handle::TaskHandle;
 
 use super::file_ops::{
-    FILE_NAME_MAX_LEN, FILE_OP_QUEUE, FILE_OP_REPLY, FileEntryData, FileOpReply, FileOpRequest,
-    MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
+    FILE_NAME_MAX_LEN, FILE_OP_QUEUE, FILE_OP_REPLY, FileEntries, FileEntryData, FileOpReply,
+    FileOpRequest, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
 };
 use embassy_time::Instant;
 use supren_games::rng::{RandomGenerator, XorShift64};
 use supren_protocol::messages::ErrorCode;
 
-type FatFsStorage = block_device_adapters::StreamSlice<
-    block_device_adapters::BufStream<crate::driver::sd_init::SdCard, 512>,
->;
+type SdStream = block_device_adapters::BufStream<crate::driver::sd_init::SdCard, 512>;
+type FatFsStorage = block_device_adapters::StreamSlice<&'static mut SdStream>;
 type FatFs = embedded_fatfs::FileSystem<
     FatFsStorage,
     embedded_fatfs::DefaultTimeProvider,
@@ -43,6 +42,9 @@ type FatFile = embedded_fatfs::File<
     embedded_fatfs::LossyOemCpConverter,
 >;
 static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
+// SD owner initializes once, then moves this exclusive reference into FAT.
+// Keeping sector cache here avoids copying it through mount futures/wrappers.
+static SD_STREAM: StaticCell<SdStream> = StaticCell::new();
 
 pub(crate) async fn handle_file_op(fs: &'static FatFs, req: FileOpRequest) -> FileOpReply {
     match req {
@@ -103,7 +105,7 @@ pub(crate) async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u1
     };
     let mut iter = dir.iter();
     let mut index = 0u16;
-    let mut entries = heapless::Vec::<FileEntryData, FILE_LIST_PAGE_MAX>::new();
+    let mut entries = FileEntries::acquire().expect("directory listing overlaps live replies");
     let mut has_more = false;
     while let Some(entry) = iter.next().await {
         let Ok(entry) = entry else {
@@ -128,7 +130,7 @@ pub(crate) async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u1
             is_dir: entry.is_dir(),
             size: entry.len() as u32,
             name,
-            name_len,
+            name_len: name_len as u8,
         });
         index += 1;
     }
@@ -276,7 +278,7 @@ async fn init_filesystem(
     let Ok((card, _)) = init_sd_card(spi, cs).await else {
         serve_file_op_errors_forever(handle, requests, replies).await;
     };
-    let storage = block_device_adapters::BufStream::<_, 512>::new(card);
+    let storage = SD_STREAM.init(SdStream::new(card));
     let Ok(mbr) = embedded_partitions::mbr::Mbr::new(storage).await else {
         serve_file_op_errors_forever(handle, requests, replies).await;
     };
@@ -318,6 +320,9 @@ pub async fn sd_card_task(
         match selected {
             embassy_futures::select::Either::First(file_request) => match file_request {
                 embassy_futures::select::Either::First(request) => {
+                    // New request means previous USB request finished or was cancelled.
+                    // Drop any stale reply before acquiring listing storage.
+                    FILE_OP_REPLY.reset();
                     task_runtime::perf_span!("sd_file_op");
                     FILE_OP_REPLY.signal(crate::tasks::file_ops::FileOpResponse {
                         id: request.id,
@@ -325,6 +330,7 @@ pub async fn sd_card_task(
                     });
                 }
                 embassy_futures::select::Either::Second(()) => {
+                    MUSIC_LIST_REPLY.reset();
                     task_runtime::perf_span!("sd_music_list");
                     MUSIC_LIST_REPLY.signal(handle_list(fs, b"MUSIC", 0).await);
                 }
@@ -357,13 +363,14 @@ pub async fn sd_card_task(
                         }
                     }
                     SdPlaybackRequest::Read => {
-                        let mut data = PcmBytes([0; AUDIO_READ_BYTES]);
+                        let mut data =
+                            PcmBuffer::acquire().expect("PCM read overlaps previous reply");
                         let reply = match current_file.as_mut() {
                             Some(file) => {
                                 let read = {
                                     // SD work alone, excluding queueing.
                                     task_runtime::perf_span!("sd_read_pcm");
-                                    file.read_pcm(&mut data.0).await
+                                    file.read_pcm(data.bytes_mut()).await
                                 };
                                 match read {
                                     Ok(bytes) => SdPlaybackReply::Data {

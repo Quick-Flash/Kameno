@@ -301,6 +301,15 @@ impl PromisePool {
         }
     }
 
+    /// Reset slots in place; replacing pool by value copies roughly 9 KiB.
+    pub fn clear(&mut self) {
+        for slot in &mut self.slots {
+            *slot = None;
+        }
+        self.waiting.fill(None);
+        self.waiting_count = 0;
+    }
+
     /// Allocate a new promise. Returns its pool index, or `None` if full.
     pub fn alloc(&mut self, promise: Promise) -> PromiseIdx {
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -412,38 +421,33 @@ impl PromisePool {
         }
     }
 
-    /// Cancel a promise and propagate to parent and children.
+    /// Cancel reachable promises without recursion. Cancellation only changes
+    /// flags; visiting links in slot order preserves final state.
     pub fn cancel(&mut self, idx: u8) {
-        let (parent, children, count, waiting_child, completion_target) = {
+        let mut pending = [0u32; super::MAX_PROMISES.div_ceil(32)];
+        if idx as usize >= super::MAX_PROMISES {
+            return;
+        }
+        pending[idx as usize / 32] |= 1 << (idx % 32);
+        while let Some(word_index) = pending.iter().position(|word| *word != 0) {
+            let bit = pending[word_index].trailing_zeros() as usize;
+            pending[word_index] &= !(1 << bit);
+            let idx = (word_index * 32 + bit) as u8;
             let p = match self.get_mut(idx) {
                 Some(p) if !p.canceled => p,
-                _ => return,
+                _ => continue,
             };
             p.canceled = true;
             p.finished = true;
-            let parent = p.parent;
-            let mut children = [None; MAX_AND_THENS];
-            let count = p.and_then_count as usize;
-            children[..count].copy_from_slice(&p.and_thens[..count]);
-            (
-                parent,
-                children,
-                count,
-                p.waiting_child,
-                p.completion_target,
-            )
-        };
-        if let Some(pi) = parent {
-            self.cancel(pi);
-        }
-        for ci in children[..count].iter().flatten() {
-            self.cancel(*ci);
-        }
-        if let Some(child) = waiting_child {
-            self.cancel(child);
-        }
-        if let Some(target) = completion_target {
-            self.cancel(target);
+            for link in [p.parent, p.waiting_child, p.completion_target]
+                .into_iter()
+                .chain(p.and_thens[..p.and_then_count as usize].iter().copied())
+                .flatten()
+            {
+                if (link as usize) < super::MAX_PROMISES {
+                    pending[link as usize / 32] |= 1 << (link % 32);
+                }
+            }
         }
     }
 
@@ -746,6 +750,30 @@ mod tests {
         pool.cancel(p1);
         assert!(pool.get(p1).unwrap().canceled);
         assert!(pool.get(p2).unwrap().canceled);
+    }
+
+    #[test]
+    fn cancel_full_pool_handles_cycles_and_leaves_other_component() {
+        let mut pool = PromisePool::new();
+        for _ in 0..super::super::MAX_PROMISES {
+            pool.alloc(Promise::new(None, Action::Wait(10))).unwrap();
+        }
+        let last = (super::super::MAX_PROMISES - 2) as u8;
+        for idx in 0..last {
+            pool.get_mut(idx).unwrap().waiting_child = Some(idx + 1);
+            pool.get_mut(idx + 1).unwrap().completion_target = Some(idx);
+        }
+        pool.get_mut(last).unwrap().parent = Some(0);
+        pool.cancel(0);
+        for idx in 0..=last {
+            let promise = pool.get(idx).unwrap();
+            assert!(promise.canceled && promise.finished);
+            assert!(!promise.started);
+        }
+        assert!(!pool.get(last + 1).unwrap().canceled);
+        pool.cancel(last + 1);
+        assert!((0..super::super::MAX_PROMISES as u8).all(|idx| pool.get(idx).unwrap().canceled));
+        pool.cancel(u8::MAX);
     }
 
     #[test]

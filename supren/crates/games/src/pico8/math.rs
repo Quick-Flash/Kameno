@@ -24,22 +24,24 @@ impl Pico8Rng {
     }
 
     /// Seed the RNG (decomp'd pico8_srand).
-    pub fn srand(&mut self, mut seed: u32) {
+    pub const fn srand(&mut self, mut seed: u32) {
         if seed == 0 {
             self.hi = 0x6000_9755;
             seed = 0xDEAD_BEEF;
         } else {
             self.hi = seed ^ 0xBEAD_29BA;
         }
-        for _ in 0..0x20 {
+        let mut round = 0;
+        while round < 0x20 {
             self.hi = self.hi.rotate_left(16).wrapping_add(seed);
             seed = seed.wrapping_add(self.hi);
+            round += 1;
         }
         self.lo = seed;
     }
 
     /// Return a random integer in `[0, max)`. Returns 0 when `max == 0`.
-    pub fn random(&mut self, max: u32) -> u32 {
+    pub const fn random(&mut self, max: u32) -> u32 {
         if max == 0 {
             return 0;
         }

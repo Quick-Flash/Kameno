@@ -8,7 +8,7 @@ use crate::board_settings::{
 };
 use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::adc::{STICK_VALUES, drain_stick_history, hid_axes};
-use crate::tasks::file_ops::{FILE_NAME_MAX_LEN, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
+use crate::tasks::file_ops::{FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
 use crate::tasks::game_audio::GAME_AUDIO_EVENTS;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
 use crate::tasks::playback::{NOW_PLAYING, PLAYBACK_CONTROL};
@@ -22,10 +22,8 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
-use supren_core::ui::ink::Ink;
 use supren_core::ui::renderer::{GlyphCache, UiRenderer};
 use supren_protocol::entity::EntityValue;
-use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
 use supren_protocol::messages::CalibrationTarget;
 use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
@@ -48,7 +46,6 @@ type AboutStrip = supren_render::StripBuffer<
 >;
 static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
-static mut INK: Ink = Ink::new();
 static mut GLYPH_CACHE: GlyphCache = GlyphCache::new();
 
 pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
@@ -107,24 +104,20 @@ async fn refresh_music_list<const TASKS: usize, const CORES: usize>(
     }
 
     MUSIC_LIST_QUEUE.send(()).await;
-    let mut names = [[0u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX];
-    let mut lens = [0u8; FILE_LIST_PAGE_MAX];
-    let mut count = 0usize;
     if let FileOpReply::List { entries, .. } = MUSIC_LIST_REPLY.wait().await {
-        for entry in entries.iter() {
+        renderer.update_music_list(entries.as_slice().iter().filter_map(|entry| {
             if entry.is_dir || entry.name_len < 4 {
-                continue;
+                return None;
             }
-            let name = &entry.name[..entry.name_len];
+            let name = &entry.name[..usize::from(entry.name_len)];
             if !name[name.len() - 4..].eq_ignore_ascii_case(b".wav") {
-                continue;
+                return None;
             }
-            names[count] = entry.name;
-            lens[count] = entry.name_len as u8;
-            count += 1;
-        }
+            Some((&entry.name, entry.name_len))
+        }));
+    } else {
+        renderer.update_music_list(core::iter::empty());
     }
-    renderer.update_music_list(&names, &lens, count);
 }
 
 /// Loads profile labels only after the profile selector requests them.
@@ -135,17 +128,18 @@ async fn refresh_profile_names<const TASKS: usize, const CORES: usize>(
         return;
     }
 
-    let mut names = [[0u8; 16]; NUM_PROFILES];
-    for (idx, name) in names.iter_mut().enumerate() {
+    // Renderer is exclusively borrowed for this refresh; no frame can expose
+    // partially refreshed names between awaited loads.
+    for idx in 0..NUM_PROFILES {
         let mut cache = get_cached_app_cache();
         cache.active_profiles = supren_core::settings::Profile::const_default();
         load_instance_into_cache(PROFILES_ENTITY_GROUP, idx, &mut cache).await;
         if let Some(EntityValue::Bytes(bytes)) = dispatch_get(PROFILE_NAME_SETTING_ID, &cache) {
-            let len = bytes.len().min(name.len());
-            name[..len].copy_from_slice(&bytes[..len]);
+            renderer.update_profile_name(idx, bytes);
+        } else {
+            renderer.update_profile_name(idx, &[]);
         }
     }
-    renderer.update_profile_names(&names);
 }
 
 /// Display task. The SPI bus, the cs/dc/reset GPIO lines, and the backlight PWM
@@ -170,8 +164,8 @@ async fn display_task_impl(
 ) {
     let mut delay = embassy_time::Delay;
     disp.init_display(&mut delay).await;
-    // SAFETY: wrapper return type proves complete future is Send. Core1 stack
-    // includes margin above display's current ~57 KiB game-entry temporary.
+    // SAFETY: wrapper return type proves complete future is Send. Stack
+    // reserves remain unchanged pending call-chain/high-water validation.
     unsafe { embassy_executor::raw::release_boot_pin().await };
 
     // SAFETY: these statics are exclusively owned by this task — it's the
@@ -188,8 +182,6 @@ async fn display_task_impl(
     let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new(unsafe {
         &mut *core::ptr::addr_of_mut!(GLYPH_CACHE)
     });
-    // SAFETY: only named here; ownership moves into the renderer.
-    renderer.set_ink(unsafe { &mut *core::ptr::addr_of_mut!(INK) });
 
     let mut last_cpu_stats: supren_core::cpu_stats::CpuStats<TOTAL_TASKS, TOTAL_CORES> =
         supren_core::cpu_stats::CpuStats::new();

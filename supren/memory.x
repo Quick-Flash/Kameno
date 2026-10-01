@@ -81,6 +81,16 @@ SECTIONS {
     } > FLASH
 } INSERT BEFORE .data;
 
+/* DMA ring needs 2 KiB alignment. Place first in main RAM so alignment
+ * consumes no leading gap and no longer pads .data/.bss boundary. Audio
+ * owner clears complete ring before DMA starts; reset need not zero it. */
+SECTIONS {
+    .audio_dma_ring (NOLOAD) : ALIGN(2048)
+    {
+        *(.audio_dma_ring);
+    } > RAM
+} INSERT BEFORE .data;
+
 /* SRAM8 - dedicated bank for core 0 */
 SECTIONS {
     .sram8 : ALIGN(4)
@@ -122,6 +132,8 @@ PROVIDE(start_to_end = __end_block_addr - __start_block_addr);
 PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
 
 ASSERT(__end_block_addr <= ORIGIN(BOOT_CONFIG), "Program overflowed into BOOT_CONFIG region");
+ASSERT(ADDR(.audio_dma_ring) == ORIGIN(RAM), "Audio DMA ring must start main RAM");
+ASSERT(SIZEOF(.audio_dma_ring) == 2K, "Audio DMA ring must remain exactly 2 KiB");
 /* Core 0 executes migrated tasks too. Leave room for synchronous task frames
  * and IRQs; a successful data-region link alone does not reserve a stack. */
 ASSERT(ORIGIN(RAM) + LENGTH(RAM) - __euninit >= 32K, "Core 0 stack reserve fell below 32 KiB");

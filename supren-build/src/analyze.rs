@@ -219,7 +219,13 @@ fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), Dyn
         {
             for region in regions.iter_mut() {
                 if addr >= region.origin && addr < region.origin + region.length {
-                    region.used += size;
+                    if region.name == "RAM" {
+                        // Core-0 stack starts beyond allocated section span.
+                        // Alignment gaps cannot be reclaimed by that stack.
+                        region.used = region.used.max(addr + size - region.origin);
+                    } else {
+                        region.used += size;
+                    }
                     break;
                 }
             }
@@ -318,6 +324,30 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         result.unwrap();
         assert_eq!(regions[0].used, 0x300);
+    }
+
+    #[test]
+    fn ram_usage_includes_alignment_gaps_before_and_between_sections() {
+        let path = std::env::temp_dir().join(format!("supren-map-gaps-{}.map", std::process::id()));
+        std::fs::write(
+            &path,
+            concat!(
+                "     VMA      LMA     Size Align Out     In      Symbol\n",
+                "20000100 10000000      100     8 .data\n",
+                "20000800 20000800      100  2048 .bss\n",
+            ),
+        )
+        .unwrap();
+        let mut regions = vec![MemoryRegion {
+            name: "RAM".into(),
+            origin: 0x20000000,
+            length: 0x80000,
+            used: 0,
+        }];
+        let result = parse_memory_map(&path, &mut regions);
+        std::fs::remove_file(path).unwrap();
+        result.unwrap();
+        assert_eq!(regions[0].used, 0x900);
     }
 
     #[test]

@@ -139,6 +139,9 @@ impl Default for PicoCheckmateLive {
 }
 
 impl crate::plugin::GamePlugin for PicoCheckmateLive {
+    // In-place entry chain uses 1,120 B in audited release graph.
+    // Resident search/position storage never becomes constructor temporary.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Checkmate";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"CHECKMATE",

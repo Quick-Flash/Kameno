@@ -309,18 +309,23 @@ impl Minesweeper {
         true
     }
 
-    /// Cascade-reveal all contiguous empty cells via BFS.
+    /// Reveal completes atomically: only final cells/count are observable.
+    /// Pending zero cells use one bit per coordinate instead of a 5 KB queue.
     fn cascade_reveal(&mut self, start_col: u8, start_row: u8) {
-        let mut queue = [(0u8, 0u8); MAX_DIM * MAX_DIM];
-        let mut head = 0usize;
-        let mut tail = 0usize;
-
-        queue[tail] = (start_col, start_row);
-        tail += 1;
-
-        while head < tail {
-            let (c, r) = queue[head];
-            head += 1;
+        const {
+            assert!(MAX_DIM <= u64::BITS as usize);
+        }
+        let mut pending = [0u64; MAX_DIM];
+        pending[start_row as usize] = 1u64 << start_col;
+        let mut first_row = start_row as usize;
+        while let Some(offset) = pending[first_row..self.rows as usize]
+            .iter()
+            .position(|bits| *bits != 0)
+        {
+            let r = first_row + offset;
+            let c = pending[r].trailing_zeros();
+            pending[r] &= pending[r] - 1;
+            first_row = r;
             let c = c as i16;
             let r = r as i16;
             for dc in -1i16..=1 {
@@ -341,9 +346,9 @@ impl Minesweeper {
                     }
                     self.board[nr][nc].set_revealed();
                     self.revealed += 1;
-                    if cell.neighbors() == 0 && tail < queue.len() {
-                        queue[tail] = (nc as u8, nr as u8);
-                        tail += 1;
+                    if cell.neighbors() == 0 {
+                        pending[nr] |= 1u64 << nc;
+                        first_row = first_row.min(nr);
                     }
                 }
             }
@@ -472,6 +477,101 @@ impl Minesweeper {
                     }
                 }
                 self.board[r][c].set_neighbors(count);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod compact_frontier_tests {
+    use super::*;
+
+    fn original_cascade(game: &mut Minesweeper, start_col: u8, start_row: u8) {
+        let mut queue = [(0u8, 0u8); MAX_DIM * MAX_DIM];
+        let mut head = 0usize;
+        let mut tail = 0usize;
+
+        queue[tail] = (start_col, start_row);
+        tail += 1;
+
+        while head < tail {
+            let (c, r) = queue[head];
+            head += 1;
+            let c = c as i16;
+            let r = r as i16;
+            for dc in -1i16..=1 {
+                for dr in -1i16..=1 {
+                    if dc == 0 && dr == 0 {
+                        continue;
+                    }
+                    let nc = c + dc;
+                    let nr = r + dr;
+                    if nc < 0 || nr < 0 || nc >= game.cols as i16 || nr >= game.rows as i16 {
+                        continue;
+                    }
+                    let nc = nc as usize;
+                    let nr = nr as usize;
+                    let cell = game.board[nr][nc];
+                    if cell.is_revealed() || cell.is_flagged() || cell.is_mine() {
+                        continue;
+                    }
+                    game.board[nr][nc].set_revealed();
+                    game.revealed += 1;
+                    if cell.neighbors() == 0 && tail < queue.len() {
+                        queue[tail] = (nc as u8, nr as u8);
+                        tail += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bit_frontier_matches_bfs_for_full_board_and_seeded_mines_flags() {
+        for seed in 0..64 {
+            let opts = MinesweeperOptions::default();
+            let mut actual = Minesweeper::new(seed, opts);
+            let mut expected = Minesweeper::new(seed, opts);
+            actual.cols = MAX_DIM as u8;
+            actual.rows = MAX_DIM as u8;
+            actual.mines = if seed == 0 { 0 } else { 100 + seed as u16 * 11 };
+            actual.place_mines(25, 25);
+            if seed != 0 {
+                for r in 0..MAX_DIM {
+                    for c in 0..MAX_DIM {
+                        if (r * 73 + c * 19 + seed as usize) % 31 == 0 {
+                            actual.board[r][c].set_flagged(true);
+                        }
+                    }
+                }
+            }
+            expected.cols = actual.cols;
+            expected.rows = actual.rows;
+            expected.board = actual.board;
+            // Each source call starts with its zero cell already revealed.
+            for (c, r) in [(25, 25), (0, 0), (49, 49), (0, 49), (49, 0)] {
+                if actual.board[r][c].is_mine()
+                    || actual.board[r][c].neighbors() != 0
+                    || actual.board[r][c].is_flagged()
+                {
+                    continue;
+                }
+                actual.board[r][c].set_revealed();
+                expected.board[r][c].set_revealed();
+                actual.cascade_reveal(c as u8, r as u8);
+                original_cascade(&mut expected, c as u8, r as u8);
+                assert_eq!(
+                    actual.revealed, expected.revealed,
+                    "seed={seed}, c={c}, r={r}"
+                );
+                for r in 0..MAX_DIM {
+                    for c in 0..MAX_DIM {
+                        assert_eq!(actual.board[r][c].0, expected.board[r][c].0);
+                    }
+                }
+            }
+            if seed == 0 {
+                assert_eq!(actual.revealed, (MAX_DIM * MAX_DIM - 1) as u16);
             }
         }
     }

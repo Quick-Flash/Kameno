@@ -104,8 +104,8 @@ pub const UNDO_CAP: usize = 512;
 /// The reversible part of the player's state at a point in the history.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Snapshot {
-    x: i16,
-    y: i16,
+    x: i8,
+    y: i8,
     facing_right: bool,
     holding: bool,
     moves: u16,
@@ -120,19 +120,6 @@ struct Step {
     after: Snapshot,
     cell: Option<(u16, u8, u8)>,
 }
-
-const NO_SNAP: Snapshot = Snapshot {
-    x: 0,
-    y: 0,
-    facing_right: false,
-    holding: false,
-    moves: 0,
-};
-const NO_STEP: Step = Step {
-    before: NO_SNAP,
-    after: NO_SNAP,
-    cell: None,
-};
 
 pub struct BlockDude {
     grid: [u8; MAX_CELLS],
@@ -150,11 +137,10 @@ pub struct BlockDude {
     /// Set when the player reaches the door; the caller advances the level.
     pub won: bool,
     /// Linear history with a cursor: `hist[..hist_cur]` are applied, and
-    /// `hist[hist_cur..hist_len]` are undone steps available to redo. A new
+    /// `hist[hist_cur..]` are undone steps available to redo. A new
     /// action truncates the redo tail.
-    hist: [Step; UNDO_CAP],
+    hist: heapless::Vec<Step, UNDO_CAP>,
     hist_cur: usize,
-    hist_len: usize,
     /// The map edit made by the action currently being applied, as
     /// `(index, before, after)`.
     cell_change: Option<(u16, u8, u8)>,
@@ -164,7 +150,14 @@ pub struct BlockDude {
 impl BlockDude {
     /// Starts a fresh game at `level` (clamped to the built-in range).
     pub fn new(level: usize) -> Self {
-        let mut g = Self {
+        let mut g = Self::empty();
+        g.load_level(level.min(NUM_LEVELS - 1));
+        g
+    }
+
+    // Constant blank state can be written directly into live Option storage.
+    const fn empty() -> Self {
+        Self {
             grid: [EMPTY; MAX_CELLS],
             w: 0,
             h: 0,
@@ -175,14 +168,11 @@ impl BlockDude {
             level: 0,
             moves: 0,
             won: false,
-            hist: [NO_STEP; UNDO_CAP],
+            hist: heapless::Vec::new(),
             hist_cur: 0,
-            hist_len: 0,
             cell_change: None,
             stamp: 0,
-        };
-        g.load_level(level.min(NUM_LEVELS - 1));
-        g
+        }
     }
 
     /// Loads a level into the live grid and resets the player.
@@ -200,8 +190,8 @@ impl BlockDude {
         self.level = level;
         self.moves = 0;
         self.won = false;
+        self.hist.clear();
         self.hist_cur = 0;
-        self.hist_len = 0;
         self.cell_change = None;
         self.stamp = self.stamp.wrapping_add(1);
     }
@@ -209,7 +199,7 @@ impl BlockDude {
     /// Whether the player has taken any action on this level yet (used to show
     /// the controls hint until the first move).
     pub fn started(&self) -> bool {
-        self.hist_cur > 0 || self.hist_len > 0
+        !self.hist.is_empty()
     }
 
     /// Number of actions that can still be undone / redone.
@@ -217,13 +207,13 @@ impl BlockDude {
         self.hist_cur
     }
     pub fn redo_depth(&self) -> usize {
-        self.hist_len - self.hist_cur
+        self.hist.len() - self.hist_cur
     }
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            x: self.x,
-            y: self.y,
+            x: i8::try_from(self.x).expect("BlockDude snapshot X outside board range"),
+            y: i8::try_from(self.y).expect("BlockDude snapshot Y outside board range"),
             facing_right: self.facing_right,
             holding: self.holding,
             moves: self.moves,
@@ -231,8 +221,8 @@ impl BlockDude {
     }
 
     fn restore(&mut self, s: Snapshot) {
-        self.x = s.x;
-        self.y = s.y;
+        self.x = i16::from(s.x);
+        self.y = i16::from(s.y);
         self.facing_right = s.facing_right;
         self.holding = s.holding;
         self.moves = s.moves;
@@ -244,9 +234,11 @@ impl BlockDude {
             self.hist.copy_within(1..UNDO_CAP, 0);
             self.hist_cur = UNDO_CAP - 1;
         }
-        self.hist[self.hist_cur] = step;
+        // Discard redo entries before appending; unused capacity needs no
+        // initialized Step values, eliminating 9 KiB startup array temporary.
+        self.hist.truncate(self.hist_cur);
+        assert!(self.hist.push(step).is_ok());
         self.hist_cur += 1;
-        self.hist_len = self.hist_cur;
     }
 
     /// Reverts the most recent applied action. Returns whether anything changed.
@@ -267,7 +259,7 @@ impl BlockDude {
 
     /// Re-applies the next undone action. Returns whether anything changed.
     fn redo(&mut self) -> bool {
-        if self.hist_cur >= self.hist_len {
+        if self.hist_cur >= self.hist.len() {
             return false;
         }
         let s = self.hist[self.hist_cur];
@@ -462,6 +454,55 @@ impl BlockDude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_history_rollover_redo_branch_and_level_reset_keep_512_steps() {
+        let mut game = BlockDude::new(0);
+        for index in 0..UNDO_CAP + 17 {
+            let mut before = game.snapshot();
+            before.moves = index as u16;
+            let mut after = before;
+            after.moves += 1;
+            game.push_step(Step {
+                before,
+                after,
+                cell: None,
+            });
+            game.restore(after);
+        }
+        assert_eq!(game.undo_depth(), 512);
+        for _ in 0..512 {
+            assert!(game.undo());
+        }
+        assert_eq!(game.moves, 17);
+        assert!(!game.undo());
+        assert_eq!(game.redo_depth(), 512);
+        for _ in 0..512 {
+            assert!(game.redo());
+        }
+        assert_eq!(game.moves, 529);
+        assert!(!game.redo());
+        for _ in 0..10 {
+            assert!(game.undo());
+        }
+        let before = game.snapshot();
+        let mut after = before;
+        after.moves += 1;
+        game.push_step(Step {
+            before,
+            after,
+            cell: None,
+        });
+        game.restore(after);
+        assert_eq!(game.undo_depth(), 503);
+        assert_eq!(game.redo_depth(), 0);
+        assert!(!game.redo());
+        game.load_level(1);
+        assert_eq!(game.undo_depth(), 0);
+        assert_eq!(game.redo_depth(), 0);
+        assert!(!game.undo());
+        assert!(!game.redo());
+    }
 
     #[test]
     fn all_levels_well_formed() {

@@ -79,6 +79,7 @@ impl ColorTables {
 /// reading the pixels back (`circfill` + `pget`), exactly like the
 /// original does, rather than computing the geometry independently —
 /// see [`CircleTables::build`] for why that's the faithful choice here.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct CircleTables {
     /// `CIRCLES[r][row]` — for a filled circle of radius `r` (1..=32)
     /// centered at its own radius, the half-width at vertical offset
@@ -119,9 +120,42 @@ impl CircleTables {
     /// Reuses the session framebuffer before drawing starts; clears it on return.
     #[inline(never)]
     pub fn build(lit: &[u8; 16], fb: &mut super::screen::IndexedFb) -> Self {
+        let mut out = Self {
+            circles: [[0; 33]; 33],
+            light0: [0; 256],
+            light1: [0; 256],
+            light2: [0; 256],
+        };
+        out.populate(lit, fb);
+        out
+    }
+
+    /// Caller provides aligned, exclusive storage with no live value.
+    pub(super) unsafe fn init(
+        destination: *mut Self,
+        lit: &[u8; 16],
+        fb: &mut super::screen::IndexedFb,
+    ) {
+        // Every field contains only u8 values, so zero initializes all fields.
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).circles).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).light0).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).light1).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).light2).write_bytes(0, 1);
+            (*destination).populate(lit, fb);
+        }
+    }
+
+    #[inline(never)]
+    fn populate(&mut self, lit: &[u8; 16], fb: &mut super::screen::IndexedFb) {
         use super::screen::{HotWaxScreen, HotWaxState};
 
-        let mut circles = [[0u8; 33]; 33];
+        let Self {
+            circles,
+            light0,
+            light1,
+            light2,
+        } = self;
         let mut state = HotWaxState::new();
         static EMPTY_GFX: [u8; 8192] = [0u8; 8192];
         for r in 1..=32i32 {
@@ -142,9 +176,6 @@ impl CircleTables {
         // Leave the session framebuffer ready for its first normal draw.
         fb.cls(0);
 
-        let mut light0 = [0u8; 256];
-        let mut light1 = [0u8; 256];
-        let mut light2 = [0u8; 256];
         for i in 0..256usize {
             let lo = i & 0x0f;
             let hi = (i >> 4) & 0x0f;
@@ -153,13 +184,6 @@ impl CircleTables {
             light0[i] = ((i as u8) & 0xf0) | lit_lo;
             light1[i] = (lit_hi << 4) | ((i as u8) & 0x0f);
             light2[i] = (lit_hi << 4) | lit_lo;
-        }
-
-        Self {
-            circles,
-            light0,
-            light1,
-            light2,
         }
     }
 }
@@ -170,14 +194,15 @@ impl CircleTables {
 /// where the source's `goto nxt_piece` skips assignment (no nonzero tile
 /// found in that piece's 4×4 map block).
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct PieceDef {
     /// Bounding box of the piece's occupied cells within its 4×4 block,
     /// in cell units (0..=3) — overridden to (0,0)-(2,2) for pieces
     /// 2/4/5 (`hot_wax.p8:2058-2061`).
-    pub xa: i32,
-    pub ya: i32,
-    pub xb: i32,
-    pub yb: i32,
+    pub xa: u8,
+    pub ya: u8,
+    pub xb: u8,
+    pub yb: u8,
     /// The piece's two colors, sampled from its primary tile's 8×8
     /// sprite-sheet region and sorted by [`ColorTables::cval`] rank —
     /// `ca` is the higher-ranked (source: `CVAL[ca]<CVAL[cb]` swaps to
@@ -189,6 +214,7 @@ pub struct PieceDef {
 /// One entry per sprite id (0..255) — `TILES[n]` in the source. `None`
 /// for sprite ids no piece ever assigns.
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct TileDef {
     pub ca: u8,
     pub cb: u8,
@@ -207,6 +233,7 @@ pub struct TileDef {
     pub stubs: [i8; 4],
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct PieceTables {
     pub pieces: [Option<PieceDef>; 32],
     pub tiles: [Option<TileDef>; 256],
@@ -256,9 +283,43 @@ pub fn init_pieces(
     gfx: &[u8; 8192],
     colors: &ColorTables,
 ) -> PieceTables {
-    let mut pieces: [Option<PieceDef>; 32] = [None; 32];
-    let mut tiles: [Option<TileDef>; 256] = [None; 256];
+    let mut out = PieceTables {
+        pieces: [None; 32],
+        tiles: [None; 256],
+    };
+    populate_pieces(&mut out, map, flags, gfx, colors);
+    out
+}
 
+/// Caller provides aligned, exclusive storage with no live value.
+pub(super) unsafe fn init_pieces_in_place(
+    destination: *mut PieceTables,
+    map: &super::screen::MapRam,
+    flags: &mut SpriteFlagsRam,
+    gfx: &[u8; 8192],
+    colors: &ColorTables,
+) {
+    // Write each valid None before forming any reference to whole table.
+    unsafe {
+        for index in 0..32 {
+            core::ptr::addr_of_mut!((*destination).pieces[index]).write(None);
+        }
+        for index in 0..256 {
+            core::ptr::addr_of_mut!((*destination).tiles[index]).write(None);
+        }
+        populate_pieces(&mut *destination, map, flags, gfx, colors);
+    }
+}
+
+#[inline(never)]
+fn populate_pieces(
+    tables: &mut PieceTables,
+    map: &super::screen::MapRam,
+    flags: &mut SpriteFlagsRam,
+    gfx: &[u8; 8192],
+    colors: &ColorTables,
+) {
+    let PieceTables { pieces, tiles } = tables;
     for i in 0..32i32 {
         let mut xa = 4i32;
         let mut xb = 0i32;
@@ -342,10 +403,10 @@ pub fn init_pieces(
         }
 
         pieces[i as usize] = Some(PieceDef {
-            xa,
-            ya,
-            xb,
-            yb,
+            xa: xa as u8,
+            ya: ya as u8,
+            xb: xb as u8,
+            yb: yb as u8,
             ca,
             cb,
         });
@@ -407,14 +468,52 @@ pub fn init_pieces(
             }
         }
     }
-
-    PieceTables { pieces, tiles }
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use crate::hot_wax::screen::MapRam;
+
+    #[test]
+    fn poisoned_in_place_tables_match_returned_tables_and_flags() {
+        let colors = ColorTables::build(crate::hot_wax::data::GFX_DATA);
+        let mut fb = crate::hot_wax::screen::IndexedFb::new();
+        let expected = CircleTables::build(&colors.lit, &mut fb);
+        let mut circle = std::boxed::Box::<CircleTables>::new_uninit();
+        let circle = unsafe {
+            circle.as_mut_ptr().write_bytes(0xa5, 1);
+            CircleTables::init(circle.as_mut_ptr(), &colors.lit, &mut fb);
+            circle.assume_init()
+        };
+        assert_eq!(*circle, expected);
+        let map = MapRam::from_rom(crate::hot_wax::data::MAP_ROM);
+        let mut expected_flags = SpriteFlagsRam::from_rom(crate::hot_wax::data::SPRITE_FLAGS);
+        let mut actual_flags = SpriteFlagsRam::from_rom(crate::hot_wax::data::SPRITE_FLAGS);
+        let expected = init_pieces(
+            &map,
+            &mut expected_flags,
+            crate::hot_wax::data::GFX_DATA,
+            &colors,
+        );
+        let mut pieces = std::boxed::Box::<PieceTables>::new_uninit();
+        let pieces = unsafe {
+            pieces.as_mut_ptr().write_bytes(0xa5, 1);
+            init_pieces_in_place(
+                pieces.as_mut_ptr(),
+                &map,
+                &mut actual_flags,
+                crate::hot_wax::data::GFX_DATA,
+                &colors,
+            );
+            pieces.assume_init()
+        };
+        assert_eq!(*pieces, expected);
+        for index in 0..256 {
+            assert_eq!(actual_flags.fget_raw(index), expected_flags.fget_raw(index));
+        }
+    }
 
     /// Build a tiny synthetic sprite sheet with the three color-table
     /// rows painted the way `init_colors` expects: row 7 holds a

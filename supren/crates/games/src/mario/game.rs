@@ -13,13 +13,23 @@ use super::{
     data,
     level::{DecodeError, Level},
     player::{ONE, Player},
+    save::MarioCheckpoint,
     spawn::SpawnState,
 };
 use crate::pico8::Pico8;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use core::fmt::Write;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+)]
 pub enum Character {
     Mario,
     Luigi,
@@ -63,7 +73,7 @@ impl From<BlockError> for GameError {
 struct DrawFrame {
     tiles: [[u8; 17]; 14],
     actors: heapless::Vec<
-        super::blocks::Actor,
+        super::blocks::DrawActor,
         { data::MAX_SPAWN_ATTEMPTS + 4 * data::MAX_BLOCK_ITEMS + 9 },
     >,
     hit_axe: bool,
@@ -86,6 +96,7 @@ pub struct MarioGame {
     pub blocks: Blocks,
     spawns: SpawnState,
     draw_frame: Option<DrawFrame>,
+    level_entry: Option<MarioCheckpoint>,
     camera: i32,
     x_scroll: i32,
     map_number: u8,
@@ -138,6 +149,7 @@ impl MarioGame {
             ));
             core::ptr::addr_of_mut!((*destination).spawns).write(SpawnState::new());
             core::ptr::addr_of_mut!((*destination).draw_frame).write(None);
+            core::ptr::addr_of_mut!((*destination).level_entry).write(None);
             core::ptr::addr_of_mut!((*destination).camera).write(0);
             core::ptr::addr_of_mut!((*destination).x_scroll).write(60 * ONE);
             core::ptr::addr_of_mut!((*destination).map_number).write(1);
@@ -184,6 +196,7 @@ impl MarioGame {
             blocks: Blocks::new(),
             spawns: SpawnState::new(),
             draw_frame: None,
+            level_entry: None,
             camera: 0,
             x_scroll: 60 * ONE,
             map_number: 1,
@@ -232,8 +245,68 @@ impl MarioGame {
     pub fn selected_character(&self) -> Character {
         self.selected_character
     }
+    pub(super) fn start_title_game(&mut self, character: Character) {
+        self.selected_level = 1;
+        self.selected_character = character;
+        self.set_buttons(16);
+    }
     pub fn frame(&self) -> u32 {
         self.frame
+    }
+
+    pub(super) fn checkpoint(&self) -> Option<MarioCheckpoint> {
+        if self.scene == Scene::Title {
+            return None;
+        }
+        self.level_entry
+    }
+
+    pub(super) fn load_checkpoint(&mut self, checkpoint: MarioCheckpoint, now_ms: u64) -> bool {
+        if !checkpoint.is_valid() {
+            return false;
+        }
+        self.selected_level = checkpoint.level;
+        self.selected_character = checkpoint.character;
+        self.character = checkpoint.character;
+        self.minus = checkpoint.minus;
+        self.scene = Scene::Level;
+        self.player = Player::new(24, 92);
+        self.player.hp = checkpoint.power;
+        self.blocks.lives = checkpoint.lives;
+        self.blocks.coins = checkpoint.coins;
+        self.blocks.score = checkpoint.score;
+        self.blocks.quest = checkpoint.quest;
+        self.blocks.title = false;
+        self.blocks.dead = false;
+        self.blocks.hit_pole = false;
+        self.blocks.hit_axe = false;
+        self.blocks.transition_timer = 0;
+        self.blocks.jump_held = false;
+        self.blocks.on_vine = false;
+        self.blocks.spiny_count = 0;
+        self.blocks.fireball_count = 0;
+        self.blocks.flag_score = 0;
+        self.blocks.stomp_chain = 0;
+        self.blocks.level_time_zero = false;
+        self.blocks.audio_commands.clear();
+        self.pipe_timer = 0;
+        self.vine_timer = 0;
+        self.vine_x = 0;
+        self.return_map = 0;
+        self.sky_fall = false;
+        self.pipe_destination = None;
+        self.draw_frame = None;
+        self.held = 0;
+        self.pressed = 0;
+        self.frame_remainder = 0;
+        self.reload_level(true).expect("validated Mario save level");
+        self.visible_scene = self.scene;
+        self.visible_level = self.selected_level;
+        self.visible_character = self.character;
+        self.visible_powerup_timer = 0;
+        self.visible_star_timer = 0;
+        self.synchronize_clock(now_ms);
+        true
     }
 
     /// Millisecond input, exact 60 Hz phase; limit catchup to four frames.
@@ -546,7 +619,9 @@ impl MarioGame {
         // score/item actors fit this bound. Final castle has no remaining actors.
         let mut actors = heapless::Vec::new();
         for actor in self.blocks.actors.iter() {
-            actors.push(actor).map_err(|_| BlockError::TooManyActors)?;
+            actors
+                .push(actor.draw_snapshot())
+                .map_err(|_| BlockError::TooManyActors)?;
         }
         self.draw_frame = Some(DrawFrame {
             tiles,
@@ -740,6 +815,7 @@ impl MarioGame {
     }
 
     fn reload_level(&mut self, new_level: bool) -> Result<(), GameError> {
+        let capture_entry = new_level || self.blocks.dead;
         let restart = self.blocks.lives <= 0;
         let death_exit =
             !restart && self.player.hp == 0 && self.selected_level > 1 && self.map_number == 1;
@@ -817,11 +893,29 @@ impl MarioGame {
                 self.blocks.sound(14, 3)?;
             }
         }
+        if self.scene == Scene::Title {
+            self.level_entry = None;
+        } else if capture_entry {
+            self.level_entry = Some(MarioCheckpoint {
+                level: self.selected_level,
+                character: self.character,
+                power: self.player.hp,
+                lives: self.blocks.lives,
+                coins: self.blocks.coins,
+                score: self.blocks.score,
+                quest: self.blocks.quest,
+                minus: self.minus,
+            });
+        }
         Ok(())
     }
 
     /// Every draw uses fresh renderer state; gameplay and input stay untouched.
     pub fn draw(&self, target: ScreenTarget<'_>) {
+        self.draw_with_title_menu(target, None);
+    }
+
+    pub(super) fn draw_with_title_menu(&self, target: ScreenTarget<'_>, selection: Option<usize>) {
         let mut state = Pico8State::new();
         let mut screen = Pico8Screen::with_target(&mut state, target)
             .with_gfx(data::GFX)
@@ -932,17 +1026,41 @@ impl MarioGame {
             let offset = camera.div_euclid(ONE);
             screen.map(40, 4, 20 - offset, 21, 11, 6, 0);
             text(&mut screen, "pico-8 2024", 63 - offset, 64, 15);
-            text(&mut screen, "mario game", 47 - offset, 74, 7);
-            text(&mut screen, "luigi game", 47 - offset, 84, 7);
+            let (menu_y, row_height) = if selection.is_some() {
+                (72, 8)
+            } else {
+                (74, 10)
+            };
+            text(&mut screen, "mario game", 47 - offset, menu_y, 7);
+            text(
+                &mut screen,
+                "luigi game",
+                47 - offset,
+                menu_y + row_height,
+                7,
+            );
+            if selection.is_some() {
+                text(
+                    &mut screen,
+                    "load progress",
+                    47 - offset,
+                    menu_y + row_height * 2,
+                    7,
+                );
+                text(&mut screen, "quit", 47 - offset, menu_y + row_height * 3, 7);
+            }
             let mut score = heapless::String::<16>::new();
             write!(score, "top-{:06}", self.top_score % 1_000_000).unwrap();
-            text(&mut screen, &score, 47 - offset, 94, 7);
-            let y = 74
-                + if self.selected_character == Character::Luigi {
-                    10
-                } else {
-                    0
-                };
+            text(
+                &mut screen,
+                &score,
+                47 - offset,
+                if selection.is_some() { 114 } else { 94 },
+                7,
+            );
+            let selected =
+                selection.unwrap_or(usize::from(self.selected_character == Character::Luigi));
+            let y = menu_y + selected as i32 * row_height;
             text(&mut screen, "c", 39 - offset, y, 15);
             // Source inline glyph rows after \^. are 0,24,60,60,0,0,0,0.
             for (row, bits) in [0u8, 24, 60, 60, 0, 0, 0, 0].iter().enumerate() {
@@ -1113,7 +1231,7 @@ impl MarioGame {
             .map_or(self.level.kind, |frame| frame.kind);
         if let Some(frame) = &self.draw_frame {
             for actor in frame.actors.iter().rev() {
-                self.draw_actor(screen, actor, layer, camera, kind);
+                self.draw_actor(screen, &actor.expand(), layer, camera, kind);
             }
         } else {
             for actor in self.blocks.actors.iter().rev() {
@@ -1428,6 +1546,161 @@ mod tests {
             native_h: 128,
         });
         pixels
+    }
+
+    #[test]
+    fn warp_zone_deletes_actors_before_captured_count_update() {
+        for keep_enemy in [false, true] {
+            let mut game = MarioGame::new(0, 0).unwrap();
+            game.scene = Scene::Level;
+            game.selected_level = 2;
+            game.map_number = 2;
+            game.reload_level(false).unwrap();
+            game.level.spawn_points.clear();
+            game.player.x = (i32::from(game.level.width_tiles) * 8 - 60) * ONE;
+            game.player.y = 60 * ONE;
+            game.camera = game.player.x - 60 * ONE;
+            for (id, offset) in [(14, 32), (41, 48), (45, 64)] {
+                game.blocks
+                    .spawn(id, game.player.x - offset * ONE, 88 * ONE)
+                    .unwrap();
+            }
+            assert_eq!(game.blocks.actors.len(), 3);
+            assert!(
+                game.blocks
+                    .actors
+                    .iter()
+                    .all(|actor| actor.flags() & (128 << 3) == 0)
+            );
+            assert_eq!(game.blocks.warp_zone, None);
+            if keep_enemy {
+                game.blocks
+                    .spawn(2, game.player.x - 80 * ONE, 88 * ONE)
+                    .unwrap();
+            }
+
+            game.step().unwrap();
+
+            assert_eq!(game.blocks.warp_zone, Some(1));
+            assert_eq!(game.blocks.actors.len(), usize::from(keep_enemy));
+            if keep_enemy {
+                let enemy = game.blocks.actors.at(0);
+                assert_eq!(enemy.id, 2);
+                assert_eq!(enemy.age, 1);
+            }
+            game.step().unwrap();
+        }
+    }
+
+    #[test]
+    fn save_uses_level_entry_progress_and_load_resets_transient_state() {
+        let mut game = MarioGame::new(0, 0).unwrap();
+        game.scene = Scene::Level;
+        game.selected_level = 2;
+        game.character = Character::Luigi;
+        game.player.hp = 3;
+        game.blocks.quest = true;
+        game.blocks.lives = 7;
+        game.blocks.coins = 63;
+        game.blocks.score = 123456;
+        game.reload_level(true).unwrap();
+        let entry = game.checkpoint().unwrap();
+        game.blocks.lives = 4;
+        game.blocks.coins = 91;
+        game.blocks.score = 777777;
+        game.player.hp = 1;
+        game.map_number = 30; // Pipe/subarea reload does not change level entry.
+        game.reload_level(false).unwrap();
+        assert_eq!(game.checkpoint(), Some(entry));
+        game.blocks.hit_pole = true;
+        game.blocks.hit_axe = true;
+        game.blocks.transition_timer = 350;
+        game.blocks.star_timer = 99;
+        game.pipe_timer = 120;
+        game.vine_timer = 24;
+        game.sky_fall = true;
+        game.frame_remainder = 999;
+
+        assert!(game.load_checkpoint(entry, 9000));
+
+        assert_eq!(game.map_number, data::LEVEL_MAPS[1]);
+        assert_eq!(game.scene, Scene::Level);
+        assert_eq!(game.visible_scene, Scene::Level);
+        assert_eq!(game.player.hp, 3);
+        assert_eq!(game.character, Character::Luigi);
+        assert_eq!(game.blocks.lives, 7);
+        assert_eq!(game.blocks.coins, 63);
+        assert_eq!(game.blocks.score, 123456);
+        assert!(game.blocks.quest);
+        assert!(game.blocks.actors.is_empty());
+        assert!(!game.blocks.hit_pole && !game.blocks.hit_axe && !game.sky_fall);
+        assert_eq!(
+            (
+                game.pipe_timer,
+                game.vine_timer,
+                game.blocks.transition_timer,
+                game.blocks.star_timer,
+                game.frame_remainder
+            ),
+            (0, 0, 0, 0, 0)
+        );
+        assert_eq!(game.timer, u32::from(data::INITIAL_TIMES[1]) * 256);
+        assert_eq!(game.checkpoint(), Some(entry));
+        assert!(!game.tick(9000).unwrap());
+
+        for invalid in [
+            MarioCheckpoint { level: 0, ..entry },
+            MarioCheckpoint { level: 33, ..entry },
+            MarioCheckpoint { power: 0, ..entry },
+            MarioCheckpoint {
+                coins: 100,
+                ..entry
+            },
+            MarioCheckpoint { lives: 0, ..entry },
+        ] {
+            assert!(!game.load_checkpoint(invalid, 10000));
+            assert_eq!(game.checkpoint(), Some(entry));
+        }
+    }
+
+    #[test]
+    fn compact_draw_snapshot_matches_live_actor_pixels_for_all_definitions() {
+        let mut game = MarioGame::new(0, 0).unwrap();
+        game.scene = Scene::Level;
+        game.visible_scene = Scene::Level;
+        game.selected_level = 25; // Include Bowser's second-quest overlay.
+        game.camera = ONE / 3;
+        for definition in data::BLOCK_ACTORS.iter() {
+            for kind in 1..=12 {
+                for age in [0, 1] {
+                    game.draw_frame = None;
+                    game.level.kind = kind;
+                    game.blocks.actors.clear();
+                    let mut actor = super::super::blocks::Actor::from_definition(
+                        definition,
+                        56 * ONE + ONE / 5,
+                        64 * ONE + ONE / 7,
+                        false,
+                    );
+                    actor.dx = ONE / 2;
+                    actor.dy = -ONE / 3;
+                    actor.age = age;
+                    if actor.id != 45 {
+                        actor.set_flip_x(age != 0);
+                        actor.set_flip_y(age != 0);
+                    }
+                    game.blocks.actors.push(actor).unwrap();
+                    let expected = render(&game);
+                    game.capture_draw_frame().unwrap();
+                    assert_eq!(
+                        render(&game),
+                        expected,
+                        "actor={}, kind={kind}, age={age}",
+                        definition.id
+                    );
+                }
+            }
+        }
     }
 
     fn render_strips(game: &MarioGame) -> std::vec::Vec<u8> {

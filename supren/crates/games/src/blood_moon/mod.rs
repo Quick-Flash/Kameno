@@ -44,7 +44,7 @@ pub struct BloodMoonLive {
 }
 
 impl BloodMoonLive {
-    pub fn new(slots: &BloodMoonSaveSlots) -> Self {
+    pub const fn new(slots: &BloodMoonSaveSlots) -> Self {
         Self {
             pico8: Pico8State::new(),
             game: BloodMoonGame::new(*slots),
@@ -187,6 +187,60 @@ impl Default for BloodMoonLive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisoned_constant_session_matches_normal_constructor_with_saved_slot() {
+        let mut data = crate::plugin::GameData::<BloodMoonLive>::default();
+        data.save.slots[0] = Some(game::BloodMoonSaveData::new_game());
+        let mut expected = BloodMoonLive::new(&data.save);
+        let mut storage = core::mem::MaybeUninit::<BloodMoonLive>::uninit();
+        let mut actual = unsafe {
+            storage.as_mut_ptr().write_bytes(0xa5, 1);
+            <BloodMoonLive as crate::plugin::GamePlugin>::init_session(
+                storage.as_mut_ptr(),
+                crate::plugin::SessionContext {
+                    now_ms: 123,
+                    seed: 456,
+                },
+                &data,
+            );
+            storage.assume_init()
+        };
+        for frame in 0..64 {
+            let controls = GameControls {
+                now_ms: frame * 17,
+                raw: crate::input::RawButtons {
+                    a: frame == 0,
+                    right: frame > 16,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            expected.handle_input(&controls);
+            actual.handle_input(&controls);
+            expected.tick(frame * 17);
+            actual.tick(frame * 17);
+            let mut expected_pixels = [0; 128 * 128 * 2];
+            let mut actual_pixels = [0; 128 * 128 * 2];
+            fn target(buf: &mut [u8]) -> ScreenTarget<'_> {
+                ScreenTarget {
+                    buf,
+                    stride_px: 128,
+                    origin_x: 0,
+                    origin_y: 0,
+                    scale: 1,
+                    crop_x: 0,
+                    native_h: 128,
+                }
+            }
+            expected.draw(target(&mut expected_pixels));
+            actual.draw(target(&mut actual_pixels));
+            assert_eq!(actual_pixels, expected_pixels, "frame={frame}");
+            assert_eq!(actual.game.game_state, expected.game.game_state);
+            assert_eq!(actual.game.slots, expected.game.slots);
+            assert_eq!(actual.take_audio_event(), expected.take_audio_event());
+        }
+    }
 
     #[test]
     fn handle_input_back_requests_quit() {
@@ -406,6 +460,19 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
     ) -> Self {
         let _ = ctx;
         BloodMoonLive::new(&data.save)
+    }
+
+    unsafe fn init_session(
+        destination: *mut Self,
+        _ctx: crate::plugin::SessionContext,
+        data: &crate::plugin::GameData<Self>,
+    ) {
+        // Copy constant blank directly from ROM, then assign only dynamic save
+        // slots. Entity pool and map never exist as whole stack temporaries.
+        unsafe {
+            destination.write(const { Self::new(&BloodMoonSaveSlots::const_default()) });
+            core::ptr::addr_of_mut!((*destination).game.slots).write(data.save);
+        }
     }
 
     fn handle_input(

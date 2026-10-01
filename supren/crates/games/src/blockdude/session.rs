@@ -9,11 +9,10 @@
 //! Split into [`BlockDudePersisted`] (progress) and [`BlockDudeLive`]
 //! (gameplay + chrome) — see `snake/session.rs`'s module doc for why.
 
-use crate::blockdude::plugin::BlockDudeOptions;
 use crate::blockdude::{BlockDude, BlockDudeProgress, NUM_LEVELS};
 use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::GameControls;
-use crate::plugin::{CoreGame, GameRequest, SessionContext};
+use crate::plugin::{CoreGame, GameRequest};
 use crate::ui::MenuNav;
 
 use super::menu as bd_menu;
@@ -178,7 +177,7 @@ impl BlockDudeLive {
             match self.menu_nav.sel {
                 bd_menu::ITEM_START => {
                     self.level = 0;
-                    self.start_game(c.now_ms);
+                    self.start_game();
                 }
                 bd_menu::ITEM_LEVELS => {
                     self.level_sel = self.level.min(NUM_LEVELS.saturating_sub(1));
@@ -202,7 +201,7 @@ impl BlockDudeLive {
             self.level_sel = (self.level_sel + 1).min(last);
         } else if c.confirm_pressed() {
             self.level = self.level_sel;
-            self.start_game(c.now_ms);
+            self.start_game();
         } else if c.cancel_pressed() {
             self.page = Page::Menu;
         }
@@ -239,7 +238,7 @@ impl BlockDudeLive {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
             Some(PauseAction::Resume) => self.page = Page::Play,
-            Some(PauseAction::Restart) => self.start_game(c.now_ms),
+            Some(PauseAction::Restart) => self.start_game(),
             Some(PauseAction::Quit) => {
                 self.page = Page::Menu;
                 self.game = None;
@@ -257,13 +256,11 @@ impl BlockDudeLive {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    fn start_game(&mut self, now_ms: u64) {
-        let ctx = SessionContext {
-            now_ms,
-            seed: now_ms,
-        };
-        let opts = BlockDudeOptions { level: self.level };
-        self.game = Some(BlockDude::new_session(ctx, &opts));
+    fn start_game(&mut self) {
+        // Write constant blank state before loading level in place. Building
+        // loaded game by value spills its 512-entry history onto caller stack.
+        self.game = Some(BlockDude::empty());
+        self.game.as_mut().unwrap().load_level(self.level);
         self.page = Page::Play;
     }
 

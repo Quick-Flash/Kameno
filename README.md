@@ -31,6 +31,7 @@ Detailed controller wiring plan: [docs/hardware-wiring.md](docs/hardware-wiring.
 - Built using cargo xtask
   - `cargo xtask` Opens a menu that gives you a few build options
   - You can skip the menu by doing something like `cargo xtask build-release`
+  - `cargo xtask stack-high-water STACK_DUMP [STACK_DUMP ...]` checks stack dumps using Rust host tooling. Capture instructions and limits: [stack budget](docs/stack-budget.md).
   - `cargo xtask run-probe-debug` builds and flashes debug firmware, then shows
     defmt RTT output through probe-rs 0.31.0.
   - `cargo xtask run-probe-release` performs the same flow using optimized

@@ -7,6 +7,8 @@ pub mod build;
 pub mod deploy;
 pub mod device;
 pub mod license_checker;
+pub mod stack_high_water;
+pub use stack_high_water::stack_high_water;
 
 pub use analyze::{MemoryInfo, analyze, read_memory_summary};
 pub use build::{

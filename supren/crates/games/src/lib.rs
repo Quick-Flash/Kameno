@@ -48,7 +48,7 @@ pub use celeste2::{Celeste2Checkpoint, Celeste2Game, Celeste2SaveSlots};
 pub use color::Color;
 pub use cryomancer::{CryomancerSaveData, LevelDescriptor};
 pub use game2048::Game2048;
-pub use host::{GameId, GamesHost, PendingGameData, Persisted, UpdateOutput};
+pub use host::{GameDataStore, GameId, GamesHost, PendingGameData, Persisted, UpdateOutput};
 pub use input::{ButtonAction, EncoderAction, GameControls, RawButtons};
 pub use minesweeper::Minesweeper;
 pub use minesweeper::options::{MinesweeperOptions, MinesweeperPreset};

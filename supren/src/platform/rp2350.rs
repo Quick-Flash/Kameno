@@ -24,11 +24,11 @@ use crate::define_usb_task;
 
 pub const TOTAL_TASKS: usize = 12;
 pub const TOTAL_CORES: usize = 2;
-pub(crate) const CORE1_STACK_SIZE: usize = 128 * 1024;
+pub(crate) const CORE1_STACK_SIZE: usize = 64 * 1024;
 const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;
 
-// Default constructors can retain two session values. Mario initializes pools
-// in place, so charge its constructor stack estimate rather than resident RAM.
+// Default constructors can retain two session values. Audited in-place
+// constructors override that estimate without charging resident pools to stack.
 const _: () = assert!(
     CORE1_STACK_SIZE >= supren_games::host::GAME_ENTRY_STACK_BYTES + GAME_ENTRY_STACK_RESERVE
 );

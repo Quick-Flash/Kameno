@@ -419,12 +419,12 @@ impl CheckmateGame {
             } else {
                 3
             };
-            self.movedots[mov.to] = dot;
+            self.movedots[mov.to()] = dot;
             if mov.enpas {
                 let target = if self.board.side == T_WHITE {
-                    mov.to + 10
+                    mov.to() + 10
                 } else {
-                    mov.to - 10
+                    mov.to() - 10
                 };
                 self.movedots[target] = 4;
             }
@@ -501,28 +501,31 @@ impl CheckmateGame {
         self.last_move = Some(mov);
         self.big_text.clear();
         self.animation_to = Some((
-            self.mailbox.mailbox120x[mov.to],
-            self.mailbox.mailbox120y[mov.to],
+            self.mailbox.mailbox120x[mov.to()],
+            self.mailbox.mailbox120y[mov.to()],
         ));
         self.animation_board.clone_from(&self.board);
         engine::makemove(&mut self.animation_board, mov);
         self.animations.clear();
-        let piece = self.board.piece120[mov.from];
-        let color = self.board.color120[mov.from];
-        let _ =
-            self.animations
-                .push(self.new_animation(piece, color, mov.from as i16, mov.to as i16));
-        self.board.piece120[mov.from] = T_EMPTY;
-        self.board.color120[mov.from] = T_EMPTY;
+        let piece = self.board.piece120[mov.from()];
+        let color = self.board.color120[mov.from()];
+        let _ = self.animations.push(self.new_animation(
+            piece,
+            color,
+            mov.from() as i16,
+            mov.to() as i16,
+        ));
+        self.board.piece120[mov.from()] = T_EMPTY;
+        self.board.color120[mov.from()] = T_EMPTY;
         if mov.cap {
             let taken = if mov.enpas {
                 if color == T_WHITE {
-                    mov.to + 10
+                    mov.to() + 10
                 } else {
-                    mov.to - 10
+                    mov.to() - 10
                 }
             } else {
-                mov.to
+                mov.to()
             };
             let captured_piece = self.board.piece120[taken];
             let captured_color = self.board.color120[taken];
@@ -709,7 +712,7 @@ impl CheckmateGame {
                     let mut moves = Vec::new();
                     engine::piecemoves(&mut self.board, &self.mailbox, from, &mut moves, false);
                     engine::purgebadmoves(&mut self.board, &self.mailbox, &mut moves);
-                    if let Some(mov) = moves.iter().copied().find(|m| m.to == loc) {
+                    if let Some(mov) = moves.iter().copied().find(|m| m.to() == loc) {
                         if mov.promo == T_EMPTY {
                             self.apply_selected_move(mov);
                         } else {
@@ -743,7 +746,7 @@ impl CheckmateGame {
                         if let Some(mov) = moves
                             .iter()
                             .copied()
-                            .find(|m| m.to == loc && m.promo == promo)
+                            .find(|m| m.to() == loc && m.promo == promo)
                         {
                             self.apply_selected_move(mov);
                         }
@@ -798,7 +801,7 @@ impl CheckmateGame {
                 self.cpu_move = self.search.random_move(&self.board, &self.mailbox);
             }
             if let Some(mov) = self.cpu_move {
-                let move_key = (mov.from, mov.to);
+                let move_key = (mov.from(), mov.to());
                 if self.cpu_last_move == Some(move_key) {
                     self.cpu_repeat_count = self.cpu_repeat_count.saturating_add(1);
                 } else {
@@ -806,8 +809,8 @@ impl CheckmateGame {
                 }
                 self.cpu_last_move = Some(move_key);
                 self.cpu_target = Some((
-                    self.mailbox.mailbox120x[mov.from],
-                    self.mailbox.mailbox120y[mov.from],
+                    self.mailbox.mailbox120x[mov.from()],
+                    self.mailbox.mailbox120y[mov.from()],
                 ));
                 self.cpu_target_destination = false;
             }
@@ -826,8 +829,8 @@ impl CheckmateGame {
                 self.selected_y = self.cursor_y;
                 if let Some(mov) = self.cpu_move {
                     self.cpu_target = Some((
-                        self.mailbox.mailbox120x[mov.to],
-                        self.mailbox.mailbox120y[mov.to],
+                        self.mailbox.mailbox120x[mov.to()],
+                        self.mailbox.mailbox120y[mov.to()],
                     ));
                     self.cpu_target_destination = true;
                     self.cpu_wait = 10;

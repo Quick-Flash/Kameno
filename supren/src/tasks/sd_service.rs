@@ -7,7 +7,8 @@
 use super::file_ops::{
     FILE_OP_QUEUE, FILE_OP_REPLY, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
 };
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_sync::waitqueue::AtomicWaker;
 use heapless::spsc::{Consumer, Producer, Queue};
 use static_cell::StaticCell;
@@ -21,11 +22,43 @@ use supren_protocol::messages::ErrorCode;
 // Unaligned data still plays, one cached sector at a time.
 pub const AUDIO_READ_BYTES: usize = 2048;
 
-/// PCM read buffer. 4-byte alignment lets the block layer read sectors
-/// directly into it instead of through its one-sector cache.
-#[derive(Clone, Copy)]
+/// Four-byte alignment preserves direct sector reads into PCM storage.
 #[repr(C, align(4))]
-pub struct PcmBytes(pub [u8; AUDIO_READ_BYTES]);
+struct PcmBytes([u8; AUDIO_READ_BYTES]);
+struct PcmStorage(UnsafeCell<PcmBytes>);
+// SAFETY: PCM_BUSY grants one non-cloneable PcmBuffer exclusive ownership.
+// All references borrow that handle; Drop publishes release only after those
+// borrows end. Acquire/release ordering transfers writes between cores.
+unsafe impl Sync for PcmStorage {}
+static PCM_STORAGE: PcmStorage = PcmStorage(UnsafeCell::new(PcmBytes([0; AUDIO_READ_BYTES])));
+static PCM_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Sole owner of PCM storage, moved from SD reader to audio decoder.
+/// Dropping rejected replies or cancelled futures also returns ownership.
+pub struct PcmBuffer {
+    _private: (),
+}
+impl PcmBuffer {
+    pub fn acquire() -> Option<Self> {
+        PCM_BUSY
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self { _private: () })
+    }
+    pub fn bytes(&self) -> &[u8; AUDIO_READ_BYTES] {
+        // SAFETY: this handle owns storage until Drop; reference borrows self.
+        unsafe { &(*PCM_STORAGE.0.get()).0 }
+    }
+    pub fn bytes_mut(&mut self) -> &mut [u8; AUDIO_READ_BYTES] {
+        // SAFETY: exclusive handle borrow excludes concurrent reads/writes.
+        unsafe { &mut (*PCM_STORAGE.0.get()).0 }
+    }
+}
+impl Drop for PcmBuffer {
+    fn drop(&mut self) {
+        PCM_BUSY.store(false, Ordering::Release);
+    }
+}
 
 pub enum SdPlaybackRequest {
     Open {
@@ -37,8 +70,7 @@ pub enum SdPlaybackRequest {
     ShuffleNext,
 }
 
-// Fixed channel storage, no heap. PCM payload is intentionally larger than control replies.
-#[allow(clippy::large_enum_variant)]
+// PCM stays in aligned storage; only its ownership handle crosses ring.
 pub enum SdPlaybackReply {
     Opened {
         channels: u16,
@@ -46,7 +78,7 @@ pub enum SdPlaybackReply {
     Data {
         bytes: usize,
         end: bool,
-        data: PcmBytes,
+        data: PcmBuffer,
     },
     Complete,
     Failed,

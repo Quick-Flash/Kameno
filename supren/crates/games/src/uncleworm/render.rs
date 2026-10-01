@@ -55,14 +55,14 @@ const DOT: u32 = (WORM_R * 2 + 1) as u32;
 // HUD/game_over: real measured counts (host build): hud(large
 // score/level/best)=455, board_frame(wall+edge+field+gate)=52,
 // body_disc=16, head(disc+4 eye circles)=25, apple(5 shapes)=41,
-// game_over_overlay(large score/level)=680. Each constant below keeps
-// ~30-35% headroom.
-const HUD_MAX_COMMANDS: usize = 610;
+// game_over_overlay(large score/level)=680. Header and score now use
+// separate batches in same draw order; tests bound each part.
+const HUD_MAX_COMMANDS: usize = 600;
 const BOARD_FRAME_MAX_COMMANDS: usize = 80;
 const SEGMENT_MAX_COMMANDS: usize = 40;
 const APPLE_MAX_COMMANDS: usize = 60;
 const CLEAR_MAX_COMMANDS: usize = 10;
-const GAME_OVER_MAX_COMMANDS: usize = 920;
+const GAME_OVER_MAX_COMMANDS: usize = 600;
 
 #[inline]
 fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
@@ -203,12 +203,15 @@ where
         HUD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
         let y = HUD.top_left.y + 13;
         let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
-        let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
         let mut txt: String<20> = String::new();
         let _ = write!(txt, "SCORE {}", g.score);
         Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
             .draw(sink)
             .ok();
+    });
+    render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+        let y = HUD.top_left.y + 13;
+        let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
         let mut txt: String<16> = String::new();
         let _ = write!(txt, "LEVEL {}", g.level);
         Text::with_alignment(
@@ -305,47 +308,62 @@ where
     }
 }
 
-fn draw_game_over<D>(target: &mut D, g: &UncleWorm)
-where
-    D: RawPixelBytes,
-{
+fn draw_game_over_header<D: DrawTarget<Color = Rgb565>>(target: &mut D) {
+    let (pw, ph): (u32, u32) = (150, 78);
+    let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
+    let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
+    let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
+    panel.into_styled(fill(TOKYO_BG)).draw(target).ok();
+    panel
+        .into_styled(
+            PrimitiveStyleBuilder::new()
+                .stroke_color(WORM)
+                .stroke_width(2)
+                .build(),
+        )
+        .draw(target)
+        .ok();
+    Text::with_alignment(
+        "GAME OVER",
+        Point::new(px + pw as i32 / 2, py + 34),
+        MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
+}
+
+fn draw_game_over_score<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm) {
+    let (pw, ph): (u32, u32) = (150, 78);
+    let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
+    let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
+    let mut sc: String<24> = String::new();
+    let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
+    Text::with_alignment(
+        &sc,
+        Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
+        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+        Alignment::Center,
+    )
+    .draw(target)
+    .ok();
+}
+
+fn draw_game_over<D: RawPixelBytes>(target: &mut D, g: &UncleWorm) {
     render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
         target,
         DISPLAY_WIDTH,
         DISPLAY_HEIGHT,
         |sink| {
-            let (pw, ph): (u32, u32) = (150, 78);
-            let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
-            let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
-            let panel = Rectangle::new(Point::new(px, py), Size::new(pw, ph));
-            panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-            panel
-                .into_styled(
-                    PrimitiveStyleBuilder::new()
-                        .stroke_color(WORM)
-                        .stroke_width(2)
-                        .build(),
-                )
-                .draw(sink)
-                .ok();
-            Text::with_alignment(
-                "GAME OVER",
-                Point::new(px + pw as i32 / 2, py + 34),
-                MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
-                Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
-            let mut sc: String<24> = String::new();
-            let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
-            Text::with_alignment(
-                &sc,
-                Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
-                MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-                Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
+            draw_game_over_header(sink);
+        },
+    );
+    render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
+        target,
+        DISPLAY_WIDTH,
+        DISPLAY_HEIGHT,
+        |sink| {
+            draw_game_over_score(sink, g);
         },
     );
 }
@@ -717,9 +735,90 @@ mod uncleworm_command_pipeline_tests {
         assert_matches_direct(&g, 100);
     }
 
+    #[test]
+    fn split_overlay_matches_direct_draw_across_strip_boundaries() {
+        let mut game = UncleWorm::new(1);
+        game.game_over = true;
+        game.score = 999_999;
+        game.level = 9;
+        let mut expected = FakeFramebuf::new();
+        direct::render(&mut expected, &game, 54321);
+        let stride = DISPLAY_WIDTH as usize * 2;
+        for strip_height in [7, 32] {
+            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+            for y0 in (0..DISPLAY_HEIGHT as usize).step_by(strip_height) {
+                let height = strip_height.min(DISPLAY_HEIGHT as usize - y0);
+                bytes.fill(0);
+                let mut target = supren_render::WindowedTarget::new(
+                    &mut bytes[..height * stride],
+                    DISPLAY_WIDTH as usize,
+                    height,
+                    y0 as i32,
+                    DISPLAY_WIDTH,
+                    DISPLAY_HEIGHT,
+                );
+                render(&mut target, &game, 54321);
+                assert_eq!(
+                    &bytes[..height * stride],
+                    &expected.bytes[y0 * stride..(y0 + height) * stride],
+                    "strip y={y0}, height={height}"
+                );
+            }
+        }
+    }
+
     // ── Command-count measurements — never guess a *_MAX_COMMANDS bound ──
 
     const PROBE_CAPACITY: usize = 4096;
+
+    #[test]
+    fn split_hud_batches_cover_full_counter_ranges_and_match_pixels() {
+        for digit in b'0'..=b'9' {
+            let text = |prefix: &str, digits: usize| {
+                let mut value: String<20> = String::new();
+                value.push_str(prefix).unwrap();
+                for _ in 0..digits {
+                    value.push(digit as char).unwrap();
+                }
+                value
+            };
+            let score = text("SCORE ", 10);
+            let level = text("LEVEL ", 5);
+            let best = text("BEST ", 10);
+            let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
+            let first = 1 + command_count_for::<PROBE_CAPACITY>(|sink| {
+                Text::with_alignment(&score, Point::new(6, 15), style, Alignment::Left)
+                    .draw(sink)
+                    .ok();
+            });
+            let second = command_count_for::<PROBE_CAPACITY>(|sink| {
+                Text::with_alignment(&level, Point::new(120, 15), style, Alignment::Center)
+                    .draw(sink)
+                    .ok();
+                Text::with_alignment(&best, Point::new(234, 15), style, Alignment::Right)
+                    .draw(sink)
+                    .ok();
+            });
+            assert!(
+                first <= HUD_MAX_COMMANDS,
+                "score digit={digit} count={first}"
+            );
+            assert!(
+                second <= HUD_MAX_COMMANDS,
+                "level/best digit={digit} count={second}"
+            );
+        }
+        for score in [0, 999_999, u32::MAX] {
+            let mut game = UncleWorm::new(0);
+            game.score = score;
+            game.level = u16::MAX;
+            let mut expected = FakeFramebuf::new();
+            let mut actual = FakeFramebuf::new();
+            direct::draw_hud(&mut expected, &game, u32::MAX);
+            draw_hud(&mut actual, &game, u32::MAX);
+            assert_eq!(actual.bytes, expected.bytes);
+        }
+    }
 
     #[test]
     fn hud_command_count_is_known_and_bounded() {
@@ -804,11 +903,14 @@ mod uncleworm_command_pipeline_tests {
         let count = command_count_for::<PROBE_CAPACITY>(|sink| {
             direct::draw_game_over(sink, &g);
         });
-        assert!(
-            count <= GAME_OVER_MAX_COMMANDS,
-            "Uncle Worm's game-over overlay produced {count} commands — re-measure \
-             and update GAME_OVER_MAX_COMMANDS if this genuinely grew"
-        );
-        assert!(count > 0);
+        let header = command_count_for::<PROBE_CAPACITY>(|sink| draw_game_over_header(sink));
+        let score = command_count_for::<PROBE_CAPACITY>(|sink| draw_game_over_score(sink, &g));
+        assert!((1..=GAME_OVER_MAX_COMMANDS).contains(&header));
+        assert!((1..=GAME_OVER_MAX_COMMANDS).contains(&score));
+        assert_eq!(header + score, count);
+        g.score = u32::MAX;
+        g.level = u16::MAX;
+        let score = command_count_for::<PROBE_CAPACITY>(|sink| draw_game_over_score(sink, &g));
+        assert!(score <= GAME_OVER_MAX_COMMANDS);
     }
 }

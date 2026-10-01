@@ -46,11 +46,12 @@ const BOARD: Rectangle = Rectangle::new(Point::new(2, 26), Size::new(236, 236));
 // actual worst is value=256 (191 commands), not 2048 or 4096 as a naive
 // "biggest number" guess would assume. Real measured counts (host
 // build): hud=284, board_bg=1, tile(worst, value=256)=191,
-// game_over_overlay=585. Each constant below keeps ~30-35% headroom.
+// game_over_overlay=585. Header and score now use separate batches.
+// Command-count tests and direct pixel comparisons bound both parts.
 const HUD_MAX_COMMANDS: usize = 380;
 const BOARD_BG_MAX_COMMANDS: usize = 10;
 const TILE_MAX_COMMANDS: usize = 260;
-const GAME_OVER_MAX_COMMANDS: usize = 780;
+const GAME_OVER_MAX_COMMANDS: usize = 600;
 
 pub fn render<D>(target: &mut D, g: &Game2048, best_score: u32)
 where
@@ -111,16 +112,16 @@ where
 
     // ── Overlay: game over (or a subtle WIN banner up top) ──
     if g.game_over {
+        let panel_w: u32 = 150;
+        let panel_h: u32 = 70;
+        let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
+        let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
+        let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
         render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
             target,
             DISPLAY_WIDTH,
             DISPLAY_HEIGHT,
             |sink| {
-                let panel_w: u32 = 150;
-                let panel_h: u32 = 70;
-                let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
-                let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
-                let panel = Rectangle::new(Point::new(px, py), Size::new(panel_w, panel_h));
                 panel.into_styled(fill(TOKYO_BG)).draw(sink).ok();
                 panel
                     .into_styled(
@@ -139,6 +140,13 @@ where
                 )
                 .draw(sink)
                 .ok();
+            },
+        );
+        render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
+            target,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            |sink| {
                 let mut sc: String<20> = String::new();
                 let _ = write!(sc, "SCORE {}", g.score);
                 Text::with_alignment(
@@ -500,6 +508,28 @@ mod game2048_command_pipeline_tests {
              update GAME_OVER_MAX_COMMANDS if this genuinely grew"
         );
         assert!(count > 0);
+    }
+
+    #[test]
+    fn split_game_over_score_batch_covers_every_digit_at_u32_width() {
+        for digit in b'0'..=b'9' {
+            let mut text: String<20> = String::new();
+            text.push_str("SCORE ").unwrap();
+            for _ in 0..10 {
+                text.push(char::from(digit)).unwrap();
+            }
+            let count = command_count_for::<PROBE_CAPACITY>(|sink| {
+                Text::with_alignment(
+                    &text,
+                    Point::new(120, 52),
+                    MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
+                    Alignment::Center,
+                )
+                .draw(sink)
+                .unwrap();
+            });
+            assert!(count <= GAME_OVER_MAX_COMMANDS);
+        }
     }
 
     #[test]

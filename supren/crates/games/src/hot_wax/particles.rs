@@ -113,6 +113,17 @@ impl Particles {
         }
     }
 
+    /// Caller supplies aligned, writable, exclusively owned storage.
+    pub(super) unsafe fn init(destination: *mut Self) {
+        // SAFETY: initialize each Option without constructing full particle array.
+        unsafe {
+            let items = core::ptr::addr_of_mut!((*destination).items).cast::<Option<Particle>>();
+            for index in 0..MAX_PARTICLES {
+                items.add(index).write(None);
+            }
+        }
+    }
+
     /// `clear_particles()` — `hot_wax.p8:1550-1552`.
     pub fn clear(&mut self) {
         self.items = [None; MAX_PARTICLES];

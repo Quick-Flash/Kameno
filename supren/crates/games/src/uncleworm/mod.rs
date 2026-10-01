@@ -93,7 +93,7 @@ fn dist2(a: (i16, i16), b: (i16, i16)) -> i32 {
 pub struct UncleWorm {
     /// Body trail (pixel points), newest at `head`, trailing backward
     /// (wrapping), `len` total.
-    body: [(i16, i16); MAX_SEG],
+    body: heapless::Vec<(i16, i16), MAX_SEG>,
     head: usize,
     pub len: usize,
     /// Head position in pixels, kept as f32 so continuous heading accumulates
@@ -136,7 +136,7 @@ impl UncleWorm {
     /// A game at the chosen speed.
     pub fn with_speed(now_ms: u64, speed: WormSpeed) -> Self {
         let mut g = Self {
-            body: [(0, 0); MAX_SEG],
+            body: heapless::Vec::new(),
             head: 0,
             len: 0,
             fx: 0.0,
@@ -190,7 +190,8 @@ impl UncleWorm {
         self.fy = (BOARD_H - w - 8) as f32;
         self.angle = -PI / 2.0;
         self.head = 0;
-        self.body[0] = (self.fx as i16, self.fy as i16);
+        self.body.clear();
+        assert!(self.body.push((self.fx as i16, self.fy as i16)).is_ok());
         self.len = 1;
         self.steer = 0;
         self.growing = INIT_LEN;
@@ -335,7 +336,14 @@ impl UncleWorm {
         }
 
         self.head = (self.head + 1) % MAX_SEG;
-        self.body[self.head] = p;
+        // First circuit initializes successive slots; later circuits overwrite
+        // existing slots. Ring indexing and 1,024-point capacity stay unchanged.
+        if let Some(point) = self.body.get_mut(self.head) {
+            *point = p;
+        } else {
+            debug_assert_eq!(self.head, self.body.len());
+            assert!(self.body.push(p).is_ok());
+        }
         if self.growing > 0 {
             self.growing -= 1;
             if self.len < MAX_SEG {
@@ -393,6 +401,40 @@ mod tests {
         let t = t + g.step_ms;
         g.tick(t);
         t
+    }
+
+    #[test]
+    fn trail_initialization_ring_wrap_and_restart_preserve_point_order() {
+        let mut game = UncleWorm::new(1);
+        let point = |index: usize| ((60 + index % 80) as i16, (100 + index / 80 % 80) as i16);
+        let steps = MAX_SEG * 2 + 17;
+        for index in 0..steps {
+            let target = point(index);
+            // Short trail avoids self-collision while exercising actual forward
+            // step path through initial capacity fill and two complete wraps.
+            game.len = 1;
+            game.growing = 0;
+            game.apple_count = 0;
+            game.angle = 0.0;
+            game.fx = f32::from(target.0) - STEP_PX;
+            game.fy = f32::from(target.1);
+            game.step();
+            assert!(!game.game_over);
+            assert_eq!(game.segment(0), target);
+            assert_eq!(game.head, (index + 1) % MAX_SEG);
+        }
+        game.len = MAX_SEG;
+        for age in 0..MAX_SEG {
+            assert_eq!(game.segment(age), point(steps - 1 - age));
+        }
+        game.reset_worm();
+        assert_eq!(game.len, 1);
+        assert_eq!(game.head, 0);
+        assert_eq!(game.body.len(), 1);
+        assert_eq!(game.segment(0), (game.fx as i16, game.fy as i16));
+        game.step();
+        assert_eq!(game.head, 1);
+        assert_eq!(game.body.len(), 2);
     }
 
     #[test]

@@ -104,7 +104,57 @@ pub struct Actor {
     metadata: u32,
 }
 
+/// Draw-only snapshot retains every attribute except movement velocity.
+/// Source snapshot is rendered once after logical state resets; never updated.
+#[derive(Clone, Copy)]
+pub(super) struct DrawActor {
+    x: i32,
+    y: i32,
+    aux: [i32; 3],
+    metadata: u32,
+    attributes: u16,
+    age: u16,
+    id: u8,
+    second: u8,
+    sprite: u8,
+    state: u8,
+}
+
+impl DrawActor {
+    pub(super) fn expand(self) -> Actor {
+        Actor {
+            x: self.x,
+            y: self.y,
+            aux: self.aux,
+            metadata: self.metadata,
+            attributes: self.attributes,
+            age: self.age,
+            id: self.id,
+            second: self.second,
+            sprite: self.sprite,
+            state: self.state,
+            dx: 0,
+            dy: 0,
+        }
+    }
+}
+
 impl Actor {
+    pub(super) fn draw_snapshot(self) -> DrawActor {
+        DrawActor {
+            x: self.x,
+            y: self.y,
+            aux: self.aux,
+            metadata: self.metadata,
+            attributes: self.attributes,
+            age: self.age,
+            id: self.id,
+            second: self.second,
+            sprite: self.sprite,
+            state: self.state,
+        }
+    }
+
     pub(super) fn from_definition(
         definition: &data::BlockActorDefinition,
         x: i32,
@@ -1213,7 +1263,12 @@ impl Blocks {
         let previous_spinies = self.spiny_count;
         self.spiny_count = 0;
         for index in 0..count {
-            let mut actor = self.actors.at(index);
+            // Player can delete actors on entering a warp zone. Source tg
+            // captures #g before player runs, then checks `o=g[n]` / `if o`.
+            // Look up each entry separately: earlier actors can append new ones.
+            let Some(mut actor) = self.actors.get(index) else {
+                continue;
+            };
             if player_hp == 0 && !self.pit {
                 continue;
             }
@@ -1939,6 +1994,29 @@ impl Blocks {
 mod tests {
     use super::*;
     use core::fmt::Write;
+
+    #[test]
+    fn draw_snapshot_preserves_all_nonvelocity_bits() {
+        assert_eq!(core::mem::size_of::<DrawActor>(), 32);
+        for definition in data::BLOCK_ACTORS.iter() {
+            for bits in [0_i32, -1, i32::MIN, i32::MAX, 0x12345678] {
+                let mut actor = Actor::from_definition(definition, bits, !bits, false);
+                actor.aux = [bits, !bits, bits.rotate_left(7)];
+                actor.metadata = bits as u32;
+                actor.attributes = bits as u16;
+                actor.age = !bits as u16;
+                actor.second = bits as u8;
+                actor.sprite = !bits as u8;
+                actor.state = bits as u8;
+                actor.dx = bits;
+                actor.dy = !bits;
+                let snapshot = actor.draw_snapshot().expand();
+                actor.dx = 0;
+                actor.dy = 0;
+                assert_eq!(snapshot, actor);
+            }
+        }
+    }
 
     #[test]
     fn packed_metadata_preserves_countdown_range_and_neighbors() {

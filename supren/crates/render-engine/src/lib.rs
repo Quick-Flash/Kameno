@@ -27,6 +27,8 @@ pub mod draw_target;
 pub mod glyph_cache;
 pub mod pipeline;
 pub mod raw_pixels;
+pub mod slot;
+pub use slot::InPlaceSlot;
 pub mod strip;
 pub mod strip_buffer;
 pub mod windowed_target;

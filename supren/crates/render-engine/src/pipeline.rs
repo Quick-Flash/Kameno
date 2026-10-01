@@ -2,45 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! `render_via_commands` — moved here from `supren-core::ui::command_pipeline`
-//! (rendering overhaul Phase 4) so `supren-games` can call it directly
-//! for the six `DrawTarget` games, without `supren-games` gaining a
-//! dependency on `supren-core` (which already depends on
-//! `supren-games` — a dependency the other way would cycle).
-//! `supren-core` re-exports everything here from its own
-//! `ui::command_pipeline` module so existing call sites (the UI
-//! pages) don't need to change.
+//! Collect drawing commands in shared static scratch storage, then rasterize
+//! into caller's pixel buffer. UI and games use same renderer without cyclic
+//! crate dependencies. Atomic guard serializes concurrent callers.
 //!
-//! See `raw_pixels.rs`'s module doc for why `RawPixelBytes` lives next
-//! to this rather than in either consuming crate.
-//!
-//! `MAX_COMMANDS` sizing note: measuring "ABOUT" (Phase 2, the UI's
-//! About page) against the *original* Phase 0 `DrawCommand` shape (a
-//! `Blit` variant that owned its pixel data inline as `[u16; 64]`)
-//! found it alone produces ~250 individual `DrawCommand::Pixel`s (one
-//! per glyph ink pixel — `Text::draw` never hits `fill_solid`), and
-//! every variant of that enum cost ~138 bytes regardless of which one
-//! was actually in use (a Rust enum sizes to its largest variant) —
-//! ~34KB for one five-letter title, landing squarely in the exact
-//! range that crashed real hardware twice before
-//! (`rendering_overhaul_design.md` Section 3). Fixed at the source
-//! (`command.rs`): `Blit` now borrows `&[u16]` instead of owning it,
-//! shrinking `DrawCommand` to 32 bytes. Phase 3 (UI's remaining
-//! pages) found the same danger reappears at the *call-site* level even
-//! with the small `DrawCommand`: batching a whole page/frame's draws
-//! into one `CommandSink` multiplies cost by item count, not just
-//! per-item size — call this once per small, independent unit of
-//! content (one label, one game-board block/cell), never once per
-//! frame. Always measure the real count with [`command_count_for`]
-//! rather than guessing a bound.
+//! Draw closures must not call this pipeline recursively: nested acquisition
+//! would wait on current owner. Command capacity is limited by SCRATCH_COMMANDS;
+//! use command_count_for to measure each batch before choosing its capacity.
 
 use crate::draw_target::CommandSink;
 use crate::raw_pixels::RawPixelBytes;
 use crate::strip::render_strip;
 
-// Largest production batch: Block Dude controls (1,400 commands).
+// Largest production batches: game HUD/overlay text (600 commands).
 // Derive bytes from the target layout; host pointers make commands larger.
-const SCRATCH_COMMANDS: usize = 1400;
+const SCRATCH_COMMANDS: usize = 600;
 const SCRATCH_BYTES: usize = core::mem::size_of::<CommandSink<'static, SCRATCH_COMMANDS>>();
 
 #[repr(align(8))]
@@ -75,24 +51,9 @@ impl Drop for ScratchGuard {
     }
 }
 
-/// Draws through `draw` into a fresh command list, then rasterizes every
-/// command directly into `display`'s existing raw framebuffer bytes via
-/// the strip renderer, treating the whole screen as a single "strip"
-/// spanning `[0, height)`. Does *not* clear `display` first: callers
-/// that need a background (e.g. a raw byte image blit) must draw it
-/// directly, before calling this.
-///
-/// A thin wrapper over [`render_via_commands_windowed`] with the window
-/// set to the full screen (`window_y0 = 0`, `window_height = height`) —
-/// every caller migrated in Phases 1-4 and the glyph cache (rendering
-/// overhaul Phase 5) uses this, since none of them render into a real
-/// sub-screen DMA window yet. [`render_via_commands_windowed`] is what a
-/// real strip/DMA-window renderer (Section 20's literal Phase 5) calls
-/// once per window, with `display` sized to just that window and
-/// `window_y0`/`window_height` set to the window's actual screen
-/// position — everything else (command commands still carry their real,
-/// full-screen coordinates; only what gets rasterized changes) is
-/// unchanged.
+/// Collect one batch and rasterize into display's existing pixel buffer.
+/// Uses display's window rows when present, otherwise full screen.
+/// Buffer is not cleared; draw background before calling when needed.
 #[inline(never)]
 pub fn render_via_commands<D, const N: usize>(
     display: &mut D,
@@ -106,15 +67,9 @@ pub fn render_via_commands<D, const N: usize>(
     render_via_commands_windowed(display, width, height, window_y0, window_height, draw);
 }
 
-/// See [`render_via_commands`]'s doc comment. `full_height` is the whole
-/// logical screen height (used only to size the scratch `CommandSink`,
-/// which — like every `DrawCommand` producer in this codebase — never
-/// clips against it; see `CommandSink`'s own doc comment). `window_y0`/
-/// `window_height` select which screen rows actually get rasterized into
-/// `display` this call, and must match the size of whatever raw buffer
-/// `display` actually is (a small `StripBuffer`, most commonly) — passing
-/// a `window_height` larger than `display`'s real capacity is a caller
-/// bug, not something this fn can check generically.
+/// Rasterize one command batch into specified display window. Commands retain
+/// full-screen coordinates; window selects rows written to pixel buffer.
+/// window_height must fit display's actual buffer capacity.
 #[inline(never)]
 pub fn render_via_commands_windowed<D, const N: usize>(
     display: &mut D,

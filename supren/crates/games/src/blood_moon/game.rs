@@ -478,7 +478,7 @@ pub struct BloodMoonGame {
 }
 
 impl BloodMoonGame {
-    pub fn new(slots: BloodMoonSaveSlots) -> Self {
+    pub const fn new(slots: BloodMoonSaveSlots) -> Self {
         Self {
             slots,
             active_slot: None,

@@ -21,56 +21,7 @@ use crate::GameId;
 use crate::input::GameControls;
 use crate::scores::ScoreEntry;
 
-/// Storage for a session initialized after its enum variant reaches final
-/// storage. The flag keeps a failed constructor safe to drop or replace.
-pub(crate) struct SessionSlot<G> {
-    value: core::mem::MaybeUninit<G>,
-    initialized: bool,
-}
-
-impl<G: GamePlugin> SessionSlot<G> {
-    pub(crate) const fn empty() -> Self {
-        Self {
-            value: core::mem::MaybeUninit::uninit(),
-            initialized: false,
-        }
-    }
-
-    #[inline(never)]
-    pub(crate) fn initialize(&mut self, ctx: SessionContext, data: &GameData<G>) {
-        assert!(!self.initialized);
-        // SAFETY: slot owns aligned storage and holds no live G yet. The
-        // constructor's contract guarantees a fully valid G on return.
-        unsafe { G::init_session(self.value.as_mut_ptr(), ctx, data) };
-        self.initialized = true;
-    }
-}
-
-impl<G> core::ops::Deref for SessionSlot<G> {
-    type Target = G;
-    fn deref(&self) -> &G {
-        assert!(self.initialized);
-        // SAFETY: initialized is set only after construction succeeds.
-        unsafe { self.value.assume_init_ref() }
-    }
-}
-
-impl<G> core::ops::DerefMut for SessionSlot<G> {
-    fn deref_mut(&mut self) -> &mut G {
-        assert!(self.initialized);
-        // SAFETY: initialized value, accessed through exclusive slot borrow.
-        unsafe { self.value.assume_init_mut() }
-    }
-}
-
-impl<G> Drop for SessionSlot<G> {
-    fn drop(&mut self) {
-        if self.initialized {
-            // SAFETY: value is initialized and dropped exactly once.
-            unsafe { self.value.assume_init_drop() };
-        }
-    }
-}
+pub(crate) use supren_render::InPlaceSlot;
 
 // ── Types fed into / returned from the trait ────────────────────────
 
@@ -429,8 +380,8 @@ impl<G: GamePlugin> GameData<G> {
 /// Use `()` for absent data categories — `()` serializes to 0 bytes in
 /// postcard, so phantom flash key slots are allocated but never written.
 pub trait GamePlugin: Sized {
-    /// Conservative constructor stack estimate, independent of resident size.
-    /// In-place overrides require release disassembly checks.
+    /// Constructor stack estimate; default allows two whole-session temporaries.
+    /// In-place overrides require release call-chain and disassembly checks.
     const SESSION_ENTRY_STACK_BYTES: usize = core::mem::size_of::<Self>() * 2;
     /// UI display name, e.g. `"Snake"`.
     const DISPLAY_NAME: &'static str;
@@ -636,26 +587,40 @@ mod session_storage_tests {
             save: Some(&DROPS),
             ..Default::default()
         };
-        drop(SessionSlot::<Tracked>::empty());
+        drop(InPlaceSlot::<Tracked>::empty());
         assert_eq!(DROPS.load(Ordering::Relaxed), 0);
 
-        let mut slot = SessionSlot::<Tracked>::empty();
-        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            slot.initialize(
-                SessionContext {
-                    now_ms: 0,
-                    seed: u64::MAX,
-                },
-                &data,
-            );
+        let mut slot = InPlaceSlot::<Tracked>::empty();
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            slot.initialize(|destination| {
+                Tracked::init_session(
+                    destination,
+                    SessionContext {
+                        now_ms: 0,
+                        seed: u64::MAX,
+                    },
+                    &data,
+                )
+            });
         }));
         assert!(failed.is_err());
-        assert!(!slot.initialized);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = &*slot;
+            }))
+            .is_err()
+        );
         assert_eq!(DROPS.load(Ordering::Relaxed), 0);
 
-        slot.initialize(SessionContext { now_ms: 0, seed: 0 }, &data);
-        let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            slot.initialize(SessionContext { now_ms: 0, seed: 0 }, &data);
+        unsafe {
+            slot.initialize(|destination| {
+                Tracked::init_session(destination, SessionContext { now_ms: 0, seed: 0 }, &data)
+            });
+        }
+        let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            slot.initialize(|destination| {
+                Tracked::init_session(destination, SessionContext { now_ms: 0, seed: 0 }, &data)
+            });
         }));
         assert!(second.is_err());
         assert_eq!(DROPS.load(Ordering::Relaxed), 0);

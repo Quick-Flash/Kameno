@@ -325,6 +325,9 @@ mod render_impl {
 }
 
 impl crate::plugin::GamePlugin for JustOneBossLive {
+    // In-place entry chain uses 208 B in audited release graph.
+    // Resident pools never become constructor temporaries.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Just One Boss";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"JUST ONE BOSS",

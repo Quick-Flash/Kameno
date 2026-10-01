@@ -47,8 +47,25 @@ impl Command {
     }
 }
 
+// Source writes patterns through byte 75, music sounds 0..31 (including
+// hurry-speed pokes), and effect sounds 60..63. Everything else stays in ROM.
+const PATTERN_BYTES: usize = 76;
+const MUSIC_BYTES: usize = 32 * 68;
+const EFFECT_BYTES: usize = 4 * 68;
+const _: () = {
+    let mut track = 0;
+    while track < 11 {
+        let first = track * 2;
+        assert!(data::AUDIO_OFFSETS[first + 1] - data::AUDIO_OFFSETS[first] <= MUSIC_BYTES);
+        assert!(data::AUDIO_OFFSETS[first + 2] - data::AUDIO_OFFSETS[first + 1] <= PATTERN_BYTES);
+        track += 1;
+    }
+};
+
 pub struct AudioMemory {
-    bytes: [u8; 0x1200],
+    patterns: [u8; PATTERN_BYTES],
+    music: [u8; MUSIC_BYTES],
+    effects: [u8; EFFECT_BYTES],
 }
 
 impl Default for AudioMemory {
@@ -58,10 +75,46 @@ impl Default for AudioMemory {
 }
 
 impl AudioMemory {
+    /// Destination must be aligned, writable, and exclusively owned.
+    pub(super) unsafe fn init_in_place(destination: *mut Self) {
+        // All fields are byte arrays. Copy their complete original ROM ranges
+        // before any reference to AudioMemory is formed.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                data::AUDIO_INITIAL.as_ptr(),
+                core::ptr::addr_of_mut!((*destination).patterns).cast::<u8>(),
+                PATTERN_BYTES,
+            );
+            core::ptr::copy_nonoverlapping(
+                data::AUDIO_INITIAL.as_ptr().add(0x100),
+                core::ptr::addr_of_mut!((*destination).music).cast::<u8>(),
+                MUSIC_BYTES,
+            );
+            core::ptr::copy_nonoverlapping(
+                data::AUDIO_INITIAL.as_ptr().add(0x100 + 60 * 68),
+                core::ptr::addr_of_mut!((*destination).effects).cast::<u8>(),
+                EFFECT_BYTES,
+            );
+        }
+    }
+
     pub fn new() -> Self {
-        let mut bytes = [0; 0x1200];
-        bytes.copy_from_slice(data::AUDIO_INITIAL);
-        Self { bytes }
+        Self {
+            patterns: data::AUDIO_INITIAL[..PATTERN_BYTES].try_into().unwrap(),
+            music: data::AUDIO_INITIAL[0x100..0x100 + MUSIC_BYTES]
+                .try_into()
+                .unwrap(),
+            effects: data::AUDIO_INITIAL[0x100 + 60 * 68..].try_into().unwrap(),
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.patterns
+            .copy_from_slice(&data::AUDIO_INITIAL[..PATTERN_BYTES]);
+        self.music
+            .copy_from_slice(&data::AUDIO_INITIAL[0x100..0x100 + MUSIC_BYTES]);
+        self.effects
+            .copy_from_slice(&data::AUDIO_INITIAL[0x100 + 60 * 68..]);
     }
 
     pub fn apply(&mut self, command: Command) {
@@ -70,19 +123,19 @@ impl AudioMemory {
                 let first = usize::from(id - 1) * 2;
                 let sounds = payload(first);
                 let patterns = payload(first + 1);
-                self.bytes[0x100..0x100 + sounds.len()].copy_from_slice(sounds);
-                self.bytes[..patterns.len()].copy_from_slice(patterns);
+                self.music[..sounds.len()].copy_from_slice(sounds);
+                self.patterns[..patterns.len()].copy_from_slice(patterns);
                 if hurried && id < 6 {
                     // Source pokes all 32 speed bytes, including untouched tail.
                     for sound in 0..32 {
-                        let speed = &mut self.bytes[0x100 + sound * 68 + 65];
+                        let speed = &mut self.music[sound * 68 + 65];
                         *speed = ((u32::from(*speed) * 43713) >> 16) as u8;
                     }
                 }
             }
             Command::Sound { id, slot } => {
-                let start = 0x100 + usize::from(60 + slot) * 68;
-                self.bytes[start..start + 68].copy_from_slice(payload(22 + usize::from(id - 1)));
+                let start = usize::from(slot) * 68;
+                self.effects[start..start + 68].copy_from_slice(payload(22 + usize::from(id - 1)));
             }
             Command::StopMusic => {}
         }
@@ -90,12 +143,20 @@ impl AudioMemory {
 
     pub fn pattern(&self, index: u8) -> &[u8] {
         let start = usize::from(index) * 4;
-        &self.bytes[start..start + 4]
+        if start < PATTERN_BYTES {
+            &self.patterns[start..start + 4]
+        } else {
+            &data::AUDIO_INITIAL[start..start + 4]
+        }
     }
 
     pub fn sound(&self, index: u8) -> &[u8] {
         let start = 0x100 + usize::from(index) * 68;
-        &self.bytes[start..start + 68]
+        match index {
+            0..=31 => &self.music[usize::from(index) * 68..usize::from(index + 1) * 68],
+            60..=63 => &self.effects[usize::from(index - 60) * 68..usize::from(index - 59) * 68],
+            _ => &data::AUDIO_INITIAL[start..start + 68],
+        }
     }
 }
 
@@ -161,8 +222,14 @@ mod tests {
             if fields[5] == 0 {
                 memory.apply(command);
             }
-            let hash = memory.bytes.iter().fold(2166136261u32, |hash, byte| {
-                (hash ^ u32::from(*byte)).wrapping_mul(16777619)
+            let hash = (0..0x1200).fold(2166136261u32, |hash, offset| {
+                let byte = if offset < 0x100 {
+                    memory.pattern((offset / 4) as u8)[offset % 4]
+                } else {
+                    let sound = offset - 0x100;
+                    memory.sound((sound / 68) as u8)[sound % 68]
+                };
+                (hash ^ u32::from(byte)).wrapping_mul(16777619)
             });
             assert_eq!(hash, fields[6], "case {cases}, {command:?}");
             assert_eq!(fields[7], u32::from(fields[5] == 0));

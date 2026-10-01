@@ -6,6 +6,7 @@ use embassy_time::Instant;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
+use super::session::ScreenSession;
 use crate::EncoderAction;
 use crate::cpu_stats::CpuStats;
 use crate::io::{Active, ButtonAction, InputConfig, UIControls};
@@ -13,7 +14,6 @@ use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
-use crate::ui::ink::Ink;
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 pub use crate::ui::pages::common::GlyphCache;
 use crate::ui::pages::{
@@ -21,7 +21,7 @@ use crate::ui::pages::{
     profile_select, raw_inputs, settings, settings_group, settings_group_data, startup,
     stick_inputs,
 };
-use supren_games::GamesHost;
+use supren_games::GameDataStore;
 use supren_games::input::GameControls;
 
 /// Sub-mode within `MenuState::Music` — not a separate `MenuState`, same
@@ -274,9 +274,6 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// Rows the stick trails covered when last drawn.
     stick_plot_rows: (i32, i32),
     last_stick_text_ms: u64,
-    /// Stick page's fluid background. Lives in a static owned by the display
-    /// task (too big to build on the stack); `None` falls back to the image.
-    ink: Option<&'static mut Ink>,
     /// Time of the last ink step; `None` until the stick page renders.
     ink_last_step: Option<Instant>,
     /// Selection/scroll-animation state shared by all menu
@@ -290,12 +287,14 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// Shared glyph bitmap cache for every UI page that draws text — see
     /// `common::GlyphCache`'s doc comment. Glyph shapes are valid regardless
     /// of which page drew them. Lives in a static owned by the display task:
-    /// at ~12 KB, building it inside `new()` put it on the task's stack.
+    /// constructing it inside `new()` would put its bitmap arrays on task stack.
     glyph_cache: &'static mut common::GlyphCache,
     buffer_page_kind: Option<u16>,
     pending_calib_result: Option<CalibrationResult>,
-    /// Games-crate wrapper managing every game's session and rendering.
-    games_host: GamesHost,
+    /// Persisted options, scores, saves and queued writes survive screen switches.
+    game_data: GameDataStore,
+    /// Mutually exclusive live game session or Ink background.
+    screen_session: ScreenSession,
     /// One audio control event emitted after a game requests exit. This must
     /// survive `GamesHost::leave_game()`, which drops its game-local queue.
     pending_game_audio: Option<supren_games::GameAudioEvent>,
@@ -371,13 +370,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             stick_text_dirty: false,
             stick_plot_rows: stick_inputs::PLOT_ROWS,
             last_stick_text_ms: 0,
-            ink: None,
             ink_last_step: None,
             menu_anim: common::MenuAnim::new(nav_menu::ITEM_COUNT),
             glyph_cache,
             buffer_page_kind: None,
             pending_calib_result: None,
-            games_host: GamesHost::new(),
+            game_data: GameDataStore::new(),
+            screen_session: ScreenSession::Empty,
             pending_game_audio: None,
             last_game_strip_key: u64::MAX,
             startup_instant: Instant::now(),
@@ -422,20 +421,22 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// `ALL_GAME_DATA_KEY_SLOTS` at startup, bypassing `PendingGameData`
     /// on the load path (mirrors how `apply_*_setting` works for settings).
     pub fn apply_game_data_bytes(&mut self, key: u16, bytes: &[u8]) {
-        self.games_host.apply_game_data_bytes(key, bytes);
+        self.game_data.apply_game_data_bytes(key, bytes);
     }
 
     /// Drains the next pending game-data write, if any. Call in a loop
     /// until `None` to flush all pending options/saves/progress to flash.
     pub fn take_next_pending_game_data(&mut self) -> Option<PendingGameData> {
-        self.games_host.take_next_pending_game_data()
+        self.game_data.take_next_pending_game_data()
     }
 
     /// Drains one simulation-produced game audio event.
     pub fn take_game_audio_event(&mut self) -> Option<supren_games::GameAudioEvent> {
-        self.pending_game_audio
-            .take()
-            .or_else(|| self.games_host.take_audio_event())
+        self.pending_game_audio.take().or_else(|| {
+            self.screen_session
+                .game_mut()
+                .and_then(|game| game.take_audio_event())
+        })
     }
 
     pub fn set_descriptor_table(&mut self, table: &'static [SettingDescriptor]) {
@@ -507,15 +508,19 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 
     /// Feeds back the `.wav` listing loaded in response to
-    /// `take_request_music_list`, already filtered/capped by the caller.
-    pub fn update_music_list(
+    /// `take_request_music_list`, already filtered by the caller.
+    pub fn update_music_list<'a>(
         &mut self,
-        names: &[[u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX],
-        lens: &[u8; FILE_LIST_PAGE_MAX],
-        count: usize,
+        tracks: impl Iterator<Item = (&'a [u8; FILE_NAME_MAX_LEN], u8)>,
     ) {
-        self.music_track_names = *names;
-        self.music_track_lens = *lens;
+        let mut count = 0;
+        for (name, len) in tracks.take(FILE_LIST_PAGE_MAX) {
+            self.music_track_names[count] = *name;
+            self.music_track_lens[count] = len;
+            count += 1;
+        }
+        self.music_track_names[count..].fill([0; FILE_NAME_MAX_LEN]);
+        self.music_track_lens[count..].fill(0);
         self.music_track_count = count;
         if matches!(self.menu_system.current_page, MenuState::Music) {
             // Now Playing precedes tracks; Shuffle All + Back follow them.
@@ -557,9 +562,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         core::mem::take(&mut self.request_profile_names)
     }
 
-    /// Feeds back the names loaded in response to `take_profile_names_request`.
-    pub fn update_profile_names(&mut self, names: &[[u8; 16]; crate::settings::NUM_PROFILES]) {
-        self.profile_names = *names;
+    /// Feeds one name directly into renderer storage during profile refresh.
+    pub fn update_profile_name(&mut self, index: usize, bytes: &[u8]) {
+        let name = &mut self.profile_names[index];
+        name.fill(0);
+        let len = bytes.len().min(name.len());
+        name[..len].copy_from_slice(&bytes[..len]);
         if matches!(self.menu_system.current_page, MenuState::ProfileSelect) {
             self.psel_mark();
         }
@@ -604,9 +612,11 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // Self-contained games (managed by GamesHost) handle ALL their own
         // input — menu, options, play, pause, save/load, scores, initials.
         // The renderer only needs to know when they request Quit.
-        if self.games_host.active_game_id().is_some() {
+        if let Some(game) = self.screen_session.game_mut()
+            && game.active_game_id().is_some()
+        {
             let gc = to_game_controls(&controls, Instant::now().as_millis());
-            let out = self.games_host.handle_input(&gc);
+            let out = game.handle_input(&gc, &mut self.game_data);
             if matches!(out.request, supren_games::host::HostRequest::Quit) {
                 self.pending_game_audio = Some(supren_games::GameAudioEvent::StopGameAudio);
                 self.menu_system.goto_page(MenuState::Games);
@@ -693,8 +703,11 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 if idx == games::ITEM_COUNT - 1 {
                     self.menu_system.goto_page(MenuState::Menu);
                 } else {
-                    self.games_host
-                        .enter_game(games::MENU_ORDER[idx], Instant::now().as_millis());
+                    self.screen_session.enter_game(
+                        games::MENU_ORDER[idx],
+                        Instant::now().as_millis(),
+                        &self.game_data,
+                    );
                     self.menu_system.goto_page(MenuState::GamePlay);
                 }
             }
@@ -1111,19 +1124,19 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
         match self.menu_system.current_page {
             MenuState::GamePlay => {
-                if matches!(
-                    self.games_host.tick(now_ms),
-                    supren_games::host::HostRequest::Quit
-                ) {
+                if let Some(game) = self.screen_session.game_mut()
+                    && matches!(
+                        game.tick(now_ms, &mut self.game_data),
+                        supren_games::host::HostRequest::Quit
+                    )
+                {
                     self.pending_game_audio = Some(supren_games::GameAudioEvent::StopGameAudio);
                     self.menu_system.goto_page(MenuState::Games);
                 }
             }
             // Keep the session alive while in the nav menu.
             MenuState::Menu => {}
-            _ => {
-                self.games_host.leave_game();
-            }
+            _ => self.screen_session.leave_game(),
         }
 
         // Drive the settling timer every frame so it finishes on schedule even
@@ -1156,8 +1169,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// page change to fully repaint both buffers).
     /// Visual fingerprint of the running game.
     fn game_visual_key(&self) -> u64 {
-        if self.games_host.active_game_id().is_some() {
-            return self.games_host.visual_key(Instant::now().as_millis());
+        if self.screen_session.active_game_id().is_some() {
+            return self
+                .screen_session
+                .game()
+                .unwrap()
+                .visual_key(Instant::now().as_millis());
         }
         u64::MAX - 1
     }
@@ -1165,7 +1182,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// Passthrough, see `GamesHost::balmung_draw_timings`'s own doc
     /// comment.
     pub fn balmung_draw_timings(&self) -> Option<supren_games::balmung::game::DrawPhaseTimings> {
-        self.games_host.balmung_draw_timings()
+        self.screen_session
+            .game()
+            .and_then(|game| game.balmung_draw_timings())
     }
 
     /// Returns `true` when the current page is `About` — used by the
@@ -1188,10 +1207,6 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// needs this (rebuilds `sgrp.strip_cache` — see
     /// `settings_group::SgrpStripCache`'s own doc comment for why);
     /// every other page is a no-op here.
-    pub fn set_ink(&mut self, ink: &'static mut Ink) {
-        self.ink = Some(ink);
-    }
-
     pub fn prepare_strip_frame(&mut self) {
         if self.menu_system.current_page != MenuState::StickInputs {
             self.ink_last_step = None;
@@ -1209,11 +1224,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 );
             }
             MenuState::GamePlay => {
-                self.games_host.prepare_draw();
+                if let Some(game) = self.screen_session.game_mut() {
+                    game.prepare_draw();
+                }
             }
             // Fresh ink on page entry; stepping happens in `advance_background`.
             MenuState::StickInputs if self.ink_last_step.is_none() => {
-                if let Some(ink) = self.ink.as_deref_mut() {
+                self.screen_session.enter_ink();
+                if let Some(ink) = self.screen_session.ink_mut() {
                     ink.reset();
                     self.ink_last_step = Some(Instant::now());
                 }
@@ -1229,7 +1247,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         if self.menu_system.current_page != MenuState::StickInputs {
             return;
         }
-        let (Some(ink), Some(last)) = (self.ink.as_deref_mut(), self.ink_last_step) else {
+        let (Some(ink), Some(last)) = (self.screen_session.ink_mut(), self.ink_last_step) else {
             return;
         };
         let now = Instant::now();
@@ -1299,7 +1317,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.stick_values,
                     self.stick_normalized,
                     &self.stick_trails,
-                    self.ink.as_deref(),
+                    self.screen_session.ink(),
                     window_y0,
                     window_height,
                 );
@@ -1307,7 +1325,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::GamePlay => {
                 let w = display.width_px();
                 let h = window_height as usize;
-                let handled = self.games_host.draw_strip(
+                let Some(game) = self.screen_session.game_mut() else {
+                    return;
+                };
+                let handled = game.draw_strip(
                     display.as_mut_rgb565_bytes(),
                     w,
                     h,
@@ -1315,9 +1336,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     DISPLAY_WIDTH,
                     DISPLAY_HEIGHT,
                     0,
+                    &self.game_data,
                 );
                 if !handled {
-                    self.games_host.draw_raw_strip(
+                    game.draw_raw_strip(
                         display.as_mut_rgb565_bytes(),
                         w,
                         h,
@@ -1325,6 +1347,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         DISPLAY_WIDTH,
                         DISPLAY_HEIGHT,
                         0,
+                        &self.game_data,
                     );
                 }
             }
@@ -1484,7 +1507,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             return true;
         }
         // Stick page's ink background moves every frame.
-        if self.menu_system.current_page == MenuState::StickInputs && self.ink.is_some() {
+        if self.menu_system.current_page == MenuState::StickInputs
+            && self.screen_session.ink().is_some()
+        {
             return true;
         }
         // GamePlay: render when visible state changes. Unlike the mutation
@@ -1571,15 +1596,17 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             | MenuState::StickCalibration
             | MenuState::HidOutputs => (0, DISPLAY_HEIGHT),
             MenuState::GamePlay => {
-                if let Some(regions) = self.games_host.dirty_regions(DISPLAY_HEIGHT) {
+                let Some(game) = self.screen_session.game_mut() else {
+                    return [Some((0, DISPLAY_HEIGHT)), None, None];
+                };
+                if let Some(regions) = game.dirty_regions(DISPLAY_HEIGHT) {
                     return regions;
                 }
-                self.games_host
-                    .content_rows(crate::ui::display::DISPLAY_WIDTH, DISPLAY_HEIGHT)
+                game.content_rows(crate::ui::display::DISPLAY_WIDTH, DISPLAY_HEIGHT)
                     .unwrap_or((0, DISPLAY_HEIGHT))
             }
             MenuState::About => (title_y0, title_y1),
-            MenuState::StickInputs if self.ink.is_some() => (0, DISPLAY_HEIGHT),
+            MenuState::StickInputs if self.screen_session.ink().is_some() => (0, DISPLAY_HEIGHT),
             MenuState::StickInputs => {
                 // Repaint rows the trails cover now plus rows they covered
                 // last frame, so faded or moved-away pixels get erased.
@@ -1760,6 +1787,113 @@ mod music_tests {
 
     fn music_controls() -> UIControls {
         crate::io::RadioIOState::<0, 0>::empty().ui
+    }
+
+    #[test]
+    fn ink_storage_survives_frames_and_resets_when_stick_page_reopens() {
+        let mut r = renderer_with_tracks(&[]);
+        r.screen_session
+            .enter_game(supren_games::GameId::Snake, 0, &r.game_data);
+        r.menu_system.current_page = MenuState::Menu;
+        r.update(0, 1);
+        assert_eq!(
+            r.screen_session.active_game_id(),
+            Some(supren_games::GameId::Snake)
+        );
+        r.menu_system.current_page = MenuState::StickInputs;
+        r.update(0, 2);
+        r.prepare_strip_frame();
+        assert_eq!(r.screen_session.active_game_id(), None);
+        let address = r.screen_session.ink().unwrap() as *const _;
+        r.screen_session
+            .ink_mut()
+            .unwrap()
+            .step(0.016, [(40.0, 80.0), (200.0, 240.0)]);
+        r.update(0, 3);
+        r.prepare_strip_frame();
+        assert_eq!(r.screen_session.ink().unwrap() as *const _, address);
+        let mut pixels = [0; 240 * 16 * 2];
+        r.screen_session
+            .ink()
+            .unwrap()
+            .render_rows(&mut pixels, 480, 64, 16);
+        let stepped_pixels = pixels;
+        r.menu_system.current_page = MenuState::Menu;
+        r.update(0, 4);
+        r.prepare_strip_frame();
+        assert!(r.ink_last_step.is_none());
+        r.menu_system.current_page = MenuState::StickInputs;
+        r.update(0, 5);
+        r.prepare_strip_frame();
+        r.screen_session
+            .ink()
+            .unwrap()
+            .render_rows(&mut pixels, 480, 64, 16);
+        assert_ne!(pixels, stepped_pixels);
+        let mut baseline = crate::ui::ink::Ink::new();
+        baseline.reset();
+        let mut expected = [0; 240 * 16 * 2];
+        baseline.render_rows(&mut expected, 480, 64, 16);
+        assert_eq!(pixels, expected);
+        r.screen_session
+            .enter_game(supren_games::GameId::Mario, 6, &r.game_data);
+        r.menu_system.current_page = MenuState::GamePlay;
+        r.update(0, 6);
+        r.prepare_strip_frame();
+        assert!(r.screen_session.ink().is_none());
+        assert_eq!(
+            r.screen_session.active_game_id(),
+            Some(supren_games::GameId::Mario)
+        );
+        r.menu_system.current_page = MenuState::Menu;
+        r.update(0, 7);
+        assert_eq!(
+            r.screen_session.active_game_id(),
+            Some(supren_games::GameId::Mario)
+        );
+    }
+
+    #[test]
+    fn music_list_iterator_caps_entries_and_clears_stale_tracks() {
+        let mut r = renderer_with_tracks(&["old.wav"]);
+        r.menu_system.current_page = MenuState::Music;
+        let name = track_name("new.wav");
+        r.update_music_list(core::iter::repeat((&name, 7)).take(FILE_LIST_PAGE_MAX + 1));
+        assert_eq!(r.music_track_count, FILE_LIST_PAGE_MAX);
+        assert!(r.music_track_names.iter().all(|entry| *entry == name));
+        assert!(r.music_track_lens.iter().all(|len| *len == 7));
+        r.update_music_list(core::iter::once((&name, 7)));
+        assert_eq!(r.music_track_count, 1);
+        assert_eq!(r.music_track_names[0], name);
+        assert!(
+            r.music_track_names[1..]
+                .iter()
+                .all(|entry| *entry == [0; FILE_NAME_MAX_LEN])
+        );
+        assert!(r.music_track_lens[1..].iter().all(|len| *len == 0));
+        r.update_music_list(core::iter::empty());
+        assert_eq!(r.music_track_count, 0);
+        assert!(
+            r.music_track_names
+                .iter()
+                .all(|entry| *entry == [0; FILE_NAME_MAX_LEN])
+        );
+        assert!(r.music_track_lens.iter().all(|len| *len == 0));
+    }
+
+    #[test]
+    fn profile_name_refresh_matches_zero_padded_table_without_staging() {
+        let mut r = renderer_with_tracks(&[]);
+        r.profile_names.fill([0xff; 16]);
+        let mut expected = [[0; 16]; crate::settings::NUM_PROFILES];
+        let bytes = *b"long profile name ignored suffix";
+        for (index, name) in expected.iter_mut().enumerate() {
+            let source = &bytes[..index % (bytes.len() + 1)];
+            let len = source.len().min(name.len());
+            name[..len].copy_from_slice(&source[..len]);
+            r.update_profile_name(index, source);
+        }
+        assert_eq!(r.profile_names, expected);
     }
 
     fn play_path(

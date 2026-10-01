@@ -49,6 +49,7 @@ const MAX_DATA_SIZE: usize = if MAX_ENTITY_SIZE > GAME_DATA_MAX_SIZE {
 } else {
     GAME_DATA_MAX_SIZE
 };
+const _: () = assert!(MAX_DATA_SIZE <= u16::MAX as usize);
 
 // sequential-storage reads round_up(item_len, WORD_SIZE) bytes into the buffer during any
 // map scan. embassy-rp async flash has READ_SIZE=4, so WORD_SIZE=4. Item data layout:
@@ -97,7 +98,7 @@ impl StorageMutation {
 struct FlashRequest {
     key: u16,
     data: [u8; MAX_DATA_SIZE],
-    len: usize,
+    len: u16,
 }
 
 impl FlashRequest {
@@ -106,7 +107,7 @@ impl FlashRequest {
         let bytes = to_slice(value, &mut data).ok()?;
         Some(Self {
             key,
-            len: bytes.len(),
+            len: bytes.len() as u16,
             data,
         })
     }
@@ -119,7 +120,7 @@ impl FlashRequest {
         data[..bytes.len()].copy_from_slice(bytes);
         Some(Self {
             key,
-            len: bytes.len(),
+            len: bytes.len() as u16,
             data,
         })
     }
@@ -135,7 +136,7 @@ pub async fn run_storage_task(handle: &'static TaskHandle) {
     use task_runtime::event_task;
     event_task!(handle = handle, {
         let req = FLASH_QUEUE.receive().await;
-        let result = store_raw(req.key, &req.data[..req.len]).await;
+        let result = store_raw(req.key, &req.data[..usize::from(req.len)]).await;
         if result.is_err() {
             defmt::warn!("storage: flash write failed for key={}", req.key);
         }
@@ -213,12 +214,12 @@ where
 
 pub const FLASH_QUEUE_CAPACITY: usize = FLASH_QUEUE_DEPTH;
 
-/// Load all game data from flash into `GamesHost` at boot.
+/// Load all game data from flash into `GameDataStore` at boot.
 ///
 /// Iterates `ALL_GAME_DATA_KEY_SLOTS` — the macro-generated table of every
 /// (flash_key, postcard_max_size) pair — and skips slots where `size == 0`
 /// (unit-type `()` Options/Scores/Save that are never written). For each
-/// live key, fetches raw bytes and calls `GamesHost::apply_game_data_bytes`
+/// live key, fetches raw bytes and calls `GameDataStore::apply_game_data_bytes`
 /// directly, bypassing `PendingGameData` on the load path entirely. Mirrors
 /// how `load_instance_into_cache` + `apply_*_setting` work for core settings.
 pub async fn load_game_data_into<F: FnMut(u16, &[u8])>(mut apply: F) {

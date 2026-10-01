@@ -31,6 +31,9 @@ const _: () = {
     assert!(core::mem::size_of::<I2sRing>() == ring_bytes);
 };
 
+// Dedicated first RAM section avoids imposing 2 KiB alignment on whole .bss.
+// NOLOAD storage is cleared by clear_ring() before every DMA start.
+#[unsafe(link_section = ".audio_dma_ring")]
 static mut I2S_RING: I2sRing = I2sRing([0; I2S_RING_WORDS]);
 
 const AUDIO_SAMPLE_RATE: u64 = 44_100;

@@ -15,13 +15,14 @@ use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_PATH_MAX_LEN};
 use supren_protocol::messages::ErrorCode;
 
 pub const FILE_NAME_MAX_LEN: usize = supren_protocol::file_ops::FILE_NAME_MAX_LEN;
+const _: () = assert!(FILE_NAME_MAX_LEN <= u8::MAX as usize);
 
 pub struct FileEntryData {
     pub index: u16,
     pub is_dir: bool,
     pub size: u32,
     pub name: [u8; FILE_NAME_MAX_LEN],
-    pub name_len: usize,
+    pub name_len: u8,
 }
 
 pub enum FileOpRequest {
@@ -46,16 +47,66 @@ pub enum FileOpRequest {
     },
 }
 
-/// The `List` variant's fixed 32-entry buffer (`FILE_LIST_PAGE_MAX`) makes
-/// this permanently ~2.4KB in `FILE_OP_REPLY`'s static storage regardless of
-/// which variant is active — a deliberate, bounded size (not something
-/// copied in a hot loop), not an oversight; boxing it would need a heap
-/// allocator this crate doesn't have.
-#[allow(clippy::large_enum_variant)]
+// USB and Music each permit one live listing. SD serializes construction and
+// clears stale signal replies before serving that stream's next request.
+const LIST_SLOTS: usize = 2;
+struct ListStorage {
+    entries: core::cell::UnsafeCell<heapless::Vec<FileEntryData, FILE_LIST_PAGE_MAX>>,
+    busy: core::sync::atomic::AtomicBool,
+}
+// SAFETY: one non-cloneable FileEntries owns each slot; references borrow it.
+// Signal handoff transfers ownership; release/acquire ordering protects reuse.
+unsafe impl Sync for ListStorage {}
+static LIST_STORAGE: [ListStorage; LIST_SLOTS] = [const {
+    ListStorage {
+        entries: core::cell::UnsafeCell::new(heapless::Vec::new()),
+        busy: core::sync::atomic::AtomicBool::new(false),
+    }
+}; LIST_SLOTS];
+
+pub struct FileEntries {
+    slot: usize,
+}
+impl FileEntries {
+    pub fn acquire() -> Option<Self> {
+        use core::sync::atomic::Ordering;
+        for (slot, storage) in LIST_STORAGE.iter().enumerate() {
+            if storage
+                .busy
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                // SAFETY: successful acquisition grants exclusive access.
+                unsafe { (*storage.entries.get()).clear() };
+                return Some(Self { slot });
+            }
+        }
+        None
+    }
+    pub fn as_slice(&self) -> &[FileEntryData] {
+        // SAFETY: reference borrows sole slot owner; Drop cannot run yet.
+        unsafe { (&*LIST_STORAGE[self.slot].entries.get()).as_slice() }
+    }
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+    pub fn push(&mut self, entry: FileEntryData) -> Result<(), FileEntryData> {
+        // SAFETY: exclusive handle borrow excludes concurrent slot access.
+        unsafe { (&mut *LIST_STORAGE[self.slot].entries.get()).push(entry) }
+    }
+}
+impl Drop for FileEntries {
+    fn drop(&mut self) {
+        LIST_STORAGE[self.slot]
+            .busy
+            .store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
 pub enum FileOpReply {
     Ok,
     List {
-        entries: heapless::Vec<FileEntryData, FILE_LIST_PAGE_MAX>,
+        entries: FileEntries,
         has_more: bool,
         next_start_index: u16,
     },

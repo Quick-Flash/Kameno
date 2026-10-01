@@ -2,27 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! `GamesHost` — owns per-game state and provides the full input → tick
-//! → draw lifecycle as plain data-in/data-out calls.
+//! GamesHost dispatches input, ticks and drawing for one live game session.
+//! Each game manages its own menu, pause, scores and save/load pages.
 //!
-//! Each game is a self-contained state machine that manages its own
-//! menu, options, pause, scores, and initials pages internally. The
-//! renderer delegates to `GamesHost` and only needs to know whether a
-//! game is active and when it requests `Quit`.
-//!
-//! Split into two halves, since only one game is ever played at a time:
-//! - [`PersistedGames`] — one small, always-resident struct per registered
-//!   game (options,
-//!   scores, save slots). Loaded once from flash at boot, read/written
-//!   whenever that game is (re)entered, polled by the display task's
-//!   flash-write drain every frame — so these have to survive regardless
-//!   of which game (if any) is currently active.
-//! - [`ActiveGame`] — an enum holding *only* the currently active game's
-//!   gameplay + chrome/menu state, sized to its largest variant rather
-//!   than the sum of all registered games. Switching to a different game discards
-//!   whatever run was in progress (options/scores/saves are unaffected —
-//!   they live in `PersistedGames`, never touched by this); re-entering
-//!   the game you're already in is a no-op.
+//! GameDataStore owns every game's persistent options, scores, saves and queued
+//! writes. It stays resident outside shared screen storage. ActiveGame holds
+//! only current game's live state, sized to largest variant. Switching games
+//! discards current run; re-entering current game preserves it.
 // ── Persisted<T> ──────────────────────────────────────────────────────
 
 /// A value with snapshot/restore (for edit-cancel) and a pending slot
@@ -144,10 +130,11 @@ impl GamesHost {
         display_w: i32,
         display_h: i32,
         back_idx: usize,
+        data: &GameDataStore,
     ) -> bool {
         let mut target =
             supren_render::WindowedTarget::new(fb, w, h, window_y0, display_w, display_h);
-        self.draw(&mut target, true, back_idx)
+        self.draw(&mut target, true, back_idx, data)
     }
 
     /// Render one strip of the active game via the raw-bytes path.
@@ -164,16 +151,20 @@ impl GamesHost {
         display_w: i32,
         display_h: i32,
         back_idx: usize,
+        data: &GameDataStore,
     ) -> bool {
-        self.draw_raw(crate::plugin::StripBuf {
-            dst: fb,
-            stride_px: w,
-            strip_height: h,
-            window_y0,
-            display_w,
-            display_h,
-            back_idx,
-        })
+        self.draw_raw(
+            crate::plugin::StripBuf {
+                dst: fb,
+                stride_px: w,
+                strip_height: h,
+                window_y0,
+                display_w,
+                display_h,
+                back_idx,
+            },
+            data,
+        )
     }
 }
 
@@ -202,10 +193,11 @@ mod tests {
     /// a hang, but a silent, wrong-feeling bug.
     #[test]
     fn entering_balmung_actually_starts_the_session() {
-        use super::{ActiveGame, GameId, GamesHost};
+        use super::{ActiveGame, GameDataStore, GameId, GamesHost};
 
         let mut host = GamesHost::new();
-        host.enter_game(GameId::Balmung, 0);
+        let data = GameDataStore::new();
+        host.enter_game(GameId::Balmung, 0, &data);
         let ActiveGame::Balmung(live) = &host.active else {
             panic!("expected ActiveGame::Balmung after enter_game(Balmung)");
         };
@@ -221,15 +213,67 @@ mod tests {
     /// different native resolutions against a 240×320 panel.
     #[test]
     fn raw_game_content_rows_exclude_letterbox_bars() {
-        use super::{GameId, GamesHost};
+        use super::{GameDataStore, GameId, GamesHost};
 
         let mut host = GamesHost::new();
+        let data = GameDataStore::new();
 
-        host.enter_game(GameId::Ardynia, 0);
+        host.enter_game(GameId::Ardynia, 0, &data);
         assert_eq!(host.content_rows(240, 320), Some((96, 224)));
 
-        host.enter_game(GameId::Balmung, 0);
+        host.enter_game(GameId::Balmung, 0, &data);
         assert_eq!(host.content_rows(240, 320), Some((72, 248)));
+    }
+
+    #[test]
+    fn session_switches_preserve_persisted_values_and_pending_writes() {
+        use super::{GameDataStore, GameId, GamesHost};
+
+        let mut host = GamesHost::new();
+        let mut data = GameDataStore::new();
+        data.persisted.snake.options.val.wrap = true;
+        data.persisted.snake.options.persist();
+        data.persisted.snake.scores.entries[0].score = 1234;
+        data.persisted.snake.scores.entries[0].initials = *b"INK";
+        data.persisted.snake.mark_scores_dirty();
+        data.persisted.block_dude.save.best_moves[0] = 42;
+        data.persisted.block_dude.mark_save_dirty();
+        let options = postcard::to_allocvec(&data.persisted.snake.options.val).unwrap();
+        let scores = postcard::to_allocvec(&data.persisted.snake.scores).unwrap();
+        let save = postcard::to_allocvec(&data.persisted.block_dude.save).unwrap();
+        for game in GameId::ALL {
+            host.enter_game(game, 0, &data);
+            host.leave_game();
+            assert_eq!(
+                postcard::to_allocvec(&data.persisted.snake.options.val).unwrap(),
+                options
+            );
+            assert_eq!(
+                postcard::to_allocvec(&data.persisted.snake.scores).unwrap(),
+                scores
+            );
+            assert_eq!(
+                postcard::to_allocvec(&data.persisted.block_dude.save).unwrap(),
+                save
+            );
+        }
+        assert!(data.persisted.snake.options.take_pending().unwrap().wrap);
+        assert!(data.persisted.snake.options.take_pending().is_none());
+        assert_eq!(
+            data.persisted.snake.take_scores_if_dirty().unwrap().entries[0].score,
+            1234
+        );
+        assert!(data.persisted.snake.take_scores_if_dirty().is_none());
+        assert_eq!(
+            data.persisted
+                .block_dude
+                .take_save_if_dirty()
+                .unwrap()
+                .best_moves[0],
+            42
+        );
+        assert!(data.persisted.block_dude.take_save_if_dirty().is_none());
+        host.leave_game();
     }
 
     #[test]
@@ -255,7 +299,7 @@ mod tests {
     /// `draw_raw_strip`, and asserts the strip bytes were written.
     #[test]
     fn every_game_writes_pixels_on_the_first_frame() {
-        use super::{GameId, GamesHost};
+        use super::{GameDataStore, GameId, GamesHost};
 
         const W: usize = 240;
         const H: i32 = 320;
@@ -263,7 +307,10 @@ mod tests {
 
         for game in GameId::ALL {
             let mut host = GamesHost::new();
-            host.enter_game(game, 0);
+            let data = GameDataStore::new();
+            host.leave_game();
+            assert_eq!(host.active_game_id(), None);
+            host.enter_game(game, 0, &data);
             host.prepare_draw();
 
             // 0xA5 stands in for the stale contents of a recycled strip
@@ -272,8 +319,9 @@ mod tests {
             for strip in 0..(H as usize / STRIP_H) {
                 let mut fb = [0xA5u8; W * STRIP_H * 2];
                 let window_y0 = (strip * STRIP_H) as i32;
-                let handled = host.draw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0)
-                    || host.draw_raw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0);
+                let handled = host
+                    .draw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0, &data)
+                    || host.draw_raw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0, &data);
                 assert!(
                     handled,
                     "{game:?} handled neither the DrawTarget nor the raw draw path — \
@@ -285,6 +333,8 @@ mod tests {
                 painted,
                 "{game:?} reported the draw as handled but never wrote a pixel"
             );
+            host.leave_game();
+            assert_eq!(host.active_game_id(), None);
         }
     }
 }

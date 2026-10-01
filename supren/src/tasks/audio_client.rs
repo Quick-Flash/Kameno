@@ -171,7 +171,7 @@ impl AudioConsumer {
     }
 
     /// Chunks decoded and waiting to be played.
-    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+    #[allow(dead_code, reason = "used only by firmware diagnostics")]
     pub fn ready_len(&self) -> usize {
         self.ready.len()
     }
@@ -288,7 +288,17 @@ pub async fn run(
     path[..11].copy_from_slice(b"STARTUP.WAV");
     let mut path_len = 11;
     let mut shuffle = false;
-    let mut game_audio = GameAudioPlayer::default();
+    // Mixer stays in final future storage across awaits. No large return-value
+    // copies. Cancellation may drop MaybeUninit without running mixer Drop:
+    // all voices own plain state / ROM references, enforced at compile time.
+    const {
+        assert!(!core::mem::needs_drop::<GameAudioPlayer>());
+    }
+    let mut game_audio_storage = core::mem::MaybeUninit::<GameAudioPlayer>::uninit();
+    let game_audio = unsafe {
+        GameAudioPlayer::init_in_place(game_audio_storage.as_mut_ptr());
+        game_audio_storage.assume_init_mut()
+    };
     // True after game-only PCM entered the pool. Publish one end marker once
     // the voice drains so I2S stops cleanly instead of reporting an underrun.
     let mut game_stream_active = false;
@@ -396,7 +406,7 @@ pub async fn run(
         };
         match reply {
             SdPlaybackReply::Data { bytes, end, data }
-                if bytes <= data.0.len()
+                if bytes <= data.bytes().len()
                     && bytes % (channels_count as usize * 2) == 0
                     && (bytes > 0 || end) =>
             {
@@ -410,7 +420,7 @@ pub async fn run(
                     chunk.generation = AUDIO_GENERATION.load(Ordering::Acquire);
                     let level = volume();
                     let used = supren_core::audio_codec::pcm_to_words(
-                        &data.0[..bytes],
+                        &data.bytes()[..bytes],
                         channels_count,
                         level,
                         &mut chunk.data,

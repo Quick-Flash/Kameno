@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use supren_build::{
     DynError, analyze, build, build_diagnostics, build_diagnostics_usb, build_gui, check_gui,
     check_licenses, clean, clean_firmware, clippy, deploy, fmt, run_diagnostics, run_gui,
-    run_probe, test,
+    run_probe, stack_high_water, test,
 };
 
 fn main() {
@@ -37,6 +37,10 @@ fn run_task(
 fn try_main() -> Result<(), DynError> {
     let task = env::args().nth(1);
     match task.as_deref() {
+        Some("stack-high-water") => {
+            let dumps: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
+            stack_high_water(&dumps)?;
+        }
         Some(command) => {
             if let Some(task) = TASKS.iter().find(|t| t.command == command) {
                 run_task(

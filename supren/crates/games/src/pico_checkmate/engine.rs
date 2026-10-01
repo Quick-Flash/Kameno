@@ -27,11 +27,13 @@ pub const BQCP: i8 = 0b1000;
 pub const MAX_MOVES: usize = 256;
 pub const MAX_HISTORY: usize = 256;
 const HASH_KEY_COUNT: usize = 12 * 119 + 1;
+// Identical seed for every position; immutable table belongs in flash.
+static PIECE_KEYS: [u32; HASH_KEY_COUNT] = genkeys();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
-    pub from: usize,
-    pub to: usize,
+    pub from: u8,
+    pub to: u8,
     pub prevenpas: i16,
     pub cap: bool,
     pub enpas: bool,
@@ -43,6 +45,15 @@ pub struct Move {
     pub promo: i8,
     pub prevfifty: u16,
     pub val: i16,
+}
+
+impl Move {
+    pub fn from(&self) -> usize {
+        usize::from(self.from)
+    }
+    pub fn to(&self) -> usize {
+        usize::from(self.to)
+    }
 }
 
 #[derive(Clone)]
@@ -96,7 +107,6 @@ pub struct Position {
     pub fiftymove: u16,
     pub ply: u16,
     pub poskey: u32,
-    pub piecekeys: [u32; HASH_KEY_COUNT],
     pub side: i8,
     pub history: Vec<Move, MAX_HISTORY>,
 }
@@ -115,7 +125,6 @@ impl Position {
             fiftymove: 0,
             ply: 0,
             poskey: 0,
-            piecekeys: genkeys(),
             side: T_WHITE,
             history: Vec::new(),
         };
@@ -141,7 +150,6 @@ impl Position {
             core::ptr::addr_of_mut!((*destination).fiftymove).write(0);
             core::ptr::addr_of_mut!((*destination).ply).write(0);
             core::ptr::addr_of_mut!((*destination).poskey).write(0);
-            core::ptr::addr_of_mut!((*destination).piecekeys).write(genkeys());
             core::ptr::addr_of_mut!((*destination).side).write(T_WHITE);
             core::ptr::addr_of_mut!((*destination).history).write(Vec::new());
             let mailbox = Mailbox::new();
@@ -166,7 +174,6 @@ impl Position {
         self.fiftymove = 0;
         self.ply = 0;
         self.poskey = 0;
-        self.piecekeys = genkeys();
         self.side = T_WHITE;
         self.history.clear();
         let mailbox = Mailbox::new();
@@ -203,19 +210,21 @@ pub fn startboard_classic(pos: &mut Position, mailbox: &Mailbox) {
     pos.side = T_WHITE;
 }
 
-fn genkeys() -> [u32; HASH_KEY_COUNT] {
+const fn genkeys() -> [u32; HASH_KEY_COUNT] {
     let mut keys = [0; HASH_KEY_COUNT];
     let mut rng = Pico8Rng::new();
     rng.srand(1);
-    for key in keys.iter_mut().skip(1) {
-        *key = rng.random(u32::MAX);
+    let mut index = 1;
+    while index < HASH_KEY_COUNT {
+        keys[index] = rng.random(u32::MAX);
+        index += 1;
     }
     keys
 }
 
 fn add_hash(pos: &mut Position, piece: i8, side: i8, loc: usize) {
     let piece_index = if side == T_BLACK { piece + 6 } else { piece };
-    pos.poskey ^= pos.piecekeys[piece_index as usize * loc];
+    pos.poskey ^= PIECE_KEYS[piece_index as usize * loc];
 }
 
 fn restorepiece(pos: &mut Position, loc120: usize, piece: i8, side: i8) {
@@ -268,8 +277,8 @@ fn genmove(
     let piece = pos.piece120[from];
     let side = pos.color120[from];
     let mut mov = Move {
-        from,
-        to,
+        from: u8::try_from(from).expect("chess source square outside mailbox"),
+        to: u8::try_from(to).expect("chess target square outside mailbox"),
         prevenpas: pos.enpas,
         cap: false,
         enpas: false,
@@ -456,14 +465,14 @@ fn checkcastle(pos: &mut Position) {
 }
 
 pub fn makemove(pos: &mut Position, mov: Move) {
-    let side = pos.color120[mov.from];
-    let piece = pos.piece120[mov.from];
+    let side = pos.color120[mov.from()];
+    let piece = pos.piece120[mov.from()];
     if piece == T_PAWN && !mov.enpas && !mov.cap {
-        let distance = mov.to as i32 - mov.from as i32;
+        let distance = mov.to() as i32 - mov.from() as i32;
         pos.enpas = if side == T_WHITE && distance == -20 {
-            (mov.from - 10) as i16
+            (mov.from() - 10) as i16
         } else if side == T_BLACK && distance == 20 {
-            (mov.from + 10) as i16
+            (mov.from() + 10) as i16
         } else {
             -1
         };
@@ -475,13 +484,13 @@ pub fn makemove(pos: &mut Position, mov: Move) {
             clearpiece(
                 pos,
                 if side == T_WHITE {
-                    mov.to + 10
+                    mov.to() + 10
                 } else {
-                    mov.to - 10
+                    mov.to() - 10
                 },
             );
         } else {
-            clearpiece(pos, mov.to);
+            clearpiece(pos, mov.to());
         }
     }
     match mov.castle {
@@ -495,15 +504,15 @@ pub fn makemove(pos: &mut Position, mov: Move) {
         pos.castleperm &= if side == T_WHITE { 0b1100 } else { 0b0011 };
     }
     for (rook, mask) in [(98, 0b1110), (91, 0b1101), (28, 0b1011), (21, 0b0111)] {
-        if mov.from == rook || mov.to == rook {
+        if mov.from() == rook || mov.to() == rook {
             pos.castleperm &= mask;
         }
     }
     pos.cancastle = -1;
-    movepiece(pos, mov.from, mov.to);
+    movepiece(pos, mov.from(), mov.to());
     if mov.promo != T_EMPTY {
-        clearpiece(pos, mov.to);
-        restorepiece(pos, mov.to, mov.promo, side);
+        clearpiece(pos, mov.to());
+        restorepiece(pos, mov.to(), mov.promo, side);
     }
     pos.ply += 1;
     pos.fiftymove += 1;
@@ -519,21 +528,21 @@ pub fn takemove(pos: &mut Position) {
         return;
     };
     pos.enpas = mov.prevenpas;
-    let side = pos.color120[mov.to];
+    let side = pos.color120[mov.to()];
     if mov.promo != T_EMPTY {
-        clearpiece(pos, mov.to);
-        restorepiece(pos, mov.to, T_PAWN, side);
+        clearpiece(pos, mov.to());
+        restorepiece(pos, mov.to(), T_PAWN, side);
     }
-    movepiece(pos, mov.to, mov.from);
+    movepiece(pos, mov.to(), mov.from());
     if mov.cap {
         if mov.enpas {
-            if pos.color120[mov.from] == T_WHITE {
-                restorepiece(pos, mov.to + 10, T_PAWN, T_BLACK);
+            if pos.color120[mov.from()] == T_WHITE {
+                restorepiece(pos, mov.to() + 10, T_PAWN, T_BLACK);
             } else {
-                restorepiece(pos, mov.to - 10, T_PAWN, T_WHITE);
+                restorepiece(pos, mov.to() - 10, T_PAWN, T_WHITE);
             }
         } else {
-            restorepiece(pos, mov.to, mov.cappiece, -pos.color120[mov.from]);
+            restorepiece(pos, mov.to(), mov.cappiece, -pos.color120[mov.from()]);
         }
     }
     match mov.castle {
@@ -634,16 +643,19 @@ pub fn ismate(pos: &mut Position, mailbox: &Mailbox) -> bool {
 
 #[inline(never)]
 pub fn purgebadmoves(pos: &mut Position, _mailbox: &Mailbox, moves: &mut Vec<Move, MAX_MOVES>) {
-    let mut kept = Vec::new();
-    for mov in moves.iter().copied() {
+    // Stable in-place filter preserves source order without second 4 KiB list.
+    let mut kept = 0;
+    for index in 0..moves.len() {
+        let mov = moves[index];
         makemove(pos, mov);
         let illegal = ischeck(pos, -pos.side);
         takemove(pos);
         if !illegal {
-            let _ = kept.push(mov);
+            moves[kept] = mov;
+            kept += 1;
         }
     }
-    *moves = kept;
+    moves.truncate(kept);
 }
 
 #[cfg(test)]
@@ -655,6 +667,16 @@ mod tests {
         let mut pos = Position::new();
         startboard_classic(&mut pos, &mailbox);
         (pos, mailbox)
+    }
+
+    #[test]
+    fn flash_hash_keys_match_original_runtime_sequence() {
+        let mut rng = Pico8Rng::new();
+        rng.srand(1);
+        assert_eq!(PIECE_KEYS[0], 0);
+        for &key in PIECE_KEYS.iter().skip(1) {
+            assert_eq!(key, rng.random(u32::MAX));
+        }
     }
 
     #[test]
@@ -674,8 +696,8 @@ mod tests {
         let from = mailbox.mailbox64[6 + 6 * 8];
         let to = mailbox.mailbox64[6 + 4 * 8];
         let mov = Move {
-            from,
-            to,
+            from: from.try_into().unwrap(),
+            to: to.try_into().unwrap(),
             prevenpas: pos.enpas,
             cap: false,
             enpas: false,
@@ -709,6 +731,6 @@ mod tests {
         purgebadmoves(&mut pos, &mailbox, &mut moves);
         let e2 = mailbox.mailbox64[12];
         let d2 = mailbox.mailbox64[11];
-        assert!(!moves.iter().any(|m| m.from == e2 && m.to == d2));
+        assert!(!moves.iter().any(|m| m.from() == e2 && m.to() == d2));
     }
 }

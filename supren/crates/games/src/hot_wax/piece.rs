@@ -16,7 +16,12 @@ use crate::pico8::math::p8_flr_i;
 pub fn get_piece_bounds(pieces: &PieceTables, p: i32, a: i32) -> (i32, i32, i32, i32) {
     let d = pieces.pieces[p as usize].expect("get_piece_bounds: undefined piece id");
     let a = a.rem_euclid(4);
-    let (xa, ya, xb, yb) = (d.xa, d.ya, d.xb, d.yb);
+    let (xa, ya, xb, yb) = (
+        i32::from(d.xa),
+        i32::from(d.ya),
+        i32::from(d.xb),
+        i32::from(d.yb),
+    );
     match a {
         0 => (xa, ya, xb, yb),
         1 => (3 - yb, xa, 3 - ya, xb),
@@ -375,7 +380,12 @@ mod tests {
         let d = game.pieces.pieces[p as usize].unwrap();
         assert_eq!(
             get_piece_bounds(&game.pieces, p, 0),
-            (d.xa, d.ya, d.xb, d.yb)
+            (
+                i32::from(d.xa),
+                i32::from(d.ya),
+                i32::from(d.xb),
+                i32::from(d.yb)
+            )
         );
     }
 

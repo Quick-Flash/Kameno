@@ -82,6 +82,52 @@ pub fn irnd(rng: &mut Pico8Rng, n: f32) -> i32 {
     p8_flr(p8_rnd(rng, n)) as i32
 }
 
+/// Four exact f32 values with explicit presence bits instead of four Option
+/// discriminants. Missing values retain arbitrary stored bits and are ignored.
+#[derive(Clone, Copy, Default)]
+pub struct BurnDirs {
+    values: [f32; 4],
+    present: u8,
+}
+
+impl BurnDirs {
+    pub const fn new(dirs: [Option<f32>; 4]) -> Self {
+        let mut out = Self {
+            values: [0.0; 4],
+            present: 0,
+        };
+        let mut index = 0;
+        while index < 4 {
+            if let Some(value) = dirs[index] {
+                out.values[index] = value;
+                out.present |= 1 << index;
+            }
+            index += 1;
+        }
+        out
+    }
+
+    pub fn get(&self, index: usize) -> Option<f32> {
+        let value = self.values[index];
+        (self.present & (1 << index) != 0).then_some(value)
+    }
+
+    pub fn set(&mut self, index: usize, value: Option<f32>) {
+        // Index through array even on None to preserve bounds checking.
+        let destination = &mut self.values[index];
+        if let Some(value) = value {
+            *destination = value;
+            self.present |= 1 << index;
+        } else {
+            self.present &= !(1 << index);
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Option<f32>> + '_ {
+        (0..4).map(|index| self.get(index))
+    }
+}
+
 /// One `BURNIN[a]` entry (`hot_wax.p8:552` onward, phase 5 territory —
 /// only its *shape* and `init_game`'s two preset values matter yet).
 /// `dirs[sd]` mirrors `tbl[sd]` for `sd` in `DIRS`' 0..3 index range;
@@ -89,7 +135,7 @@ pub fn irnd(rng: &mut Pico8Rng, n: f32) -> i32 {
 /// set on freshly-created entries.
 #[derive(Clone, Copy, Default)]
 pub struct BurnCell {
-    pub dirs: [Option<f32>; 4],
+    pub dirs: BurnDirs,
     pub new: bool,
     pub caught: bool,
 }
@@ -255,7 +301,7 @@ impl HotWaxGame {
     ) -> Self {
         let mut burnin: [Option<BurnCell>; BOARD_CELLS] = [None; BOARD_CELLS];
         let preset = BurnCell {
-            dirs: [None, Some(0.0), Some(2.0), None],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, Some(0.0), Some(2.0), None]),
             new: false,
             caught: false,
         };
@@ -301,73 +347,6 @@ impl HotWaxGame {
         game
     }
 
-    /// Caller supplies valid, aligned storage with no live game. Writes every
-    /// field before returning; no references to partially initialized state.
-    pub(super) unsafe fn init_unstarted(
-        destination: *mut Self,
-        map_ram: MapRam,
-        flags_ram: SpriteFlagsRam,
-        colors: ColorTables,
-        circles: CircleTables,
-        pieces: PieceTables,
-        rng: Pico8Rng,
-    ) {
-        // init_game: BURNIN=ptbl(split"169,159",{{0,2},{0,2}}) —
-        // BOTH keys 169 and 159 get their own `{0,2}` table (Lua array
-        // literal: index 1=0, index 2=2 — *not* keyed 0..3 the way
-        // `spread_fire`'s `tbl[sd]` reads elsewhere). dirs[0] (sd=0)
-        // stays `None`: the literal has no key 0.
-        let preset = BurnCell {
-            dirs: [None, Some(0.0), Some(2.0), None],
-            new: false,
-            caught: false,
-        };
-        // SAFETY: destination is writable uninitialized Self storage. Each
-        // field is assigned its normal constructor value. No field owns Drop
-        // resources, so unwinding cannot leak a partially built resource.
-        unsafe {
-            core::ptr::addr_of_mut!((*destination).map_ram).write(map_ram);
-            core::ptr::addr_of_mut!((*destination).flags_ram).write(flags_ram);
-            core::ptr::addr_of_mut!((*destination).colors).write(colors);
-            core::ptr::addr_of_mut!((*destination).circles).write(circles);
-            core::ptr::addr_of_mut!((*destination).pieces).write(pieces);
-            core::ptr::addr_of_mut!((*destination).player).write(Player::new());
-            core::ptr::addr_of_mut!((*destination).camera).write(Camera::new());
-            core::ptr::addr_of_mut!((*destination).rng).write(rng);
-            core::ptr::addr_of_mut!((*destination).t).write(0.0);
-            core::ptr::addr_of_mut!((*destination).dt).write(0.03);
-            core::ptr::addr_of_mut!((*destination).slow).write(false);
-            core::ptr::addr_of_mut!((*destination).diff).write(1);
-            core::ptr::addr_of_mut!((*destination).title).write(true);
-            core::ptr::addr_of_mut!((*destination).game_over).write(None);
-            core::ptr::addr_of_mut!((*destination).lvlup).write(None);
-            core::ptr::addr_of_mut!((*destination).wait).write(None);
-            core::ptr::addr_of_mut!((*destination).playing).write(false);
-            core::ptr::addr_of_mut!((*destination).locking).write(false);
-            core::ptr::addr_of_mut!((*destination).dropping).write(false);
-            core::ptr::addr_of_mut!((*destination).bombing).write(false);
-            core::ptr::addr_of_mut!((*destination).burning).write(false);
-            core::ptr::addr_of_mut!((*destination).falling).write(false);
-            core::ptr::addr_of_mut!((*destination).holddown).write(None);
-            for i in 0..BOARD_CELLS {
-                core::ptr::addr_of_mut!((*destination).burnin[i]).write(None);
-                core::ptr::addr_of_mut!((*destination).fire_snapshot[i]).write(None);
-                core::ptr::addr_of_mut!((*destination).gravdrop[i]).write(None);
-            }
-            core::ptr::addr_of_mut!((*destination).burnin[169]).write(Some(preset));
-            core::ptr::addr_of_mut!((*destination).burnin[159]).write(Some(preset));
-            for i in 0..=BOARD_CELLS {
-                core::ptr::addr_of_mut!((*destination).gpn[i]).write(0);
-            }
-            core::ptr::addr_of_mut!((*destination).fire_cursor).write(0);
-            core::ptr::addr_of_mut!((*destination).fire_active).write(false);
-            core::ptr::addr_of_mut!((*destination).gravity).write(gravity::GravityScratch::new());
-            core::ptr::addr_of_mut!((*destination).particles).write(particles::Particles::new());
-            core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
-            core::ptr::addr_of_mut!((*destination).pending_music).write(None);
-        }
-    }
-
     /// Build ROM-derived tables directly in final storage. Large table values
     /// never coexist as caller locals during session creation.
     #[inline(never)]
@@ -377,26 +356,32 @@ impl HotWaxGame {
         fb: &mut super::screen::IndexedFb,
     ) {
         unsafe {
-            core::ptr::addr_of_mut!((*destination).map_ram)
-                .write(MapRam::from_rom(super::data::MAP_ROM));
+            MapRam::init(
+                core::ptr::addr_of_mut!((*destination).map_ram),
+                super::data::MAP_ROM,
+            );
             core::ptr::addr_of_mut!((*destination).flags_ram)
                 .write(SpriteFlagsRam::from_rom(super::data::SPRITE_FLAGS));
             core::ptr::addr_of_mut!((*destination).colors)
                 .write(ColorTables::build(super::data::GFX_DATA));
             let colors = &*core::ptr::addr_of!((*destination).colors);
-            core::ptr::addr_of_mut!((*destination).circles)
-                .write(CircleTables::build(&colors.lit, fb));
+            CircleTables::init(
+                core::ptr::addr_of_mut!((*destination).circles),
+                &colors.lit,
+                fb,
+            );
             let map = &*core::ptr::addr_of!((*destination).map_ram);
             let flags = &mut *core::ptr::addr_of_mut!((*destination).flags_ram);
-            core::ptr::addr_of_mut!((*destination).pieces).write(super::tables::init_pieces(
+            super::tables::init_pieces_in_place(
+                core::ptr::addr_of_mut!((*destination).pieces),
                 map,
                 flags,
                 super::data::GFX_DATA,
                 colors,
-            ));
+            );
 
             let preset = BurnCell {
-                dirs: [None, Some(0.0), Some(2.0), None],
+                dirs: crate::hot_wax::game::BurnDirs::new([None, Some(0.0), Some(2.0), None]),
                 new: false,
                 caught: false,
             };
@@ -431,7 +416,7 @@ impl HotWaxGame {
             core::ptr::addr_of_mut!((*destination).fire_cursor).write(0);
             core::ptr::addr_of_mut!((*destination).fire_active).write(false);
             core::ptr::addr_of_mut!((*destination).gravity).write(gravity::GravityScratch::new());
-            core::ptr::addr_of_mut!((*destination).particles).write(particles::Particles::new());
+            particles::Particles::init(core::ptr::addr_of_mut!((*destination).particles));
             core::ptr::addr_of_mut!((*destination).pending_sfx).write(None);
             core::ptr::addr_of_mut!((*destination).pending_music).write(None);
         }
@@ -686,6 +671,30 @@ pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
             fire::check_snuf(game);
             fire::check_catch(game);
             new_turn(game);
+        }
+    }
+}
+
+#[cfg(test)]
+mod compact_burn_tests {
+    use super::*;
+
+    #[test]
+    fn direction_presence_and_all_float_bits_survive_updates() {
+        let values = [0.0, -0.0, f32::INFINITY, f32::from_bits(0x7fc01234)];
+        for mask in 0..16 {
+            let source =
+                core::array::from_fn(|index| (mask & (1 << index) != 0).then_some(values[index]));
+            let mut dirs = BurnDirs::new(source);
+            for (index, got) in dirs.iter().enumerate() {
+                assert_eq!(got.map(f32::to_bits), source[index].map(f32::to_bits));
+            }
+            for index in 0..4 {
+                dirs.set(index, None);
+                assert!(dirs.get(index).is_none());
+                dirs.set(index, Some(values[index]));
+                assert_eq!(dirs.get(index).unwrap().to_bits(), values[index].to_bits());
+            }
         }
     }
 }

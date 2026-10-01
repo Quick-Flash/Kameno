@@ -60,10 +60,11 @@ const SCRATCH_SIZE: u32 = 64;
 /// Printable ASCII (`' '..='~'`): the characters the cache stores.
 const FIRST_CHAR: u32 = 0x20;
 const CHAR_COUNT: usize = 95;
-/// Largest glyph box stored (width is one `u16` row). Covers the UI's
-/// 6x10, 9x15 and 10x20 fonts.
-const MAX_ROWS: usize = 20;
-const MAX_COLS: i32 = 16;
+/// Measured ink coverage for UI's 6x10, 9x15 and 10x20 fonts, excluding
+/// empty cell margins. Larger glyphs retain uncached rendering fallback.
+const MAX_ROWS: usize = 15;
+const MAX_COLS: usize = 9;
+const BITMAP_BYTES: usize = (MAX_ROWS * MAX_COLS).div_ceil(8);
 /// Ink pixels one glyph decode may capture. Exhaustive tests over the UI
 /// fonts measure a maximum of 68 ('M', 10x20).
 const MAX_INK: usize = 72;
@@ -76,7 +77,7 @@ enum GlyphState {
     Uncacheable,
 }
 
-/// One glyph's ink as row bitmasks: bit `b` of `rows[r]` is ink at
+/// One glyph's ink as packed bits: bit `r * MAX_COLS + b` is ink at
 /// `(origin.x + left + b, origin.y + top + r)`, relative to the glyph's
 /// baseline-anchored draw origin.
 #[derive(Clone, Copy)]
@@ -84,7 +85,7 @@ struct Glyph {
     state: GlyphState,
     left: i8,
     top: i8,
-    rows: [u16; MAX_ROWS],
+    bitmap: [u8; BITMAP_BYTES],
 }
 
 impl Glyph {
@@ -92,8 +93,14 @@ impl Glyph {
         state: GlyphState::Empty,
         left: 0,
         top: 0,
-        rows: [0; MAX_ROWS],
+        bitmap: [0; BITMAP_BYTES],
     };
+
+    fn row(&self, row: usize) -> u16 {
+        let bit = row * MAX_COLS;
+        let bytes = u16::from(self.bitmap[bit / 8]) | (u16::from(self.bitmap[bit / 8 + 1]) << 8);
+        (bytes >> (bit % 8)) & ((1 << MAX_COLS) - 1)
+    }
 
     fn from_offsets(offsets: &[(i8, i8)]) -> Self {
         let mut glyph = Self::EMPTY;
@@ -106,11 +113,12 @@ impl Glyph {
         glyph.top = top;
         for &(dx, dy) in offsets {
             let (col, row) = (i32::from(dx - left), (dy - top) as usize);
-            if col >= MAX_COLS || row >= MAX_ROWS {
+            if col >= MAX_COLS as i32 || row >= MAX_ROWS {
                 glyph.state = GlyphState::Uncacheable;
                 return glyph;
             }
-            glyph.rows[row] |= 1 << col;
+            let bit = row * MAX_COLS + col as usize;
+            glyph.bitmap[bit / 8] |= 1 << (bit % 8);
         }
         glyph
     }
@@ -236,7 +244,8 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const FONTS: usize>(
     for (i, ch) in text.chars().enumerate() {
         let origin = Point::new(start.x + i as i32 * char_w, start.y);
         if let Some(glyph) = cache.glyph(font, font_id, ch) {
-            for (r, &mask) in glyph.rows.iter().enumerate() {
+            for r in 0..MAX_ROWS {
+                let mask = glyph.row(r);
                 let y = origin.y + i32::from(glyph.top) + r as i32;
                 let mut bits = mask;
                 while bits != 0 {
@@ -324,10 +333,10 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
         let r0 = (window_y0 - top).clamp(0, MAX_ROWS as i32) as usize;
         let r1 = (window_y1 - top).clamp(0, MAX_ROWS as i32) as usize;
         let left = origin_x + i32::from(glyph.left);
-        for (r, &mask) in glyph.rows[r0..r1.max(r0)].iter().enumerate() {
-            let mut bits = mask;
+        for r in r0..r1.max(r0) {
+            let mut bits = glyph.row(r);
             while bits != 0 {
-                put(left + bits.trailing_zeros() as i32, top + (r0 + r) as i32);
+                put(left + bits.trailing_zeros() as i32, top + r as i32);
                 bits &= bits - 1;
             }
         }
@@ -337,12 +346,41 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
 #[cfg(test)]
 mod tests {
     use embedded_graphics::pixelcolor::RgbColor;
-    use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
+    use multi_mono_font::ascii::{FONT_6X10, FONT_9X15, FONT_10X20};
 
     use super::*;
 
     const FONT_SMALL: MultiMonoFontList<'static> = &[&FONT_6X10];
     const FONT_LARGE: MultiMonoFontList<'static> = &[&FONT_10X20];
+
+    #[test]
+    fn every_printable_ui_glyph_keeps_exact_coverage_in_packed_bitmap() {
+        let (mut width, mut height) = (0, 0);
+        for font in [FONT_SMALL, &[&FONT_9X15], FONT_LARGE] {
+            for code in FIRST_CHAR..FIRST_CHAR + CHAR_COUNT as u32 {
+                let ch = char::from_u32(code).unwrap();
+                let offsets = glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch).unwrap();
+                let glyph = Glyph::from_offsets(&offsets);
+                if !offsets.is_empty() {
+                    width = width.max(offsets.iter().map(|o| o.0).max().unwrap() - glyph.left + 1);
+                    height = height.max(offsets.iter().map(|o| o.1).max().unwrap() - glyph.top + 1);
+                }
+                assert!(glyph.state == GlyphState::Ready, "uncached {ch:?}");
+                for row in 0..MAX_ROWS {
+                    for col in 0..MAX_COLS {
+                        let expected =
+                            offsets.contains(&(glyph.left + col as i8, glyph.top + row as i8));
+                        assert_eq!(
+                            glyph.row(row) & (1 << col) != 0,
+                            expected,
+                            "glyph {ch:?} row {row} col {col}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!((width as usize, height as usize), (MAX_COLS, MAX_ROWS));
+    }
 
     #[test]
     fn glyphs_decode_once_per_font_and_skip_non_ascii() {

@@ -48,13 +48,15 @@ const SCREEN_W: i32 = 240;
 // number is worst. Real measured counts (host build): hud (worst over
 // full moves/best sweep)=777, board_bg=1, tile/dude(single 16x16
 // blit)=256, solved_panel (worst over full moves sweep)=540,
-// controls_panel (5-row legend)=1035. Each constant keeps ~30-35%
-// headroom over its real measured worst case.
-const HUD_MAX_COMMANDS: usize = 1050;
+// controls_panel (5-row legend)=1035. Controls header and each row are
+// separate batches; HUD stats and hint also render separately, in draw order.
+// Command-count tests check each batch's bound.
+const HUD_MAX_COMMANDS: usize = 600;
 const BOARD_BG_MAX_COMMANDS: usize = 10;
 const TILE_MAX_COMMANDS: usize = 340;
-const SOLVED_MAX_COMMANDS: usize = 720;
-const CONTROLS_MAX_COMMANDS: usize = 1400;
+// Full u16 move-count sweep measures at most 540 commands.
+const SOLVED_MAX_COMMANDS: usize = 600;
+const CONTROLS_PART_MAX_COMMANDS: usize = 400;
 
 const CONTROLS_ROWS: [(&str, &str); 5] = [
     ("LEFT / RIGHT", "walk / climb"),
@@ -90,7 +92,7 @@ fn camera(g: &BlockDude) -> (i32, i32) {
 }
 
 #[inline(never)]
-fn draw_hud<D>(target: &mut D, g: &BlockDude, best: u16)
+fn draw_hud_stats<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -118,6 +120,13 @@ where
             .draw(target)
             .ok();
     }
+}
+
+#[inline(never)]
+fn draw_hud_hint<D>(target: &mut D)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Second line: a persistent, simplified control hint (kept short to fit).
     Text::with_alignment(
         "L/R move  DN grab  WHEEL undo/redo",
@@ -127,6 +136,12 @@ where
     )
     .draw(target)
     .ok();
+}
+
+#[cfg(test)]
+fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &BlockDude, best: u16) {
+    draw_hud_stats(target, g, best);
+    draw_hud_hint(target);
 }
 
 #[inline(never)]
@@ -171,6 +186,7 @@ where
 /// The controls legend, shown until the player makes their first move on a
 /// level (so we always learn the buttons, without eating board space in play).
 #[inline(never)]
+#[cfg(test)]
 fn draw_controls<D>(target: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -307,7 +323,10 @@ where
     // HUD drawn last so tiles that scrolled up under it are covered.
     if window_intersects(target, 0, HUD_H) {
         render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-            draw_hud(sink, g, best);
+            draw_hud_stats(sink, g, best);
+        });
+        render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
+            draw_hud_hint(sink);
         });
     }
 
@@ -321,14 +340,22 @@ where
             },
         );
     } else if !g.started() {
-        render_via_commands::<_, CONTROLS_MAX_COMMANDS>(
+        render_via_commands::<_, CONTROLS_PART_MAX_COMMANDS>(
             target,
             DISPLAY_WIDTH,
             DISPLAY_HEIGHT,
             |sink| {
-                draw_controls(sink);
+                draw_controls_header(sink);
             },
         );
+        for row in 0..CONTROLS_ROWS.len() {
+            render_via_commands::<_, CONTROLS_PART_MAX_COMMANDS>(
+                target,
+                DISPLAY_WIDTH,
+                DISPLAY_HEIGHT,
+                |sink| draw_controls_row(sink, row),
+            );
+        }
     }
 }
 
@@ -460,6 +487,35 @@ mod blockdude_command_pipeline_tests {
     }
 
     #[test]
+    fn split_controls_match_direct_draw_across_strip_boundaries() {
+        let game = BlockDude::new(0);
+        let mut expected = FakeFramebuf::new();
+        direct::render(&mut expected, &game, 0);
+        let stride = DISPLAY_WIDTH as usize * 2;
+        for strip_height in [7, 32] {
+            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+            for y0 in (0..DISPLAY_HEIGHT as usize).step_by(strip_height) {
+                let height = strip_height.min(DISPLAY_HEIGHT as usize - y0);
+                bytes.fill(0);
+                let mut target = supren_render::windowed_target::WindowedTarget::new(
+                    &mut bytes[..height * stride],
+                    DISPLAY_WIDTH as usize,
+                    height,
+                    y0 as i32,
+                    DISPLAY_WIDTH,
+                    DISPLAY_HEIGHT,
+                );
+                render(&mut target, &game, 0);
+                assert_eq!(
+                    &bytes[..height * stride],
+                    &expected.bytes[y0 * stride..(y0 + height) * stride],
+                    "strip y={y0}, height={height}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn holding_a_block_matches_direct_draw_pixel_for_pixel() {
         let mut g = BlockDude::new(3);
         g.holding = true;
@@ -503,18 +559,20 @@ mod blockdude_command_pipeline_tests {
         // the largest number is worst.
         let mut g = BlockDude::new(0);
         g.level = crate::blockdude::NUM_LEVELS - 1;
+        let hint = command_count_for::<PROBE_CAPACITY>(|sink| draw_hud_hint(sink));
+        assert!((1..=HUD_MAX_COMMANDS).contains(&hint));
         let mut worst = 0usize;
         for moves in (0..=u16::MAX).step_by(1) {
             g.moves = moves;
             let count = command_count_for::<PROBE_CAPACITY>(|sink| {
-                draw_hud(sink, &g, 65535);
+                draw_hud_stats(sink, &g, 65535);
             });
             worst = worst.max(count);
         }
         g.moves = 65535;
         for best in (0..=u16::MAX).step_by(1) {
             let count = command_count_for::<PROBE_CAPACITY>(|sink| {
-                draw_hud(sink, &g, best);
+                draw_hud_stats(sink, &g, best);
             });
             worst = worst.max(count);
         }
@@ -590,14 +648,18 @@ mod blockdude_command_pipeline_tests {
 
     #[test]
     fn controls_command_count_is_known_and_bounded() {
-        let count = command_count_for::<PROBE_CAPACITY>(|sink| {
-            draw_controls(sink);
-        });
-        assert!(
-            count <= CONTROLS_MAX_COMMANDS,
-            "Block Dude's controls panel produced {count} commands — re-measure \
-             and update CONTROLS_MAX_COMMANDS if this genuinely grew"
-        );
-        assert!(count > 0);
+        let header = command_count_for::<PROBE_CAPACITY>(|sink| draw_controls_header(sink));
+        assert!((1..=CONTROLS_PART_MAX_COMMANDS).contains(&header));
+        let mut total = header;
+        for row in 0..CONTROLS_ROWS.len() {
+            let count = command_count_for::<PROBE_CAPACITY>(|sink| draw_controls_row(sink, row));
+            assert!(
+                (1..=CONTROLS_PART_MAX_COMMANDS).contains(&count),
+                "controls row {row} produced {count} commands"
+            );
+            total += count;
+        }
+        let unsplit = command_count_for::<PROBE_CAPACITY>(|sink| draw_controls(sink));
+        assert_eq!(total, unsplit);
     }
 }

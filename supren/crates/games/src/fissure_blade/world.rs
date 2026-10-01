@@ -45,8 +45,6 @@ use super::data;
 use super::entity::{self, Entity, EntityIdx, EntityPool, LiveMap};
 use super::player;
 
-const MAP_LEN: usize = data::MAP_W * data::MAP_H;
-
 /// `maps.lua`'s `map_map` dict keys — trigger tiles whose spawner isn't
 /// built yet (bosses/NPCs/cutscenes land in later phases). Checkpoints
 /// are handled directly here since `player::spawn_checkpoint` already
@@ -84,6 +82,15 @@ fn trigger_kind(tile: u8) -> Option<TriggerKind> {
     })
 }
 
+// Immutable special-tile snapshot comes from original ROM, never live map.
+fn is_special_sprite(spr: u8) -> bool {
+    trigger_kind(spr).is_some()
+        || spr == data::TILE_CHECKPOINT
+        || spr == data::TILE_NPC
+        || spr > 118
+        || data::is_top_layer(spr)
+}
+
 /// Every deferred/side effect from loading a room — mirrors the
 /// `PlayerFrameEvents` pattern (a typed list of what couldn't be applied
 /// directly yet, for a later phase to consume).
@@ -104,14 +111,6 @@ pub struct World {
     /// `mset` calls). All gameplay `mget`/`fget`/collision reads go
     /// through this, never `data::TILEMAP_DATA` directly, from here on.
     live_map: LiveMap,
-    /// The original sprite at each cached position (`map_cache[x][y]`,
-    /// flattened row-major) — meaningless where `special_present` is
-    /// `false`.
-    special_sprite: [u8; MAP_LEN],
-    /// Whether a position was cached by `precompute_special_tiles`
-    /// (`get_from_cache`'s `-1` sentinel). Packed as a bitset (1 bit per
-    /// tile) instead of `[bool; 8192]` to save 7 KB.
-    special_present: [u8; MAP_LEN / 8],
     /// Current room origin, in absolute map tiles (`map_x, map_y`).
     pub room_tile_x: i32,
     pub room_tile_y: i32,
@@ -123,12 +122,10 @@ pub struct World {
 
 impl World {
     /// Initialize world directly in caller-owned storage. This avoids a
-    /// temporary 40+ KiB `World` while starting a game session.
+    /// temporary whole `World` while starting a game session.
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).live_map).write(*data::TILEMAP_DATA);
-            core::ptr::addr_of_mut!((*destination).special_sprite).write([0; MAP_LEN]);
-            core::ptr::addr_of_mut!((*destination).special_present).write([0; MAP_LEN / 8]);
             core::ptr::addr_of_mut!((*destination).room_tile_x).write(0);
             core::ptr::addr_of_mut!((*destination).room_tile_y).write(48);
             core::ptr::addr_of_mut!((*destination).attack_pools).write(None);
@@ -139,8 +136,6 @@ impl World {
     pub fn new() -> Self {
         let mut w = Self {
             live_map: *data::TILEMAP_DATA,
-            special_sprite: [0; MAP_LEN],
-            special_present: [0; MAP_LEN / 8],
             // `maps.lua`'s own top-level `map_x, map_y = 0, 48`.
             room_tile_x: 0,
             room_tile_y: 48,
@@ -161,14 +156,7 @@ impl World {
             for x in 0..data::MAP_W {
                 let i = Self::idx(x, y);
                 let spr = self.live_map[i];
-                if trigger_kind(spr).is_some()
-                    || spr == data::TILE_CHECKPOINT
-                    || spr == data::TILE_NPC
-                    || spr > 118
-                    || data::is_top_layer(spr)
-                {
-                    self.special_sprite[i] = spr;
-                    self.special_present[i / 8] |= 1 << (i % 8);
+                if is_special_sprite(spr) {
                     self.live_map[i] = data::background_fill_tile(x);
                 }
             }
@@ -182,8 +170,9 @@ impl World {
             return -1;
         }
         let i = Self::idx(x as usize, y as usize);
-        if (self.special_present[i / 8] >> (i % 8)) & 1 != 0 {
-            self.special_sprite[i] as i32
+        let sprite = data::TILEMAP_DATA[i];
+        if is_special_sprite(sprite) {
+            sprite as i32
         } else {
             -1
         }
@@ -321,6 +310,33 @@ pub fn apply_respawn(
 mod tests {
     use super::*;
     use crate::fissure_blade::entity::EntityKind;
+
+    #[test]
+    fn rom_snapshot_matches_original_cache_for_every_tile_and_ignores_live_edits() {
+        let mut world = World::new();
+        for y in 0..data::MAP_H {
+            for x in 0..data::MAP_W {
+                let sprite = data::TILEMAP_DATA[y * data::MAP_W + x];
+                let cached = trigger_kind(sprite).is_some()
+                    || sprite == data::TILE_CHECKPOINT
+                    || sprite == data::TILE_NPC
+                    || sprite > 118
+                    || data::is_top_layer(sprite);
+                let expected = if cached { i32::from(sprite) } else { -1 };
+                assert_eq!(world.get_from_cache(x as i32, y as i32), expected);
+                assert_eq!(
+                    world.mget(x as i32, y as i32),
+                    if cached {
+                        data::background_fill_tile(x)
+                    } else {
+                        sprite
+                    }
+                );
+                world.live_map[y * data::MAP_W + x] = sprite.wrapping_add(1);
+                assert_eq!(world.get_from_cache(x as i32, y as i32), expected);
+            }
+        }
+    }
 
     #[test]
     fn precompute_replaces_special_tiles_with_zone_background() {

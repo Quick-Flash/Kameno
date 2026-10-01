@@ -57,15 +57,22 @@ const SATURATION_K: f32 = 0.3;
 
 const BAYER4: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
+// Simulation temporaries are dead before update_colors; cached colors remain
+// live only until next step. Both views consist entirely of initialized 32-bit
+// scalar bits with identical size/alignment and no invalid bit patterns.
+union InkScratch {
+    tmp: [[f32; N]; 3],
+    rgb: [[i32; 3]; N],
+}
+
 pub struct Ink {
     u: [f32; N],
     v: [f32; N],
     /// Fire, ice, and the white-hot flash where they burn each other off.
     dye: [[f32; N]; 3],
     p: [f32; N],
-    tmp: [[f32; N]; 3],
-    /// Per-node output color, 16.16 fixed point in RGB565 channel units.
-    rgb: [[i32; 3]; N],
+    /// Simulation work arrays / 16.16 cached RGB565 channel values.
+    scratch: InkScratch,
     prev_nozzles: [Option<(f32, f32)>; 2],
 }
 
@@ -124,14 +131,26 @@ fn for_each_cell(mut f: impl FnMut(usize, usize, usize, usize, usize)) {
 }
 
 impl Ink {
+    /// Initialize final shared storage without constructing whole stack value.
+    /// Caller owns aligned, writable storage containing no live Ink.
+    pub(crate) unsafe fn init_in_place(destination: *mut Self) {
+        unsafe {
+            core::ptr::addr_of_mut!((*destination).u).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).v).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).dye).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).p).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).scratch).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*destination).prev_nozzles).write([None; 2]);
+        }
+    }
+
     pub const fn new() -> Self {
         Self {
             u: [0.0; N],
             v: [0.0; N],
             dye: [[0.0; N]; 3],
             p: [0.0; N],
-            tmp: [[0.0; N]; 3],
-            rgb: [[0; 3]; N],
+            scratch: InkScratch { rgb: [[0; 3]; N] },
             prev_nozzles: [None; 2],
         }
     }
@@ -231,7 +250,9 @@ impl Ink {
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn confine_vorticity(&mut self, dt: f32) {
-        let curl = &mut self.tmp[0];
+        // SAFETY: f32 accepts every stored bit pattern. Write all curl cells
+        // before reading them; previous cached RGB values are now dead.
+        let curl = unsafe { &mut self.scratch.tmp[0] };
         let (u, v) = (&self.u, &self.v);
         for_each_cell(|k, l, r, d, up| {
             curl[k] = 0.5 * (v[r] - v[l] - u[up] + u[d]);
@@ -252,7 +273,9 @@ impl Ink {
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn advect_velocity(&mut self, dt: f32) {
-        let [nu, nv, _] = &mut self.tmp;
+        // SAFETY: every f32 bit pattern is valid; overwrite both arrays before
+        // reading. No color-cache reference overlaps this exclusive borrow.
+        let [nu, nv, _] = unsafe { &mut self.scratch.tmp };
         for j in 0..GH {
             for i in 0..GW {
                 let k = idx(i, j);
@@ -268,19 +291,22 @@ impl Ink {
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn advect_dye(&mut self, dt: f32) {
+        // SAFETY: initialized bits are valid f32 values. Fill all three arrays
+        // before diffusion reads them; colors are regenerated after simulation.
+        let tmp = unsafe { &mut self.scratch.tmp };
         // All three inks share each cell's back-traced sample position.
         for j in 0..GH {
             for i in 0..GW {
                 let k = idx(i, j);
                 let at = Sample::at(i as f32 - dt * self.u[k], j as f32 - dt * self.v[k]);
-                for ink in 0..3 {
-                    self.tmp[ink][k] = at.of(&self.dye[ink]);
+                for (ink, destination) in tmp.iter_mut().enumerate() {
+                    destination[k] = at.of(&self.dye[ink]);
                 }
             }
         }
         // One explicit diffusion pass (stable while DYE_DIFFUSE * dt < 0.25).
         let k_d = DYE_DIFFUSE * dt;
-        for (dye, src) in self.dye.iter_mut().zip(&self.tmp) {
+        for (dye, src) in self.dye.iter_mut().zip(tmp.iter()) {
             for_each_cell(|k, l, r, d, u| {
                 let c = src[k];
                 dye[k] = c + k_d * (src[l] + src[r] + src[d] + src[u] - 4.0 * c);
@@ -301,7 +327,9 @@ impl Ink {
             self.u[idx(GW - 1, j)] = 0.0;
         }
 
-        let [div, next, _] = &mut self.tmp;
+        // SAFETY: valid f32 bits throughout storage. Divergence and each
+        // Jacobi destination are fully written before being read.
+        let [div, next, _] = unsafe { &mut self.scratch.tmp };
         let (u, v) = (&self.u, &self.v);
         for_each_cell(|k, l, r, d, up| {
             div[k] = 0.5 * (u[r] - u[l] + v[up] - v[d]);
@@ -335,17 +363,20 @@ impl Ink {
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn update_colors(&mut self) {
+        // SAFETY: i32 accepts every bit pattern. Simulation no longer needs
+        // scratch; write all cached channels before render_rows can read them.
+        let rgb = unsafe { &mut self.scratch.rgb };
         const SCALE: [f32; 3] = [31.0 * 65536.0, 63.0 * 65536.0, 31.0 * 65536.0];
         const EMPTY: f32 = 1e-4;
         let bg: [i32; 3] = core::array::from_fn(|c| (BG[c] * SCALE[c]) as i32);
-        for k in 0..N {
+        for (k, color) in rgb.iter_mut().enumerate() {
             let a = self.dye[0][k].max(0.0);
             let b = self.dye[1][k].max(0.0);
             let flash = self.dye[2][k].max(0.0);
             let total = a + b;
             // Most of the screen holds no ink.
             if total + flash < EMPTY {
-                self.rgb[k] = bg;
+                *color = bg;
                 continue;
             }
             let bright = MAX_BRIGHT * total / (total + SATURATION_K);
@@ -363,7 +394,7 @@ impl Ink {
                 let edge = edge + (1.0 - edge) * FUSE_WHITE;
                 let value = value + (edge - value) * fuse;
                 // render_rows relies on this range to skip per-pixel clamps.
-                self.rgb[k][c] = (value.clamp(0.0, 1.0) * SCALE[c]) as i32;
+                color[c] = (value.clamp(0.0, 1.0) * SCALE[c]) as i32;
             }
         }
     }
@@ -374,6 +405,9 @@ impl Ink {
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn render_rows(&self, buf: &mut [u8], stride: usize, window_y0: i32, rows: i32) {
+        // SAFETY: new initializes black RGB; reset/step regenerate all colors.
+        // &self prevents simulation from overwriting scratch during rendering.
+        let rgb = unsafe { &self.scratch.rgb };
         const HALF: usize = CELL / 2;
         let mut row = [[0i32; 3]; GW];
         for local_y in 0..rows as usize {
@@ -384,8 +418,8 @@ impl Ink {
             let j0 = (gy as usize).min(GH - 2);
             let fy = ((gy - j0 as f32) * 256.0) as i32;
             for (i, out) in row.iter_mut().enumerate() {
-                let top = self.rgb[idx(i, j0)];
-                let bot = self.rgb[idx(i, j0 + 1)];
+                let top = rgb[idx(i, j0)];
+                let bot = rgb[idx(i, j0 + 1)];
                 for c in 0..3 {
                     out[c] = top[c] + (((bot[c] - top[c]) * fy) >> 8);
                 }
@@ -436,5 +470,112 @@ fn fill_span(out: &mut [u8], x0: usize, mut c: [i32; 3], step: [i32; 3], dither:
 impl Default for Ink {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hash_simulation_and_pixels(ink: &Ink) -> u64 {
+        let mut hash = 0xcbf29ce484222325u64;
+        let mut feed = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        };
+        for field in [
+            &ink.u,
+            &ink.v,
+            &ink.p,
+            &ink.dye[0],
+            &ink.dye[1],
+            &ink.dye[2],
+        ] {
+            for value in field {
+                feed(&value.to_bits().to_le_bytes());
+            }
+        }
+        const ROWS: usize = 16;
+        let stride = DISPLAY_WIDTH as usize * 2;
+        let mut pixels = [0; DISPLAY_WIDTH as usize * ROWS * 2];
+        for y in (0..DISPLAY_HEIGHT).step_by(ROWS) {
+            ink.render_rows(&mut pixels, stride, y as i32, ROWS as i32);
+            feed(&pixels);
+        }
+        hash
+    }
+
+    #[test]
+    fn in_place_initialization_overwrites_recycled_storage() {
+        let mut storage = core::mem::MaybeUninit::<Ink>::uninit();
+        unsafe {
+            storage
+                .as_mut_ptr()
+                .cast::<u8>()
+                .write_bytes(0xa5, core::mem::size_of::<Ink>());
+            Ink::init_in_place(storage.as_mut_ptr());
+        }
+        let ink = unsafe { storage.assume_init_mut() };
+        let mut baseline = Ink::new();
+        assert_eq!(
+            hash_simulation_and_pixels(ink),
+            hash_simulation_and_pixels(&baseline)
+        );
+        ink.reset();
+        baseline.reset();
+        for _ in 0..8 {
+            ink.step(0.016, [(40.0, 80.0), (200.0, 240.0)]);
+            baseline.step(0.016, [(40.0, 80.0), (200.0, 240.0)]);
+            assert_eq!(
+                hash_simulation_and_pixels(ink),
+                hash_simulation_and_pixels(&baseline)
+            );
+        }
+    }
+
+    #[test]
+    fn simulation_and_pixels_match_separate_scratch_baseline() {
+        let mut ink = Ink::new();
+        let mut hashes = [0; 8];
+        hashes[0] = hash_simulation_and_pixels(&ink);
+        ink.reset();
+        hashes[1] = hash_simulation_and_pixels(&ink);
+        let mut checkpoint = 2;
+        for frame in 0..64 {
+            if frame == 32 {
+                ink.reset();
+            }
+            let nozzles = [
+                (
+                    (frame * 13 % 300) as f32 - 30.0,
+                    (frame * 7 % 380) as f32 - 30.0,
+                ),
+                (
+                    240.0 - (frame * 11 % 300) as f32,
+                    320.0 - (frame * 9 % 380) as f32,
+                ),
+            ];
+            ink.step([0.005, 0.016, 0.027][frame % 3], nozzles);
+            if [0, 16, 31, 32, 48, 63].contains(&frame) {
+                hashes[checkpoint] = hash_simulation_and_pixels(&ink);
+                checkpoint += 1;
+            }
+        }
+        // Captured from pre-overlay implementation: simulation f32 bits and
+        // all 240x320 RGB565 pixels, including cold/reset and mixed time steps.
+        assert_eq!(
+            hashes,
+            [
+                9321244264401117989,
+                7426557578225721125,
+                16293198167455816237,
+                4937101649370291018,
+                11027084439820120103,
+                13370546904853383199,
+                5912616917011876867,
+                16693469923821787833
+            ]
+        );
     }
 }

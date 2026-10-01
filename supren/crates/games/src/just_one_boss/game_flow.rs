@@ -83,7 +83,7 @@ impl JustOneBossGame {
             None => return,
         };
 
-        self.promises = super::promise::PromisePool::new();
+        self.promises.clear();
         self.entities.retain_two(curtain_idx, title_idx);
         self.player = None;
         self.player_health = None;

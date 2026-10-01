@@ -483,14 +483,14 @@ mod tests {
         let mut game = fresh_game();
         place_group(&mut game, &[(4, 10)], 3, 9);
         game.burnin[10 * 9 + 4] = Some(BurnCell {
-            dirs: [Some(2.0), None, None, None],
+            dirs: crate::hot_wax::game::BurnDirs::new([Some(2.0), None, None, None]),
             new: false,
             caught: false,
         });
         update_gravity(&mut game);
         assert!(game.burnin[10 * 9 + 4].is_none());
         let moved = game.burnin[11 * 9 + 4].expect("BURNIN must follow the tile down");
-        assert_eq!(moved.dirs[0], Some(2.0));
+        assert_eq!(moved.dirs.get(0), Some(2.0));
     }
 
     #[test]
@@ -516,7 +516,7 @@ mod tests {
         // (5,20), off the bottom edge, since the tile lands on the last
         // row) — matching `catch_fire`'s own `xx,yy = ox-DIRS[j]` scan.
         game.burnin[18 * 9 + 5] = Some(BurnCell {
-            dirs: [None, None, None, Some(7.0)],
+            dirs: crate::hot_wax::game::BurnDirs::new([None, None, None, Some(7.0)]),
             new: false,
             caught: false,
         });
@@ -547,7 +547,7 @@ mod tests {
             .expect("check_catch must have run catch_fire on the landed tile");
         assert!(landed.caught);
         assert_eq!(
-            landed.dirs[1],
+            landed.dirs.get(1),
             Some(7.0),
             "adopted from the threat at (5,18) via j=3"
         );

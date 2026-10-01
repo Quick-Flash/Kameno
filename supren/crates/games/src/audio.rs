@@ -49,6 +49,26 @@ impl Default for GameAudioPlayer {
 }
 
 impl GameAudioPlayer {
+    /// Initialize mixer directly in task-owned storage.
+    ///
+    /// # Safety
+    /// Destination must be aligned, writable, and exclusively owned, with no
+    /// live value. Every field receives its normal default before return.
+    pub unsafe fn init_in_place(destination: *mut Self) {
+        unsafe {
+            crate::mario::playback::AudioPlayer::init_in_place(core::ptr::addr_of_mut!(
+                (*destination).mario
+            ));
+            core::ptr::addr_of_mut!((*destination).game_voice).write(SfxVoice::new());
+            core::ptr::addr_of_mut!((*destination).game_voices).write([SfxVoice::new(); 2]);
+            core::ptr::addr_of_mut!((*destination).game_music).write(MusicPlayer::new());
+            core::ptr::addr_of_mut!((*destination).arduventure_voice)
+                .write(crate::arduventure::audio::MusicVoice::default());
+            core::ptr::addr_of_mut!((*destination).ardynia_voice)
+                .write(crate::ardynia::audio::ScoreVoice::default());
+        }
+    }
+
     fn start_polyphonic_sfx(&mut self, data: &'static [u8], id: u8) {
         if let Some(voice) = self.game_voices.iter_mut().find(|voice| !voice.is_active()) {
             voice.start_from(data, id);
@@ -59,7 +79,7 @@ impl GameAudioPlayer {
         match event {
             GameAudioEvent::Mario(command) => self.mario.handle(command),
             GameAudioEvent::StopGameAudio => {
-                self.mario = crate::mario::playback::AudioPlayer::default();
+                self.mario.reset();
                 self.game_voice = SfxVoice::new();
                 self.game_voices = [SfxVoice::new(); 2];
                 self.game_music.stop();
@@ -189,6 +209,51 @@ impl GameAudioPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisoned_in_place_mixer_matches_default_pcm_and_activity() {
+        let mut storage = core::mem::MaybeUninit::<GameAudioPlayer>::uninit();
+        let mut placed = unsafe {
+            storage.as_mut_ptr().write_bytes(0xa5, 1);
+            GameAudioPlayer::init_in_place(storage.as_mut_ptr());
+            storage.assume_init()
+        };
+        let mut expected = GameAudioPlayer::default();
+        assert_eq!(placed.is_active(), expected.is_active());
+        for event in [
+            GameAudioEvent::Mario(crate::mario::audio::Command::Track {
+                id: 1,
+                hurried: false,
+            }),
+            GameAudioEvent::Mario(crate::mario::audio::Command::Sound { id: 1, slot: 0 }),
+            GameAudioEvent::StopGameAudio,
+            GameAudioEvent::CelesteMusic(0),
+            GameAudioEvent::CelesteSfx(0),
+            GameAudioEvent::BloodMoonSfx(0),
+            GameAudioEvent::PicoCheckmateMusic(0),
+            GameAudioEvent::HotWaxMusic(0),
+            GameAudioEvent::FissureBladeSfx(0),
+            GameAudioEvent::ArdyniaSfx(crate::ardynia::audio::Effect::Sword),
+            GameAudioEvent::ArduventureMusic(crate::arduventure::SongId::Title),
+            GameAudioEvent::StopGameAudio,
+        ] {
+            expected.handle_event(event);
+            placed.handle_event(event);
+            for frame in 0..8 {
+                let mut actual = [0x0100ff00; 512];
+                let mut reference = actual;
+                if frame % 2 == 0 {
+                    expected.mix_into(&mut reference, 75);
+                    placed.mix_into(&mut actual, 75);
+                } else {
+                    expected.mix_over_sd(&mut reference, 100);
+                    placed.mix_over_sd(&mut actual, 100);
+                }
+                assert_eq!(actual, reference);
+                assert_eq!(placed.is_active(), expected.is_active());
+            }
+        }
+    }
 
     #[test]
     fn sd_mixing_preserves_background_music_position() {

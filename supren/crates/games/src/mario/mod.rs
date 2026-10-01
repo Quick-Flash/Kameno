@@ -21,6 +21,7 @@ pub mod game;
 pub mod level;
 pub mod playback;
 pub mod player;
+pub mod save;
 pub mod session;
 pub mod spawn;
 

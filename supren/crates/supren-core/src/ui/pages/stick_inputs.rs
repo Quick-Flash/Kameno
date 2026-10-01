@@ -24,6 +24,7 @@ const LINE_H: i32 = 32;
 /// Pixels from plot centre to full deflection.
 const TRAVEL: i32 = PLOT_SIZE as i32 / 2 - 5;
 const TRAIL_LEN: usize = 64;
+const _: () = assert!(TRAIL_LEN <= u8::MAX as usize);
 /// Trail lifetime in 1ms stick samples.
 const TRAIL_MS: u32 = 600;
 /// A 1kHz sample only becomes a trail point once it is this far (in plot
@@ -75,14 +76,21 @@ pub fn ink_nozzles(trails: &[Trail; 2]) -> [(f32, f32); 2] {
 struct TrailPoint {
     x: i8,
     y: i8,
-    sequence: u32,
+    // Byte storage removes two alignment bytes per point; clock stays full u32.
+    sequence: [u8; 4],
+}
+
+impl TrailPoint {
+    fn sequence(self) -> u32 {
+        u32::from_le_bytes(self.sequence)
+    }
 }
 
 /// One stick's recent path, in pixel offsets from its plot centre.
 pub struct Trail {
     points: [TrailPoint; TRAIL_LEN],
-    newest: usize,
-    len: usize,
+    newest: u8,
+    len: u8,
     position: (i8, i8),
     /// Sequence of the newest sample; the fade clock.
     now: u32,
@@ -94,7 +102,7 @@ impl Trail {
             points: [TrailPoint {
                 x: 0,
                 y: 0,
-                sequence: 0,
+                sequence: [0; 4],
             }; TRAIL_LEN],
             newest: 0,
             len: 0,
@@ -109,18 +117,18 @@ impl Trail {
         self.now = sequence;
         let to_px = |value: i16| (i32::from(value) * TRAVEL / i32::from(i16::MAX)) as i8;
         let position = (to_px(x), to_px(y));
-        let newest = self.points[self.newest];
+        let newest = self.points[usize::from(self.newest)];
         let far_enough = (position.0 - newest.x).abs() >= TRAIL_STEP_PX
             || (position.1 - newest.y).abs() >= TRAIL_STEP_PX;
         let added = self.len == 0 || far_enough;
         if added {
-            self.newest = (self.newest + 1) % TRAIL_LEN;
-            self.points[self.newest] = TrailPoint {
+            self.newest = ((usize::from(self.newest) + 1) % TRAIL_LEN) as u8;
+            self.points[usize::from(self.newest)] = TrailPoint {
                 x: position.0,
                 y: position.1,
-                sequence,
+                sequence: sequence.to_le_bytes(),
             };
-            self.len = (self.len + 1).min(TRAIL_LEN);
+            self.len = (usize::from(self.len) + 1).min(TRAIL_LEN) as u8;
         }
         let moved = position != self.position;
         self.position = position;
@@ -129,15 +137,15 @@ impl Trail {
 
     /// True while any segment is still fading out.
     pub fn is_fading(&self) -> bool {
-        self.len >= 2 && self.now.wrapping_sub(self.point(1).sequence) < TRAIL_MS
+        self.len >= 2 && self.now.wrapping_sub(self.point(1).sequence()) < TRAIL_MS
     }
 
     /// Lowest and highest y offset of the dot and every point still drawn.
     fn y_extent(&self) -> (i8, i8) {
         let (mut low, mut high) = (self.position.1, self.position.1);
-        for age in 0..self.len {
+        for age in 0..usize::from(self.len) {
             let point = self.point(age);
-            if age > 0 && self.now.wrapping_sub(point.sequence) >= TRAIL_MS {
+            if age > 0 && self.now.wrapping_sub(point.sequence()) >= TRAIL_MS {
                 break;
             }
             low = low.min(point.y);
@@ -148,7 +156,7 @@ impl Trail {
 
     /// `age` 0 is the newest point.
     fn point(&self, age: usize) -> TrailPoint {
-        self.points[(self.newest + TRAIL_LEN - age) % TRAIL_LEN]
+        self.points[(usize::from(self.newest) + TRAIL_LEN - age) % TRAIL_LEN]
     }
 }
 
@@ -286,9 +294,9 @@ fn draw_plot<BUF>(
     let point = |px: i8, py: i8| Point::new(center_x + i32::from(px), center_y - i32::from(py));
 
     let height = display.height() as i32;
-    for age in 1..trail.len {
+    for age in 1..usize::from(trail.len) {
         let older = trail.point(age);
-        let elapsed = trail.now.wrapping_sub(older.sequence);
+        let elapsed = trail.now.wrapping_sub(older.sequence());
         if elapsed >= TRAIL_MS {
             break;
         }
@@ -427,6 +435,39 @@ mod tests {
 
     const WIDTH: usize = 240;
     const STRIP: usize = 32;
+
+    #[test]
+    fn compact_trail_keeps_full_sequences_across_ring_and_clock_wraps() {
+        assert_eq!(core::mem::size_of::<TrailPoint>(), 6);
+        assert_eq!(core::mem::size_of::<Trail>(), 392);
+        for start in [0u32, 0x7fff_ff00, 0xffff_ff00] {
+            let mut trail = Trail::new();
+            for frame in 0..TRAIL_LEN * 3 {
+                let sequence = start.wrapping_add(frame as u32 * 7);
+                let x = if frame % 2 == 0 { i16::MAX } else { -i16::MAX };
+                assert!(trail.push(sequence, x, 0));
+                assert_eq!(usize::from(trail.len), (frame + 1).min(TRAIL_LEN));
+                for age in 0..usize::from(trail.len) {
+                    let point = trail.point(age);
+                    let source = frame - age;
+                    assert_eq!(point.sequence(), start.wrapping_add(source as u32 * 7));
+                    assert_eq!(
+                        point.x,
+                        if source % 2 == 0 {
+                            TRAVEL as i8
+                        } else {
+                            -TRAVEL as i8
+                        }
+                    );
+                    assert_eq!(point.y, 0);
+                }
+            }
+            assert!(trail.is_fading());
+            assert!(!trail.push(trail.now.wrapping_add(TRAIL_MS + 1), -i16::MAX, 0));
+            assert!(!trail.is_fading());
+            assert_eq!(trail.y_extent(), (0, 0));
+        }
+    }
 
     #[test]
     fn outline_matches_rounded_rectangle_in_every_strip() {
