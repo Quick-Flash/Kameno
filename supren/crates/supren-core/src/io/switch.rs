@@ -5,11 +5,13 @@
 use crate::io::radio_io::InputHelper;
 use crate::io::{ThreePosSwitchConfig, TwoPosSwitchConfig};
 use crate::{ThreePosSwitchPosition, TwoPosSwitchPosition};
+use supren_no_panic::no_panic;
 
 pub struct TwoPositionSwitch;
 
 impl TwoPositionSwitch {
     #[inline]
+    #[no_panic]
     pub fn decode(io: u32, cfg: &TwoPosSwitchConfig) -> TwoPosSwitchPosition {
         if InputHelper::apply_active(io, &cfg.pin) {
             TwoPosSwitchPosition::High
@@ -23,6 +25,7 @@ pub struct ThreePositionSwitch;
 
 impl ThreePositionSwitch {
     #[inline]
+    #[no_panic]
     pub fn decode(io: u32, cfg: &ThreePosSwitchConfig) -> ThreePosSwitchPosition {
         let active_high = InputHelper::apply_active(io, &cfg.high);
         let active_low = InputHelper::apply_active(io, &cfg.low);

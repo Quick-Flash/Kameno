@@ -5,6 +5,7 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
+supren-no-panic = { path = "../supren-no-panic" }
 serde = { workspace = true }
 libm = "0.2"
 supren-math = { path = "../supren-math" }

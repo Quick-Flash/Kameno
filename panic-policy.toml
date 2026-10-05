@@ -1,0 +1,15 @@
+# Panic-safety policy coverage for firmware sources (`cargo xtask no-panic`).
+#
+# Each entry maps a file or directory (relative to repo root) to "checked" or
+# "unchecked". Longest matching path wins, so directories cover everything
+# beneath them, including files added later.
+#
+# In checked paths, every function needs exactly one of:
+#     #[no_panic]                                   proven against firmware ELF
+#     #[panic_unproven(reason = "...")]             documented, unproven debt
+#
+# Migration: opt paths in one at a time. Once most code is covered, flip
+# "supren" to "checked" and list only remaining holdouts as "unchecked".
+
+"supren" = "unchecked"
+"supren/crates/supren-core/src/io/switch.rs" = "checked"

@@ -12,6 +12,7 @@ members = [
     "supren/crates/supren-settings-macros",
     "supren/crates/supren-games-macros",
     "supren/crates/render-engine",
+    "supren/crates/supren-no-panic",
     "supren-build",
     "supren-gui",
     "supren-gui/wav-header",
@@ -80,6 +81,13 @@ panic = "immediate-abort"
 # probe-rs to decode defmt RTT metadata and produce useful backtraces.
 # Production UF2 builds continue using stripped `release` profile above.
 [profile.probe-release]
+inherits = "release"
+debug = 2
+strip = false
+
+# Release codegen plus DWARF for `cargo xtask no-panic`. Separate from
+# probe-release so alternating with probe runs does not rebuild every time.
+[profile.panic-check]
 inherits = "release"
 debug = 2
 strip = false

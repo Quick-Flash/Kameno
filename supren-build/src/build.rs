@@ -187,13 +187,11 @@ pub fn build_diagnostics_usb(project_root: &Path) -> Result<(), DynError> {
     )
 }
 
-fn build_with_options(
-    project_root: &Path,
-    release: bool,
+fn firmware_features(
     features: &str,
     transport: &str,
     diagnostics: bool,
-) -> Result<(), DynError> {
+) -> Result<String, DynError> {
     let features = match transport {
         "defmt-over-usb" if !features.contains("defmt-over-usb") => {
             format!("{},defmt-over-usb", features)
@@ -203,8 +201,53 @@ fn build_with_options(
         }
         _ => features.to_string(),
     };
+    diagnostic_features(&features, diagnostics)
+}
 
-    let features = diagnostic_features(&features, diagnostics)?;
+/// Build firmware exactly as `build(.., release = true, ..)` would, honoring
+/// SUPREN_DEFMT_TRANSPORT and SUPREN_DIAGNOSTICS, but in `panic-check`
+/// profile: release codegen with DWARF retained. Returns ELF path.
+pub fn build_panic_check_elf(
+    project_root: &Path,
+    features: &str,
+) -> Result<std::path::PathBuf, DynError> {
+    let transport = std::env::var("SUPREN_DEFMT_TRANSPORT").unwrap_or_default();
+    let features = firmware_features(features, &transport, diagnostics_enabled())?;
+    let env_vars: &[(&str, &str)] = if transport.is_empty() { &[] } else { DEFMT_ENV };
+    run_command(
+        "cargo",
+        [
+            "build",
+            "-Z",
+            "build-std=core",
+            "-p",
+            "supren",
+            "--target",
+            TARGET_TRIPLE,
+            "--no-default-features",
+            "--features",
+            &features,
+            "--profile",
+            "panic-check",
+        ],
+        project_root,
+        env_vars,
+    )?;
+    Ok(project_root
+        .join("target")
+        .join(TARGET_TRIPLE)
+        .join("panic-check")
+        .join("supren"))
+}
+
+fn build_with_options(
+    project_root: &Path,
+    release: bool,
+    features: &str,
+    transport: &str,
+    diagnostics: bool,
+) -> Result<(), DynError> {
+    let features = firmware_features(features, transport, diagnostics)?;
 
     let mut build_args = vec![
         "build".to_string(),
@@ -303,15 +346,9 @@ pub fn run_diagnostics(project_root: &Path) -> Result<(), DynError> {
     run_probe_with_options(project_root, true, true)
 }
 
-fn run_probe_with_options(
-    project_root: &Path,
-    release: bool,
-    diagnostics: bool,
-) -> Result<(), DynError> {
-    require_probe_rs_031(project_root)?;
-
-    let mut run_args = vec![
-        "run".to_string(),
+fn probe_args(command: &str, release: bool, diagnostics: bool) -> Result<Vec<String>, DynError> {
+    let mut args = vec![
+        command.to_string(),
         "-Z".to_string(),
         "build-std=core".to_string(),
         "-p".to_string(),
@@ -323,21 +360,41 @@ fn run_probe_with_options(
         diagnostic_features("board-feather-rp2350,defmt-rtt-transport", diagnostics)?,
     ];
     if release {
-        run_args.push("--profile".to_string());
-        run_args.push("probe-release".to_string());
+        args.push("--profile".to_string());
+        args.push("probe-release".to_string());
     }
+    Ok(args)
+}
 
-    // Build separately so memory usage is visible before the long-running
-    // RTT session. Keep cargo run afterward to preserve the configured runner.
-    let mut build_args = run_args.clone();
-    build_args[0] = "build".to_string();
+/// Build probe firmware ELF (symbols + DWARF) and return its path. Release
+/// variant uses `probe-release`: same codegen as `release`, debug info kept.
+pub fn build_probe_elf(
+    project_root: &Path,
+    release: bool,
+    diagnostics: bool,
+) -> Result<std::path::PathBuf, DynError> {
+    let build_args = probe_args("build", release, diagnostics)?;
     run_command("cargo", build_args, project_root, DEFMT_ENV)?;
-    crate::analyze::analyze(project_root)?;
-    let elf_path = project_root
+    Ok(project_root
         .join("target")
         .join(TARGET_TRIPLE)
         .join(if release { "probe-release" } else { "debug" })
-        .join("supren");
+        .join("supren"))
+}
+
+fn run_probe_with_options(
+    project_root: &Path,
+    release: bool,
+    diagnostics: bool,
+) -> Result<(), DynError> {
+    require_probe_rs_031(project_root)?;
+
+    let run_args = probe_args("run", release, diagnostics)?;
+
+    // Build separately so memory usage is visible before the long-running
+    // RTT session. Keep cargo run afterward to preserve the configured runner.
+    let elf_path = build_probe_elf(project_root, release, diagnostics)?;
+    crate::analyze::analyze(project_root)?;
     report_stack_frames(&elf_path);
 
     // Same arguments/environment reuse the build above without recompiling.

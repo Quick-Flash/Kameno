@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use supren_build::{
     DynError, analyze, build, build_diagnostics, build_diagnostics_usb, build_gui, check_gui,
-    check_licenses, clean, clean_firmware, clippy, deploy, fmt, run_diagnostics, run_gui,
+    check_licenses, clean, clean_firmware, clippy, deploy, fmt, no_panic, run_diagnostics, run_gui,
     run_probe, stack_high_water, test,
 };
 
@@ -284,6 +284,11 @@ const TASKS: &[Task] = &[
         command: "check-licenses",
         label: "Check Licenses",
         handler: check_licenses,
+    },
+    Task {
+        command: "no-panic",
+        label: "Check #[no_panic] functions against firmware",
+        handler: no_panic,
     },
     Task {
         command: "pre-commit",

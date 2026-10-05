@@ -7072,6 +7072,7 @@ dependencies = [
  "static_cell",
  "supren-core",
  "supren-games",
+ "supren-no-panic",
  "supren-protocol",
  "supren-render",
  "supren-settings-macros",
@@ -7082,8 +7083,10 @@ dependencies = [
 name = "supren-build"
 version = "0.1.0"
 dependencies = [
+ "proc-macro2",
  "serialport",
  "supren-core",
+ "syn 2.0.118",
 ]
 
 [[package]]
@@ -7110,6 +7113,7 @@ dependencies = [
  "static_cell",
  "supren-games",
  "supren-math",
+ "supren-no-panic",
  "supren-protocol",
  "supren-render",
  "supren-settings-macros",
@@ -7130,6 +7134,7 @@ dependencies = [
  "serde",
  "supren-games-macros",
  "supren-math",
+ "supren-no-panic",
  "supren-render",
 ]
 
@@ -7164,6 +7169,10 @@ dependencies = [
 
 [[package]]
 name = "supren-math"
+version = "0.1.0"
+
+[[package]]
+name = "supren-no-panic"
 version = "0.1.0"
 
 [[package]]

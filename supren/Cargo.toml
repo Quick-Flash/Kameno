@@ -12,6 +12,7 @@ defmt-over-usb = []
 diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode"]
 
 [dependencies]
+supren-no-panic = { path = "crates/supren-no-panic" }
 supren-core = { path = "crates/supren-core" }
 supren-games = { path = "crates/games" }
 supren-render = { path = "crates/render-engine" }
