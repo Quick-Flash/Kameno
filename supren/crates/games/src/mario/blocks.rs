@@ -1840,17 +1840,25 @@ impl Blocks {
                     if actor.id == 28 {
                         actor.x = actor.center_x()
                             + i32::from(actor.group_index()) * i32::from(actor.xv()) * 8 * ONE;
+                        // Source keeps player at g[1], ahead of every actor. When
+                        // culling removes group 0, group 1 at index 0 reads
+                        // player as its partner (port index -1).
                         let partner_index = index
-                            .checked_add_signed(1 - 2 * isize::from(actor.group_index()))
-                            .ok_or(BlockError::MissingScalePartner)?;
-                        let partner = self
-                            .actors
-                            .get(partner_index)
-                            .ok_or(BlockError::MissingScalePartner)?;
+                            .checked_add_signed(1 - 2 * isize::from(actor.group_index()));
+                        let (partner_y, partner_gravity, partner_loaded) = match partner_index {
+                            Some(partner_index) => {
+                                let partner = self
+                                    .actors
+                                    .get(partner_index)
+                                    .ok_or(BlockError::MissingScalePartner)?;
+                                (partner.y, partner.gravity(), partner.loaded())
+                            }
+                            None => (player.y, player.gravity, false),
+                        };
                         if actor.y > actor.origin_y() + 68 * ONE
-                            || partner.y > actor.origin_y() + 68 * ONE
+                            || partner_y > actor.origin_y() + 68 * ONE
                         {
-                            if actor.gravity() + partner.gravity() == 0 {
+                            if actor.gravity() + partner_gravity == 0 {
                                 self.score_points(7)?;
                                 self.spawn(
                                     43,
@@ -1865,11 +1873,18 @@ impl Blocks {
                             actor.dy = actor.dy.abs();
                         } else {
                             if actor.loaded() {
-                                let mut partner = self.actors.at(partner_index);
-                                partner.dy = -actor.dy;
-                                partner.y = (actor.origin_y() + 36 * ONE) * 2 - actor.y;
-                                self.actors.set(partner_index, partner);
-                            } else if !partner.loaded() {
+                                let dy = -actor.dy;
+                                let y = (actor.origin_y() + 36 * ONE) * 2 - actor.y;
+                                if let Some(partner_index) = partner_index {
+                                    let mut partner = self.actors.at(partner_index);
+                                    partner.dy = dy;
+                                    partner.y = y;
+                                    self.actors.set(partner_index, partner);
+                                } else {
+                                    player.dy = dy;
+                                    player.y = y;
+                                }
+                            } else if !partner_loaded {
                                 actor.dy = multiply(actor.dy, decimal(9, 10));
                             }
                             actor.set_rope_y(actor.y);

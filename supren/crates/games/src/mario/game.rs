@@ -2846,6 +2846,28 @@ mod tests {
     }
 
     #[test]
+    fn culled_scale_half_at_list_front_reads_player_as_partner() {
+        // Source g[1] is player. Lone group-1 scale at index 0 pairs with it.
+        let mut game = MarioGame::new(0, 0).unwrap();
+        game.scene = Scene::Level;
+        game.level = Level::new();
+        game.level.kind = 1;
+        game.level.width_tiles = 480;
+        game.camera = 12 * ONE;
+        game.player = Player::new(72, 72);
+        game.player.y = 130 * ONE;
+        game.blocks.spawn(28, 120 * ONE, 104 * ONE).unwrap();
+        let scale = game.blocks.actors.regular_mut(0);
+        scale.set_center_x(72 * ONE);
+        scale.set_origin_y(56 * ONE);
+        scale.set_xv(6);
+        scale.set_group_index(1);
+        game.step().unwrap();
+        // Player below origin + 68 drops scale, as partner below would.
+        assert_eq!(game.blocks.actors.at(0).gravity(), ONE);
+    }
+
+    #[test]
     fn platform_carry_jumps_and_departures_match_original_lua() {
         let mut reference = include_str!("data/platform_carry_reference.csv")
             .lines()
