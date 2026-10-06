@@ -6,9 +6,9 @@ use crate::ButtonAction;
 use crate::io::InputConfig;
 use crate::io::detector::DoubleTapDetector;
 use crate::io::radio_io::InputHelper;
+use crate::time::InstantExt;
 use embassy_time::{Duration, Instant};
 use supren_no_panic::no_panic;
-use crate::time::InstantExt;
 
 const HELD_TIME: Duration = Duration::from_millis(250);
 const REPEAT_DELAY: Duration = Duration::from_millis(100);

@@ -22,7 +22,7 @@ cargo xtask clippy                  # Lint (embedded + xtask, -D warnings)
 cargo xtask fmt                     # cargo fmt
 cargo xtask test                    # Run tests (supren-core + supren-protocol only)
 cargo xtask check-licenses          # Verify MPL-2.0 headers on all files
-cargo xtask pre-commit              # Full check: fmt + clippy + test + clean builds + licenses
+cargo xtask pre-commit              # Full check: fmt + clippy + test + clean builds + no-panic + licenses
 cargo xtask clean                   # Remove target/, supren.uf2, memory.map
 ```
 

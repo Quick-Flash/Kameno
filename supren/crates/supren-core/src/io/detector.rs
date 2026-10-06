@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::time::InstantExt;
 use embassy_time::{Duration, Instant};
 use supren_no_panic::no_panic;
-use crate::time::InstantExt;
 
 const TAP_WINDOW: Duration = Duration::from_millis(200);
 

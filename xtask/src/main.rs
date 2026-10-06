@@ -160,6 +160,7 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     clean_firmware(root)?;
     build(root, true, "board-feather-rp2350")?;
     analyze(root)?;
+    no_panic(root)?;
 
     // Clippy already typechecks GUI; pre-commit only needs a fast non-linking check here.
     check_gui(root)?;

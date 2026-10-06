@@ -1843,8 +1843,8 @@ impl Blocks {
                         // Source keeps player at g[1], ahead of every actor. When
                         // culling removes group 0, group 1 at index 0 reads
                         // player as its partner (port index -1).
-                        let partner_index = index
-                            .checked_add_signed(1 - 2 * isize::from(actor.group_index()));
+                        let partner_index =
+                            index.checked_add_signed(1 - 2 * isize::from(actor.group_index()));
                         let (partner_y, partner_gravity, partner_loaded) = match partner_index {
                             Some(partner_index) => {
                                 let partner = self

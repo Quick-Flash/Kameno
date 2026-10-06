@@ -13,3 +13,4 @@
 
 "supren" = "unchecked"
 "supren/crates/supren-core/src/io" = "checked"
+"supren/crates/supren-core/src/audio_codec" = "checked"
