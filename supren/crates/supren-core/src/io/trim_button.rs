@@ -4,7 +4,9 @@
 
 use crate::io::radio_io::InputHelper;
 use crate::io::{InputConfig, TrimButtonAction};
+use crate::time::InstantExt;
 use embassy_time::{Duration, Instant};
+use supren_no_panic::no_panic;
 
 const HELD_TIME: Duration = Duration::from_millis(500);
 const REPEAT_DELAY: Duration = Duration::from_millis(100);
@@ -17,6 +19,7 @@ pub struct TrimButton {
 }
 
 impl TrimButton {
+    #[no_panic]
     pub fn new(now: Instant) -> TrimButton {
         TrimButton {
             press_start_time: now,
@@ -27,11 +30,13 @@ impl TrimButton {
     }
 
     #[inline]
+    #[no_panic]
     pub fn decode(io: u32, cfg: &InputConfig) -> bool {
         InputHelper::apply_active(io, cfg)
     }
 
     #[inline]
+    #[no_panic]
     pub fn update(&mut self, is_pressed: bool, now: Instant) -> TrimButtonAction {
         let mut action = TrimButtonAction::None;
 
@@ -45,14 +50,14 @@ impl TrimButton {
                 action = TrimButtonAction::Released;
             }
         } else {
-            let press_duration = now.duration_since(self.press_start_time);
+            let press_duration = now.wrapping_duration_since(self.press_start_time);
             if press_duration >= HELD_TIME {
                 if !self.held_triggered {
                     action = TrimButtonAction::Held;
                     self.held_triggered = true;
                     self.last_repeat_time = now;
                 } else {
-                    let time_since_repeat = now.duration_since(self.last_repeat_time);
+                    let time_since_repeat = now.wrapping_duration_since(self.last_repeat_time);
                     if time_since_repeat >= REPEAT_DELAY {
                         action = TrimButtonAction::HeldRepeating;
                         self.last_repeat_time = now;

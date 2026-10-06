@@ -7,6 +7,8 @@ use crate::io::InputConfig;
 use crate::io::detector::DoubleTapDetector;
 use crate::io::radio_io::InputHelper;
 use embassy_time::{Duration, Instant};
+use supren_no_panic::no_panic;
+use crate::time::InstantExt;
 
 const HELD_TIME: Duration = Duration::from_millis(250);
 const REPEAT_DELAY: Duration = Duration::from_millis(100);
@@ -22,6 +24,7 @@ pub struct Button {
 }
 
 impl Button {
+    #[no_panic]
     pub fn new(now: Instant) -> Button {
         Button {
             press_start_time: now,
@@ -34,17 +37,19 @@ impl Button {
     }
 
     #[inline]
+    #[no_panic]
     pub fn decode(io: u32, cfg: &InputConfig) -> bool {
         InputHelper::apply_active(io, cfg)
     }
 
     #[inline]
+    #[no_panic]
     pub fn update(&mut self, is_pressed: bool, now: Instant) -> ButtonAction {
         let mut action = ButtonAction::None;
 
         if self.is_pressed != is_pressed {
             if let Some(last_edge) = self.last_edge_time
-                && now.duration_since(last_edge) < DEBOUNCE_TIME
+                && now.wrapping_duration_since(last_edge) < DEBOUNCE_TIME
             {
                 return ButtonAction::None;
             }
@@ -65,6 +70,7 @@ impl Button {
     }
 
     #[inline]
+    #[no_panic]
     fn if_input_changed(&mut self, is_pressed: bool, now: Instant) -> ButtonAction {
         if is_pressed {
             self.press_start_time = now;
@@ -74,7 +80,7 @@ impl Button {
         } else {
             // Button released
             let mut action = ButtonAction::Released;
-            let press_duration = now.duration_since(self.press_start_time);
+            let press_duration = now.wrapping_duration_since(self.press_start_time);
 
             // Only detect taps if it was a quick press (not held)
             if press_duration < HELD_TIME {
@@ -89,9 +95,10 @@ impl Button {
     }
 
     #[inline]
+    #[no_panic]
     fn if_held_pressed(&mut self, now: Instant) -> ButtonAction {
         let mut action = ButtonAction::None;
-        let press_duration = now.duration_since(self.press_start_time);
+        let press_duration = now.wrapping_duration_since(self.press_start_time);
         if press_duration >= HELD_TIME {
             if !self.held_triggered {
                 action = ButtonAction::Held;
@@ -100,7 +107,7 @@ impl Button {
                 // Cancel any tap detection since this is a hold
                 self.tap_detector.cancel_waiting();
             } else {
-                let time_since_repeat = now.duration_since(self.last_repeat_time);
+                let time_since_repeat = now.wrapping_duration_since(self.last_repeat_time);
                 if time_since_repeat >= REPEAT_DELAY {
                     action = ButtonAction::HeldRepeating;
                     self.last_repeat_time = now;

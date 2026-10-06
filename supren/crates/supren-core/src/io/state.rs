@@ -5,6 +5,7 @@
 use crate::io::TrimButtonAction;
 use crate::io::actions::RawButtons;
 use crate::{ButtonAction, EncoderAction, ThreePosSwitchPosition, TwoPosSwitchPosition};
+use supren_no_panic::no_panic;
 
 #[derive(Copy, Clone)]
 pub struct UIControls {
@@ -39,6 +40,7 @@ pub struct UIControls {
 impl UIControls {
     /// Returns `true` if any button or encoder has a non-idle action this frame.
     /// Used to suppress `UI_CONTROLS` signals when nothing has actually happened.
+    #[no_panic]
     pub fn is_active(&self) -> bool {
         !matches!(self.left, ButtonAction::None)
             || !matches!(self.up, ButtonAction::None)
@@ -81,6 +83,7 @@ pub struct RadioIOState<const N2: usize, const N3: usize> {
 }
 
 impl<const N2: usize, const N3: usize> RadioIOState<N2, N3> {
+    #[no_panic]
     pub fn empty() -> RadioIOState<N2, N3> {
         RadioIOState {
             ui: UIControls {

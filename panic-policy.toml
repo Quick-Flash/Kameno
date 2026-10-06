@@ -12,4 +12,4 @@
 # "supren" to "checked" and list only remaining holdouts as "unchecked".
 
 "supren" = "unchecked"
-"supren/crates/supren-core/src/io/switch.rs" = "checked"
+"supren/crates/supren-core/src/io" = "checked"

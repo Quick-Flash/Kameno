@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::EncoderAction;
+use supren_no_panic::no_panic;
 
 #[derive(Default)]
 pub struct Encoder {
@@ -11,11 +12,13 @@ pub struct Encoder {
 }
 
 impl Encoder {
+    #[no_panic]
     pub fn new() -> Self {
         Self::default()
     }
 
     #[inline]
+    #[no_panic]
     pub fn update(&mut self, a: bool, b: bool) -> EncoderAction {
         let current = ((a as u8) << 1) | (b as u8);
         let last = self.last_state;

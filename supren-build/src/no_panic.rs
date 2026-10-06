@@ -10,8 +10,8 @@
 //!
 //! Proof: release firmware uses `panic = "immediate-abort"`, so every
 //! reachable panic (panic!, unwrap/expect, bounds check, division by zero)
-//! compiles to a trap instruction. Panic sites are traps reached by
-//! fallthrough plus branches whose target is a trap, plus calls into
+//! compiles to a trap instruction. Panic sites are function-entry traps,
+//! fallthrough to traps, branches whose target is a trap, plus calls into
 //! functions that may panic. A `#[no_panic]` function fails when any site
 //! lies inside its DWARF address ranges (every inlined copy and out-of-line
 //! body); `llvm-addr2line -i` chains are used only to explain sites.
@@ -626,7 +626,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 }
 
 struct Sites {
-    /// Branch into, or fallthrough to, a trap.
+    /// Entry trap, or branch into / fallthrough to a trap.
     direct: Vec<u64>,
     /// Call to a function that may panic, or an unresolvable indirect call,
     /// labelled with callee. Covers panics in non-inlined callees.
@@ -658,6 +658,10 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
     }
     let text = String::from_utf8_lossy(&output.stdout);
 
+    Ok(disassembly_sites(&text))
+}
+
+fn disassembly_sites(text: &str) -> Sites {
     // Symbols as (start address, name); instructions as (address, mnemonic,
     // operands, symbol index). None separates symbols so fallthrough never
     // crosses one.
@@ -707,18 +711,24 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
     let mut may_panic = vec![false; symbols.len()];
     // (call address, caller symbol, callee symbol or None for indirect)
     let mut edges: Vec<(u64, usize, Option<usize>)> = Vec::new();
-    for pair in instructions.windows(2) {
-        let Some((address, mnemonic, operands, symbol)) = pair[0] else {
+    for (index, instruction) in instructions.iter().enumerate() {
+        let Some((address, mnemonic, operands, symbol)) = *instruction else {
             continue;
         };
         if is_trap(mnemonic) {
+            // Entry traps have no predecessor inside their function. Count
+            // them directly, but leave unreachable alignment traps alone.
+            if address == symbols[symbol].0 {
+                direct.push(address);
+                may_panic[symbol] = true;
+            }
             continue;
         }
         let target = branch_target(mnemonic, operands);
         if target.is_some_and(|target| traps.contains(&target)) {
             direct.push(address);
             may_panic[symbol] = true;
-        } else if let Some((_, next, _, _)) = pair[1]
+        } else if let Some(Some((_, next, _, _))) = instructions.get(index + 1)
             && is_trap(next)
             && !ends_flow(mnemonic, operands)
         {
@@ -758,7 +768,7 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
         .collect();
     direct.sort_unstable();
     direct.dedup();
-    Ok(Sites { direct, calls })
+    Sites { direct, calls }
 }
 
 /// Call or jump through a register: target unknown statically.
@@ -849,9 +859,8 @@ type CodeRanges = HashMap<(String, usize), Vec<(u64, u64)>>;
 /// inlined copy) that refers back to that linkage name. Absent key means no
 /// code: a bare declaration or abstract DIE can outlive code LLVM deleted.
 fn code_ranges(elf: &Path, marked: &[&Function]) -> Result<CodeRanges, DynError> {
-    let mut result = CodeRanges::new();
     if marked.is_empty() {
-        return Ok(result);
+        return Ok(CodeRanges::new());
     }
     let names: HashSet<&str> = marked
         .iter()
@@ -865,6 +874,22 @@ fn code_ranges(elf: &Path, marked: &[&Function]) -> Result<CodeRanges, DynError>
         .arg(elf)
         .output()
         .map_err(|error| format!("llvm-dwarfdump: {error}"))?;
+    code_ranges_from_output(output, marked)
+}
+
+fn code_ranges_from_output(
+    output: std::process::Output,
+    marked: &[&Function],
+) -> Result<CodeRanges, DynError> {
+    if !output.status.success() {
+        return Err(format!(
+            "llvm-dwarfdump failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+        .into());
+    }
+    let mut result = CodeRanges::new();
     let text = String::from_utf8_lossy(&output.stdout);
 
     // Split into DIEs: each starts with an offset at column 0.
@@ -943,4 +968,50 @@ fn die_ranges(die: &[&str]) -> Vec<(u64, u64)> {
         }
     }
     ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_trap_is_reported_without_a_predecessor() {
+        let sites = disassembly_sites("10000000 <always_panics>:\n10000000: trap\n");
+        assert_eq!(sites.direct, [0x10000000]);
+    }
+
+    #[test]
+    fn entry_trap_propagates_to_callers() {
+        let sites = disassembly_sites(
+            "10000000 <always_panics>:\n10000000: udf #254\n\n\
+             10000002 <caller>:\n10000002: bl 0x10000000 <always_panics>\n\n\
+             10000006 <outer>:\n10000006: bl 0x10000002 <caller>\n",
+        );
+        assert_eq!(sites.direct, [0x10000000, 0x10000002]);
+        // A branch straight to the trap is itself a direct site.
+        assert_eq!(sites.calls.get(&0x10000006).unwrap(), "calls caller");
+    }
+
+    #[test]
+    fn alignment_trap_after_return_is_not_reported() {
+        let sites = disassembly_sites("10000000 <returns>:\n10000000: bx lr\n10000002: trap\n");
+        assert!(sites.all().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_dwarfdump_is_an_error_even_with_empty_stdout() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout: Vec::new(),
+            stderr: b"cannot read ELF".to_vec(),
+        };
+        let error = code_ranges_from_output(output, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("llvm-dwarfdump failed"));
+        assert!(error.contains("cannot read ELF"));
+    }
 }

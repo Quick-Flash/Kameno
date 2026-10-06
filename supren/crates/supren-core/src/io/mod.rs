@@ -9,6 +9,7 @@ mod detector;
 mod encoder;
 mod radio_io;
 mod state;
+mod stick;
 mod switch;
 mod trim_button;
 

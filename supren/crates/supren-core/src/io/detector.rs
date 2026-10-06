@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_time::{Duration, Instant};
+use supren_no_panic::no_panic;
+use crate::time::InstantExt;
 
 const TAP_WINDOW: Duration = Duration::from_millis(200);
 
@@ -12,6 +14,7 @@ pub struct DoubleTapDetector {
 }
 
 impl DoubleTapDetector {
+    #[no_panic]
     pub fn new(now: Instant) -> Self {
         DoubleTapDetector {
             last_release_time: now,
@@ -22,8 +25,9 @@ impl DoubleTapDetector {
     /// Call when a release event happens (button release, switch return to original)
     /// Returns: (is_double_tap)
     #[inline]
+    #[no_panic]
     pub fn on_release(&mut self, now: Instant) -> bool {
-        let time_since_last_release = now.duration_since(self.last_release_time);
+        let time_since_last_release = now.wrapping_duration_since(self.last_release_time);
 
         if self.waiting_for_second_tap && time_since_last_release < TAP_WINDOW {
             // This is the second tap - it's a double tap!
@@ -41,9 +45,10 @@ impl DoubleTapDetector {
     /// Call on timer updates to check if we should report a single tap
     /// Returns: is_single_tap
     #[inline]
+    #[no_panic]
     pub fn on_timer(&mut self, now: Instant) -> bool {
         if self.waiting_for_second_tap {
-            let time_since_last_release = now.duration_since(self.last_release_time);
+            let time_since_last_release = now.wrapping_duration_since(self.last_release_time);
             if time_since_last_release >= TAP_WINDOW {
                 self.waiting_for_second_tap = false;
                 return true;
@@ -53,6 +58,7 @@ impl DoubleTapDetector {
     }
 
     #[inline]
+    #[no_panic]
     pub fn cancel_waiting(&mut self) {
         self.waiting_for_second_tap = false;
     }

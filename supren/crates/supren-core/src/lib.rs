@@ -12,6 +12,7 @@ pub mod io;
 pub mod playback;
 pub mod settings;
 pub mod telemetry;
+pub mod time;
 pub mod ui;
 
 // Re-export key types

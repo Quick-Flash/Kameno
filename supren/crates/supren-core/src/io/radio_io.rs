@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_time::Instant;
+use supren_no_panic::no_panic;
 
 use crate::io::{EncoderConfig, ThreePosSwitchConfig, TwoPosSwitchConfig};
 use crate::{
@@ -24,6 +25,7 @@ pub struct RadioIO {
 }
 
 impl RadioIO {
+    #[no_panic]
     pub fn new(now: Instant) -> Self {
         RadioIO {
             ui_buttons: core::array::from_fn(|_| Button::new(now)),
@@ -34,6 +36,7 @@ impl RadioIO {
 
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
+    #[no_panic]
     pub fn update<const N2: usize, const N3: usize>(
         &mut self,
         config: &RadioIOConfig<N2, N3>,
@@ -137,12 +140,14 @@ pub struct InputHelper;
 
 impl InputHelper {
     #[inline]
+    #[no_panic]
     pub fn apply_active(io: u32, cfg: &InputConfig) -> bool {
         let bit = (io >> cfg.pin) & 1 != 0;
         cfg.active.is_active(bit)
     }
 
     #[inline]
+    #[no_panic]
     fn update_buttons<const N: usize>(
         buttons: &mut [Button; N],
         configs: &[InputConfig; N],
@@ -156,6 +161,7 @@ impl InputHelper {
     }
 
     #[inline]
+    #[no_panic]
     fn update_trim_buttons<const N: usize>(
         trims: &mut [TrimButton; N],
         configs: &[InputConfig; N],
@@ -169,6 +175,7 @@ impl InputHelper {
     }
 
     #[inline]
+    #[no_panic]
     fn update_encoder(
         encoder: &mut Encoder,
         config: &EncoderConfig,
@@ -180,6 +187,7 @@ impl InputHelper {
     }
 
     #[inline]
+    #[no_panic]
     fn update_two_pos_switches<const N: usize>(
         configs: &[TwoPosSwitchConfig; N],
         io: u32,
@@ -191,6 +199,7 @@ impl InputHelper {
     }
 
     #[inline]
+    #[no_panic]
     fn update_three_pos_switches<const N: usize>(
         configs: &[ThreePosSwitchConfig; N],
         io: u32,
