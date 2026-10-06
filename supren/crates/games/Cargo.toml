@@ -5,7 +5,6 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
-supren-no-panic = { path = "../supren-no-panic" }
 serde = { workspace = true }
 libm = "0.2"
 supren-math = { path = "../supren-math" }
@@ -13,7 +12,6 @@ embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
 multi-mono-font = { version = "0.5" }
 heapless = { workspace = true }
-enum-iterator = { version = "2.3" }
 # `postcard::experimental::max_size::MaxSize` + its derive: computes each
 # persisted game-data type's worst-case serialized size purely from its
 # field types, at compile time (see storage_size.rs) — no `alloc`/`std`

@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 pub type DynError = Box<dyn std::error::Error>;
 
-const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
+pub(crate) const TARGET_TRIPLE: &str = "thumbv8m.main-none-eabihf";
 /// Target for one synchronous function frame on either executor core.
 ///
 /// This is a progress target, not executor stack size. Async future storage
@@ -83,6 +83,31 @@ fn report_stack_frames(elf_path: &Path) {
     }
 }
 
+/// Like `run_command`, but captures output and shows it only on failure.
+pub fn run_command_quiet<I, S>(
+    program: &str,
+    args: I,
+    working_dir: &Path,
+    env_vars: &[(&str, &str)],
+) -> Result<(), DynError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let mut cmd = Command::new(program);
+    cmd.current_dir(working_dir).args(args);
+    for (key, value) in env_vars {
+        cmd.env(key, value);
+    }
+    let output = cmd.output()?;
+    if !output.status.success() {
+        eprintln!("{}", String::from_utf8_lossy(&output.stdout));
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        return Err(format!("Command `{program}` failed with status {:?}", output.status).into());
+    }
+    Ok(())
+}
+
 pub fn run_command<I, S>(
     program: &str,
     args: I,
@@ -132,6 +157,16 @@ where
 /// raised from defmt-rtt's 1 KB default because diagnostics builds use
 /// non-blocking RTT, which drops (and can corrupt) output once a full DIAG
 /// group outpaces the host's reads.
+/// Extra cargo args for the `no-panic` analysis builds. rustc merges functions
+/// with identical machine code and deletes the duplicates' debug info, so a
+/// `#[no_panic]` function identical to a panicking one would vanish from the
+/// analysis instead of failing it. `--config` appends to the target rustflags
+/// from `.cargo/config.toml`, keeping the linker arguments.
+const NO_MERGE_ARGS: &[&str] = &[
+    "--config",
+    r#"target."thumbv8m.main-none-eabihf".rustflags=["-Zmerge-functions=disabled"]"#,
+];
+
 const DEFMT_ENV: &[(&str, &str)] = &[("DEFMT_LOG", "info"), ("DEFMT_RTT_BUFFER_SIZE", "8192")];
 
 fn diagnostics_enabled() -> bool {
@@ -214,7 +249,7 @@ pub fn build_panic_check_elf(
     let transport = std::env::var("SUPREN_DEFMT_TRANSPORT").unwrap_or_default();
     let features = firmware_features(features, &transport, diagnostics_enabled())?;
     let env_vars: &[(&str, &str)] = if transport.is_empty() { &[] } else { DEFMT_ENV };
-    run_command(
+    run_command_quiet(
         "cargo",
         [
             "build",
@@ -229,7 +264,9 @@ pub fn build_panic_check_elf(
             &features,
             "--profile",
             "panic-check",
-        ],
+        ]
+        .into_iter()
+        .chain(NO_MERGE_ARGS.iter().copied()),
         project_root,
         env_vars,
     )?;
@@ -375,11 +412,88 @@ pub fn build_probe_elf(
 ) -> Result<std::path::PathBuf, DynError> {
     let build_args = probe_args("build", release, diagnostics)?;
     run_command("cargo", build_args, project_root, DEFMT_ENV)?;
+    Ok(probe_elf_path(project_root, release))
+}
+
+/// Checked-in ELF built from `supren-build/tests/fixtures/panic_fixture`.
+pub const PANIC_FIXTURE_ELF: &str = "supren-build/tests/fixtures/panic_fixture.elf";
+
+/// Build the `no-panic` detector fixture the way the firmware is built:
+/// `-Z build-std=core`, `panic = "immediate-abort"`, release codegen, function
+/// merging off, DWARF kept. Returns the ELF path. Tests need genuine
+/// immediate-abort codegen: prebuilt `core` panics through a handler instead
+/// of lowering to traps, which is not the shape the detector must recognize.
+pub fn build_panic_fixture(project_root: &Path) -> Result<std::path::PathBuf, DynError> {
+    let fixture = project_root.join("supren-build/tests/fixtures/panic_fixture");
+    let target_dir = project_root.join("target").join("panic_fixture");
+    // RUSTFLAGS replaces the firmware's flags from .cargo/config.toml, which
+    // would otherwise demand its linker scripts.
+    let rustflags = format!(
+        "-C linker=rust-lld -C linker-flavor=ld.lld -C link-arg=-Ttext=0x10000000 \
+         -C link-arg=--entry=_start -C link-arg=--gc-sections -C relocation-model=static \
+         -Zmerge-functions=disabled --remap-path-prefix={}=/panic_fixture",
+        fixture.display()
+    );
+    run_command_quiet(
+        "cargo",
+        [
+            "build",
+            "-Z",
+            "build-std=core",
+            "--target",
+            TARGET_TRIPLE,
+            "--release",
+            "--target-dir",
+            &target_dir.display().to_string(),
+        ],
+        &fixture,
+        &[("RUSTFLAGS", &rustflags)],
+    )?;
+    Ok(target_dir
+        .join(TARGET_TRIPLE)
+        .join("release")
+        .join("panic_fixture"))
+}
+
+/// Rebuild the checked-in detector fixture ELF. Run after editing the
+/// fixture source, then commit the result.
+pub fn regenerate_panic_fixture(project_root: &Path) -> Result<(), DynError> {
+    let built = build_panic_fixture(project_root)?;
+    let destination = project_root.join(PANIC_FIXTURE_ELF);
+    fs::copy(&built, &destination)?;
+    println!(
+        "✓ Wrote {} ({} bytes)",
+        destination.display(),
+        fs::metadata(&destination)?.len()
+    );
+    Ok(())
+}
+
+/// The `cargo xtask diagnostics` firmware (RTT logging, task diagnostics) in
+/// the `panic-check-diagnostics` profile, for `no-panic`. Returns ELF path.
+pub fn build_panic_check_diagnostics_elf(
+    project_root: &Path,
+) -> Result<std::path::PathBuf, DynError> {
+    let mut build_args = probe_args("build", false, true)?;
+    build_args.extend([
+        "--profile".to_string(),
+        "panic-check-diagnostics".to_string(),
+    ]);
+    build_args.extend(NO_MERGE_ARGS.iter().map(|arg| arg.to_string()));
+    run_command_quiet("cargo", build_args, project_root, DEFMT_ENV)?;
     Ok(project_root
         .join("target")
         .join(TARGET_TRIPLE)
-        .join(if release { "probe-release" } else { "debug" })
+        .join("panic-check-diagnostics")
         .join("supren"))
+}
+
+fn probe_elf_path(project_root: &Path, release: bool) -> std::path::PathBuf {
+    project_root
+        .join("target")
+        .join(TARGET_TRIPLE)
+        .join(if release { "probe-release" } else { "debug" })
+        .join("supren")
 }
 
 fn run_probe_with_options(

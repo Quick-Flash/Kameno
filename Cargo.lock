@@ -19,6 +19,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
+name = "addr2line"
+version = "0.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
+dependencies = [
+ "gimli 0.34.0",
+ "rustc-demangle",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -958,7 +968,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "117725a109d387c937a1533ce01b450cbde6b88abceea8473c4d7a85853cda3c"
 dependencies = [
  "lazy_static",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1455,7 +1465,7 @@ dependencies = [
  "defmt-json-schema",
  "defmt-parser",
  "dissimilar",
- "gimli",
+ "gimli 0.29.0",
  "log",
  "nom",
  "object 0.36.7",
@@ -2771,6 +2781,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40ecd4077b5ae9fd2e9e169b102c6c330d0605168eb0e8bf79952b256dbefffd"
 dependencies = [
  "fallible-iterator",
+ "stable_deref_trait",
+]
+
+[[package]]
+name = "gimli"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+dependencies = [
+ "fnv",
+ "hashbrown 0.17.1",
+ "indexmap",
  "stable_deref_trait",
 ]
 
@@ -6130,6 +6152,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustc-demangle"
+version = "0.1.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6183,7 +6211,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7054,10 +7082,8 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embedded-fatfs",
- "embedded-graphics",
  "embedded-hal-async",
  "embedded-hal-bus",
- "embedded-io-async 0.7.0",
  "embedded-partitions",
  "embedded-storage-async",
  "fixed",
@@ -7072,7 +7098,6 @@ dependencies = [
  "static_cell",
  "supren-core",
  "supren-games",
- "supren-no-panic",
  "supren-protocol",
  "supren-render",
  "supren-settings-macros",
@@ -7083,7 +7108,11 @@ dependencies = [
 name = "supren-build"
 version = "0.1.0"
 dependencies = [
+ "addr2line",
+ "gimli 0.34.0",
+ "object 0.40.0",
  "proc-macro2",
+ "serde_json",
  "serialport",
  "supren-core",
  "syn 2.0.118",
@@ -7095,6 +7124,7 @@ version = "0.1.0"
 dependencies = [
  "aligned",
  "critical-section",
+ "embassy-executor",
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
@@ -7103,7 +7133,6 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
- "enum-iterator",
  "heapless 0.9.3",
  "lcd-async",
  "matrix-gui",
@@ -7126,7 +7155,6 @@ version = "0.1.0"
 dependencies = [
  "embassy-time",
  "embedded-graphics",
- "enum-iterator",
  "heapless 0.9.3",
  "libm",
  "multi-mono-font",
@@ -7134,7 +7162,6 @@ dependencies = [
  "serde",
  "supren-games-macros",
  "supren-math",
- "supren-no-panic",
  "supren-render",
 ]
 
@@ -7151,7 +7178,6 @@ dependencies = [
 name = "supren-gui"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "defmt-decoder",
  "embassy-time",
  "gpui-ce",
@@ -7162,7 +7188,6 @@ dependencies = [
  "supren-build",
  "supren-protocol",
  "symphonia",
- "tokio",
  "ui",
  "wav-header",
 ]
@@ -7181,10 +7206,6 @@ version = "0.1.0"
 dependencies = [
  "cobs 0.2.3",
  "heapless 0.9.3",
- "memoffset",
- "paste",
- "postcard",
- "serde",
  "supren-settings-macros",
 ]
 
@@ -7202,7 +7223,6 @@ dependencies = [
 name = "supren-settings-macros"
 version = "0.1.0"
 dependencies = [
- "memoffset",
  "postcard",
  "proc-macro2",
  "quote",
@@ -7703,23 +7723,9 @@ dependencies = [
  "bytes",
  "libc",
  "mio 1.2.1",
- "parking_lot",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
- "tokio-macros",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "tokio-macros"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "385a6cb71ab9ab790c5fe8d67f1645e6c450a7ce006a33de03daa956cf70a496"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
 ]
 
 [[package]]

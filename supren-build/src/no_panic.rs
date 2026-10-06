@@ -10,26 +10,44 @@
 //!
 //! Proof: release firmware uses `panic = "immediate-abort"`, so every
 //! reachable panic (panic!, unwrap/expect, bounds check, division by zero)
-//! compiles to a trap instruction. Panic sites are function-entry traps,
-//! fallthrough to traps, branches whose target is a trap, plus calls into
-//! functions that may panic. A `#[no_panic]` function fails when any site
-//! lies inside its DWARF address ranges (every inlined copy and out-of-line
-//! body); `llvm-addr2line -i` chains are used only to explain sites.
+//! compiles to a trap instruction. Panic sites are:
+//! - function-entry traps;
+//! - traps reached by falling through. Thumb-2 predicates instructions, so a
+//!   bounds check is often `it ls; popls {r7, pc}; trap`: only unpredicated
+//!   returns and jumps stop fallthrough (see `ends_flow`);
+//! - branches (including predicated calls) whose target is a trap;
+//! - any trap in a function with a computed jump (`tbb`/`tbh`/`ldr pc`),
+//!   whose targets are in data;
+//! - calls into functions that may panic, and indirect calls (unverifiable).
 //!
-//! Two configurations must both pass: shipping release (same features/env
-//! as `build-release`, built in `panic-check` profile to retain DWARF) and
-//! the exact `cargo xtask diagnostics` build (probe-release, RTT logging,
-//! task diagnostics).
+//! A `#[no_panic]` function fails when any site lies inside its DWARF address
+//! ranges (every inlined copy and out-of-line body). DWARF is read in-process
+//! (`dwarf.rs`); only `llvm-objdump` is external. Inline chains are used only
+//! to explain sites. Arithmetic overflow is not a panic site: release builds
+//! have overflow checks off, matching shipped behavior.
+//!
+//! Two configurations must both pass: shipping release (same features/env as
+//! `build-release`, `panic-check` profile) and the `cargo xtask diagnostics`
+//! build (RTT logging, task diagnostics; `panic-check-diagnostics` profile).
+//! Both retain DWARF and disable function merging (`-Zmerge-functions`):
+//! rustc folds functions with identical machine code and deletes the
+//! duplicates' debug info, so a `#[no_panic]` function identical to a
+//! panicking one would otherwise read as "not in firmware" instead of failing.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Instant;
 
 use syn::visit::Visit;
 
-use crate::build::{DynError, build_panic_check_elf, build_probe_elf};
+use crate::build::{DynError, build_panic_check_diagnostics_elf, build_panic_check_elf};
+
+mod dwarf;
+#[cfg(test)]
+mod fixture_tests;
 
 /// Firmware source roots scanned for policy. Host-only crates (proc macros,
 /// tools) never reach firmware and are not scanned.
@@ -43,7 +61,6 @@ const SOURCE_ROOTS: &[&str] = &[
     "supren/crates/render-engine/src",
 ];
 const POLICY_FILE: &str = "panic-policy.toml";
-const SITES_SHOWN_PER_FUNCTION: usize = 10;
 const TOP_OFFENDERS: usize = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +82,15 @@ struct Function {
 }
 
 impl Function {
+    /// `Owner::name (file.rs:line)`: unambiguous enough, short enough to list.
+    fn short_label(&self) -> String {
+        let file = self.file.rsplit('/').next().unwrap_or(&self.file);
+        match &self.owner {
+            Some(owner) => format!("{owner}::{} ({file}:{})", self.name, self.line),
+            None => format!("{} ({file}:{})", self.name, self.line),
+        }
+    }
+
     fn label(&self) -> String {
         match &self.owner {
             Some(owner) => format!("{owner}::{} ({}:{})", self.name, self.file, self.line),
@@ -78,7 +104,98 @@ struct Frame {
     location: String,
 }
 
+const REQUIRED_TOOLS: &[&str] = &["llvm-objdump"];
+
+/// Locate an LLVM tool: `PATH` first, then the active rustup sysroot
+/// (`llvm-tools` component). Falls back to the bare name so spawn errors
+/// stay meaningful.
+fn find_tool(name: &str) -> Option<PathBuf> {
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(found) = std::env::split_paths(&path)
+            .map(|dir| dir.join(&exe))
+            .find(|candidate| candidate.is_file())
+    {
+        return Some(found);
+    }
+    let output = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    let sysroot = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    fs::read_dir(sysroot.join("lib").join("rustlib"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path().join("bin").join(&exe))
+        .find(|candidate| candidate.is_file())
+}
+
+fn tool(name: &str) -> PathBuf {
+    find_tool(name).unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// Fail before the multi-minute firmware builds if analysis tools are missing.
+fn require_tools() -> Result<(), DynError> {
+    let missing: Vec<&str> = REQUIRED_TOOLS
+        .iter()
+        .copied()
+        .filter(|name| find_tool(name).is_none())
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "missing {}
+  install with `rustup component add llvm-tools`, or put LLVM on PATH",
+        missing.join(", ")
+    )
+    .into())
+}
+
+/// Flags after `cargo xtask no-panic`.
+#[derive(Default)]
+struct Options {
+    /// Also list proven and absent functions, every failure location, full
+    /// names and the per-build panic-site leaders.
+    verbose: bool,
+    /// List `#[panic_unproven]` functions that now look provable.
+    upgrades: bool,
+}
+
+impl Options {
+    fn from_args(args: &[String]) -> Result<Self, DynError> {
+        let mut options = Self::default();
+        for arg in args {
+            match arg.as_str() {
+                "-v" | "--verbose" => options.verbose = true,
+                "--upgrades" => options.upgrades = true,
+                other => {
+                    return Err(format!(
+                        "unknown no-panic option `{other}` (options: --verbose, --upgrades)"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(options)
+    }
+
+    /// Options come from `cargo xtask no-panic [flags]`; any other entry
+    /// point (menu, pre-commit) uses defaults.
+    fn from_env() -> Result<Self, DynError> {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        match args.split_first() {
+            Some((command, flags)) if command == "no-panic" => Self::from_args(flags),
+            _ => Ok(Self::default()),
+        }
+    }
+}
+
+type ElfBuild<'a> = Box<dyn Fn() -> Result<PathBuf, DynError> + 'a>;
+
 pub fn no_panic(project_root: &Path) -> Result<(), DynError> {
+    let options = Options::from_env()?;
+    require_tools()?;
     let rules = load_policy(project_root)?;
     let scan = scan_sources(project_root, &rules)?;
 
@@ -125,43 +242,55 @@ pub fn no_panic(project_root: &Path) -> Result<(), DynError> {
         .filter(|function| function.policy != Policy::Missing)
         .collect();
     // Shipping build, plus exact `cargo xtask diagnostics` build (RTT
-    // logging + task diagnostics). A function must pass both. Build both
-    // first so cargo output does not interleave with reports.
-    let configs = [
+    // logging + task diagnostics). A function must pass both.
+    let configs: [(&'static str, ElfBuild); 2] = [
         (
             "release (shipping)",
-            build_panic_check_elf(project_root, "board-feather-rp2350")?,
+            Box::new(|| build_panic_check_elf(project_root, "board-feather-rp2350")),
         ),
         (
             "diagnostics (cargo xtask diagnostics)",
-            build_probe_elf(project_root, true, true)?,
+            Box::new(|| build_panic_check_diagnostics_elf(project_root)),
         ),
     ];
-    let mut failed = 0;
-    // Unproven functions present and clean in every configuration.
-    let mut upgradable = vec![true; annotated.len()];
-    for (index, (name, elf)) in configs.iter().enumerate() {
-        let report = check_config(name, elf, &annotated, project_root, index == 0)?;
-        failed += report.failed;
-        for (upgrade, clean) in upgradable.iter_mut().zip(report.clean) {
-            *upgrade &= clean;
-        }
+    let mut reports = Vec::new();
+    for (name, build) in configs {
+        let started = Instant::now();
+        print!("building {name}... ");
+        std::io::stdout().flush()?;
+        let elf = build().inspect_err(|_| println!("failed"))?;
+        println!("{}s", started.elapsed().as_secs());
+        reports.push(check_config(name, &elf, &annotated, project_root)?);
     }
-    let upgradable: Vec<&&Function> = annotated
+
+    // Unproven functions present and clean in every configuration.
+    let upgradable: Vec<&Function> = annotated
         .iter()
-        .zip(&upgradable)
-        .filter(|(function, clean)| **clean && function.policy == Policy::Unproven)
-        .map(|(function, _)| function)
+        .enumerate()
+        .filter(|(index, function)| {
+            function.policy == Policy::Unproven && reports.iter().all(|report| report.clean[*index])
+        })
+        .map(|(_, function)| *function)
         .collect();
+
+    println!();
+    for report in &reports {
+        report.print_summary(&options);
+    }
+    let failed = print_failures(&reports, &options);
     if !upgradable.is_empty() {
-        println!(
-            "\n#[panic_unproven] functions with no panic sites in any configuration \
-             (candidates for #[no_panic]):"
-        );
-        for function in upgradable {
+        if options.upgrades {
             println!(
-                "  ↑ {} ({}:{})",
-                function.name, function.file, function.line
+                "\n#[panic_unproven] functions with no panic sites in any configuration \
+                 (candidates for #[no_panic]):"
+            );
+            for function in &upgradable {
+                println!("  ↑ {}", function.label());
+            }
+        } else {
+            println!(
+                "\n{} #[panic_unproven] function(s) look provable (--upgrades lists them)",
+                upgradable.len()
             );
         }
     }
@@ -189,36 +318,62 @@ pub fn no_panic(project_root: &Path) -> Result<(), DynError> {
     println!("  #[panic_unproven] {:>5}", count(Policy::Unproven));
 
     if failed != 0 {
-        return Err(format!("{failed} #[no_panic] failure(s) across configurations").into());
+        return Err(format!("{failed} #[no_panic] function(s) can panic").into());
     }
     Ok(())
 }
 
+/// One source line that can panic, as seen from one `#[no_panic]` function.
+struct SiteGroup {
+    /// `file:line`, plus `(calls callee)` for calls into code that may panic.
+    location: String,
+    count: usize,
+    /// Inline chain from the panic up to the marked function.
+    chain: Vec<String>,
+}
+
+struct FailedFunction {
+    label: String,
+    sites: Vec<SiteGroup>,
+}
+
 struct ConfigReport {
-    failed: usize,
+    name: &'static str,
+    panic_sites: usize,
+    calls: usize,
+    /// Marked `#[no_panic]` functions with code and no panic sites.
+    proven: Vec<String>,
+    /// Marked `#[no_panic]` functions with no code in this firmware.
+    absent: Vec<String>,
+    failed: Vec<FailedFunction>,
+    /// Most panic sites by compiled function.
+    offenders: Vec<(String, usize)>,
     /// Per annotated function: compiled into this firmware with no panic sites.
     clean: Vec<bool>,
 }
 
 fn check_config(
-    name: &str,
+    name: &'static str,
     elf: &Path,
     annotated: &[&Function],
     project_root: &Path,
-    show_offenders: bool,
 ) -> Result<ConfigReport, DynError> {
     let sites = panic_sites(elf)?;
-    let chains = inline_chains(elf, &sites.all())?;
-    let ranges = code_ranges(elf, annotated)?;
+    let debug = dwarf::DebugInfo::load(elf)?;
+    let chains = debug.inline_chains(&sites.all());
+    let ranges = debug.code_ranges(annotated)?;
     let all_sites = sites.all();
 
-    println!(
-        "\n== {name}: {} panic sites, {} calls into code that may panic",
-        sites.direct.len(),
-        sites.calls.len()
-    );
-    let mut failed = 0;
-    let mut clean = Vec::with_capacity(annotated.len());
+    let mut report = ConfigReport {
+        name,
+        panic_sites: sites.direct.len(),
+        calls: sites.calls.len(),
+        proven: Vec::new(),
+        absent: Vec::new(),
+        failed: Vec::new(),
+        offenders: Vec::new(),
+        clean: Vec::with_capacity(annotated.len()),
+    };
     for function in annotated {
         // Match by the function's own DWARF address ranges (every inlined
         // copy and out-of-line body), not by addr2line chains: line tables
@@ -236,50 +391,239 @@ fn check_config(
             })
             .map(|site| (*site, chains.get(site).map_or(&[][..], Vec::as_slice)))
             .collect();
-        clean.push(hits.is_empty() && in_firmware);
+        report.clean.push(hits.is_empty() && in_firmware);
         if function.policy != Policy::NoPanic {
             continue;
         }
-        let label = function.label();
         if !hits.is_empty() {
-            failed += 1;
-            println!("  ✗ {label}: {} panic sites", hits.len());
-            print_sites(&hits, &sites.calls, function, project_root);
+            report.failed.push(FailedFunction {
+                label: function.short_label(),
+                sites: group_sites(&hits, &sites.calls, function, project_root),
+            });
         } else if in_firmware {
-            println!("  ✓ {label}");
+            report.proven.push(function.label());
         } else {
-            println!("  - {label}: no code in firmware (unused, or folded away when inlined)");
+            report.absent.push(function.label());
         }
     }
 
-    if show_offenders {
-        let mut offenders: HashMap<&str, usize> = HashMap::new();
-        for chain in sites.direct.iter().filter_map(|site| chains.get(site)) {
-            if let Some(outer) = chain.last() {
-                *offenders.entry(outer.function.as_str()).or_default() += 1;
-            }
-        }
-        let mut offenders: Vec<_> = offenders.into_iter().collect();
-        offenders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        println!("  Most panic sites by compiled function:");
-        for (function, count) in offenders.iter().take(TOP_OFFENDERS) {
-            println!("    {count:>5}  {function}");
+    // No marked function found at all is the signature of broken DWARF
+    // matching, not of a clean codebase: a silent pass would be a false one.
+    if report.proven.is_empty() && report.failed.is_empty() && !report.absent.is_empty() {
+        return Err(format!(
+            "{name}: none of the {} #[no_panic] functions were found in the firmware's debug \
+             info; refusing to report a pass",
+            report.absent.len()
+        )
+        .into());
+    }
+
+    let mut offenders: HashMap<&str, usize> = HashMap::new();
+    for chain in sites.direct.iter().filter_map(|site| chains.get(site)) {
+        if let Some(outer) = chain.last() {
+            *offenders.entry(outer.function.as_str()).or_default() += 1;
         }
     }
-    Ok(ConfigReport { failed, clean })
+    report.offenders = offenders
+        .into_iter()
+        .map(|(function, count)| (function.to_string(), count))
+        .collect();
+    report
+        .offenders
+        .sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    report.offenders.truncate(TOP_OFFENDERS);
+    Ok(report)
 }
 
-fn print_sites(
+impl ConfigReport {
+    fn print_summary(&self, options: &Options) {
+        let mark = if self.failed.is_empty() { "✓" } else { "✗" };
+        println!(
+            "{mark} {}: {} proven, {} failing, {} not in firmware \
+             (firmware-wide: {} panic sites, {} calls into code that may panic)",
+            self.name,
+            self.proven.len(),
+            self.failed.len(),
+            self.absent.len(),
+            self.panic_sites,
+            self.calls
+        );
+        if !options.verbose {
+            return;
+        }
+        for label in &self.proven {
+            println!("    ✓ {label}");
+        }
+        for label in &self.absent {
+            println!("    - {label}: no code (unused, or folded away when inlined)");
+        }
+        println!("    Most panic sites by compiled function:");
+        for (function, count) in &self.offenders {
+            println!("      {count:>5}  {}", display_name(function, options));
+        }
+    }
+}
+
+/// Source-line panics across all configurations and failing functions.
+/// One bad line usually breaks every function that inlines it, so reporting
+/// by line shows the thing to fix once.
+#[derive(Default)]
+struct RootCause {
+    sites: usize,
+    functions: BTreeSet<String>,
+    configs: BTreeSet<&'static str>,
+    /// Shortest chain seen: closest to the panic itself.
+    chain: Vec<String>,
+}
+
+const CAUSES_SHOWN: usize = 15;
+
+/// Print failures grouped by source line; returns the number of distinct
+/// failing functions.
+fn print_failures(reports: &[ConfigReport], options: &Options) -> usize {
+    let mut causes: BTreeMap<&str, RootCause> = BTreeMap::new();
+    let mut failing: BTreeSet<&str> = BTreeSet::new();
+    for report in reports {
+        for function in &report.failed {
+            failing.insert(&function.label);
+            for site in &function.sites {
+                let cause = causes.entry(&site.location).or_default();
+                cause.sites = cause.sites.max(site.count);
+                cause.functions.insert(function.label.clone());
+                cause.configs.insert(report.name);
+                if cause.chain.is_empty() || site.chain.len() < cause.chain.len() {
+                    cause.chain = site.chain.clone();
+                }
+            }
+        }
+    }
+    if causes.is_empty() {
+        return 0;
+    }
+    let mut causes: Vec<_> = causes.into_iter().collect();
+    causes.sort_by(|a, b| {
+        b.1.functions
+            .len()
+            .cmp(&a.1.functions.len())
+            .then(a.0.cmp(b.0))
+    });
+    println!(
+        "\n{} #[no_panic] function(s) can panic, from {} source location(s):",
+        failing.len(),
+        causes.len()
+    );
+    let shown = if options.verbose {
+        causes.len()
+    } else {
+        CAUSES_SHOWN
+    };
+    for (location, cause) in causes.iter().take(shown) {
+        let configs: Vec<&str> = cause
+            .configs
+            .iter()
+            .map(|name| name.split(' ').next().unwrap_or(name))
+            .collect();
+        println!(
+            "\n  {}  [{}; {}x]",
+            display_location(location, options),
+            configs.join(", "),
+            cause.sites
+        );
+        let mut chain: Vec<String> = cause
+            .chain
+            .iter()
+            .map(|name| display_name(name, options))
+            .collect();
+        // Elided generics make nested drop glue and similar frames identical.
+        chain.dedup();
+        println!("      {}", chain.join("  <-  "));
+        println!(
+            "      breaks: {}",
+            cause
+                .functions
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if causes.len() > shown {
+        println!(
+            "\n  ... {} more source locations (--verbose shows all)",
+            causes.len() - shown
+        );
+    }
+    failing.len()
+}
+
+/// `file:line (calls callee)` with the callee shortened like any other name.
+fn display_location(location: &str, options: &Options) -> String {
+    match location.split_once(" (calls ") {
+        Some((position, callee)) => {
+            format!(
+                "{position} (calls {}",
+                display_name(callee.trim_end_matches(')'), options)
+            ) + ")"
+        }
+        None => location.to_string(),
+    }
+}
+
+/// Full name in verbose mode, else generic arguments elided.
+fn display_name(name: &str, options: &Options) -> String {
+    if options.verbose {
+        name.to_string()
+    } else {
+        elide_generics(name)
+    }
+}
+
+/// Collapse generic arguments so monomorphized names stay readable:
+/// `drop_glue::<a::b<c>>` becomes `drop_glue::<…>`. A leading
+/// `<Type as Trait>` qualifier keeps its first level, with nested generics
+/// inside it collapsed.
+fn elide_generics(name: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    let mut leading = name.starts_with('<');
+    for (index, c) in name.char_indices() {
+        match c {
+            '<' => {
+                depth += 1;
+                if depth == 1 {
+                    out.push('<');
+                    if !(leading && index == 0) {
+                        out.push('…');
+                    }
+                } else if depth == 2 && leading && !out.ends_with('…') {
+                    out.push('…');
+                }
+            }
+            '>' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push('>');
+                    leading = false;
+                }
+            }
+            _ if depth == 0 || (depth == 1 && leading) => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn group_sites(
     hits: &[(u64, &[Frame])],
     calls: &BTreeMap<u64, String>,
     function: &Function,
     project_root: &Path,
-) {
+) -> Vec<SiteGroup> {
     // Key each site by innermost frame in project source: the line that
     // calls unwrap/index/etc. One source panic often yields several branches
     // into same trap, so group by that line.
-    let root = format!("{}/", project_root.display());
-    let mut by_location: BTreeMap<String, (usize, &[Frame])> = BTreeMap::new();
+    let root = root_prefix(project_root);
+    let mut by_location: BTreeMap<String, SiteGroup> = BTreeMap::new();
     for (address, chain) in hits {
         let location = match chain.iter().find(|frame| frame.location.starts_with(&root)) {
             Some(frame) => short_path(&frame.location, project_root),
@@ -289,37 +633,40 @@ fn print_sites(
                 chain.first().map_or("??", |frame| frame.function.as_str())
             ),
         };
-        let call = calls.get(address).map(String::as_str);
-        let key = match call {
-            Some(call) => format!("{location}  ({call})"),
+        let location = match calls.get(address) {
+            Some(call) => format!("{location} ({call})"),
             None => location,
         };
-        by_location.entry(key).or_insert((0, chain)).0 += 1;
-    }
-    for (location, (count, chain)) in by_location.iter().take(SITES_SHOWN_PER_FUNCTION) {
         // Chain from panic up to marked function; callers beyond add nothing.
         let end = chain
             .iter()
             .position(|frame| frame_is(frame, function))
             .map_or(chain.len(), |index| index + 1);
-        let path: Vec<&str> = chain[..end]
+        let path: Vec<String> = chain[..end]
             .iter()
-            .map(|frame| frame.function.as_str())
+            .map(|frame| frame.function.clone())
             .collect();
-        println!("      {count:>3}x {location}");
-        println!("           {}", path.join("  <-  "));
+        by_location
+            .entry(location.clone())
+            .or_insert_with(|| SiteGroup {
+                location,
+                count: 0,
+                chain: path,
+            })
+            .count += 1;
     }
-    if by_location.len() > SITES_SHOWN_PER_FUNCTION {
-        println!(
-            "      ... {} more locations",
-            by_location.len() - SITES_SHOWN_PER_FUNCTION
-        );
-    }
+    by_location.into_values().collect()
+}
+
+/// Project root as a `/`-separated prefix matching DWARF paths.
+fn root_prefix(project_root: &Path) -> String {
+    let root = project_root.display().to_string().replace('\\', "/");
+    format!("{}/", root.trim_start_matches("//?/"))
 }
 
 /// Project files relative to root; toolchain and registry files from crate.
 fn short_path(location: &str, project_root: &Path) -> String {
-    let root = format!("{}/", project_root.display());
+    let root = root_prefix(project_root);
     if let Some(relative) = location.strip_prefix(&root) {
         return relative.to_string();
     }
@@ -648,7 +995,7 @@ impl Sites {
 }
 
 fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
-    let output = Command::new("llvm-objdump")
+    let output = Command::new(tool("llvm-objdump"))
         .args(["-d", "--demangle", "--no-show-raw-insn"])
         .arg(elf)
         .output()
@@ -707,6 +1054,15 @@ fn disassembly_sites(text: &str) -> Sites {
         .map(|(address, _, _, _)| *address)
         .collect();
 
+    // Functions that jump through a table: branch targets are not visible, so
+    // every trap inside them must be assumed reachable.
+    let mut has_table_jump = vec![false; symbols.len()];
+    for (_, mnemonic, operands, symbol) in instructions.iter().flatten() {
+        if is_table_jump(mnemonic, operands) {
+            has_table_jump[*symbol] = true;
+        }
+    }
+
     let mut direct = Vec::new();
     let mut may_panic = vec![false; symbols.len()];
     // (call address, caller symbol, callee symbol or None for indirect)
@@ -717,8 +1073,9 @@ fn disassembly_sites(text: &str) -> Sites {
         };
         if is_trap(mnemonic) {
             // Entry traps have no predecessor inside their function. Count
-            // them directly, but leave unreachable alignment traps alone.
-            if address == symbols[symbol].0 {
+            // them directly, but leave unreachable alignment traps alone,
+            // unless a table jump could be what reaches them.
+            if address == symbols[symbol].0 || has_table_jump[symbol] {
                 direct.push(address);
                 may_panic[symbol] = true;
             }
@@ -771,22 +1128,48 @@ fn disassembly_sites(text: &str) -> Sites {
     Sites { direct, calls }
 }
 
+const CONDITIONS: &[&str] = &[
+    "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le",
+    "al",
+];
+
+/// Mnemonic without width suffix: `b.w` -> `b`.
+fn base_mnemonic(mnemonic: &str) -> &str {
+    mnemonic.trim_end_matches(".w").trim_end_matches(".n")
+}
+
+/// `base` is `stem`, optionally predicated (`b`, `bne`; `bl`, `bleq`).
+/// Thumb-2 predicates nearly any instruction inside an `it` block, so
+/// classifying by exact mnemonic alone misreads `popls` as an unconditional
+/// return or `bleq` as not being a call.
+fn is_mnemonic(base: &str, stem: &str) -> bool {
+    base.strip_prefix(stem)
+        .is_some_and(|rest| rest.is_empty() || CONDITIONS.contains(&rest))
+}
+
 /// Call or jump through a register: target unknown statically.
 fn is_indirect_call(mnemonic: &str, operands: &str) -> bool {
-    let base = mnemonic.trim_end_matches(".w").trim_end_matches(".n");
-    base == "blx" || (base == "bx" && operands.trim() != "lr")
+    let base = base_mnemonic(mnemonic);
+    is_mnemonic(base, "blx") || (is_mnemonic(base, "bx") && operands.trim() != "lr")
+}
+
+/// Computed jump: a table branch, or a write to `pc` other than a return.
+/// Its targets are in data, so any trap in the function may be a target.
+fn is_table_jump(mnemonic: &str, operands: &str) -> bool {
+    let base = base_mnemonic(mnemonic);
+    let writes_pc = operands.trim_start().starts_with("pc,");
+    is_mnemonic(base, "tbb")
+        || is_mnemonic(base, "tbh")
+        // `ldr pc, [sp], #4` is how a lone `pop {pc}` is encoded: a return.
+        || (["ldr", "mov", "add"].iter().any(|stem| is_mnemonic(base, stem))
+            && writes_pc
+            && !operands.contains("[sp]"))
 }
 
 fn branch_target(mnemonic: &str, operands: &str) -> Option<u64> {
-    const CONDITIONS: &[&str] = &[
-        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
-        "le", "al",
-    ];
-    let base = mnemonic.trim_end_matches(".w").trim_end_matches(".n");
-    let is_branch = matches!(base, "b" | "bl" | "cbz" | "cbnz")
-        || base
-            .strip_prefix('b')
-            .is_some_and(|condition| CONDITIONS.contains(&condition));
+    let base = base_mnemonic(mnemonic);
+    let is_branch =
+        is_mnemonic(base, "b") || is_mnemonic(base, "bl") || matches!(base, "cbz" | "cbnz");
     if !is_branch {
         return None;
     }
@@ -796,183 +1179,52 @@ fn branch_target(mnemonic: &str, operands: &str) -> Option<u64> {
     u64::from_str_radix(target, 16).ok()
 }
 
-/// Instruction never falls through to next address.
+/// Instruction never falls through to next address. Only the unpredicated
+/// forms: `popls {r7, pc}` returns only when its condition holds.
 fn ends_flow(mnemonic: &str, operands: &str) -> bool {
-    let base = mnemonic.trim_end_matches(".w").trim_end_matches(".n");
+    let base = base_mnemonic(mnemonic);
     matches!(base, "b" | "bx")
-        || (base.starts_with("pop") || base.starts_with("ldm")) && operands.contains("pc")
-        || operands.starts_with("pc,")
-}
-
-fn inline_chains(elf: &Path, sites: &[u64]) -> Result<BTreeMap<u64, Vec<Frame>>, DynError> {
-    let mut child = Command::new("llvm-addr2line")
-        .args(["-a", "-f", "-C", "-i", "-e"])
-        .arg(elf)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("llvm-addr2line: {error}"))?;
-    let input: String = sites.iter().map(|site| format!("{site:#x}\n")).collect();
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let output = child.wait_with_output()?;
-    writer.join().map_err(|_| "addr2line writer panicked")??;
-    if !output.status.success() {
-        return Err("llvm-addr2line failed".into());
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut chains = BTreeMap::new();
-    let mut current: Option<(u64, Vec<Frame>)> = None;
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        if let Some(hex) = line.strip_prefix("0x") {
-            if let Some((address, chain)) = current.take() {
-                chains.insert(address, chain);
-            }
-            current = Some((u64::from_str_radix(hex, 16)?, Vec::new()));
-        } else if let Some((_, chain)) = current.as_mut() {
-            chain.push(Frame {
-                function: line.to_string(),
-                location: lines.next().unwrap_or("??:0").to_string(),
-            });
-        }
-    }
-    if let Some((address, chain)) = current {
-        chains.insert(address, chain);
-    }
-    Ok(chains)
-}
-
-/// First `"..."` value of attribute `key` in a dwarfdump DIE.
-fn quoted<'a>(die: &[&'a str], key: &str) -> Option<&'a str> {
-    die.iter()
-        .find(|line| line.trim_start().starts_with(key))
-        .and_then(|line| line.split('"').nth(1))
+        || (matches!(base, "pop" | "ldm" | "ldmia" | "ldmfd" | "ldmdb" | "ldmea")
+            && operands.contains("pc"))
+        || (matches!(base, "ldr" | "mov" | "add") && operands.trim_start().starts_with("pc,"))
 }
 
 type CodeRanges = HashMap<(String, usize), Vec<(u64, u64)>>;
 
-/// Machine-code address ranges of each marked function, keyed by
-/// (file, line). A function's declaration DIE carries its linkage name, file
-/// and line; its code is every DIE with an address range (out-of-line body or
-/// inlined copy) that refers back to that linkage name. Absent key means no
-/// code: a bare declaration or abstract DIE can outlive code LLVM deleted.
-fn code_ranges(elf: &Path, marked: &[&Function]) -> Result<CodeRanges, DynError> {
-    if marked.is_empty() {
-        return Ok(CodeRanges::new());
-    }
-    let names: HashSet<&str> = marked
-        .iter()
-        .map(|function| function.name.as_str())
-        .collect();
-    let mut command = Command::new("llvm-dwarfdump");
-    for name in &names {
-        command.arg(format!("--name={name}"));
-    }
-    let output = command
-        .arg(elf)
-        .output()
-        .map_err(|error| format!("llvm-dwarfdump: {error}"))?;
-    code_ranges_from_output(output, marked)
-}
-
-fn code_ranges_from_output(
-    output: std::process::Output,
-    marked: &[&Function],
-) -> Result<CodeRanges, DynError> {
-    if !output.status.success() {
-        return Err(format!(
-            "llvm-dwarfdump failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-    let mut result = CodeRanges::new();
-    let text = String::from_utf8_lossy(&output.stdout);
-
-    // Split into DIEs: each starts with an offset at column 0.
-    let mut dies: Vec<Vec<&str>> = Vec::new();
-    for line in text.lines() {
-        if line.starts_with("0x") {
-            dies.push(Vec::new());
-        }
-        if let Some(die) = dies.last_mut() {
-            die.push(line);
-        }
-    }
-    let mut declared: HashMap<&str, (&str, usize)> = HashMap::new();
-    let mut code: HashMap<&str, Vec<(u64, u64)>> = HashMap::new();
-    for die in &dies {
-        if let (Some(linkage), Some(file), Some(line)) = (
-            quoted(die, "DW_AT_linkage_name"),
-            quoted(die, "DW_AT_decl_file"),
-            attribute_value(die, "DW_AT_decl_line").and_then(|value| value.parse().ok()),
-        ) {
-            declared.insert(linkage, (file, line));
-        }
-        let ranges = die_ranges(die);
-        if ranges.is_empty() {
-            continue;
-        }
-        if let Some(linkage) = quoted(die, "DW_AT_abstract_origin")
-            .or_else(|| quoted(die, "DW_AT_specification"))
-            .or_else(|| quoted(die, "DW_AT_linkage_name"))
-        {
-            code.entry(linkage).or_default().extend(ranges);
-        }
-    }
-    for (linkage, ranges) in code {
-        let Some((file, line)) = declared.get(linkage) else {
-            continue;
-        };
-        for function in marked {
-            if function.line == *line && file.ends_with(&function.file) {
-                result
-                    .entry((function.file.clone(), function.line))
-                    .or_default()
-                    .extend(&ranges);
-            }
-        }
-    }
-    Ok(result)
-}
-
-/// Text inside `(...)` of attribute `key` in a dwarfdump DIE.
-fn attribute_value<'a>(die: &[&'a str], key: &str) -> Option<&'a str> {
-    die.iter()
-        .find(|line| line.trim_start().starts_with(key))
-        .and_then(|line| line.split(['(', ')']).nth(1))
-        .map(str::trim)
-}
-
-/// Address ranges of a DIE: `DW_AT_low_pc`/`DW_AT_high_pc` (high may be an
-/// offset) or `DW_AT_ranges` list entries `[low, high)`.
-fn die_ranges(die: &[&str]) -> Vec<(u64, u64)> {
-    let hex = |text: &str| u64::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok();
-    let mut ranges = Vec::new();
-    if let (Some(low), Some(high)) = (
-        attribute_value(die, "DW_AT_low_pc").and_then(hex),
-        attribute_value(die, "DW_AT_high_pc").and_then(hex),
-    ) {
-        ranges.push((low, if high < low { low + high } else { high }));
-    }
-    for line in die {
-        if let Some((_, rest)) = line.split_once('[')
-            && let Some((low, rest)) = rest.split_once(',')
-            && let Some((high, _)) = rest.split_once(')')
-            && let (Some(low), Some(high)) = (hex(low), hex(high))
-        {
-            ranges.push((low, high));
-        }
-    }
-    ranges
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generics_collapse_but_leading_qualifier_survives() {
+        assert_eq!(
+            elide_generics("core::ptr::drop_glue::<a::b<c>>"),
+            "core::ptr::drop_glue::<…>"
+        );
+        assert_eq!(
+            elide_generics("<embedded_fatfs::File<Slice<X>> as embedded_io_async::Read>::read"),
+            "<embedded_fatfs::File… as embedded_io_async::Read>::read"
+        );
+        assert_eq!(elide_generics("plain::function"), "plain::function");
+    }
+
+    #[test]
+    fn options_accept_known_flags_and_reject_others() {
+        let args = |flags: &[&str]| flags.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let options = Options::from_args(&args(&["--verbose", "--upgrades"])).unwrap();
+        assert!(options.verbose && options.upgrades);
+        assert!(Options::from_args(&args(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn call_locations_elide_the_callee() {
+        let options = Options::default();
+        assert_eq!(
+            display_location("a.rs:3 (calls f::<x<y>>)", &options),
+            "a.rs:3 (calls f::<…>)"
+        );
+        assert_eq!(display_location("a.rs:3", &options), "a.rs:3");
+    }
 
     #[test]
     fn entry_trap_is_reported_without_a_predecessor() {
@@ -992,26 +1244,75 @@ mod tests {
         assert_eq!(sites.calls.get(&0x10000006).unwrap(), "calls caller");
     }
 
+    /// How the compiler really lowers a bounds check: a predicated return,
+    /// then the trap it falls into when the condition fails.
+    #[test]
+    fn predicated_return_falls_through_into_trap() {
+        let sites = disassembly_sites(
+            "10000000 <index>:\n10000000: cmp r0, #0x7\n10000002: it ls\n\
+             10000004: popls {r7, pc}\n10000006: trap\n",
+        );
+        assert_eq!(sites.direct, [0x10000004]);
+    }
+
+    #[test]
+    fn unpredicated_return_before_trap_is_padding() {
+        for ret in ["pop {r7, pc}", "bx lr", "ldm sp!, {r4, pc}"] {
+            let sites =
+                disassembly_sites(&format!("10000000 <f>:\n10000000: {ret}\n10000004: trap\n"));
+            assert!(sites.all().is_empty(), "{ret}");
+        }
+    }
+
+    #[test]
+    fn predicated_returns_and_pc_loads_fall_through() {
+        for predicated in ["bxls lr", "ldmls sp!, {r4, pc}", "ldrls pc, [sp], #4"] {
+            let sites = disassembly_sites(&format!(
+                "10000000 <f>:\n10000000: {predicated}\n10000004: trap\n"
+            ));
+            assert_eq!(sites.direct, [0x10000000], "{predicated}");
+        }
+    }
+
+    #[test]
+    fn predicated_call_to_panicking_function_is_a_panic_site() {
+        let sites = disassembly_sites(
+            "10000000 <panics>:\n10000000: trap\n\n\
+             10000002 <caller>:\n10000002: bleq 0x10000000 <panics>\n10000006: bx lr\n",
+        );
+        // Calling a function whose entry is a trap is a branch into a trap.
+        assert_eq!(sites.direct, [0x10000000, 0x10000002]);
+    }
+
+    #[test]
+    fn predicated_indirect_calls_are_unverified() {
+        for call in ["blxne r3", "bxeq r2", "blx r3", "bx r12"] {
+            let sites = disassembly_sites(&format!(
+                "10000000 <f>:\n10000000: {call}\n10000004: bx lr\n"
+            ));
+            assert_eq!(
+                sites.calls.get(&0x10000000).map(String::as_str),
+                Some("indirect call (unverified)"),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn traps_in_functions_with_jump_tables_are_reachable() {
+        let sites = disassembly_sites(
+            "10000000 <dispatch>:\n10000000: tbb [pc, r0]\n10000004: .byte 0x02\n\
+             10000006: bx lr\n10000008: trap\n",
+        );
+        assert_eq!(sites.direct, [0x10000008]);
+        // The same trap without a jump table is only alignment padding.
+        let sites = disassembly_sites("10000000 <f>:\n10000006: bx lr\n10000008: trap\n");
+        assert!(sites.all().is_empty());
+    }
+
     #[test]
     fn alignment_trap_after_return_is_not_reported() {
         let sites = disassembly_sites("10000000 <returns>:\n10000000: bx lr\n10000002: trap\n");
         assert!(sites.all().is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn failed_dwarfdump_is_an_error_even_with_empty_stdout() {
-        use std::os::unix::process::ExitStatusExt;
-
-        let output = std::process::Output {
-            status: std::process::ExitStatus::from_raw(1 << 8),
-            stdout: Vec::new(),
-            stderr: b"cannot read ELF".to_vec(),
-        };
-        let error = code_ranges_from_output(output, &[])
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("llvm-dwarfdump failed"));
-        assert!(error.contains("cannot read ELF"));
     }
 }

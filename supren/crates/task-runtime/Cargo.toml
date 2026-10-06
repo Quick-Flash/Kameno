@@ -19,3 +19,7 @@ critical-section = { workspace = true, features = ["std"] }
 [features]
 default = []
 diagnostics = []
+
+[package.metadata.unused-dependencies]
+# critical-section: enables the `std` implementation for host tests (link error without it)
+ignore = ["critical-section"]

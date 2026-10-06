@@ -183,7 +183,9 @@ fn decode_cart(path: &Path) -> Result<Vec<u8>, DynError> {
         return Err(format!("{} decoded to an unexpected pixel format", path.display()).into());
     }
     Ok(pixels[..frame.buffer_size()]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|rgba| {
             (rgba[2] & 3) | ((rgba[1] & 3) << 2) | ((rgba[0] & 3) << 4) | ((rgba[3] & 3) << 6)
         })

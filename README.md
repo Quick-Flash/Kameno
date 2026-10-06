@@ -13,6 +13,10 @@ Supren comes from Esperanto meaning upwards.
   - Version 0.32.x loses SWD partway through flashing current 2+ MiB RP235x
     image. Keep this pin until regression is fixed upstream.
   - `cargo install probe-rs-tools --version 0.31.0 --locked`
+- `llvm-tools` rustup component (for `cargo xtask no-panic`)
+  - `rustup component add llvm-tools`
+  - Only `llvm-objdump` is used; DWARF is read in-process
+  - `cargo xtask no-panic --verbose` lists proven functions and full names, `--upgrades` lists `#[panic_unproven]` candidates
 - imagemagick (optional)
   - used to turn PNG into raw files, run the below example command
   - `convert quetzalcoatlus.png -depth 1 gray:quetzalcoatlus.raw`

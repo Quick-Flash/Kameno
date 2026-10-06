@@ -4,7 +4,7 @@
 
 use super::WavError;
 use embedded_io_async::{Read, ReadExactError, Seek, SeekFrom};
-use supren_no_panic::no_panic;
+use supren_no_panic::{no_panic, panic_unproven};
 
 pub struct WavReader<R> {
     reader: R,
@@ -13,7 +13,88 @@ pub struct WavReader<R> {
     data_offset: u64,
 }
 
+// Parsing and validation live in synchronous `#[no_panic]` helpers. The async
+// functions below only sequence I/O: their state machines carry a "resumed
+// after completion" trap and they await filesystem code outside this crate,
+// neither of which can be proven here.
+
+/// End offset of the RIFF container declared by its 12-byte header.
 #[no_panic]
+fn riff_end(header: &[u8; 12], file_len: u64) -> Result<u64, WavError> {
+    let [r, i, f1, f2, s0, s1, s2, s3, w, a, v, e] = *header;
+    if [r, i, f1, f2] != *b"RIFF" || [w, a, v, e] != *b"WAVE" {
+        return Err(WavError::Invalid);
+    }
+    let end = 8 + u64::from(u32::from_le_bytes([s0, s1, s2, s3]));
+    if end < 12 {
+        return Err(WavError::Invalid);
+    }
+    if end > file_len {
+        return Err(WavError::Truncated);
+    }
+    Ok(end)
+}
+
+/// Chunk id and payload size from an 8-byte chunk header.
+#[no_panic]
+fn chunk_header(header: &[u8; 8]) -> ([u8; 4], u32) {
+    let [a, b, c, d, s0, s1, s2, s3] = *header;
+    ([a, b, c, d], u32::from_le_bytes([s0, s1, s2, s3]))
+}
+
+/// Offset of the chunk after one whose payload starts at `payload_start`,
+/// including its pad byte. Must fit inside the RIFF container.
+#[no_panic]
+fn next_chunk(payload_start: u64, size: u32, riff_end: u64) -> Result<u64, WavError> {
+    payload_start
+        .checked_add(u64::from(size))
+        .and_then(|end| end.checked_add(u64::from(size & 1)))
+        .filter(|next| *next <= riff_end)
+        .ok_or(WavError::Truncated)
+}
+
+/// Channel count of a supported 16-bit 44.1 kHz PCM `fmt ` payload.
+#[no_panic]
+fn parse_fmt(fmt: &[u8; 16]) -> Result<u16, WavError> {
+    let [f0, f1, c0, c1, r0, r1, r2, r3, _, _, _, _, b0, b1, p0, p1] = *fmt;
+    let format = u16::from_le_bytes([f0, f1]);
+    let count = u16::from_le_bytes([c0, c1]);
+    let rate = u32::from_le_bytes([r0, r1, r2, r3]);
+    let bits = u16::from_le_bytes([p0, p1]);
+    if format != 1 || !matches!(count, 1 | 2) || rate != 44_100 || bits != 16 {
+        return Err(WavError::Unsupported);
+    }
+    if u16::from_le_bytes([b0, b1]) != count.saturating_mul(2) {
+        return Err(WavError::Invalid);
+    }
+    Ok(count)
+}
+
+/// PCM payload must be a whole number of frames.
+#[no_panic]
+fn check_data_size(channels: u16, size: u32) -> Result<(), WavError> {
+    let frame_bytes = u32::from(channels).saturating_mul(2);
+    match size.checked_rem(frame_bytes) {
+        Some(0) => Ok(()),
+        _ => Err(WavError::Invalid),
+    }
+}
+
+/// Bytes of PCM to read: whole frames that fit in `output_len` and remain.
+#[no_panic]
+fn pcm_len(channels: u16, remaining: u32, output_len: usize) -> Result<usize, WavError> {
+    let frame_bytes = usize::from(channels).saturating_mul(2);
+    let partial = output_len
+        .checked_rem(frame_bytes)
+        .ok_or(WavError::Invalid)?;
+    let capacity = output_len.saturating_sub(partial);
+    if capacity == 0 && remaining != 0 {
+        return Err(WavError::Invalid);
+    }
+    Ok(capacity.min(remaining as usize))
+}
+
+#[panic_unproven(reason = "async state machine; awaits embedded-io reads outside this crate")]
 async fn read_exact(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), WavError> {
     reader.read_exact(bytes).await.map_err(|error| match error {
         ReadExactError::UnexpectedEof => WavError::Truncated,
@@ -22,7 +103,9 @@ async fn read_exact(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), WavE
 }
 
 impl<R: Read + Seek> WavReader<R> {
-    #[no_panic]
+    #[panic_unproven(
+        reason = "async state machine; awaits embedded-io reads and seeks outside this crate"
+    )]
     pub async fn open(mut reader: R) -> Result<Self, WavError> {
         let file_len = reader
             .seek(SeekFrom::End(0))
@@ -34,52 +117,27 @@ impl<R: Read + Seek> WavReader<R> {
             .map_err(|_| WavError::Io)?;
         let mut riff = [0; 12];
         read_exact(&mut reader, &mut riff).await?;
-        if &riff[..4] != b"RIFF" || &riff[8..] != b"WAVE" {
-            return Err(WavError::Invalid);
-        }
-        let riff_end = 8 + u64::from(u32::from_le_bytes(riff[4..8].try_into().unwrap()));
-        if riff_end < 12 {
-            return Err(WavError::Invalid);
-        }
-        if riff_end > file_len {
-            return Err(WavError::Truncated);
-        }
+        let riff_end = riff_end(&riff, file_len)?;
         let mut position = 12;
         let mut channels = None;
         while riff_end - position >= 8 {
             let mut chunk = [0; 8];
             read_exact(&mut reader, &mut chunk).await?;
             position += 8;
-            let size = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
-            let chunk_end = position + u64::from(size);
-            let next = chunk_end + u64::from(size & 1);
-            if next > riff_end {
-                return Err(WavError::Truncated);
-            }
-            match &chunk[..4] {
+            let (id, size) = chunk_header(&chunk);
+            let next = next_chunk(position, size, riff_end)?;
+            match &id {
                 b"fmt " => {
                     if size < 16 {
                         return Err(WavError::Invalid);
                     }
                     let mut fmt = [0; 16];
                     read_exact(&mut reader, &mut fmt).await?;
-                    let format = u16::from_le_bytes([fmt[0], fmt[1]]);
-                    let count = u16::from_le_bytes([fmt[2], fmt[3]]);
-                    let rate = u32::from_le_bytes(fmt[4..8].try_into().unwrap());
-                    let bits = u16::from_le_bytes([fmt[14], fmt[15]]);
-                    if format != 1 || !matches!(count, 1 | 2) || rate != 44_100 || bits != 16 {
-                        return Err(WavError::Unsupported);
-                    }
-                    if u16::from_le_bytes([fmt[12], fmt[13]]) != count * 2 {
-                        return Err(WavError::Invalid);
-                    }
-                    channels = Some(count);
+                    channels = Some(parse_fmt(&fmt)?);
                 }
                 b"data" => {
                     let channels = channels.ok_or(WavError::Invalid)?;
-                    if size % u32::from(channels * 2) != 0 {
-                        return Err(WavError::Invalid);
-                    }
+                    check_data_size(channels, size)?;
                     return Ok(Self {
                         reader,
                         channels,
@@ -113,16 +171,12 @@ impl<R: Read + Seek> WavReader<R> {
     }
 
     /// Fill whole PCM frames, joining short reads without consuming metadata.
-    #[no_panic]
+    #[panic_unproven(reason = "async state machine; awaits embedded-io reads outside this crate")]
     pub async fn read_pcm(&mut self, output: &mut [u8]) -> Result<usize, WavError> {
-        let frame_bytes = self.channels as usize * 2;
-        let capacity = output.len() - output.len() % frame_bytes;
-        if capacity == 0 && self.remaining != 0 {
-            return Err(WavError::Invalid);
-        }
-        let bytes = capacity.min(self.remaining as usize);
-        read_exact(&mut self.reader, &mut output[..bytes]).await?;
-        self.remaining -= bytes as u32;
+        let bytes = pcm_len(self.channels, self.remaining, output.len())?;
+        let buffer = output.get_mut(..bytes).ok_or(WavError::Invalid)?;
+        read_exact(&mut self.reader, buffer).await?;
+        self.remaining = self.remaining.saturating_sub(bytes as u32);
         Ok(bytes)
     }
 }

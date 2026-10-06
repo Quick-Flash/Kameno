@@ -438,7 +438,12 @@ impl Ink {
             let (left, rest) = line.split_at_mut(HALF * 2);
             fill_span(left, 0, row[0], [0; 3], &dither);
             let (middle, right) = rest.split_at_mut((GW - 1) * CELL * 2);
-            for (i, span) in middle.chunks_exact_mut(CELL * 2).enumerate() {
+            for (i, span) in middle
+                .as_chunks_mut::<{ CELL * 2 }>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 let step = core::array::from_fn(|c| (row[i + 1][c] - row[i][c]) / CELL as i32);
                 fill_span(span, HALF + i * CELL, row[i], step, &dither);
             }
@@ -458,11 +463,11 @@ impl Ink {
 /// `update_colors`); dither adds under one LSB, so no clamping is needed.
 #[inline(always)]
 fn fill_span(out: &mut [u8], x0: usize, mut c: [i32; 3], step: [i32; 3], dither: &[i32; 4]) {
-    for (n, px) in out.chunks_exact_mut(2).enumerate() {
+    for (n, px) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
         let d = dither[(x0 + n) & 3];
         let pixel =
             (((c[0] + d) >> 5) & 0xF800) | (((c[1] + d) >> 11) & 0x07E0) | ((c[2] + d) >> 16);
-        px.copy_from_slice(&(pixel as u16).to_be_bytes());
+        *px = (pixel as u16).to_be_bytes();
         c = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
     }
 }

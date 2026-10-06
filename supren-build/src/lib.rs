@@ -9,13 +9,16 @@ pub mod device;
 pub mod license_checker;
 pub mod no_panic;
 pub mod stack_high_water;
+pub mod unused_deps;
 pub use stack_high_water::stack_high_water;
+pub use unused_deps::unused_dependencies;
 
 pub use analyze::{MemoryInfo, analyze, read_memory_summary};
 pub use build::{
-    DynError, build, build_diagnostics, build_diagnostics_usb, build_gui, build_panic_check_elf,
-    check_gui, clean, clean_firmware, clippy, fmt, run_command, run_diagnostics, run_gui,
-    run_probe, test,
+    DynError, PANIC_FIXTURE_ELF, build, build_diagnostics, build_diagnostics_usb, build_gui,
+    build_panic_check_diagnostics_elf, build_panic_check_elf, build_panic_fixture, check_gui,
+    clean, clean_firmware, clippy, fmt, regenerate_panic_fixture, run_command, run_diagnostics,
+    run_gui, run_probe, test,
 };
 pub use deploy::deploy;
 pub use device::{

@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use supren_build::{
     DynError, analyze, build, build_diagnostics, build_diagnostics_usb, build_gui, check_gui,
-    check_licenses, clean, clean_firmware, clippy, deploy, fmt, no_panic, run_diagnostics, run_gui,
-    run_probe, stack_high_water, test,
+    check_licenses, clean, clean_firmware, clippy, deploy, fmt, no_panic, regenerate_panic_fixture,
+    run_command, run_diagnostics, run_gui, run_probe, stack_high_water, test, unused_dependencies,
 };
 
 fn main() {
@@ -154,7 +154,17 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
     // quick checks first
     fmt(root)?;
     clippy(root)?;
+    unused_dependencies(root)?;
     test(root)?;
+    // Rebuild the no-panic detector fixture with the current toolchain. Slow
+    // (build-std), so ignored by default: this catches a compiler update that
+    // lowers panics in a shape the detector no longer recognizes.
+    run_command(
+        "cargo",
+        ["test", "-p", "supren-build", "--", "--ignored"],
+        root,
+        &[],
+    )?;
 
     // Clean firmware only, then do one optimized firmware build as the size/link check.
     clean_firmware(root)?;
@@ -295,6 +305,16 @@ const TASKS: &[Task] = &[
         command: "pre-commit",
         label: "Pre-Commit",
         handler: pre_commit,
+    },
+    Task {
+        command: "unused-deps",
+        label: "Fail on dependencies no build uses",
+        handler: unused_dependencies,
+    },
+    Task {
+        command: "regen-panic-fixture",
+        label: "Rebuild the no-panic detector test fixture ELF",
+        handler: regenerate_panic_fixture,
     },
     Task {
         command: "extract-game-audio",

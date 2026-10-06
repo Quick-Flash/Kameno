@@ -20,9 +20,11 @@ cargo xtask build-release-deploy    # Build + flash to device
 cargo xtask deploy                  # Flash existing supren.uf2 (auto-detects BOOTSEL mode)
 cargo xtask clippy                  # Lint (embedded + xtask, -D warnings)
 cargo xtask fmt                     # cargo fmt
-cargo xtask test                    # Run tests (supren-core + supren-protocol only)
+cargo xtask test                    # Host tests: cyw43, embassy-executor, supren-build, task-runtime, supren-core, supren-games, supren-render, supren-protocol
+cargo xtask no-panic [--verbose] [--upgrades]  # Enforce panic-policy.toml and prove #[no_panic] against firmware ELFs
+cargo xtask unused-deps              # Fail on declared dependencies that no build or source uses
 cargo xtask check-licenses          # Verify MPL-2.0 headers on all files
-cargo xtask pre-commit              # Full check: fmt + clippy + test + clean builds + no-panic + licenses
+cargo xtask pre-commit              # Full check: fmt + clippy + unused-deps + test + clean builds + no-panic + licenses
 cargo xtask clean                   # Remove target/, supren.uf2, memory.map
 ```
 
@@ -109,9 +111,12 @@ Custom binary protocol over USB CDC serial using COBS framing. The USB task (`ta
 
 ### Embedded vs. Host Crates
 
-Only `supren-core` and `supren-protocol` are testable on the host (they avoid hardware dependencies). The firmware binary itself (`supren`) is `#![no_std]` and requires the cross-compilation target. `xtask` always runs on native.
+The hardware-independent crates (`supren-core`, `supren-protocol`, `supren-games`, `supren-render`, `task-runtime`) and the build tooling (`supren-build`, `xtask`) are tested on the host; `cargo xtask test` runs them all. Host tests of firmware sources need a platform pender for `embassy-executor` (`platform-std` + `executor-thread`), set in the crate's dev-dependencies. The firmware binary itself (`supren`) is `#![no_std]` and requires the cross-compilation target. `xtask` always runs on native.
 
 ## Key Constraints
+
+- **No unused dependencies** (`cargo xtask unused-deps`, part of `pre-commit`): every declared dependency must be used. The check combines every real build (each host member with `--all-targets --all-features`; the firmware for both feature sets), reporting a dependency only if all builds that compile its package find it unused, with a source-text check for dependencies rustc cannot see because another dependency also loads them. A dependency that only enables a feature, or is used by sources a test pulls in with `#[path]`, is never named in its own package: list it in that manifest with the reason: `[package.metadata.unused-dependencies] ignore = ["name"]`. Vendored crates (`vendor/`) are not checked.
+- **Panic policy** (`panic-policy.toml`): in paths marked `checked`, every function needs `#[no_panic]` (proven) or `#[panic_unproven(reason = "...")]` (documented debt). `cargo xtask no-panic` builds the shipping and diagnostics firmware (profiles `panic-check` and `panic-check-diagnostics`, function merging disabled so identical functions can't hide each other), reads their DWARF in-process (needs only `llvm-objdump`: `rustup component add llvm-tools`), and fails if any `#[no_panic]` function contains a panic site, including calls into code that may panic. Overflow is not checked (release has overflow checks off). When changing the instruction classification in `no_panic.rs`, remember Thumb-2 predication (`popls`, `bleq`) and test against real disassembly shapes. `async fn` can't be proven (its future has a resume trap and awaits outside code), so keep parsing and validation in synchronous `#[no_panic]` helpers (see `audio_codec/wav_stream.rs`). Detector tests: `supren-build/tests/fixtures/panic_fixture` is a tiny `no_panic` firmware built like the real one (`build-std`, immediate-abort). Its `fail_*` functions must be reported and its `ok_*` functions proven, and `src/no_panic/fixture_tests.rs` checks that against `panic_fixture.elf` on every test run. To cover a new panic shape, add a probe (plus a call from `_start`) and run `cargo xtask regen-panic-fixture`. `cargo xtask pre-commit` also rebuilds the fixture with the current toolchain (`cargo test -p supren-build -- --ignored`), which catches a compiler update lowering panics in a shape the detector misses. DWARF matching has its own fixture: `dwarf_fixture.rs` (rebuild command in its header).
 
 - **MPL-2.0 header required** on every source file. Template:
   ```rust
