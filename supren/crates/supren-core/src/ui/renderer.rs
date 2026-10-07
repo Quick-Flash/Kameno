@@ -449,7 +449,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 
     /// Drains one simulation-produced game audio event.
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn take_game_audio_event(&mut self) -> Option<supren_games::GameAudioEvent> {
         self.pending_game_audio.take().or_else(|| {
             self.screen_session
@@ -1229,7 +1229,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// a navigation (it takes two frames, one per ping-ponged buffer, for a
     /// page change to fully repaint both buffers).
     /// Visual fingerprint of the running game.
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     fn game_visual_key(&self) -> u64 {
         if self.screen_session.active_game_id().is_some() {
             return self
@@ -1570,7 +1570,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// alongside this (`cpu_stats_updated`, `strip_blink_changed`).
     /// This avoids rendering all 20 strips at 60 Hz when data only
     /// changes at 1 Hz or 2 Hz.
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn should_render_strip(&mut self) -> bool {
         // Startup is always continuous (animating quetzal).
         // Calibration is continuous (wizard state changes each step).

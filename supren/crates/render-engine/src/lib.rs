@@ -31,13 +31,14 @@ pub mod slot;
 pub use slot::InPlaceSlot;
 pub mod strip;
 pub mod strip_buffer;
+pub mod text;
 pub mod windowed_target;
 
 pub use command::{DrawCommand, Rect};
 pub use draw_target::CommandSink;
 pub use glyph_cache::{GlyphCache, draw_str_cached_direct};
 pub use pipeline::{command_count_for, render_via_commands, render_via_commands_windowed};
-pub use raw_pixels::RawPixelBytes;
+pub use raw_pixels::{PixelRow, RawPixelBytes, STRIP_WIDTH};
 pub use strip::render_strip;
 pub use strip_buffer::StripBuffer;
 pub use windowed_target::WindowedTarget;

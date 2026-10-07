@@ -440,7 +440,7 @@ mod tests {
     fn in_place_session_matches_value_constructor_through_frames() {
         use crate::plugin::{GamePlugin, InPlaceSlot, SessionContext};
         let mut direct = HotWaxLive::new(42);
-        let mut placed = InPlaceSlot::<HotWaxLive>::empty();
+        let mut placed = unsafe { InPlaceSlot::<HotWaxLive>::empty() };
         let mut direct_data = GameData::default();
         let mut placed_data = GameData::default();
         unsafe {

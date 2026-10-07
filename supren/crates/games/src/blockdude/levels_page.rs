@@ -6,10 +6,11 @@
 //! best move-count (once earned) and a lock on the ones not yet reached.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -56,14 +57,13 @@ where
         let y = r.top_left.y + 15;
         let mut name: String<12> = String::new();
         let _ = write!(name, "LEVEL {}", i + 1);
-        Text::with_alignment(
+        draw_text(
+            target,
             &name,
             Point::new(r.top_left.x + 8, y),
             MultiMonoTextStyle::new(BODY_FONT, name_color),
             Alignment::Left,
-        )
-        .draw(target)
-        .ok();
+        );
 
         let mut info: String<12> = String::new();
         if locked {
@@ -74,22 +74,20 @@ where
             let _ = write!(info, "-");
         }
         let info_color = if sel { TOKYO_BG } else { TOKYO_COMMENT };
-        Text::with_alignment(
+        draw_text(
+            target,
             &info,
             Point::new(r.top_left.x + r.size.width as i32 - 8, y),
             MultiMonoTextStyle::new(BODY_FONT, info_color),
             Alignment::Right,
-        )
-        .draw(target)
-        .ok();
+        );
     }
 
-    Text::with_alignment(
+    draw_text(
+        target,
         "back   ^v: nav   ctr: play",
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }

@@ -9,12 +9,14 @@
 //! moving the cursor), the full board is visible for inspection; the HUD
 //! becomes a colored status bar and the overlay panel is hidden.
 
-use core::fmt::Write;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
+use supren_render::text::draw_text;
 
 use crate::Minesweeper;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -59,6 +61,7 @@ const OVERLAY_MAX_COMMANDS: usize = 600;
 /// `show_overlay` controls whether the end-of-game panel is drawn; when false
 /// the HUD becomes a colored status bar and the board is fully visible.
 #[inline(never)]
+#[no_panic]
 pub fn render<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
@@ -76,6 +79,7 @@ where
 }
 
 #[inline(never)]
+#[no_panic]
 pub fn render_hud<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
     D: RawPixelBytes,
@@ -90,14 +94,13 @@ where
             };
             HUD.into_styled(fill(bc)).draw(sink).ok();
             let label = if m.game_over { "GAME OVER" } else { "YOU WIN!" };
-            Text::with_alignment(
+            draw_text(
+                sink,
                 label,
                 Point::new(DISPLAY_WIDTH / 2, HUD.top_left.y + 14),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG),
                 Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
+            );
             return;
         }
 
@@ -108,32 +111,39 @@ where
         let secs = elapsed_s % 60;
 
         let mut left: String<24> = String::new();
-        let _ = write!(left, "M:{}/{}  F:{}", m.mines_remaining(), m.mines, m.flags);
+        left.put("M:")
+            .put_i32(i32::from(m.mines_remaining()))
+            .put("/")
+            .put_u32(u32::from(m.mines))
+            .put("  F:")
+            .put_u32(u32::from(m.flags));
 
         let mut right: String<20> = String::new();
-        let _ = write!(right, "{:02}:{:02}", mins, secs);
+        right
+            .put_u32_zero_padded(mins as u32, 2)
+            .put(":")
+            .put_u32_zero_padded(secs as u32, 2);
 
         let y = HUD.top_left.y + 15;
-        Text::with_alignment(
+        draw_text(
+            sink,
             &left,
             Point::new(6, y),
             MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
             Alignment::Left,
-        )
-        .draw(sink)
-        .ok();
-        Text::with_alignment(
+        );
+        draw_text(
+            sink,
             &right,
             Point::new(DISPLAY_WIDTH - 6, y),
             MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
             Alignment::Right,
-        )
-        .draw(sink)
-        .ok();
+        );
     });
 }
 
 #[inline(never)]
+#[no_panic]
 fn render_board<D>(target: &mut D, m: &Minesweeper)
 where
     D: RawPixelBytes,
@@ -147,7 +157,7 @@ where
         },
     );
 
-    let cell = m.cell_px as i32;
+    let cell = i32::from(m.cell_px.get());
     let (vcols, vrows) = m.view_dims();
     let (vx, vy) = m.viewport;
     let (cx, cy) = m.cursor;
@@ -250,11 +260,12 @@ where
 /// One `render_via_commands` call per cell — `cells` is caller-provided
 /// and not bounded the way a screen row is (see this file's own
 /// `ROW_MAX_COMMANDS`/`CELL_MAX_COMMANDS` doc comment).
+#[no_panic]
 pub fn render_cells<D>(target: &mut D, m: &Minesweeper, cells: &[(u8, u8)]) -> (i32, i32)
 where
     D: RawPixelBytes,
 {
-    let cell_sz = m.cell_px as i32;
+    let cell_sz = i32::from(m.cell_px.get());
     let (vcols, vrows) = m.view_dims();
     let (vx, vy) = m.viewport;
     let content_w = vcols as i32 * cell_sz;
@@ -306,6 +317,7 @@ where
     (y0, y1)
 }
 
+#[no_panic]
 fn draw_overlay_header<D: DrawTarget<Color = Rgb565>>(target: &mut D, title: &str, color: Rgb565) {
     let panel_w: u32 = 160;
     let panel_h: u32 = 80;
@@ -322,57 +334,63 @@ fn draw_overlay_header<D: DrawTarget<Color = Rgb565>>(target: &mut D, title: &st
         )
         .draw(target)
         .ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         title,
         Point::new(px + panel_w as i32 / 2, py + 28),
         MultiMonoTextStyle::new(TITLE_FONT, color),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
+#[no_panic]
 fn draw_overlay_details<D: DrawTarget<Color = Rgb565>>(target: &mut D, info: &str, color: Rgb565) {
     let panel_w: u32 = 160;
     let panel_h: u32 = 80;
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
     let py = BOARD.top_left.y + (BOARD.size.height as i32 - panel_h as i32) / 2;
-    Text::with_alignment(
+    draw_text(
+        target,
         info,
         Point::new(px + panel_w as i32 / 2, py + 50),
         MultiMonoTextStyle::new(BODY_FONT, color),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    Text::with_alignment(
+    );
+    draw_text(
+        target,
         "move: browse   ctr: new",
         Point::new(px + panel_w as i32 / 2, py + 68),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
+#[no_panic]
 fn render_game_over_overlay<D: RawPixelBytes>(target: &mut D, m: &Minesweeper) {
     render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
         draw_overlay_header(sink, "GAME OVER", CELL_MINE);
     });
     let mut info: String<24> = String::new();
-    let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
+    info.put_u32(u32::from(m.revealed))
+        .put(" / ")
+        .put_u32(u32::from(m.non_mine_cells))
+        .put(" revealed");
     render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
         draw_overlay_details(sink, &info, TOKYO_COMMENT);
     });
 }
 
+#[no_panic]
 fn render_win_overlay<D: RawPixelBytes>(target: &mut D, m: &Minesweeper, now_ms: u64) {
     render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
         draw_overlay_header(sink, "YOU WIN!", number_color(2));
     });
     let elapsed_s = m.elapsed_ms(now_ms) / 1000;
     let mut time_str: String<16> = String::new();
-    let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
+    time_str
+        .put_u32((elapsed_s / 60) as u32)
+        .put(":")
+        .put_u32_zero_padded((elapsed_s % 60) as u32, 2);
     render_via_commands::<_, OVERLAY_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
         draw_overlay_details(sink, &time_str, TOKYO_FG);
     });
@@ -381,6 +399,7 @@ fn render_win_overlay<D: RawPixelBytes>(target: &mut D, m: &Minesweeper, now_ms:
 #[cfg(test)]
 mod minesweeper_command_pipeline_tests {
     use core::convert::Infallible;
+    use core::fmt::Write;
 
     use embedded_graphics::Pixel;
     use embedded_graphics::geometry::OriginDimensions;
@@ -475,14 +494,13 @@ mod minesweeper_command_pipeline_tests {
                 };
                 HUD.into_styled(fill(bc)).draw(target).ok();
                 let label = if m.game_over { "GAME OVER" } else { "YOU WIN!" };
-                Text::with_alignment(
+                draw_text(
+                    target,
                     label,
                     Point::new(DISPLAY_WIDTH / 2, HUD.top_left.y + 14),
                     MultiMonoTextStyle::new(BODY_FONT, TOKYO_BG),
                     Alignment::Center,
-                )
-                .draw(target)
-                .ok();
+                );
                 return;
             }
             HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
@@ -494,27 +512,25 @@ mod minesweeper_command_pipeline_tests {
             let mut right: String<20> = String::new();
             let _ = write!(right, "{:02}:{:02}", mins, secs);
             let y = HUD.top_left.y + 15;
-            Text::with_alignment(
+            draw_text(
+                target,
                 &left,
                 Point::new(6, y),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
                 Alignment::Left,
-            )
-            .draw(target)
-            .ok();
-            Text::with_alignment(
+            );
+            draw_text(
+                target,
                 &right,
                 Point::new(DISPLAY_WIDTH - 6, y),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Right,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn render_board<D: DrawTarget<Color = Rgb565>>(target: &mut D, m: &Minesweeper) {
             BOARD.into_styled(fill(TOKYO_BG)).draw(target).ok();
-            let cell = m.cell_px as i32;
+            let cell = i32::from(m.cell_px.get());
             let (vcols, vrows) = m.view_dims();
             let (vx, vy) = m.viewport;
             let (cx, cy) = m.cursor;
@@ -616,32 +632,29 @@ mod minesweeper_command_pipeline_tests {
                 )
                 .draw(target)
                 .ok();
-            Text::with_alignment(
+            draw_text(
+                target,
                 "GAME OVER",
                 Point::new(px + panel_w as i32 / 2, py + 28),
                 MultiMonoTextStyle::new(TITLE_FONT, CELL_MINE),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
             let mut info: String<24> = String::new();
             let _ = write!(info, "{} / {} revealed", m.revealed, m.non_mine_cells);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &info,
                 Point::new(px + panel_w as i32 / 2, py + 50),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
-            Text::with_alignment(
+            );
+            draw_text(
+                target,
                 "move: browse   ctr: new",
                 Point::new(px + panel_w as i32 / 2, py + 68),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn render_win_overlay<D: DrawTarget<Color = Rgb565>>(
@@ -665,33 +678,30 @@ mod minesweeper_command_pipeline_tests {
                 )
                 .draw(target)
                 .ok();
-            Text::with_alignment(
+            draw_text(
+                target,
                 "YOU WIN!",
                 Point::new(px + panel_w as i32 / 2, py + 28),
                 MultiMonoTextStyle::new(TITLE_FONT, win_color),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
             let elapsed_s = m.elapsed_ms(now_ms) / 1000;
             let mut time_str: String<16> = String::new();
             let _ = write!(time_str, "{}:{:02}", elapsed_s / 60, elapsed_s % 60);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &time_str,
                 Point::new(px + panel_w as i32 / 2, py + 50),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
-            Text::with_alignment(
+            );
+            draw_text(
+                target,
                 "move: browse   ctr: new",
                 Point::new(px + panel_w as i32 / 2, py + 68),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn render<D: DrawTarget<Color = Rgb565>>(
@@ -767,7 +777,7 @@ mod minesweeper_command_pipeline_tests {
 
         let mut direct = FakeFramebuf::new();
         for &pos in &cells {
-            let cell_sz = m.cell_px as i32;
+            let cell_sz = i32::from(m.cell_px.get());
             let (vcols, vrows) = m.view_dims();
             let (vx, vy) = m.viewport;
             let content_w = vcols as i32 * cell_sz;

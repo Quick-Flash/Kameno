@@ -13,6 +13,7 @@
 //! single-buffered, so the persistent framebuffer makes the delta valid.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
@@ -103,29 +104,25 @@ where
         let y = HUD.top_left.y + 14;
         let mut txt: String<20> = String::new();
         let _ = write!(txt, "SCORE {}", s.score);
-        Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
-            .draw(sink)
-            .ok();
+        draw_text(sink, &txt, Point::new(6, y), bright, Alignment::Left);
         let mut txt: String<16> = String::new();
         let _ = write!(txt, "LENGTH {}", s.len);
-        Text::with_alignment(
+        draw_text(
+            sink,
             &txt,
             Point::new(DISPLAY_WIDTH / 2, y),
             dim,
             Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
+        );
         let mut txt: String<20> = String::new();
         let _ = write!(txt, "BEST {}", best_score.max(s.score));
-        Text::with_alignment(
+        draw_text(
+            sink,
             &txt,
             Point::new(DISPLAY_WIDTH - 6, y),
             dim,
             Alignment::Right,
-        )
-        .draw(sink)
-        .ok();
+        );
     });
 }
 
@@ -436,29 +433,25 @@ mod snake_command_pipeline_tests {
             let y = HUD.top_left.y + 14;
             let mut txt: String<20> = String::new();
             let _ = write!(txt, "SCORE {}", s.score);
-            Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
-                .draw(target)
-                .ok();
+            draw_text(target, &txt, Point::new(6, y), bright, Alignment::Left);
             let mut txt: String<16> = String::new();
             let _ = write!(txt, "LENGTH {}", s.len);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &txt,
                 Point::new(DISPLAY_WIDTH / 2, y),
                 dim,
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
             let mut txt: String<20> = String::new();
             let _ = write!(txt, "BEST {}", best_score.max(s.score));
-            Text::with_alignment(
+            draw_text(
+                target,
                 &txt,
                 Point::new(DISPLAY_WIDTH - 6, y),
                 dim,
                 Alignment::Right,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn clear_cell<D: DrawTarget<Color = Rgb565>>(
@@ -509,14 +502,13 @@ mod snake_command_pipeline_tests {
             );
             let mut sc: String<20> = String::new();
             let _ = write!(sc, "SCORE {}", s.score);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &sc,
                 Point::new(px + panel_w as i32 / 2, py + 98),
                 MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, s: &Snake, best_score: u32) {
@@ -748,14 +740,13 @@ mod snake_command_pipeline_tests {
                 )
                 .draw(sink)
                 .ok();
-            Text::with_alignment(
+            draw_text(
+                sink,
                 "SCORE 999999",
                 Point::new(panel_w as i32 / 2, 98),
                 MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                 Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
+            );
         });
         assert!(
             count <= GAME_OVER_PANEL_MAX_COMMANDS,

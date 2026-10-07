@@ -15,12 +15,13 @@
 //! delta valid.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use crate::UncleWorm;
 use crate::uncleworm::{Apple, BOARD_H, BOARD_W, WORM_R};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -205,33 +206,29 @@ where
         let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
         let mut txt: String<20> = String::new();
         let _ = write!(txt, "SCORE {}", g.score);
-        Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
-            .draw(sink)
-            .ok();
+        draw_text(sink, &txt, Point::new(6, y), bright, Alignment::Left);
     });
     render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
         let y = HUD.top_left.y + 13;
         let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
         let mut txt: String<16> = String::new();
         let _ = write!(txt, "LEVEL {}", g.level);
-        Text::with_alignment(
+        draw_text(
+            sink,
             &txt,
             Point::new(DISPLAY_WIDTH / 2, y),
             dim,
             Alignment::Center,
-        )
-        .draw(sink)
-        .ok();
+        );
         let mut txt: String<16> = String::new();
         let _ = write!(txt, "BEST {}", best.max(g.score));
-        Text::with_alignment(
+        draw_text(
+            sink,
             &txt,
             Point::new(DISPLAY_WIDTH - 6, y),
             dim,
             Alignment::Right,
-        )
-        .draw(sink)
-        .ok();
+        );
     });
 }
 
@@ -323,14 +320,13 @@ fn draw_game_over_header<D: DrawTarget<Color = Rgb565>>(target: &mut D) {
         )
         .draw(target)
         .ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         "GAME OVER",
         Point::new(px + pw as i32 / 2, py + 34),
         MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 fn draw_game_over_score<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm) {
@@ -339,14 +335,13 @@ fn draw_game_over_score<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &Uncle
     let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
     let mut sc: String<24> = String::new();
     let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
-    Text::with_alignment(
+    draw_text(
+        target,
         &sc,
         Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 fn draw_game_over<D: RawPixelBytes>(target: &mut D, g: &UncleWorm) {
@@ -587,29 +582,25 @@ mod uncleworm_command_pipeline_tests {
             let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
             let mut txt: String<20> = String::new();
             let _ = write!(txt, "SCORE {}", g.score);
-            Text::with_alignment(&txt, Point::new(6, y), bright, Alignment::Left)
-                .draw(target)
-                .ok();
+            draw_text(target, &txt, Point::new(6, y), bright, Alignment::Left);
             let mut txt: String<16> = String::new();
             let _ = write!(txt, "LEVEL {}", g.level);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &txt,
                 Point::new(DISPLAY_WIDTH / 2, y),
                 dim,
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
             let mut txt: String<16> = String::new();
             let _ = write!(txt, "BEST {}", best.max(g.score));
-            Text::with_alignment(
+            draw_text(
+                target,
                 &txt,
                 Point::new(DISPLAY_WIDTH - 6, y),
                 dim,
                 Alignment::Right,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn draw_gate<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, org: Point) {
@@ -655,24 +646,22 @@ mod uncleworm_command_pipeline_tests {
                 )
                 .draw(target)
                 .ok();
-            Text::with_alignment(
+            draw_text(
+                target,
                 "GAME OVER",
                 Point::new(px + pw as i32 / 2, py + 34),
                 MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
             let mut sc: String<24> = String::new();
             let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &sc,
                 Point::new(px + pw as i32 / 2, py + ph as i32 - 12),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, best: u32) {
@@ -787,17 +776,11 @@ mod uncleworm_command_pipeline_tests {
             let best = text("BEST ", 10);
             let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
             let first = 1 + command_count_for::<PROBE_CAPACITY>(|sink| {
-                Text::with_alignment(&score, Point::new(6, 15), style, Alignment::Left)
-                    .draw(sink)
-                    .ok();
+                draw_text(sink, &score, Point::new(6, 15), style, Alignment::Left);
             });
             let second = command_count_for::<PROBE_CAPACITY>(|sink| {
-                Text::with_alignment(&level, Point::new(120, 15), style, Alignment::Center)
-                    .draw(sink)
-                    .ok();
-                Text::with_alignment(&best, Point::new(234, 15), style, Alignment::Right)
-                    .draw(sink)
-                    .ok();
+                draw_text(sink, &level, Point::new(120, 15), style, Alignment::Center);
+                draw_text(sink, &best, Point::new(234, 15), style, Alignment::Right);
             });
             assert!(
                 first <= HUD_MAX_COMMANDS,

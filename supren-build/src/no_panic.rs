@@ -330,6 +330,9 @@ struct SiteGroup {
     count: usize,
     /// Inline chain from the panic up to the marked function.
     chain: Vec<String>,
+    /// Instruction addresses of the sites (the trap, call or branch into a
+    /// trap), for `llvm-objdump` lookups.
+    addresses: Vec<u64>,
 }
 
 struct FailedFunction {
@@ -474,6 +477,8 @@ struct RootCause {
     configs: BTreeSet<&'static str>,
     /// Shortest chain seen: closest to the panic itself.
     chain: Vec<String>,
+    /// Site addresses per build configuration.
+    addresses: BTreeMap<&'static str, BTreeSet<u64>>,
 }
 
 const CAUSES_SHOWN: usize = 15;
@@ -491,6 +496,11 @@ fn print_failures(reports: &[ConfigReport], options: &Options) -> usize {
                 cause.sites = cause.sites.max(site.count);
                 cause.functions.insert(function.label.clone());
                 cause.configs.insert(report.name);
+                cause
+                    .addresses
+                    .entry(report.name)
+                    .or_default()
+                    .extend(site.addresses.iter().copied());
                 if cause.chain.is_empty() || site.chain.len() < cause.chain.len() {
                     cause.chain = site.chain.clone();
                 }
@@ -537,6 +547,26 @@ fn print_failures(reports: &[ConfigReport], options: &Options) -> usize {
         // Elided generics make nested drop glue and similar frames identical.
         chain.dedup();
         println!("      {}", chain.join("  <-  "));
+        if options.verbose {
+            for (config, addresses) in &cause.addresses {
+                let shown: Vec<String> = addresses
+                    .iter()
+                    .take(6)
+                    .map(|a| format!("{a:#x}"))
+                    .collect();
+                let more = addresses.len().saturating_sub(shown.len());
+                println!(
+                    "      at ({}): {}{}",
+                    config.split(' ').next().unwrap_or(config),
+                    shown.join(", "),
+                    if more > 0 {
+                        format!(" +{more} more")
+                    } else {
+                        String::new()
+                    }
+                );
+            }
+        }
         println!(
             "      breaks: {}",
             cause
@@ -646,14 +676,16 @@ fn group_sites(
             .iter()
             .map(|frame| frame.function.clone())
             .collect();
-        by_location
+        let group = by_location
             .entry(location.clone())
             .or_insert_with(|| SiteGroup {
                 location,
                 count: 0,
                 chain: path,
-            })
-            .count += 1;
+                addresses: Vec::new(),
+            });
+        group.count += 1;
+        group.addresses.push(*address);
     }
     by_location.into_values().collect()
 }
@@ -1090,6 +1122,20 @@ fn disassembly_sites(text: &str) -> Sites {
         }
     }
 
+    // Branch (not call) instructions by target, for finding what reaches a trap.
+    let mut branch_sources: BTreeMap<u64, Vec<(u64, usize)>> = BTreeMap::new();
+    for (address, mnemonic, operands, symbol) in instructions.iter().flatten() {
+        let base = base_mnemonic(mnemonic);
+        if (is_mnemonic(base, "b") || matches!(base, "cbz" | "cbnz"))
+            && let Some(target) = branch_target(mnemonic, operands)
+        {
+            branch_sources
+                .entry(target)
+                .or_default()
+                .push((*address, *symbol));
+        }
+    }
+
     let mut direct = Vec::new();
     let mut may_panic = vec![false; symbols.len()];
     // (call address, caller symbol, callee symbol or None for indirect)
@@ -1116,8 +1162,34 @@ fn disassembly_sites(text: &str) -> Sites {
             && is_trap(next)
             && !ends_flow(mnemonic, operands)
         {
-            direct.push(address);
-            may_panic[symbol] = true;
+            // Compilers merge identical trap blocks, so a trap is often a tail
+            // shared by unrelated checks (here: `ldr; strd; trap` reached by a
+            // branch from elsewhere). Blaming the instruction before the trap
+            // would name whatever code happens to sit there. Find the block's
+            // entry and blame the branches into it, which are the checks.
+            let mut first = index;
+            while first > 0
+                && let Some((_, prev_mnemonic, prev_operands, _)) = instructions[first - 1]
+                && !ends_flow(prev_mnemonic, prev_operands)
+            {
+                first -= 1;
+            }
+            let entered_by_fallthrough = first == 0 || instructions[first - 1].is_none();
+            let block_start = instructions[first].map_or(address, |(start, ..)| start);
+            let sources: Vec<(u64, usize)> = branch_sources
+                .range(block_start..=address)
+                .flat_map(|(_, sources)| sources.iter().copied())
+                .collect();
+            if entered_by_fallthrough || sources.is_empty() && has_table_jump[symbol] {
+                direct.push(address);
+                may_panic[symbol] = true;
+            } else {
+                // No branch into a block no code falls into: unreachable.
+                for (source, source_symbol) in sources {
+                    direct.push(source);
+                    may_panic[source_symbol] = true;
+                }
+            }
         } else if let Some(callee) = target.and_then(|target| symbol_at.get(&target)) {
             // bl, or tail call by branch into another symbol's entry.
             if *callee != symbol {
@@ -1356,6 +1428,33 @@ mod tests {
             sites.calls.get(&0x10000008).map(String::as_str),
             Some("calls bad")
         );
+    }
+
+    #[test]
+    fn shared_trap_tail_blames_the_branch_into_it_not_the_code_before_it() {
+        // `f` checks a bound and branches to a tail that stores state and
+        // traps (as merged trap blocks do); the store belongs to other code.
+        let sites = disassembly_sites(
+            "10000000 <f>:
+10000000: cmp r0, #4
+10000002: bhs 0x10000008 <f+0x8>
+             10000006: bx lr
+10000008: ldr r0, [sp]
+1000000a: strd r1, r4, [r0]
+             1000000e: trap
+",
+        );
+        assert_eq!(sites.direct, [0x10000002]);
+        // The same tail with no branch into it is unreachable, not a panic.
+        let sites = disassembly_sites(
+            "10000000 <g>:
+10000000: bx lr
+10000002: ldr r0, [sp]
+             10000004: strd r1, r4, [r0]
+10000008: trap
+",
+        );
+        assert!(sites.all().is_empty());
     }
 
     #[test]

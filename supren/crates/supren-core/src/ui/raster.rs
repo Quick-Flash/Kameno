@@ -11,8 +11,6 @@ use supren_no_panic::no_panic;
 
 use crate::ui::display::{DISPLAY_WIDTH, RawPixelBytes};
 
-const ROW_LEN: usize = DISPLAY_WIDTH as usize * 2;
-
 #[inline(always)]
 #[no_panic]
 fn rgb565_be(color: Rgb565) -> [u8; 2] {
@@ -35,16 +33,12 @@ pub(crate) fn fill_rect<D: RawPixelBytes>(
         return;
     }
     let color = rgb565_be(color);
-    let stride = display.width_px() * 2;
-    let buf = display.as_mut_rgb565_bytes();
-    for y in y0.max(0)..y1 {
-        let start = y as usize * stride;
-        let Some(row) = buf.get_mut(start..start + ROW_LEN) else {
-            return;
-        };
-        if let Some(span) = row.as_chunks_mut::<2>().0.get_mut(x0..x1) {
-            span.fill(color);
-        }
+    let rows = display.pixel_rows();
+    let height = rows.len() as i32;
+    let first = y0.max(0).min(height) as usize;
+    let last = y1.max(0).min(height) as usize;
+    for row in rows.iter_mut().take(last).skip(first) {
+        row[x0..x1].fill(color);
     }
 }
 
@@ -61,18 +55,14 @@ pub(crate) fn blit_mask<D: RawPixelBytes>(
     color: Rgb565,
 ) {
     let color = rgb565_be(color);
-    let stride = display.width_px() * 2;
-    let buf = display.as_mut_rgb565_bytes();
+    let rows = display.pixel_rows();
     for (source_row, bits) in mask.chunks(width.div_ceil(8).max(1)).enumerate() {
-        let row_y = y + source_row as i32;
-        if row_y < 0 {
+        let Some(row) = usize::try_from(y + source_row as i32)
+            .ok()
+            .and_then(|row_y| rows.get_mut(row_y))
+        else {
             continue;
-        }
-        let start = row_y as usize * stride;
-        let Some(row) = buf.get_mut(start..start + ROW_LEN) else {
-            return;
         };
-        let pixels = row.as_chunks_mut::<2>().0;
         for source_x in 0..width {
             let set = bits
                 .get(source_x / 8)
@@ -80,7 +70,7 @@ pub(crate) fn blit_mask<D: RawPixelBytes>(
             let column = x + source_x as i32;
             if set
                 && column >= 0
-                && let Some(pixel) = pixels.get_mut(column as usize)
+                && let Some(pixel) = row.get_mut(column as usize)
             {
                 *pixel = color;
             }

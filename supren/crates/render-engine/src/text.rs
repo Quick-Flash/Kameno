@@ -9,14 +9,21 @@
 //! and `push_str`; output that does not fit is truncated, as `let _ = write!`
 //! already did.
 
+use embedded_graphics::draw_target::DrawTarget;
+use embedded_graphics::geometry::{OriginDimensions, Point, Size};
+use embedded_graphics::image::GetPixel;
+use embedded_graphics::pixelcolor::{BinaryColor, Rgb565};
+use embedded_graphics::primitives::Rectangle;
+use embedded_graphics::text::Alignment;
 use heapless::String;
+use multi_mono_font::{GlyphData, MultiMonoTextStyle};
 use supren_no_panic::no_panic;
 
 /// `bytes[..len]`, or empty when `len` is out of range. Same single check the
 /// slice index made, without the panic.
 #[inline(always)]
 #[no_panic]
-pub(crate) fn prefix(bytes: &[u8], len: usize) -> &[u8] {
+pub fn prefix(bytes: &[u8], len: usize) -> &[u8] {
     bytes.get(..len).unwrap_or_default()
 }
 
@@ -228,6 +235,77 @@ impl<const N: usize> PutText for String<N> {
     }
 }
 
+/// Draws `text` with the first font of `style` onto any `DrawTarget`, pixel
+/// for pixel what `Text::with_alignment(..).draw(..)` draws for these
+/// fixed-width fonts, but reading the glyph sheet directly so it cannot
+/// panic. Ink runs go out as one `fill_solid` each, not one pixel at a time,
+/// so a command sink records far fewer commands.
+///
+/// `position` is the baseline-left corner for [`Alignment::Left`], the
+/// baseline-right corner for `Right` and the middle for `Center`.
+#[no_panic]
+pub fn draw_text<D: DrawTarget<Color = Rgb565>>(
+    target: &mut D,
+    text: &str,
+    position: Point,
+    style: MultiMonoTextStyle<'_, Rgb565>,
+    alignment: Alignment,
+) {
+    let Some(font) = style.fonts.first() else {
+        return;
+    };
+    let GlyphData::ImgRaw(sheet) = &font.glyph_data;
+    let (width, height) = (
+        u32::from(font.character_size.width),
+        u32::from(font.character_size.height),
+    );
+    let advance = width + u32::from(font.character_spacing);
+    let Some(per_row) = sheet.size().width.checked_div(width) else {
+        return;
+    };
+    if per_row == 0 {
+        return;
+    }
+
+    let total =
+        (text.chars().count() as u32 * advance).saturating_sub(u32::from(font.character_spacing));
+    let start_x = match alignment {
+        Alignment::Left => position.x,
+        Alignment::Right => position.x - total.saturating_sub(1) as i32,
+        Alignment::Center => position.x - (total.saturating_sub(1) / 2) as i32,
+    };
+    let top = position.y - i32::from(font.baseline);
+
+    for (index, ch) in text.chars().enumerate() {
+        let glyph = font.glyph_mapping.index(ch) as u32;
+        let (row, column) = (glyph / per_row, glyph % per_row);
+        let (sheet_x, sheet_y) = (column * width, row * height);
+        let origin_x = start_x + (index as u32 * advance) as i32;
+        for y in 0..height {
+            let mut run_start: Option<u32> = None;
+            for x in 0..=width {
+                let ink = x < width
+                    && sheet.pixel(Point::new((sheet_x + x) as i32, (sheet_y + y) as i32))
+                        == Some(BinaryColor::On);
+                match (ink, run_start) {
+                    (true, None) => run_start = Some(x),
+                    (false, Some(start)) => {
+                        run_start = None;
+                        let _ = target.fill_solid(
+                            &Rectangle::new(
+                                Point::new(origin_x + start as i32, top + y as i32),
+                                Size::new(x - start, 1),
+                            ),
+                            style.text_color,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,5 +359,51 @@ mod tests {
         let mut a: String<4> = String::new();
         a.put_u32(123456);
         assert!(a.len() <= 4);
+    }
+
+    #[test]
+    fn draw_text_matches_embedded_graphics_text() {
+        use crate::windowed_target::WindowedTarget;
+        use embedded_graphics::Drawable;
+        use embedded_graphics::text::Text;
+        use multi_mono_font::ascii::{FONT_6X10, FONT_9X15, FONT_10X20};
+
+        const W: usize = crate::raw_pixels::STRIP_WIDTH;
+        const H: usize = 40;
+        let color = Rgb565::new(31, 40, 7);
+        for font in [&FONT_6X10, &FONT_9X15, &FONT_10X20] {
+            let fonts = [font];
+            for text in ["", "A", "Hello, World", "0123456789 ~!?", "wide é text"] {
+                for alignment in [Alignment::Left, Alignment::Center, Alignment::Right] {
+                    for position in [Point::new(60, 25), Point::new(3, 12), Point::new(118, 30)] {
+                        let style = MultiMonoTextStyle::new(&fonts, color);
+                        let (mut expected, mut actual) = ([0u8; W * H * 2], [0u8; W * H * 2]);
+                        Text::with_alignment(text, position, style, alignment)
+                            .draw(&mut WindowedTarget::new(
+                                &mut expected,
+                                W,
+                                H,
+                                0,
+                                W as i32,
+                                H as i32,
+                            ))
+                            .unwrap();
+                        draw_text(
+                            &mut WindowedTarget::new(&mut actual, W, H, 0, W as i32, H as i32),
+                            text,
+                            position,
+                            style,
+                            alignment,
+                        );
+                        assert!(
+                            expected == actual,
+                            "{text:?} {alignment:?} {position:?} font {}x{}",
+                            font.character_size.width,
+                            font.character_size.height
+                        );
+                    }
+                }
+            }
+        }
     }
 }

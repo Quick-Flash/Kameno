@@ -493,8 +493,9 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                     // SAFETY: sole caller replaced previous value with None.
                     unsafe {
                         destination.write(ActiveGame::#variant_names(crate::plugin::InPlaceSlot::empty()));
-                        let ActiveGame::#variant_names(slot) = &mut *destination else { unreachable!() };
-                        slot.initialize(|destination| <#live_types as crate::plugin::GamePlugin>::init_session(destination, ctx, data));
+                        if let ActiveGame::#variant_names(slot) = &mut *destination {
+                            slot.initialize(|destination| <#live_types as crate::plugin::GamePlugin>::init_session(destination, ctx, data));
+                        }
                     }
                 }
             )*

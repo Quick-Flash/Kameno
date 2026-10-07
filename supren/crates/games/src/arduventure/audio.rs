@@ -5,6 +5,9 @@
 //! ATMlib score playback. Scores stay in flash; four oscillators run at
 //! original 31,250 Hz before conversion to the audio output's 44,100 Hz.
 //! Reference: MrBlinky/Arduboy-homemade-package, libraries/ATMlib/src/ATMlib.cpp.
+use core::num::NonZeroU8;
+use supren_no_panic::no_panic;
+
 use super::{SongId, audio_data::SONGS};
 
 const NOTES: [u16; 64] = [
@@ -38,12 +41,16 @@ struct Channel {
     vibrato_config: u8,
     vibrato_count: u8,
 }
-#[derive(Default)]
+/// Tempo a song starts at.
+const START_TEMPO: NonZeroU8 = NonZeroU8::new(25).unwrap();
+
 pub struct MusicVoice {
     score: &'static [u8],
     channels: [Channel; 4],
     repeats: [u8; 4],
-    tempo: u8,
+    /// Never zero: it divides the sample rate, and a score that sets zero is
+    /// rejected as a fault.
+    tempo: NonZeroU8,
     countdown: u16,
     fraction: u32,
     sample: i16,
@@ -51,11 +58,30 @@ pub struct MusicVoice {
     active: bool,
     fault: bool,
 }
+impl Default for MusicVoice {
+    #[no_panic]
+    fn default() -> Self {
+        Self {
+            score: &[],
+            channels: [Channel::default(); 4],
+            repeats: [0; 4],
+            tempo: START_TEMPO,
+            countdown: 0,
+            fraction: 0,
+            sample: 0,
+            noise: 0,
+            active: false,
+            fault: false,
+        }
+    }
+}
+
 impl MusicVoice {
+    #[no_panic]
     pub fn start(&mut self, song: SongId) {
         *self = Self {
             score: SONGS[song as usize],
-            tempo: 25,
+            tempo: START_TEMPO,
             noise: 1,
             ..Self::default()
         };
@@ -76,14 +102,17 @@ impl MusicVoice {
             }
         }
     }
+    #[no_panic]
     pub fn is_active(&self) -> bool {
         self.active
     }
+    #[no_panic]
     fn fail(&mut self) {
         self.active = false;
         self.fault = true;
         self.sample = 0;
     }
+    #[no_panic]
     fn track(&self, track: u8) -> Option<usize> {
         if track >= *self.score.first()? {
             return None;
@@ -93,11 +122,13 @@ impl MusicVoice {
         let ptr = 1 + self.score[0] as usize * 2 + 4 + offset as usize;
         (ptr < self.score.len()).then_some(ptr)
     }
+    #[no_panic]
     fn byte(&self, ch: &mut Channel) -> Option<u8> {
         let value = *self.score.get(ch.frame.ptr)?;
         ch.frame.ptr += 1;
         Some(value)
     }
+    #[no_panic]
     fn vle(&self, ch: &mut Channel) -> Option<u16> {
         let mut value = 0u32;
         for _ in 0..3 {
@@ -109,6 +140,7 @@ impl MusicVoice {
         }
         None
     }
+    #[no_panic]
     fn commands(&mut self, ch: &mut Channel) -> Option<()> {
         for _ in 0..512 {
             let cmd = self.byte(ch)?;
@@ -145,14 +177,11 @@ impl MusicVoice {
                 0x55 => ch.cut = None,
                 0x9c | 0x9d => {
                     let tempo = self.byte(ch)?;
-                    self.tempo = if cmd == 0x9c {
-                        self.tempo.wrapping_add(tempo)
+                    self.tempo = NonZeroU8::new(if cmd == 0x9c {
+                        self.tempo.get().wrapping_add(tempo)
                     } else {
                         tempo
-                    };
-                    if self.tempo == 0 {
-                        return None;
-                    }
+                    })?;
                 }
                 0x9e => {
                     for i in 0..4 {
@@ -184,7 +213,7 @@ impl MusicVoice {
                         ch.frame.ptr = self.track(ch.frame.track)?;
                     } else {
                         ch.depth -= 1;
-                        ch.frame = ch.stack[ch.depth];
+                        ch.frame = *ch.stack.get(ch.depth)?;
                     }
                 }
                 _ => return None,
@@ -195,6 +224,7 @@ impl MusicVoice {
         }
         None
     }
+    #[no_panic]
     fn tick(&mut self) {
         for i in 0..4 {
             let mut ch = self.channels[i];
@@ -252,6 +282,7 @@ impl MusicVoice {
             }
         }
     }
+    #[no_panic]
     fn native_sample(&mut self) -> i16 {
         if !self.active {
             return 0;
@@ -261,7 +292,7 @@ impl MusicVoice {
             if !self.active {
                 return 0;
             }
-            self.countdown = 15_625 / u16::from(self.tempo);
+            self.countdown = 15_625 / core::num::NonZeroU16::from(self.tempo);
         }
         self.countdown -= 1;
         if !self.active {
@@ -312,6 +343,7 @@ impl MusicVoice {
         }
         (sum * 48).clamp(i16::MIN as i32, i16::MAX as i32) as i16
     }
+    #[no_panic]
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
         // Every path that clears `active` also leaves `sample` at 0, and
         // `start` resets `fraction`, so skipping adds the same silence.
@@ -363,7 +395,7 @@ mod tests {
         let mut voice = MusicVoice::default();
         voice.start(SongId::Title);
         voice.tick();
-        assert_eq!(voice.tempo, 50);
+        assert_eq!(voice.tempo.get(), 50);
         assert_eq!(voice.channels[1].note, 37);
         assert_eq!(voice.channels[1].depth, 2);
         for _ in 0..16 {
@@ -394,7 +426,7 @@ mod tests {
         let mut voice = MusicVoice {
             score: &[1, 0, 0, 0, 0, 0, 0, 0x9d, 0],
             active: true,
-            tempo: 25,
+            tempo: START_TEMPO,
             ..MusicVoice::default()
         };
         for ch in &mut voice.channels {

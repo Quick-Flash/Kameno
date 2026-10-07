@@ -21,6 +21,7 @@ use embedded_graphics::geometry::{OriginDimensions, Size};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 use crate::command::{DrawCommand, Rect};
 
@@ -39,6 +40,7 @@ pub struct CommandSink<'a, const N: usize> {
 }
 
 impl<'a, const N: usize> CommandSink<'a, N> {
+    #[no_panic]
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             commands: Vec::new(),
@@ -50,6 +52,7 @@ impl<'a, const N: usize> CommandSink<'a, N> {
     /// Clears the command list for a fresh frame, keeping the drop
     /// counter's history (call [`CommandSink::reset_dropped`]
     /// separately if that's also meant to reset per-frame).
+    #[no_panic]
     pub fn clear_commands(&mut self) {
         self.commands.clear();
     }
@@ -57,14 +60,17 @@ impl<'a, const N: usize> CommandSink<'a, N> {
     /// How many commands have been silently dropped due to the queue
     /// being full, cumulatively since construction or the last
     /// [`CommandSink::reset_dropped`] call.
+    #[no_panic]
     pub fn dropped(&self) -> usize {
         self.dropped
     }
 
+    #[no_panic]
     pub fn reset_dropped(&mut self) {
         self.dropped = 0;
     }
 
+    #[no_panic]
     fn push(&mut self, cmd: DrawCommand<'a>) {
         if self.commands.push(cmd).is_err() {
             self.dropped += 1;
@@ -73,6 +79,7 @@ impl<'a, const N: usize> CommandSink<'a, N> {
 }
 
 impl<const N: usize> OriginDimensions for CommandSink<'_, N> {
+    #[no_panic]
     fn size(&self) -> Size {
         self.size
     }
@@ -89,6 +96,7 @@ impl<const N: usize> DrawTarget for CommandSink<'_, N> {
     /// the module doc): a future phase could coalesce runs of
     /// same-color adjacent pixels into `DrawCommand::Rect`s if profiling
     /// shows this path matters enough to bother.
+    #[no_panic]
     fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
@@ -109,6 +117,7 @@ impl<const N: usize> DrawTarget for CommandSink<'_, N> {
     /// draws (borders, highlights, backgrounds) and what `map()`-style
     /// tile blits eventually resolve to — becomes exactly one
     /// `DrawCommand`, not `width * height` of them.
+    #[no_panic]
     fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
         let rect = Rect::new(
             area.top_left.x as i16,

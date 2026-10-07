@@ -16,6 +16,7 @@ use crate::minesweeper::Minesweeper;
 use crate::minesweeper::options::MinesweeperOptions;
 use crate::plugin::{CoreGame, SessionContext};
 use crate::ui::MenuNav;
+use supren_no_panic::no_panic;
 
 use super::menu as ms_menu;
 use super::options::ITEM_COUNT as OPT_COUNT;
@@ -37,22 +38,26 @@ pub struct MinesweeperPersisted {
 }
 
 impl Default for MinesweeperPersisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl MinesweeperPersisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             options: Persisted::new(),
         }
     }
 
+    #[no_panic]
     pub fn set_options(&mut self, opts: MinesweeperOptions) {
         self.options.val = opts;
     }
 
+    #[no_panic]
     pub fn take_pending_options(&mut self) -> Option<MinesweeperOptions> {
         self.options.take_pending()
     }
@@ -74,12 +79,14 @@ pub struct MinesweeperLive {
 }
 
 impl Default for MinesweeperLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl MinesweeperLive {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             page: Page::Menu,
@@ -93,10 +100,12 @@ impl MinesweeperLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.as_ref().is_some_and(|m| m.game_over || m.won)
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match self.page {
             Page::Play => self
@@ -107,12 +116,14 @@ impl MinesweeperLive {
         }
     }
 
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
     }
 
     // ── Input ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> UpdateOutput {
         self.last_now_ms = c.now_ms;
         let play_key_before = if self.page == Page::Play {
@@ -134,6 +145,7 @@ impl MinesweeperLive {
         }
     }
 
+    #[no_panic]
     fn input_menu(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         self.menu_nav.step(c, ms_menu::ITEM_COUNT);
         if c.confirm_pressed() {
@@ -156,6 +168,7 @@ impl MinesweeperLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_options(&mut self, c: &GameControls, p: &mut MinesweeperPersisted) -> HostRequest {
         if crate::ui::controls::edit_options(
             c,
@@ -170,6 +183,7 @@ impl MinesweeperLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         let frozen = self.is_frozen();
         if frozen {
@@ -227,6 +241,7 @@ impl MinesweeperLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls, p: &MinesweeperPersisted) -> HostRequest {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
@@ -243,12 +258,14 @@ impl MinesweeperLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) {
         self.last_now_ms = now_ms;
     }
 
     // ── Helpers ──────────────────────────────────────────────────────
 
+    #[no_panic]
     fn start_game(&mut self, now_ms: u64, p: &MinesweeperPersisted) {
         let ctx = SessionContext {
             now_ms,
@@ -276,6 +293,7 @@ mod render_impl {
 
     impl MinesweeperLive {
         #[inline(never)]
+        #[no_panic]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -306,6 +324,7 @@ mod render_impl {
         }
 
         #[inline(never)]
+        #[no_panic]
         fn draw_gameplay<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -370,6 +389,7 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
     type Scores = ();
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         _ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -377,6 +397,7 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
         MinesweeperLive::new()
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -401,6 +422,7 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -410,18 +432,22 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         MinesweeperLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         MinesweeperLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.as_ref().map_or(0, |g| g.stamp())
     }
 
+    #[no_panic]
     fn wants_single_buffer(&self) -> bool {
         MinesweeperLive::is_playing(self)
     }
@@ -432,6 +458,7 @@ impl crate::plugin::GamePlugin for MinesweeperLive {
     // own #[inline(never)] elsewhere in this codebase. See
     // docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn draw<D>(
         &mut self,
         target: &mut D,

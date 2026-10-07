@@ -16,29 +16,57 @@
 
 use embedded_graphics::pixelcolor::Rgb565;
 use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
+use supren_no_panic::no_panic;
 
 /// Bridges from the generic `embedded_graphics::DrawTarget` most
 /// rendering code draws through, to the raw RGB565 bytes a handful of
 /// call sites need directly (background image blits, the command
 /// pipeline's own strip rasterization, the raw-draw games'
 /// `GamesHost::draw_raw`).
+/// Width in pixels of every strip, window and full-frame buffer in the
+/// firmware: the panel is 240 pixels wide. Fixing it in the type lets
+/// [`PixelRow`] be an exact-size row, so code that fills rows by clipping
+/// `x` to `0..STRIP_WIDTH` needs no "is the buffer long enough" branch.
+pub const STRIP_WIDTH: usize = 240;
+
+/// One buffer row: exactly [`STRIP_WIDTH`] big-endian RGB565 pixels.
+pub type PixelRow = [[u8; 2]; STRIP_WIDTH];
+
 pub trait RawPixelBytes {
     fn as_mut_rgb565_bytes(&mut self) -> &mut [u8];
     fn width_px(&self) -> usize;
 
+    /// The buffer as whole [`PixelRow`]s (row 0 is the buffer's first row).
+    /// Buffers whose rows are not `STRIP_WIDTH` wide yield no rows; a
+    /// partial trailing row is left out. Implementors that own typed rows
+    /// override this so the shape is exact by construction.
+    #[no_panic]
+    fn pixel_rows(&mut self) -> &mut [PixelRow] {
+        // A buffer of another width would silently yield no rows.
+        debug_assert_eq!(self.width_px(), STRIP_WIDTH);
+        self.as_mut_rgb565_bytes()
+            .as_chunks_mut::<2>()
+            .0
+            .as_chunks_mut::<STRIP_WIDTH>()
+            .0
+    }
+
     /// Screen-space rows represented by this backing buffer. Full-frame
     /// targets return `None`; strip adapters override this so raw-byte
     /// renderers preserve screen Y instead of treating every strip as row 0.
+    #[no_panic]
     fn window_rows(&self) -> Option<(i32, i32)> {
         None
     }
 }
 
 impl<BUF: RawBufferBackendMut> RawPixelBytes for RawFrameBuf<Rgb565, BUF> {
+    #[no_panic]
     fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
         self.as_mut_bytes()
     }
 
+    #[no_panic]
     fn width_px(&self) -> usize {
         self.width()
     }

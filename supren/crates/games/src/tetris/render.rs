@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use crate::tetris::session::TetrisSession;
 use crate::tetris::{BOARD_HEIGHT, BOARD_WIDTH, Tetromino};
@@ -12,7 +13,7 @@ use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use supren_render::{RawPixelBytes, render_via_commands};
 
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
 
 use super::theme::level_variant;
@@ -337,14 +338,13 @@ pub fn render<D>(
                 draw_block_word(sink, b"FINISH", Point::new(fx, 116), FIN_BLOCK);
                 let mut t: String<16> = String::new();
                 fmt_time(s.elapsed_ms().min(u32::MAX as u64) as u32, &mut t);
-                Text::with_alignment(
+                draw_text(
+                    sink,
                     &t,
                     Point::new(box_x + box_w as i32 / 2, 168),
                     MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                     Alignment::Center,
-                )
-                .draw(sink)
-                .ok();
+                );
             },
         );
     }
@@ -417,9 +417,13 @@ pub fn render<D>(
                 .into_styled(board_frame_style(level_accent))
                 .draw(sink)
                 .ok();
-            Text::with_alignment("NEXT", Point::new(cx, 58), label_style, Alignment::Center)
-                .draw(sink)
-                .ok();
+            draw_text(
+                sink,
+                "NEXT",
+                Point::new(cx, 58),
+                label_style,
+                Alignment::Center,
+            );
             if !s.game.is_game_over() {
                 draw_preview(sink, &s.game.next_piece, level);
             }
@@ -488,22 +492,20 @@ pub fn render<D>(
             DISPLAY_WIDTH,
             DISPLAY_HEIGHT,
             |sink| {
-                Text::with_alignment(
+                draw_text(
+                    sink,
                     name,
                     Point::new(cx, label_y),
                     label_style,
                     Alignment::Center,
-                )
-                .draw(sink)
-                .ok();
-                Text::with_alignment(
+                );
+                draw_text(
+                    sink,
                     value,
                     Point::new(cx, label_y + 20),
                     style,
                     Alignment::Center,
-                )
-                .draw(sink)
-                .ok();
+                );
             },
         );
     }
@@ -515,14 +517,13 @@ pub fn render<D>(
             DISPLAY_HEIGHT,
             |sink| {
                 for (j, hint) in ["ctr: retry", "back: menu"].iter().enumerate() {
-                    Text::with_alignment(
+                    draw_text(
+                        sink,
                         hint,
                         Point::new(cx, 272 + j as i32 * 12),
                         label_style,
                         Alignment::Center,
-                    )
-                    .draw(sink)
-                    .ok();
+                    );
                 }
             },
         );
@@ -545,14 +546,13 @@ pub fn render<D>(
             DISPLAY_HEIGHT,
             |sink| {
                 HINT.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-                Text::with_alignment(
+                draw_text(
+                    sink,
                     "<>: move  y/x: rotate  b: drop",
                     Point::new(DISPLAY_WIDTH / 2, 316),
                     MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                     Alignment::Center,
-                )
-                .draw(sink)
-                .ok();
+                );
             },
         );
     }
@@ -772,14 +772,13 @@ mod tetris_command_pipeline_tests {
             draw_block_word(target, b"FINISH", Point::new(fx, 116), FIN_BLOCK);
             let mut t: String<16> = String::new();
             fmt_time(s.elapsed_ms().min(u32::MAX as u64) as u32, &mut t);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &t,
                 Point::new(box_x + box_w as i32 / 2, 168),
                 MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         if s.game.is_game_over() {
@@ -831,9 +830,13 @@ mod tetris_command_pipeline_tests {
         let value_style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
         let level_style = MultiMonoTextStyle::new(TITLE_FONT, cell_shades(palette_color(level)).1);
 
-        Text::with_alignment("NEXT", Point::new(cx, 58), label_style, Alignment::Center)
-            .draw(target)
-            .ok();
+        draw_text(
+            target,
+            "NEXT",
+            Point::new(cx, 58),
+            label_style,
+            Alignment::Center,
+        );
         if !s.game.is_game_over() {
             draw_preview(target, &s.game.next_piece, level);
         }
@@ -882,52 +885,48 @@ mod tetris_command_pipeline_tests {
         }
         for (i, (name, value)) in sections.iter().enumerate() {
             let label_y = 106 + i as i32 * 40;
-            Text::with_alignment(
+            draw_text(
+                target,
                 name,
                 Point::new(cx, label_y),
                 label_style,
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
             let style = if *name == "LEVEL" {
                 level_style
             } else {
                 value_style
             };
-            Text::with_alignment(
+            draw_text(
+                target,
                 value,
                 Point::new(cx, label_y + 20),
                 style,
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
 
         if s.game.is_game_over() {
             for (j, hint) in ["ctr: retry", "back: menu"].iter().enumerate() {
-                Text::with_alignment(
+                draw_text(
+                    target,
                     hint,
                     Point::new(cx, 272 + j as i32 * 12),
                     label_style,
                     Alignment::Center,
-                )
-                .draw(target)
-                .ok();
+                );
             }
         }
         draw_level_progress(target, &s.game);
 
         HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
-        Text::with_alignment(
+        draw_text(
+            target,
             "<>: move  y/x: rotate  b: drop",
             Point::new(DISPLAY_WIDTH / 2, 316),
             MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
             Alignment::Center,
-        )
-        .draw(target)
-        .ok();
+        );
     }
 
     fn assert_matches_direct(
@@ -1043,12 +1042,20 @@ mod tetris_command_pipeline_tests {
         let count = command_count_for::<PROBE_CAPACITY>(|sink| {
             let label_style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
             let value_style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
-            Text::with_alignment("SCORE", Point::new(50, 10), label_style, Alignment::Center)
-                .draw(sink)
-                .ok();
-            Text::with_alignment("999999", Point::new(50, 30), value_style, Alignment::Center)
-                .draw(sink)
-                .ok();
+            draw_text(
+                sink,
+                "SCORE",
+                Point::new(50, 10),
+                label_style,
+                Alignment::Center,
+            );
+            draw_text(
+                sink,
+                "999999",
+                Point::new(50, 30),
+                value_style,
+                Alignment::Center,
+            );
         });
         assert!(
             count <= SECTION_MAX_COMMANDS,
@@ -1062,14 +1069,13 @@ mod tetris_command_pipeline_tests {
     fn hint_strip_command_count_is_known_and_bounded() {
         let count = command_count_for::<PROBE_CAPACITY>(|sink| {
             HINT.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-            Text::with_alignment(
+            draw_text(
+                sink,
                 "<>: move  y/x: rotate  b: drop",
                 Point::new(120, 10),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
+            );
         });
         assert!(
             count <= HINT_STRIP_MAX_COMMANDS,

@@ -6,9 +6,10 @@ use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::text::draw_text;
 
 use crate::Color;
 use crate::snake::options::SnakeOptions;
@@ -84,12 +85,11 @@ where
         "back   ^v: nav   ctr: edit"
     };
     HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         hint,
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }

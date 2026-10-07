@@ -5,9 +5,12 @@
 //! Fixed-step deadline accounting shared by game engines.
 //! Simulation and input consumption remain inside each game's frame loop.
 
+use supren_no_panic::no_panic;
+
 /// Return frames due (at most four) and deadline to store after simulation.
 /// First call waits one full frame. A long stall drops remaining backlog.
 /// Caller stores deadline after updates so in-frame resets keep original semantics.
+#[no_panic]
 pub fn due_frames(next: Option<u64>, now_ms: u64, frame_ms: u64) -> (u8, u64) {
     assert!(frame_ms > 0);
     let mut deadline = next.unwrap_or(now_ms + frame_ms);

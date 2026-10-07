@@ -6,7 +6,9 @@
 //! Tracker timing follows the PICO-8 manual. PCM needs comparison against
 //! original PICO-8 exports; waveform/noise synthesis is not bit-exact evidence.
 
-use super::audio::{AudioMemory, Command};
+use supren_no_panic::no_panic;
+
+use super::audio::{AudioMemory, Command, RECORD};
 
 const RATE: f32 = 44_100.0;
 const TICK: u32 = 366;
@@ -15,15 +17,21 @@ const SEMITONES: [f32; 12] = [
     1.6817929, 1.7817974, 1.8877486,
 ];
 
+#[no_panic]
 fn frequency(key: u8) -> f32 {
     32.703197 * SEMITONES[usize::from(key % 12)] * (1u32 << (key / 12)) as f32
 }
 
-fn note(record: &[u8], index: usize) -> u16 {
-    u16::from_le_bytes([record[index * 2], record[index * 2 + 1]])
+/// Note `index` of a record: 32 little-endian words (`& 31` keeps the index
+/// inside them).
+#[no_panic]
+fn note(record: &[u8; RECORD], index: usize) -> u16 {
+    let index = (index & 31) * 2;
+    u16::from_le_bytes([record[index], record[index + 1]])
 }
 
-fn period(record: &[u8]) -> u32 {
+#[no_panic]
+fn period(record: &[u8; RECORD]) -> u32 {
     u32::from(record[65].max(1)) * TICK
 }
 
@@ -55,6 +63,7 @@ impl Cursor {
         changed: false,
     };
 
+    #[no_panic]
     fn start(id: u8, music: bool, memory: &AudioMemory, clock: u32) -> Self {
         let record = memory.sound(id);
         let end = if record[67] == 0 && record[66] > 0 {
@@ -75,6 +84,7 @@ impl Cursor {
         }
     }
 
+    #[no_panic]
     fn parameters(&mut self, memory: &AudioMemory, advance: f32) -> Option<Parameters> {
         let record = memory.sound(self.id?);
         let samples = period(record) as f32;
@@ -83,7 +93,9 @@ impl Cursor {
         let loop_start = f32::from(record[66].min(32)) * samples;
         let loop_end = f32::from(record[67].min(32)) * samples;
         if loop_end > loop_start && self.clock >= loop_end {
-            self.clock = loop_start + (self.clock - loop_start) % (loop_end - loop_start);
+            // `x % len` for non-negative `x`, without the libm `fmodf` call.
+            let (excess, length) = (self.clock - loop_start, loop_end - loop_start);
+            self.clock = loop_start + excess - length * ((excess / length) as u32) as f32;
             self.looped = true;
         }
         if self.clock >= f32::from(self.end) * samples {
@@ -114,7 +126,8 @@ impl Cursor {
                 }
             }
             2 => {
-                let triangle = (2.0 * ((self.clock * 7.5 / RATE) % 1.0) - 1.0).abs();
+                let cycles = self.clock * 7.5 / RATE;
+                let triangle = (2.0 * (cycles - (cycles as u32) as f32) - 1.0).abs();
                 pitch *= 1.0 + (SEMITONES[1] - 1.0) * triangle;
             }
             3 if self.packed & 0x8000 == 0 => pitch *= 1.0 - fraction,
@@ -180,6 +193,7 @@ impl Channel {
         filter: [0.0; 2],
     };
 
+    #[no_panic]
     fn sample(&mut self, memory: &AudioMemory) -> f32 {
         let Some(mut params) = self.main.parameters(memory, 1.0) else {
             return 0.0;
@@ -220,6 +234,7 @@ impl Channel {
         }
     }
 
+    #[no_panic]
     fn wave(&mut self, instrument: u8, pitch: f32) -> f32 {
         let advance = pitch / RATE;
         self.phase += advance;
@@ -287,6 +302,7 @@ pub struct AudioPlayer {
 }
 
 impl Default for AudioPlayer {
+    #[no_panic]
     fn default() -> Self {
         Self {
             memory: AudioMemory::new(),
@@ -301,6 +317,7 @@ impl Default for AudioPlayer {
 
 impl AudioPlayer {
     /// Destination must be aligned, writable, and exclusively owned.
+    #[no_panic]
     pub(crate) unsafe fn init_in_place(destination: *mut Self) {
         unsafe {
             AudioMemory::init_in_place(core::ptr::addr_of_mut!((*destination).memory));
@@ -312,6 +329,7 @@ impl AudioPlayer {
         }
     }
 
+    #[no_panic]
     pub(crate) fn reset(&mut self) {
         self.memory.reset();
         self.channels.fill(Channel::EMPTY);
@@ -321,6 +339,7 @@ impl AudioPlayer {
         self.music_ids.fill(None);
     }
 
+    #[no_panic]
     pub fn handle(&mut self, command: Command) {
         self.memory.apply(command);
         match command {
@@ -342,26 +361,32 @@ impl AudioPlayer {
                     .position(|channel| channel.main.id.is_none() || channel.main.id == Some(id))
                     .or_else(|| self.channels.iter().position(|channel| channel.main.music))
                     .unwrap_or_else(|| {
-                        (0..4)
-                            .min_by_key(|&n| {
-                                (
-                                    self.memory.sound(self.channels[n].main.id.unwrap())[65],
-                                    3 - n,
-                                )
+                        // Every channel is playing an effect: take the one
+                        // with the lowest speed byte, the later one on a tie.
+                        self.channels
+                            .iter()
+                            .enumerate()
+                            .min_by_key(|&(n, channel)| {
+                                let speed =
+                                    channel.main.id.map_or(0, |id| self.memory.sound(id)[65]);
+                                (speed, 3 - n)
                             })
-                            .unwrap()
+                            .map_or(0, |(n, _)| n)
                     });
                 for channel in &mut self.channels {
                     if channel.main.id == Some(id) {
                         channel.main.id = None;
                     }
                 }
-                self.channels[index].main = Cursor::start(id, false, &self.memory, 0);
-                self.channels[index].custom = Cursor::EMPTY;
+                if let Some(channel) = self.channels.get_mut(index) {
+                    channel.main = Cursor::start(id, false, &self.memory, 0);
+                    channel.custom = Cursor::EMPTY;
+                }
             }
         }
     }
 
+    #[no_panic]
     fn start_pattern(&mut self, pattern: u8) {
         self.pattern = Some(pattern);
         self.clock = 0;
@@ -370,7 +395,9 @@ impl AudioPlayer {
         let mut longest = 32 * TICK;
         for (index, &entry) in row.iter().enumerate() {
             let id = (entry & 64 == 0).then_some(entry & 63);
-            self.music_ids[index] = id;
+            if let Some(slot) = self.music_ids.get_mut(index) {
+                *slot = id;
+            }
             if let Some(id) = id {
                 let record = self.memory.sound(id);
                 let length = if record[67] == 0 && record[66] > 0 {
@@ -384,15 +411,18 @@ impl AudioPlayer {
                     first_duration = Some(duration);
                 }
             }
-            if self.channels[index].main.id.is_none() || self.channels[index].main.music {
-                self.channels[index].main =
+            if let Some(channel) = self.channels.get_mut(index)
+                && (channel.main.id.is_none() || channel.main.music)
+            {
+                channel.main =
                     id.map_or(Cursor::EMPTY, |id| Cursor::start(id, true, &self.memory, 0));
-                self.channels[index].custom = Cursor::EMPTY;
+                channel.custom = Cursor::EMPTY;
             }
         }
         self.duration = first_duration.unwrap_or(longest);
     }
 
+    #[no_panic]
     pub fn is_active(&self) -> bool {
         self.pattern.is_some()
             || self
@@ -401,21 +431,26 @@ impl AudioPlayer {
                 .any(|channel| channel.main.id.is_some())
     }
 
+    #[no_panic]
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
         self.mix(words, volume, false);
     }
+    #[no_panic]
     pub fn mix_over_sd(&mut self, words: &mut [u32], volume: u8) {
         self.mix(words, volume, true);
     }
 
+    #[no_panic]
     fn mix(&mut self, words: &mut [u32], volume: u8, effects_only: bool) {
         if !self.is_active() {
             return;
         }
         let gain = 32767.0 * f32::from(volume.min(100)) / 100.0;
         for word in words {
-            if !effects_only && self.pattern.is_some() && self.clock >= self.duration {
-                let pattern = self.pattern.unwrap();
+            if !effects_only
+                && self.clock >= self.duration
+                && let Some(pattern) = self.pattern
+            {
                 let flags = self.memory.pattern(pattern);
                 if flags[2] & 128 != 0 || pattern == 63 {
                     self.handle(Command::StopMusic);
@@ -529,7 +564,7 @@ mod tests {
         player.handle(Command::StopMusic);
         assert!(player.pattern.is_none());
         assert_eq!(player.channels[index].main.id, Some(60));
-        assert_eq!(player.memory.sound(60), effect);
+        assert_eq!(player.memory.sound(60).as_slice(), effect.as_slice());
         for (n, c) in player.channels.iter().enumerate() {
             if n != index {
                 assert!(c.main.id.is_none());

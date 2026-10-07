@@ -587,10 +587,10 @@ mod session_storage_tests {
             save: Some(&DROPS),
             ..Default::default()
         };
-        drop(InPlaceSlot::<Tracked>::empty());
+        drop(unsafe { InPlaceSlot::<Tracked>::empty() });
         assert_eq!(DROPS.load(Ordering::Relaxed), 0);
 
-        let mut slot = InPlaceSlot::<Tracked>::empty();
+        let mut slot = unsafe { InPlaceSlot::<Tracked>::empty() };
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             slot.initialize(|destination| {
                 Tracked::init_session(

@@ -7,8 +7,10 @@ use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
+use supren_render::text::draw_text;
 
 use super::theme::draw_ms_menu_board;
 use crate::ui::display::ACCENT_TITLE;
@@ -23,11 +25,13 @@ pub const ITEM_START: usize = 0;
 pub const ITEM_OPTIONS: usize = 1;
 pub const ITEM_BACK: usize = 2;
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 182 + i as i32 * 38), Size::new(200, 30))
 }
 
 /// Minesweeper start menu. Pure display; selection owned by the renderer.
+#[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -58,12 +62,11 @@ where
     );
 
     HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         "back   ^v: nav   ctr: select",
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }

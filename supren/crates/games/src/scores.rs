@@ -8,6 +8,7 @@
 
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use supren_no_panic::no_panic;
 
 pub const NUM_SCORES: usize = 5;
 
@@ -22,6 +23,7 @@ pub struct ScoreEntry {
 }
 
 impl Default for ScoreEntry {
+    #[no_panic]
     fn default() -> Self {
         Self {
             score: 0,
@@ -48,6 +50,7 @@ pub struct SprintEntry {
 }
 
 impl Default for SprintEntry {
+    #[no_panic]
     fn default() -> Self {
         Self {
             time_ms: 0,
@@ -66,6 +69,7 @@ pub struct SprintScores {
 
 impl SprintScores {
     /// Whether a finished sprint with `time_ms` would make the table.
+    #[no_panic]
     pub fn would_place(&self, time_ms: u32) -> bool {
         time_ms > 0
             && self
@@ -76,6 +80,7 @@ impl SprintScores {
 
     /// Inserts `entry` at its rank if it beats an existing slot (or fills an
     /// empty one). Returns true if the table changed.
+    #[no_panic]
     pub fn submit(&mut self, entry: SprintEntry) -> bool {
         if entry.time_ms == 0 {
             return false;
@@ -96,12 +101,14 @@ impl SprintScores {
 impl HighScores {
     /// Whether a game ending with `score` would make the table — checked
     /// before asking the player for initials.
+    #[no_panic]
     pub fn would_place(&self, score: u32) -> bool {
         score > 0 && self.entries.iter().any(|e| score > e.score)
     }
 
     /// Inserts `entry` at its rank if it beats an existing slot. Returns true
     /// if the table changed. Zero scores never place.
+    #[no_panic]
     pub fn submit(&mut self, entry: ScoreEntry) -> bool {
         if entry.score == 0 {
             return false;

@@ -6,6 +6,8 @@
 //! Canonical game controls, menu semantics and console button layouts.
 //! `supren-core` re-exports the shared hardware-neutral primitives.
 
+use supren_no_panic::no_panic;
+
 /// Edge-triggered button state fed to games each frame.
 #[derive(Copy, Clone, PartialEq, Debug, Default)]
 pub enum ButtonAction {
@@ -75,25 +77,30 @@ pub struct GameControls {
 impl GameControls {
     /// Shared menu contract: Up/CCW moves toward earlier item; Down/CW moves
     /// toward later item. Held d-pad input repeats through a list.
+    #[no_panic]
     pub fn menu_previous(self) -> bool {
         is_menu_previous(self.up, self.encoder)
     }
 
+    #[no_panic]
     pub fn menu_next(self) -> bool {
         is_menu_next(self.down, self.encoder)
     }
 
     /// Shared menu confirm control.
+    #[no_panic]
     pub fn confirm_pressed(self) -> bool {
         is_menu_confirm(self.center, self.b)
     }
 
     /// Shared cancel/back control.
+    #[no_panic]
     pub fn cancel_pressed(self) -> bool {
         is_menu_cancel(self.back)
     }
 
     /// Shared gameplay pause control.
+    #[no_panic]
     pub fn pause_pressed(self) -> bool {
         is_game_pause(self.start)
     }
@@ -102,6 +109,7 @@ impl GameControls {
 /// Canonical PICO-8 held-button layout. Bits 0..5 are left/right/up/down/A/B.
 /// Start stays separate: most ports implement pause outside PICO-8.
 impl RawButtons {
+    #[no_panic]
     pub fn pico8_bits(self) -> u8 {
         u8::from(self.left)
             | (u8::from(self.right) << 1)
@@ -112,6 +120,7 @@ impl RawButtons {
     }
 
     /// TIC-80 layout: up/down/left/right/A/B/X/Y.
+    #[no_panic]
     pub fn tic80_bits(self) -> u8 {
         u8::from(self.up)
             | (u8::from(self.down) << 1)
@@ -127,6 +136,7 @@ impl RawButtons {
 impl ButtonAction {
     /// Discrete navigation pulse. Never use this as a held-button level:
     /// `None` also occurs between repeat pulses during a continuous hold.
+    #[no_panic]
     pub fn pressed_or_repeated(self) -> bool {
         matches!(self, Self::Pressed | Self::Held | Self::HeldRepeating)
     }
@@ -135,6 +145,7 @@ impl ButtonAction {
 impl GameControls {
     /// Add shared menu navigation only while a game's own menu is active.
     /// Gameplay keeps its unmodified logical held-button snapshot.
+    #[no_panic]
     pub fn raw_for_menu(self, menu_active: bool) -> RawButtons {
         let mut raw = self.raw;
         if menu_active {
@@ -147,6 +158,7 @@ impl GameControls {
 
     /// Consume event pulses after a simulation step without releasing held buttons.
     /// Catch-up ticks must not replay one physical edge more than once.
+    #[no_panic]
     pub fn clear_events(&mut self) {
         *self = Self {
             raw: self.raw,
@@ -160,26 +172,31 @@ impl GameControls {
 ///
 /// Shared contract: Up and counter-clockwise encoder movement go toward the
 /// earlier item. A held D-pad repeats navigation.
+#[no_panic]
 pub fn is_menu_previous(up: ButtonAction, encoder: EncoderAction) -> bool {
     up.pressed_or_repeated() || encoder == EncoderAction::CounterClockwiseDetent
 }
 
 /// True when input requests next item in a vertical menu.
+#[no_panic]
 pub fn is_menu_next(down: ButtonAction, encoder: EncoderAction) -> bool {
     down.pressed_or_repeated() || encoder == EncoderAction::ClockwiseDetent
 }
 
 /// True when input confirms a menu item.
+#[no_panic]
 pub fn is_menu_confirm(center: ButtonAction, b: ButtonAction) -> bool {
     center == ButtonAction::Pressed || b == ButtonAction::Pressed
 }
 
 /// True when input cancels or goes back.
+#[no_panic]
 pub fn is_menu_cancel(back: ButtonAction) -> bool {
     back == ButtonAction::Pressed
 }
 
 /// True when input opens or closes a gameplay pause screen.
+#[no_panic]
 pub fn is_game_pause(start: ButtonAction) -> bool {
     start == ButtonAction::Pressed
 }
@@ -188,6 +205,7 @@ pub fn is_game_pause(start: ButtonAction) -> bool {
 ///
 /// Center deliberately needs a hold here, unlike menu confirmation. This
 /// prevents a normal center press from leaving an active page by accident.
+#[no_panic]
 pub fn is_system_menu_open(center: ButtonAction, start: ButtonAction) -> bool {
     center == ButtonAction::Held || is_game_pause(start)
 }

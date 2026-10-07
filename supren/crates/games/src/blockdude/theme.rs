@@ -9,9 +9,10 @@
 
 use embedded_graphics::image::{Image, ImageRawBE};
 use embedded_graphics::prelude::*;
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::text::draw_text;
 
 use super::art::{DUDE_L, DUDE_R, TILE_BLOCK, TILE_DOOR, TILE_W, TILE_WALL};
 use crate::ui::display::{TITLE_FONT, rgb565};
@@ -72,22 +73,20 @@ where
     D: DrawTarget<Color = Rgb565>,
 {
     let mut line = |text: &str, y: i32| {
-        Text::with_alignment(
+        draw_text(
+            &mut *target,
             text,
             Point::new(center_x + 2, y + 2),
             MultiMonoTextStyle::new(TITLE_FONT, SHADOW),
             Alignment::Center,
-        )
-        .draw(&mut *target)
-        .ok();
-        Text::with_alignment(
+        );
+        draw_text(
+            &mut *target,
             text,
             Point::new(center_x, y),
             MultiMonoTextStyle::new(TITLE_FONT, ACCENT),
             Alignment::Center,
-        )
-        .draw(&mut *target)
-        .ok();
+        );
     };
     line("BLOCK", baseline_y);
     line("DUDE", baseline_y + 22);
@@ -121,22 +120,20 @@ where
         "hold CTR pause",
     ];
     // Shifted up so the last line clears the screen bottom / page hint.
-    Text::with_alignment(
+    draw_text(
+        target,
         "CONTROLS",
         Point::new(DISPLAY_WIDTH / 2, top_left.y - 10),
         MultiMonoTextStyle::new(BODY_FONT, ACCENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
     for (i, line) in LINES.iter().enumerate() {
-        Text::with_alignment(
+        draw_text(
+            target,
             line,
             Point::new(DISPLAY_WIDTH / 2, top_left.y + 2 + i as i32 * 11),
             MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
             Alignment::Center,
-        )
-        .draw(target)
-        .ok();
+        );
     }
 }

@@ -25,6 +25,7 @@ use crate::pico_checkmate::data::{
 };
 use crate::pico2048::data::{MUSIC_DATA as PICO2048_MUSIC_DATA, SFX_DATA as PICO2048_SFX_DATA};
 use crate::picozelda::data::SFX_DATA as PICOZELDA_SFX_DATA;
+use supren_no_panic::no_panic;
 
 pub struct GameAudioPlayer {
     mario: crate::mario::playback::AudioPlayer,
@@ -36,6 +37,7 @@ pub struct GameAudioPlayer {
 }
 
 impl Default for GameAudioPlayer {
+    #[no_panic]
     fn default() -> Self {
         Self {
             mario: crate::mario::playback::AudioPlayer::default(),
@@ -54,6 +56,7 @@ impl GameAudioPlayer {
     /// # Safety
     /// Destination must be aligned, writable, and exclusively owned, with no
     /// live value. Every field receives its normal default before return.
+    #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self) {
         unsafe {
             crate::mario::playback::AudioPlayer::init_in_place(core::ptr::addr_of_mut!(
@@ -69,12 +72,14 @@ impl GameAudioPlayer {
         }
     }
 
+    #[no_panic]
     fn start_polyphonic_sfx(&mut self, data: &'static [u8], id: u8) {
         if let Some(voice) = self.game_voices.iter_mut().find(|voice| !voice.is_active()) {
             voice.start_from(data, id);
         }
     }
 
+    #[no_panic]
     pub fn handle_event(&mut self, event: GameAudioEvent) {
         match event {
             GameAudioEvent::Mario(command) => self.mario.handle(command),
@@ -172,6 +177,7 @@ impl GameAudioPlayer {
         }
     }
 
+    #[no_panic]
     pub fn is_active(&self) -> bool {
         self.mario.is_active()
             || self.game_voice.is_active()
@@ -181,6 +187,7 @@ impl GameAudioPlayer {
             || self.arduventure_voice.is_active()
     }
 
+    #[no_panic]
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
         self.mario.mix_into(words, volume);
         self.game_voice.mix_into(words, volume);
@@ -195,6 +202,7 @@ impl GameAudioPlayer {
     /// Preserve existing SD playback policy: PICO-8 background music pauses
     /// while SD audio plays; effects and Arduboy voices continue over SD PCM.
     /// Mixing order stays unchanged because saturated sums are order-sensitive.
+    #[no_panic]
     pub fn mix_over_sd(&mut self, words: &mut [u32], volume: u8) {
         self.mario.mix_over_sd(words, volume);
         self.game_voice.mix_into(words, volume);

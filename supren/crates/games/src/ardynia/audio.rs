@@ -6,6 +6,7 @@
 //! MIDI pitches and millisecond delays; score bytes remain in flash.
 
 use crate::plugin::GameAudioEvent;
+use supren_no_panic::no_panic;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Effect {
@@ -20,6 +21,7 @@ pub enum Effect {
 }
 
 impl Effect {
+    #[no_panic]
     fn score(self) -> &'static [u8] {
         match self {
             Self::Sword => &[
@@ -50,6 +52,7 @@ pub struct Audio {
 }
 
 impl Default for Audio {
+    #[no_panic]
     fn default() -> Self {
         Self {
             enabled: true,
@@ -59,12 +62,14 @@ impl Default for Audio {
 }
 
 impl Audio {
+    #[no_panic]
     pub fn play(&mut self, effect: Effect) {
         if self.enabled {
             self.pending = Some(GameAudioEvent::ArdyniaSfx(effect));
         }
     }
 
+    #[no_panic]
     pub fn toggle(&mut self) {
         self.enabled = !self.enabled;
         if !self.enabled {
@@ -72,6 +77,7 @@ impl Audio {
         }
     }
 
+    #[no_panic]
     pub fn take_event(&mut self) -> Option<GameAudioEvent> {
         self.pending.take()
     }
@@ -88,6 +94,7 @@ pub struct ScoreVoice {
 }
 
 impl ScoreVoice {
+    #[no_panic]
     pub fn start(&mut self, effect: Effect) {
         *self = Self {
             score: effect.score(),
@@ -95,25 +102,33 @@ impl ScoreVoice {
         };
     }
 
+    #[no_panic]
     pub fn is_active(&self) -> bool {
         self.remaining != 0 || self.cursor < self.score.len()
     }
 
+    /// Next score byte; a truncated score reads as its `0xf0` terminator.
+    #[inline(always)]
+    #[no_panic]
+    fn take(&mut self) -> u8 {
+        let byte = self.score.get(self.cursor).copied().unwrap_or(0xf0);
+        self.cursor += 1;
+        byte
+    }
+
+    #[no_panic]
     fn next_sample(&mut self) -> i16 {
         while self.remaining == 0 && self.cursor < self.score.len() {
-            let command = self.score[self.cursor];
-            self.cursor += 1;
+            let command = self.take();
             match command {
                 0x90 | 0x91 => {
-                    let note = self.score[self.cursor];
-                    self.cursor += 1;
+                    let note = self.take();
                     let hz = 440.0 * libm::powf(2.0, (note as f32 - 69.0) / 12.0);
                     self.step[(command & 1) as usize] = (hz * (4_294_967_296.0 / 44_100.0)) as u32;
                 }
                 0x80 | 0x81 => self.step[(command & 1) as usize] = 0,
                 0..=0x7f => {
-                    let ms = u32::from(command) * 256 + u32::from(self.score[self.cursor]);
-                    self.cursor += 1;
+                    let ms = u32::from(command) * 256 + u32::from(self.take());
                     let samples = ms * 44_100 + self.fraction;
                     self.remaining = samples / 1000;
                     self.fraction = samples % 1000;
@@ -142,6 +157,7 @@ impl ScoreVoice {
         sample
     }
 
+    #[no_panic]
     pub fn mix_into(&mut self, words: &mut [u32], volume: u8) {
         // Inactive voices add silence and change no state.
         if !self.is_active() {

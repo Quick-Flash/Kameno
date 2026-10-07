@@ -5,6 +5,8 @@
 //! The shared game palette. Every game colors its cells from this set so the
 //! UI's beveled-block renderer and theme shades cover all games uniformly.
 
+use supren_no_panic::no_panic;
+
 /// Cell colors following the Tetris guideline hues; other games pick from
 /// the same palette so everything reads as one visual system.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,6 +21,7 @@ pub enum Color {
 }
 
 /// Uniform-ish palette pick from an RNG draw.
+#[no_panic]
 pub fn color_from_index(i: usize) -> Color {
     match i % 7 {
         0 => Color::Cyan,

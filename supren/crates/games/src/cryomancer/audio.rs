@@ -4,6 +4,8 @@
 
 //! Small PICO-8 SFX voice used by Cryomancer's firmware audio bridge.
 
+use supren_no_panic::no_panic;
+
 use super::data::{MUSIC_DATA, SFX_DATA};
 
 const SAMPLE_RATE: u32 = 44_100;
@@ -21,7 +23,8 @@ const SEMITONE_Q12: [u32; 12] = [
 /// sound data stores 32 packed notes plus four control bytes per effect.
 #[derive(Clone, Copy)]
 pub struct SfxVoice {
-    data: &'static [u8],
+    /// The effect's 68-byte record, in flash; all zero while idle.
+    record: &'static [u8; SFX_RECORD_BYTES],
     effect: u8,
     note: usize,
     samples_left: u16,
@@ -39,9 +42,10 @@ pub struct SfxVoice {
 }
 
 impl SfxVoice {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
-            data: SFX_DATA,
+            record: &[0; SFX_RECORD_BYTES],
             effect: 0,
             note: 0,
             samples_left: 0,
@@ -59,36 +63,40 @@ impl SfxVoice {
         }
     }
 
+    #[no_panic]
     pub fn start(&mut self, effect: u8) {
         self.start_from(SFX_DATA, effect);
     }
 
     /// Starts an SFX from another PICO-8 cart's flash bank.
+    #[no_panic]
     pub fn start_from(&mut self, data: &'static [u8], effect: u8) {
-        self.data = data;
-        self.start_inner(effect, true);
+        self.start_inner(data, effect, true);
     }
 
-    fn start_music(&mut self, effect: u8) {
+    #[no_panic]
+    fn start_music(&mut self, data: &'static [u8], effect: u8) {
         // Pattern timing must advance even when cart author left an SFX loop
         // marker in an instrument. Music itself owns repetition.
-        self.start_inner(effect, false);
+        self.start_inner(data, effect, false);
     }
 
-    fn start_inner(&mut self, effect: u8, loop_enabled: bool) {
+    #[no_panic]
+    fn start_inner(&mut self, data: &'static [u8], effect: u8, loop_enabled: bool) {
         self.effect = effect;
         self.note = 0;
         self.samples_left = 0;
         self.phase = 0;
         self.noise = 0xace1 ^ effect as u16;
         self.loop_enabled = loop_enabled;
-        self.active = (effect as usize) < self.data.len() / SFX_RECORD_BYTES;
-        if self.active {
-            let base = effect as usize * SFX_RECORD_BYTES;
-            self.samples_per_note = (self.data[base + 65] as u32 * PICO8_SAMPLES_PER_TICK)
-                .clamp(1, u16::MAX as u32) as u16;
-            self.loop_start = (self.data[base + 66] as usize).min(SFX_NOTES - 1);
-            self.loop_end = (self.data[base + 67] as usize).min(SFX_NOTES - 1);
+        let record = data.as_chunks::<SFX_RECORD_BYTES>().0.get(effect as usize);
+        self.active = record.is_some();
+        if let Some(record) = record {
+            self.record = record;
+            self.samples_per_note =
+                (record[65] as u32 * PICO8_SAMPLES_PER_TICK).clamp(1, u16::MAX as u32) as u16;
+            self.loop_start = (record[66] as usize).min(SFX_NOTES - 1);
+            self.loop_end = (record[67] as usize).min(SFX_NOTES - 1);
             self.note_end = if self.loop_end == 0 && self.loop_start > 0 {
                 self.loop_start
             } else {
@@ -98,11 +106,13 @@ impl SfxVoice {
         }
     }
 
+    #[no_panic]
     pub const fn is_active(&self) -> bool {
         self.active
     }
 
     /// Mixes next mono SFX samples into packed stereo I2S words.
+    #[no_panic]
     pub fn mix_into(&mut self, words: &mut [u32], master_volume: u8) {
         // Inactive voices add silence and change no state.
         if !self.active {
@@ -114,6 +124,7 @@ impl SfxVoice {
         }
     }
 
+    #[no_panic]
     fn next_sample(&mut self) -> i16 {
         while self.active && self.samples_left == 0 {
             if self.note >= self.note_end {
@@ -134,9 +145,11 @@ impl SfxVoice {
         self.waveform_sample()
     }
 
+    #[no_panic]
     fn load_note(&mut self) {
-        let offset = self.effect as usize * SFX_RECORD_BYTES + self.note * 2;
-        let packed = u16::from_le_bytes([self.data[offset], self.data[offset + 1]]);
+        // `note` is below `note_end <= 32`; the mask keeps that provable.
+        let offset = (self.note & (SFX_NOTES - 1)) * 2;
+        let packed = u16::from_le_bytes([self.record[offset], self.record[offset + 1]]);
         self.note += 1;
         self.samples_left = self.samples_per_note;
         let pitch = (packed & 0x3f) as u8;
@@ -145,6 +158,7 @@ impl SfxVoice {
         self.phase_step = phase_step(pitch);
     }
 
+    #[no_panic]
     fn waveform_sample(&mut self) -> i16 {
         let phase = (self.phase >> 16) as i32;
         let raw = match self.waveform {
@@ -201,6 +215,7 @@ pub struct MusicPlayer {
 }
 
 impl MusicPlayer {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             voices: [SfxVoice::new(); MUSIC_CHANNELS],
@@ -213,11 +228,13 @@ impl MusicPlayer {
         }
     }
 
+    #[no_panic]
     pub fn start(&mut self, track: i16, mask: i16) {
         self.start_from(MUSIC_DATA, SFX_DATA, track, mask);
     }
 
     /// Starts PICO-8 music from another cart's flash banks.
+    #[no_panic]
     pub fn start_from(
         &mut self,
         music_data: &'static [u8],
@@ -237,6 +254,7 @@ impl MusicPlayer {
         self.load_pattern(mask as u8);
     }
 
+    #[no_panic]
     pub fn stop(&mut self) {
         self.active = false;
         for voice in &mut self.voices {
@@ -244,10 +262,12 @@ impl MusicPlayer {
         }
     }
 
+    #[no_panic]
     pub const fn is_active(&self) -> bool {
         self.active
     }
 
+    #[no_panic]
     pub fn mix_into(&mut self, words: &mut [u32], master_volume: u8) {
         if !self.active {
             return;
@@ -266,39 +286,51 @@ impl MusicPlayer {
         }
     }
 
+    #[no_panic]
     fn load_pattern(&mut self, mask: u8) {
-        let base = self.pattern * MUSIC_CHANNELS;
+        let Some(row) = self.pattern_row() else {
+            self.stop();
+            return;
+        };
         let mut duration = None;
-        for channel in 0..MUSIC_CHANNELS {
-            let entry = self.music_data[base + channel];
+        for (channel, (voice, &entry)) in self.voices.iter_mut().zip(row).enumerate() {
             let enabled = entry & 0x40 == 0;
             let sfx = entry & 0x3f;
             if enabled && (mask == 0 || mask & (1 << channel) != 0) {
-                self.voices[channel].data = self.sfx_data;
-                self.voices[channel].start_music(sfx);
-                if duration.is_none() && !self.voices[channel].loop_enabled {
-                    duration = Some(
-                        self.voices[channel].samples_per_note as u32
-                            * self.voices[channel].note_end as u32,
-                    );
+                voice.start_music(self.sfx_data, sfx);
+                if duration.is_none() && !voice.loop_enabled {
+                    duration = Some(voice.samples_per_note as u32 * voice.note_end as u32);
                 }
             } else {
-                self.voices[channel] = SfxVoice::new();
+                *voice = SfxVoice::new();
             }
         }
         self.samples_left = duration.unwrap_or(1);
     }
 
+    /// The current pattern's four channel bytes, if the data has them.
+    #[no_panic]
+    fn pattern_row(&self) -> Option<&'static [u8; MUSIC_CHANNELS]> {
+        self.music_data
+            .as_chunks::<MUSIC_CHANNELS>()
+            .0
+            .get(self.pattern)
+    }
+
+    #[no_panic]
     fn advance_pattern(&mut self) {
-        let base = self.pattern * MUSIC_CHANNELS;
-        if self.music_data[base] & 0x80 != 0 {
+        let Some(row) = self.pattern_row() else {
+            self.stop();
+            return;
+        };
+        if row[0] & 0x80 != 0 {
             self.loop_start = self.pattern;
         }
-        if self.music_data[base + 2] & 0x80 != 0 {
+        if row[2] & 0x80 != 0 {
             self.stop();
             return;
         }
-        if self.music_data[base + 1] & 0x80 != 0 {
+        if row[1] & 0x80 != 0 {
             self.pattern = self.loop_start;
         } else {
             self.pattern = (self.pattern + 1) % MUSIC_PATTERNS;
@@ -307,6 +339,7 @@ impl MusicPlayer {
     }
 }
 
+#[no_panic]
 fn phase_step(pitch: u8) -> u32 {
     let octave = (pitch / 12) as u32;
     let semitone = SEMITONE_Q12[(pitch % 12) as usize];
@@ -315,6 +348,7 @@ fn phase_step(pitch: u8) -> u32 {
     ((hz as u64 * u32::MAX as u64) / SAMPLE_RATE as u64) as u32
 }
 
+#[no_panic]
 fn triangle(phase: i32) -> i32 {
     if phase < 32_768 {
         phase * 2 - i16::MAX as i32
@@ -323,6 +357,7 @@ fn triangle(phase: i32) -> i32 {
     }
 }
 
+#[no_panic]
 fn mix_word(word: u32, sample: i16) -> u32 {
     let left = ((word >> 16) as u16 as i16).saturating_add(sample);
     let right = (word as u16 as i16).saturating_add(sample);
@@ -348,7 +383,7 @@ mod tests {
             data
         };
         let mut voice = SfxVoice::new();
-        voice.data = &NOTES;
+        voice.record = &NOTES;
         for volume in 0..8 {
             voice.load_note();
             assert_eq!(voice.volume, (volume * 5000 / 7) as i16);

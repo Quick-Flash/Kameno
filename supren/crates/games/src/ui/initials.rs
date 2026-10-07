@@ -6,12 +6,13 @@
 //! Initials state and add their own decoration around it.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 
@@ -52,24 +53,22 @@ pub fn render<D>(
 {
     draw_title_text(target, "HIGH SCORE", HEADER_Y + 20, title_color);
 
-    Text::with_alignment(
+    draw_text(
+        target,
         "enter your initials",
         Point::new(DISPLAY_WIDTH / 2, 62),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
     let mut txt: String<16> = String::new();
     let _ = write!(txt, "{value}");
-    Text::with_alignment(
+    draw_text(
+        target,
         &txt,
         Point::new(DISPLAY_WIDTH / 2, 108),
         MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 
     for (i, &ch) in initials.iter().enumerate() {
         let buf = [ch];
@@ -78,12 +77,11 @@ pub fn render<D>(
     }
 
     HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         "^v: letter  <>: move  ctr: done",
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }

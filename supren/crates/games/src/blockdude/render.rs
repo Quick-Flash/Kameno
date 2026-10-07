@@ -8,10 +8,11 @@
 //! that cadence), double-buffered like 2048.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -105,20 +106,26 @@ where
     let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let mut t: String<16> = String::new();
     let _ = write!(t, "LEVEL {}", g.level + 1);
-    Text::with_alignment(&t, Point::new(6, y), bright, Alignment::Left)
-        .draw(target)
-        .ok();
+    draw_text(target, &t, Point::new(6, y), bright, Alignment::Left);
     let mut t: String<16> = String::new();
     let _ = write!(t, "MOVES {}", g.moves);
-    Text::with_alignment(&t, Point::new(DISPLAY_WIDTH / 2, y), dim, Alignment::Center)
-        .draw(target)
-        .ok();
+    draw_text(
+        target,
+        &t,
+        Point::new(DISPLAY_WIDTH / 2, y),
+        dim,
+        Alignment::Center,
+    );
     if best > 0 {
         let mut t: String<16> = String::new();
         let _ = write!(t, "BEST {best}");
-        Text::with_alignment(&t, Point::new(DISPLAY_WIDTH - 6, y), dim, Alignment::Right)
-            .draw(target)
-            .ok();
+        draw_text(
+            target,
+            &t,
+            Point::new(DISPLAY_WIDTH - 6, y),
+            dim,
+            Alignment::Right,
+        );
     }
 }
 
@@ -128,14 +135,13 @@ where
     D: DrawTarget<Color = Rgb565>,
 {
     // Second line: a persistent, simplified control hint (kept short to fit).
-    Text::with_alignment(
+    draw_text(
+        target,
         "L/R move  DN grab  WHEEL undo/redo",
         Point::new(DISPLAY_WIDTH / 2, 24),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 #[cfg(test)]
@@ -163,24 +169,22 @@ where
         )
         .draw(target)
         .ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         "SOLVED!",
         Point::new(px + pw as i32 / 2, py + 26),
         MultiMonoTextStyle::new(TITLE_FONT, ACCENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
     let mut t: String<24> = String::new();
     let _ = write!(t, "{} moves  -  press any", g.moves);
-    Text::with_alignment(
+    draw_text(
+        target,
         &t,
         Point::new(px + pw as i32 / 2, py + ph as i32 - 14),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 /// The controls legend, shown until the player makes their first move on a
@@ -216,14 +220,13 @@ where
         )
         .draw(target)
         .ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         "CONTROLS",
         Point::new(px + pw as i32 / 2, py + 16),
         MultiMonoTextStyle::new(BODY_FONT, ACCENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 #[inline(never)]
@@ -238,12 +241,14 @@ where
     let act = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let (k, a) = CONTROLS_ROWS[row];
     let y = py + 34 + row as i32 * 15;
-    Text::with_alignment(k, Point::new(px + 12, y), key, Alignment::Left)
-        .draw(target)
-        .ok();
-    Text::with_alignment(a, Point::new(px + pw as i32 - 12, y), act, Alignment::Right)
-        .draw(target)
-        .ok();
+    draw_text(target, k, Point::new(px + 12, y), key, Alignment::Left);
+    draw_text(
+        target,
+        a,
+        Point::new(px + pw as i32 - 12, y),
+        act,
+        Alignment::Right,
+    );
 }
 
 /// Full page draw — HUD, the visible slice of the tile map, and the dude.

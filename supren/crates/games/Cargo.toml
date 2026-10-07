@@ -8,6 +8,7 @@ edition.workspace = true
 serde = { workspace = true }
 libm = "0.2"
 supren-math = { path = "../supren-math" }
+supren-no-panic = { path = "../supren-no-panic" }
 embassy-time = { workspace = true }
 embedded-graphics = { workspace = true }
 multi-mono-font = { version = "0.5" }

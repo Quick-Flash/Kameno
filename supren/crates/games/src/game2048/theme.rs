@@ -8,10 +8,11 @@
 //! rounded cells.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, RoundedRectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -79,14 +80,13 @@ pub fn draw_label_tile<D>(
     }
     let font = if small { BODY_FONT } else { TITLE_FONT };
     let baseline = top_left.y + (size as i32 + if small { 8 } else { 14 }) / 2;
-    Text::with_alignment(
+    draw_text(
+        target,
         label,
         Point::new(top_left.x + size as i32 / 2, baseline),
         MultiMonoTextStyle::new(font, text),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 /// Per-digit `(label, fill color, text color, position)` for the "2048"

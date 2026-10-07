@@ -8,6 +8,9 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Rectangle, StrokeAlignment};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
+use supren_render::text::draw_text;
 
 use crate::ui::display::rgb565;
 use crate::ui::game_theme::fill;
@@ -26,6 +29,7 @@ pub const FLAG_COLOR: Rgb565 = rgb565(0xF28C1B);
 pub const CURSOR_COLOR: Rgb565 = rgb565(0xFFFFFF);
 
 /// Classic Minesweeper number colors (1–8).
+#[no_panic]
 pub fn number_color(n: u8) -> Rgb565 {
     match n {
         1 => rgb565(0x2E5BE8), // blue
@@ -42,6 +46,7 @@ pub fn number_color(n: u8) -> Rgb565 {
 /// Draw a single minesweeper cell at `top_left` with size `sz`.
 /// `cursor` — whether to draw the cursor border on this cell.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn draw_cell<D>(
     target: &mut D,
     top_left: Point,
@@ -115,22 +120,21 @@ pub fn draw_cell<D>(
         // Draw neighbor count as a colored number using the system font
         if neighbors > 0 && sz >= 8 {
             use crate::ui::display::BODY_FONT;
-            use embedded_graphics::text::{Alignment, Text};
+            use embedded_graphics::text::Alignment;
             use multi_mono_font::MultiMonoTextStyle;
             let color = number_color(neighbors);
             let cx = top_left.x + sz as i32 / 2;
             // Baseline roughly at 75% of cell height
             let cy = top_left.y + sz as i32 * 3 / 4;
             let mut s = heapless::String::<2>::new();
-            let _ = core::fmt::Write::write_fmt(&mut s, format_args!("{}", neighbors));
-            Text::with_alignment(
+            s.put_u32(u32::from(neighbors));
+            draw_text(
+                target,
                 &s,
                 Point::new(cx, cy),
                 MultiMonoTextStyle::new(BODY_FONT, color),
                 Alignment::Center,
-            )
-            .draw(target)
-            .ok();
+            );
         }
     }
 
@@ -152,6 +156,7 @@ pub fn draw_cell<D>(
 
 /// Draws a large decorative minesweeper board for the game's start menu,
 /// showing a partially-solved game in progress.
+#[no_panic]
 pub fn draw_ms_menu_board<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -194,6 +199,7 @@ where
 
 /// Draws a small decorative minesweeper grid (a few cells in different states)
 /// for use at the bottom of the game's options screen.
+#[no_panic]
 pub fn draw_ms_decor<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,

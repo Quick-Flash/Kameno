@@ -10,6 +10,7 @@ use multi_mono_font::ascii::FONT_6X10;
 use supren_no_panic::no_panic;
 
 pub const DISPLAY_WIDTH: i32 = 240;
+const _: () = assert!(DISPLAY_WIDTH as usize == supren_render::STRIP_WIDTH);
 pub const DISPLAY_HEIGHT: i32 = 320;
 
 /// Moved to `supren-render` in the rendering overhaul's Phase 4 so

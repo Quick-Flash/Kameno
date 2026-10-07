@@ -15,6 +15,7 @@ use crate::input::GameControls;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 use super::Minesweeper;
 use super::options::MinesweeperOptions;
@@ -23,10 +24,12 @@ impl CoreGame for Minesweeper {
     const ID: GameId = GameId::Minesweeper;
     type Options = MinesweeperOptions;
 
+    #[no_panic]
     fn new_session(ctx: SessionContext, opts: &MinesweeperOptions) -> Self {
         Minesweeper::new(ctx.seed, *opts)
     }
 
+    #[no_panic]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         // Active gameplay only — post-game input is handled by the renderer
         // because it interacts with session metadata (overlay dismissal, retry).
@@ -72,15 +75,18 @@ impl CoreGame for Minesweeper {
         (false, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
         (false, GameRequest::None)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         // Minesweeper handles all post-game controls itself.
         false
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         let timer_s = if !self.game_over && !self.won {
             (now_ms / 1000) & 0xFFFF
@@ -94,6 +100,7 @@ impl CoreGame for Minesweeper {
             | ((self.flag_stamp as u64 & 0xFF) << 52)
     }
 
+    #[no_panic]
     fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         None
     }

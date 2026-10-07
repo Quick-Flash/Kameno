@@ -6,12 +6,13 @@
 //! state and add their own header / decoration around it.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 
@@ -79,14 +80,13 @@ where
         );
         let mut rank: String<2> = String::new();
         let _ = write!(rank, "{}", i + 1);
-        Text::with_alignment(
+        draw_text(
+            target,
             &rank,
             Point::new(ROW_X + RANK_BLOCK as i32 / 2, text_baseline),
             rank_style,
             Alignment::Center,
-        )
-        .draw(target)
-        .ok();
+        );
 
         let (initials, value, sub, empty): ([u8; 3], String<16>, String<20>, bool) = match &model {
             Model::Times { table, .. } => {
@@ -117,42 +117,38 @@ where
         };
 
         if empty {
-            Text::with_alignment(
+            draw_text(
+                target,
                 "---",
                 Point::new(ROW_X + RANK_BLOCK as i32 + 14, text_baseline),
                 dim_style,
                 Alignment::Left,
-            )
-            .draw(target)
-            .ok();
+            );
             continue;
         }
 
         let initials = core::str::from_utf8(&initials).unwrap_or("???");
-        Text::with_alignment(
+        draw_text(
+            target,
             initials,
             Point::new(ROW_X + RANK_BLOCK as i32 + 14, text_baseline),
             title_style,
             Alignment::Left,
-        )
-        .draw(target)
-        .ok();
-        Text::with_alignment(
+        );
+        draw_text(
+            target,
             &value,
             Point::new(218, text_baseline),
             title_style,
             Alignment::Right,
-        )
-        .draw(target)
-        .ok();
-        Text::with_alignment(
+        );
+        draw_text(
+            target,
             &sub,
             Point::new(218, row_top + RANK_BLOCK as i32 + 9),
             small_style,
             Alignment::Right,
-        )
-        .draw(target)
-        .ok();
+        );
     }
 
     match &model {
@@ -191,12 +187,11 @@ where
 
     let hint = if has_views { "^v: view   back" } else { "back" };
     HINT.into_styled(fill(TOKYO_BG)).draw(target).ok();
-    Text::with_alignment(
+    draw_text(
+        target,
         hint,
         Point::new(DISPLAY_WIDTH / 2, 312),
         MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }

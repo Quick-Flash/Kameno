@@ -18,6 +18,8 @@
 //! bytes) and grow only in small increments, each one verified on real
 //! hardware, never jumped to a large size in one step.
 
+use supren_no_panic::no_panic;
+
 /// A fixed-capacity, direct-mapped (linear-scan, no hashing needed at
 /// this scale) cache of `SLOTS` entries, each an owned `PATCH_LEN`-pixel
 /// RGB565 patch keyed by `K`. Eviction is round-robin once full — no
@@ -34,6 +36,7 @@ impl<K, const SLOTS: usize, const PATCH_LEN: usize> PatchCache<K, SLOTS, PATCH_L
 where
     K: Copy + PartialEq,
 {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             entries: [None; SLOTS],
@@ -46,6 +49,7 @@ where
     /// and call [`PatchCache::insert`] — this type never blocks or
     /// resolves misses on its own (Section 16's "never block rendering
     /// waiting on a cache fill").
+    #[no_panic]
     pub fn get(&self, key: K) -> Option<&[u16; PATCH_LEN]> {
         self.entries.iter().find_map(|entry| match entry {
             Some((k, patch)) if *k == key => Some(patch),
@@ -55,6 +59,7 @@ where
 
     /// Inserts (or overwrites, if `key` is already cached) a patch.
     /// Prefers an empty slot; once full, evicts round-robin.
+    #[no_panic]
     pub fn insert(&mut self, key: K, patch: [u16; PATCH_LEN]) {
         if let Some(slot) = self
             .entries
@@ -75,19 +80,23 @@ where
     /// Drops every cached entry — for a whole-cache invalidation event
     /// (e.g. a palette change, Section 8's `palette_generation` idea),
     /// cheaper and simpler than diffing individual entries.
+    #[no_panic]
     pub fn clear(&mut self) {
         self.entries = [None; SLOTS];
         self.next_evict = 0;
     }
 
+    #[no_panic]
     pub fn len(&self) -> usize {
         self.entries.iter().filter(|e| e.is_some()).count()
     }
 
+    #[no_panic]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[no_panic]
     pub const fn capacity(&self) -> usize {
         SLOTS
     }
@@ -97,6 +106,7 @@ impl<K, const SLOTS: usize, const PATCH_LEN: usize> Default for PatchCache<K, SL
 where
     K: Copy + PartialEq,
 {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

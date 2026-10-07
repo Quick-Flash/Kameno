@@ -7,6 +7,7 @@
 
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use supren_no_panic::no_panic;
 
 /// Minesweeper difficulty preset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
@@ -21,6 +22,7 @@ pub enum MinesweeperPreset {
 impl MinesweeperPreset {
     const COUNT: u8 = 4;
 
+    #[no_panic]
     pub fn label(self) -> &'static str {
         match self {
             Self::Beginner => "BEGINNER",
@@ -30,6 +32,7 @@ impl MinesweeperPreset {
         }
     }
 
+    #[no_panic]
     fn from_index(i: u8) -> Self {
         match i % Self::COUNT {
             0 => Self::Beginner,
@@ -39,6 +42,7 @@ impl MinesweeperPreset {
         }
     }
 
+    #[no_panic]
     fn index(self) -> u8 {
         match self {
             Self::Beginner => 0,
@@ -48,10 +52,12 @@ impl MinesweeperPreset {
         }
     }
 
+    #[no_panic]
     pub fn next(self) -> Self {
         Self::from_index(self.index() + 1)
     }
 
+    #[no_panic]
     pub fn prev(self) -> Self {
         Self::from_index(self.index() + Self::COUNT - 1)
     }
@@ -80,6 +86,7 @@ pub struct MinesweeperOptions {
 }
 
 impl Default for MinesweeperOptions {
+    #[no_panic]
     fn default() -> Self {
         Self {
             preset: MinesweeperPreset::Beginner,
@@ -99,6 +106,7 @@ impl MinesweeperOptions {
     pub const MIN_CELL: u8 = 6;
     pub const MAX_CELL: u8 = 24;
 
+    #[no_panic]
     pub fn cols(self) -> u8 {
         match self.preset {
             MinesweeperPreset::Beginner => 9,
@@ -108,6 +116,7 @@ impl MinesweeperOptions {
         }
     }
 
+    #[no_panic]
     pub fn rows(self) -> u8 {
         match self.preset {
             MinesweeperPreset::Beginner => 9,
@@ -117,6 +126,7 @@ impl MinesweeperOptions {
         }
     }
 
+    #[no_panic]
     pub fn mines(self) -> u16 {
         match self.preset {
             MinesweeperPreset::Beginner => 10,
@@ -134,6 +144,7 @@ impl MinesweeperOptions {
     }
 
     /// Display density: fixed labels for presets, actual pct for Custom.
+    #[no_panic]
     pub fn mine_pct(self) -> u8 {
         match self.preset {
             MinesweeperPreset::Beginner => 12,
@@ -146,6 +157,7 @@ impl MinesweeperOptions {
     /// Adjusts the option at `item` one step. Editing COLS/ROWS/MINES
     /// switches the preset to Custom first, matching the options page's
     /// "editing a dimension always means Custom" behavior.
+    #[no_panic]
     pub fn adjust(&mut self, item: usize, up: bool) {
         match item {
             ITEM_PRESET => {

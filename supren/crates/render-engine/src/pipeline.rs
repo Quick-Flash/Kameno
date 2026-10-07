@@ -13,6 +13,7 @@
 use crate::draw_target::CommandSink;
 use crate::raw_pixels::RawPixelBytes;
 use crate::strip::render_strip;
+use supren_no_panic::{no_panic, panic_unproven};
 
 // Largest production batches: game HUD/overlay text (600 commands).
 // Derive bytes from the target layout; host pointers make commands larger.
@@ -29,6 +30,7 @@ static SCRATCH_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::Atomic
 struct ScratchGuard;
 
 impl ScratchGuard {
+    #[no_panic]
     fn acquire() -> Self {
         while SCRATCH_BUSY
             .compare_exchange(
@@ -46,6 +48,7 @@ impl ScratchGuard {
 }
 
 impl Drop for ScratchGuard {
+    #[no_panic]
     fn drop(&mut self) {
         SCRATCH_BUSY.store(false, core::sync::atomic::Ordering::Release);
     }
@@ -55,6 +58,7 @@ impl Drop for ScratchGuard {
 /// Uses display's window rows when present, otherwise full screen.
 /// Buffer is not cleared; draw background before calling when needed.
 #[inline(never)]
+#[panic_unproven(reason = "draws through a render_via_commands closure that is not yet proven")]
 pub fn render_via_commands<D, const N: usize>(
     display: &mut D,
     width: i32,
@@ -71,6 +75,7 @@ pub fn render_via_commands<D, const N: usize>(
 /// full-screen coordinates; window selects rows written to pixel buffer.
 /// window_height must fit display's actual buffer capacity.
 #[inline(never)]
+#[panic_unproven(reason = "draws through embedded-graphics, which is not proven panic-free")]
 pub fn render_via_commands_windowed<D, const N: usize>(
     display: &mut D,
     width: i32,
@@ -99,13 +104,10 @@ pub fn render_via_commands_windowed<D, const N: usize>(
         core::ptr::write(sink_ptr, CommandSink::new(width as u32, full_height as u32));
         let sink: &mut CommandSink<'_, N> = core::mem::transmute(&mut *sink_ptr);
         draw(sink);
-        render_strip(
-            &sink.commands,
-            window_y0,
-            width,
-            window_height,
-            display.as_mut_rgb565_bytes(),
-        );
+        // The window is at most as tall as the buffer's rows.
+        let rows = display.pixel_rows();
+        let window = (window_height.max(0) as usize).min(rows.len());
+        render_strip(&sink.commands, window_y0, &mut rows[..window]);
         core::ptr::drop_in_place(sink_ptr);
     }
 }
@@ -119,6 +121,7 @@ pub fn render_via_commands_windowed<D, const N: usize>(
 /// `#[cfg(test)]` item in this crate would be invisible to *other*
 /// crates' own test builds, and both `supren-core` and `supren-games`
 /// need to call this from their own `#[cfg(test)]` modules.
+#[no_panic]
 pub fn command_count_for<const N: usize>(draw: impl FnOnce(&mut CommandSink<N>)) -> usize {
     let mut sink = CommandSink::<N>::new(240, 320);
     draw(&mut sink);
@@ -164,7 +167,7 @@ mod tests {
     #[test]
     fn render_via_commands_writes_into_an_existing_raw_byte_target() {
         struct FakeFramebuf {
-            bytes: [u8; 4 * 4 * 2],
+            bytes: [u8; 240 * 4 * 2],
             width: usize,
         }
         impl RawPixelBytes for FakeFramebuf {
@@ -177,16 +180,16 @@ mod tests {
         }
 
         let mut fb = FakeFramebuf {
-            bytes: [0u8; 4 * 4 * 2],
-            width: 4,
+            bytes: [0u8; 240 * 4 * 2],
+            width: 240,
         };
-        render_via_commands::<_, 8>(&mut fb, 4, 4, |sink| {
+        render_via_commands::<_, 8>(&mut fb, 240, 4, |sink| {
             Rectangle::new(Point::new(1, 1), Size::new(2, 2))
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
                 .draw(sink)
                 .unwrap();
         });
-        let stride = 4 * 2;
+        let stride = 240 * 2;
         let off = stride + 2;
         let px = u16::from_be_bytes([fb.bytes[off], fb.bytes[off + 1]]);
         assert_eq!(
@@ -200,17 +203,18 @@ mod tests {
     fn render_via_commands_honors_windowed_target_rows() {
         use crate::windowed_target::WindowedTarget;
 
-        let mut bytes = [0u8; 4 * 4 * 2];
-        let mut target = WindowedTarget::new(&mut bytes, 4, 4, 4, 4, 8);
-        render_via_commands::<_, 8>(&mut target, 4, 8, |sink| {
+        let mut bytes = [0u8; 240 * 4 * 2];
+        let mut target = WindowedTarget::new(&mut bytes, 240, 4, 4, 240, 8);
+        render_via_commands::<_, 8>(&mut target, 240, 8, |sink| {
             Rectangle::new(Point::new(0, 5), Size::new(4, 1))
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
                 .draw(sink)
                 .unwrap();
         });
 
-        assert!(bytes[..8].iter().all(|&byte| byte == 0));
-        assert!(bytes[8..16].iter().any(|&byte| byte != 0));
+        let stride = 240 * 2;
+        assert!(bytes[..stride].iter().all(|&byte| byte == 0));
+        assert!(bytes[stride..stride + 8].iter().any(|&byte| byte != 0));
     }
 
     /// The correctness property the whole strip mechanism depends on:
@@ -226,7 +230,7 @@ mod tests {
     fn windowed_calls_stitched_together_match_one_full_height_call() {
         use crate::strip_buffer::StripBuffer;
 
-        const WIDTH: i32 = 12;
+        const WIDTH: i32 = crate::raw_pixels::STRIP_WIDTH as i32;
         const HEIGHT: i32 = 20;
         const WINDOW_H: i32 = 4; // 5 windows cover the full 20-row height
 

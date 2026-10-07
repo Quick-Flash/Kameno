@@ -21,20 +21,18 @@ use embedded_graphics::geometry::{OriginDimensions, Size};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::pixelcolor::raw::RawData;
 use embedded_graphics::primitives::Rectangle;
+use supren_no_panic::no_panic;
 
-use crate::raw_pixels::RawPixelBytes;
+use crate::raw_pixels::{PixelRow, RawPixelBytes, STRIP_WIDTH};
 
 /// Wraps a strip buffer's raw RGB565 bytes and presents a full-screen
 /// `DrawTarget` that silently clips to the strip window. Created per
 /// strip, not per frame — the display task builds one for each strip in
 /// the render loop and hands it to `GamesHost::draw`.
 pub struct WindowedTarget<'a> {
-    /// Raw RGB565 bytes of the strip buffer (row-major, big-endian).
-    buf: &'a mut [u8],
-    /// Pixels per row (display width, e.g. 240).
-    width: usize,
-    /// Rows in the strip buffer (e.g. 32).
-    height: usize,
+    /// The strip buffer as whole rows (big-endian RGB565), cut to the
+    /// requested height. Row 0 is screen row `window_y0`.
+    rows: &'a mut [PixelRow],
     /// The screen-space Y coordinate of the strip's first row.
     window_y0: i32,
     /// Full display width reported to the game.
@@ -44,9 +42,11 @@ pub struct WindowedTarget<'a> {
 }
 
 impl<'a> WindowedTarget<'a> {
-    /// `buf` must be at least `width * height * 2` bytes. `display_w`
-    /// and `display_h` are the full screen dimensions the game expects
-    /// to see from `OriginDimensions::size()`.
+    /// `buf` holds `height` rows of [`STRIP_WIDTH`] pixels (`width` must be
+    /// `STRIP_WIDTH`). Only whole rows are used, so a short buffer just has
+    /// fewer rows. `display_w` and `display_h` are the full screen
+    /// dimensions the game expects to see from `OriginDimensions::size()`.
+    #[no_panic]
     pub fn new(
         buf: &'a mut [u8],
         width: usize,
@@ -55,10 +55,11 @@ impl<'a> WindowedTarget<'a> {
         display_w: i32,
         display_h: i32,
     ) -> Self {
+        debug_assert_eq!(width, STRIP_WIDTH);
+        let rows = buf.as_chunks_mut::<2>().0.as_chunks_mut::<STRIP_WIDTH>().0;
+        let height = height.min(rows.len());
         Self {
-            buf,
-            width,
-            height,
+            rows: &mut rows[..height],
             window_y0,
             display_w,
             display_h,
@@ -68,20 +69,22 @@ impl<'a> WindowedTarget<'a> {
     /// Write a single RGB565 pixel at local (strip-relative) coordinates.
     /// Out-of-bounds writes are silently ignored.
     #[inline]
+    #[no_panic]
     fn put_pixel(&mut self, x: i32, y: i32, color: Rgb565) {
-        if x < 0 || x >= self.width as i32 || y < 0 || y >= self.height as i32 {
-            return;
+        if let Some(pixel) = usize::try_from(y)
+            .ok()
+            .and_then(|y| self.rows.get_mut(y))
+            .and_then(|row| row.get_mut(usize::try_from(x).ok()?))
+        {
+            *pixel = embedded_graphics::pixelcolor::raw::RawU16::from(color)
+                .into_inner()
+                .to_be_bytes();
         }
-        let off = (y as usize * self.width + x as usize) * 2;
-        let [hi, lo] = embedded_graphics::pixelcolor::raw::RawU16::from(color)
-            .into_inner()
-            .to_be_bytes();
-        self.buf[off] = hi;
-        self.buf[off + 1] = lo;
     }
 }
 
 impl OriginDimensions for WindowedTarget<'_> {
+    #[no_panic]
     fn size(&self) -> Size {
         // Report the full display size so games layout correctly.
         Size::new(self.display_w as u32, self.display_h as u32)
@@ -92,6 +95,7 @@ impl DrawTarget for WindowedTarget<'_> {
     type Color = Rgb565;
     type Error = core::convert::Infallible;
 
+    #[no_panic]
     fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
@@ -103,46 +107,50 @@ impl DrawTarget for WindowedTarget<'_> {
         Ok(())
     }
 
+    #[no_panic]
     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
         // Translate to strip-local coordinates and clip.
-        let x0 = area.top_left.x.max(0);
-        let y0_global = area.top_left.y;
-        let x1 = (area.top_left.x + area.size.width as i32).min(self.width as i32);
-        let y0_local = (y0_global - self.window_y0).max(0);
-        let y1_local =
-            (y0_global + area.size.height as i32 - self.window_y0).min(self.height as i32);
-
-        if x0 >= x1 || y0_local >= y1_local {
+        let width = STRIP_WIDTH as i32;
+        let x0 = area.top_left.x.max(0).min(width) as usize;
+        let x1 = (area.top_left.x + area.size.width as i32).max(0).min(width) as usize;
+        let rows = self.rows.len() as i32;
+        let first = (area.top_left.y - self.window_y0).max(0).min(rows) as usize;
+        let last = (area.top_left.y + area.size.height as i32 - self.window_y0)
+            .max(0)
+            .min(rows) as usize;
+        if x0 >= x1 {
             return Ok(());
         }
 
-        let [hi, lo] = embedded_graphics::pixelcolor::raw::RawU16::from(color)
+        let bytes = embedded_graphics::pixelcolor::raw::RawU16::from(color)
             .into_inner()
             .to_be_bytes();
-
-        for y in y0_local..y1_local {
-            let row_start = (y as usize * self.width + x0 as usize) * 2;
-            for x in 0..(x1 - x0) as usize {
-                let off = row_start + x * 2;
-                self.buf[off] = hi;
-                self.buf[off + 1] = lo;
-            }
+        for row in self.rows.iter_mut().take(last).skip(first) {
+            row[x0..x1].fill(bytes);
         }
         Ok(())
     }
 }
 
 impl RawPixelBytes for WindowedTarget<'_> {
+    #[no_panic]
     fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
-        self.buf
+        self.rows.as_flattened_mut().as_flattened_mut()
     }
 
+    #[no_panic]
+    fn pixel_rows(&mut self) -> &mut [PixelRow] {
+        self.rows
+    }
+
+    #[no_panic]
     fn width_px(&self) -> usize {
-        self.width
+        STRIP_WIDTH
     }
 
+    #[no_panic]
     fn window_rows(&self) -> Option<(i32, i32)> {
-        Some((self.window_y0, self.height as i32))
+        Some((self.window_y0, self.rows.len() as i32))
     }
 }
 
@@ -154,19 +162,19 @@ mod tests {
 
     #[test]
     fn pixel_in_window_is_drawn() {
-        let mut buf = [0u8; 4 * 2 * 2]; // 4×2 strip
-        let mut wt = WindowedTarget::new(&mut buf, 4, 2, 10, 4, 20);
+        let mut buf = [0u8; 240 * 2 * 2]; // 240×2 strip
+        let mut wt = WindowedTarget::new(&mut buf, 240, 2, 10, 240, 20);
         // Draw pixel at absolute Y=11, which is local Y=1.
         wt.draw_iter([Pixel(Point::new(1, 11), Rgb565::new(31, 0, 0))])
             .unwrap();
-        let off = (1 * 4 + 1) * 2; // local row 1, col 1
+        let off = (240 + 1) * 2; // local row 1, col 1
         assert_ne!(buf[off], 0, "pixel should be written");
     }
 
     #[test]
     fn pixel_outside_window_is_clipped() {
-        let mut buf = [0u8; 4 * 2 * 2];
-        let mut wt = WindowedTarget::new(&mut buf, 4, 2, 10, 4, 20);
+        let mut buf = [0u8; 240 * 2 * 2];
+        let mut wt = WindowedTarget::new(&mut buf, 240, 2, 10, 240, 20);
         // Y=5 is before the window (local Y = -5), should be clipped.
         wt.draw_iter([Pixel(Point::new(0, 5), Rgb565::new(31, 0, 0))])
             .unwrap();
@@ -175,8 +183,8 @@ mod tests {
 
     #[test]
     fn fill_solid_clips_to_window() {
-        let mut buf = [0u8; 4 * 4 * 2]; // 4×4 strip
-        let mut wt = WindowedTarget::new(&mut buf, 4, 4, 10, 4, 20);
+        let mut buf = [0u8; 240 * 4 * 2]; // 240×4 strip
+        let mut wt = WindowedTarget::new(&mut buf, 240, 4, 10, 240, 20);
         // Fill a 4×10 rect starting at Y=8. Only Y=10..14 (local 0..4) should be drawn.
         Rectangle::new(Point::new(0, 8), Size::new(4, 10))
             .into_styled(PrimitiveStyle::with_fill(Rgb565::new(0, 63, 0)))
@@ -188,8 +196,8 @@ mod tests {
 
     #[test]
     fn size_reports_full_display() {
-        let mut buf = [0u8; 4 * 2 * 2];
-        let wt = WindowedTarget::new(&mut buf, 4, 2, 10, 240, 320);
+        let mut buf = [0u8; 240 * 2 * 2];
+        let wt = WindowedTarget::new(&mut buf, 240, 2, 10, 240, 320);
         assert_eq!(wt.size(), Size::new(240, 320));
     }
 }

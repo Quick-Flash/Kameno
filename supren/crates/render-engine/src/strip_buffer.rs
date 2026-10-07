@@ -11,7 +11,8 @@
 //! overlap — the same `embassy_futures::join` pattern already proven at
 //! whole-frame scale, just re-targeted to a much smaller window.
 
-use crate::raw_pixels::RawPixelBytes;
+use crate::raw_pixels::{PixelRow, RawPixelBytes, STRIP_WIDTH};
+use supren_no_panic::no_panic;
 
 /// `WIDTH`/`HEIGHT` in pixels; storage is `WIDTH * HEIGHT` RGB565 pixels
 /// (2 bytes each), matching every other raw framebuffer in this codebase
@@ -35,34 +36,44 @@ use crate::raw_pixels::RawPixelBytes;
 /// `BYTES` was sized correctly, so a mismatch is a compile error, not a
 /// silent out-of-bounds bug.
 pub struct StripBuffer<const WIDTH: usize, const HEIGHT: usize, const BYTES: usize> {
-    bytes: [u8; BYTES],
+    /// Whole rows, so no code path ever sees a partial one.
+    rows: [PixelRow; HEIGHT],
 }
 
 impl<const WIDTH: usize, const HEIGHT: usize, const BYTES: usize>
     StripBuffer<WIDTH, HEIGHT, BYTES>
 {
-    const SIZE_CHECK: () = assert!(
-        BYTES == WIDTH * HEIGHT * 2,
-        "StripBuffer's BYTES const generic must equal WIDTH * HEIGHT * 2"
-    );
+    const SIZE_CHECK: () = {
+        assert!(
+            BYTES == WIDTH * HEIGHT * 2,
+            "StripBuffer's BYTES const generic must equal WIDTH * HEIGHT * 2"
+        );
+        assert!(
+            WIDTH == STRIP_WIDTH,
+            "StripBuffer is as wide as the panel (STRIP_WIDTH)"
+        );
+    };
 
+    #[no_panic]
     pub const fn new() -> Self {
         let () = Self::SIZE_CHECK;
         Self {
-            bytes: [0u8; BYTES],
+            rows: [[[0u8; 2]; STRIP_WIDTH]; HEIGHT],
         }
     }
 
     /// Read-only view of the raw RGB565 bytes — for the DMA-transmit side
     /// (the render side goes through [`RawPixelBytes::as_mut_rgb565_bytes`]).
+    #[no_panic]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+        self.rows.as_flattened().as_flattened()
     }
 }
 
 impl<const WIDTH: usize, const HEIGHT: usize, const BYTES: usize> Default
     for StripBuffer<WIDTH, HEIGHT, BYTES>
 {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -71,10 +82,17 @@ impl<const WIDTH: usize, const HEIGHT: usize, const BYTES: usize> Default
 impl<const WIDTH: usize, const HEIGHT: usize, const BYTES: usize> RawPixelBytes
     for StripBuffer<WIDTH, HEIGHT, BYTES>
 {
+    #[no_panic]
     fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
-        &mut self.bytes
+        self.rows.as_flattened_mut().as_flattened_mut()
     }
 
+    #[no_panic]
+    fn pixel_rows(&mut self) -> &mut [PixelRow] {
+        &mut self.rows
+    }
+
+    #[no_panic]
     fn width_px(&self) -> usize {
         WIDTH
     }
@@ -99,7 +117,7 @@ mod tests {
 
     #[test]
     fn as_mut_rgb565_bytes_and_as_bytes_see_the_same_storage() {
-        let mut buf: StripBuffer<4, 2, { 4 * 2 * 2 }> = StripBuffer::new();
+        let mut buf: StripBuffer<240, 2, { 240 * 2 * 2 }> = StripBuffer::new();
         buf.as_mut_rgb565_bytes()[0] = 0xAB;
         assert_eq!(buf.as_bytes()[0], 0xAB);
     }

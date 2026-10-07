@@ -265,17 +265,18 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
     D: crate::raw_pixels::RawPixelBytes,
 {
     let color_bytes = crate::strip::rgb565_bytes(color);
-    let strip_width = display.width_px() as i32;
-    let stride_bytes = strip_width as usize * 2;
-    let buf = display.as_mut_rgb565_bytes();
+    let strip_width = crate::raw_pixels::STRIP_WIDTH as i32;
+    let rows = display.pixel_rows();
     let window_y1 = window_y0 + window_height;
     let mut put = |px: i32, py: i32| {
         if px < 0 || px >= strip_width || py < window_y0 || py >= window_y1 {
             return;
         }
-        let off = (py - window_y0) as usize * stride_bytes + px as usize * 2;
-        if let Some(dst) = buf.get_mut(off..off + 2) {
-            dst.copy_from_slice(&color_bytes);
+        if let Some(pixel) = rows
+            .get_mut((py - window_y0) as usize)
+            .and_then(|row| row.get_mut(px as usize))
+        {
+            *pixel = color_bytes;
         }
     };
 
@@ -414,7 +415,7 @@ mod tests {
         use crate::raw_pixels::RawPixelBytes;
         use crate::strip_buffer::StripBuffer;
 
-        const CANVAS_W: usize = 64;
+        const CANVAS_W: usize = crate::raw_pixels::STRIP_WIDTH;
         const FULL_H: usize = 40;
         const STRIP_H: usize = 8;
         const NUM_STRIPS: usize = FULL_H / STRIP_H;

@@ -9,9 +9,10 @@
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::text::draw_text;
 
 use crate::ui::display::{TITLE_FONT, rgb565};
 
@@ -89,22 +90,20 @@ fn title_line<D>(target: &mut D, text: &str, center_x: i32, baseline_y: i32)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    Text::with_alignment(
+    draw_text(
+        target,
         text,
         Point::new(center_x + 2, baseline_y + 2),
         MultiMonoTextStyle::new(TITLE_FONT, TITLE_SHADOW),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
-    Text::with_alignment(
+    );
+    draw_text(
+        target,
         text,
         Point::new(center_x, baseline_y),
         MultiMonoTextStyle::new(TITLE_FONT, WORM_HEAD),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 /// The "UNCLE WORM" logo: two clean lines of the big font (all letters, no

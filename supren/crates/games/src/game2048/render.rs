@@ -6,12 +6,13 @@
 //! Its own look: warm value-graded tiles, no tetris blocks or snake cells.
 
 use core::fmt::Write;
+use supren_render::text::draw_text;
 
 use crate::Game2048;
 use crate::game2048::SIZE;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -63,24 +64,22 @@ where
         let y = HUD.top_left.y + 14;
         let mut txt: String<20> = String::new();
         let _ = write!(txt, "SCORE {}", g.score);
-        Text::with_alignment(
+        draw_text(
+            sink,
             &txt,
             Point::new(6, y),
             MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
             Alignment::Left,
-        )
-        .draw(sink)
-        .ok();
+        );
         let mut txt: String<20> = String::new();
         let _ = write!(txt, "BEST {}", best_score.max(g.score));
-        Text::with_alignment(
+        draw_text(
+            sink,
             &txt,
             Point::new(DISPLAY_WIDTH - 6, y),
             MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
             Alignment::Right,
-        )
-        .draw(sink)
-        .ok();
+        );
     });
 
     // ── Board: a rounded panel of cells; tiles sit in each cell ──
@@ -132,14 +131,13 @@ where
                     )
                     .draw(sink)
                     .ok();
-                Text::with_alignment(
+                draw_text(
+                    sink,
                     "GAME OVER",
                     Point::new(px + panel_w as i32 / 2, py + 28),
                     MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                     Alignment::Center,
-                )
-                .draw(sink)
-                .ok();
+                );
             },
         );
         render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
@@ -149,14 +147,13 @@ where
             |sink| {
                 let mut sc: String<20> = String::new();
                 let _ = write!(sc, "SCORE {}", g.score);
-                Text::with_alignment(
+                draw_text(
+                    sink,
                     &sc,
                     Point::new(px + panel_w as i32 / 2, py + 52),
                     MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                     Alignment::Center,
-                )
-                .draw(sink)
-                .ok();
+                );
             },
         );
     } else if g.won {
@@ -267,24 +264,22 @@ mod game2048_command_pipeline_tests {
             let y = HUD.top_left.y + 14;
             let mut txt: String<20> = String::new();
             let _ = write!(txt, "SCORE {}", g.score);
-            Text::with_alignment(
+            draw_text(
+                target,
                 &txt,
                 Point::new(6, y),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
                 Alignment::Left,
-            )
-            .draw(target)
-            .ok();
+            );
             let mut txt: String<20> = String::new();
             let _ = write!(txt, "BEST {}", best_score.max(g.score));
-            Text::with_alignment(
+            draw_text(
+                target,
                 &txt,
                 Point::new(DISPLAY_WIDTH - 6, y),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Right,
-            )
-            .draw(target)
-            .ok();
+            );
 
             BOARD.into_styled(fill(BOARD_BG)).draw(target).ok();
             let geo = BoardGeometry::fit(BOARD, SIZE as i32, SIZE as i32, 4);
@@ -316,24 +311,22 @@ mod game2048_command_pipeline_tests {
                     )
                     .draw(target)
                     .ok();
-                Text::with_alignment(
+                draw_text(
+                    target,
                     "GAME OVER",
                     Point::new(px + panel_w as i32 / 2, py + 28),
                     MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                     Alignment::Center,
-                )
-                .draw(target)
-                .ok();
+                );
                 let mut sc: String<20> = String::new();
                 let _ = write!(sc, "SCORE {}", g.score);
-                Text::with_alignment(
+                draw_text(
+                    target,
                     &sc,
                     Point::new(px + panel_w as i32 / 2, py + 52),
                     MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                     Alignment::Center,
-                )
-                .draw(target)
-                .ok();
+                );
             } else if g.won {
                 crate::game2048::theme::draw_2048_title(
                     target,
@@ -406,22 +399,20 @@ mod game2048_command_pipeline_tests {
     fn hud_command_count_is_known_and_bounded() {
         let count = command_count_for::<PROBE_CAPACITY>(|sink| {
             HUD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
-            Text::with_alignment(
+            draw_text(
+                sink,
                 "SCORE 999999",
                 Point::new(6, 16),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG),
                 Alignment::Left,
-            )
-            .draw(sink)
-            .ok();
-            Text::with_alignment(
+            );
+            draw_text(
+                sink,
                 "BEST 999999",
                 Point::new(DISPLAY_WIDTH - 6, 16),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Right,
-            )
-            .draw(sink)
-            .ok();
+            );
         });
         assert!(
             count <= HUD_MAX_COMMANDS,
@@ -485,22 +476,20 @@ mod game2048_command_pipeline_tests {
                 )
                 .draw(sink)
                 .ok();
-            Text::with_alignment(
+            draw_text(
+                sink,
                 "GAME OVER",
                 Point::new(panel_w as i32 / 2, 28),
                 MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG),
                 Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
-            Text::with_alignment(
+            );
+            draw_text(
+                sink,
                 "SCORE 999999",
                 Point::new(panel_w as i32 / 2, 52),
                 MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                 Alignment::Center,
-            )
-            .draw(sink)
-            .ok();
+            );
         });
         assert!(
             count <= GAME_OVER_MAX_COMMANDS,
@@ -519,14 +508,13 @@ mod game2048_command_pipeline_tests {
                 text.push(char::from(digit)).unwrap();
             }
             let count = command_count_for::<PROBE_CAPACITY>(|sink| {
-                Text::with_alignment(
+                draw_text(
+                    sink,
                     &text,
                     Point::new(120, 52),
                     MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
                     Alignment::Center,
-                )
-                .draw(sink)
-                .unwrap();
+                );
             });
             assert!(count <= GAME_OVER_MAX_COMMANDS);
         }

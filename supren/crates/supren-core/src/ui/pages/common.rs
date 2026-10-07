@@ -860,7 +860,7 @@ mod blend_tables_tests {
         use supren_render::render_via_commands;
 
         struct FakeFramebuf {
-            bytes: [u8; 4 * 4 * 2],
+            bytes: [u8; 240 * 4 * 2],
             width: usize,
         }
         impl RawPixelBytes for FakeFramebuf {
@@ -873,16 +873,16 @@ mod blend_tables_tests {
         }
 
         let mut fb = FakeFramebuf {
-            bytes: [0u8; 4 * 4 * 2],
-            width: 4,
+            bytes: [0u8; 240 * 4 * 2],
+            width: 240,
         };
-        render_via_commands::<_, 8>(&mut fb, 4, 4, |sink| {
+        render_via_commands::<_, 8>(&mut fb, 240, 4, |sink| {
             Rectangle::new(Point::new(1, 1), Size::new(2, 2))
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
                 .draw(sink)
                 .unwrap();
         });
-        let stride = 4 * 2;
+        let stride = 240 * 2;
         let off = stride + 2;
         let px = u16::from_be_bytes([fb.bytes[off], fb.bytes[off + 1]]);
         assert_eq!(

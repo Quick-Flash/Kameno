@@ -11,6 +11,7 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use supren_render::text::draw_text;
 
 use crate::Color;
 
@@ -130,17 +131,16 @@ pub fn draw_title_text<D>(target: &mut D, text: &str, baseline_y: i32, color: Rg
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    use embedded_graphics::text::{Alignment, Text};
+    use embedded_graphics::text::Alignment;
     use multi_mono_font::MultiMonoTextStyle;
 
-    Text::with_alignment(
+    draw_text(
+        target,
         text,
         Point::new(DISPLAY_WIDTH / 2, baseline_y),
         MultiMonoTextStyle::new(TITLE_FONT, color),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 /// Width in pixels of a block-letter word (letters are 3 columns + 1 gap).
@@ -180,7 +180,7 @@ pub fn draw_menu_button<D>(
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
-    use embedded_graphics::text::{Alignment, Text};
+    use embedded_graphics::text::Alignment;
     use multi_mono_font::MultiMonoTextStyle;
 
     let (light, base, dark) = cell_shades(color);
@@ -219,14 +219,13 @@ pub fn draw_menu_button<D>(
     let text_color = if focused { TOKYO_BG } else { TOKYO_FG };
     let center_x = rect.top_left.x + rect.size.width as i32 / 2;
     let baseline_y = rect.top_left.y + (rect.size.height as i32 + 14) / 2;
-    Text::with_alignment(
+    draw_text(
+        target,
         label,
         Point::new(center_x, baseline_y),
         MultiMonoTextStyle::new(TITLE_FONT, text_color),
         Alignment::Center,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 /// A themed adjustable-option row: same bar visuals as `draw_menu_button`,
@@ -241,7 +240,7 @@ pub fn draw_option_row<D>(
 ) where
     D: DrawTarget<Color = Rgb565>,
 {
-    use embedded_graphics::text::{Alignment, Text};
+    use embedded_graphics::text::Alignment;
     use multi_mono_font::MultiMonoTextStyle;
 
     let (light, base, dark) = cell_shades(color);
@@ -279,22 +278,20 @@ pub fn draw_option_row<D>(
     let text_color = if focused { TOKYO_BG } else { TOKYO_FG };
     let baseline_y = rect.top_left.y + (rect.size.height as i32 + 14) / 2;
     let style = MultiMonoTextStyle::new(TITLE_FONT, text_color);
-    Text::with_alignment(
+    draw_text(
+        target,
         label,
         Point::new(rect.top_left.x + 10, baseline_y),
         style,
         Alignment::Left,
-    )
-    .draw(target)
-    .ok();
-    Text::with_alignment(
+    );
+    draw_text(
+        target,
         value,
         Point::new(rect.top_left.x + rect.size.width as i32 - 10, baseline_y),
         style,
         Alignment::Right,
-    )
-    .draw(target)
-    .ok();
+    );
 }
 
 /// Height reserved along the bottom of a menu for a game's decorative motif,

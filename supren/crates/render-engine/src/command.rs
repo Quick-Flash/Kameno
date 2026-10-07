@@ -9,6 +9,7 @@
 //! option: one full-frame list, not one re-derived list per strip).
 
 use embedded_graphics::pixelcolor::Rgb565;
+use supren_no_panic::no_panic;
 
 /// A rectangular region in native (unscaled) screen space. `i16`/`u16`
 /// are plenty for any display this pipeline targets (240x320 native,
@@ -22,6 +23,7 @@ pub struct Rect {
 }
 
 impl Rect {
+    #[no_panic]
     pub const fn new(x: i16, y: i16, w: u16, h: u16) -> Self {
         Self { x, y, w, h }
     }
@@ -29,18 +31,21 @@ impl Rect {
     /// `[y0, y1)` — the row range this rect occupies, as `i32` so
     /// callers can compare against a strip's own (possibly negative,
     /// e.g. an off-screen-above rect) row range without overflow.
+    #[no_panic]
     pub fn y_range(&self) -> (i32, i32) {
         let y0 = self.y as i32;
         (y0, y0 + self.h as i32)
     }
 
     /// `[x0, x1)`, same reasoning as [`Rect::y_range`].
+    #[no_panic]
     pub fn x_range(&self) -> (i32, i32) {
         let x0 = self.x as i32;
         (x0, x0 + self.w as i32)
     }
 
     /// Whether this rect overlaps the row range `[y0, y1)` at all.
+    #[no_panic]
     pub fn intersects_rows(&self, y0: i32, y1: i32) -> bool {
         let (ry0, ry1) = self.y_range();
         ry0 < y1 && y0 < ry1
@@ -87,6 +92,7 @@ impl DrawCommand<'_> {
     /// The row range `[y0, y1)` this command could possibly touch —
     /// used by [`crate::strip::render_strip`] to skip commands that
     /// don't intersect the strip being rendered.
+    #[no_panic]
     pub fn y_range(&self) -> (i32, i32) {
         match self {
             DrawCommand::Rect { rect, .. } | DrawCommand::Blit { rect, .. } => rect.y_range(),

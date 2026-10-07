@@ -7162,6 +7162,7 @@ dependencies = [
  "serde",
  "supren-games-macros",
  "supren-math",
+ "supren-no-panic",
  "supren-render",
 ]
 
