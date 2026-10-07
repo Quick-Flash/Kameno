@@ -37,25 +37,10 @@
 //! 64 glyphs per frame while scrolling, so nearly every lookup missed and
 //! paid the ~53 µs RLE decode.
 
-use embedded_graphics::Drawable;
-use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::geometry::Point;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::text::{Alignment, Text};
-use multi_mono_font::{MultiMonoFontList, MultiMonoTextStyle};
-
-use crate::command::DrawCommand;
-use crate::draw_target::CommandSink;
-
-/// The reference anchor a glyph is rendered at to capture its ink
-/// offsets — chosen with enough clearance that no real font's ascent,
-/// descent, or left bearing pushes an ink pixel negative (every font
-/// actually used in this codebase is well under 32px in any direction).
-const REF_ORIGIN: Point = Point::new(32, 32);
-/// Scratch canvas size for the one-glyph decode — unrelated to the real
-/// screen, just large enough to safely contain one glyph cell around
-/// `REF_ORIGIN` with margin.
-const SCRATCH_SIZE: u32 = 64;
+use multi_mono_font::MultiMonoFontList;
+use supren_no_panic::no_panic;
 
 /// Printable ASCII (`' '..='~'`): the characters the cache stores.
 const FIRST_CHAR: u32 = 0x20;
@@ -96,6 +81,7 @@ impl Glyph {
         bitmap: [0; BITMAP_BYTES],
     };
 
+    #[no_panic]
     #[inline]
     fn row(&self, row: usize) -> u16 {
         let bit = row * MAX_COLS;
@@ -104,6 +90,7 @@ impl Glyph {
         (bytes >> (bit % 8)) & ((1 << MAX_COLS) - 1)
     }
 
+    #[no_panic]
     fn from_offsets(offsets: &[(i8, i8)]) -> Self {
         let mut glyph = Self::EMPTY;
         glyph.state = GlyphState::Ready;
@@ -120,7 +107,9 @@ impl Glyph {
                 return glyph;
             }
             let bit = row * MAX_COLS + col as usize;
-            glyph.bitmap[bit / 8] |= 1 << (bit % 8);
+            if let Some(byte) = glyph.bitmap.get_mut(bit / 8) {
+                *byte |= 1 << (bit % 8);
+            }
         }
         glyph
     }
@@ -136,19 +125,21 @@ pub struct GlyphCache<const FONTS: usize> {
 }
 
 impl<const FONTS: usize> GlyphCache<FONTS> {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             glyphs: [[Glyph::EMPTY; CHAR_COUNT]; FONTS],
         }
     }
 
+    #[no_panic]
     /// Returns the glyph's bitmap, decoding it on first use, or `None` if
     /// it can't be cached.
     fn glyph(&mut self, font: MultiMonoFontList<'static>, font_id: u8, ch: char) -> Option<&Glyph> {
         let index = (ch as u32).checked_sub(FIRST_CHAR)? as usize;
         let slot = self.glyphs.get_mut(usize::from(font_id))?.get_mut(index)?;
         if slot.state == GlyphState::Empty {
-            *slot = match glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
+            *slot = match glyph_ink_offsets::<MAX_INK>(font, ch) {
                 Some(offsets) => Glyph::from_offsets(&offsets),
                 None => Glyph {
                     state: GlyphState::Uncacheable,
@@ -159,6 +150,7 @@ impl<const FONTS: usize> GlyphCache<FONTS> {
         (slot.state == GlyphState::Ready).then_some(&*slot)
     }
 
+    #[no_panic]
     /// Decodes every printable ASCII glyph of `font` under `font_id`, so
     /// [`draw_str_cached_direct`] never has to decode while drawing. Call once
     /// per font at startup.
@@ -170,6 +162,7 @@ impl<const FONTS: usize> GlyphCache<FONTS> {
         }
     }
 
+    #[no_panic]
     /// The decoded bitmap for `(font_id, ch)`, without decoding on a miss.
     #[inline]
     fn ready(&self, font_id: u8, ch: char) -> Option<&Glyph> {
@@ -178,6 +171,7 @@ impl<const FONTS: usize> GlyphCache<FONTS> {
         (glyph.state == GlyphState::Ready).then_some(glyph)
     }
 
+    #[no_panic]
     /// Whether `(font_id, ch)` has a decoded bitmap.
     pub fn is_cached(&self, font_id: u8, ch: char) -> bool {
         let Some(index) = (ch as u32).checked_sub(FIRST_CHAR) else {
@@ -191,104 +185,51 @@ impl<const FONTS: usize> GlyphCache<FONTS> {
 }
 
 impl<const FONTS: usize> Default for GlyphCache<FONTS> {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Renders one glyph via the real `multi_mono_font` machinery into a
-/// scratch, throwaway `CommandSink` anchored at [`REF_ORIGIN`], then
-/// collects the resulting ink pixels' offsets from that anchor. This is
-/// the actual RLE-decode cost this cache exists to avoid paying more
-/// than once per distinct `(font, char)` — called only on a cache miss.
-///
-/// `N` bounds the scratch sink's capacity; must hold at least one
-/// glyph's worst-case ink pixel count (a transient stack cost, cheap to
-/// size generously — unrelated to any real per-frame `CommandSink`).
-/// Returns `None` if the glyph produced more ink pixels than `N` (should
-/// not happen for any real printable glyph at the font sizes this
-/// codebase uses) or more than `MAX_OUT` offsets fit in the caller's
-/// output buffer.
-fn glyph_ink_offsets<const N: usize, const MAX_OUT: usize>(
+#[no_panic]
+/// Reads one glyph's ink pixels straight from the font's glyph sheet, as
+/// offsets from the baseline-anchored draw origin (the same offsets drawing
+/// the glyph with `Text` would produce; a test checks every UI glyph).
+/// Returns `None` when the glyph has more than `N` ink pixels.
+fn glyph_ink_offsets<const N: usize>(
     font: MultiMonoFontList<'static>,
     ch: char,
-) -> Option<heapless::Vec<(i8, i8), MAX_OUT>> {
-    let mut scratch: CommandSink<'_, N> = CommandSink::new(SCRATCH_SIZE, SCRATCH_SIZE);
-    let mut buf = [0u8; 4];
-    let s = ch.encode_utf8(&mut buf);
-    let style = MultiMonoTextStyle::new(font, Rgb565::new(31, 63, 31));
-    Text::with_alignment(s, REF_ORIGIN, style, Alignment::Left)
-        .draw(&mut scratch)
-        .ok();
+) -> Option<heapless::Vec<(i8, i8), N>> {
+    use embedded_graphics::image::GetPixel;
+    use embedded_graphics::pixelcolor::BinaryColor;
+    use embedded_graphics::prelude::OriginDimensions;
+    use multi_mono_font::GlyphData;
 
-    if scratch.dropped() > 0 {
-        return None;
-    }
+    let font = font.first()?;
+    let GlyphData::ImgRaw(sheet) = &font.glyph_data;
+    let (width, height) = (
+        u32::from(font.character_size.width),
+        u32::from(font.character_size.height),
+    );
+    let per_row = sheet.size().width.checked_div(width)?;
+    let index = font.glyph_mapping.index(ch) as u32;
+    let (row, column) = (index.checked_div(per_row)?, index.checked_rem(per_row)?);
+    let (left, top) = (column * width, row * height);
 
     let mut offsets = heapless::Vec::new();
-    for cmd in &scratch.commands {
-        let DrawCommand::Pixel { x, y, .. } = *cmd else {
-            // `Text`/`MultiMonoFontDrawTarget` only ever produce `Pixel`
-            // commands with no background color set (this cache's whole
-            // premise) — see this module's doc comment.
-            continue;
-        };
-        let dx = (x as i32 - REF_ORIGIN.x) as i8;
-        let dy = (y as i32 - REF_ORIGIN.y) as i8;
-        if offsets.push((dx, dy)).is_err() {
-            return None;
+    for y in 0..height {
+        for x in 0..width {
+            let point = Point::new((left + x) as i32, (top + y) as i32);
+            if sheet.pixel(point) == Some(BinaryColor::On) {
+                let dy = y as i32 - i32::from(font.baseline);
+                offsets.push((x as i8, dy as i8)).ok()?;
+            }
         }
     }
     Some(offsets)
 }
 
-/// Draws `text` (a fixed-advance, monospace string) into `sink`, one
-/// glyph at a time, using `cache` to skip the font's RLE decode —
-/// pixel-for-pixel identical to drawing the same string directly via
-/// `Text::with_alignment`. `start` is the *already alignment-resolved*
-/// baseline position of the first character (callers resolve
-/// Center/Right themselves); this fn only draws left-to-right.
-///
-/// Uncacheable glyphs fall back to drawing that one character directly via
-/// `Text::with_alignment`, so they are never dropped.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const FONTS: usize>(
-    sink: &mut D,
-    cache: &mut GlyphCache<FONTS>,
-    font: MultiMonoFontList<'static>,
-    font_id: u8,
-    text: &str,
-    start: Point,
-    char_w: i32,
-    color: Rgb565,
-) {
-    for (i, ch) in text.chars().enumerate() {
-        let origin = Point::new(start.x + i as i32 * char_w, start.y);
-        if let Some(glyph) = cache.glyph(font, font_id, ch) {
-            for r in 0..MAX_ROWS {
-                let mask = glyph.row(r);
-                let y = origin.y + i32::from(glyph.top) + r as i32;
-                let mut bits = mask;
-                while bits != 0 {
-                    let x = origin.x + i32::from(glyph.left) + bits.trailing_zeros() as i32;
-                    bits &= bits - 1;
-                    let _ = sink.draw_iter(core::iter::once(embedded_graphics::Pixel(
-                        Point::new(x, y),
-                        color,
-                    )));
-                }
-            }
-            continue;
-        }
-        let mut buf = [0u8; 4];
-        let s = ch.encode_utf8(&mut buf);
-        let style = MultiMonoTextStyle::new(font, color);
-        Text::with_alignment(s, origin, style, Alignment::Left)
-            .draw(sink)
-            .ok();
-    }
-}
-
+#[no_panic]
 /// Draws `text` directly into a [`RawPixelBytes`] buffer, bypassing the
 /// `CommandSink`/`render_strip` pipeline entirely. Each glyph's cached
 /// bitmap rows that fall inside the window are written straight to the
@@ -366,10 +307,14 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
 
 #[cfg(test)]
 mod tests {
-    use embedded_graphics::pixelcolor::RgbColor;
     use multi_mono_font::ascii::{FONT_6X10, FONT_9X15, FONT_10X20};
 
     use super::*;
+    use crate::command::DrawCommand;
+    use crate::draw_target::CommandSink;
+    use embedded_graphics::Drawable;
+    use embedded_graphics::text::{Alignment, Text};
+    use multi_mono_font::MultiMonoTextStyle;
 
     const FONT_SMALL: MultiMonoFontList<'static> = &[&FONT_6X10];
     const FONT_LARGE: MultiMonoFontList<'static> = &[&FONT_10X20];
@@ -380,7 +325,7 @@ mod tests {
         for font in [FONT_SMALL, &[&FONT_9X15], FONT_LARGE] {
             for code in FIRST_CHAR..FIRST_CHAR + CHAR_COUNT as u32 {
                 let ch = char::from_u32(code).unwrap();
-                let offsets = glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch).unwrap();
+                let offsets = glyph_ink_offsets::<MAX_INK>(font, ch).unwrap();
                 let glyph = Glyph::from_offsets(&offsets);
                 if !offsets.is_empty() {
                     width = width.max(offsets.iter().map(|o| o.0).max().unwrap() - glyph.left + 1);
@@ -403,6 +348,45 @@ mod tests {
         assert_eq!((width as usize, height as usize), (MAX_COLS, MAX_ROWS));
     }
 
+    /// The embedded-graphics way to find a glyph's ink: draw it with `Text`
+    /// at a reference anchor into a scratch sink and read back the pixels.
+    fn drawn_ink_offsets(
+        font: MultiMonoFontList<'static>,
+        ch: char,
+    ) -> heapless::Vec<(i8, i8), MAX_INK> {
+        const ORIGIN: Point = Point::new(32, 32);
+        let mut scratch: CommandSink<'_, MAX_INK> = CommandSink::new(64, 64);
+        let mut buf = [0u8; 4];
+        let style = MultiMonoTextStyle::new(font, Rgb565::new(31, 63, 31));
+        Text::with_alignment(ch.encode_utf8(&mut buf), ORIGIN, style, Alignment::Left)
+            .draw(&mut scratch)
+            .ok();
+        assert_eq!(scratch.dropped(), 0);
+        let mut offsets = heapless::Vec::new();
+        for cmd in &scratch.commands {
+            if let DrawCommand::Pixel { x, y, .. } = *cmd {
+                offsets
+                    .push(((x as i32 - ORIGIN.x) as i8, (y as i32 - ORIGIN.y) as i8))
+                    .unwrap();
+            }
+        }
+        offsets
+    }
+
+    #[test]
+    fn sheet_decoding_matches_drawn_glyphs_for_every_ui_glyph() {
+        for font in [FONT_SMALL, &[&FONT_9X15], FONT_LARGE] {
+            for code in FIRST_CHAR..FIRST_CHAR + CHAR_COUNT as u32 {
+                let ch = char::from_u32(code).unwrap();
+                let mut drawn = drawn_ink_offsets(font, ch);
+                let mut read = glyph_ink_offsets::<MAX_INK>(font, ch).unwrap();
+                drawn.sort_unstable();
+                read.sort_unstable();
+                assert_eq!(drawn, read, "glyph {ch:?}");
+            }
+        }
+    }
+
     #[test]
     fn glyphs_decode_once_per_font_and_skip_non_ascii() {
         let mut cache: GlyphCache<2> = GlyphCache::new();
@@ -415,94 +399,6 @@ mod tests {
             cache.glyph(FONT_SMALL, 2, 'A').is_none(),
             "font id out of range"
         );
-    }
-
-    /// The real correctness proof: drawing through the cache (miss then
-    /// hit) must produce byte-identical output to drawing the same
-    /// string directly via `Text::with_alignment`, for a representative
-    /// mix of letters/digits/punctuation across both fonts actually used
-    /// by the alt UI.
-    #[test]
-    fn cached_draw_matches_direct_draw_pixel_for_pixel() {
-        const CANVAS: u32 = 128;
-
-        for font in [FONT_SMALL, FONT_LARGE] {
-            for text in ["HELLO", "abc123", "M:9/9  F:0", "< 42 >"] {
-                let color = Rgb565::new(31, 63, 31);
-                let start = Point::new(10, 60);
-                let char_w = 10;
-
-                let mut direct: CommandSink<'_, 4096> = CommandSink::new(CANVAS, CANVAS);
-                let style = MultiMonoTextStyle::new(font, color);
-                for (i, ch) in text.chars().enumerate() {
-                    let mut buf = [0u8; 4];
-                    let s = ch.encode_utf8(&mut buf);
-                    let origin = Point::new(start.x + i as i32 * char_w, start.y);
-                    Text::with_alignment(s, origin, style, Alignment::Left)
-                        .draw(&mut direct)
-                        .ok();
-                }
-
-                // Fresh cache each string so both a cold miss (first
-                // string) and a warm hit (repeats, e.g. shared letters
-                // across strings within the same font) get exercised
-                // across the full test — but compare within one string's
-                // own draw so the assertion stays meaningful per-case.
-                let mut cache: GlyphCache<1> = GlyphCache::new();
-                let mut cached: CommandSink<'_, 4096> = CommandSink::new(CANVAS, CANVAS);
-                draw_str_cached(&mut cached, &mut cache, font, 0, text, start, char_w, color);
-                // Draw again (now all cache hits) into a second sink —
-                // must still match the direct path exactly.
-                let mut cached_again: CommandSink<'_, 4096> = CommandSink::new(CANVAS, CANVAS);
-                draw_str_cached(
-                    &mut cached_again,
-                    &mut cache,
-                    font,
-                    0,
-                    text,
-                    start,
-                    char_w,
-                    color,
-                );
-
-                let mut direct_bytes = [0u16; (CANVAS * CANVAS) as usize];
-                let mut cached_bytes = [0u16; (CANVAS * CANVAS) as usize];
-                let mut cached_again_bytes = [0u16; (CANVAS * CANVAS) as usize];
-                for cmd in &direct.commands {
-                    if let DrawCommand::Pixel { x, y, color } = *cmd {
-                        direct_bytes[(y as u32 * CANVAS + x as u32) as usize] =
-                            ((color.r() as u16) << 11)
-                                | ((color.g() as u16) << 5)
-                                | color.b() as u16;
-                    }
-                }
-                for cmd in &cached.commands {
-                    if let DrawCommand::Pixel { x, y, color } = *cmd {
-                        cached_bytes[(y as u32 * CANVAS + x as u32) as usize] =
-                            ((color.r() as u16) << 11)
-                                | ((color.g() as u16) << 5)
-                                | color.b() as u16;
-                    }
-                }
-                for cmd in &cached_again.commands {
-                    if let DrawCommand::Pixel { x, y, color } = *cmd {
-                        cached_again_bytes[(y as u32 * CANVAS + x as u32) as usize] =
-                            ((color.r() as u16) << 11)
-                                | ((color.g() as u16) << 5)
-                                | color.b() as u16;
-                    }
-                }
-
-                assert_eq!(
-                    direct_bytes, cached_bytes,
-                    "cold-cache draw of {text:?} must match direct draw"
-                );
-                assert_eq!(
-                    direct_bytes, cached_again_bytes,
-                    "warm-cache draw of {text:?} must match direct draw"
-                );
-            }
-        }
     }
 
     /// `draw_str_cached_direct` must produce the same output whether

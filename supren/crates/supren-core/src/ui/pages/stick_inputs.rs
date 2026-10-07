@@ -3,20 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::ui::text::PutText as _;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 
-use embedded_graphics::Drawable;
-use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{DrawTargetExt, Point, Primitive, Size};
-use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle, RoundedRectangle};
+use embedded_graphics::prelude::Point;
 use heapless::String;
-use lcd_async::raw_framebuf::{RawBufferBackendMut, RawFrameBuf};
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::ink::Ink;
 use crate::ui::pages::common::{
     self, FONT_SMALL, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
+use crate::ui::raster::{blit_mask, fill_rect};
 
 const PLOT_Y: i32 = 52;
 const PLOT_SIZE: u32 = 88;
@@ -180,9 +177,7 @@ impl Trail {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[panic_unproven(
-    reason = "draws through embedded-graphics (RawFrameBuf), which is not proven panic-free"
-)]
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -226,14 +221,22 @@ pub fn render_strip<D>(
     // data area below the plots.
     let plot_y1 = PLOT_Y + PLOT_SIZE as i32;
     if plot_y1 > window_y0 && PLOT_Y < window_y1 {
-        let width = display.width_px();
-        let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
-            display.as_mut_rgb565_bytes(),
-            width,
-            window_height as usize,
+        draw_plot(
+            display,
+            PLOT_XS[0],
+            PLOT_Y,
+            &trails[0],
+            window_y0,
+            window_height,
         );
-        draw_plot(&mut fbuf, PLOT_XS[0], PLOT_Y, &trails[0], window_y0);
-        draw_plot(&mut fbuf, PLOT_XS[1], PLOT_Y, &trails[1], window_y0);
+        draw_plot(
+            display,
+            PLOT_XS[1],
+            PLOT_Y,
+            &trails[1],
+            window_y0,
+            window_height,
+        );
     }
 
     if 56 > window_y0 && 36 < window_y1 {
@@ -299,18 +302,15 @@ pub fn render_strip<D>(
     }
 }
 
-#[panic_unproven(
-    reason = "draws through embedded-graphics (RawFrameBuf), which is not proven panic-free"
-)]
-fn draw_plot<BUF>(
-    display: &mut RawFrameBuf<Rgb565, BUF>,
+#[no_panic]
+fn draw_plot<D: RawPixelBytes>(
+    display: &mut D,
     x: i32,
     y: i32,
     trail: &Trail,
     window_y0: i32,
-) where
-    BUF: RawBufferBackendMut,
-{
+    window_height: i32,
+) {
     let y = y - window_y0;
     draw_outline(display, x, y);
 
@@ -318,7 +318,7 @@ fn draw_plot<BUF>(
     let center_y = y + PLOT_SIZE as i32 / 2;
     let point = |px: i8, py: i8| Point::new(center_x + i32::from(px), center_y - i32::from(py));
 
-    let height = display.height() as i32;
+    let width = display.width_px() as i32;
     for age in 1..usize::from(trail.len) {
         let older = trail.point(age);
         let elapsed = trail.now.wrapping_sub(older.sequence());
@@ -328,80 +328,107 @@ fn draw_plot<BUF>(
         let newer = trail.point(age - 1);
         let newer = point(newer.x, newer.y);
         let older = point(older.x, older.y);
-        if newer.y.max(older.y) < -1 || newer.y.min(older.y) > height {
+        if newer.y.max(older.y) < -1 || newer.y.min(older.y) > window_height {
             continue;
         }
         let alpha = TRAIL_MAX_ALPHA * (TRAIL_MS - elapsed) / TRAIL_MS;
-        let width = display.width() as i32;
-        blend_line(display.as_mut_bytes(), width, height, newer, older, alpha);
+        blend_line(
+            display.as_mut_rgb565_bytes(),
+            width,
+            window_height,
+            newer,
+            older,
+            alpha,
+        );
     }
 
-    let center_style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);
-    Line::new(
-        Point::new(center_x - 8, center_y),
-        Point::new(center_x + 8, center_y),
-    )
-    .into_styled(center_style)
-    .draw(display)
-    .ok();
-    Line::new(
-        Point::new(center_x, center_y - 8),
-        Point::new(center_x, center_y + 8),
-    )
-    .into_styled(center_style)
-    .draw(display)
-    .ok();
+    // Center cross: two 17px, 1px-wide lines.
+    fill_rect(
+        display,
+        TEXT_COLOR,
+        center_x - 8,
+        center_x + 9,
+        center_y,
+        center_y + 1,
+    );
+    fill_rect(
+        display,
+        TEXT_COLOR,
+        center_x,
+        center_x + 1,
+        center_y - 8,
+        center_y + 9,
+    );
 
-    let circle = point(trail.position.0, trail.position.1);
-    Circle::new(Point::new(circle.x - 5, circle.y - 5), 10)
-        .into_styled(PrimitiveStyle::with_fill(TEXT_COLOR))
-        .draw(display)
-        .ok();
+    let dot = point(trail.position.0, trail.position.1);
+    blit_mask(display, &DOT, 10, dot.x - 5, dot.y - 5, TEXT_COLOR);
 }
 
-/// Same pixels as a 2px-stroked, 5px-radius `RoundedRectangle` around the
-/// plot. embedded-graphics walks every scanline of that shape on every
-/// strip; only the corner bands need it, and a plain `Rectangle` (four
-/// fills) draws the straight sides.
-#[panic_unproven(
-    reason = "draws through embedded-graphics (RawFrameBuf), which is not proven panic-free"
-)]
-fn draw_outline<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, x: i32, y: i32)
-where
-    BUF: RawBufferBackendMut,
-{
-    // Deeper than corner radius plus the stroke's outer half.
-    const CORNER_ROWS: i32 = 8;
-    let size = PLOT_SIZE as i32;
-    let width = display.width() as u32;
-    let height = display.height() as i32;
-    let style = PrimitiveStyle::with_stroke(TEXT_COLOR, 2);
-    let rows = |y0: i32, y1: i32| {
-        let (y0, y1) = (y0.max(0), y1.min(height));
-        (y0 < y1).then(|| Rectangle::new(Point::new(0, y0), Size::new(width, (y1 - y0) as u32)))
-    };
-
-    if let Some(clip) = rows(y + CORNER_ROWS, y + size - CORNER_ROWS) {
-        Rectangle::new(Point::new(x, y), Size::new(PLOT_SIZE, PLOT_SIZE))
-            .into_styled(style)
-            .draw(&mut display.clipped(&clip))
-            .ok();
+/// The stick dot: a filled 10px circle, one row per `u16` (leftmost pixel in
+/// bit 9), stored as the 2-byte rows `blit_mask` reads.
+const DOT: [u8; 20] = {
+    const ROWS: [u16; 10] = [
+        0x078, 0x1fe, 0x1fe, 0x3ff, 0x3ff, 0x3ff, 0x3ff, 0x1fe, 0x1fe, 0x078,
+    ];
+    let mut bytes = [0u8; 20];
+    let mut row = 0;
+    while row < 10 {
+        let pair = (ROWS[row] << 6).to_be_bytes();
+        bytes[row * 2] = pair[0];
+        bytes[row * 2 + 1] = pair[1];
+        row += 1;
     }
-    // A short rounded rectangle has the same corner rows as the full one;
-    // 3x the band keeps its opposite edge outside the clip.
-    let band = 3 * CORNER_ROWS;
-    for (band_y, clip) in [
-        (y, rows(y - 2, y + CORNER_ROWS)),
-        (y + size - band, rows(y + size - CORNER_ROWS, y + size + 2)),
-    ] {
-        let Some(clip) = clip else { continue };
-        RoundedRectangle::with_equal_corners(
-            Rectangle::new(Point::new(x, band_y), Size::new(PLOT_SIZE, band as u32)),
-            Size::new(5, 5),
-        )
-        .into_styled(style)
-        .draw(&mut display.clipped(&clip))
-        .ok();
+    bytes
+};
+
+/// Same pixels as a 2px-stroked, 5px-radius `RoundedRectangle` around the
+/// plot (a test compares them). The stroke is centered on the rectangle's
+/// edge, so it spans one pixel outside it. Rows `0..4` from the top (and
+/// mirrored from the bottom) shape the corner; below that the sides are plain.
+#[no_panic]
+fn draw_outline<D: RawPixelBytes>(display: &mut D, x: i32, y: i32) {
+    // Per corner row: the leftmost stroke column, and the rightmost one
+    // before the stroke runs on to the opposite corner (`None`: it runs
+    // across to the mirrored start). Columns count from the stroke's
+    // outer edge, `x - 1`.
+    const CORNER: [(i32, Option<i32>); 4] = [(4, None), (2, None), (1, Some(3)), (1, Some(2))];
+    let size = PLOT_SIZE as i32;
+    for (row, (start, end)) in CORNER.into_iter().enumerate() {
+        let row = row as i32;
+        for edge_y in [y - 1 + row, y + size - row] {
+            match end {
+                None => fill_rect(
+                    display,
+                    TEXT_COLOR,
+                    x - 1 + start,
+                    x + size - start + 1,
+                    edge_y,
+                    edge_y + 1,
+                ),
+                Some(end) => {
+                    fill_rect(
+                        display,
+                        TEXT_COLOR,
+                        x - 1 + start,
+                        x + end,
+                        edge_y,
+                        edge_y + 1,
+                    );
+                    fill_rect(
+                        display,
+                        TEXT_COLOR,
+                        x + size - end,
+                        x + size - start + 1,
+                        edge_y,
+                        edge_y + 1,
+                    );
+                }
+            }
+        }
+    }
+    // Straight sides, two pixels thick.
+    for left in [x - 1, x + size - 1] {
+        fill_rect(display, TEXT_COLOR, left, left + 2, y + 3, y + size - 3);
     }
 }
 
@@ -463,6 +490,13 @@ fn blend_pixel(bytes: &mut [u8], index: usize, alpha: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::Drawable;
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::prelude::{Primitive, Size};
+    use embedded_graphics::primitives::{
+        Circle, Line, PrimitiveStyle, Rectangle, RoundedRectangle,
+    };
+    use lcd_async::raw_framebuf::RawFrameBuf;
 
     const WIDTH: usize = 240;
     const STRIP: usize = 32;
@@ -523,6 +557,51 @@ mod tests {
                 y,
             );
             assert!(expected == actual, "strip at y={window_y0}");
+        }
+    }
+
+    #[test]
+    fn cross_and_dot_match_embedded_graphics_in_every_strip() {
+        for position in [(0i8, 0i8), (30, -20), (-38, 38), (38, -38)] {
+            let mut trail = Trail::new();
+            trail.position = position;
+            for window_y0 in PLOT_Y - STRIP as i32..PLOT_Y + PLOT_SIZE as i32 + 2 {
+                let (mut expected, mut actual) =
+                    ([0u8; WIDTH * STRIP * 2], [0u8; WIDTH * STRIP * 2]);
+                {
+                    let mut display =
+                        RawFrameBuf::<Rgb565, _>::new(&mut expected[..], WIDTH, STRIP);
+                    let y = PLOT_Y - window_y0;
+                    let (cx, cy) = (12 + PLOT_SIZE as i32 / 2, y + PLOT_SIZE as i32 / 2);
+                    let style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);
+                    Line::new(Point::new(cx - 8, cy), Point::new(cx + 8, cy))
+                        .into_styled(style)
+                        .draw(&mut display)
+                        .ok();
+                    Line::new(Point::new(cx, cy - 8), Point::new(cx, cy + 8))
+                        .into_styled(style)
+                        .draw(&mut display)
+                        .ok();
+                    let dot = Point::new(cx + i32::from(position.0), cy - i32::from(position.1));
+                    Circle::new(Point::new(dot.x - 5, dot.y - 5), 10)
+                        .into_styled(PrimitiveStyle::with_fill(TEXT_COLOR))
+                        .draw(&mut display)
+                        .ok();
+                }
+                let mut display = RawFrameBuf::<Rgb565, _>::new(&mut actual[..], WIDTH, STRIP);
+                // Outline is covered by its own test; draw it into both.
+                draw_plot(&mut display, 12, PLOT_Y, &trail, window_y0, STRIP as i32);
+                let mut with_outline = [0u8; WIDTH * STRIP * 2];
+                draw_outline(
+                    &mut RawFrameBuf::<Rgb565, _>::new(&mut with_outline[..], WIDTH, STRIP),
+                    12,
+                    PLOT_Y - window_y0,
+                );
+                for (pixel, outline) in expected.iter_mut().zip(with_outline) {
+                    *pixel |= outline;
+                }
+                assert!(expected == actual, "{position:?} strip {window_y0}");
+            }
         }
     }
 }

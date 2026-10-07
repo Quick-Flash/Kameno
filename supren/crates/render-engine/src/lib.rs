@@ -35,7 +35,7 @@ pub mod windowed_target;
 
 pub use command::{DrawCommand, Rect};
 pub use draw_target::CommandSink;
-pub use glyph_cache::{GlyphCache, draw_str_cached, draw_str_cached_direct};
+pub use glyph_cache::{GlyphCache, draw_str_cached_direct};
 pub use pipeline::{command_count_for, render_via_commands, render_via_commands_windowed};
 pub use raw_pixels::RawPixelBytes;
 pub use strip::render_strip;

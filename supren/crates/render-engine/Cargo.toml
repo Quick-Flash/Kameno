@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 embedded-graphics = { workspace = true }
 heapless = { workspace = true }
+supren-no-panic = { path = "../supren-no-panic" }
 # Only for `RawPixelBytes`'s impl on `RawFrameBuf` (see `raw_pixels.rs`'s
 # module doc) — no display-driver/SPI code, same narrow usage as
 # supren-core's now-superseded copy of this trait.

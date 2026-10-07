@@ -370,9 +370,7 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
 }
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
-    // Startup only: decodes every UI glyph through embedded-graphics, which is
-    // not proven panic-free, so drawing never has to.
-    #[panic_unproven(reason = "decodes UI glyphs via embedded-graphics at startup")]
+    #[no_panic]
     pub fn new(glyph_cache: &'static mut GlyphCache) -> Self {
         common::warm_glyph_cache(glyph_cache);
         Self {

@@ -15,3 +15,4 @@
 "supren/crates/supren-core/src/io" = "checked"
 "supren/crates/supren-core/src/audio_codec" = "checked"
 "supren/crates/supren-core/src/ui" = "checked"
+"supren/crates/render-engine/src/glyph_cache.rs" = "checked"
