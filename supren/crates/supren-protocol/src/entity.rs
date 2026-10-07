@@ -200,8 +200,7 @@ pub struct SettingDescriptor {
     pub constraints: [u8; 16],
 
     /// Variant table for Enum fields; None for all other types.
-    /// Option<fn()> is pointer-sized with null = None (niche optimization).
-    pub enum_variants: Option<fn() -> &'static [EnumVariant]>,
+    pub enum_variants: Option<&'static [EnumVariant]>,
 }
 
 impl SettingDescriptor {
@@ -427,7 +426,7 @@ impl SettingDescriptor {
             }
             DataType::Enum => {
                 let byte = *bytes.first().ok_or("too short")?;
-                let variants = self.enum_variants.ok_or("enum has no variant table")?();
+                let variants = self.enum_variants.ok_or("enum has no variant table")?;
                 if !variants.iter().any(|v| v.value == byte) {
                     return Err("invalid enum variant");
                 }
@@ -488,5 +487,5 @@ pub type ValidatorFn = fn(*const u8, u16, &[u8]) -> Result<(), &'static str>;
 // ============================================================================
 
 pub trait ProtocolEnum {
-    fn variants() -> &'static [EnumVariant];
+    const VARIANTS: &'static [EnumVariant];
 }

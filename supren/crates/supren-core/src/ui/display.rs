@@ -6,7 +6,8 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder};
 use matrix_gui::prelude::*;
-use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
+use multi_mono_font::ascii::FONT_6X10;
+use supren_no_panic::no_panic;
 
 pub const DISPLAY_WIDTH: i32 = 240;
 pub const DISPLAY_HEIGHT: i32 = 320;
@@ -18,7 +19,6 @@ pub const DISPLAY_HEIGHT: i32 = 320;
 /// keeps working unchanged.
 pub use supren_render::RawPixelBytes;
 
-pub(crate) const TITLE_FONT: UiFont<'static> = &[&FONT_10X20];
 pub(crate) const BODY_FONT: UiFont<'static> = &[&FONT_6X10];
 
 /// Supren's color theme — "Tokyo Night" (the `bg_dark`/Storm variant): a
@@ -31,6 +31,7 @@ pub(crate) const BODY_FONT: UiFont<'static> = &[&FONT_6X10];
 /// distinct without turning the screen into a grab-bag of hues. Color choice
 /// is free at render time (only pixel/region count affects cost), so this
 /// doesn't trade away any of the cost work above.
+#[no_panic]
 pub fn supren_style() -> Style<Rgb565> {
     Style {
         background_color: TOKYO_BG,
@@ -50,6 +51,7 @@ pub fn supren_style() -> Style<Rgb565> {
 /// blend into one undifferentiated field; a darker canvas instead lets each
 /// widget panel stand out against the backdrop. Paired with `supren_style()`
 /// so a future theme picker swaps both together.
+#[no_panic]
 pub fn supren_canvas_color() -> Rgb565 {
     TOKYO_BG_CANVAS
 }
@@ -83,6 +85,7 @@ pub(crate) const ACCENT_TITLE: Rgb565 = TOKYO_BLUE;
 /// and the background boundary is flush with the text. Pre-filling first
 /// extends the background to the region edge so `with_padding(N, 0)` becomes
 /// genuine text-to-background margin.
+#[no_panic]
 pub fn panel_bg_style() -> PrimitiveStyle<Rgb565> {
     PrimitiveStyleBuilder::new().fill_color(TOKYO_BG).build()
 }

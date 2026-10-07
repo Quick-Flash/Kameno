@@ -109,8 +109,9 @@ async fn refresh_music_list<const TASKS: usize, const CORES: usize>(
             if entry.is_dir || entry.name_len < 4 {
                 return None;
             }
-            let name = &entry.name[..usize::from(entry.name_len)];
-            if !name[name.len() - 4..].eq_ignore_ascii_case(b".wav") {
+            let name = entry.name.get(..usize::from(entry.name_len))?;
+            let (_, extension) = name.split_last_chunk::<4>()?;
+            if !extension.eq_ignore_ascii_case(b".wav") {
                 return None;
             }
             Some((&entry.name, entry.name_len))

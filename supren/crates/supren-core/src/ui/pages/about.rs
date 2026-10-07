@@ -9,9 +9,11 @@
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common;
+use supren_no_panic::no_panic;
 
 /// Real strip/DMA-window entry point (rendering overhaul's literal
 /// Phase 5) — see `common::render_static_strip`'s doc comment.
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,

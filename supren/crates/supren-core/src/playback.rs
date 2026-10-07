@@ -9,6 +9,7 @@
 //! where cross-task static wiring happens (same split as `CpuStats`, defined
 //! in `task-runtime`, with its `Signal` static in the firmware board file).
 
+use supren_no_panic::no_panic;
 use supren_protocol::file_ops::{FILE_NAME_MAX_LEN, FILE_PATH_MAX_LEN};
 
 #[derive(Clone, Copy)]
@@ -53,6 +54,13 @@ impl NowPlaying {
             name: [0u8; FILE_NAME_MAX_LEN],
             name_len: 0,
         }
+    }
+
+    /// The valid part of `name`.
+    #[inline]
+    #[no_panic]
+    pub fn name_bytes(&self) -> &[u8] {
+        crate::ui::text::prefix(&self.name, self.name_len)
     }
 
     pub fn playing(name: &[u8], shuffle: bool) -> Self {

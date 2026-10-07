@@ -96,9 +96,11 @@ impl Glyph {
         bitmap: [0; BITMAP_BYTES],
     };
 
+    #[inline]
     fn row(&self, row: usize) -> u16 {
         let bit = row * MAX_COLS;
-        let bytes = u16::from(self.bitmap[bit / 8]) | (u16::from(self.bitmap[bit / 8 + 1]) << 8);
+        let byte = |index: usize| self.bitmap.get(index).copied().map_or(0, u16::from);
+        let bytes = byte(bit / 8) | (byte(bit / 8 + 1) << 8);
         (bytes >> (bit % 8)) & ((1 << MAX_COLS) - 1)
     }
 
@@ -155,6 +157,25 @@ impl<const FONTS: usize> GlyphCache<FONTS> {
             };
         }
         (slot.state == GlyphState::Ready).then_some(&*slot)
+    }
+
+    /// Decodes every printable ASCII glyph of `font` under `font_id`, so
+    /// [`draw_str_cached_direct`] never has to decode while drawing. Call once
+    /// per font at startup.
+    pub fn warm(&mut self, font_id: u8, font: MultiMonoFontList<'static>) {
+        for code in FIRST_CHAR..FIRST_CHAR + CHAR_COUNT as u32 {
+            if let Some(ch) = char::from_u32(code) {
+                let _ = self.glyph(font, font_id, ch);
+            }
+        }
+    }
+
+    /// The decoded bitmap for `(font_id, ch)`, without decoding on a miss.
+    #[inline]
+    fn ready(&self, font_id: u8, ch: char) -> Option<&Glyph> {
+        let index = (ch as u32).checked_sub(FIRST_CHAR)? as usize;
+        let glyph = self.glyphs.get(usize::from(font_id))?.get(index)?;
+        (glyph.state == GlyphState::Ready).then_some(glyph)
     }
 
     /// Whether `(font_id, ch)` has a decoded bitmap.
@@ -277,7 +298,10 @@ pub fn draw_str_cached<D: DrawTarget<Color = Rgb565>, const FONTS: usize>(
 /// `window_height = screen_height`. For strip rendering, pass the
 /// strip's own window parameters.
 ///
-/// Uncacheable glyphs are decoded on every draw rather than dropped.
+/// Reads only glyphs already decoded by [`GlyphCache::warm`], so it cannot
+/// panic. A character with no decoded glyph (outside printable ASCII, or its
+/// font was not warmed) draws as `?`, as the fonts' own fallback does, or not
+/// at all if `?` is missing too.
 // Called from ~20 sites across every UI page (main_menu, settings_group,
 // profile_select, raw_inputs, music, common, stick_inputs), almost all
 // sharing the same StripBuffer/FONTS monomorphization — without a real
@@ -290,8 +314,7 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
     display: &mut D,
     window_y0: i32,
     window_height: i32,
-    cache: &mut GlyphCache<FONTS>,
-    font: MultiMonoFontList<'static>,
+    cache: &GlyphCache<FONTS>,
     font_id: u8,
     text: &str,
     start: Point,
@@ -319,12 +342,10 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
         let origin_x = start.x + i as i32 * char_w;
         let origin_y = start.y;
 
-        let Some(glyph) = cache.glyph(font, font_id, ch) else {
-            if let Some(offsets) = glyph_ink_offsets::<MAX_INK, MAX_INK>(font, ch) {
-                for &(dx, dy) in &offsets {
-                    put(origin_x + i32::from(dx), origin_y + i32::from(dy));
-                }
-            }
+        let Some(glyph) = cache
+            .ready(font_id, ch)
+            .or_else(|| cache.ready(font_id, '?'))
+        else {
             continue;
         };
 
@@ -511,12 +532,12 @@ mod tests {
                 let mut ground_truth: StripBuffer<CANVAS_W, FULL_H, { CANVAS_W * FULL_H * 2 }> =
                     StripBuffer::new();
                 let mut gt_cache: GlyphCache<1> = GlyphCache::new();
+                gt_cache.warm(0, font);
                 draw_str_cached_direct(
                     &mut ground_truth,
                     0,
                     FULL_H as i32,
-                    &mut gt_cache,
-                    font,
+                    &gt_cache,
                     0,
                     text,
                     start,
@@ -526,6 +547,7 @@ mod tests {
 
                 let mut stitched = [0u8; CANVAS_W * FULL_H * 2];
                 let mut strip_cache: GlyphCache<1> = GlyphCache::new();
+                strip_cache.warm(0, font);
                 for s in 0..NUM_STRIPS {
                     let window_y0 = (s * STRIP_H) as i32;
                     let mut strip: StripBuffer<CANVAS_W, STRIP_H, { CANVAS_W * STRIP_H * 2 }> =
@@ -534,8 +556,7 @@ mod tests {
                         &mut strip,
                         window_y0,
                         STRIP_H as i32,
-                        &mut strip_cache,
-                        font,
+                        &strip_cache,
                         0,
                         text,
                         start,

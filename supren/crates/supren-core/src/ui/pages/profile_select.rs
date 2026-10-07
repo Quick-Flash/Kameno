@@ -15,7 +15,8 @@
 //! time. To avoid generating 65 formatted strings every frame, only items
 //! whose y-position falls within the display are rendered.
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use embedded_graphics::prelude::*;
 use heapless::String;
@@ -24,8 +25,8 @@ use matrix_gui::animation::ANIM_SCALE;
 use crate::settings::NUM_PROFILES;
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common::{
-    self, CENTER_Y, FONT_LARGE, FONT_LARGE_BASELINE, FONT_LARGE_H, FONT_SMALL, ITEM_MARGIN, LEFT_X,
-    ROW_HEIGHT, TITLE_MARGIN, TITLE_Y,
+    self, CENTER_Y, FONT_LARGE_BASELINE, FONT_LARGE_H, ITEM_MARGIN, LEFT_X, ROW_HEIGHT,
+    TITLE_MARGIN, TITLE_Y,
 };
 
 /// Total items: 64 profiles + Back.
@@ -37,6 +38,7 @@ pub const BACK_INDEX: usize = NUM_PROFILES;
 
 /// Renders `profile_names` into `out`, trimming trailing `\0` padding and
 /// rendering any embedded `\0` ("blank" char) as a space.
+#[no_panic]
 fn push_name(out: &mut String<24>, bytes: &[u8; 16]) {
     let Ok(s) = core::str::from_utf8(bytes) else {
         return;
@@ -49,6 +51,7 @@ fn push_name(out: &mut String<24>, bytes: &[u8; 16]) {
 #[allow(clippy::too_many_arguments)]
 /// Real strip/DMA-window entry point — see `common::render_list_strip`'s
 /// doc comment for the general pattern.
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -102,7 +105,6 @@ pub fn render_strip<D>(
             );
         }
 
-        let font = if is_selected { FONT_LARGE } else { FONT_SMALL };
         let (font_id, char_w) = if is_selected {
             (common::FONT_LARGE_ID, common::FONT_LARGE_CHAR_W)
         } else {
@@ -115,7 +117,6 @@ pub fn render_strip<D>(
                 window_y0,
                 window_height,
                 glyph_cache,
-                font,
                 font_id,
                 "Back",
                 Point::new(LEFT_X, y),
@@ -125,8 +126,8 @@ pub fn render_strip<D>(
         } else {
             let mut line: String<24> = String::new();
             let is_active = i as u8 == active;
-            let marker = if is_active { '*' } else { ' ' };
-            let _ = write!(line, "{}{:>2} ", marker, i);
+            let marker = if is_active { "*" } else { " " };
+            line.put(marker).put_u32_width(i as u32, 2).put(" ");
             if is_active {
                 let _ = line.push_str(active_name);
             } else {
@@ -137,7 +138,6 @@ pub fn render_strip<D>(
                 window_y0,
                 window_height,
                 glyph_cache,
-                font,
                 font_id,
                 &line,
                 Point::new(LEFT_X, y),

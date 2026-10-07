@@ -85,9 +85,7 @@ fn derive_protocol_enum(input: &DeriveInput, data: &syn::DataEnum) -> proc_macro
         }
 
         impl supren_protocol::ProtocolEnum for #name {
-            fn variants() -> &'static [supren_protocol::EnumVariant] {
-                &Self::PROTOCOL_VARIANTS
-            }
+            const VARIANTS: &'static [supren_protocol::EnumVariant] = &Self::PROTOCOL_VARIANTS;
         }
     };
     ts.into()

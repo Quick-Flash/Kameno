@@ -19,22 +19,20 @@ impl postcard::experimental::max_size::MaxSize for TestMode {
 }
 
 impl supren_protocol::ProtocolEnum for TestMode {
-    fn variants() -> &'static [supren_protocol::EnumVariant] {
-        &[
-            supren_protocol::EnumVariant {
-                name: "Off",
-                value: 0,
-            },
-            supren_protocol::EnumVariant {
-                name: "Low",
-                value: 1,
-            },
-            supren_protocol::EnumVariant {
-                name: "High",
-                value: 2,
-            },
-        ]
-    }
+    const VARIANTS: &'static [supren_protocol::EnumVariant] = &[
+        supren_protocol::EnumVariant {
+            name: "Off",
+            value: 0,
+        },
+        supren_protocol::EnumVariant {
+            name: "Low",
+            value: 1,
+        },
+        supren_protocol::EnumVariant {
+            name: "High",
+            value: 2,
+        },
+    ];
 }
 
 // The macro under test. One non-instanced struct, one instanced struct.
@@ -243,7 +241,7 @@ fn mode_descriptor_datatype_is_enum() {
     let d = &Widget::settings()[4];
     assert_eq!(d.data_type(), DataType::Enum);
     assert!(d.enum_variants.is_some());
-    let variants = d.enum_variants.unwrap()();
+    let variants = d.enum_variants.unwrap();
     assert_eq!(variants.len(), 3);
     assert_eq!(variants[0].name, "Off");
 }

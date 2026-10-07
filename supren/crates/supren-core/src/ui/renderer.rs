@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_time::Instant;
+use supren_no_panic::{no_panic, panic_unproven};
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
@@ -12,6 +13,7 @@ use crate::cpu_stats::CpuStats;
 use crate::io::{Active, ButtonAction, InputConfig, UIControls};
 use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
+use crate::time::InstantExt as _;
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_canvas_color};
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
@@ -21,6 +23,7 @@ use crate::ui::pages::{
     profile_select, raw_inputs, settings, settings_group, settings_group_data, startup,
     stick_inputs,
 };
+use crate::ui::text;
 use supren_games::GameDataStore;
 use supren_games::input::GameControls;
 
@@ -33,6 +36,7 @@ enum MusicView {
 }
 
 /// Convert framework UIControls into the games crate's GameControls.
+#[no_panic]
 fn to_game_controls(c: &UIControls, now_ms: u64) -> GameControls {
     GameControls {
         up: c.up,
@@ -89,6 +93,7 @@ struct SgrpState {
 }
 
 impl SgrpState {
+    #[no_panic]
     fn new() -> Self {
         Self {
             strip_cache: settings_group::SgrpStripCache::new(),
@@ -103,6 +108,7 @@ impl SgrpState {
         }
     }
 
+    #[no_panic]
     fn enter_edit(&mut self, id: u16, bytes: [u8; settings_group_data::EDIT_BYTES_LEN]) {
         self.edit_bytes = bytes;
         self.edit_cursor = 0;
@@ -112,20 +118,24 @@ impl SgrpState {
         self.editing = true;
     }
 
+    #[no_panic]
     fn commit_edit(&mut self) -> (u16, [u8; settings_group_data::EDIT_BYTES_LEN]) {
         self.editing = false;
         (self.edit_id, self.edit_bytes)
     }
 
+    #[no_panic]
     fn cancel_edit(&mut self) {
         self.editing = false;
     }
 
+    #[no_panic]
     fn reset_category(&mut self) {
         self.category = None;
         self.selected = 0;
     }
 
+    #[no_panic]
     fn current_desc(
         &self,
         g: u8,
@@ -137,15 +147,18 @@ impl SgrpState {
         }
     }
 
+    #[no_panic]
     fn in_category_list(&self, g: u8, descs: &'static [SettingDescriptor]) -> bool {
         self.category.is_none() && settings_group_data::use_categories(descs, g)
     }
 
+    #[no_panic]
     fn field_is_text(&self, g: u8, descs: &'static [SettingDescriptor]) -> bool {
         self.current_desc(g, descs)
             .is_some_and(|d| d.data_type() == DataType::Bytes)
     }
 
+    #[no_panic]
     fn enter_category(&mut self, cat: &'static str) {
         self.category = Some(cat);
         self.selected = 0;
@@ -157,6 +170,7 @@ impl SgrpState {
     /// solid (selected). Once selected, up/down and the encoder cycle the
     /// character under the cursor — they're no-ops until then. Holding
     /// either center or back exits — center saves, back discards.
+    #[no_panic]
     fn handle_text_edit_input(
         &mut self,
         g: u8,
@@ -356,7 +370,11 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
 }
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
+    // Startup only: decodes every UI glyph through embedded-graphics, which is
+    // not proven panic-free, so drawing never has to.
+    #[panic_unproven(reason = "decodes UI glyphs via embedded-graphics at startup")]
     pub fn new(glyph_cache: &'static mut GlyphCache) -> Self {
+        common::warm_glyph_cache(glyph_cache);
         Self {
             menu_system: MenuSystem::new(),
             calib_wizard: None,
@@ -420,17 +438,20 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// identified by `key`. Called by the display task for each entry in
     /// `ALL_GAME_DATA_KEY_SLOTS` at startup, bypassing `PendingGameData`
     /// on the load path (mirrors how `apply_*_setting` works for settings).
+    #[no_panic]
     pub fn apply_game_data_bytes(&mut self, key: u16, bytes: &[u8]) {
         self.game_data.apply_game_data_bytes(key, bytes);
     }
 
     /// Drains the next pending game-data write, if any. Call in a loop
     /// until `None` to flush all pending options/saves/progress to flash.
+    #[no_panic]
     pub fn take_next_pending_game_data(&mut self) -> Option<PendingGameData> {
         self.game_data.take_next_pending_game_data()
     }
 
     /// Drains one simulation-produced game audio event.
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn take_game_audio_event(&mut self) -> Option<supren_games::GameAudioEvent> {
         self.pending_game_audio.take().or_else(|| {
             self.screen_session
@@ -439,10 +460,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         })
     }
 
+    #[no_panic]
     pub fn set_descriptor_table(&mut self, table: &'static [SettingDescriptor]) {
         self.descriptor_table = table;
     }
 
+    #[no_panic]
     pub fn update_hardware_snapshot(&mut self, bytes: &[u8]) {
         let len = bytes.len().min(self.hw_bytes.len());
         self.hw_bytes[..len].copy_from_slice(&bytes[..len]);
@@ -452,22 +475,26 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    #[no_panic]
     pub fn set_calibration_center(&mut self, center: InputConfig) {
         self.calibration_center = center;
     }
 
+    #[no_panic]
     pub fn start_button_calibration(&mut self) {
         self.calib_wizard = None;
         self.buffer_page_kind = None;
         self.menu_system.goto_page(MenuState::ButtonCalibration);
     }
 
+    #[no_panic]
     pub fn start_stick_calibration(&mut self) {
         self.calib_wizard = None;
         self.buffer_page_kind = None;
         self.menu_system.goto_page(MenuState::StickCalibration);
     }
 
+    #[no_panic]
     pub fn update_settings_snapshot(
         &mut self,
         gs: GlobalSettings,
@@ -492,35 +519,47 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    #[no_panic]
     pub fn take_pending_setting(
         &mut self,
     ) -> Option<(u16, [u8; settings_group_data::EDIT_BYTES_LEN])> {
         self.pending_setting.take()
     }
 
+    #[no_panic]
     pub fn take_pending_profile(&mut self) -> Option<u8> {
         self.pending_profile_change.take()
     }
 
     /// Consumes the "reload /MUSIC listing" request set on entering `Music`.
+    #[no_panic]
     pub fn take_request_music_list(&mut self) -> bool {
         core::mem::take(&mut self.request_music_list)
     }
 
     /// Feeds back the `.wav` listing loaded in response to
     /// `take_request_music_list`, already filtered by the caller.
+    #[no_panic]
     pub fn update_music_list<'a>(
         &mut self,
         tracks: impl Iterator<Item = (&'a [u8; FILE_NAME_MAX_LEN], u8)>,
     ) {
         let mut count = 0;
-        for (name, len) in tracks.take(FILE_LIST_PAGE_MAX) {
-            self.music_track_names[count] = *name;
-            self.music_track_lens[count] = len;
+        let slots = self
+            .music_track_names
+            .iter_mut()
+            .zip(self.music_track_lens.iter_mut());
+        for ((slot_name, slot_len), (name, len)) in slots.zip(tracks) {
+            *slot_name = *name;
+            *slot_len = len;
             count += 1;
         }
-        self.music_track_names[count..].fill([0; FILE_NAME_MAX_LEN]);
-        self.music_track_lens[count..].fill(0);
+        for name in self.music_track_names.iter_mut().skip(count) {
+            *name = [0; FILE_NAME_MAX_LEN];
+        }
+        for len in self.music_track_lens.iter_mut().skip(count) {
+            *len = 0;
+        }
         self.music_track_count = count;
         if matches!(self.menu_system.current_page, MenuState::Music) {
             // Now Playing precedes tracks; Shuffle All + Back follow them.
@@ -529,16 +568,17 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    #[no_panic]
     pub fn take_pending_playback_command(&mut self) -> Option<PlaybackCommand> {
         self.pending_playback_command.take()
     }
 
+    #[no_panic]
     pub fn update_now_playing(&mut self, now_playing: NowPlaying) {
         let changed = now_playing.status != self.now_playing.status
             || now_playing.shuffle != self.now_playing.shuffle
             || now_playing.name_len != self.now_playing.name_len
-            || now_playing.name[..now_playing.name_len]
-                != self.now_playing.name[..self.now_playing.name_len];
+            || now_playing.name_bytes() != self.now_playing.name_bytes();
         if now_playing.status == PlaybackStatus::Playing {
             self.last_played_name = now_playing.name;
             self.last_played_name_len = now_playing.name_len;
@@ -552,19 +592,24 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// Returns true exactly once per actual `NowPlaying` change — same
     /// drain-once-per-frame idiom as `strip_blink_changed`, needed because
     /// the NowPlaying sub-view has no list animation to key a redraw off.
+    #[no_panic]
     pub fn now_playing_changed(&mut self) -> bool {
         core::mem::take(&mut self.now_playing_dirty)
     }
 
     /// Consumes the "reload profile names from flash" request set on
     /// entering `ProfileSelect`.
+    #[no_panic]
     pub fn take_profile_names_request(&mut self) -> bool {
         core::mem::take(&mut self.request_profile_names)
     }
 
     /// Feeds one name directly into renderer storage during profile refresh.
+    #[no_panic]
     pub fn update_profile_name(&mut self, index: usize, bytes: &[u8]) {
-        let name = &mut self.profile_names[index];
+        let Some(name) = self.profile_names.get_mut(index) else {
+            return;
+        };
         name.fill(0);
         let len = bytes.len().min(name.len());
         name[..len].copy_from_slice(&bytes[..len]);
@@ -581,6 +626,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// mode) a change to the edited field/cursor — deliberately not the redraw
     /// flags, which persist across full repaints and so can't tell a fresh input
     /// apart from a stale pending redraw.
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn handle_input(&mut self, controls: UIControls) -> bool {
         let prev_page = self.menu_system.current_page;
 
@@ -667,8 +713,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let idx = self.menu_anim.selected();
                 if idx == nav_menu::ITEM_COUNT - 1 {
                     self.menu_system.exit_menu();
-                } else {
-                    self.menu_system.goto_page(nav_menu::DESTINATIONS[idx]);
+                } else if let Some(&dest) = nav_menu::DESTINATIONS.get(idx) {
+                    self.menu_system.goto_page(dest);
                 }
             }
             (MenuState::Settings, MenuAction::FocusTrigger) => {
@@ -684,8 +730,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.psel_mark();
                     self.request_profile_names = true;
                     self.menu_system.goto_page(MenuState::ProfileSelect);
-                } else {
-                    let dest = settings::DESTINATIONS[idx];
+                } else if let Some(&dest) = settings::DESTINATIONS.get(idx) {
                     if let MenuState::SettingsGroup(g) = dest {
                         // Reset sub-page state on entry — mirrors the
                         // widget-based `MenuState::Settings` arm elsewhere
@@ -702,9 +747,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let idx = self.menu_anim.selected();
                 if idx == games::ITEM_COUNT - 1 {
                     self.menu_system.goto_page(MenuState::Menu);
-                } else {
+                } else if let Some(&game) = games::MENU_ORDER.get(idx) {
                     self.screen_session.enter_game(
-                        games::MENU_ORDER[idx],
+                        game,
                         Instant::now().as_millis(),
                         &self.game_data,
                     );
@@ -726,21 +771,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     self.pending_playback_command = Some(PlaybackCommand::ShuffleNext);
                     self.music_view = MusicView::NowPlaying;
                 } else {
-                    let track_idx = idx - 1;
-                    let name = &self.music_track_names[track_idx]
-                        [..self.music_track_lens[track_idx] as usize];
-                    let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
-                    let prefix = b"MUSIC/";
-                    let path_len = (prefix.len() + name.len())
-                        .min(supren_protocol::file_ops::FILE_PATH_MAX_LEN);
-                    path[..prefix.len()].copy_from_slice(prefix);
-                    let name_room = path_len - prefix.len();
-                    path[prefix.len()..path_len].copy_from_slice(&name[..name_room]);
-                    self.pending_playback_command = Some(PlaybackCommand::Play {
-                        path,
-                        path_len,
-                        shuffle: self.now_playing.shuffle,
-                    });
+                    let name = self.music_track_name(idx.saturating_sub(1));
+                    self.pending_playback_command =
+                        Some(Self::play_name_command(name, self.now_playing.shuffle));
                     self.music_view = MusicView::NowPlaying;
                 }
             }
@@ -908,10 +941,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 
     /// Flags the SettingsGroup page for a full redraw on the next frame.
+    #[no_panic]
     fn sgrp_mark(&mut self) {
         self.buffer_page_kind = None;
     }
 
+    #[no_panic]
     fn psel_mark(&mut self) {
         self.buffer_page_kind = None;
     }
@@ -919,35 +954,53 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// True while the SettingsGroup page is showing a category list (rather
     /// than a flat or category-filtered item list) — see
     /// `settings_group_data::use_categories`.
+    #[no_panic]
     fn sgrp_in_category_list(&self, g: u8) -> bool {
         self.sgrp.in_category_list(g, self.descriptor_table)
     }
 
     /// The descriptor currently selected on a SettingsGroup item list,
     /// filtered to `sgrp_category` if a category has been drilled into.
+    #[no_panic]
     fn sgrp_current_desc(&self, g: u8) -> Option<&'static SettingDescriptor> {
         self.sgrp.current_desc(g, self.descriptor_table)
     }
 
+    #[no_panic]
     fn sgrp_field_is_text(&self, g: u8) -> bool {
         self.sgrp.field_is_text(g, self.descriptor_table)
     }
 
+    #[no_panic]
     fn music_reference_name(&self) -> &[u8] {
         if self.now_playing.status == PlaybackStatus::Playing {
-            &self.now_playing.name[..self.now_playing.name_len]
+            self.now_playing.name_bytes()
         } else {
-            &self.last_played_name[..self.last_played_name_len]
+            text::prefix(&self.last_played_name, self.last_played_name_len)
         }
     }
 
+    /// Name of listed track `index`; empty when there is no such track.
+    #[no_panic]
+    fn music_track_name(&self, index: usize) -> &[u8] {
+        match (
+            self.music_track_names.get(index),
+            self.music_track_lens.get(index),
+        ) {
+            (Some(name), Some(&len)) => text::prefix(name, usize::from(len)),
+            _ => &[],
+        }
+    }
+
+    #[no_panic]
     fn play_name_command(name: &[u8], shuffle: bool) -> PlaybackCommand {
         let mut path = [0u8; supren_protocol::file_ops::FILE_PATH_MAX_LEN];
         let prefix = b"MUSIC/";
-        let path_len = (prefix.len() + name.len()).min(path.len());
-        path[..prefix.len()].copy_from_slice(prefix);
-        let name_room = path_len - prefix.len();
-        path[prefix.len()..path_len].copy_from_slice(&name[..name_room]);
+        let (head, tail) = path.split_at_mut(prefix.len());
+        head.copy_from_slice(prefix);
+        let name_len = name.len().min(tail.len());
+        tail[..name_len].copy_from_slice(&name[..name_len]);
+        let path_len = prefix.len() + name_len;
         PlaybackCommand::Play {
             path,
             path_len,
@@ -955,6 +1008,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    #[no_panic]
     fn restart_track_command(&self) -> Option<PlaybackCommand> {
         let name = self.music_reference_name();
         (!name.is_empty()).then(|| Self::play_name_command(name, self.now_playing.shuffle))
@@ -968,39 +1022,40 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// first track rather than silently switching into shuffle mode, which
     /// the user didn't ask for. Falls back to `ShuffleNext` only when there
     /// are no tracks at all.
+    #[no_panic]
     fn next_track_command_wrapping(&self) -> PlaybackCommand {
         let current = self.music_reference_name();
         let count = self.music_track_count;
         if count == 0 {
             return PlaybackCommand::ShuffleNext;
         }
-        let current_idx = (0..count)
-            .find(|&i| self.music_track_names[i][..self.music_track_lens[i] as usize] == *current);
+        let current_idx = (0..count).find(|&i| self.music_track_name(i) == current);
+        // Wrap by comparison; no division.
         let next_idx = match current_idx {
-            Some(i) => (i + 1) % count,
-            None => 0,
+            Some(i) if i + 1 < count => i + 1,
+            _ => 0,
         };
-        let name = &self.music_track_names[next_idx][..self.music_track_lens[next_idx] as usize];
-        Self::play_name_command(name, false)
+        Self::play_name_command(self.music_track_name(next_idx), false)
     }
 
     /// Plays preceding listed track, wrapping from first to last. Shuffle
     /// remains enabled for natural end-of-track continuation.
+    #[no_panic]
     fn previous_track_command_wrapping(&self) -> PlaybackCommand {
         let current = self.music_reference_name();
         let count = self.music_track_count;
         if count == 0 {
             return Self::play_name_command(current, self.now_playing.shuffle);
         }
-        let current_idx = (0..count)
-            .find(|&i| self.music_track_names[i][..self.music_track_lens[i] as usize] == *current);
+        let current_idx = (0..count).find(|&i| self.music_track_name(i) == current);
         let previous_idx = match current_idx {
             Some(0) | None => count - 1,
             Some(i) => i - 1,
         };
-        let name =
-            &self.music_track_names[previous_idx][..self.music_track_lens[previous_idx] as usize];
-        Self::play_name_command(name, self.now_playing.shuffle)
+        Self::play_name_command(
+            self.music_track_name(previous_idx),
+            self.now_playing.shuffle,
+        )
     }
 
     /// Scrolls so the selected row stays at least `MARGIN` rows from the
@@ -1011,6 +1066,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// selection can sit right at the edge.
     /// See `update_sgrp_scroll` — same look-ahead-margin behavior for the
     /// profile list.
+    #[no_panic]
     fn update_psel_scroll(&mut self) {
         const MAX_VISIBLE: usize = 22;
         const MARGIN: usize = 1;
@@ -1035,6 +1091,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.psel_scroll = scroll.min(max_scroll) as u8;
     }
 
+    #[no_panic]
     fn struct_bytes_for_group(&self, group: u8) -> &[u8] {
         match group {
             0 => unsafe {
@@ -1049,10 +1106,11 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     core::mem::size_of::<Profile>(),
                 )
             },
-            _ => &self.hw_bytes[..self.hw_bytes_len],
+            _ => text::prefix(&self.hw_bytes, self.hw_bytes_len),
         }
     }
 
+    #[no_panic]
     pub fn feed_raw_io(&mut self, sample: u64, now_ms: u64) {
         self.raw_io = sample;
         if matches!(self.menu_system.current_page, MenuState::RawInputs) {
@@ -1065,12 +1123,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     /// Feeds one 1kHz stick sample (HID axis scale) to the stick page's
     /// trails, so they follow the real path between display frames.
+    #[no_panic]
     pub fn push_stick_sample(&mut self, sequence: u32, axes: [i16; 4]) {
         let [first, second] = &mut self.stick_trails;
         self.stick_plot_dirty |= first.push(sequence, axes[0], axes[1]);
         self.stick_plot_dirty |= second.push(sequence, axes[2], axes[3]);
     }
 
+    #[no_panic]
     pub fn update_stick_values(
         &mut self,
         values: [u16; 4],
@@ -1096,6 +1156,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             && (self.stick_plot_dirty || self.stick_text_dirty)
     }
 
+    #[no_panic]
     pub fn update_hid_outputs(&mut self, axes: [i16; 4], buttons: u32) -> bool {
         let changed = self.hid_axes != axes || self.hid_buttons != buttons;
         self.hid_axes = axes;
@@ -1103,6 +1164,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         changed && matches!(self.menu_system.current_page, MenuState::HidOutputs)
     }
 
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn update(&mut self, startup_time_ms: u64, now_ms: u64) {
         self.menu_system.transition(startup_time_ms);
 
@@ -1157,6 +1219,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    #[no_panic]
     pub fn take_calib_result(&mut self) -> Option<CalibrationResult> {
         self.pending_calib_result.take()
     }
@@ -1168,6 +1231,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// a navigation (it takes two frames, one per ping-ponged buffer, for a
     /// page change to fully repaint both buffers).
     /// Visual fingerprint of the running game.
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     fn game_visual_key(&self) -> u64 {
         if self.screen_session.active_game_id().is_some() {
             return self
@@ -1181,6 +1245,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     /// Passthrough, see `GamesHost::balmung_draw_timings`'s own doc
     /// comment.
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn balmung_draw_timings(&self) -> Option<supren_games::balmung::game::DrawPhaseTimings> {
         self.screen_session
             .game()
@@ -1192,10 +1257,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// so the defmt log shows raw render+SPI throughput. Intentional,
     /// kept on purpose as a baseline measurement for a near-empty full
     /// screen update — do not remove until told to.
+    #[no_panic]
     pub fn is_about_page(&self) -> bool {
         matches!(self.menu_system.current_page, MenuState::About)
     }
 
+    #[no_panic]
     pub fn is_stick_inputs_page(&self) -> bool {
         matches!(self.menu_system.current_page, MenuState::StickInputs)
     }
@@ -1207,6 +1274,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// needs this (rebuilds `sgrp.strip_cache` — see
     /// `settings_group::SgrpStripCache`'s own doc comment for why);
     /// every other page is a no-op here.
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn prepare_strip_frame(&mut self) {
         if self.menu_system.current_page != MenuState::StickInputs {
             self.ink_last_step = None;
@@ -1243,6 +1311,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// Advances animated backgrounds for the NEXT frame. The display task
     /// runs this alongside the frame's final SPI send, so the work overlaps
     /// DMA instead of delaying the next frame's first strip.
+    #[no_panic]
     pub fn advance_background(&mut self) {
         if self.menu_system.current_page != MenuState::StickInputs {
             return;
@@ -1263,6 +1332,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// caller (the display task) is expected to check that first. Callers
     /// must call [`UiRenderer::prepare_strip_frame`] once before the
     /// first call for a given frame.
+    // One shared copy: inlined into the display task it would also grow that
+    // task's future and stack frame.
+    #[inline(never)]
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn render_strip_window<D: RawPixelBytes>(
         &mut self,
         display: &mut D,
@@ -1285,6 +1358,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::ButtonCalibration | MenuState::StickCalibration => {
                 page_cal::render_strip(
                     display,
+                    &*self.glyph_cache,
                     self.calib_wizard.as_ref(),
                     supren_canvas_color(),
                     window_y0,
@@ -1406,7 +1480,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         &self.music_track_names,
                         &self.music_track_lens,
                         self.music_track_count,
-                        &self.now_playing.name[..self.now_playing.name_len],
+                        self.now_playing.name_bytes(),
                         window_y0,
                         window_height,
                     );
@@ -1415,7 +1489,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     music::render_now_playing(
                         display,
                         &mut *self.glyph_cache,
-                        &self.now_playing.name[..self.now_playing.name_len],
+                        self.now_playing.name_bytes(),
                         self.now_playing.status == PlaybackStatus::Playing,
                         self.now_playing.shuffle,
                         window_y0,
@@ -1458,7 +1532,11 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 let total =
                     settings_group::item_count(self.descriptor_table, g, self.sgrp.category);
                 let cursor_blink_on = self.sgrp.edit_char_selected
-                    || (self.sgrp.edit_blink_anchor.elapsed().as_millis() / 500).is_multiple_of(2);
+                    || (Instant::now()
+                        .wrapping_duration_since(self.sgrp.edit_blink_anchor)
+                        .as_millis()
+                        / 500)
+                        .is_multiple_of(2);
                 let ctx = settings_group::SgrpRenderCtx {
                     strip_cache: &self.sgrp.strip_cache,
                     group_id: g,
@@ -1466,7 +1544,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     descs: self.descriptor_table,
                     gs: &self.settings_gs,
                     profile: &self.settings_profile,
-                    hw_bytes: &self.hw_bytes[..self.hw_bytes_len],
+                    hw_bytes: text::prefix(&self.hw_bytes, self.hw_bytes_len),
                     position_scaled: position,
                     bounce_position_scaled: bounce,
                     selected,
@@ -1494,6 +1572,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// alongside this (`cpu_stats_updated`, `strip_blink_changed`).
     /// This avoids rendering all 20 strips at 60 Hz when data only
     /// changes at 1 Hz or 2 Hz.
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn should_render_strip(&mut self) -> bool {
         // Startup is always continuous (animating quetzal).
         // Calibration is continuous (wizard state changes each step).
@@ -1550,12 +1629,17 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// while editing a text setting. The display task calls this each
     /// frame and ORs the result into its strip-render condition, so the
     /// cursor blink still works without continuous 60-Hz re-rendering.
+    #[no_panic]
     pub fn strip_blink_changed(&mut self) -> bool {
         if !self.sgrp.editing {
             return false;
         }
         let blink_on = self.sgrp.edit_char_selected
-            || (self.sgrp.edit_blink_anchor.elapsed().as_millis() / 500).is_multiple_of(2);
+            || (Instant::now()
+                .wrapping_duration_since(self.sgrp.edit_blink_anchor)
+                .as_millis()
+                / 500)
+                .is_multiple_of(2);
         let changed = blink_on != self.strip_last_blink;
         self.strip_last_blink = blink_on;
         changed
@@ -1574,6 +1658,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// For animating pages the range covers the title plus all items
     /// whose Y falls within one `ROW_HEIGHT` of the screen edges
     /// (same logic as the framebuffer path's `occupied_band`).
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         use crate::ui::display::DISPLAY_HEIGHT;
         use crate::ui::pages::common::{TITLE_MARGIN, TITLE_Y};
@@ -1652,6 +1737,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// Called by the display task after a full strip render completes.
     /// Sets `buffer_page_kind` so `stale_buffer` returns false on the
     /// next frame if nothing changed.
+    #[no_panic]
     pub fn mark_strip_rendered(&mut self) {
         let page_id = self.menu_system.current_page.page_id();
         self.buffer_page_kind = Some(page_id);

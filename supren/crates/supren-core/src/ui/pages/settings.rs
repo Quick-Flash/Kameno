@@ -18,7 +18,8 @@
 //! item, easy to miss as *the* thing "Switch Profile" (right below it)
 //! acts on.
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use heapless::String;
 
@@ -50,6 +51,7 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
 /// Real strip/DMA-window entry point (rendering overhaul's literal
 /// Phase 5) — see `common::render_list_strip`'s doc comment.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -65,9 +67,11 @@ pub fn render_strip<D>(
 {
     let mut profile_label: String<48> = String::new();
     if active_profile_name.is_empty() {
-        let _ = write!(profile_label, "Profile #{}", active_profile_idx);
+        profile_label
+            .put("Profile #")
+            .put_u32(u32::from(active_profile_idx));
     } else {
-        let _ = write!(profile_label, "Profile: {}", active_profile_name);
+        profile_label.put("Profile: ").put(active_profile_name);
     }
 
     let labels: [&str; ITEM_COUNT] = [

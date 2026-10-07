@@ -2,19 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use embedded_graphics::prelude::Point;
 use heapless::String;
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common::{
-    self, FONT_SMALL, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
+    self, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
 
 const DATA_TOP: i32 = 72;
 const LINE_H: i32 = 20;
 
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -59,22 +61,31 @@ pub fn render_strip<D>(
     }
 }
 
+#[no_panic]
 fn axis_line(name: &str, value: i16) -> String<32> {
     let mut line = String::new();
-    let _ = write!(line, "{name:<2} {value:>6}");
+    line.put_left(name, 2)
+        .put(" ")
+        .put_i32_width(i32::from(value), 6);
     line
 }
 
+#[no_panic]
 fn button_line(buttons: u32, row: usize) -> String<32> {
     let first = row * 8 + 1;
     let mut line = String::new();
-    let _ = write!(line, "B{first:02}-{:02} ", first + 7);
+    line.put("B")
+        .put_u32_zero_padded(first as u32, 2)
+        .put("-")
+        .put_u32_zero_padded(first as u32 + 7, 2)
+        .put(" ");
     for bit in row * 8..row * 8 + 8 {
-        let _ = write!(line, "{}", (buttons >> bit) & 1);
+        line.put(if (buttons >> bit) & 1 != 0 { "1" } else { "0" });
     }
     line
 }
 
+#[no_panic]
 fn draw_line<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -90,7 +101,6 @@ fn draw_line<D>(
         window_y0,
         window_height,
         glyph_cache,
-        FONT_SMALL,
         FONT_SMALL_ID,
         text,
         Point::new(LEFT_X, y),

@@ -2,19 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use embedded_graphics::prelude::Point;
 use heapless::String;
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common::{
-    self, FONT_SMALL, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
+    self, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
 
 const DATA_TOP: i32 = 78;
 const LINE_H: i32 = 14;
 
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -36,13 +38,15 @@ pub fn render_strip<D>(
     let gpio = raw as u32;
     let intcap = (raw >> 32) as u32;
     let mut line: String<40> = String::new();
-    let _ = write!(line, "GPIO  {:08X}  CAP {:08X}", gpio, intcap);
+    line.put("GPIO  ")
+        .put_hex_u32(gpio, 8)
+        .put("  CAP ")
+        .put_hex_u32(intcap, 8);
     supren_render::draw_str_cached_direct(
         display,
         window_y0,
         window_height,
         glyph_cache,
-        FONT_SMALL,
         FONT_SMALL_ID,
         &line,
         Point::new(LEFT_X, 54),
@@ -60,8 +64,15 @@ pub fn render_strip<D>(
         let pin_b = row + 16;
         let mut left: String<16> = String::new();
         let mut right: String<16> = String::new();
-        let _ = write!(left, "P{:02}  {}", pin_a, (gpio >> pin_a) & 1);
-        let _ = write!(right, "P{:02}  {}", pin_b, (gpio >> pin_b) & 1);
+        left.put("P")
+            .put_u32_zero_padded(pin_a as u32, 2)
+            .put("  ")
+            .put_u32((gpio >> pin_a) & 1);
+        right
+            .put("P")
+            .put_u32_zero_padded(pin_b as u32, 2)
+            .put("  ")
+            .put_u32((gpio >> pin_b) & 1);
 
         for (text, x) in [(&left, 20), (&right, 130)] {
             supren_render::draw_str_cached_direct(
@@ -69,7 +80,6 @@ pub fn render_strip<D>(
                 window_y0,
                 window_height,
                 glyph_cache,
-                FONT_SMALL,
                 FONT_SMALL_ID,
                 text,
                 Point::new(x, y),

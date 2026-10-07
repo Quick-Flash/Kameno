@@ -15,26 +15,26 @@
 //! as `profile_select` / `nav_menu`). The standard page relies
 //! on the left-button `MenuBack` gesture alone.
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Text};
+use embedded_graphics::text::Alignment;
 use heapless::String;
 use matrix_gui::prelude::*;
-use multi_mono_font::MultiMonoTextStyle;
 use multi_mono_font::ascii::FONT_9X15;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 
 use crate::settings::{GlobalSettings, Profile};
-use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
+use crate::ui::display::{DISPLAY_WIDTH, RawPixelBytes};
 use crate::ui::pages::common::{
-    self, CENTER_Y, FONT_LARGE, FONT_LARGE_CHAR_W, FONT_SMALL, ITEM_MARGIN, LEFT_X, ROW_HEIGHT,
-    TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
+    self, CENTER_Y, FONT_LARGE_CHAR_W, ITEM_MARGIN, LEFT_X, ROW_HEIGHT, TEXT_COLOR, TITLE_MARGIN,
+    TITLE_Y,
 };
 
 use crate::ui::pages::settings_group_data;
+use crate::ui::raster::fill_rect;
 
 pub(super) const FONT_MED: UiFont<'static> = &[&FONT_9X15];
 const FONT_MED_CHAR_W: i32 = 9;
@@ -79,6 +79,7 @@ pub struct SgrpStripCache {
 }
 
 impl SgrpStripCache {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             cat_items: heapless::Vec::new(),
@@ -90,6 +91,7 @@ impl SgrpStripCache {
 }
 
 impl Default for SgrpStripCache {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -98,6 +100,7 @@ impl Default for SgrpStripCache {
 /// Rebuilds `cache` for `(group_id, category)` — see [`SgrpStripCache`]'s
 /// own doc comment. Call once per strip-render frame, before the
 /// per-strip loop, not once per strip.
+#[no_panic]
 pub fn rebuild_strip_cache(
     cache: &mut SgrpStripCache,
     descs: &'static [SettingDescriptor],
@@ -140,22 +143,23 @@ pub fn rebuild_strip_cache(
 /// discipline as the list pages, just never split per glyph — measured
 /// safely under this bound as a whole string. See
 /// `settings_group_command_pipeline_tests` for the real numbers.
+#[cfg(test)]
 const SETTINGS_GROUP_MAX_COMMANDS: usize = 520;
 
 // Next free glyph-cache font id after `common`'s `FONT_SMALL_ID`/
 // `FONT_LARGE_ID` (0/1) — this page's own `FONT_MED`.
-const FONT_MED_ID: u8 = 2;
+pub(super) const FONT_MED_ID: u8 = 2;
 
 /// Strip-local variant of the old full-frame `draw_row_text` — same per-glyph split for
 /// selected rows, just rendered via windowed calls.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn draw_row_text_windowed<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
     text: &str,
     anchor: Point,
     alignment: Alignment,
-    font: UiFont<'static>,
     is_selected: bool,
     window_y0: i32,
     window_height: i32,
@@ -173,7 +177,6 @@ fn draw_row_text_windowed<D>(
         window_y0,
         window_height,
         glyph_cache,
-        font,
         font_id,
         text,
         start,
@@ -201,6 +204,7 @@ const CURSOR_BOX_COLOR: Rgb565 = TEXT_COLOR;
 const CURSOR_TEXT_COLOR: Rgb565 = Rgb565::new(2, 4, 2);
 
 /// Total items for the current view (settings/categories + Back).
+#[no_panic]
 pub fn item_count(descs: &[SettingDescriptor], group: u8, category: Option<&str>) -> usize {
     let n = if let Some(cat) = category {
         settings_group_data::count_in_category(descs, group, cat)
@@ -213,6 +217,7 @@ pub fn item_count(descs: &[SettingDescriptor], group: u8, category: Option<&str>
 }
 
 /// Index of the "Back" item.
+#[no_panic]
 pub fn back_index(total: usize) -> usize {
     total.saturating_sub(1)
 }
@@ -242,6 +247,7 @@ pub struct SgrpRenderCtx<'a> {
 /// Phase 5) — see `common::render_list_strip`'s doc comment for the
 /// general pattern. Same item layout and position math as the former
 /// full-frame render function, drawn via windowed rendering calls.
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -251,8 +257,6 @@ pub fn render_strip<D>(
 ) where
     D: RawPixelBytes,
 {
-    use supren_render::render_via_commands_windowed;
-
     let strip_cache = ctx.strip_cache;
     let group_id = ctx.group_id;
     let category = ctx.category;
@@ -332,7 +336,7 @@ pub fn render_strip<D>(
     let title_top = TITLE_Y - TITLE_MARGIN;
     let title_bot = TITLE_Y + TITLE_MARGIN;
     if title_bot > window_y0 && title_top < window_y1 {
-        common::draw_monospace_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+        common::draw_monospace_via_commands_windowed(
             display,
             glyph_cache,
             common::FONT_LARGE_ID,
@@ -340,7 +344,6 @@ pub fn render_strip<D>(
             Point::new(DISPLAY_WIDTH / 2, TITLE_Y),
             FONT_LARGE_CHAR_W,
             Alignment::Center,
-            FONT_LARGE,
             window_y0,
             window_height,
         );
@@ -363,7 +366,6 @@ pub fn render_strip<D>(
         }
 
         let is_editing_this = is_selected && editing;
-        let font = if is_selected { FONT_MED } else { FONT_SMALL };
 
         if is_editing_this {
             let top = y - FONT_MED_BASELINE;
@@ -394,7 +396,6 @@ pub fn render_strip<D>(
                 "Back",
                 Point::new(LEFT_X, y),
                 Alignment::Left,
-                font,
                 is_selected,
                 window_y0,
                 window_height,
@@ -407,20 +408,18 @@ pub fn render_strip<D>(
                     name,
                     Point::new(LEFT_X, y),
                     Alignment::Left,
-                    font,
                     is_selected,
                     window_y0,
                     window_height,
                 );
                 let mut val: String<8> = String::new();
-                let _ = write!(val, "{}", count);
+                val.put_u32(*count as u32);
                 draw_row_text_windowed(
                     display,
                     glyph_cache,
                     &val,
                     Point::new(VALUE_RIGHT_X, y),
                     Alignment::Right,
-                    font,
                     is_selected,
                     window_y0,
                     window_height,
@@ -446,7 +445,6 @@ pub fn render_strip<D>(
                     name,
                     Point::new(LEFT_X, y),
                     Alignment::Left,
-                    font,
                     is_selected,
                     window_y0,
                     window_height,
@@ -465,59 +463,39 @@ pub fn render_strip<D>(
                             &val,
                             Point::new(text_x, y),
                             Alignment::Left,
-                            font,
                             is_selected,
                             window_y0,
                             window_height,
                         );
                         if cursor_blink_on {
                             let cx = text_x + edit_cursor as i32 * FONT_MED_CHAR_W;
-                            let box_y = y - FONT_MED_BASELINE - 1;
-                            render_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                            let box_y = y - FONT_MED_BASELINE - 1 - window_y0;
+                            fill_rect(
                                 display,
-                                DISPLAY_WIDTH,
-                                DISPLAY_HEIGHT,
-                                window_y0,
-                                window_height,
-                                |sink| {
-                                    Rectangle::new(
-                                        Point::new(cx, box_y),
-                                        Size::new(FONT_MED_CHAR_W as u32, (FONT_MED_H + 2) as u32),
-                                    )
-                                    .into_styled(
-                                        PrimitiveStyleBuilder::new()
-                                            .fill_color(CURSOR_BOX_COLOR)
-                                            .build(),
-                                    )
-                                    .draw(sink)
-                                    .ok();
-                                },
+                                CURSOR_BOX_COLOR,
+                                cx,
+                                cx + FONT_MED_CHAR_W,
+                                box_y,
+                                box_y + FONT_MED_H + 2,
                             );
 
-                            let cursor_byte = edit_bytes[edit_cursor];
-                            let cursor_char = if cursor_byte == 0 {
+                            let cursor_byte = edit_bytes.get(edit_cursor).copied().unwrap_or(0);
+                            let mut cursor_str: String<1> = String::new();
+                            let _ = cursor_str.push(if cursor_byte == 0 {
                                 ' '
                             } else {
                                 cursor_byte as char
-                            };
-                            let mut cursor_str: String<1> = String::new();
-                            let _ = cursor_str.push(cursor_char);
-                            render_via_commands_windowed::<_, SETTINGS_GROUP_MAX_COMMANDS>(
+                            });
+                            supren_render::draw_str_cached_direct(
                                 display,
-                                DISPLAY_WIDTH,
-                                DISPLAY_HEIGHT,
                                 window_y0,
                                 window_height,
-                                |sink| {
-                                    Text::with_alignment(
-                                        &cursor_str,
-                                        Point::new(cx, y),
-                                        MultiMonoTextStyle::new(FONT_MED, CURSOR_TEXT_COLOR),
-                                        Alignment::Left,
-                                    )
-                                    .draw(sink)
-                                    .ok();
-                                },
+                                glyph_cache,
+                                FONT_MED_ID,
+                                &cursor_str,
+                                Point::new(cx, y),
+                                FONT_MED_CHAR_W,
+                                CURSOR_TEXT_COLOR,
                             );
                         }
                     } else {
@@ -531,7 +509,6 @@ pub fn render_strip<D>(
                             &decorated,
                             Point::new(VALUE_RIGHT_X, y),
                             Alignment::Right,
-                            font,
                             is_selected,
                             window_y0,
                             window_height,
@@ -547,7 +524,6 @@ pub fn render_strip<D>(
                         &val,
                         Point::new(VALUE_RIGHT_X, y),
                         Alignment::Right,
-                        font,
                         is_selected,
                         window_y0,
                         window_height,
@@ -563,9 +539,12 @@ mod settings_group_command_pipeline_tests {
     use embedded_graphics::pixelcolor::Rgb565;
     use lcd_async::raw_framebuf::RawFrameBuf;
 
+    use super::common::FONT_SMALL;
     use super::*;
     use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
+    use crate::ui::display::DISPLAY_HEIGHT;
     use crate::ui::display::DISPLAY_HEIGHT as FB_H;
+    use multi_mono_font::MultiMonoTextStyle;
     use supren_render::command_count_for;
 
     const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;

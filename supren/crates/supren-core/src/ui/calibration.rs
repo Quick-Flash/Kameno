@@ -6,6 +6,7 @@ use crate::io::{
     Active, EncoderConfig, InputConfig, StickCalibration, ThreePosSwitchConfig, TrimButtonsConfig,
     TwoPosSwitchConfig, UIButtonsConfig,
 };
+use supren_no_panic::no_panic;
 
 /// Wall-clock settling duration before detection begins.
 /// During this time the wizard observes the resting pin state so it can
@@ -79,6 +80,7 @@ pub enum CalibrationMode {
 impl CalibrationStep {
     pub const TOTAL: u8 = 44;
 
+    #[no_panic]
     pub fn index(self) -> u8 {
         match self {
             Self::ButtonLeft => 0,
@@ -129,6 +131,7 @@ impl CalibrationStep {
         }
     }
 
+    #[no_panic]
     fn next(self, mode: CalibrationMode) -> Self {
         if matches!(mode, CalibrationMode::Buttons) && self == Self::ThreePos3High {
             return Self::Done;
@@ -186,6 +189,7 @@ impl CalibrationStep {
     }
 
     /// Returns (action_verb, input_label) for the display prompt.
+    #[no_panic]
     pub fn prompt(self) -> (&'static str, &'static str) {
         match self {
             Self::ButtonLeft => ("PRESS", "LEFT"),
@@ -252,14 +256,17 @@ pub struct CalibrationResult {
 }
 
 impl CalibrationResult {
+    #[no_panic]
     pub fn updates_buttons(self) -> bool {
         matches!(self.mode, CalibrationMode::Buttons | CalibrationMode::Full)
     }
 
+    #[no_panic]
     pub fn updates_controls(self) -> bool {
         self.updates_buttons()
     }
 
+    #[no_panic]
     pub fn updates_sticks(self) -> bool {
         matches!(self.mode, CalibrationMode::Sticks | CalibrationMode::Full)
     }
@@ -310,20 +317,24 @@ pub struct CalibrationWizard {
 }
 
 impl CalibrationWizard {
+    #[no_panic]
     pub fn new(now_ms: u64) -> Self {
         Self::new_with_mode(now_ms, CalibrationMode::Full)
     }
 
+    #[no_panic]
     pub fn new_buttons(now_ms: u64) -> Self {
         Self::new_with_mode(now_ms, CalibrationMode::Buttons)
     }
 
+    #[no_panic]
     pub fn new_sticks(now_ms: u64, center: InputConfig) -> Self {
         let mut wizard = Self::new_with_mode(now_ms, CalibrationMode::Sticks);
         wizard.result.ui.center = center;
         wizard
     }
 
+    #[no_panic]
     fn new_with_mode(now_ms: u64, mode: CalibrationMode) -> Self {
         Self {
             mode,
@@ -518,6 +529,7 @@ impl CalibrationWizard {
         }
     }
 
+    #[no_panic]
     pub fn progress(&self) -> (u8, u8) {
         match self.mode {
             CalibrationMode::Buttons => (self.step.index() + 1, 35),
@@ -530,6 +542,7 @@ impl CalibrationWizard {
     /// the settling phase completes on its wall-clock schedule while the
     /// device is idle. Never ends settling before a baseline sample has been
     /// observed — detection against the zeroed default would misfire.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) {
         if self.settling && self.baseline_valid && now_ms >= self.settle_deadline_ms {
             self.settling = false;
@@ -545,6 +558,7 @@ impl CalibrationWizard {
     /// Feed a packed sample from RAW_IO. Returns true if the step advanced.
     ///
     /// `sample` encoding: high 32 bits = INTCAP, low 32 bits = current GPIO state.
+    #[no_panic]
     pub fn update(&mut self, sample: u64, now_ms: u64) -> bool {
         let gpio = (sample & 0xFFFF_FFFF) as u32;
         let intcap = (sample >> 32) as u32;
@@ -583,8 +597,7 @@ impl CalibrationWizard {
                 && self.stick_center_ready
                 && newly_activated & (1u32 << self.result.ui.center.pin) != 0
             {
-                let count = u32::from(self.stick_sample_count.max(1));
-                self.stick_values = self.stick_sum.map(|sum| (sum / count) as u16);
+                self.stick_values = self.averaged_sticks();
                 self.record_stick_position();
                 self.step = self.step.next(self.mode);
                 self.stick_stable_since_ms = None;
@@ -638,7 +651,8 @@ impl CalibrationWizard {
                 CalibrationStep::ThreePos1Low => self.result.three_pos[1].low = config,
                 CalibrationStep::ThreePos2Low => self.result.three_pos[2].low = config,
                 CalibrationStep::ThreePos3Low => self.result.three_pos[3].low = config,
-                _ => unreachable!(),
+                // Only the four `ThreePos*Low` steps reach here.
+                _ => {}
             }
             self.last_detected = Some(config);
             self.used_mask |= 1u32 << pin;
@@ -732,6 +746,7 @@ impl CalibrationWizard {
         true
     }
 
+    #[no_panic]
     pub fn update_sticks(&mut self, values: [u16; 4], now_ms: u64) -> bool {
         self.stick_values = values;
         if self.settling || !self.step.is_stick() {
@@ -746,12 +761,13 @@ impl CalibrationWizard {
         } else {
             let axis = self.step.stick_axis();
             let center = self.result.sticks.axes[axis].center;
+            // `& 3` keeps the ADC source index provably inside the 4 channels.
             let source = self.stick_sources[axis].unwrap_or_else(|| {
                 (0..4)
                     .filter(|source| !self.stick_sources.contains(&Some(*source)))
                     .max_by_key(|source| values[*source].abs_diff(center))
                     .unwrap_or(0)
-            });
+            }) & 3;
             let side = if values[source] < center { -1 } else { 1 };
             // Physical left/right/up/down can be wired with either ADC
             // polarity. Calibration records requested physical position, so
@@ -803,8 +819,7 @@ impl CalibrationWizard {
             return false;
         }
 
-        let count = u32::from(self.stick_sample_count.max(1));
-        self.stick_values = self.stick_sum.map(|sum| (sum / count) as u16);
+        self.stick_values = self.averaged_sticks();
         self.record_stick_position();
         self.step = self.step.next(self.mode);
         self.stick_stable_since_ms = None;
@@ -813,6 +828,18 @@ impl CalibrationWizard {
         true
     }
 
+    /// Mean of the accumulated stick samples.
+    #[no_panic]
+    fn averaged_sticks(&self) -> [u16; 4] {
+        let count = u32::from(self.stick_sample_count.max(1));
+        let mut averaged = [0u16; 4];
+        for (mean, sum) in averaged.iter_mut().zip(self.stick_sum) {
+            *mean = (sum / count) as u16;
+        }
+        averaged
+    }
+
+    #[no_panic]
     fn record_stick_position(&mut self) {
         match self.step {
             CalibrationStep::StickCenter => {
@@ -824,7 +851,8 @@ impl CalibrationWizard {
                 let axis = step.stick_axis();
                 let source = self.stick_sources[axis]
                     .or(self.stick_source_candidate)
-                    .unwrap_or(0);
+                    .unwrap_or(0)
+                    & 3;
                 self.result.sticks.axes[axis].source = source as u8;
                 self.result.sticks.axes[axis].center = self.stick_center_values[source];
                 self.stick_sources[axis] = Some(source);
@@ -844,6 +872,7 @@ impl CalibrationWizard {
         }
     }
 
+    #[no_panic]
     fn switch_count_mut(&mut self) -> &mut u8 {
         if self.step == CalibrationStep::TwoPosCount {
             &mut self.result.two_pos_count
@@ -852,6 +881,7 @@ impl CalibrationWizard {
         }
     }
 
+    #[no_panic]
     fn switch_count_max(&self) -> u8 {
         if self.step == CalibrationStep::TwoPosCount {
             4
@@ -860,6 +890,7 @@ impl CalibrationWizard {
         }
     }
 
+    #[no_panic]
     fn skip_unused_switch_steps(&mut self) {
         loop {
             let skip = match self.step {
@@ -888,6 +919,7 @@ impl CalibrationWizard {
         }
     }
 
+    #[no_panic]
     pub fn selected_switch_count(&self) -> Option<u8> {
         match self.step {
             CalibrationStep::TwoPosCount => Some(self.result.two_pos_count),
@@ -896,18 +928,22 @@ impl CalibrationWizard {
         }
     }
 
+    #[no_panic]
     pub fn last_detected(&self) -> Option<InputConfig> {
         self.last_detected
     }
 
+    #[no_panic]
     pub fn can_restart(&self) -> bool {
         self.step.index() > CalibrationStep::ButtonBack.index()
     }
 
+    #[no_panic]
     pub fn take_restart_requested(&mut self) -> bool {
         core::mem::take(&mut self.restart_requested)
     }
 
+    #[no_panic]
     pub fn restart(&mut self, now_ms: u64) {
         let mode = self.mode;
         let center = self.result.ui.center;
@@ -919,16 +955,19 @@ impl CalibrationWizard {
     }
 
     /// Returns the final result only when all steps are complete.
+    #[no_panic]
     pub fn final_result(&self) -> Option<CalibrationResult> {
         (self.step == CalibrationStep::Done).then_some(self.result)
     }
 }
 
 impl CalibrationStep {
+    #[no_panic]
     fn is_switch_count(self) -> bool {
         matches!(self, Self::TwoPosCount | Self::ThreePosCount)
     }
 
+    #[no_panic]
     fn is_three_pos_default_contact(self) -> bool {
         matches!(
             self,
@@ -936,6 +975,7 @@ impl CalibrationStep {
         )
     }
 
+    #[no_panic]
     fn is_stick(self) -> bool {
         matches!(
             self,
@@ -951,16 +991,20 @@ impl CalibrationStep {
         )
     }
 
+    #[no_panic]
     fn stick_axis(self) -> usize {
-        match self {
+        let axis = match self {
             Self::Stick0Min | Self::Stick0Max => 0,
             Self::Stick1Min | Self::Stick1Max => 1,
             Self::Stick2Min | Self::Stick2Max => 2,
             Self::Stick3Min | Self::Stick3Max => 3,
             _ => 0,
-        }
+        };
+        // Always an index into the four stick axes.
+        axis & 3
     }
 
+    #[no_panic]
     fn stick_min(self) -> bool {
         matches!(
             self,
@@ -970,6 +1014,7 @@ impl CalibrationStep {
 }
 
 impl Default for CalibrationWizard {
+    #[no_panic]
     fn default() -> Self {
         Self::new(0)
     }
@@ -979,6 +1024,7 @@ impl Default for CalibrationWizard {
 /// Baseline HIGH (1) → pin goes LOW on activation → Active::Low.
 /// Baseline LOW  (0) → pin goes HIGH on activation → Active::High.
 #[inline]
+#[no_panic]
 fn polarity(baseline: u32, pin: u8) -> Active {
     if (baseline >> pin) & 1 == 1 {
         Active::Low
@@ -990,6 +1036,7 @@ fn polarity(baseline: u32, pin: u8) -> Active {
 /// Polarity when resting baseline itself is active. Used for a three-position
 /// switch's default end contact, which is learned when moving away from it.
 #[inline]
+#[no_panic]
 fn active_at_baseline(baseline: u32, pin: u8) -> Active {
     if (baseline >> pin) & 1 == 1 {
         Active::High
@@ -999,6 +1046,7 @@ fn active_at_baseline(baseline: u32, pin: u8) -> Active {
 }
 
 #[inline]
+#[no_panic]
 fn input_is_active(gpio: u32, config: InputConfig) -> bool {
     let high = (gpio >> config.pin) & 1 != 0;
     matches!(config.active, Active::High) == high

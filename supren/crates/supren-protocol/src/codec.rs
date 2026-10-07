@@ -497,8 +497,7 @@ pub fn encode_entity_info(desc: &crate::entity::SettingDescriptor, buf: &mut [u8
     off += name_len;
 
     // Enum variant block
-    if let Some(variants_fn) = desc.enum_variants {
-        let variants = variants_fn();
+    if let Some(variants) = desc.enum_variants {
         let count = variants.len().min(32);
         buf[off] = count as u8;
         off += 1;

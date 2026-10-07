@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::{no_panic, panic_unproven};
 
 use embedded_graphics::Drawable;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -45,6 +46,7 @@ const TEXT_ROWS: (i32, i32) = (
         + FONT_SMALL[0].character_size.height as i32,
 );
 
+#[no_panic]
 pub fn dirty_regions(plot: Option<(i32, i32)>, text: bool) -> [Option<(i32, i32)>; 3] {
     [plot, text.then_some(TEXT_ROWS), None]
 }
@@ -52,6 +54,7 @@ pub fn dirty_regions(plot: Option<(i32, i32)>, text: bool) -> [Option<(i32, i32)
 /// Rows the trails and dots of both plots currently cover. Everything else
 /// in the plots is static, so only these rows (plus last frame's) need
 /// redrawing.
+#[no_panic]
 pub fn content_rows(trails: &[Trail; 2]) -> (i32, i32) {
     let (first_low, first_high) = trails[0].y_extent();
     let (second_low, second_high) = trails[1].y_extent();
@@ -62,6 +65,7 @@ pub fn content_rows(trails: &[Trail; 2]) -> (i32, i32) {
 }
 
 /// Screen position of each stick's dot; the ink nozzles sit under them.
+#[no_panic]
 pub fn ink_nozzles(trails: &[Trail; 2]) -> [(f32, f32); 2] {
     core::array::from_fn(|n| {
         let (x, y) = trails[n].position;
@@ -81,9 +85,19 @@ struct TrailPoint {
 }
 
 impl TrailPoint {
+    #[no_panic]
     fn sequence(self) -> u32 {
         u32::from_le_bytes(self.sequence)
     }
+}
+
+/// Ring index of `newest`. `TRAIL_LEN` is a power of two, so the mask is
+/// provably in range where a `u8` index could not be.
+#[inline(always)]
+#[no_panic]
+fn slot(newest: u8) -> usize {
+    const _: () = assert!(TRAIL_LEN.is_power_of_two());
+    usize::from(newest) & (TRAIL_LEN - 1)
 }
 
 /// One stick's recent path, in pixel offsets from its plot centre.
@@ -97,6 +111,7 @@ pub struct Trail {
 }
 
 impl Trail {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             points: [TrailPoint {
@@ -113,17 +128,18 @@ impl Trail {
 
     /// Feeds one 1kHz sample (HID axis scale). Returns whether anything
     /// drawn changed.
+    #[no_panic]
     pub fn push(&mut self, sequence: u32, x: i16, y: i16) -> bool {
         self.now = sequence;
         let to_px = |value: i16| (i32::from(value) * TRAVEL / i32::from(i16::MAX)) as i8;
         let position = (to_px(x), to_px(y));
-        let newest = self.points[usize::from(self.newest)];
+        let newest = self.points[slot(self.newest)];
         let far_enough = (position.0 - newest.x).abs() >= TRAIL_STEP_PX
             || (position.1 - newest.y).abs() >= TRAIL_STEP_PX;
         let added = self.len == 0 || far_enough;
         if added {
             self.newest = ((usize::from(self.newest) + 1) % TRAIL_LEN) as u8;
-            self.points[usize::from(self.newest)] = TrailPoint {
+            self.points[slot(self.newest)] = TrailPoint {
                 x: position.0,
                 y: position.1,
                 sequence: sequence.to_le_bytes(),
@@ -136,11 +152,13 @@ impl Trail {
     }
 
     /// True while any segment is still fading out.
+    #[no_panic]
     pub fn is_fading(&self) -> bool {
         self.len >= 2 && self.now.wrapping_sub(self.point(1).sequence()) < TRAIL_MS
     }
 
     /// Lowest and highest y offset of the dot and every point still drawn.
+    #[no_panic]
     fn y_extent(&self) -> (i8, i8) {
         let (mut low, mut high) = (self.position.1, self.position.1);
         for age in 0..usize::from(self.len) {
@@ -155,12 +173,16 @@ impl Trail {
     }
 
     /// `age` 0 is the newest point.
+    #[no_panic]
     fn point(&self, age: usize) -> TrailPoint {
         self.points[(usize::from(self.newest) + TRAIL_LEN - age) % TRAIL_LEN]
     }
 }
 
 #[allow(clippy::too_many_arguments)]
+#[panic_unproven(
+    reason = "draws through embedded-graphics (RawFrameBuf), which is not proven panic-free"
+)]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -220,7 +242,6 @@ pub fn render_strip<D>(
             window_y0,
             window_height,
             glyph_cache,
-            FONT_SMALL,
             FONT_SMALL_ID,
             "STICK 1",
             Point::new(34, 46),
@@ -232,7 +253,6 @@ pub fn render_strip<D>(
             window_y0,
             window_height,
             glyph_cache,
-            FONT_SMALL,
             FONT_SMALL_ID,
             "STICK 2",
             Point::new(162, 46),
@@ -249,25 +269,27 @@ pub fn render_strip<D>(
         let millivolts = (u32::from(value) * 3300) / 4095;
         let normalized_milli = (normalized[index] * 1000.0) as i32;
         let normalized_abs = normalized_milli.unsigned_abs();
-        let normalized_sign = if normalized_milli < 0 { '-' } else { '+' };
+        let normalized_sign = if normalized_milli < 0 { "-" } else { "+" };
         let mut line: String<40> = String::new();
-        let _ = write!(
-            line,
-            "GPIO{} {:4}  N {}{}.{:03}  {}.{}V",
-            index + 26,
-            value,
-            normalized_sign,
-            normalized_abs / 1000,
-            normalized_abs % 1000,
-            millivolts / 1000,
-            (millivolts % 1000) / 100,
-        );
+        line.put("GPIO")
+            .put_u32(index as u32 + 26)
+            .put(" ")
+            .put_u32_width(u32::from(value), 4)
+            .put("  N ")
+            .put(normalized_sign)
+            .put_u32(normalized_abs / 1000)
+            .put(".")
+            .put_u32_zero_padded(normalized_abs % 1000, 3)
+            .put("  ")
+            .put_u32(millivolts / 1000)
+            .put(".")
+            .put_u32((millivolts % 1000) / 100)
+            .put("V");
         supren_render::draw_str_cached_direct(
             display,
             window_y0,
             window_height,
             glyph_cache,
-            FONT_SMALL,
             FONT_SMALL_ID,
             &line,
             Point::new(LEFT_X, y),
@@ -277,6 +299,9 @@ pub fn render_strip<D>(
     }
 }
 
+#[panic_unproven(
+    reason = "draws through embedded-graphics (RawFrameBuf), which is not proven panic-free"
+)]
 fn draw_plot<BUF>(
     display: &mut RawFrameBuf<Rgb565, BUF>,
     x: i32,
@@ -307,7 +332,8 @@ fn draw_plot<BUF>(
             continue;
         }
         let alpha = TRAIL_MAX_ALPHA * (TRAIL_MS - elapsed) / TRAIL_MS;
-        blend_line(display, newer, older, alpha);
+        let width = display.width() as i32;
+        blend_line(display.as_mut_bytes(), width, height, newer, older, alpha);
     }
 
     let center_style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);
@@ -337,6 +363,9 @@ fn draw_plot<BUF>(
 /// plot. embedded-graphics walks every scanline of that shape on every
 /// strip; only the corner bands need it, and a plain `Rectangle` (four
 /// fills) draws the straight sides.
+#[panic_unproven(
+    reason = "draws through embedded-graphics (RawFrameBuf), which is not proven panic-free"
+)]
 fn draw_outline<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, x: i32, y: i32)
 where
     BUF: RawBufferBackendMut,
@@ -380,13 +409,8 @@ where
 /// white. The brush spans the minor axis only, so every pixel is blended
 /// once per segment, and skipping `end` avoids double-blending polyline
 /// joints.
-fn blend_line<BUF>(display: &mut RawFrameBuf<Rgb565, BUF>, start: Point, end: Point, alpha: u32)
-where
-    BUF: RawBufferBackendMut,
-{
-    let width = display.width() as i32;
-    let height = display.height() as i32;
-    let bytes = display.as_mut_bytes();
+#[no_panic]
+fn blend_line(bytes: &mut [u8], width: i32, height: i32, start: Point, end: Point, alpha: u32) {
     let mut x = start.x;
     let mut y = start.y;
     let dx = (end.x - start.x).abs();
@@ -417,8 +441,15 @@ where
 }
 
 /// Blends one big-endian Rgb565 pixel toward white by `alpha`/256.
+#[no_panic]
 fn blend_pixel(bytes: &mut [u8], index: usize, alpha: u32) {
-    let background = u32::from(u16::from_be_bytes([bytes[index], bytes[index + 1]]));
+    let Some(pixel) = bytes
+        .get_mut(index..)
+        .and_then(|rest| rest.first_chunk_mut::<2>())
+    else {
+        return;
+    };
+    let background = u32::from(u16::from_be_bytes(*pixel));
     let red = background >> 11;
     let green = (background >> 5) & 0x3F;
     let blue = background & 0x1F;
@@ -426,7 +457,7 @@ fn blend_pixel(bytes: &mut [u8], index: usize, alpha: u32) {
     let green = green + (((63 - green) * alpha) >> 8);
     let blue = blue + (((31 - blue) * alpha) >> 8);
     let blended = ((red << 11) | (green << 5) | blue) as u16;
-    bytes[index..index + 2].copy_from_slice(&blended.to_be_bytes());
+    *pixel = blended.to_be_bytes();
 }
 
 #[cfg(test)]

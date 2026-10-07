@@ -2,11 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use heapless::String;
 use supren_protocol::entity::{DataType, EntityValue, SettingDescriptor};
 
+#[no_panic]
 pub(super) fn group_title(group_id: u8) -> &'static str {
     match group_id {
         0 => "GLOBAL SETTINGS",
@@ -19,13 +21,15 @@ pub(super) fn group_title(group_id: u8) -> &'static str {
 /// Hardware settings (group 3) are display-only: they include the input
 /// pin/active-level mappings used for navigation itself (e.g. the "Back"
 /// button), so editing them live could strand the user with no way back.
+#[no_panic]
 pub fn is_editable(group_id: u8) -> bool {
     group_id != 3
 }
 
+#[no_panic]
 pub(super) fn short_name(full_name: &'static str) -> &'static str {
     match full_name.as_bytes().iter().position(|&b| b == b'.') {
-        Some(pos) => &full_name[pos + 1..],
+        Some(pos) => full_name.get(pos + 1..).unwrap_or(full_name),
         None => full_name,
     }
 }
@@ -38,6 +42,7 @@ pub(super) fn short_name(full_name: &'static str) -> &'static str {
 /// (`display`). Flat structs (Global/Profile leaves like `volume`, a single
 /// segment) fall back to the whole name, so every setting becomes its own category
 /// and `use_categories` won't bucket them.
+#[no_panic]
 pub(super) fn category_of(full_name: &'static str) -> &'static str {
     let mut parts = full_name.split('.');
     let first = parts.next().unwrap_or(full_name);
@@ -50,6 +55,7 @@ pub(super) fn category_of(full_name: &'static str) -> &'static str {
 }
 
 /// Display name once inside a category page, e.g. `ui.left.pin` -> `left.pin`.
+#[no_panic]
 pub(super) fn name_within_category(full_name: &'static str) -> &'static str {
     short_name(short_name(full_name))
 }
@@ -62,6 +68,7 @@ pub const MAX_CATEGORIES: usize = 16;
 
 /// Distinct categories for `group`, in first-seen order, paired with how many
 /// settings fall into each.
+#[no_panic]
 pub fn categories(
     descs: &[SettingDescriptor],
     group: u8,
@@ -84,11 +91,13 @@ pub fn categories(
 /// Whether `group` should be browsed via a category list first — only
 /// worthwhile if grouping actually collapses the list (fewer categories than
 /// settings).
+#[no_panic]
 pub fn use_categories(descs: &[SettingDescriptor], group: u8) -> bool {
     let cats = categories(descs, group);
     cats.len() > 1 && cats.len() < count_writable(descs, group)
 }
 
+#[no_panic]
 pub fn nth_in_category<'a>(
     descs: &'a [SettingDescriptor],
     group: u8,
@@ -101,6 +110,7 @@ pub fn nth_in_category<'a>(
         .nth(n)
 }
 
+#[no_panic]
 pub(super) fn count_in_category(descs: &[SettingDescriptor], group: u8, category: &str) -> usize {
     descs
         .iter()
@@ -108,6 +118,7 @@ pub(super) fn count_in_category(descs: &[SettingDescriptor], group: u8, category
         .count()
 }
 
+#[no_panic]
 pub fn nth_writable(
     descs: &[SettingDescriptor],
     group: u8,
@@ -119,6 +130,7 @@ pub fn nth_writable(
         .nth(n)
 }
 
+#[no_panic]
 pub(super) fn count_writable(descs: &[SettingDescriptor], group: u8) -> usize {
     descs
         .iter()
@@ -130,6 +142,7 @@ pub(super) fn count_writable(descs: &[SettingDescriptor], group: u8) -> usize {
 /// editable field (`Profile.name: [u8; 16]`).
 pub const EDIT_BYTES_LEN: usize = 16;
 
+#[no_panic]
 pub fn copy_field(desc: &SettingDescriptor, struct_bytes: &[u8]) -> ([u8; EDIT_BYTES_LEN], usize) {
     let offset = desc.field_offset as usize;
     let len = match desc.data_type() {
@@ -145,14 +158,20 @@ pub fn copy_field(desc: &SettingDescriptor, struct_bytes: &[u8]) -> ([u8; EDIT_B
         return ([0; EDIT_BYTES_LEN], 0);
     }
     let mut out = [0u8; EDIT_BYTES_LEN];
-    out[..len].copy_from_slice(&struct_bytes[offset..end]);
-    (out, len)
+    match (out.get_mut(..len), struct_bytes.get(offset..end)) {
+        (Some(dst), Some(src)) if dst.len() == src.len() => {
+            dst.copy_from_slice(src);
+            (out, len)
+        }
+        _ => ([0; EDIT_BYTES_LEN], 0),
+    }
 }
 
 /// Cycles the character at `cursor` through blank (stored as `\0`) followed
 /// by the printable ASCII range ' '..='~', wrapping in either direction.
 /// Cycling back to blank lets the user shorten a text field, since
 /// `*_str()` accessors truncate at the first `\0`.
+#[no_panic]
 pub fn adjust_text_char(bytes: &mut [u8; EDIT_BYTES_LEN], cursor: usize, delta: i32) {
     const PRINTABLE_LO: u8 = b' ';
     const PRINTABLE_HI: u8 = b'~';
@@ -174,6 +193,15 @@ pub fn adjust_text_char(bytes: &mut [u8; EDIT_BYTES_LEN], cursor: usize, delta: 
     };
 }
 
+/// `v.clamp(min, max)` without the `min <= max` assertion, which bounds read
+/// from a descriptor could violate.
+#[inline(always)]
+#[no_panic]
+fn clamp(v: i32, min: i32, max: i32) -> i32 {
+    v.max(min).min(max)
+}
+
+#[no_panic]
 pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta: i32) {
     match desc.data_type() {
         DataType::U8 => {
@@ -188,7 +216,7 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
             } else {
                 255
             };
-            bytes[0] = v.clamp(min, max) as u8;
+            bytes[0] = clamp(v, min, max) as u8;
         }
         DataType::I8 => {
             let v = bytes[0] as i8 as i32 + delta;
@@ -202,7 +230,7 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
             } else {
                 i8::MAX as i32
             };
-            bytes[0] = v.clamp(min, max) as i8 as u8;
+            bytes[0] = clamp(v, min, max) as i8 as u8;
         }
         DataType::U16 => {
             let cur = u16::from_le_bytes([bytes[0], bytes[1]]);
@@ -221,7 +249,7 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
             };
             let step = ((range.1 as i32 - range.0 as i32) / 50).max(1);
             let v = cur as i32 + delta * step;
-            let clamped = v.clamp(range.0 as i32, range.1 as i32) as u16;
+            let clamped = clamp(v, range.0 as i32, range.1 as i32) as u16;
             bytes[0..2].copy_from_slice(&clamped.to_le_bytes());
         }
         DataType::I16 => {
@@ -238,7 +266,7 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
             };
             let step = ((mx - mn) / 50).max(1);
             let v = cur as i32 + delta * step;
-            let clamped = v.clamp(mn, mx) as i16;
+            let clamped = clamp(v, mn, mx) as i16;
             bytes[0..2].copy_from_slice(&clamped.to_le_bytes());
         }
         DataType::U32 => {
@@ -263,13 +291,13 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
             } else {
                 u32::MAX
             };
-            let step = ((mx.saturating_sub(mn) as i64 / 50).max(1) as u32).min(100_000);
+            let step = (mx.saturating_sub(mn) / 50).clamp(1, 100_000);
             let new_v = if delta > 0 {
                 cur.saturating_add(step * delta as u32)
             } else {
                 cur.saturating_sub(step * (-delta) as u32)
             };
-            let clamped = new_v.clamp(mn, mx);
+            let clamped = new_v.max(mn).min(mx);
             bytes[0..4].copy_from_slice(&clamped.to_le_bytes());
         }
         DataType::I32 => {
@@ -295,9 +323,9 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
                 i32::MAX
             };
             let range = mx.saturating_sub(mn);
-            let step = ((range as i64 / 50).max(1) as i32).min(100_000);
+            let step = (range / 50).clamp(1, 100_000);
             let new_v = cur.saturating_add(step * delta);
-            let clamped = new_v.clamp(mn, mx);
+            let clamped = new_v.max(mn).min(mx);
             bytes[0..4].copy_from_slice(&clamped.to_le_bytes());
         }
         DataType::F32 => {
@@ -328,27 +356,33 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
                 0.1
             };
             let new_v = cur + step * delta as f32;
-            let clamped = new_v.clamp(mn, mx);
+            let clamped = new_v.max(mn).min(mx);
             bytes[0..4].copy_from_slice(&clamped.to_le_bytes());
         }
         DataType::Bool => {
             bytes[0] = if bytes[0] == 0 { 1 } else { 0 };
         }
         DataType::Enum => {
-            if let Some(variants_fn) = desc.enum_variants {
-                let variants = variants_fn();
-                if !variants.is_empty() {
-                    let current = bytes[0];
-                    let pos = variants
-                        .iter()
-                        .position(|v| v.value == current)
-                        .unwrap_or(0);
-                    let new_pos = if delta > 0 {
-                        (pos + 1) % variants.len()
+            if let Some(variants) = desc.enum_variants {
+                let current = bytes[0];
+                let pos = variants
+                    .iter()
+                    .position(|v| v.value == current)
+                    .unwrap_or(0);
+                // Wrap by comparison; no division.
+                let new_pos = if delta > 0 {
+                    if pos + 1 >= variants.len() {
+                        0
                     } else {
-                        (pos + variants.len() - 1) % variants.len()
-                    };
-                    bytes[0] = variants[new_pos].value;
+                        pos + 1
+                    }
+                } else if pos == 0 {
+                    variants.len().saturating_sub(1)
+                } else {
+                    pos - 1
+                };
+                if let Some(variant) = variants.get(new_pos) {
+                    bytes[0] = variant.value;
                 }
             }
         }
@@ -356,66 +390,61 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
     }
 }
 
+/// Appends the name of enum value `v`, or `?v` when it has no variant.
+#[no_panic]
+fn put_enum(desc: &SettingDescriptor, v: u8, out: &mut String<16>) {
+    if let Some(variants) = desc.enum_variants {
+        for variant in variants.iter() {
+            if variant.value == v {
+                for c in variant.name.chars().take(12) {
+                    let _ = out.push(c);
+                }
+                return;
+            }
+        }
+    }
+    out.put("?").put_u32(u32::from(v));
+}
+
+/// Appends a scalar value; false when it is not one.
+#[no_panic]
+fn put_scalar(value: &EntityValue, out: &mut String<16>) -> bool {
+    match *value {
+        EntityValue::U8(v) => _ = out.put_u32(u32::from(v)),
+        EntityValue::U16(v) => _ = out.put_u32(u32::from(v)),
+        EntityValue::U32(v) => _ = out.put_u32(v),
+        EntityValue::U64(v) => _ = out.put_u64(v),
+        EntityValue::I8(v) => _ = out.put_i32(i32::from(v)),
+        EntityValue::I16(v) => _ = out.put_i32(i32::from(v)),
+        EntityValue::I32(v) => _ = out.put_i32(v),
+        EntityValue::I64(v) => _ = out.put_i64(v),
+        EntityValue::Bool(v) => _ = out.put(if v { "on" } else { "off" }),
+        EntityValue::F32(v) => {
+            let tenths = (v * 10.0) as i32;
+            out.put_i32(tenths / 10)
+                .put(".")
+                .put_u32((tenths % 10).unsigned_abs());
+        }
+        _ => return false,
+    }
+    true
+}
+
+#[no_panic]
 pub(super) fn fmt_value(desc: &SettingDescriptor, bytes: &[u8], out: &mut String<16>) {
     let offset = desc.field_offset as usize;
-    if offset >= bytes.len() {
-        let _ = out.push('?');
-        return;
-    }
     let end = if desc.data_type() == DataType::Bytes {
         (offset + desc.bytes_len() as usize).min(bytes.len())
     } else {
         bytes.len()
     };
-    let field_bytes = &bytes[offset..end];
+    let Some(field_bytes) = bytes.get(offset..end) else {
+        let _ = out.push('?');
+        return;
+    };
 
     match EntityValue::from_bytes(desc.data_type(), field_bytes) {
-        Some(EntityValue::U8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U64(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I64(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::Bool(v)) => {
-            let _ = out.push_str(if v { "on" } else { "off" });
-        }
-        Some(EntityValue::F32(v)) => {
-            let tenths = (v * 10.0) as i32;
-            let whole = tenths / 10;
-            let frac = (tenths % 10).unsigned_abs();
-            let _ = write!(out, "{}.{}", whole, frac);
-        }
-        Some(EntityValue::Enum(v)) => {
-            if let Some(variants_fn) = desc.enum_variants {
-                for vt in variants_fn().iter() {
-                    if vt.value == v {
-                        for c in vt.name.chars().take(12) {
-                            let _ = out.push(c);
-                        }
-                        return;
-                    }
-                }
-            }
-            let _ = write!(out, "?{}", v);
-        }
+        Some(EntityValue::Enum(v)) => put_enum(desc, v, out),
         Some(EntityValue::Bytes(b)) => {
             if desc.is_utf8() {
                 if let Ok(s) = core::str::from_utf8(b) {
@@ -434,15 +463,21 @@ pub(super) fn fmt_value(desc: &SettingDescriptor, bytes: &[u8], out: &mut String
                     let _ = out.push_str("?utf8");
                 }
             } else {
-                let _ = write!(out, "[{}b]", b.len());
+                out.put("[").put_u32(b.len() as u32).put("b]");
             }
         }
-        _ => {
+        Some(value) => {
+            if !put_scalar(&value, out) {
+                let _ = out.push('?');
+            }
+        }
+        None => {
             let _ = out.push('?');
         }
     }
 }
 
+#[no_panic]
 pub(super) fn fmt_edit_value(
     desc: &SettingDescriptor,
     edit_bytes: &[u8; EDIT_BYTES_LEN],
@@ -464,48 +499,17 @@ pub(super) fn fmt_edit_value(
         DataType::U64 | DataType::I64 => 8,
         _ => return,
     };
-    match EntityValue::from_bytes(desc.data_type(), &edit_bytes[..len]) {
-        Some(EntityValue::U8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::U32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I8(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I16(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::I32(v)) => {
-            let _ = write!(out, "{}", v);
-        }
-        Some(EntityValue::Bool(v)) => {
-            let _ = out.push_str(if v { "on" } else { "off" });
-        }
-        Some(EntityValue::F32(v)) => {
-            let tenths = (v * 10.0) as i32;
-            let whole = tenths / 10;
-            let frac = (tenths % 10).unsigned_abs();
-            let _ = write!(out, "{}.{}", whole, frac);
-        }
-        Some(EntityValue::Enum(v)) => {
-            if let Some(variants_fn) = desc.enum_variants {
-                for vt in variants_fn().iter() {
-                    if vt.value == v {
-                        for c in vt.name.chars().take(12) {
-                            let _ = out.push(c);
-                        }
-                        return;
-                    }
-                }
+    let Some(field_bytes) = edit_bytes.get(..len) else {
+        return;
+    };
+    match EntityValue::from_bytes(desc.data_type(), field_bytes) {
+        Some(EntityValue::Enum(v)) => put_enum(desc, v, out),
+        Some(value) => {
+            if !put_scalar(&value, out) {
+                let _ = out.push('?');
             }
-            let _ = write!(out, "?{}", v);
         }
-        _ => {
+        None => {
             let _ = out.push('?');
         }
     }

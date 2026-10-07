@@ -8,7 +8,9 @@
 //! delegates to, and `profile_select.rs` for the windowed-list pattern this
 //! copies (dynamic item count, only on-screen rows formatted/drawn).
 
-use core::fmt::Write as _;
+use crate::ui::text;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use embedded_graphics::prelude::*;
 use heapless::String;
@@ -16,12 +18,13 @@ use matrix_gui::animation::ANIM_SCALE;
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common::{
-    self, CENTER_Y, FONT_LARGE, FONT_LARGE_BASELINE, FONT_LARGE_H, FONT_SMALL, ITEM_MARGIN, LEFT_X,
-    ROW_HEIGHT, TITLE_MARGIN, TITLE_Y,
+    self, CENTER_Y, FONT_LARGE_BASELINE, FONT_LARGE_H, ITEM_MARGIN, LEFT_X, ROW_HEIGHT,
+    TITLE_MARGIN, TITLE_Y,
 };
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
 /// Renders a track name, trimming padding and clipping to available columns.
+#[no_panic]
 fn push_name(out: &mut String<40>, bytes: &[u8], max_chars: usize) {
     let Ok(s) = core::str::from_utf8(bytes) else {
         return;
@@ -38,6 +41,7 @@ fn push_name(out: &mut String<40>, bytes: &[u8], max_chars: usize) {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn render_strip_browse<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -96,7 +100,6 @@ pub fn render_strip_browse<D>(
             );
         }
 
-        let font = if is_selected { FONT_LARGE } else { FONT_SMALL };
         let (font_id, char_w) = if is_selected {
             (common::FONT_LARGE_ID, common::FONT_LARGE_CHAR_W)
         } else {
@@ -116,7 +119,10 @@ pub fn render_strip_browse<D>(
             let _ = line.push_str("Shuffle All");
         } else {
             let track_idx = i - 1;
-            let name = &track_names[track_idx][..track_lens[track_idx] as usize];
+            let name = match (track_names.get(track_idx), track_lens.get(track_idx)) {
+                (Some(name), Some(&len)) => text::prefix(name, usize::from(len)),
+                _ => &[],
+            };
             let is_playing = name == now_playing_name;
             let _ = line.push(if is_playing { '>' } else { ' ' });
             let _ = line.push(' ');
@@ -129,7 +135,6 @@ pub fn render_strip_browse<D>(
             window_y0,
             window_height,
             glyph_cache,
-            font,
             font_id,
             &line,
             Point::new(LEFT_X, y),
@@ -139,6 +144,7 @@ pub fn render_strip_browse<D>(
     }
 }
 
+#[no_panic]
 pub fn render_now_playing<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -164,7 +170,6 @@ pub fn render_now_playing<D>(
         window_y0,
         window_height,
         glyph_cache,
-        FONT_LARGE,
         common::FONT_LARGE_ID,
         &name_line,
         Point::new(name_x, CENTER_Y),
@@ -173,19 +178,16 @@ pub fn render_now_playing<D>(
     );
 
     let mut status_line: String<40> = String::new();
-    let _ = write!(
-        status_line,
-        "{}  Shuffle: {}",
-        if playing { "Playing" } else { "Stopped" },
-        if shuffle { "on" } else { "off" },
-    );
+    status_line
+        .put(if playing { "Playing" } else { "Stopped" })
+        .put("  Shuffle: ")
+        .put(if shuffle { "on" } else { "off" });
     let status_x = 120 - (status_line.chars().count() as i32 * common::FONT_SMALL_CHAR_W) / 2;
     supren_render::draw_str_cached_direct(
         display,
         window_y0,
         window_height,
         glyph_cache,
-        FONT_SMALL,
         common::FONT_SMALL_ID,
         &status_line,
         Point::new(status_x, CENTER_Y + ROW_HEIGHT),
@@ -200,7 +202,6 @@ pub fn render_now_playing<D>(
         window_y0,
         window_height,
         glyph_cache,
-        FONT_SMALL,
         common::FONT_SMALL_ID,
         hint,
         Point::new(hint_x, CENTER_Y + ROW_HEIGHT * 3),
@@ -215,7 +216,6 @@ pub fn render_now_playing<D>(
         window_y0,
         window_height,
         glyph_cache,
-        FONT_SMALL,
         common::FONT_SMALL_ID,
         back_hint,
         Point::new(back_hint_x, CENTER_Y + ROW_HEIGHT * 4),

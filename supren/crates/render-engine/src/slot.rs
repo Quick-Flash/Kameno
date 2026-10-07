@@ -20,9 +20,27 @@ impl<T> InPlaceSlot<T> {
     /// Initializer must fully initialize destination before returning. It must
     /// not retain pointer or read/drop old uninitialized storage.
     pub unsafe fn initialize(&mut self, init: impl FnOnce(*mut T)) {
-        assert!(!self.initialized);
+        debug_assert!(!self.initialized);
         init(self.value.as_mut_ptr());
         self.initialized = true;
+    }
+}
+
+impl<T> InPlaceSlot<T> {
+    /// # Safety
+    /// `initialize` must have completed on this slot.
+    #[inline(always)]
+    pub unsafe fn assume_init_ref(&self) -> &T {
+        // SAFETY: caller guarantees initialization.
+        unsafe { self.value.assume_init_ref() }
+    }
+
+    /// # Safety
+    /// `initialize` must have completed on this slot.
+    #[inline(always)]
+    pub unsafe fn assume_init_mut(&mut self) -> &mut T {
+        // SAFETY: caller guarantees initialization.
+        unsafe { self.value.assume_init_mut() }
     }
 }
 

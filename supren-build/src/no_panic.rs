@@ -1063,6 +1063,33 @@ fn disassembly_sites(text: &str) -> Sites {
         }
     }
 
+    // Linker range-extension thunks (`movw`/`movt r12` then `bx r12`) have a
+    // fixed target, so they are a plain tail call rather than an unknown
+    // indirect one.
+    let mut thunk_targets: HashMap<usize, u64> = HashMap::new();
+    {
+        let (mut low, mut high) = (HashMap::new(), HashMap::new());
+        for (_, mnemonic, operands, symbol) in instructions.iter().flatten() {
+            if !symbols[*symbol].1.starts_with("__Thumbv7ABSLongThunk_") {
+                continue;
+            }
+            let immediate = operands
+                .trim()
+                .strip_prefix("r12, #0x")
+                .and_then(|hex| u64::from_str_radix(hex, 16).ok());
+            match (base_mnemonic(mnemonic), immediate) {
+                ("movw", Some(value)) => _ = low.insert(*symbol, value),
+                ("movt", Some(value)) => _ = high.insert(*symbol, value),
+                ("bx", _) if operands.trim() == "r12" => {
+                    if let (Some(low), Some(high)) = (low.get(symbol), high.get(symbol)) {
+                        thunk_targets.insert(*symbol, ((high << 16) | low) & !1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     let mut direct = Vec::new();
     let mut may_panic = vec![false; symbols.len()];
     // (call address, caller symbol, callee symbol or None for indirect)
@@ -1096,6 +1123,12 @@ fn disassembly_sites(text: &str) -> Sites {
             if *callee != symbol {
                 edges.push((address, symbol, Some(*callee)));
             }
+        } else if let Some(callee) = thunk_targets
+            .get(&symbol)
+            .filter(|_| operands.trim() == "r12")
+            .and_then(|target| symbol_at.get(target))
+        {
+            edges.push((address, symbol, Some(*callee)));
         } else if is_indirect_call(mnemonic, operands) {
             edges.push((address, symbol, None));
         }
@@ -1296,6 +1329,33 @@ mod tests {
                 "{call}"
             );
         }
+    }
+
+    #[test]
+    fn long_thunks_are_calls_to_their_target() {
+        let thunk = "10000000 <__Thumbv7ABSLongThunk_f>:
+10000000: movw r12, #0x11
+             10000004: movt r12, #0x2000
+10000008: bx r12
+";
+        let sites = disassembly_sites(&format!(
+            "{thunk}
+20000010 <ok>:
+20000010: bx lr
+"
+        ));
+        assert!(sites.all().is_empty());
+        let sites = disassembly_sites(&format!(
+            "{thunk}
+20000010 <bad>:
+20000010: trap
+"
+        ));
+        assert_eq!(sites.direct, [0x20000010]);
+        assert_eq!(
+            sites.calls.get(&0x10000008).map(String::as_str),
+            Some("calls bad")
+        );
     }
 
     #[test]

@@ -18,12 +18,14 @@
 //! `about`) hold only their own `LABELS`/`DESTINATIONS` and delegate
 //! actual drawing to `render_list_strip`/`render_static_strip` here.
 
+use crate::time::InstantExt as _;
 use embassy_time::Instant;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Alignment;
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
+use supren_no_panic::{no_panic, panic_unproven};
 
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
 
@@ -51,6 +53,16 @@ pub(super) const FONT_LARGE_ID: u8 = 1;
 /// Shared glyph bitmap cache for the three UI fonts (ids 0-2). Font
 /// changes must pass the exhaustive cache/pixel-equivalence test.
 pub type GlyphCache = supren_render::GlyphCache<3>;
+
+/// Decodes every glyph of the three UI fonts, so drawing text never has to.
+/// Call once before the first frame.
+#[panic_unproven(reason = "decodes glyphs through embedded-graphics")]
+pub fn warm_glyph_cache(cache: &mut GlyphCache) {
+    use super::settings_group::{FONT_MED, FONT_MED_ID};
+    cache.warm(FONT_SMALL_ID, FONT_SMALL);
+    cache.warm(FONT_LARGE_ID, FONT_LARGE);
+    cache.warm(FONT_MED_ID, FONT_MED);
+}
 // `FONT_10X20`'s fixed per-character advance — needed by
 // `draw_monospace_via_commands` to place each character when a long
 // `FONT_LARGE` string has to be split glyph-by-glyph (see that fn's doc
@@ -83,6 +95,7 @@ pub(super) const LEFT_X: i32 = 14;
 // easing into its resting position afterward — giving the scroll some
 // weight instead of everything snapping together.
 const TRANSITION_MS: u64 = 650;
+const TRANSITION_US: u64 = TRANSITION_MS * 1000;
 pub(super) const BYTES_PER_PX: i32 = 2;
 pub(super) const ROW_STRIDE: i32 = DISPLAY_WIDTH * BYTES_PER_PX;
 // Margin around each item's baseline the background gets redrawn/text gets
@@ -112,6 +125,7 @@ pub(crate) const TITLE_MARGIN: i32 = 20;
 /// doesn't intersect the window are skipped entirely (cheap integer
 /// check, same discipline as `render_static_strip`'s title check).
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub(super) fn render_list_strip<D>(
     display: &mut D,
     glyph_cache: &mut GlyphCache,
@@ -179,7 +193,6 @@ pub(super) fn render_list_strip<D>(
             window_y0,
             window_height,
             glyph_cache,
-            if is_selected { FONT_LARGE } else { FONT_SMALL },
             font_id,
             label,
             Point::new(LEFT_X, y),
@@ -206,6 +219,7 @@ pub(super) fn render_list_strip<D>(
 /// small-transient-`CommandSink`-over-a-big-persisted-list reasoning
 /// applied to text caching; this is that same discipline applied to
 /// strip windowing.
+#[no_panic]
 pub(super) fn render_static_strip<D>(
     display: &mut D,
     glyph_cache: &mut GlyphCache,
@@ -259,6 +273,7 @@ pub(super) fn render_static_strip<D>(
 /// Center/Right into a single left-aligned starting column itself
 /// (required once a string is drawn glyph-by-glyph, cached or not, since
 /// only left-aligned single-character draws are meaningful once split).
+#[no_panic]
 pub(super) fn resolve_monospace_left_start(
     anchor: Point,
     text: &str,
@@ -277,6 +292,7 @@ pub(super) fn resolve_monospace_left_start(
 /// Direct-to-buffer title draw for strip rendering — same text placement
 /// as [`draw_title_cached`], just rasterized via [`supren_render::draw_str_cached_direct`]
 /// instead of through a `CommandSink`.
+#[no_panic]
 pub(super) fn draw_title_direct<D: RawPixelBytes>(
     display: &mut D,
     cache: &mut GlyphCache,
@@ -295,7 +311,6 @@ pub(super) fn draw_title_direct<D: RawPixelBytes>(
         window_y0,
         window_height,
         cache,
-        FONT_LARGE,
         FONT_LARGE_ID,
         title,
         start,
@@ -308,7 +323,8 @@ pub(super) fn draw_title_direct<D: RawPixelBytes>(
 /// whole string in a single [`supren_render::draw_str_cached_direct`]
 /// call, bypassing `CommandSink`/`render_strip` entirely.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_monospace_via_commands_windowed<D, const N: usize>(
+#[no_panic]
+pub(super) fn draw_monospace_via_commands_windowed<D>(
     display: &mut D,
     cache: &mut GlyphCache,
     font_id: u8,
@@ -316,7 +332,6 @@ pub(super) fn draw_monospace_via_commands_windowed<D, const N: usize>(
     anchor: Point,
     char_w: i32,
     alignment: Alignment,
-    font: UiFont<'static>,
     window_y0: i32,
     window_height: i32,
 ) where
@@ -328,7 +343,6 @@ pub(super) fn draw_monospace_via_commands_windowed<D, const N: usize>(
         window_y0,
         window_height,
         cache,
-        font,
         font_id,
         text,
         start,
@@ -343,6 +357,7 @@ pub(super) fn draw_monospace_via_commands_windowed<D, const N: usize>(
 /// this range and don't widen it. `selected` uses `bounce_position_scaled`
 /// (its overshoot can briefly reach a couple px further than the flat
 /// motion would) — matching the per-item bounce position the render functions use.
+#[no_panic]
 pub(crate) fn occupied_band(
     item_count: usize,
     selected: usize,
@@ -385,6 +400,7 @@ struct BlendTables {
 }
 
 impl BlendTables {
+    #[no_panic]
     fn build(tint: Rgb565, alpha_pct: u32) -> Self {
         let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
         let blend = |v: u32, t: u32| ((v * (100 - alpha_pct) + t * alpha_pct) / 100) as u8;
@@ -404,6 +420,7 @@ impl BlendTables {
     }
 
     #[inline]
+    #[no_panic]
     fn blend_pixel(&self, raw: u16) -> u16 {
         let br = ((raw >> 11) & 0x1F) as usize;
         let bg = ((raw >> 5) & 0x3F) as usize;
@@ -418,6 +435,7 @@ impl BlendTables {
 /// so its row 0 represents *screen* row `window_y0`. The bar's `y0`/`y1`
 /// are still in global (screen) coordinates — this function clips them to
 /// the current window and remaps to local rows before blending.
+#[no_panic]
 pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
     display: &mut D,
     y0: i32,
@@ -428,29 +446,29 @@ pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
     window_height: i32,
 ) {
     let win_y1 = window_y0 + window_height;
-    let clamped_y0 = y0.clamp(window_y0, win_y1);
-    let clamped_y1 = y1.clamp(window_y0, win_y1);
+    let clamped_y0 = y0.max(window_y0).min(win_y1);
+    let clamped_y1 = y1.max(window_y0).min(win_y1);
     if clamped_y0 >= clamped_y1 {
         return;
     }
     let stride = display.width_px() * BYTES_PER_PX as usize;
     let tables = BlendTables::build(tint, alpha_pct);
     let buf = display.as_mut_rgb565_bytes();
+    let row_len = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
     for y in clamped_y0..clamped_y1 {
-        let local_y = y - window_y0;
-        let row_off = local_y as usize * stride;
-        for x in 0..DISPLAY_WIDTH as usize {
-            let off = row_off + x * BYTES_PER_PX as usize;
-            let raw = u16::from_be_bytes([buf[off], buf[off + 1]]);
-            let bytes = tables.blend_pixel(raw).to_be_bytes();
-            buf[off] = bytes[0];
-            buf[off + 1] = bytes[1];
+        let row_off = (y - window_y0) as usize * stride;
+        let Some(row) = buf.get_mut(row_off..row_off + row_len) else {
+            return;
+        };
+        for pixel in row.as_chunks_mut::<{ BYTES_PER_PX as usize }>().0 {
+            *pixel = tables.blend_pixel(u16::from_be_bytes(*pixel)).to_be_bytes();
         }
     }
 }
 
 /// Strip-local selection-bar draw — same bar appearance as the non-windowed
 /// version, just remapped to a window-local buffer via [`draw_translucent_bar_windowed`].
+#[no_panic]
 pub(super) fn draw_selection_bar_windowed<D: RawPixelBytes>(
     display: &mut D,
     y: i32,
@@ -478,6 +496,7 @@ pub(super) fn draw_selection_bar_windowed<D: RawPixelBytes>(
 /// `window_y0`, not screen row 0. Copies `BACKGROUND`'s rows
 /// `[window_y0, window_y0 + window_height)` (global/screen coordinates)
 /// into `display`'s *local* rows `[0, window_height)`.
+#[no_panic]
 pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
     display: &mut D,
     window_y0: i32,
@@ -503,14 +522,23 @@ pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
         let src_off = (clip_y0 * ROW_STRIDE) as usize;
         let dst_off = (clip_y0 - window_y0) as usize * dst_stride;
         let len = (clip_y1 - clip_y0) as usize * row_len;
-        dst[dst_off..dst_off + len].copy_from_slice(&BACKGROUND[src_off..src_off + len]);
+        if let (Some(dst), Some(src)) = (
+            dst.get_mut(dst_off..dst_off + len),
+            BACKGROUND.get(src_off..src_off + len),
+        ) {
+            dst.copy_from_slice(src);
+        }
     } else {
         for global_y in clip_y0..clip_y1 {
             let local_y = global_y - window_y0;
             let src_off = (global_y * ROW_STRIDE) as usize;
             let dst_off = local_y as usize * dst_stride;
-            dst[dst_off..dst_off + row_len]
-                .copy_from_slice(&BACKGROUND[src_off..src_off + row_len]);
+            if let (Some(dst), Some(src)) = (
+                dst.get_mut(dst_off..dst_off + row_len),
+                BACKGROUND.get(src_off..src_off + row_len),
+            ) {
+                dst.copy_from_slice(src);
+            }
         }
     }
 }
@@ -535,10 +563,12 @@ pub struct MenuAnim {
 }
 
 impl MenuAnim {
+    #[no_panic]
     pub fn new(item_count: usize) -> Self {
         Self::new_at(item_count, 0)
     }
 
+    #[no_panic]
     pub fn new_at(item_count: usize, initial: usize) -> Self {
         let pos = initial as i32 * ANIM_SCALE;
         Self {
@@ -550,22 +580,28 @@ impl MenuAnim {
         }
     }
 
+    #[no_panic]
     pub fn selected(&self) -> usize {
         self.selected
     }
 
+    #[no_panic]
     pub fn item_count(&self) -> usize {
         self.item_count
     }
 
+    #[no_panic]
     pub fn focus_next(&mut self) {
-        let new_selected = (self.selected + 1) % self.item_count;
+        // Wrap by comparison; no division.
+        let next = self.selected + 1;
+        let new_selected = if next >= self.item_count { 0 } else { next };
         self.start_transition(new_selected);
     }
 
+    #[no_panic]
     pub fn focus_prev(&mut self) {
         let new_selected = if self.selected == 0 {
-            self.item_count - 1
+            self.item_count.saturating_sub(1)
         } else {
             self.selected - 1
         };
@@ -575,6 +611,7 @@ impl MenuAnim {
     /// Resumes from wherever the current animation actually is (not its
     /// old target) so rapid repeated presses re-target smoothly instead
     /// of jumping back to a stale start point.
+    #[no_panic]
     fn start_transition(&mut self, new_selected: usize) {
         let current = self.positions_scaled().0;
         self.anim = Anim::new(
@@ -587,6 +624,7 @@ impl MenuAnim {
         self.animating = true;
     }
 
+    #[no_panic]
     pub fn is_animating(&self) -> bool {
         self.animating
     }
@@ -599,22 +637,24 @@ impl MenuAnim {
     /// item you just landed on visibly bounces — the rest of the list
     /// glides in flat. Settles (both values converge, and `is_animating`
     /// flips off) once the transition's duration has elapsed.
+    #[no_panic]
     pub fn positions_scaled(&mut self) -> (i32, i32) {
         if !self.animating {
             let p = self.selected as i32 * ANIM_SCALE;
             return (p, p);
         }
 
-        let elapsed_us = self.anim_start.elapsed().as_micros();
-        let duration_us = self.anim.duration.as_micros() as u64;
+        let elapsed_us = Instant::now()
+            .wrapping_duration_since(self.anim_start)
+            .as_micros();
 
-        if elapsed_us >= duration_us {
+        if elapsed_us >= TRANSITION_US {
             self.animating = false;
             return (self.anim.end_value, self.anim.end_value);
         }
 
-        let progress = ((elapsed_us as i64 * ANIM_SCALE as i64) / duration_us.max(1) as i64) as i32;
-        let progress = progress.clamp(0, ANIM_SCALE);
+        // Below TRANSITION_US, so `elapsed_us * ANIM_SCALE` fits in u32.
+        let progress = (elapsed_us as u32 * ANIM_SCALE as u32 / TRANSITION_US as u32) as i32;
         let range = (self.anim.end_value - self.anim.start_value) as i64;
 
         let flat = self.anim.start_value
@@ -630,6 +670,7 @@ impl MenuAnim {
 /// result both in `0..=ANIM_SCALE`. The "flat" motion every non-selected
 /// item uses, and also the per-phase shaping curve `ease_bounce` below is
 /// built from.
+#[no_panic]
 fn ease_out_quad(t: i32) -> i32 {
     let inv = ANIM_SCALE - t;
     ANIM_SCALE - (inv as i64 * inv as i64 / ANIM_SCALE as i64) as i32
@@ -646,6 +687,7 @@ fn ease_out_quad(t: i32) -> i32 {
 const BOUNCE_LAUNCH_FRACTION: i32 = 3 * (ANIM_SCALE / 4); // how much of the duration is the fast launch phase
 const BOUNCE_PEAK_OVERSHOOT: i32 = 0; // how far past ANIM_SCALE the launch phase peaks
 
+#[no_panic]
 fn ease_bounce(t: i32) -> i32 {
     let peak = ANIM_SCALE + BOUNCE_PEAK_OVERSHOOT;
     if t < BOUNCE_LAUNCH_FRACTION {

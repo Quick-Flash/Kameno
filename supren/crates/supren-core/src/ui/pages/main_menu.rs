@@ -10,14 +10,15 @@
 //! image, but omits the frame counter, target-FPS, and left-button-state
 //! status lines (those are deferred to a later pass).
 
-use core::fmt::Write as _;
+use crate::ui::text::PutText as _;
+use supren_no_panic::no_panic;
 
 use embedded_graphics::prelude::*;
 use heapless::String;
 
 use crate::cpu_stats::CpuStats;
 use crate::ui::display::RawPixelBytes;
-use crate::ui::pages::common::{self, FONT_SMALL, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y};
+use crate::ui::pages::common::{self, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y};
 
 const DATA_TOP: i32 = 46;
 const LINE_H: i32 = 12;
@@ -28,6 +29,7 @@ const LINE_H: i32 = 12;
 /// window before drawing — lines whose Y doesn't intersect the window
 /// are skipped entirely (cheap integer check).
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
@@ -52,19 +54,17 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
     for executor_stat in cpu_stats.executor_stats.iter() {
         if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
             let mut line: String<32> = String::new();
-            let _ = write!(
-                line,
-                "CORE {}  {:>6} {}",
-                executor_stat.core,
-                executor_stat.task_ticks,
-                format_percent(executor_stat.total_cpu_percent),
-            );
+            line.put("CORE ")
+                .put_u32(u32::from(executor_stat.core))
+                .put("  ")
+                .put_u32_width(executor_stat.task_ticks, 6)
+                .put(" ")
+                .put(&format_percent(executor_stat.total_cpu_percent));
             supren_render::draw_str_cached_direct(
                 display,
                 window_y0,
                 window_height,
                 glyph_cache,
-                FONT_SMALL,
                 common::FONT_SMALL_ID,
                 &line,
                 Point::new(LEFT_X, y),
@@ -76,18 +76,15 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
 
         if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
             let mut line: String<32> = String::new();
-            let _ = write!(
-                line,
-                "  Sched {}  Idle {:>5}",
-                format_percent(executor_stat.scheduler_overhead_percent),
-                executor_stat.non_task_ticks,
-            );
+            line.put("  Sched ")
+                .put(&format_percent(executor_stat.scheduler_overhead_percent))
+                .put("  Idle ")
+                .put_u32_width(executor_stat.non_task_ticks, 5);
             supren_render::draw_str_cached_direct(
                 display,
                 window_y0,
                 window_height,
                 glyph_cache,
-                FONT_SMALL,
                 common::FONT_SMALL_ID,
                 &line,
                 Point::new(LEFT_X, y),
@@ -99,17 +96,15 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
 
         if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
             let mut line: String<48> = String::new();
-            let _ = write!(
-                line,
-                "  Migrate {:>5} Steal {:>5}",
-                executor_stat.migrations_in, executor_stat.tasks_stolen,
-            );
+            line.put("  Migrate ")
+                .put_u32_width(executor_stat.migrations_in, 5)
+                .put(" Steal ")
+                .put_u32_width(executor_stat.tasks_stolen, 5);
             supren_render::draw_str_cached_direct(
                 display,
                 window_y0,
                 window_height,
                 glyph_cache,
-                FONT_SMALL,
                 common::FONT_SMALL_ID,
                 &line,
                 Point::new(LEFT_X, y),
@@ -122,17 +117,15 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
 
     if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
         let mut line: String<32> = String::new();
-        let _ = write!(
-            line,
-            "Audio U{} D{}",
-            cpu_stats.audio_underruns, cpu_stats.dma_delayed_stops,
-        );
+        line.put("Audio U")
+            .put_u32(cpu_stats.audio_underruns)
+            .put(" D")
+            .put_u32(cpu_stats.dma_delayed_stops);
         supren_render::draw_str_cached_direct(
             display,
             window_y0,
             window_height,
             glyph_cache,
-            FONT_SMALL,
             common::FONT_SMALL_ID,
             &line,
             Point::new(LEFT_X, y),
@@ -144,17 +137,17 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
 
     if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
         let mut line: String<48> = String::new();
-        let _ = write!(
-            line,
-            "ADC O{} S{} H{}",
-            cpu_stats.adc_dma_overruns, cpu_stats.adc_stale_blocks, cpu_stats.adc_handoff_drops
-        );
+        line.put("ADC O")
+            .put_u32(cpu_stats.adc_dma_overruns)
+            .put(" S")
+            .put_u32(cpu_stats.adc_stale_blocks)
+            .put(" H")
+            .put_u32(cpu_stats.adc_handoff_drops);
         supren_render::draw_str_cached_direct(
             display,
             window_y0,
             window_height,
             glyph_cache,
-            FONT_SMALL,
             common::FONT_SMALL_ID,
             &line,
             Point::new(LEFT_X, y),
@@ -168,22 +161,22 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
     for task_stat in cpu_stats.task_stats.iter() {
         if y - LINE_H < window_y1 && y + LINE_H > window_y0 {
             let mut line: String<48> = String::new();
-            let _ = write!(
-                line,
-                "{:<10} {:>5} {} x{} m{} g{}",
-                task_stat.name,
-                task_stat.avg_runtime_ticks,
-                format_percent(task_stat.cpu_percent),
-                task_stat.run_count,
-                task_stat.missed_deadlines,
-                task_stat.migrations,
-            );
+            line.put_left(task_stat.name, 10)
+                .put(" ")
+                .put_u32_width(task_stat.avg_runtime_ticks, 5)
+                .put(" ")
+                .put(&format_percent(task_stat.cpu_percent))
+                .put(" x")
+                .put_u32(task_stat.run_count)
+                .put(" m")
+                .put_u32(task_stat.missed_deadlines)
+                .put(" g")
+                .put_u32(task_stat.migrations);
             supren_render::draw_str_cached_direct(
                 display,
                 window_y0,
                 window_height,
                 glyph_cache,
-                FONT_SMALL,
                 common::FONT_SMALL_ID,
                 &line,
                 Point::new(LEFT_X, y),
@@ -195,11 +188,12 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
     }
 }
 
+#[no_panic]
 fn format_percent(value: f32) -> String<6> {
     let tenths = (value * 10.0) as i32;
     let whole = tenths / 10;
     let frac = (tenths % 10).unsigned_abs();
     let mut s: String<6> = String::new();
-    let _ = write!(s, "{}.{}%", whole, frac);
+    s.put_i32(whole).put(".").put_u32(frac).put("%");
     s
 }

@@ -8,6 +8,7 @@
 use crate::ui::display::RawPixelBytes;
 use crate::ui::menu::MenuState;
 use crate::ui::pages::common;
+use supren_no_panic::no_panic;
 
 pub const ITEM_COUNT: usize = 11;
 const LABELS: [&str; ITEM_COUNT] = [
@@ -43,6 +44,7 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
 ];
 
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,

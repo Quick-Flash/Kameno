@@ -9,4 +9,6 @@ pub(crate) mod menu;
 pub(crate) mod pages;
 pub mod renderer;
 
+pub(crate) mod raster;
 pub(crate) mod session;
+pub(crate) mod text;

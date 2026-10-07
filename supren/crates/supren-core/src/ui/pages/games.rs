@@ -6,6 +6,7 @@
 //! doc for the shared mechanics this delegates to.
 
 use supren_games::GameId;
+use supren_no_panic::no_panic;
 
 use crate::ui::display::RawPixelBytes;
 use crate::ui::pages::common;
@@ -53,6 +54,7 @@ const LABELS: [&str; ITEM_COUNT] = {
 };
 
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,

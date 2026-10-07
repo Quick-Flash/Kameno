@@ -4,10 +4,15 @@
 
 use super::ink::Ink;
 use supren_games::{GameDataStore, GameId, GamesHost};
+use supren_no_panic::{no_panic, panic_unproven};
 use supren_render::InPlaceSlot;
 
 /// Only mutually exclusive live screen state occupies this storage.
 /// Persistent game data and navigation state live outside this enum.
+///
+/// A `Game` or `Ink` variant only exists fully initialized: `enter_game` and
+/// `enter_ink` install the empty slot and initialize it before returning, so
+/// the accessors skip the slot's initialized check.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum ScreenSession {
     Empty,
@@ -16,25 +21,31 @@ pub(crate) enum ScreenSession {
 }
 
 impl ScreenSession {
+    #[no_panic]
     pub(crate) fn game(&self) -> Option<&GamesHost> {
         match self {
-            Self::Game(slot) => Some(slot),
+            // SAFETY: Game slots are initialized by `enter_game` before use.
+            Self::Game(slot) => Some(unsafe { slot.assume_init_ref() }),
             _ => None,
         }
     }
 
+    #[no_panic]
     pub(crate) fn game_mut(&mut self) -> Option<&mut GamesHost> {
         match self {
-            Self::Game(slot) => Some(slot),
+            // SAFETY: Game slots are initialized by `enter_game` before use.
+            Self::Game(slot) => Some(unsafe { slot.assume_init_mut() }),
             _ => None,
         }
     }
 
+    #[no_panic]
     pub(crate) fn active_game_id(&self) -> Option<GameId> {
         self.game().and_then(GamesHost::active_game_id)
     }
 
     #[inline(never)]
+    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
     pub(crate) fn enter_game(&mut self, id: GameId, now_ms: u64, data: &GameDataStore) {
         if !matches!(self, Self::Game(_)) {
             *self = Self::Empty;
@@ -42,15 +53,17 @@ impl ScreenSession {
             // host at final address. No whole-game enum temporary is created.
             unsafe {
                 core::ptr::addr_of_mut!(*self).write(Self::Game(InPlaceSlot::empty()));
-                let Self::Game(slot) = self else {
-                    unreachable!()
-                };
-                slot.initialize(|destination| GamesHost::init_in_place(destination));
+                if let Self::Game(slot) = self {
+                    slot.initialize(|destination| GamesHost::init_in_place(destination));
+                }
             }
         }
-        self.game_mut().unwrap().enter_game(id, now_ms, data);
+        if let Some(game) = self.game_mut() {
+            game.enter_game(id, now_ms, data);
+        }
     }
 
+    #[no_panic]
     pub(crate) fn leave_game(&mut self) {
         if matches!(self, Self::Game(_)) {
             *self = Self::Empty;
@@ -58,6 +71,7 @@ impl ScreenSession {
     }
 
     #[inline(never)]
+    #[no_panic]
     pub(crate) fn enter_ink(&mut self) {
         if matches!(self, Self::Ink(_)) {
             return;
@@ -67,23 +81,26 @@ impl ScreenSession {
         // slot permits borrowing or dropping it.
         unsafe {
             core::ptr::addr_of_mut!(*self).write(Self::Ink(InPlaceSlot::empty()));
-            let Self::Ink(slot) = self else {
-                unreachable!()
-            };
-            slot.initialize(|destination| Ink::init_in_place(destination));
+            if let Self::Ink(slot) = self {
+                slot.initialize(|destination| Ink::init_in_place(destination));
+            }
         }
     }
 
+    #[no_panic]
     pub(crate) fn ink(&self) -> Option<&Ink> {
         match self {
-            Self::Ink(slot) => Some(slot),
+            // SAFETY: Ink slots are initialized by `enter_ink` before use.
+            Self::Ink(slot) => Some(unsafe { slot.assume_init_ref() }),
             _ => None,
         }
     }
 
+    #[no_panic]
     pub(crate) fn ink_mut(&mut self) -> Option<&mut Ink> {
         match self {
-            Self::Ink(slot) => Some(slot),
+            // SAFETY: Ink slots are initialized by `enter_ink` before use.
+            Self::Ink(slot) => Some(unsafe { slot.assume_init_mut() }),
             _ => None,
         }
     }

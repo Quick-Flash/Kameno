@@ -211,7 +211,7 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
 
                 let enum_variants_expr: TokenStream = match &leaf.spec {
                     LeafSpec::Enum { ty } => quote! {
-                        Some(<#ty as supren_protocol::ProtocolEnum>::variants)
+                        Some(<#ty as supren_protocol::ProtocolEnum>::VARIANTS)
                     },
                     _ => quote! { None },
                 };

@@ -8,6 +8,7 @@
 //! upscaled per strip with bilinear interpolation and ordered dithering.
 
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
+use supren_no_panic::no_panic;
 
 /// Grid cell size in screen pixels. Must divide both display dimensions.
 pub const CELL: usize = 10;
@@ -77,6 +78,7 @@ pub struct Ink {
 }
 
 #[inline]
+#[no_panic]
 fn idx(i: usize, j: usize) -> usize {
     j * GW + i
 }
@@ -92,6 +94,7 @@ struct Sample {
 
 impl Sample {
     #[inline(always)]
+    #[no_panic]
     fn at(x: f32, y: f32) -> Self {
         let x = x.clamp(0.0, (GW - 1) as f32);
         let y = y.clamp(0.0, (GH - 1) as f32);
@@ -105,6 +108,7 @@ impl Sample {
     }
 
     #[inline(always)]
+    #[no_panic]
     fn of(self, f: &[f32; N]) -> f32 {
         let k = self.k;
         let a = f[k] + (f[k + 1] - f[k]) * self.fx;
@@ -113,9 +117,31 @@ impl Sample {
     }
 }
 
-/// Calls `f(k, left, right, down, up)` for every cell, where neighbors past
-/// an edge clamp to the cell itself. Interior cells skip the clamping.
+/// Reads `f[k]` without a bounds check.
+///
+/// # Safety
+/// `k < N`. Every index `for_each_cell` hands to its callback satisfies this.
 #[inline(always)]
+#[no_panic]
+unsafe fn get(f: &[f32; N], k: usize) -> f32 {
+    unsafe { *f.get_unchecked(k) }
+}
+
+/// Mutable reference to `f[k]` without a bounds check.
+///
+/// # Safety
+/// `k < N`, as for [`get`].
+#[inline(always)]
+#[no_panic]
+unsafe fn get_mut(f: &mut [f32; N], k: usize) -> &mut f32 {
+    unsafe { f.get_unchecked_mut(k) }
+}
+
+/// Calls `f(k, left, right, down, up)` for every cell, where neighbors past
+/// an edge clamp to the cell itself. Interior cells skip the clamping. All
+/// five indices are always below `N`.
+#[inline(always)]
+#[no_panic]
 fn for_each_cell(mut f: impl FnMut(usize, usize, usize, usize, usize)) {
     for j in 0..GH {
         let row = j * GW;
@@ -133,6 +159,7 @@ fn for_each_cell(mut f: impl FnMut(usize, usize, usize, usize, usize)) {
 impl Ink {
     /// Initialize final shared storage without constructing whole stack value.
     /// Caller owns aligned, writable storage containing no live Ink.
+    #[no_panic]
     pub(crate) unsafe fn init_in_place(destination: *mut Self) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).u).write_bytes(0, 1);
@@ -144,6 +171,7 @@ impl Ink {
         }
     }
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             u: [0.0; N],
@@ -157,6 +185,7 @@ impl Ink {
 
     /// Clears all ink and motion in place (no 30 KB stack temporary), so the
     /// next render shows an empty background.
+    #[no_panic]
     pub fn reset(&mut self) {
         self.u.fill(0.0);
         self.v.fill(0.0);
@@ -173,6 +202,7 @@ impl Ink {
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     pub fn step(&mut self, dt: f32, nozzles: [(f32, f32); 2]) {
         for (ink, &nozzle) in nozzles.iter().enumerate() {
             let prev = self.prev_nozzles[ink].unwrap_or(nozzle);
@@ -205,6 +235,7 @@ impl Ink {
     /// per cell travelled so fast flicks leave a continuous streak.
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     fn inject(&mut self, ink: usize, dt: f32, from: (f32, f32), to: (f32, f32)) {
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let dist = supren_math::sqrt(dx * dx + dy * dy);
@@ -249,13 +280,15 @@ impl Ink {
 
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     fn confine_vorticity(&mut self, dt: f32) {
         // SAFETY: f32 accepts every stored bit pattern. Write all curl cells
         // before reading them; previous cached RGB values are now dead.
         let curl = unsafe { &mut self.scratch.tmp[0] };
         let (u, v) = (&self.u, &self.v);
         for_each_cell(|k, l, r, d, up| {
-            curl[k] = 0.5 * (v[r] - v[l] - u[up] + u[d]);
+            // SAFETY: for_each_cell indices are below N.
+            unsafe { *get_mut(curl, k) = 0.5 * (get(v, r) - get(v, l) - get(u, up) + get(u, d)) };
         });
         for j in 1..GH - 1 {
             for i in 1..GW - 1 {
@@ -272,6 +305,7 @@ impl Ink {
 
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     fn advect_velocity(&mut self, dt: f32) {
         // SAFETY: every f32 bit pattern is valid; overwrite both arrays before
         // reading. No color-cache reference overlaps this exclusive borrow.
@@ -290,6 +324,7 @@ impl Ink {
 
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     fn advect_dye(&mut self, dt: f32) {
         // SAFETY: initialized bits are valid f32 values. Fill all three arrays
         // before diffusion reads them; colors are regenerated after simulation.
@@ -308,8 +343,13 @@ impl Ink {
         let k_d = DYE_DIFFUSE * dt;
         for (dye, src) in self.dye.iter_mut().zip(tmp.iter()) {
             for_each_cell(|k, l, r, d, u| {
-                let c = src[k];
-                dye[k] = c + k_d * (src[l] + src[r] + src[d] + src[u] - 4.0 * c);
+                // SAFETY: for_each_cell indices are below N.
+                let c = unsafe { get(src, k) };
+                // SAFETY: for_each_cell indices are below N.
+                unsafe {
+                    *get_mut(dye, k) =
+                        c + k_d * (get(src, l) + get(src, r) + get(src, d) + get(src, u) - 4.0 * c);
+                }
             });
         }
     }
@@ -317,6 +357,7 @@ impl Ink {
     /// Makes velocity divergence-free (Jacobi pressure solve, closed walls).
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     fn project(&mut self) {
         for i in 0..GW {
             self.v[idx(i, 0)] = 0.0;
@@ -332,7 +373,8 @@ impl Ink {
         let [div, next, _] = unsafe { &mut self.scratch.tmp };
         let (u, v) = (&self.u, &self.v);
         for_each_cell(|k, l, r, d, up| {
-            div[k] = 0.5 * (u[r] - u[l] + v[up] - v[d]);
+            // SAFETY: for_each_cell indices are below N.
+            unsafe { *get_mut(div, k) = 0.5 * (get(u, r) - get(u, l) + get(v, up) - get(v, d)) };
         });
 
         // Warm-started from last frame's pressure. Passes ping-pong between
@@ -340,7 +382,11 @@ impl Ink {
         const _: () = assert!(PRESSURE_ITERS.is_multiple_of(2));
         let jacobi = |src: &[f32; N], dst: &mut [f32; N]| {
             for_each_cell(|k, l, r, d, u| {
-                dst[k] = 0.25 * (src[l] + src[r] + src[d] + src[u] - div[k]);
+                // SAFETY: for_each_cell indices are below N.
+                unsafe {
+                    *get_mut(dst, k) = 0.25
+                        * (get(src, l) + get(src, r) + get(src, d) + get(src, u) - get(div, k));
+                }
             });
         };
         for _ in 0..PRESSURE_ITERS / 2 {
@@ -351,8 +397,11 @@ impl Ink {
         let p = &self.p;
         let (u, v) = (&mut self.u, &mut self.v);
         for_each_cell(|k, l, r, d, up| {
-            u[k] -= 0.5 * (p[r] - p[l]);
-            v[k] -= 0.5 * (p[up] - p[d]);
+            // SAFETY: for_each_cell indices are below N.
+            unsafe {
+                *get_mut(u, k) -= 0.5 * (get(p, r) - get(p, l));
+                *get_mut(v, k) -= 0.5 * (get(p, up) - get(p, d));
+            }
         });
     }
 
@@ -362,6 +411,7 @@ impl Ink {
     /// collisions stand out.
     // Runs every frame: RAM keeps it off the shared XIP cache.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     fn update_colors(&mut self) {
         // SAFETY: i32 accepts every bit pattern. Simulation no longer needs
         // scratch; write all cached channels before render_rows can read them.
@@ -404,6 +454,7 @@ impl Ink {
     // Per-pixel hot loop: RAM keeps it off the shared XIP cache.
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[no_panic]
     pub fn render_rows(&self, buf: &mut [u8], stride: usize, window_y0: i32, rows: i32) {
         // SAFETY: new initializes black RGB; reset/step regenerate all colors.
         // &self prevents simulation from overwriting scratch during rendering.
@@ -432,7 +483,10 @@ impl Ink {
                 BAYER4[b + 2] << 12,
                 BAYER4[b + 3] << 12,
             ];
-            let line = &mut buf[local_y * stride..local_y * stride + DISPLAY_WIDTH as usize * 2];
+            let start = local_y * stride;
+            let Some(line) = buf.get_mut(start..start + DISPLAY_WIDTH as usize * 2) else {
+                return;
+            };
 
             // Flat half-cells at both edges; linear steps between node centers.
             let (left, rest) = line.split_at_mut(HALF * 2);
@@ -462,6 +516,7 @@ impl Ink {
 /// Colors must stay within `[0, channel max]` (guaranteed by
 /// `update_colors`); dither adds under one LSB, so no clamping is needed.
 #[inline(always)]
+#[no_panic]
 fn fill_span(out: &mut [u8], x0: usize, mut c: [i32; 3], step: [i32; 3], dither: &[i32; 4]) {
     for (n, px) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
         let d = dither[(x0 + n) & 3];
@@ -473,6 +528,7 @@ fn fill_span(out: &mut [u8], x0: usize, mut c: [i32; 3], step: [i32; 3], dither:
 }
 
 impl Default for Ink {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

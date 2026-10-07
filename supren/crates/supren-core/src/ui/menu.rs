@@ -7,6 +7,7 @@ use crate::io::{
     is_system_menu_open,
 };
 use embassy_time::Instant;
+use supren_no_panic::no_panic;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MenuState {
@@ -35,6 +36,7 @@ pub enum MenuState {
 }
 
 impl MenuState {
+    #[no_panic]
     pub fn page_id(self) -> u16 {
         match self {
             MenuState::Startup { .. } => 0,
@@ -64,6 +66,7 @@ pub struct MenuSystem {
 }
 
 impl MenuSystem {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             current_page: MenuState::Startup {
@@ -75,6 +78,7 @@ impl MenuSystem {
 
     /// Navigate to the menu page, remembering the current page to return to.
     /// No-ops if already on the menu page.
+    #[no_panic]
     pub fn open_menu(&mut self) {
         if matches!(self.current_page, MenuState::Menu) {
             return;
@@ -87,18 +91,21 @@ impl MenuSystem {
     }
 
     /// Return to the page that was active when `open_menu` was called.
+    #[no_panic]
     pub fn exit_menu(&mut self) {
         self.current_page = self.from_page;
     }
 }
 
 impl Default for MenuSystem {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl MenuSystem {
+    #[no_panic]
     pub fn transition(&mut self, startup_time_ms: u64) {
         if let MenuState::Startup { startup_time } = self.current_page
             && startup_time.elapsed().as_millis() >= startup_time_ms
@@ -107,10 +114,12 @@ impl MenuSystem {
         }
     }
 
+    #[no_panic]
     pub fn goto_page(&mut self, page: MenuState) {
         self.current_page = page;
     }
 
+    #[no_panic]
     pub fn goto_main(&mut self) {
         self.current_page = MenuState::MainMenu;
     }
@@ -131,6 +140,7 @@ pub enum MenuAction {
     OpenProfileSelect,
 }
 
+#[no_panic]
 fn encoder_direction(controls: UIControls) -> MenuAction {
     if is_menu_previous(controls.up, controls.encoder) {
         MenuAction::FocusPrev
@@ -143,6 +153,7 @@ fn encoder_direction(controls: UIControls) -> MenuAction {
     }
 }
 
+#[no_panic]
 fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
     if ui_controls.left == ButtonAction::Pressed {
         menu.exit_menu();
@@ -152,6 +163,7 @@ fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuA
     }
 }
 
+#[no_panic]
 pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
     // Back is "go back"/"cancel" everywhere in here — every arm below only
     // ever checks `left` for that, and Left no longer does (freed up for
