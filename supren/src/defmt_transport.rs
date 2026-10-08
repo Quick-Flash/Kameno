@@ -28,23 +28,34 @@ static TAKEN: AtomicBool = AtomicBool::new(false);
 static mut CS_RESTORE: critical_section::RestoreState = critical_section::RestoreState::invalid();
 static mut ENCODER: Encoder = Encoder::new();
 static mut FRAME_BUF: heapless::Vec<u8, 256> = heapless::Vec::new();
+// Nested frames are discarded until matching releases unwind this depth.
+// Accessed only while the outer logger critical section is held.
+static mut REENTRANT_DROP_DEPTH: u32 = 0;
 
 #[defmt::global_logger]
 struct UsbLogger;
 
 unsafe impl defmt::Logger for UsbLogger {
     fn acquire() {
-        // SAFETY: paired with the corresponding `critical_section::release()`
-        // in `release()` below. This disables interrupts (and takes a
-        // hardware spinlock across cores), which is required: without it, an
-        // interrupt handler that itself logs (e.g. the UART break-error
-        // handler) could preempt this critical section, fail the old
-        // CAS-based lock, and busy-spin forever — the holder it's waiting on
-        // can never resume to release the lock, deadlocking the core.
+        // SAFETY: every acquired token is released exactly once: nested tokens
+        // immediately below, outer token in `release()`. This serializes access
+        // to the shared encoder across cores and prevents local interrupt logs
+        // from deadlocking on a lock held by interrupted code.
         let restore = unsafe { critical_section::acquire() };
 
         if TAKEN.load(Ordering::Relaxed) {
-            panic!("defmt logger taken reentrantly");
+            // This is a nested critical section on the owning core. Record
+            // nested frames as discarded, then restore the outer lock state;
+            // their write/release calls need no shared logger state.
+            unsafe {
+                REENTRANT_DROP_DEPTH = REENTRANT_DROP_DEPTH.saturating_add(1);
+                DROPPED_FRAMES.store(
+                    DROPPED_FRAMES.load(Ordering::Relaxed).wrapping_add(1),
+                    Ordering::Relaxed,
+                );
+                critical_section::release(restore);
+            }
+            return;
         }
         TAKEN.store(true, Ordering::Relaxed);
 
@@ -61,11 +72,19 @@ unsafe impl defmt::Logger for UsbLogger {
         }
     }
 
-    unsafe fn flush() {}
+    unsafe fn flush() {
+        // Nested frames have already been discarded in `write`.
+    }
 
     unsafe fn release() {
-        // SAFETY: called after acquire(), critical section is held.
+        // Nested acquire restored its critical-section token immediately, so
+        // matching release only unwinds the discard depth.
         unsafe {
+            if REENTRANT_DROP_DEPTH != 0 {
+                REENTRANT_DROP_DEPTH -= 1;
+                return;
+            }
+
             (*addr_of_mut!(ENCODER)).end_frame(|bytes| {
                 if (*addr_of_mut!(FRAME_BUF)).extend_from_slice(bytes).is_err() {
                     *addr_of_mut!(FRAME_OVERFLOW) = true;
@@ -90,8 +109,12 @@ unsafe impl defmt::Logger for UsbLogger {
     }
 
     unsafe fn write(bytes: &[u8]) {
-        // SAFETY: called between acquire() and release(), critical section is held.
+        // SAFETY: outer frames hold the logger critical section. Nested frames
+        // are discarded without touching shared encoder state.
         unsafe {
+            if REENTRANT_DROP_DEPTH != 0 {
+                return;
+            }
             (*addr_of_mut!(ENCODER)).write(bytes, |encoded| {
                 if (*addr_of_mut!(FRAME_BUF))
                     .extend_from_slice(encoded)

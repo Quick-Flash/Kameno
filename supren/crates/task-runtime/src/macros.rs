@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
+static SPAWN_FAILURES: AtomicU32 = AtomicU32::new(0);
+
 #[supren_no_panic::no_panic]
 pub const fn looprate_to_interval_us(rate_hz: u32) -> u64 {
     // Zero rate uses slowest supported positive rate.
@@ -154,12 +158,16 @@ macro_rules! spawn_task {
     }};
 }
 
+/// Number of tasks that failed to spawn because their static pool was full.
+#[supren_no_panic::no_panic]
+pub fn spawn_failure_count() -> u32 {
+    SPAWN_FAILURES.load(Ordering::Relaxed)
+}
+
 #[doc(hidden)]
-#[supren_no_panic::panic_unproven(
-    reason = "Diagnostics defmt logger can panic on reentrant acquisition; only called after task pool exhaustion"
-)]
-pub fn report_spawn_failure(name: &str) {
-    defmt::error!("Task pool exhausted: {}", name);
+#[supren_no_panic::no_panic]
+pub fn report_spawn_failure(_name: &str) {
+    SPAWN_FAILURES.fetch_add(1, Ordering::Relaxed);
 }
 
 #[macro_export]
@@ -198,6 +206,13 @@ macro_rules! spawn_all_tasks_core {
 mod tests {
     use super::*;
     use embassy_time::{Duration, Instant};
+
+    #[test]
+    fn task_spawn_failures_are_counted_without_logging() {
+        let before = spawn_failure_count();
+        report_spawn_failure("test task");
+        assert_eq!(spawn_failure_count(), before.wrapping_add(1));
+    }
 
     #[test]
     fn loop_rates_preserve_intervals_and_zero_uses_one_hz() {

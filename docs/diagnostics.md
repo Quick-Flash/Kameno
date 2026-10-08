@@ -154,8 +154,8 @@ Diagnostic RTT builds force `disable-blocking-mode`, even when probe-rs requests
 blocking mode. A full RTT buffer can lose encoded bytes; sequence and row counts
 help identify incomplete reports. Upstream RTT does not expose a drop count.
 USB logger never waits for queue space, drops oversized frames whole, and reports
-`usb_dropped_frames_total` for logger overflow or full queue (not end-to-end USB
-packet loss).
+`usb_dropped_frames_total` for reentrant-frame drops, logger overflow, or full
+queue (not end-to-end USB packet loss).
 
 Some overhead remains from aggregation, encoding, interrupts and host transport.
 Compare CPU_MONITOR and total loads with diagnostics disabled under identical

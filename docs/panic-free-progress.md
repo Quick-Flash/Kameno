@@ -59,9 +59,8 @@ covered, including their instantiated render/initializer closures.
 - Diagnostics: 3,097 proven, 0 failing, 773 absent from firmware.
 - 3,870 `#[no_panic]` functions overall; absent functions have no machine-code
   proof in that configuration.
-- 9 `#[panic_unproven]` functions remain: 3 async WAV-stream functions,
-  4 async task-runtime functions, generic future polling, and task-spawn failure
-  logging through the existing defmt logger (which can panic on reentrant use).
+- 8 `#[panic_unproven]` functions remain: 3 async WAV-stream functions,
+  4 async task-runtime functions, and generic future polling.
 
 All four `supren-math` primitives (`sqrt`, `floor`, `trunc`, `mul_add`) are
 proven in both configurations. Their policy markers return function bodies
@@ -285,8 +284,10 @@ because state machines await external readers and contain resume traps.
 always-inlined synchronous helper, so its arithmetic, task lookup, per-core
 aggregation, and diagnostic accumulation get machine-code proof independently
 of the async reporting loop. Four async functions and generic future polling
-retain explicit proof limits. Cold task-spawn failure logging also remains
-unproven because the firmware's defmt logger can panic on reentrant acquisition.
+retain explicit proof limits. Task-pool spawn failures increment an atomic count
+without calling the generic defmt logger, which remains unproven in the RTT
+firmware configuration. USB transport discards nested log frames instead of
+panicking on reentrant logger acquisition; dropped-frame diagnostics count them.
 
 Full trace registration tables now use the existing linker-table lookup fallback.
 Unmatched executor hooks and nesting beyond four tracked frames leave tracked
