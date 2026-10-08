@@ -5,7 +5,6 @@
 //! Cryomancer gameplay state. Coordinates and tile ids follow cart source.
 
 use heapless::Vec;
-use libm::{cosf, sinf};
 use supren_no_panic::no_panic;
 
 use super::{LEVEL_COUNT, LEVELS, LevelDescriptor, data};
@@ -1918,8 +1917,8 @@ impl CryomancerGame {
         };
         let angle = (self.frame % 60) as f32 / 60.0 * core::f32::consts::TAU;
         p.circfill(
-            117 + (sinf(angle) * 5.0) as i32,
-            120 - boss_level * 17 / 10 + (cosf(angle) * 2.0) as i32,
+            117 + (supren_math::sin(angle) * 5.0) as i32,
+            120 - boss_level * 17 / 10 + (supren_math::cos(angle) * 2.0) as i32,
             1 + (self.frame as i32 % 4) / 3 + boss_level % 10,
             if self.frame % 8 > 3 { 9 } else { 8 },
         );
@@ -2260,8 +2259,8 @@ impl CryomancerGame {
                 .find(|enemy| enemy.kind == EnemyType::Boss && enemy.state != EnemyState::Dead)
             {
                 let angle = (self.frame % 60) as f32 / 60.0 * core::f32::consts::TAU;
-                let wobble_x = (sinf(angle) * 0.5) as i32;
-                let wobble_y = (cosf(angle) * 2.0) as i32;
+                let wobble_x = (supren_math::sin(angle) * 0.5) as i32;
+                let wobble_y = (supren_math::cos(angle) * 2.0) as i32;
                 let boss_x = self.level_offset_x() + boss.px as i32 / 10 + wobble_x;
                 let boss_y = self.level_offset_y() + boss.py as i32 / 10 + wobble_y - 3;
                 p.spr(

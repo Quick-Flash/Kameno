@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 heapless = { workspace = true }
 cobs = { version = "0.2", default-features = false }
+supren-no-panic = { path = "../supren-no-panic" }
 
 # Re-export the Protocol derive macro (lives in the unified macros crate)
 supren-settings-macros = { path = "../supren-settings-macros" }

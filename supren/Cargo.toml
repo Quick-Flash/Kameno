@@ -13,6 +13,7 @@ diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode"]
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }
+supren-no-panic = { path = "crates/supren-no-panic" }
 supren-games = { path = "crates/games" }
 supren-render = { path = "crates/render-engine" }
 supren-protocol = { path = "crates/supren-protocol" }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::messages::{CalibrationTarget, MessageType, Request};
+use supren_no_panic::no_panic;
 
 #[cfg(test)]
 mod tests {
@@ -225,6 +226,7 @@ pub const VALUE_CHUNK_MAX_ITEMS: usize = 16;
 pub const VALUE_CHUNK_MAX_SIZE: usize = 1 + VALUE_CHUNK_MAX_ITEMS * 11;
 
 /// Decode request from frame payload
+#[no_panic]
 pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
     let msg_type = MessageType::from_u8(msg_type)?;
 
@@ -319,39 +321,23 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         MessageType::ResetAllReq => Some(Request::ResetAll),
         MessageType::GetTaskStatsReq => Some(Request::GetTaskStats),
         MessageType::SetMultipleReq => {
-            if payload.is_empty() {
-                return None;
-            }
-
-            let count = payload[0];
+            let (&count, rest) = payload.split_first()?;
             if count == 0 || count > 16 {
                 return None;
             }
 
+            // Each item is 11 bytes: 2 id + 1 len + 8 value (always 8 on the wire).
+            let (chunks, _) = rest.as_chunks::<11>();
+            let wanted = chunks.get(..count as usize)?;
             let mut items = [(0u16, 0u8, [0u8; 8]); 16];
-            let mut offset = 1;
-
-            for i in 0..count as usize {
-                // Need at least 11 bytes per item (2 id + 1 len + 8 value)
-                if offset + 11 > payload.len() {
-                    return None;
-                }
-
-                // Parse ID (u16 LE)
-                let id = u16::from_le_bytes([payload[offset], payload[offset + 1]]);
-
-                // Parse length
-                let len = payload[offset + 2];
+            for (slot, item) in items.iter_mut().zip(wanted) {
+                let len = item[2];
                 if len > 8 {
                     return None; // Invalid length
                 }
-
-                // Parse value (always 8 bytes in wire format)
                 let mut value = [0u8; 8];
-                value.copy_from_slice(&payload[offset + 3..offset + 11]);
-
-                items[i] = (id, len, value);
-                offset += 11;
+                value.copy_from_slice(&item[3..11]);
+                *slot = (u16::from_le_bytes([item[0], item[1]]), len, value);
             }
 
             Some(Request::SetMultiple { count, items })
@@ -442,6 +428,7 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
 }
 
 /// Encode HELLO_RESP
+#[no_panic]
 pub fn encode_hello_resp(
     device_id: u32,
     fw_version: u32,
@@ -457,6 +444,7 @@ pub fn encode_hello_resp(
 /// Encode a group name as a GroupInfo payload.
 ///
 /// Wire format: [entity_group: u8, name_len: u8, name: N bytes]
+#[no_panic]
 pub fn encode_group_info(entity_group: u8, name: &str, buf: &mut [u8]) -> usize {
     let name_bytes = name.as_bytes();
     let name_len = name_bytes.len().min(63);
@@ -466,6 +454,28 @@ pub fn encode_group_info(entity_group: u8, name: &str, buf: &mut [u8]) -> usize 
     2 + name_len
 }
 
+/// Appends bytes to a buffer, failing instead of panicking when it is full.
+struct Out<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl Out<'_> {
+    #[no_panic]
+    fn put(&mut self, bytes: &[u8]) -> Option<()> {
+        let end = self.len + bytes.len();
+        self.buf.get_mut(self.len..end)?.copy_from_slice(bytes);
+        self.len = end;
+        Some(())
+    }
+}
+
+/// At most `max` leading bytes of `bytes`.
+#[no_panic]
+fn prefix(bytes: &[u8], max: usize) -> &[u8] {
+    bytes.get(..max).unwrap_or(bytes)
+}
+
 /// Encode a SettingDescriptor as an EntityInfo payload.
 ///
 /// Wire format:
@@ -473,53 +483,42 @@ pub fn encode_group_info(entity_group: u8, name: &str, buf: &mut [u8]) -> usize 
 ///   followed by variant block if Enum:
 ///   [variant_count:1]([value:1][name_len:1][name:N])...
 ///
-/// Returns bytes written. Caller must ensure buf is large enough (128+ bytes recommended).
+/// Returns bytes written, or 0 if `buf` is too small (`ENTITY_INFO_MAX_SIZE` always fits).
+#[no_panic]
 pub fn encode_entity_info(desc: &crate::entity::SettingDescriptor, buf: &mut [u8]) -> usize {
-    let mut off = 0;
+    let mut out = Out { buf, len: 0 };
+    write_entity_info(desc, &mut out).map_or(0, |()| out.len)
+}
 
-    buf[off..off + 2].copy_from_slice(&desc.id.to_le_bytes());
-    off += 2;
-    buf[off] = desc.flags;
-    off += 1;
-    buf[off] = desc.entity_group;
-    off += 1;
-    buf[off..off + 2].copy_from_slice(&desc.field_offset.to_le_bytes());
-    off += 2;
-    buf[off..off + 16].copy_from_slice(&desc.constraints);
-    off += 16;
+#[no_panic]
+fn write_entity_info(desc: &crate::entity::SettingDescriptor, out: &mut Out) -> Option<()> {
+    out.put(&desc.id.to_le_bytes())?;
+    out.put(&[desc.flags, desc.entity_group])?;
+    out.put(&desc.field_offset.to_le_bytes())?;
+    out.put(&desc.constraints)?;
 
     // Name (length-prefixed)
-    let name = desc.name.as_bytes();
-    let name_len = name.len().min(63);
-    buf[off] = name_len as u8;
-    off += 1;
-    buf[off..off + name_len].copy_from_slice(&name[..name_len]);
-    off += name_len;
+    let name = prefix(desc.name.as_bytes(), 63);
+    out.put(&[name.len() as u8])?;
+    out.put(name)?;
 
     // Enum variant block
     if let Some(variants) = desc.enum_variants {
-        let count = variants.len().min(32);
-        buf[off] = count as u8;
-        off += 1;
-        for v in &variants[..count] {
-            buf[off] = v.value;
-            off += 1;
-            let vname = v.name.as_bytes();
-            let vname_len = vname.len().min(31);
-            buf[off] = vname_len as u8;
-            off += 1;
-            buf[off..off + vname_len].copy_from_slice(&vname[..vname_len]);
-            off += vname_len;
+        let variants = variants.get(..32).unwrap_or(variants);
+        out.put(&[variants.len() as u8])?;
+        for v in variants {
+            let vname = prefix(v.name.as_bytes(), 31);
+            out.put(&[v.value, vname.len() as u8])?;
+            out.put(vname)?;
         }
     } else {
-        buf[off] = 0;
-        off += 1; // 0 variants
+        out.put(&[0])?; // 0 variants
     }
-
-    off
+    Some(())
 }
 
 /// Encode GET_RESP or READ_RESP
+#[no_panic]
 pub fn encode_value_resp(id: u16, value: &[u8], buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&id.to_le_bytes());
     let len = value.len().min(buf.len() - 2);
@@ -528,6 +527,7 @@ pub fn encode_value_resp(id: u16, value: &[u8], buf: &mut [u8]) -> usize {
 }
 
 /// Encode SET_RESP — status byte is always 0 (errors are sent as Error frames instead).
+#[no_panic]
 pub fn encode_set_resp(id: u16, buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&id.to_le_bytes());
     buf[2] = 0;
@@ -535,6 +535,7 @@ pub fn encode_set_resp(id: u16, buf: &mut [u8]) -> usize {
 }
 
 /// Encode SET_MULTIPLE_RESP
+#[no_panic]
 pub fn encode_set_multiple_resp(
     success_count: u8,
     failed_count: u8,
@@ -547,11 +548,16 @@ pub fn encode_set_multiple_resp(
     4
 }
 
+/// Size of an ERROR payload: code, then an optional `u16` id.
+pub const ERROR_MAX_SIZE: usize = 3;
+
 /// Encode ERROR
-pub fn encode_error(code: u8, id: Option<u16>, buf: &mut [u8]) -> usize {
-    buf[0] = code;
+#[no_panic]
+pub fn encode_error(code: u8, id: Option<u16>, buf: &mut [u8; ERROR_MAX_SIZE]) -> usize {
+    let [code_byte, id_lo, id_hi] = buf;
+    *code_byte = code;
     if let Some(id) = id {
-        buf[1..3].copy_from_slice(&id.to_le_bytes());
+        [*id_lo, *id_hi] = id.to_le_bytes();
         3
     } else {
         1
@@ -561,6 +567,7 @@ pub fn encode_error(code: u8, id: Option<u16>, buf: &mut [u8]) -> usize {
 /// Encode VALUE_CHUNK (bulk get response).
 /// Format: [count:u8, (id:u16, len:u8, value[8]:u8)...]
 /// The typed buffer guarantees it can always hold up to `VALUE_CHUNK_MAX_ITEMS` items.
+#[no_panic]
 pub fn encode_value_chunk(values: &[(u16, &[u8])], buf: &mut [u8; VALUE_CHUNK_MAX_SIZE]) -> usize {
     if values.is_empty() {
         return 0;
@@ -580,34 +587,40 @@ pub fn encode_value_chunk(values: &[(u16, &[u8])], buf: &mut [u8; VALUE_CHUNK_MA
 }
 
 /// Encode RESET_ALL_RESP: [status:1]  (0 = ok)
+#[no_panic]
 pub fn encode_reset_all_resp(status: u8, buf: &mut [u8]) -> usize {
     buf[0] = status;
     1
 }
 
+#[no_panic]
 pub fn encode_enter_mass_storage_resp(status: u8, buf: &mut [u8]) -> usize {
     buf[0] = status;
     1
 }
 
+#[no_panic]
 pub fn encode_exit_mass_storage_resp(status: u8, buf: &mut [u8]) -> usize {
     buf[0] = status;
     1
 }
 
 /// Encode SYNC_RESP: [queue_len:1]
+#[no_panic]
 pub fn encode_sync_resp(queue_len: u8, buf: &mut [u8]) -> usize {
     buf[0] = queue_len;
     1
 }
 
 /// Encode GET_ALL_DONE
+#[no_panic]
 pub fn encode_get_all_done(total_count: u16, buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&total_count.to_le_bytes());
     2
 }
 
 /// Encode SUB_RESP: [id:2][status:1]
+#[no_panic]
 pub fn encode_sub_resp(id: u16, status: u8, buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&id.to_le_bytes());
     buf[2] = status;
@@ -615,6 +628,7 @@ pub fn encode_sub_resp(id: u16, status: u8, buf: &mut [u8]) -> usize {
 }
 
 /// Encode LIST_SUBS_RESP: [count:1, (id:u16, rate_hz:u16)...]
+#[no_panic]
 pub fn encode_list_subs_resp(subs: &[(u16, u16)], buf: &mut [u8]) -> usize {
     let count = subs.len().min(16);
     buf[0] = count as u8;
@@ -629,6 +643,7 @@ pub fn encode_list_subs_resp(subs: &[(u16, u16)], buf: &mut [u8]) -> usize {
 
 /// Encode EVENT: [id:2][len:1][value:N]
 /// The typed buffer guarantees the 11-byte capacity needed for a full event.
+#[no_panic]
 pub fn encode_event(id: u16, value: &[u8], buf: &mut [u8; EVENT_MAX_SIZE]) -> usize {
     buf[0..2].copy_from_slice(&id.to_le_bytes());
     let len = value.len().min(8);
@@ -643,6 +658,7 @@ pub const TASK_STAT_FRAME_MAX_SIZE: usize = 87;
 /// Encode TASK_STAT_FRAME:
 /// [index:1][core:1][cpu_x10:4LE][run_count:4LE][missed:4LE][max_late:4LE]
 /// [max_poll:4LE][name_len:1][name:N]
+#[no_panic]
 pub fn encode_task_stat_frame(
     index: u8,
     core: u8,
@@ -672,6 +688,7 @@ pub fn encode_task_stat_frame(
 pub const FILE_ENTRY_MAX_SIZE: usize = 2 + 1 + 4 + 1 + crate::file_ops::FILE_NAME_MAX_LEN;
 
 /// Encode FILE_ENTRY: [index:u16LE][is_dir:u8][size:u32LE][name_len:u8][name:N]
+#[no_panic]
 pub fn encode_file_entry(index: u16, is_dir: bool, size: u32, name: &str, buf: &mut [u8]) -> usize {
     buf[0..2].copy_from_slice(&index.to_le_bytes());
     buf[2] = is_dir as u8;
@@ -684,6 +701,7 @@ pub fn encode_file_entry(index: u16, is_dir: bool, size: u32, name: &str, buf: &
 }
 
 /// Encode FILE_LIST_DONE: [total_returned:u16LE][has_more:u8][next_start_index:u16LE]
+#[no_panic]
 pub fn encode_file_list_done(
     total_returned: u16,
     has_more: bool,
@@ -697,6 +715,7 @@ pub fn encode_file_list_done(
 }
 
 /// Encode FILE_DELETE_RESP/FILE_MKDIR_RESP/FILE_RENAME_RESP, all just [status:u8].
+#[no_panic]
 pub fn encode_file_status_resp(status: u8, buf: &mut [u8]) -> usize {
     buf[0] = status;
     1

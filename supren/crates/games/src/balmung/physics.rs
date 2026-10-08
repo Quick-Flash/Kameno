@@ -8,7 +8,6 @@
 //! (phase 5's port of `Projectile.Update`, balmung.lua:396-399), which
 //! isn't a `Mob` at all.
 
-use libm::floorf;
 use supren_no_panic::no_panic;
 
 /// Whether any tile the `w`×`h` box at `(x, y)` (top-left corner, same
@@ -23,10 +22,10 @@ pub fn box_solid(
     h: f32,
     climb: bool,
 ) -> bool {
-    let l = floorf(x / 8.0) as i32;
-    let r = floorf((x + w) / 8.0) as i32;
-    let u = floorf(y / 8.0) as i32;
-    let d = floorf((y + h) / 8.0) as i32;
+    let l = supren_math::floor(x / 8.0) as i32;
+    let r = supren_math::floor((x + w) / 8.0) as i32;
+    let u = supren_math::floor(y / 8.0) as i32;
+    let d = supren_math::floor((y + h) / 8.0) as i32;
     for i in l..=r {
         for j in u..=d {
             let tile = mget(i, j);

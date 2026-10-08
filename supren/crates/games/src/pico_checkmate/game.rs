@@ -653,8 +653,8 @@ impl CheckmateGame {
                 };
                 animation.x = animation.fx + (animation.dx - animation.fx) * t;
                 animation.y = animation.fy + (animation.dy - animation.fy) * t;
-                animation.j =
-                    libm::sinf(animation.t * core::f32::consts::PI / 2.0) * animation.max_jump;
+                animation.j = supren_math::sin(animation.t * core::f32::consts::PI / 2.0)
+                    * animation.max_jump;
             } else {
                 finished += 1;
             }

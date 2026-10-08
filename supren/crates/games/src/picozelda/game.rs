@@ -811,16 +811,16 @@ impl PicoZeldaGame {
     /// in the current room.
     #[no_panic]
     pub fn spcheck(&self, x: f32, y: f32) -> i32 {
-        let tx = libm::floorf(x / 8.0) as i32 + self.mapx;
-        let ty = libm::floorf(y / 8.0) as i32 + self.mapy;
+        let tx = supren_math::floor(x / 8.0) as i32 + self.mapx;
+        let ty = supren_math::floor(y / 8.0) as i32 + self.mapy;
         self.mget(tx, ty)
     }
 
     /// `setat(x, y, val)` — overwrite the tile under pixel position `(x,y)`.
     #[no_panic]
     pub fn setat(&mut self, x: f32, y: f32, val: i32) {
-        let tx = libm::floorf(x / 8.0) as i32 + self.mapx;
-        let ty = libm::floorf(y / 8.0) as i32 + self.mapy;
+        let tx = supren_math::floor(x / 8.0) as i32 + self.mapx;
+        let ty = supren_math::floor(y / 8.0) as i32 + self.mapy;
         self.mset(tx, ty, val);
     }
 

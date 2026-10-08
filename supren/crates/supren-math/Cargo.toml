@@ -6,3 +6,7 @@ edition.workspace = true
 
 [dependencies]
 supren-no-panic = { path = "../supren-no-panic" }
+
+[dev-dependencies]
+# Reference implementation for the accuracy tests only.
+libm = "0.2"

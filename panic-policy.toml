@@ -18,4 +18,8 @@
 "supren/crates/render-engine/src" = "checked"
 "supren/crates/games/src" = "checked"
 "supren/crates/supren-math/src" = "checked"
+"supren/crates/supren-protocol/src" = "checked"
 "supren/crates/task-runtime/src" = "checked"
+"supren/src/protocol_handler.rs" = "checked"
+"supren/src/board_settings.rs" = "checked"
+"supren/crates/supren-core/src/settings.rs" = "checked"

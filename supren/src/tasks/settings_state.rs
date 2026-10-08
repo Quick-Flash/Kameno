@@ -3,23 +3,38 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Owned snapshots with serialized asynchronous writers.
-use core::cell::RefCell;
-use embassy_sync::blocking_mutex::{Mutex as BlockingMutex, raw::CriticalSectionRawMutex};
+use core::cell::UnsafeCell;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::{Mutex, MutexGuard};
 
+/// A value behind a critical section (cross-core on the RP2350) that readers
+/// borrow briefly and one serialized writer replaces whole.
+///
+/// This is an `UnsafeCell` rather than a `RefCell` so `read` has no borrow
+/// check that could panic. The aliasing rule the `RefCell` enforced at run time
+/// holds by construction: the value is only touched inside a critical section,
+/// `read`'s closure gets a shared reference that cannot outlive it, and the only
+/// writer is [`Mutation::replace`], which needs the writer lock. A `read` closure
+/// that called `replace` would alias, so closures passed to `read` must only
+/// project fields out of the value (every caller does).
 pub struct SettingsState<T> {
-    value: BlockingMutex<CriticalSectionRawMutex, RefCell<T>>,
+    value: critical_section::Mutex<UnsafeCell<T>>,
     writer: Mutex<CriticalSectionRawMutex, ()>,
 }
 impl<T> SettingsState<T> {
     pub const fn new(value: T) -> Self {
         Self {
-            value: BlockingMutex::new(RefCell::new(value)),
+            value: critical_section::Mutex::new(UnsafeCell::new(value)),
             writer: Mutex::new(()),
         }
     }
     pub fn read<R>(&self, read: impl FnOnce(&T) -> R) -> R {
-        self.value.lock(|value| read(&value.borrow()))
+        critical_section::with(|cs| {
+            // SAFETY: inside the critical section nothing else can access the
+            // cell, and the only writer (`Mutation::replace`) is not called by
+            // projection closures (see the type's doc comment).
+            read(unsafe { &*self.value.borrow(cs).get() })
+        })
     }
     pub async fn lock(&self) -> Mutation<'_, T> {
         Mutation {
@@ -34,7 +49,11 @@ pub struct Mutation<'a, T> {
 }
 impl<T> Mutation<'_, T> {
     pub fn replace(&self, value: T) {
-        self.state.value.lock(|cell| *cell.borrow_mut() = value);
+        critical_section::with(|cs| {
+            // SAFETY: inside the critical section, and no `read` closure is
+            // running (they only project fields; see the type's doc comment).
+            unsafe { *self.state.value.borrow(cs).get() = value };
+        });
     }
 }
 

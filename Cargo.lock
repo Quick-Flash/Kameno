@@ -7098,6 +7098,7 @@ dependencies = [
  "static_cell",
  "supren-core",
  "supren-games",
+ "supren-no-panic",
  "supren-protocol",
  "supren-render",
  "supren-settings-macros",
@@ -7156,7 +7157,6 @@ dependencies = [
  "embassy-time",
  "embedded-graphics",
  "heapless 0.9.3",
- "libm",
  "multi-mono-font",
  "postcard",
  "serde",
@@ -7197,6 +7197,7 @@ dependencies = [
 name = "supren-math"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "supren-no-panic",
 ]
 
@@ -7210,6 +7211,7 @@ version = "0.1.0"
 dependencies = [
  "cobs 0.2.3",
  "heapless 0.9.3",
+ "supren-no-panic",
  "supren-settings-macros",
 ]
 

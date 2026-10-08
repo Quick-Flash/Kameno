@@ -180,7 +180,10 @@ fn des_tile(game: &mut BloodMoonGame, e: &Entity) {
         // behavior) — a plain `as i32` truncation gives the wrong tile
         // for negative sub-pixel offsets (e.g. a sword's `b_lef=-1` near
         // a room's negative-x edge), same class of bug `apply_col` had.
-        let (tx, ty) = (libm::floorf(px / 8.0) as i32, libm::floorf(py / 8.0) as i32);
+        let (tx, ty) = (
+            supren_math::floor(px / 8.0) as i32,
+            supren_math::floor(py / 8.0) as i32,
+        );
         if game.fget_at(tx, ty, 4) {
             game.mset(tx, ty, 1);
             game.pending_sfx = Some(5);
@@ -818,7 +821,7 @@ pub fn update_pickup(game: &mut BloodMoonGame, idx: usize) -> (bool, PickupResul
             }
         }
     }
-    e.z = 2.0 + libm::sinf(e.s_time) * 2.0;
+    e.z = 2.0 + supren_math::sin(e.s_time) * 2.0;
     e.s_time += 0.01;
     if let Some(slot) = game.entities.get_mut(idx) {
         *slot = e;

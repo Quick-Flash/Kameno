@@ -13,6 +13,7 @@ pub mod backend;
 mod tests;
 
 use crate::ProtocolSettings;
+use supren_no_panic::no_panic;
 
 /// Error types for storage operations
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,36 +76,53 @@ pub trait StorageEntity: ProtocolSettings + Clone + Sized + 'static {
     const INSTANCE_COUNT: usize = 1;
 }
 
+/// Storage key returned by [`entity_key`] for an invalid instance index.
+pub const INVALID_KEY: u16 = u16::MAX;
+
 /// Calculate the storage key for a given entity and optional instance.
 ///
-/// # Panics
-/// Panics if instance index is out of bounds for instanced entities.
+/// An instance index that is missing for an instanced entity, out of bounds, or
+/// given for a non-instanced entity returns [`INVALID_KEY`] in release builds
+/// (debug builds and tests panic), so a caller bug reads and writes a scratch
+/// slot and cannot overwrite another entity's data.
 #[inline]
+#[no_panic]
 pub fn entity_key<T: StorageEntity>(instance: Option<usize>) -> u16 {
-    if T::IS_INSTANCED {
-        let idx = instance.expect("Instance index required for instanced entity");
-        if idx >= T::INSTANCE_COUNT {
-            panic!(
+    match instance {
+        Some(idx) if T::IS_INSTANCED && idx < T::INSTANCE_COUNT => T::STORAGE_KEY + idx as u16,
+        None if !T::IS_INSTANCED => T::STORAGE_KEY,
+        Some(idx) if T::IS_INSTANCED => {
+            debug_assert!(
+                false,
                 "Instance index {} out of bounds for {} (max: {})",
                 idx,
                 core::any::type_name::<T>(),
                 T::INSTANCE_COUNT
             );
+            INVALID_KEY
         }
-        T::STORAGE_KEY + idx as u16
-    } else {
-        if instance.is_some() {
-            panic!(
+        None => {
+            debug_assert!(
+                false,
+                "Instance index required for instanced entity {}",
+                core::any::type_name::<T>()
+            );
+            INVALID_KEY
+        }
+        Some(_) => {
+            debug_assert!(
+                false,
                 "Instance index provided for non-instanced entity {}",
                 core::any::type_name::<T>()
             );
+            INVALID_KEY
         }
-        T::STORAGE_KEY
     }
 }
 
 /// Validate instance index for an entity.
 #[inline]
+#[no_panic]
 pub fn validate_instance<T: StorageEntity>(instance: Option<usize>) -> StorageResult<()> {
     if T::IS_INSTANCED {
         let idx = instance.ok_or(StorageError::InvalidInstance)?;

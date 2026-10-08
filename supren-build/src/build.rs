@@ -157,18 +157,6 @@ where
 /// raised from defmt-rtt's 1 KB default because diagnostics builds use
 /// non-blocking RTT, which drops (and can corrupt) output once a full DIAG
 /// group outpaces the host's reads.
-/// Extra cargo args for the `no-panic` analysis builds. rustc merges functions
-/// with identical machine code and deletes the duplicates' debug info, so a
-/// `#[no_panic]` function identical to a panicking one would vanish from the
-/// analysis instead of failing it. `--config` appends to the target rustflags
-/// from `.cargo/config.toml`, keeping the linker arguments. Spell the key
-/// unquoted, as in `.cargo/config.toml`: cargo treats `target."triple"` as a
-/// different table and drops one of the two sets of flags.
-const NO_MERGE_ARGS: &[&str] = &[
-    "--config",
-    r#"target.thumbv8m.main-none-eabihf.rustflags=["-Zmerge-functions=disabled"]"#,
-];
-
 const DEFMT_ENV: &[(&str, &str)] = &[("DEFMT_LOG", "info"), ("DEFMT_RTT_BUFFER_SIZE", "8192")];
 
 fn diagnostics_enabled() -> bool {
@@ -266,9 +254,7 @@ pub fn build_panic_check_elf(
             &features,
             "--profile",
             "panic-check",
-        ]
-        .into_iter()
-        .chain(NO_MERGE_ARGS.iter().copied()),
+        ],
         project_root,
         env_vars,
     )?;
@@ -481,7 +467,6 @@ pub fn build_panic_check_diagnostics_elf(
         "--profile".to_string(),
         "panic-check-diagnostics".to_string(),
     ]);
-    build_args.extend(NO_MERGE_ARGS.iter().map(|arg| arg.to_string()));
     run_command_quiet("cargo", build_args, project_root, DEFMT_ENV)?;
     Ok(project_root
         .join("target")

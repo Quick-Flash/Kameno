@@ -123,7 +123,7 @@ impl ScoreVoice {
             match command {
                 0x90 | 0x91 => {
                     let note = self.take();
-                    let hz = 440.0 * libm::powf(2.0, (note as f32 - 69.0) / 12.0);
+                    let hz = 440.0 * supren_math::exp2((note as f32 - 69.0) / 12.0);
                     self.step[(command & 1) as usize] = (hz * (4_294_967_296.0 / 44_100.0)) as u32;
                 }
                 0x80 | 0x81 => self.step[(command & 1) as usize] = 0,

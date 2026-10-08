@@ -461,8 +461,8 @@ fn draw_entity(
             // sspr(117,30,11,1, x-4.5, y+4.5, 11, 100) — stretch 1px tall to 100px.
             // PICO-8 floors fractional sspr coords; plain `as i32` truncates
             // toward zero instead, which was off by a pixel here.
-            let dx = libm::floorf(x - 4.5) as i32;
-            let dy = libm::floorf(y + 4.5) as i32;
+            let dx = supren_math::floor(x - 4.5) as i32;
+            let dy = supren_math::floor(y + 4.5) as i32;
             for row in 0..100 {
                 p8.sspr(117, 30, 11, 1, dx, dy + row, 11, 1, false, false);
             }
@@ -755,8 +755,8 @@ fn draw_boss(
         // Source: `line(x,y+7,x,60,14)` — no sub-pixel offset on x, +7 not
         // +7.5 on y.
         if default_counter % 2 > 0 {
-            let xi = libm::floorf(x) as i32;
-            let yi = libm::floorf(y + 7.0) as i32;
+            let xi = supren_math::floor(x) as i32;
+            let yi = supren_math::floor(y + 7.0) as i32;
             p8.line(xi, yi, xi, 60, 14);
         }
     }

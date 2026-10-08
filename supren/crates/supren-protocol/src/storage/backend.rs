@@ -11,6 +11,7 @@
 #[cfg(test)]
 use super::StorageError;
 use super::StorageResult;
+use supren_no_panic::no_panic;
 
 /// Trait for storage backend implementations.
 ///
@@ -48,6 +49,7 @@ pub trait StorageBackend {
     fn load(&mut self, key: u16, buffer: &mut [u8]) -> StorageResult<Option<usize>>;
 
     /// Clear all stored data (optional, for testing).
+    #[no_panic]
     fn clear(&mut self) -> StorageResult<()> {
         Ok(())
     }

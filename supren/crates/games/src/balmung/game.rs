@@ -537,8 +537,8 @@ impl GameSession {
     /// changes again.
     #[no_panic]
     fn spawn_mobs(&mut self, tic: &mut impl Tic80) {
-        let cx = libm::floorf(self.camera.real_x / 8.0) as i32;
-        let cy = libm::floorf(self.camera.real_y / 8.0) as i32;
+        let cx = supren_math::floor(self.camera.real_x / 8.0) as i32;
+        let cy = supren_math::floor(self.camera.real_y / 8.0) as i32;
         for i in (cx - 5)..=(cx + 35) {
             for j in (cy - 5)..=(cy + 27) {
                 let tile = tic.mget(i, j) as u8;
@@ -1418,8 +1418,8 @@ impl GameSession {
     fn draw_game(&mut self, tic: &mut impl Tic80, bg_rows: (i32, i32)) -> (i32, i32) {
         let tile_clear_t0 = embassy_time::Instant::now();
 
-        let cam_tx = libm::floorf(self.camera.x / 8.0) as i32;
-        let cam_ty = libm::floorf(self.camera.y / 8.0) as i32;
+        let cam_tx = supren_math::floor(self.camera.x / 8.0) as i32;
+        let cam_ty = supren_math::floor(self.camera.y / 8.0) as i32;
         let sx0 = 8 * cam_tx - self.camera.x as i32;
         let sy0 = 8 * cam_ty - self.camera.y as i32;
         let (strip_y0, strip_y1) = tic.visible_y_range();
@@ -1440,12 +1440,12 @@ impl GameSession {
         // than `VISIBLE_H/8`'s exact `22`, to cover the partial tile
         // straddling the bottom edge from `sy0`) — clamping both ends
         // to `0..=23` guarantees that regardless of `sy0`'s sign.
-        let row_lo = (libm::floorf((bg_rows.0 - sy0) as f32 / 8.0) as i32).clamp(0, 23);
-        let row_hi = (libm::ceilf((bg_rows.1 - sy0) as f32 / 8.0) as i32).clamp(0, 23);
+        let row_lo = (supren_math::floor((bg_rows.0 - sy0) as f32 / 8.0) as i32).clamp(0, 23);
+        let row_hi = (supren_math::ceil((bg_rows.1 - sy0) as f32 / 8.0) as i32).clamp(0, 23);
         let clear_row_lo =
-            row_lo.max((libm::floorf((strip_y0 - sy0) as f32 / 8.0) as i32).clamp(0, 23));
+            row_lo.max((supren_math::floor((strip_y0 - sy0) as f32 / 8.0) as i32).clamp(0, 23));
         let clear_row_hi =
-            row_hi.min((libm::ceilf((strip_y1 - sy0) as f32 / 8.0) as i32).clamp(0, 23));
+            row_hi.min((supren_math::ceil((strip_y1 - sy0) as f32 / 8.0) as i32).clamp(0, 23));
 
         // Selective background clear, replacing an unconditional
         // `cls(13)` over the whole canvas. `map()` below fully
@@ -1490,7 +1490,7 @@ impl GameSession {
         // this call actually chose to skip above.
         for m in self.mobs.iter() {
             if !m.delete && m.health > 0 && m.y >= world_y0 && m.y < world_y1 {
-                let sp = 390 + ((self.frame / 10 + (m.x / 2.0) as u64) % 4) as i32;
+                let sp = 390 + ((self.frame / 10 + u64::from((m.x / 2.0) as u32)) % 4) as i32;
                 self.camera
                     .sprc(tic, sp, m.x - 4.0, m.y + 3.0, 0, 1, 0, 0, 1, 1);
             }
@@ -3004,8 +3004,8 @@ mod tests {
                     scale: 1,
                 },
             );
-            let cam_tx = libm::floorf(session.camera.x / 8.0) as i32;
-            let cam_ty = libm::floorf(session.camera.y / 8.0) as i32;
+            let cam_tx = supren_math::floor(session.camera.x / 8.0) as i32;
+            let cam_ty = supren_math::floor(session.camera.y / 8.0) as i32;
             tic.cls(13);
             tic.map(
                 cam_tx,

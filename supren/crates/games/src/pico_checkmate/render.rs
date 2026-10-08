@@ -502,7 +502,7 @@ fn fill_polygon_fixed<P: Pico8>(p: &mut P, points: [i64; 8], color: i32, blend_b
 fn fill_polygon<P: Pico8>(p: &mut P, points: [f32; 8], color: i32, blend_background: bool) {
     let mut quantized = [0i32; 8];
     for (index, point) in points.iter().enumerate() {
-        quantized[index] = libm::floorf(*point) as i32;
+        quantized[index] = supren_math::floor(*point) as i32;
     }
     fill_polygon_quantized(p, quantized, color, blend_background);
 }

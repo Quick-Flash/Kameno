@@ -134,8 +134,8 @@ pub fn player_update(
         let tile = m.current_tile(tic) as u8;
         if data::is_grass(tile) {
             let (ti, tj) = (
-                libm::floorf(m.x / 8.0) as i32,
-                libm::floorf(m.y / 8.0) as i32,
+                supren_math::floor(m.x / 8.0) as i32,
+                supren_math::floor(m.y / 8.0) as i32,
             );
             spawn_effect(Effect::wither(ti as f32 * 8.0, tj as f32 * 8.0));
         }
@@ -438,10 +438,10 @@ pub fn player_attack(
         dmg
     };
 
-    let i0 = libm::floorf((x - w / 2.0) / 8.0) as i32;
-    let i1 = libm::floorf((x + w / 2.0) / 8.0) as i32;
-    let j0 = libm::floorf((y - h / 2.0) / 8.0) as i32;
-    let j1 = libm::floorf((y + h / 2.0) / 8.0) as i32;
+    let i0 = supren_math::floor((x - w / 2.0) / 8.0) as i32;
+    let i1 = supren_math::floor((x + w / 2.0) / 8.0) as i32;
+    let j0 = supren_math::floor((y - h / 2.0) / 8.0) as i32;
+    let j1 = supren_math::floor((y + h / 2.0) / 8.0) as i32;
     for i in i0..=i1 {
         for j in j0..=j1 {
             let tile = tic.mget(i, j) as u8;
@@ -452,8 +452,8 @@ pub fn player_attack(
         }
     }
     let (ptx, pty) = (
-        libm::floorf(player.x / 8.0) as i32,
-        libm::floorf(player.y / 8.0) as i32,
+        supren_math::floor(player.x / 8.0) as i32,
+        supren_math::floor(player.y / 8.0) as i32,
     );
     let ptile = tic.mget(ptx, pty) as u8;
     if data::is_grass(ptile) {
@@ -480,7 +480,7 @@ pub fn player_attack(
             m.stun = m.stun_amt.unwrap_or(25);
             cam.shake_by(5);
             spawn_effect(Effect::hit(
-                libm::floorf((m.x + x) / 2.0),
+                supren_math::floor((m.x + x) / 2.0),
                 (m.y + y) / 2.0 - 2.0,
             ));
             if m.health <= 0 {

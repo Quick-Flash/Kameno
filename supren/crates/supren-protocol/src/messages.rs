@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use supren_no_panic::no_panic;
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageType {
@@ -115,6 +117,7 @@ pub enum MessageType {
 }
 
 impl MessageType {
+    #[no_panic]
     pub fn from_u8(value: u8) -> Option<Self> {
         match value {
             0x01 => Some(Self::HelloReq),
@@ -256,6 +259,7 @@ pub enum CalibrationTarget {
 }
 
 impl CalibrationTarget {
+    #[no_panic]
     pub fn from_u8(value: u8) -> Option<Self> {
         match value {
             0 => Some(Self::Buttons),

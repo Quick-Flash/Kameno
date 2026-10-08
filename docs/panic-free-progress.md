@@ -4,11 +4,18 @@ Last updated 2026-10-08.
 
 ## Build note
 
-`.cargo/config.toml` must spell the target table unquoted,
-`[target.thumbv8m.main-none-eabihf]`, and `NO_MERGE_ARGS` in
-`supren-build/src/build.rs` must match. With `[target."thumbv8m.main-none-eabihf"]`
-cargo dropped the linker-script rustflags and every firmware build failed to link
-(`undefined symbol: __sidata`, `__bi_entries_start`).
+`-Zmerge-functions=disabled` for the `no-panic` builds now lives in
+`[profile.panic-check]` in the root `Cargo.toml` (nightly `profile-rustflags`;
+`panic-check-diagnostics` inherits it). It used to be a
+`--config target.thumbv8m.main-none-eabihf.rustflags=...` argument whose key had
+to be spelled exactly like the table in `.cargo/config.toml`, and that spelling
+(quoted or not) differed between machines. Spelled wrong it silently dropped
+either this flag or the linker-script flags.
+
+`.cargo/config.toml` still carries the linker-script rustflags under
+`[target."thumbv8m.main-none-eabihf"]`. On the Windows PC the quoted form links and
+the unquoted form fails (`undefined symbol: __sidata`, `__bi_entries_start`); an
+earlier note says the reverse on the other machine. Not investigated further.
 
 `llvm-objdump` must be on PATH for the stack report in `cargo xtask build-release`
 (rustup's `llvm-tools` component; it lives under the toolchain's `lib/rustlib/*/bin`).
@@ -330,3 +337,138 @@ through conditional branches into completed inlined functions. Regression tests
 and a rebuilt compiler-generated panic fixture cover both. Task-runtime tests
 cover normal accounting, unmatched hooks, excess nesting, a full registration
 table, invalid indices, loop rates, deadline slack, and tick overflow.
+
+## Settings macros (2026-10-08, uncommitted)
+
+The scanner ignores macro invocations, so functions that `define_settings!` and
+`extend_registry!` generate (`dispatch_get`, `dispatch_get_default`,
+`apply_*_setting`, `serialize_core_entity_default`, the setters) cannot be
+annotated. They are proven only through annotated callers. Added to
+`panic-policy.toml`: `supren/src/protocol_handler.rs`, `supren/src/board_settings.rs`
+and `supren-core/src/settings.rs`. `supren` gained a `supren-no-panic` dependency.
+
+Result: the synchronous protocol-handler functions (`hello_info`, `descriptors`,
+`group_names`, `get_default`, `can_subscribe`, `storage_err_to_code`, ...) prove clean
+in both configurations, which covers `dispatch_get_default`, `all_setting_descriptors`
+and the descriptor tables. The async ones (`set`, `set_multiple`, `sync`, `reset_all`,
+`set_instance`, `send_*`) are `panic_unproven` (async state machines). `SuprenApp::get`
+is `panic_unproven`: `SettingsState::read` borrows a `RefCell`, whose borrow can
+panic on re-entry in the diagnostics build only (release proves clean).
+
+Not covered: the generated async `update_and_queue_*`, `set_active_*` and batch
+dispatchers, which cannot be proven for the same reason.
+
+## This PC's toolchain (2026-10-08)
+
+On a PC with `rustc 1.101.0-nightly (c36f14571 2026-10-01)` the untouched HEAD fails
+`cargo xtask no-panic` with 214 failing functions (shipping and diagnostics), almost
+all callers of `libm::sinf`/`cosf` (they use soft-double `__aeabi_dmul`/`dadd` and
+`rem_pio2f`) plus Celeste/Hot Wax/Fissure callers. The same tree passes on the other
+PC, so it is a toolchain difference, not a code regression. Compare `rustc -V`
+between the two PCs before chasing it. The settings-macros experiment adds no
+failures on top of that baseline.
+
+## libm replaced by supren-math (2026-10-08, uncommitted)
+
+On this PC's nightly the only remaining prover failures were callers of
+`libm::sinf`/`cosf` (libm does them in `f64`; the FPU is single precision, so every
+call pulled in soft-double routines and `rem_pio2f`). `supren-math` now provides every
+libm function the games used, `f32` only and panic-free, and `supren-games` no longer
+depends on libm (`supren-math` keeps it as a dev-dependency for accuracy tests):
+
+- FPU instructions: `sqrt`, `floor`, `ceil`, `trunc`, `round`, `abs`, `min`, `max`, `mul_add`.
+- Stubs to replace with the tuned versions behind the same signatures: `sin`, `cos`
+  (Cody-Waite reduction + degree-11 polynomial, tested within 3e-6 of libm over
+  +-100 rad), `atan`/`atan2` (A&S 4.4.49, about 1e-5), `exp2` (replaces
+  `powf(2.0, x)` in `ardynia/audio.rs`; relative error under 1e-6).
+- `fmodf` is gone from production already; one balmung test uses the host `%`.
+
+After this: `cargo xtask no-panic` passes on this PC, 3,103 proven / 0 failing in
+shipping, 3,117 / 0 in diagnostics. All 1,660 games tests pass with the new math.
+Next: swap in the tuned sin/cos/atan, and re-check flash size and pixel hashes.
+
+## Fixed on this PC (2026-10-08, uncommitted)
+
+Of the 214 failures, the roots that were not libm:
+- `hot_wax/fire.rs` `LightMask::set_span` indexed a bit array per column; it now sets
+  each of a row's two 32-bit words with a mask (fewer operations, no index).
+- `celeste/objects.rs` `player_spawn_init` called `p8.sfx(4)` through `dyn Pico8`
+  inside `init_object`, an indirect call the prover cannot follow. The sound now plays
+  from `player_spawn_update`'s first frame (flagged by `delay == 1`), where the call is
+  devirtualized; up to one frame later than before. `init_object`/`obj_type_init` no
+  longer take `p8`.
+- `balmung/game.rs` `(m.x / 2.0) as u64` became `as u32` then widened: the `u64`
+  cast was a soft `__aeabi_f2ulz` libcall.
+
+Also `balmung::mob::handle_mob_collisions` indexed `mobs[self_index]` three times; it
+now uses `get`/`get_mut`. With libm gone nothing is left failing here.
+
+## Removing the guards the no-panic work added (2026-10-08, uncommitted)
+
+The prover reports 0 `panic_unproven` in `games/src`; what is left is the cost of the
+checks themselves. Sizes below are `.text` of the games crate in the `panic-check` build
+(relative numbers only, not release).
+
+- `fissure_blade::EntityPool` stores `MaybeUninit<Entity>` plus `len` (invariant: `slots[..len]`
+  initialized, entities only appended). `get`/`get_mut` are one slice `.get()`, iterators are
+  plain slice loops, `reset`/`init` just set `len = 0`. fissure_blade -5.5 KB.
+- `arduventure::Framebuffer` blits work a sprite byte at a time (one or two page updates)
+  instead of eight `set_pixel` calls with range checks. arduventure -5.3 KB. A differential
+  test (`bytewise_blits_match_the_per_pixel_reference`) checks 4,000 random sprites x 4 modes,
+  including clipping and short data, against the old per-pixel code.
+- `ardynia::Framebuffer::fill_rect` clips once and masks per page (differential test
+  `fill_rect_matches_the_per_pixel_fill`). ardynia -2.9 KB.
+- Games total: 828,642 -> 808,484 bytes (-20 KB).
+- Checked and left alone: `blood_moon`/`picozelda` entity pools (entries are removed, so the
+  `Option` is real); the `.max(1)` divisors (one instruction, per-strip not per-pixel); repeated
+  `pool.get(boss_idx)` reads in `sword.rs` (LLVM already merges them).
+- `pico8::sspr` no longer divides per pixel in the unstretched case (`dw == sw`, `dh == sh`).
+- Looked at and left: the `set_pixel` calls in `pico8/renderer.rs` and `hot_wax/screen.rs` are
+  circle/line plotting that already goes through `fill_run`; the balmung `spr` is already
+  hoisted. The easy rendering wins are taken.
+
+## The 17 `panic_unproven` (2026-10-08, uncommitted): 16 left
+
+- `SuprenApp::get` is now `#[no_panic]` in both builds. `SettingsState` held its `AppCache`
+  in a `RefCell` whose `borrow()` can panic; it is now a `critical_section::Mutex<UnsafeCell<T>>`.
+  The borrow rule holds by construction: access only inside the critical section, the only
+  writer is `Mutation::replace` behind the writer lock, and `read` closures only project fields
+  (documented on the type).
+- `emit_zones`/`emit_stats` divided by values guarded only by an `if`/`max(1)`; the arithmetic
+  is now in a proven `zone_row` using `NonZero` divisors. The two async fns stay unproven (a
+  future's resume trap cannot be proven) but contain no arithmetic.
+- The remaining 16 are `async fn` glue (protocol handler x8, WAV reader x3, task-runtime x5
+  including `PollTimed::poll`, which delegates to an arbitrary future). None has logic left to extract.
+
+## Prover: tail merging hid real sites (2026-10-08, uncommitted)
+
+LLVM folds identical panic blocks inside one function, so a site shared by two inlined
+functions was reported against only one of them. `[profile.panic-check]` now also sets
+`-Cllvm-args=-enable-tail-merge=false` (analysis builds only). It exposed two sites in
+code the prover had called proven, both a defmt `unwrap!` inside `Instant - Instant`:
+`MenuSystem::transition` (`elapsed()`) and `UiRenderer::advance_background` (`now - last`).
+Both now use `InstantExt::wrapping_duration_since`. Firmware-wide site counts roughly double
+because the merged blocks are separate again; the checked-path result is unchanged
+(3,116 / 3,132 proven, 0 failing).
+
+Async functions: marking all 16 `#[no_panic]` shows what blocks them. Each coroutine has a
+resume-after-completion trap (a branch from the state dispatch to `trap`, on the `async fn`
+line, with no inlined panic frame to recognize it by), the vendored `embassy-sync` `Mutex`
+and `Channel` use `unwrap!(try_borrow_mut())`, and futures' drop glue and defmt add more.
+
+## supren-protocol under the policy (2026-10-08, uncommitted)
+
+`supren/crates/supren-protocol/src` is now `checked`. Every function has `#[no_panic]`
+except 7 async ones in `session.rs` (`panic_unproven`, same resume-trap reason as the other 16;
+23 in all). Six sync functions needed changes:
+- `encode_frame` uses `cobs::try_encode` and checked slices instead of `cobs::encode`
+  (which panics when the output is short).
+- `decode_frame` uses an in-crate `cobs_decode_in_place` (the crate's `decode_in_place` indexes
+  with `[]`); a differential test checks it against the crate on 20,000 random inputs.
+- `decode_request` parses `SetMultiple` with `as_chunks::<11>()` instead of offset arithmetic.
+- `encode_entity_info` writes through a small `Out` cursor and returns 0 if the buffer is
+  too small (`ENTITY_INFO_MAX_SIZE` always fits).
+- `encode_error` takes `&mut [u8; ERROR_MAX_SIZE]`; three callers in `usb_serial.rs` updated.
+- `entity_key` no longer panics: a missing, out-of-range or unexpected instance index returns
+  `INVALID_KEY` (`u16::MAX`) in release builds, so a caller bug touches a scratch key rather
+  than another entity's data. Debug builds and the `should_panic` tests still panic.

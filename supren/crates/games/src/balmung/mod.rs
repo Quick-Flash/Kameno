@@ -338,8 +338,8 @@ mod render_impl {
             self.session.prepare_draw_order();
             let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
             let palette_signature = self.tic_state.palette_signature();
-            let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
-            let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
+            let cam_tx = supren_math::floor(self.session.camera.x / 8.0) as i32;
+            let cam_ty = supren_math::floor(self.session.camera.y / 8.0) as i32;
             let any_anim_now = {
                 let tic = Tic80Screen::state_only(&mut self.tic_state);
                 self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty)
@@ -414,8 +414,8 @@ mod render_impl {
             } else {
                 let camera_now = (self.session.camera.x as i32, self.session.camera.y as i32);
                 let palette_signature = self.tic_state.palette_signature();
-                let cam_tx = libm::floorf(self.session.camera.x / 8.0) as i32;
-                let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
+                let cam_tx = supren_math::floor(self.session.camera.x / 8.0) as i32;
+                let cam_ty = supren_math::floor(self.session.camera.y / 8.0) as i32;
                 let tic = Tic80Screen::state_only(&mut self.tic_state);
                 let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
                 let prev = self.dirty_state[back_idx & 1];

@@ -413,14 +413,14 @@ impl Entity {
     #[inline]
     #[no_panic]
     pub fn col(&self) -> i32 {
-        1 + libm::floorf(self.x / 10.0) as i32
+        1 + supren_math::floor(self.x / 10.0) as i32
     }
 
     /// Row on the play grid (1-indexed, matching PICO-8's `self:row()`).
     #[inline]
     #[no_panic]
     pub fn row(&self) -> i32 {
-        1 + libm::floorf(self.y / 8.0) as i32
+        1 + supren_math::floor(self.y / 8.0) as i32
     }
 
     // ── Hit detection ───────────────────────────────────────────────

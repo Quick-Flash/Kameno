@@ -71,7 +71,7 @@ pub fn apply_col(game: &BloodMoonGame, e: &mut Entity, spd: f32) {
         // `mget`/`fget`'s coordinate args floor non-integer values (real
         // PICO-8 behavior, confirmed against the manual/community docs —
         // not a rounding or truncation), so every pixel-to-tile
-        // conversion here uses `libm::floorf`, not a plain `as i32`
+        // conversion here uses `supren_math::floor`, not a plain `as i32`
         // truncation. Near a room's negative-coordinate edges (`x`/`y`
         // clamped no tighter than `-5`, so a moving entity's *pre*-
         // collision-check position can still be several pixels further
@@ -81,19 +81,31 @@ pub fn apply_col(game: &BloodMoonGame, e: &mut Entity, spd: f32) {
         // *real* tile) — a real, reachable discrepancy this had before,
         // not just a theoretical one.
         let bb = if e.hsp < 0.0 { e.b_lef } else { e.b_rig };
-        let side = libm::floorf((e.x + bb as f32 + e.hsp * spd) / 8.0) as i32;
-        if game.fget_at(side, libm::floorf((e.y + e.b_bot as f32) / 8.0) as i32, 0)
-            || game.fget_at(side, libm::floorf((e.y + e.b_top as f32) / 8.0) as i32, 0)
-        {
+        let side = supren_math::floor((e.x + bb as f32 + e.hsp * spd) / 8.0) as i32;
+        if game.fget_at(
+            side,
+            supren_math::floor((e.y + e.b_bot as f32) / 8.0) as i32,
+            0,
+        ) || game.fget_at(
+            side,
+            supren_math::floor((e.y + e.b_top as f32) / 8.0) as i32,
+            0,
+        ) {
             e.hsp = 0.0;
         }
         e.x += e.hsp * spd;
 
         let bb = if e.vsp < 0.0 { e.b_top } else { e.b_bot };
-        let side = libm::floorf((e.y + bb as f32 + e.vsp * spd) / 8.0) as i32;
-        if game.fget_at(libm::floorf((e.x + e.b_lef as f32) / 8.0) as i32, side, 0)
-            || game.fget_at(libm::floorf((e.x + e.b_rig as f32) / 8.0) as i32, side, 0)
-        {
+        let side = supren_math::floor((e.y + bb as f32 + e.vsp * spd) / 8.0) as i32;
+        if game.fget_at(
+            supren_math::floor((e.x + e.b_lef as f32) / 8.0) as i32,
+            side,
+            0,
+        ) || game.fget_at(
+            supren_math::floor((e.x + e.b_rig as f32) / 8.0) as i32,
+            side,
+            0,
+        ) {
             e.vsp = 0.0;
         }
         e.y += e.vsp * spd;
@@ -210,8 +222,8 @@ pub fn is_sword(typ: EntityTyp) -> bool {
 /// (same convention already established for PicoZelda's `spcheck`).
 #[no_panic]
 pub fn st_tile(game: &BloodMoonGame, e: &Entity) -> i32 {
-    let tx = libm::floorf(e.x / 8.0 + 0.5) as i32;
-    let ty = libm::floorf(e.y / 8.0 + 0.5) as i32;
+    let tx = supren_math::floor(e.x / 8.0 + 0.5) as i32;
+    let ty = supren_math::floor(e.y / 8.0 + 0.5) as i32;
     game.mget(tx, ty)
 }
 

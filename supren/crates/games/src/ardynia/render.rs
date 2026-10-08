@@ -107,9 +107,32 @@ impl Framebuffer {
     /// Arduboy's fillRect — sets all pixels in the given rect.
     #[no_panic]
     pub fn fill_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
-        for dy in 0..h as i16 {
-            for dx in 0..w as i16 {
-                self.set_pixel(x + dx, y + dy, color);
+        // Clip to the screen, then touch each page once with a row mask
+        // instead of setting `w * h` pixels one at a time.
+        let (x, y) = (i32::from(x), i32::from(y));
+        let x0 = x.max(0);
+        let x1 = (x + i32::from(w)).min(FB_W as i32);
+        let y0 = y.max(0);
+        let y1 = (y + i32::from(h)).min(FB_H as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (pages, _) = self.buf.as_chunks_mut::<FB_W>();
+        for (page, column) in pages.iter_mut().enumerate() {
+            let top = page as i32 * 8;
+            let (lo, hi) = (y0.max(top) - top, y1.min(top + 8) - top);
+            if lo >= hi {
+                continue;
+            }
+            // Bits `lo..hi` of the page byte.
+            let mask = ((0xFFu16 >> (8 - (hi - lo))) << lo) as u8;
+            let Some(cells) = column.get_mut(x0 as usize..x1 as usize) else {
+                continue;
+            };
+            if color != 0 {
+                cells.iter_mut().for_each(|c| *c |= mask);
+            } else {
+                cells.iter_mut().for_each(|c| *c &= !mask);
             }
         }
     }
@@ -579,6 +602,32 @@ mod tests {
         fb.set_pixel(0, FB_H as i16, 1);
         assert_eq!(fb.get_pixel(-1, 0), 0);
         assert_eq!(fb.get_pixel(FB_W as i16, 0), 0);
+    }
+
+    #[test]
+    fn fill_rect_matches_the_per_pixel_fill() {
+        let mut seed = 99_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        for _ in 0..3000 {
+            let (x, y) = ((next() % 200) as i16 - 40, (next() % 120) as i16 - 30);
+            let (w, h, color) = ((next() % 60) as u8, (next() % 50) as u8, (next() % 2) as u8);
+            let mut want = Framebuffer::default();
+            want.buf.iter_mut().for_each(|b| *b = next() as u8);
+            let mut got = Framebuffer { buf: want.buf };
+            for dy in 0..i16::from(h) {
+                for dx in 0..i16::from(w) {
+                    want.set_pixel(x + dx, y + dy, color);
+                }
+            }
+            got.fill_rect(x, y, w, h, color);
+            assert!(
+                got.buf == want.buf,
+                "rect {w}x{h} at ({x}, {y}) color {color}"
+            );
+        }
     }
 
     #[test]

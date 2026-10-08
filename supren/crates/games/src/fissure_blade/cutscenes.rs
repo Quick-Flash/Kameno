@@ -238,7 +238,7 @@ impl CutsceneState {
                 // condition just failed, so it falls straight through to
                 // `yield(#line*1.5)` with no further `txt` change.
                 self.phase = Phase::Pausing;
-                self.wait = libm::ceilf(line.full_len() as f32 * 1.5) as i32;
+                self.wait = supren_math::ceil(line.full_len() as f32 * 1.5) as i32;
             }
             Phase::Pausing => {
                 let next = self.line_idx + 1;

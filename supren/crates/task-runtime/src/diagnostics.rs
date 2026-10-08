@@ -126,33 +126,55 @@ impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
     }
 }
 
+/// Average and maximum nanoseconds, and window share in permille, for a zone
+/// that ran `count` times in the window. Divisors are `NonZero`, so there is
+/// no zero check.
+#[cfg(target_os = "none")]
+#[supren_no_panic::no_panic]
+fn zone_row(
+    count: core::num::NonZeroU32,
+    cycles: u32,
+    max: u32,
+    cycles_per_us: core::num::NonZeroU64,
+    window_us: u64,
+) -> (u64, u64, u64) {
+    let cycles = u64::from(cycles);
+    (
+        cycles * 1000 / cycles_per_us / core::num::NonZeroU64::from(count),
+        u64::from(max) * 1000 / cycles_per_us,
+        permille(cycles / cycles_per_us, window_us),
+    )
+}
+
 /// One row per zone and core that ran during the window.
 #[cfg(target_os = "none")]
 #[supren_no_panic::panic_unproven(
-    reason = "Async future has resume traps and awaits code outside synchronous panic proof"
+    reason = "Async future has resume traps and awaits code outside synchronous panic proof; the arithmetic is in the proven `zone_row`"
 )]
 async fn emit_zones(seq: u32, window_us: u64) {
     unsafe extern "Rust" {
         fn __supren_diag_cycles_per_us() -> u32;
     }
-    let cycles_per_us = u64::from(unsafe { __supren_diag_cycles_per_us() }).max(1);
+    let cycles_per_us =
+        core::num::NonZeroU64::new(u64::from(unsafe { __supren_diag_cycles_per_us() }))
+            .unwrap_or(core::num::NonZeroU64::MIN);
     for zone in crate::perf::all_zones() {
         for core in 0..crate::trace::MAX_CORES {
             let (count, cycles, max) = zone.take_window(core);
-            if count == 0 {
+            let Some(count) = core::num::NonZeroU32::new(count) else {
                 continue;
-            }
+            };
             embassy_time::Timer::after_millis(1).await;
-            let cycles = u64::from(cycles);
+            let (avg_ns, max_ns, pm) = zone_row(count, cycles, max, cycles_per_us, window_us);
             defmt::info!(
                 "DIAG zone seq={} name={} core={} count={} avg_ns={} max_ns={} pm={}",
                 seq,
                 zone.name,
                 core,
-                count,
-                cycles * 1000 / cycles_per_us / u64::from(count),
-                u64::from(max) * 1000 / cycles_per_us,
-                permille(cycles / cycles_per_us, window_us)
+                count.get(),
+                avg_ns,
+                max_ns,
+                pm
             );
         }
     }
@@ -162,16 +184,16 @@ async fn emit_zones(seq: u32, window_us: u64) {
 /// microseconds, with `hist` counts below 1/2/4/8/16/32 ms and above.
 #[cfg(target_os = "none")]
 #[supren_no_panic::panic_unproven(
-    reason = "Async future has resume traps and awaits code outside synchronous panic proof"
+    reason = "Async future has resume traps and awaits code outside synchronous panic proof; the only arithmetic is a NonZero division"
 )]
 async fn emit_stats(seq: u32) {
     for stat in crate::perf::all_stats() {
         let window = stat.take_window();
-        if window.count == 0 {
+        let Some(count) = core::num::NonZeroU32::new(window.count) else {
             continue;
-        }
+        };
         embassy_time::Timer::after_millis(1).await;
-        let avg = window.sum / window.count;
+        let avg = window.sum / count;
         if stat.is_span {
             defmt::info!(
                 "DIAG span seq={} name={} count={} avg_us={} min_us={} max_us={} hist={}",

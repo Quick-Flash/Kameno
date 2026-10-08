@@ -375,8 +375,8 @@ impl PicoZeldaGame {
             let fl = self.spcheck(tx, ty);
             if !self.fget(fl, 0) && !self.fget(fl, 2) && !self.fget(fl, 3) {
                 self.setat(gx, gy, 15);
-                let bx = libm::floorf(gx / 8.0) * 8.0;
-                let by_ = libm::floorf(gy / 8.0) * 8.0;
+                let bx = supren_math::floor(gx / 8.0) * 8.0;
+                let by_ = supren_math::floor(gy / 8.0) * 8.0;
                 self.spawn_block(bx, by_, dir);
             }
         }

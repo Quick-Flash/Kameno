@@ -13,7 +13,7 @@ use task_runtime::task_handle::TaskHandle;
 
 use supren_protocol::{
     codec::{
-        decode_request, encode_enter_mass_storage_resp, encode_error,
+        ERROR_MAX_SIZE, decode_request, encode_enter_mass_storage_resp, encode_error,
         encode_exit_mass_storage_resp, encode_file_entry, encode_file_list_done,
         encode_file_status_resp, encode_list_subs_resp, encode_reset_all_resp, encode_sub_resp,
         encode_sync_resp,
@@ -493,7 +493,7 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
                                         )
                                         .await
                                     } else {
-                                        let mut err_buf = [0u8; 8];
+                                        let mut err_buf = [0u8; ERROR_MAX_SIZE];
                                         let mut out_buf = [0u8; MAX_FRAME_SIZE];
                                         let n = encode_error(
                                             ErrorCode::UnknownMessage as u8,
@@ -564,18 +564,12 @@ async fn send_file_error<T: FrameTransport>(
     transport: &mut T,
     seq: u8,
     code: ErrorCode,
-    payload_buf: &mut [u8],
+    _payload_buf: &mut [u8],
     out_buf: &mut [u8],
 ) -> Result<(), ()> {
-    let n = encode_error(code as u8, None, payload_buf);
-    send_frame(
-        transport,
-        MessageType::Error,
-        seq,
-        &payload_buf[..n],
-        out_buf,
-    )
-    .await
+    let mut error = [0u8; ERROR_MAX_SIZE];
+    let n = encode_error(code as u8, None, &mut error);
+    send_frame(transport, MessageType::Error, seq, &error[..n], out_buf).await
 }
 
 // ── Request dispatch ──────────────────────────────────────────────────────────
@@ -897,12 +891,13 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             );
             if is_write {
                 if *last_write_seq == Some(seq) {
-                    let n = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut payload_buf);
+                    let mut error = [0u8; ERROR_MAX_SIZE];
+                    let n = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut error);
                     return send_frame(
                         transport,
                         MessageType::Error,
                         seq,
-                        &payload_buf[..n],
+                        &error[..n],
                         &mut out_buf,
                     )
                     .await;

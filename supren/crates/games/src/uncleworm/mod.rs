@@ -17,8 +17,6 @@
 use core::f32::consts::PI;
 use supren_no_panic::no_panic;
 
-use libm::{cosf, roundf, sinf};
-
 pub mod options;
 pub mod plugin;
 
@@ -290,8 +288,8 @@ impl UncleWorm {
     #[no_panic]
     pub fn heading(&self) -> (i32, i32) {
         (
-            (cosf(self.angle) * 256.0) as i32,
-            (sinf(self.angle) * 256.0) as i32,
+            (supren_math::cos(self.angle) * 256.0) as i32,
+            (supren_math::sin(self.angle) * 256.0) as i32,
         )
     }
 
@@ -320,9 +318,12 @@ impl UncleWorm {
     #[no_panic]
     fn step(&mut self) {
         self.angle += self.steer as f32 * TURN_RAD;
-        self.fx += cosf(self.angle) * STEP_PX;
-        self.fy += sinf(self.angle) * STEP_PX;
-        let p = (roundf(self.fx) as i16, roundf(self.fy) as i16);
+        self.fx += supren_math::cos(self.angle) * STEP_PX;
+        self.fy += supren_math::sin(self.angle) * STEP_PX;
+        let p = (
+            supren_math::round(self.fx) as i16,
+            supren_math::round(self.fy) as i16,
+        );
         if p == self.segment(0) {
             self.try_eat(p);
             return;

@@ -30,9 +30,9 @@ const MAX_CHAINED_STEPS: u8 = 48;
 #[inline]
 #[no_panic]
 fn p8_atan2(dx: f32, dy: f32) -> f32 {
-    let rad = libm::atan2f(-dy, dx);
+    let rad = supren_math::atan2(-dy, dx);
     let t = rad / core::f32::consts::TAU;
-    t - libm::floorf(t) as f32
+    t - supren_math::floor(t) as f32
 }
 
 // ── Spawner positions (sword boss's `projectile_positions`) ───────────

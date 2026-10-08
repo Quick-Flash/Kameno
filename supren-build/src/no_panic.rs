@@ -29,7 +29,7 @@
 //! Two configurations must both pass: shipping release (same features/env as
 //! `build-release`, `panic-check` profile) and the `cargo xtask diagnostics`
 //! build (RTT logging, task diagnostics; `panic-check-diagnostics` profile).
-//! Both retain DWARF and disable function merging (`-Zmerge-functions`):
+//! Both retain DWARF and disable function merging (`-Zmerge-functions`, set by the profile):
 //! rustc folds functions with identical machine code and deletes the
 //! duplicates' debug info, so a `#[no_panic]` function identical to a
 //! panicking one would otherwise read as "not in firmware" instead of failing.

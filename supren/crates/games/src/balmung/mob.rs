@@ -313,8 +313,8 @@ impl Mob {
             knockbackdir: 0,
             lightness: 0.5,
             stun: 0,
-            spawnx: libm::floorf(x / 8.0) as i32,
-            spawny: libm::floorf(y / 8.0) as i32,
+            spawnx: supren_math::floor(x / 8.0) as i32,
+            spawny: supren_math::floor(y / 8.0) as i32,
             spawntile: 1,
             delete: false,
             enemy: true,
@@ -414,8 +414,8 @@ impl Mob {
     #[no_panic]
     pub fn current_tile(&self, tic: &impl Tic80) -> i32 {
         tic.mget(
-            libm::floorf(self.x / 8.0) as i32,
-            libm::floorf(self.y / 8.0) as i32,
+            supren_math::floor(self.x / 8.0) as i32,
+            supren_math::floor(self.y / 8.0) as i32,
         )
     }
 
@@ -552,21 +552,27 @@ impl Mob {
 /// source's `m~=s` identity check becomes an index comparison instead.
 #[no_panic]
 pub fn handle_mob_collisions(mobs: &mut [Mob], self_index: usize, tic: &impl Tic80, frame: u64) {
-    if mobs[self_index].health <= 0 || !mobs[self_index].collide {
-        return;
+    match mobs.get(self_index) {
+        Some(me) if me.health > 0 && me.collide => {}
+        _ => return,
     }
     for i in 0..mobs.len() {
         if i == self_index {
             continue;
         }
-        let (ox, oy, ow, oh, ohealth, ocollide) = {
-            let m = &mobs[i];
-            (m.x, m.y, m.w, m.h, m.health, m.collide)
+        let Some((ox, oy, ow, oh, ohealth, ocollide)) = mobs
+            .get(i)
+            .map(|m| (m.x, m.y, m.w, m.h, m.health, m.collide))
+        else {
+            continue;
         };
         if ohealth <= 0 || !ocollide {
             continue;
         }
-        let s = &mobs[self_index];
+        // Read again each time: a push below moves this mob.
+        let Some(s) = mobs.get(self_index) else {
+            return;
+        };
         let l1 = s.x - s.w as f32 / 2.0;
         let l2 = ox - ow as f32 / 2.0;
         let u1 = s.y - s.h as f32 / 2.0;
@@ -577,7 +583,9 @@ pub fn handle_mob_collisions(mobs: &mut [Mob], self_index: usize, tic: &impl Tic
             && u1 + s.h as f32 > u2
         {
             let dir = util::atan(s.x - ox, s.y - oy);
-            mobs[self_index].mv(tic, frame, dir as i32, 1.0);
+            if let Some(me) = mobs.get_mut(self_index) {
+                me.mv(tic, frame, dir as i32, 1.0);
+            }
         }
     }
 }
@@ -758,13 +766,14 @@ mod tests {
         clear_tiles(&mut state, 10, 10, 15, 15);
         let tic = Tic80Screen::state_only(&mut state);
         for magnitude in [0.125_f32, 0.25, 0.5, 0.75, 1.1, 1.25, 1.5] {
-            let fraction = magnitude - libm::truncf(magnitude);
+            let fraction = magnitude - supren_math::trunc(magnitude);
             let period = 1.0 / fraction;
             for frame in (0..4096).chain([1 << 24, (1 << 24) + 1, 1 << 32, u64::MAX]) {
                 let mut mob = Mob::new(MobKind::Imp, 100.0, 100.0);
                 mob.mv(&tic, frame, 0, magnitude);
-                let step = libm::truncf(magnitude)
-                    + if libm::fmodf(frame as f32, period) < 1.0 {
+                // The exact IEEE remainder (host `%`) is the reference.
+                let step = supren_math::trunc(magnitude)
+                    + if (frame as f32) % period < 1.0 {
                         1.0
                     } else {
                         0.0

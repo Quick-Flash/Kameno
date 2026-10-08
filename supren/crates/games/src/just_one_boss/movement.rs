@@ -64,8 +64,8 @@ pub fn draw_sprite(
         // toward zero instead, which is only correct for non-negative
         // values — entities can land at negative screen-space coords
         // during slides/off-screen animation.
-        libm::floorf(x + 0.5) as i32,
-        libm::floorf(y + 0.5) as i32,
+        supren_math::floor(x + 0.5) as i32,
+        supren_math::floor(y + 0.5) as i32,
         sw,
         sh,
         flip_x,

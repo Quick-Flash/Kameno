@@ -1833,7 +1833,7 @@ mod exploration_smoke_tests {
                 g.spawn_octorock(20.0, 20.0);
             }
             if frame.is_multiple_of(HOLD_FRAMES) {
-                let dir_bit = 1u8 << (libm::floorf(g.rnd(4.0)) as u8);
+                let dir_bit = 1u8 << (supren_math::floor(g.rnd(4.0)) as u8);
                 let mut bits = dir_bit;
                 if g.rnd(100.0) < 15.0 {
                     bits |= 1 << 5; // X: attack

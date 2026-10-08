@@ -208,106 +208,97 @@ impl Framebuffer {
 
     // ── Internal blitters ───────────────────────────────────────────────
 
+    /// Applies one sprite byte (8 vertical pixels) to column `sx` with its top
+    /// pixel at row `ys`: `clear` bits are turned off, then `set` bits on.
+    /// Rows outside the framebuffer are dropped. The byte straddles two pages
+    /// unless `ys` is a multiple of 8, so this is one or two byte updates
+    /// instead of eight per-pixel ones.
+    #[inline(always)]
     #[no_panic]
-    fn blit_overwrite(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
+    fn blit_byte(&mut self, sx: usize, ys: i16, clear: u8, set: u8) {
+        let (pages, _) = self.buf.as_chunks_mut::<FB_W>();
+        let first = ys >> 3;
+        let shift = (ys & 7) as u32;
+        let clear = u16::from(clear) << shift;
+        let set = u16::from(set) << shift;
+        for (page, clear, set) in [
+            (first, clear as u8, set as u8),
+            (first.wrapping_add(1), (clear >> 8) as u8, (set >> 8) as u8),
+        ] {
+            if let Some(column) = usize::try_from(page).ok().and_then(|p| pages.get_mut(p)) {
+                // `sx < FB_W` was checked by the caller; the mask is a no-op
+                // that lets the compiler drop the bounds check.
+                let cell = &mut column[sx % FB_W];
+                *cell = (*cell & !clear) | set;
+            }
+        }
+    }
+
+    /// Walks a `w`×`h` column-major sprite. `bits(col, page)` returns the
+    /// `(clear, set)` masks for that sprite byte; bits beyond the sprite's
+    /// height in its last page are never touched.
+    #[inline(always)]
+    #[no_panic]
+    fn blit(
+        &mut self,
+        x: i16,
+        y: i16,
+        w: usize,
+        h: usize,
+        bits: impl Fn(usize, usize) -> (u8, u8),
+    ) {
         let pages = h.div_ceil(8);
+        let tail = match h % 8 {
+            0 => 0xFF,
+            rows => (1u8 << rows) - 1,
+        };
         for col in 0..w {
             let sx = x + col as i16;
             if sx < 0 || sx >= FB_W as i16 {
                 continue;
             }
             for page in 0..pages {
-                let byte = data.get(col + page * w).copied().unwrap_or(0);
-                let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
-                    h % 8
-                } else {
-                    8
-                };
-                for bit in 0..bits_in_page {
-                    let sy = y + (page * 8 + bit) as i16;
-                    let color = (byte >> bit) & 1;
-                    self.set_pixel(sx, sy, color);
-                }
+                let valid = if page + 1 == pages { tail } else { 0xFF };
+                let (clear, set) = bits(col, page);
+                self.blit_byte(
+                    sx as usize,
+                    y + (page * 8) as i16,
+                    clear & valid,
+                    set & valid,
+                );
             }
         }
+    }
+
+    #[no_panic]
+    fn blit_overwrite(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
+        self.blit(x, y, w, h, |col, page| {
+            (0xFF, data.get(col + page * w).copied().unwrap_or(0))
+        });
     }
 
     #[no_panic]
     fn blit_self_masked(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
-        let pages = h.div_ceil(8);
-        for col in 0..w {
-            let sx = x + col as i16;
-            if sx < 0 || sx >= FB_W as i16 {
-                continue;
-            }
-            for page in 0..pages {
-                let byte = data.get(col + page * w).copied().unwrap_or(0);
-                let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
-                    h % 8
-                } else {
-                    8
-                };
-                for bit in 0..bits_in_page {
-                    if (byte >> bit) & 1 != 0 {
-                        let sy = y + (page * 8 + bit) as i16;
-                        self.set_pixel(sx, sy, 1);
-                    }
-                }
-            }
-        }
+        self.blit(x, y, w, h, |col, page| {
+            (0, data.get(col + page * w).copied().unwrap_or(0))
+        });
     }
 
     #[no_panic]
     fn blit_plus_mask(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
-        let pages = h.div_ceil(8);
-        for col in 0..w {
-            let sx = x + col as i16;
-            if sx < 0 || sx >= FB_W as i16 {
-                continue;
-            }
-            for page in 0..pages {
-                let idx = (col + page * w) * 2;
-                let sprite_byte = data.get(idx).copied().unwrap_or(0);
-                let mask_byte = data.get(idx + 1).copied().unwrap_or(0);
-                let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
-                    h % 8
-                } else {
-                    8
-                };
-                for bit in 0..bits_in_page {
-                    if (mask_byte >> bit) & 1 != 0 {
-                        let sy = y + (page * 8 + bit) as i16;
-                        let color = (sprite_byte >> bit) & 1;
-                        self.set_pixel(sx, sy, color);
-                    }
-                }
-            }
-        }
+        self.blit(x, y, w, h, |col, page| {
+            let at = (col + page * w) * 2;
+            let sprite = data.get(at).copied().unwrap_or(0);
+            let mask = data.get(at + 1).copied().unwrap_or(0);
+            (mask, sprite & mask)
+        });
     }
 
     #[no_panic]
     fn blit_erase(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
-        let pages = h.div_ceil(8);
-        for col in 0..w {
-            let sx = x + col as i16;
-            if sx < 0 || sx >= FB_W as i16 {
-                continue;
-            }
-            for page in 0..pages {
-                let byte = data.get(col + page * w).copied().unwrap_or(0);
-                let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
-                    h % 8
-                } else {
-                    8
-                };
-                for bit in 0..bits_in_page {
-                    if (byte >> bit) & 1 != 0 {
-                        let sy = y + (page * 8 + bit) as i16;
-                        self.set_pixel(sx, sy, 0);
-                    }
-                }
-            }
-        }
+        self.blit(x, y, w, h, |col, page| {
+            (data.get(col + page * w).copied().unwrap_or(0), 0)
+        });
     }
 }
 
@@ -321,6 +312,101 @@ impl Default for Framebuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Copy)]
+    enum Mode {
+        Overwrite,
+        SelfMasked,
+        PlusMask,
+        Erase,
+    }
+
+    /// The original per-pixel blitter, kept as the reference for the byte-wise one.
+    fn reference_blit(
+        fb: &mut Framebuffer,
+        mode: Mode,
+        x: i16,
+        y: i16,
+        w: usize,
+        h: usize,
+        data: &[u8],
+    ) {
+        let pages = h.div_ceil(8);
+        for col in 0..w {
+            let sx = x + col as i16;
+            if sx < 0 || sx >= FB_W as i16 {
+                continue;
+            }
+            for page in 0..pages {
+                let (sprite, mask) = match mode {
+                    Mode::PlusMask => {
+                        let at = (col + page * w) * 2;
+                        (
+                            data.get(at).copied().unwrap_or(0),
+                            data.get(at + 1).copied().unwrap_or(0),
+                        )
+                    }
+                    _ => (data.get(col + page * w).copied().unwrap_or(0), 0),
+                };
+                let rows = if page == pages - 1 && h % 8 != 0 {
+                    h % 8
+                } else {
+                    8
+                };
+                for bit in 0..rows {
+                    let sy = y + (page * 8 + bit) as i16;
+                    let on = (sprite >> bit) & 1;
+                    match mode {
+                        Mode::Overwrite => fb.set_pixel(sx, sy, on),
+                        Mode::SelfMasked if on != 0 => fb.set_pixel(sx, sy, 1),
+                        Mode::Erase if on != 0 => fb.set_pixel(sx, sy, 0),
+                        Mode::PlusMask if (mask >> bit) & 1 != 0 => fb.set_pixel(sx, sy, on),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bytewise_blits_match_the_per_pixel_reference() {
+        let mut seed = 0x1234_5678_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        for round in 0..4000 {
+            let w = (next() % 20) as usize;
+            let h = (next() % 30) as usize;
+            let x = (next() % 180) as i16 - 30;
+            let y = (next() % 150) as i16 - 30;
+            let len = (w * h.div_ceil(8) * 2).saturating_sub((next() % 3) as usize);
+            let mut data = [0u8; 160];
+            data.iter_mut().for_each(|b| *b = next() as u8);
+            let data = &data[..len];
+            let mut background = [0u8; FB_SIZE];
+            background.iter_mut().for_each(|b| *b = next() as u8);
+            for mode in [
+                Mode::Overwrite,
+                Mode::SelfMasked,
+                Mode::PlusMask,
+                Mode::Erase,
+            ] {
+                let mut want = Framebuffer::new();
+                want.buf.copy_from_slice(&background);
+                reference_blit(&mut want, mode, x, y, w, h, data);
+                let mut got = Framebuffer::new();
+                got.buf.copy_from_slice(&background);
+                match mode {
+                    Mode::Overwrite => got.blit_overwrite(x, y, w, h, data),
+                    Mode::SelfMasked => got.blit_self_masked(x, y, w, h, data),
+                    Mode::PlusMask => got.blit_plus_mask(x, y, w, h, data),
+                    Mode::Erase => got.blit_erase(x, y, w, h, data),
+                }
+                assert!(got.buf == want.buf, "round {round}: {w}x{h} at ({x}, {y})");
+            }
+        }
+    }
 
     #[test]
     fn test_fill_black() {

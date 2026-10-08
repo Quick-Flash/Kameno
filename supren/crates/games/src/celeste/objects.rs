@@ -15,10 +15,10 @@ impl CelesteGame {
     // ── Dispatch ────────────────────────────────────────────────────────
 
     #[no_panic]
-    pub(crate) fn obj_type_init(&mut self, idx: usize, p8: &mut dyn Pico8) {
+    pub(crate) fn obj_type_init(&mut self, idx: usize) {
         match self.objects[idx].obj_type {
             ObjType::Player => self.player_init(idx),
-            ObjType::PlayerSpawn => self.player_spawn_init(idx, p8),
+            ObjType::PlayerSpawn => self.player_spawn_init(idx),
             ObjType::Spring => self.spring_init(idx),
             ObjType::Balloon => self.balloon_init(idx),
             ObjType::Smoke => self.smoke_init(idx),
@@ -195,7 +195,7 @@ impl CelesteGame {
 
         if on_ground && !self.player.was_on_ground {
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Smoke, ox, oy + 4.0, p8);
+            self.init_object(ObjType::Smoke, ox, oy + 4.0);
         }
 
         let jump = p8.btn(4) && !self.player.p_jump;
@@ -222,7 +222,7 @@ impl CelesteGame {
         self.player.dash_effect_time -= 1;
         if self.player.dash_time > 0 {
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Smoke, ox, oy, p8);
+            self.init_object(ObjType::Smoke, ox, oy);
             self.player.dash_time -= 1;
             let dt = self.player.dash_target;
             let da = self.player.dash_accel;
@@ -268,7 +268,7 @@ impl CelesteGame {
                 maxfall = 0.4;
                 if p8_rnd(&mut self.rng, 10.0) < 2.0 {
                     let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                    self.init_object(ObjType::Smoke, ox + input as f32 * 6.0, oy, p8);
+                    self.init_object(ObjType::Smoke, ox + input as f32 * 6.0, oy);
                 }
             }
 
@@ -284,7 +284,7 @@ impl CelesteGame {
                     self.player.grace = 0;
                     self.objects[idx].spd.y = -2.0;
                     let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                    self.init_object(ObjType::Smoke, ox, oy + 4.0, p8);
+                    self.init_object(ObjType::Smoke, ox, oy + 4.0);
                 } else {
                     let wall_dir = if self.obj_is_solid(idx, -3.0, 0.0) {
                         -1
@@ -300,7 +300,7 @@ impl CelesteGame {
                         self.objects[idx].spd.x = -wall_dir as f32 * (maxrun + 1.0);
                         if !self.obj_is_ice(idx, wall_dir as f32 * 3.0, 0.0) {
                             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                            self.init_object(ObjType::Smoke, ox + wall_dir as f32 * 6.0, oy, p8);
+                            self.init_object(ObjType::Smoke, ox + wall_dir as f32 * 6.0, oy);
                         }
                     }
                 }
@@ -311,7 +311,7 @@ impl CelesteGame {
             let d_half = d_full * FRAC_1_SQRT_2;
             if self.player.djump > 0 && dash {
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.init_object(ObjType::Smoke, ox, oy);
                 self.player.djump -= 1;
                 self.player.dash_time = 4;
                 self.has_dashed = true;
@@ -357,7 +357,7 @@ impl CelesteGame {
             } else if dash && self.player.djump <= 0 {
                 self.psfx(9, p8);
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.init_object(ObjType::Smoke, ox, oy);
             }
         }
 
@@ -459,8 +459,7 @@ impl CelesteGame {
     // ── PlayerSpawn ─────────────────────────────────────────────────────
 
     #[no_panic]
-    fn player_spawn_init(&mut self, idx: usize, p8: &mut dyn Pico8) {
-        p8.sfx(4);
+    fn player_spawn_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.spr = 3.0;
         o.target.x = o.x;
@@ -468,7 +467,10 @@ impl CelesteGame {
         o.y = 128.0;
         o.spd.y = -4.0;
         o.state = 0;
-        o.delay = 0;
+        // 1 = the spawn sound is still to play, on this object's first update.
+        // `init_object` runs where `Pico8` is only a trait object, and a call
+        // through it there is an indirect call; updates are devirtualized.
+        o.delay = 1;
         o.solids = false;
         self.create_hair(idx);
     }
@@ -477,6 +479,11 @@ impl CelesteGame {
     fn player_spawn_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let o = &mut self.objects[idx];
         if o.state == 0 {
+            if o.delay == 1 {
+                o.delay = 0;
+                p8.sfx(4);
+            }
+            let o = &mut self.objects[idx];
             if o.y < o.target.y + 16.0 {
                 o.state = 1;
                 o.delay = 3;
@@ -495,7 +502,7 @@ impl CelesteGame {
                 o.delay = 5;
                 self.shake = 5;
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy + 4.0, p8);
+                self.init_object(ObjType::Smoke, ox, oy + 4.0);
                 p8.sfx(5);
             }
         } else if o.state == 2 {
@@ -504,7 +511,7 @@ impl CelesteGame {
             if self.objects[idx].delay < 0 {
                 let (x, y) = (self.objects[idx].x, self.objects[idx].y);
                 self.destroy_object(idx);
-                self.init_object(ObjType::Player, x, y, p8);
+                self.init_object(ObjType::Player, x, y);
             }
         }
     }
@@ -573,7 +580,7 @@ impl CelesteGame {
                 self.player.djump = self.max_djump;
                 self.objects[idx].delay = 10;
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.init_object(ObjType::Smoke, ox, oy);
                 if let Some(below) = self.obj_collide(idx, ObjType::FallFloor, 0.0, 1.0) {
                     self.break_fall_floor(below, p8);
                 }
@@ -620,7 +627,7 @@ impl CelesteGame {
             {
                 self.psfx(6, p8);
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.init_object(ObjType::Smoke, ox, oy);
                 self.player.djump = self.max_djump;
                 self.objects[idx].spr = 0.0;
                 self.objects[idx].timer = 60;
@@ -630,7 +637,7 @@ impl CelesteGame {
         } else {
             self.psfx(7, p8);
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Smoke, ox, oy, p8);
+            self.init_object(ObjType::Smoke, ox, oy);
             self.objects[idx].spr = 22.0;
         }
     }
@@ -702,7 +709,7 @@ impl CelesteGame {
                 self.objects[idx].state = 0;
                 self.objects[idx].collideable = true;
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
+                self.init_object(ObjType::Smoke, ox, oy);
             }
         }
     }
@@ -727,7 +734,7 @@ impl CelesteGame {
             self.objects[idx].state = 1;
             self.objects[idx].delay = 15;
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Smoke, ox, oy, p8);
+            self.init_object(ObjType::Smoke, ox, oy);
             if let Some(hit) = self.obj_collide(idx, ObjType::Spring, 0.0, -1.0) {
                 self.break_spring(hit);
             }
@@ -754,7 +761,7 @@ impl CelesteGame {
                 *got = true;
             }
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Lifeup, ox, oy, p8);
+            self.init_object(ObjType::Lifeup, ox, oy);
             self.destroy_object(idx);
             return;
         }
@@ -808,7 +815,7 @@ impl CelesteGame {
                 *got = true;
             }
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Lifeup, ox, oy, p8);
+            self.init_object(ObjType::Lifeup, ox, oy);
             do_destroy = true;
         }
         if do_destroy {
@@ -868,11 +875,11 @@ impl CelesteGame {
             self.sfx_timer = 20;
             p8.sfx(16);
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-            self.init_object(ObjType::Smoke, ox, oy, p8);
-            self.init_object(ObjType::Smoke, ox + 8.0, oy, p8);
-            self.init_object(ObjType::Smoke, ox, oy + 8.0, p8);
-            self.init_object(ObjType::Smoke, ox + 8.0, oy + 8.0, p8);
-            self.init_object(ObjType::Fruit, ox + 4.0, oy + 4.0, p8);
+            self.init_object(ObjType::Smoke, ox, oy);
+            self.init_object(ObjType::Smoke, ox + 8.0, oy);
+            self.init_object(ObjType::Smoke, ox, oy + 8.0);
+            self.init_object(ObjType::Smoke, ox + 8.0, oy + 8.0);
+            self.init_object(ObjType::Fruit, ox + 4.0, oy + 4.0);
             self.destroy_object(idx);
             return;
         }
@@ -931,7 +938,7 @@ impl CelesteGame {
                 self.sfx_timer = 20;
                 p8.sfx(16);
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Fruit, ox, oy - 4.0, p8);
+                self.init_object(ObjType::Fruit, ox, oy - 4.0);
                 self.destroy_object(idx);
             }
         }
@@ -1066,8 +1073,8 @@ impl CelesteGame {
                 self.objects[hit].spd.y = 0.0;
                 self.objects[idx].state = 1;
                 let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                self.init_object(ObjType::Smoke, ox, oy, p8);
-                self.init_object(ObjType::Smoke, ox + 8.0, oy, p8);
+                self.init_object(ObjType::Smoke, ox, oy);
+                self.init_object(ObjType::Smoke, ox + 8.0, oy);
                 self.objects[idx].timer = 60;
                 self.objects[idx].particle_count = 0;
             }
@@ -1099,7 +1106,7 @@ impl CelesteGame {
                     self.flash_bg = false;
                     self.new_bg = true;
                     let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-                    self.init_object(ObjType::Orb, ox + 4.0, oy + 4.0, p8);
+                    self.init_object(ObjType::Orb, ox + 4.0, oy + 4.0);
                     self.pause_player = false;
                 }
             }

@@ -124,9 +124,9 @@ impl ParticlePool {
         for p in &self.pool {
             if p.active {
                 screen.circfill(
-                    libm::roundf(p.x - cam_x) as i32,
-                    libm::roundf(p.y - cam_y) as i32,
-                    libm::roundf(p.r) as i32,
+                    supren_math::round(p.x - cam_x) as i32,
+                    supren_math::round(p.y - cam_y) as i32,
+                    supren_math::round(p.r) as i32,
                     p.c as i32,
                 );
             }

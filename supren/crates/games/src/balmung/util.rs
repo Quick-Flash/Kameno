@@ -6,7 +6,6 @@
 //! verbatim port of `balmung.lua`'s top-level utility functions
 //! (balmung.lua:52-95).
 
-use libm::{atan2f, ceilf, cosf, floorf, sinf};
 use supren_no_panic::no_panic;
 
 /// 8-direction unit-vector components, indexed by the same `dir: u8`
@@ -37,7 +36,7 @@ pub fn add_angles(a1: i32, a2: i32) -> i32 {
 /// balmung.lua:65-67 `round` — round-half-up (not round-half-to-even).
 #[no_panic]
 pub fn round(x: f32) -> f32 {
-    floorf(x + 0.5)
+    supren_math::floor(x + 0.5)
 }
 
 /// balmung.lua:69-71 `sign`.
@@ -109,14 +108,14 @@ pub fn cast_ray(mget: impl Fn(i32, i32) -> u8, x: f32, y: f32, dx: f32, dy: f32)
 
     for _ in 0..ITER {
         let xdist = if dx > 0.0 {
-            8.0 * floorf(x / 8.0) + 8.0 - x
+            8.0 * supren_math::floor(x / 8.0) + 8.0 - x
         } else {
-            8.0 * ceilf(x / 8.0) - 8.0 - x
+            8.0 * supren_math::ceil(x / 8.0) - 8.0 - x
         };
         let ydist = if dy > 0.0 {
-            8.0 * floorf(y / 8.0) + 8.0 - y
+            8.0 * supren_math::floor(y / 8.0) + 8.0 - y
         } else {
-            8.0 * ceilf(y / 8.0) - 8.0 - y
+            8.0 * supren_math::ceil(y / 8.0) - 8.0 - y
         };
 
         if (dx * ydist).abs() > (dy * xdist).abs() {
@@ -127,10 +126,10 @@ pub fn cast_ray(mget: impl Fn(i32, i32) -> u8, x: f32, y: f32, dx: f32, dy: f32)
             y += ydist;
         }
 
-        let i_lo = floorf((x - 1.0) / 8.0) as i32;
-        let i_hi = floorf((x + 1.0) / 8.0) as i32;
-        let j_lo = floorf((y - 1.0) / 8.0) as i32;
-        let j_hi = floorf((y + 1.0) / 8.0) as i32;
+        let i_lo = supren_math::floor((x - 1.0) / 8.0) as i32;
+        let i_hi = supren_math::floor((x + 1.0) / 8.0) as i32;
+        let j_lo = supren_math::floor((y - 1.0) / 8.0) as i32;
+        let j_hi = supren_math::floor((y + 1.0) / 8.0) as i32;
         for i in i_lo..=i_hi {
             for j in j_lo..=j_hi {
                 let cell = mget(i, j);
@@ -152,12 +151,12 @@ pub fn cast_ray(mget: impl Fn(i32, i32) -> u8, x: f32, y: f32, dx: f32, dy: f32)
 /// `libm` import for a one-off call.
 #[no_panic]
 pub fn cos(radians: f32) -> f32 {
-    cosf(radians)
+    supren_math::cos(radians)
 }
 
 #[no_panic]
 pub fn sin(radians: f32) -> f32 {
-    sinf(radians)
+    supren_math::sin(radians)
 }
 
 #[no_panic]
@@ -173,7 +172,7 @@ pub fn sqrt(x: f32) -> f32 {
 /// 8-way snap.
 #[no_panic]
 pub fn atan2(y: f32, x: f32) -> f32 {
-    atan2f(y, x)
+    supren_math::atan2(y, x)
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 //! Supren-specific constraints (e.g. Profile instance slots).
 
 use supren_core::telemetry::SYSTEM_TELEMETRY;
+use supren_no_panic::{no_panic, panic_unproven};
 use supren_protocol::{
     SettingDescriptor,
     codec::{
@@ -41,26 +42,34 @@ const FW_VERSION: u32 = 0x00010000; // v1.0.0
 pub struct SuprenApp;
 
 impl AppDispatch for SuprenApp {
+    #[no_panic]
     fn hello_info(&self) -> (u32, u32, u32) {
         (DEVICE_ID, FW_VERSION, SCHEMA_HASH)
     }
 
+    #[no_panic]
     fn descriptors(&self) -> &'static [SettingDescriptor] {
         all_setting_descriptors()
     }
 
+    #[no_panic]
     fn group_names(&self) -> impl Iterator<Item = (&'static str, u8)> {
         all_entity_group_names()
     }
 
+    #[no_panic]
     fn get(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
         dispatch_get(id, &get_cached_app_cache()).map(|v| v.to_bytes(buf))
     }
 
+    #[no_panic]
     fn get_default(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
         dispatch_get_default(id).map(|v| v.to_bytes(buf))
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits transport and storage outside this crate"
+    )]
     async fn set(&mut self, id: u16, bytes: &[u8]) -> Result<(), ErrorCode> {
         dispatch_apply_setting(id, bytes)
             .await
@@ -69,6 +78,9 @@ impl AppDispatch for SuprenApp {
         Ok(())
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits transport and storage outside this crate"
+    )]
     async fn set_multiple(
         &mut self,
         items: [(u16, u8, [u8; 8]); 16],
@@ -81,6 +93,7 @@ impl AppDispatch for SuprenApp {
         (s, f, m)
     }
 
+    #[no_panic]
     fn can_subscribe(&self, id: u16) -> bool {
         all_setting_descriptors()
             .iter()
@@ -88,6 +101,9 @@ impl AppDispatch for SuprenApp {
             .is_some_and(|d| d.data_type() != DataType::Bytes)
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits transport and storage outside this crate"
+    )]
     async fn sync(&mut self) -> Result<u8, ErrorCode> {
         wait_for_flash_queue_empty()
             .await
@@ -95,10 +111,16 @@ impl AppDispatch for SuprenApp {
         Ok(flash_queue_len() as u8)
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits transport and storage outside this crate"
+    )]
     async fn reset_all(&mut self) -> Result<(), ()> {
         reset_all_to_defaults().await.map_err(|_| ())
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits transport and storage outside this crate"
+    )]
     async fn set_instance(
         &mut self,
         instance_idx: u8,
@@ -112,6 +134,7 @@ impl AppDispatch for SuprenApp {
     }
 }
 
+#[no_panic]
 fn storage_err_to_code(e: StorageError) -> ErrorCode {
     match e {
         StorageError::InvalidProfileIndex => ErrorCode::OutOfRange,
@@ -124,6 +147,7 @@ fn storage_err_to_code(e: StorageError) -> ErrorCode {
 
 /// Stream all entity group instances for offline profile browsing.
 /// Loads non-active instances from flash without changing the live device state.
+#[panic_unproven(reason = "async state machine; awaits transport and storage outside this crate")]
 pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
     use heapless::Vec as HVec;
 
@@ -200,6 +224,7 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
 /// Stream per-task CPU stats to the host.
 /// Sends one `TaskStatFrame` per task then `GetAllDone`.
 /// Reads from the last snapshot stored by the display task.
+#[panic_unproven(reason = "async state machine; awaits transport and storage outside this crate")]
 pub async fn send_task_stats<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
     let snapshot = crate::cpu_telem::LAST_CPU_SNAPSHOT.lock().await;
 
@@ -268,6 +293,7 @@ const TELEMETRY_ID_SCHEDULER0_OVERHEAD_X10: u16 = 0x8007;
 /// Core 1 scheduler-dispatch overhead, u32 scaled ×10.
 const TELEMETRY_ID_SCHEDULER1_OVERHEAD_X10: u16 = 0x8008;
 
+#[panic_unproven(reason = "async state machine; awaits transport and storage outside this crate")]
 pub async fn send_all_telemetry<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
     let uptime = SYSTEM_TELEMETRY.uptime_ms().to_le_bytes();
     let frame_count = SYSTEM_TELEMETRY.frame_count().to_le_bytes();

@@ -1319,7 +1319,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         };
         let now = Instant::now();
         // Clamped so a stalled frame can't destabilize the solver.
-        let dt = ((now - last).as_micros() as f32 / 1e6).min(0.05);
+        let dt = (now.wrapping_duration_since(last).as_micros() as f32 / 1e6).min(0.05);
         self.ink_last_step = Some(now);
         ink.step(dt, stick_inputs::ink_nozzles(&self.stick_trails));
     }

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use supren_no_panic::no_panic;
+
 pub const MAX_ENTITY_NAME_LEN: usize = 64;
 pub const MAX_ENUM_VARIANTS: usize = 32;
 pub const MAX_BYTES_LEN: usize = 64;
@@ -33,6 +35,7 @@ pub enum DataType {
 }
 
 impl DataType {
+    #[no_panic]
     pub const fn size(&self) -> Option<usize> {
         match self {
             DataType::U8 | DataType::I8 | DataType::Bool | DataType::Enum => Some(1),
@@ -69,6 +72,7 @@ pub enum EntityValue<'a> {
 }
 
 impl<'a> EntityValue<'a> {
+    #[no_panic]
     pub fn to_bytes(&self, buf: &mut [u8]) -> usize {
         match self {
             EntityValue::U8(v) => {
@@ -127,6 +131,7 @@ impl<'a> EntityValue<'a> {
         }
     }
 
+    #[no_panic]
     pub fn from_bytes(datatype: DataType, bytes: &'a [u8]) -> Option<Self> {
         match datatype {
             DataType::U8 => Some(EntityValue::U8(bytes.first().copied()?)),
@@ -205,6 +210,7 @@ pub struct SettingDescriptor {
 
 impl SettingDescriptor {
     #[inline]
+    #[no_panic]
     pub const fn data_type(&self) -> DataType {
         match (self.flags >> 4) & 0x0F {
             0 => DataType::U8,
@@ -225,31 +231,37 @@ impl SettingDescriptor {
     }
 
     #[inline]
+    #[no_panic]
     pub const fn is_utf8(&self) -> bool {
         (self.flags & FLAG_UTF8) != 0
     }
 
     #[inline]
+    #[no_panic]
     pub const fn is_readonly(&self) -> bool {
         (self.flags & FLAG_READONLY) != 0
     }
     #[inline]
+    #[no_panic]
     pub const fn has_min(&self) -> bool {
         (self.flags & FLAG_HAS_MIN) != 0
     }
     #[inline]
+    #[no_panic]
     pub const fn has_max(&self) -> bool {
         (self.flags & FLAG_HAS_MAX) != 0
     }
 
     /// For Bytes fields: declared byte-array length stored in constraints[0..2].
     #[inline]
+    #[no_panic]
     pub fn bytes_len(&self) -> u16 {
         u16::from_le_bytes([self.constraints[0], self.constraints[1]])
     }
 
     /// Validate raw bytes against this descriptor's constraints.
     /// Returns Err if the value violates readonly, range, or enum membership.
+    #[no_panic]
     pub fn validate_bytes(&self, bytes: &[u8]) -> Result<(), &'static str> {
         if self.is_readonly() {
             return Err("read-only field");
@@ -462,6 +474,7 @@ pub struct GroupInfo {
 
 impl GroupInfo {
     #[inline]
+    #[no_panic]
     pub const fn is_instanced(&self) -> bool {
         self.instance_count > 0
     }
@@ -475,6 +488,7 @@ pub trait ProtocolSettings {
     const DESCRIPTOR_COUNT: usize;
     fn settings() -> &'static [SettingDescriptor];
     fn groups() -> &'static [GroupInfo];
+    #[no_panic]
     fn validators() -> &'static [ValidatorFn] {
         &[]
     }

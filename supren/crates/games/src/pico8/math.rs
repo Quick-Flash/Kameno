@@ -6,7 +6,6 @@
 //! ccleste's float-mode path. These must match the original's behaviour
 //! exactly (modulo, sin, rng) to keep gameplay 1:1.
 
-use libm::{atan2f, fabsf, floorf, fmaxf, fminf, sinf};
 use supren_no_panic::no_panic;
 
 // ── PICO-8 RNG (decomp'd) ──────────────────────────────────────────────
@@ -87,7 +86,7 @@ pub fn p8_rnd(rng: &mut Pico8Rng, max: f32) -> f32 {
 #[inline]
 #[no_panic]
 pub fn p8_sin(x: f32) -> f32 {
-    -sinf(x * core::f32::consts::TAU)
+    -supren_math::sin(x * core::f32::consts::TAU)
 }
 
 /// `pico8 cos(x)` — `cos(x) = -sin(x + 0.25)`.
@@ -102,14 +101,14 @@ pub fn p8_cos(x: f32) -> f32 {
 #[inline]
 #[no_panic]
 pub fn p8_flr(x: f32) -> f32 {
-    floorf(x)
+    supren_math::floor(x)
 }
 
 /// `pico8 flr(x)` as `i32`.
 #[inline]
 #[no_panic]
 pub fn p8_flr_i(x: f32) -> i32 {
-    floorf(x) as i32
+    supren_math::floor(x) as i32
 }
 
 /// `pico8 mid(a, b, c)` — median of the three, order-independent (unlike
@@ -124,21 +123,21 @@ pub fn p8_mid(a: f32, b: f32, c: f32) -> f32 {
 #[inline]
 #[no_panic]
 pub fn p8_max(a: f32, b: f32) -> f32 {
-    fmaxf(a, b)
+    supren_math::max(a, b)
 }
 
 /// Clamped pico8 `min(a, b)`.
 #[inline]
 #[no_panic]
 pub fn p8_min(a: f32, b: f32) -> f32 {
-    fminf(a, b)
+    supren_math::min(a, b)
 }
 
 /// Pico8 `abs(x)`.
 #[inline]
 #[no_panic]
 pub fn p8_abs(x: f32) -> f32 {
-    fabsf(x)
+    supren_math::abs(x)
 }
 
 /// Wrap bounded game coordinates/phases into `[0, b)` for positive `b`.
@@ -179,7 +178,7 @@ pub fn p8_atan2(dx: f32, dy: f32) -> f32 {
     if dx == 0.0 && dy == 0.0 {
         return 0.0;
     }
-    let turns = atan2f(-dy, dx) / core::f32::consts::TAU;
+    let turns = supren_math::atan2(-dy, dx) / core::f32::consts::TAU;
     if turns < 0.0 { turns + 1.0 } else { turns }
 }
 

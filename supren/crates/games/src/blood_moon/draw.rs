@@ -145,9 +145,9 @@ fn draw_object_generic(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, e: &E
     // subtracting the (differently-rounded) integer results — those
     // disagree by a pixel whenever the fractional parts don't cancel
     // out the same way floor and truncation each handle them.
-    let x = libm::floorf(e.x) as i32;
-    let draw_y = libm::floorf(e.y - e.z) as i32;
-    let ground_y = libm::floorf(e.y) as i32;
+    let x = supren_math::floor(e.x) as i32;
+    let draw_y = supren_math::floor(e.y - e.z) as i32;
+    let ground_y = supren_math::floor(e.y) as i32;
     let (flip_x, flip_y) = (fh == 1, fv == 1);
 
     for i in 1..16i32 {
@@ -186,8 +186,8 @@ fn draw_a_obj(screen: &mut Pico8Screen<'_>, e: &Entity, spawn_x: f32, spawn_y: f
     // room-scroll pan).
     screen.spr(
         e.sp + frame,
-        libm::floorf(spawn_x) as i32,
-        libm::floorf(spawn_y) as i32,
+        supren_math::floor(spawn_x) as i32,
+        supren_math::floor(spawn_y) as i32,
         1,
         1,
         false,
@@ -233,7 +233,10 @@ fn draw_boss1(screen: &mut Pico8Screen<'_>, e: &Entity) {
     } else {
         180
     };
-    let (x, y) = (libm::floorf(e.x) as i32, libm::floorf(e.y) as i32);
+    let (x, y) = (
+        supren_math::floor(e.x) as i32,
+        supren_math::floor(e.y) as i32,
+    );
     screen.spr(sp, x, y, 1, 1, false, false);
     screen.spr(sp, x + 8, y, 1, 1, true, false);
 }
@@ -244,7 +247,10 @@ fn draw_boss1(screen: &mut Pico8Screen<'_>, e: &Entity) {
 fn draw_boss3(screen: &mut Pico8Screen<'_>, e: &Entity) {
     let sp = if (e.a_time % 20) < 5 { 183 } else { 185 };
     set_pal(screen, e.pl);
-    let (x, y) = (libm::floorf(e.x) as i32 - 4, libm::floorf(e.y) as i32 - 4);
+    let (x, y) = (
+        supren_math::floor(e.x) as i32 - 4,
+        supren_math::floor(e.y) as i32 - 4,
+    );
     screen.spr(sp, x, y, 2, 2, false, false);
 }
 
@@ -326,7 +332,7 @@ fn entity_row_slack(e: &Entity) -> (i32, i32) {
         EntityKind::Boss1 => (2, 10), // two plain 8px sprites at (x,y)
         _ => {
             let top = if e.z > 0.0 {
-                libm::ceilf(e.z) as i32 + 3
+                supren_math::ceil(e.z) as i32 + 3
             } else {
                 2
             };
@@ -377,7 +383,7 @@ fn d_loop(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     let mut rows = [0i32; MAX_ENTITIES];
     for (idx, e) in game.entities.iter() {
         if let Some(row) = rows.get_mut(idx) {
-            *row = libm::floorf(e.y) as i32;
+            *row = supren_math::floor(e.y) as i32;
         }
     }
     let row_of = |idx: usize| rows.get(idx).copied().unwrap_or(0);

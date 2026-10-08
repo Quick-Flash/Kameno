@@ -14,14 +14,16 @@ use heapless::Vec as HVec;
 
 use crate::{
     codec::{
-        ENTITY_INFO_MAX_SIZE, EVENT_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, encode_entity_info,
-        encode_error, encode_event, encode_get_all_done, encode_group_info, encode_hello_resp,
-        encode_set_multiple_resp, encode_set_resp, encode_value_chunk, encode_value_resp,
+        ENTITY_INFO_MAX_SIZE, ERROR_MAX_SIZE, EVENT_MAX_SIZE, VALUE_CHUNK_MAX_SIZE,
+        encode_entity_info, encode_error, encode_event, encode_get_all_done, encode_group_info,
+        encode_hello_resp, encode_set_multiple_resp, encode_set_resp, encode_value_chunk,
+        encode_value_resp,
     },
     entity::{DataType, MAX_BYTES_LEN, SettingDescriptor},
     frame::{Frame, MAX_FRAME_SIZE, encode_frame},
     messages::{ErrorCode, MessageType, Request},
 };
+use supren_no_panic::{no_panic, panic_unproven};
 
 // ── Transport abstraction ─────────────────────────────────────────────────────
 
@@ -38,6 +40,7 @@ pub trait FrameTransport {
 ///
 /// `out_buf` must be at least `MAX_FRAME_SIZE` bytes; callers typically keep one
 /// on the stack and reuse it across calls to avoid repeated stack allocation.
+#[panic_unproven(reason = "async state machine; awaits transport or storage outside this crate")]
 pub async fn send_frame<T: FrameTransport>(
     transport: &mut T,
     msg_type: MessageType,
@@ -72,6 +75,7 @@ pub struct Subs {
 }
 
 impl Subs {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             entries: [None; MAX_SUBS],
@@ -80,6 +84,7 @@ impl Subs {
 
     /// Subscribe `id` at `rate_hz`.  Re-arming an existing sub resets rate and
     /// schedules an immediate initial event.  Returns `false` if the table is full.
+    #[no_panic]
     pub fn add(&mut self, id: u16, rate_hz: u16) -> bool {
         if let Some(sub) = self.entries.iter_mut().flatten().find(|s| s.id == id) {
             sub.rate_hz = rate_hz;
@@ -101,6 +106,7 @@ impl Subs {
         }
     }
 
+    #[no_panic]
     pub fn remove(&mut self, id: u16) {
         if let Some(slot) = self
             .entries
@@ -111,10 +117,12 @@ impl Subs {
         }
     }
 
+    #[no_panic]
     pub fn count(&self) -> usize {
         self.entries.iter().filter(|s| s.is_some()).count()
     }
 
+    #[no_panic]
     pub fn entries_mut(&mut self) -> &mut [Option<Sub>; MAX_SUBS] {
         &mut self.entries
     }
@@ -125,6 +133,9 @@ impl Subs {
     /// * `now_ms`  — current monotonic time in milliseconds (from any source).
     /// * `get`     — called as `get(id, buf)`: fills `buf[0..8]` with the
     ///               current value and returns `Some(len)`, or `None` to skip.
+    #[panic_unproven(
+        reason = "async state machine; awaits transport or storage outside this crate"
+    )]
     pub async fn send_events<T: FrameTransport>(
         &mut self,
         transport: &mut T,
@@ -178,6 +189,7 @@ impl Subs {
 // ── Schema streaming ──────────────────────────────────────────────────────────
 
 /// Send `GroupInfo*` + `EntityInfo*` + `SchemaDone` to the host.
+#[panic_unproven(reason = "async state machine; awaits transport or storage outside this crate")]
 pub async fn stream_schema<T: FrameTransport>(
     transport: &mut T,
     group_names: impl Iterator<Item = (&'static str, u8)>,
@@ -220,6 +232,7 @@ pub async fn stream_schema<T: FrameTransport>(
 /// returns `Some(len)`, or `None` to skip that setting.  Bytes-typed settings
 /// are sent individually as `GetResp` frames (allowing full-length values);
 /// all other types are batched into `ValueChunk` frames.
+#[panic_unproven(reason = "async state machine; awaits transport or storage outside this crate")]
 pub async fn stream_all_settings<T: FrameTransport>(
     transport: &mut T,
     descriptors: &[SettingDescriptor],
@@ -281,6 +294,7 @@ pub async fn stream_all_settings<T: FrameTransport>(
 /// Encode and send a `ValueChunk` frame for the given buffered (id, value) pairs.
 ///
 /// `out_buf` is caller-supplied to avoid repeated stack allocation in loops.
+#[panic_unproven(reason = "async state machine; awaits transport or storage outside this crate")]
 pub async fn flush_value_chunk<T: FrameTransport>(
     transport: &mut T,
     chunk: &HVec<(u16, HVec<u8, 8>), 16>,
@@ -330,6 +344,9 @@ pub trait AppDispatch {
     /// Write `bytes` to setting `id` in a specific entity instance.
     /// `entity_group` is provided so the impl can validate which groups support instances.
     /// Default: returns `InvalidEntity` (instance writes not supported).
+    #[panic_unproven(
+        reason = "async state machine; awaits transport or storage outside this crate"
+    )]
     async fn set_instance(
         &mut self,
         instance_idx: u8,
@@ -342,6 +359,7 @@ pub trait AppDispatch {
     }
     /// Whether `id` supports value-change subscriptions.
     /// Default: true for any known non-bytes setting.
+    #[no_panic]
     fn can_subscribe(&self, id: u16) -> bool {
         self.descriptors()
             .iter()
@@ -354,6 +372,7 @@ pub trait AppDispatch {
     async fn reset_all(&mut self) -> Result<(), ()>;
     /// Like `get` but limited to 8 bytes — suitable for subscription event polling.
     /// Default: calls `get` with a full-size buffer and truncates.
+    #[no_panic]
     fn get_compact(&self, id: u16, buf: &mut [u8; 8]) -> Option<usize> {
         let mut big = [0u8; MAX_BYTES_LEN];
         let len = self.get(id, &mut big)?;
@@ -366,6 +385,7 @@ pub trait AppDispatch {
 // ── Write validation helpers ──────────────────────────────────────────────────
 
 /// Find a descriptor and verify it is writable (exists + not read-only).
+#[no_panic]
 fn find_writable(
     descriptors: &'static [SettingDescriptor],
     id: u16,
@@ -381,6 +401,7 @@ fn find_writable(
 }
 
 /// Find a descriptor, verify it is writable, and validate the provided bytes.
+#[no_panic]
 fn validate_write(
     descriptors: &'static [SettingDescriptor],
     id: u16,
@@ -408,6 +429,7 @@ fn validate_write(
 // than shrinking it (13888 -> 16640 bytes), unlike every synchronous
 // game-logic function this technique was tried on. Left inlined
 // deliberately; see docs/stack-budget.md's note on this.
+#[panic_unproven(reason = "async state machine; awaits transport or storage outside this crate")]
 pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
     transport: &mut T,
     app: &mut A,
@@ -418,7 +440,7 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
 
     macro_rules! err {
         ($code:expr, $id:expr) => {{
-            let mut eb = [0u8; 8];
+            let mut eb = [0u8; ERROR_MAX_SIZE];
             let n = encode_error($code as u8, $id, &mut eb);
             return send_frame(transport, MessageType::Error, seq, &eb[..n], &mut out_buf).await;
         }};

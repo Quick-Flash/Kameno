@@ -682,10 +682,12 @@ impl Pico8 for Pico8Screen<'_> {
         // its own doc comment), now extended to the general-scale case
         // `outline_sprite`/`draw_map` rely on for every sprite drawn.
         for py in py_start..py_end {
-            let sample_y = py * sh / dh;
+            let sample_y = if dh == sh { py } else { py * sh / dh };
             let src_y = if flip_y { sh - 1 - sample_y } else { sample_y };
+            // Unstretched (`dw == sw`) is the common case and needs no
+            // division per pixel (`px * sw / dw == px`).
             let sample_src_x = |px: i32| -> i32 {
-                let sample_x = px * sw / dw;
+                let sample_x = if dw == sw { px } else { px * sw / dw };
                 if flip_x { sw - 1 - sample_x } else { sample_x }
             };
             let mut px = 0;

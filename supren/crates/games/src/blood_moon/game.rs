@@ -635,8 +635,8 @@ impl BloodMoonGame {
             .map(|p| {
                 (
                     p.hp,
-                    libm::floorf(p.x / 8.0) as i32,
-                    libm::floorf(p.y / 8.0) as i32 + 1,
+                    supren_math::floor(p.x / 8.0) as i32,
+                    supren_math::floor(p.y / 8.0) as i32 + 1,
                 )
             })
             .unwrap_or((self.mhp, 0, 0));

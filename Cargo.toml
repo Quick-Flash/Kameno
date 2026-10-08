@@ -1,4 +1,4 @@
-cargo-features = ["panic-immediate-abort"]
+cargo-features = ["panic-immediate-abort", "profile-rustflags"]
 
 [workspace]
 resolver = "2"
@@ -90,6 +90,18 @@ strip = false
 inherits = "release"
 debug = 2
 strip = false
+# Function merging off, so identical functions cannot hide each other from the
+# prover. A profile setting, not a `--config target.<triple>.rustflags` key:
+# that key is spelled differently per cargo/OS (quoted or not) and, spelled
+# wrong, silently drops the linker-script flags or this one.
+# Tail merging off too: LLVM folds identical panic blocks inside one function,
+# and a panic site shared between two inlined functions was reported against
+# only one of them, so the other could look proven (a defmt `unwrap!` in
+# `Instant - Instant` hid behind another copy). Analysis builds only.
+rustflags = [
+    "-Zmerge-functions=disabled",
+    "-Cllvm-args=-enable-tail-merge=false",
+]
 
 # Same codegen as panic-check, for the diagnostics-features build, so the two
 # no-panic analyses (and `cargo xtask diagnostics`) never share a target dir.

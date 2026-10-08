@@ -153,8 +153,8 @@ pub fn projectile_update(
         p.life -= 1;
     }
     let tile = tic.mget(
-        libm::floorf(p.x / 8.0) as i32,
-        libm::floorf(p.y / 8.0) as i32,
+        supren_math::floor(p.x / 8.0) as i32,
+        supren_math::floor(p.y / 8.0) as i32,
     ) as u8;
     if p.collide_walls && ((data::is_solid(tile) && !data::is_water(tile)) || data::is_climb(tile))
     {

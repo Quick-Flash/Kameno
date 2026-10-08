@@ -198,7 +198,7 @@ impl PicoZeldaGame {
                 // takes `&self`, so nothing here can mutate the entity —
                 // same reasoning as the laser's flicker color).
                 let t = self.stamp as f32 * 0.02 * 2.0 * core::f32::consts::PI;
-                let s = libm::sinf(t);
+                let s = supren_math::sin(t);
                 screen.circfill(64, 64, (32.0 - s) as i32, 10);
                 screen.circfill(64, 64, (25.0 - s) as i32, 7);
                 PicoZeldaGame::outline_sprite(e.sp, 0, e.x, e.y - s, false, false, screen);
@@ -1008,7 +1008,7 @@ impl PicoZeldaGame {
     fn update_boss1(&mut self, idx: usize, e: &mut Entity) -> bool {
         let _ = idx; // boss1 deals no contact damage itself; laser does.
         e.timer -= 0.5;
-        let t = libm::floorf(e.timer) as i32;
+        let t = supren_math::floor(e.timer) as i32;
         if e.state == 0 {
             if e.hp <= 0 {
                 let (ex, ey) = (e.x, e.y);
@@ -1090,12 +1090,12 @@ impl PicoZeldaGame {
                 e.vflip = VFLIP[d];
                 self.applycol(e, true);
                 if e.vsp == 0.0 || e.hsp == 0.0 {
-                    e.direction = libm::floorf(self.rnd(4.0)) as i32;
+                    e.direction = supren_math::floor(self.rnd(4.0)) as i32;
                 }
             }
             2 => {
                 e.timer -= 1.0;
-                e.direction = libm::floorf(self.rnd(4.0)) as i32;
+                e.direction = supren_math::floor(self.rnd(4.0)) as i32;
                 if e.timer == 0.0 {
                     e.state = 0;
                 }
@@ -1268,7 +1268,7 @@ impl PicoZeldaGame {
         if e.timer == 0.0 {
             e.state = 1;
             e.timer = 12.0;
-            e.direction = libm::floorf(self.rnd(4.0)) as i32;
+            e.direction = supren_math::floor(self.rnd(4.0)) as i32;
         }
         e.timer -= 1.0;
     }
@@ -1302,7 +1302,7 @@ impl PicoZeldaGame {
     #[no_panic]
     fn move_keese(&mut self, e: &mut Entity) {
         if e.timer == 0.0 {
-            e.direction = libm::floorf(self.rnd(4.0)) as i32;
+            e.direction = supren_math::floor(self.rnd(4.0)) as i32;
             e.timer = 12.0;
         }
         const HS: [f32; 4] = [1.0, 1.0, -1.0, -1.0];
@@ -2028,7 +2028,7 @@ impl PicoZeldaGame {
     /// random initial direction (`flr(rnd(4))`, not always 0).
     #[no_panic]
     pub fn spawn_boss2(&mut self, x: f32, y: f32) {
-        let direction = libm::floorf(self.rnd(4.0)) as i32;
+        let direction = supren_math::floor(self.rnd(4.0)) as i32;
         let e = Entity {
             alive: true,
             x,
@@ -2068,7 +2068,7 @@ impl PicoZeldaGame {
     /// too (effectively unkillable directly).
     #[no_panic]
     fn spawn_laser(&mut self, boss_idx: usize) {
-        let y = libm::floorf(self.rnd(8.0)) + 16.0;
+        let y = supren_math::floor(self.rnd(8.0)) + 16.0;
         let vsp = self.rnd(1.0) + 0.5;
         let e = Entity {
             alive: true,

@@ -101,12 +101,12 @@ impl Camera {
     /// once the camera can go negative, e.g. near the map's edges).
     #[no_panic]
     pub fn tile_x(&self) -> i32 {
-        libm::floorf(self.real_x / 8.0) as i32
+        supren_math::floor(self.real_x / 8.0) as i32
     }
 
     #[no_panic]
     pub fn tile_y(&self) -> i32 {
-        libm::floorf(self.real_y / 8.0) as i32
+        supren_math::floor(self.real_y / 8.0) as i32
     }
 
     /// balmung.lua:195-203 `sprc` — draws a sprite at world position

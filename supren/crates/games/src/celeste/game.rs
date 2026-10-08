@@ -234,13 +234,7 @@ impl CelesteGame {
     // ── Object lifecycle ────────────────────────────────────────────
 
     #[no_panic]
-    pub(crate) fn init_object(
-        &mut self,
-        obj_type: ObjType,
-        x: f32,
-        y: f32,
-        p8: &mut dyn Pico8,
-    ) -> Option<usize> {
+    pub(crate) fn init_object(&mut self, obj_type: ObjType, x: f32, y: f32) -> Option<usize> {
         if obj_type.if_not_fruit() {
             let li = self.level_index() as usize;
             if li < FRUIT_COUNT && self.got_fruit[li] {
@@ -261,7 +255,7 @@ impl CelesteGame {
         obj.x = x;
         obj.y = y;
 
-        self.obj_type_init(idx, p8);
+        self.obj_type_init(idx);
         Some(idx)
     }
 
@@ -340,27 +334,27 @@ impl CelesteGame {
                 let tile = p8.mget(self.room.x * 16 + tx, self.room.y * 16 + ty);
                 if tile == 11 {
                     if let Some(obj) =
-                        self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32, p8)
+                        self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32)
                     {
                         self.objects[obj].dir = -1.0;
                     }
                 } else if tile == 12 {
                     if let Some(obj) =
-                        self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32, p8)
+                        self.init_object(ObjType::Platform, (tx * 8) as f32, (ty * 8) as f32)
                     {
                         self.objects[obj].dir = 1.0;
                     }
                 } else {
                     for &obj_type in &ObjType::ALL {
                         if tile == obj_type.tile() {
-                            self.init_object(obj_type, (tx * 8) as f32, (ty * 8) as f32, p8);
+                            self.init_object(obj_type, (tx * 8) as f32, (ty * 8) as f32);
                         }
                     }
                 }
             }
         }
         if !self.is_title() {
-            self.init_object(ObjType::RoomTitle, 0.0, 0.0, p8);
+            self.init_object(ObjType::RoomTitle, 0.0, 0.0);
         }
     }
 

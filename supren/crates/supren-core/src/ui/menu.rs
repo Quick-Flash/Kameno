@@ -6,6 +6,7 @@ use crate::io::{
     ButtonAction, UIControls, is_menu_cancel, is_menu_confirm, is_menu_next, is_menu_previous,
     is_system_menu_open,
 };
+use crate::time::InstantExt as _;
 use embassy_time::Instant;
 use supren_no_panic::no_panic;
 
@@ -108,7 +109,10 @@ impl MenuSystem {
     #[no_panic]
     pub fn transition(&mut self, startup_time_ms: u64) {
         if let MenuState::Startup { startup_time } = self.current_page
-            && startup_time.elapsed().as_millis() >= startup_time_ms
+            && Instant::now()
+                .wrapping_duration_since(startup_time)
+                .as_millis()
+                >= startup_time_ms
         {
             self.current_page = MenuState::MainMenu;
         }

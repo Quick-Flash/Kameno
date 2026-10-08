@@ -24,6 +24,7 @@
 
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_cos, p8_flr_i, p8_sin, sign};
+use core::mem::MaybeUninit;
 use supren_no_panic::no_panic;
 
 /// The source's own pool sizes (`create_enemy_attack_pools`: 20
@@ -732,33 +733,52 @@ impl Entity {
 }
 
 pub struct EntityPool {
-    slots: [Option<Entity>; MAX_ENTITIES],
+    /// Invariant: `slots[..len]` are initialized and `len <= MAX_ENTITIES`.
+    /// `spawn` is the only writer of `len` besides `reset`, and it appends.
+    slots: [MaybeUninit<Entity>; MAX_ENTITIES],
     len: usize,
 }
 
 impl EntityPool {
+    /// Initializes a pool in place without building it on the stack.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and properly aligned.
     #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
-        unsafe {
-            for i in 0..MAX_ENTITIES {
-                core::ptr::addr_of_mut!((*destination).slots[i]).write(None);
-            }
-            core::ptr::addr_of_mut!((*destination).len).write(0);
-        }
+        // Only `len` needs writing: the slots are uninitialized until `spawn`.
+        unsafe { core::ptr::addr_of_mut!((*destination).len).write(0) };
     }
 
     #[no_panic]
     pub const fn new() -> Self {
         Self {
-            slots: [None; MAX_ENTITIES],
+            slots: [const { MaybeUninit::uninit() }; MAX_ENTITIES],
             len: 0,
+        }
+    }
+
+    /// The spawned entities, in spawn order.
+    #[inline(always)]
+    #[no_panic]
+    fn live(&self) -> &[Entity] {
+        // SAFETY: `slots[..len]` are initialized and `len <= MAX_ENTITIES`
+        // (the struct invariant), and `MaybeUninit<Entity>` has `Entity`'s layout.
+        unsafe { core::slice::from_raw_parts(self.slots.as_ptr().cast::<Entity>(), self.len) }
+    }
+
+    #[inline(always)]
+    #[no_panic]
+    fn live_mut(&mut self) -> &mut [Entity] {
+        // SAFETY: as in `live`.
+        unsafe {
+            core::slice::from_raw_parts_mut(self.slots.as_mut_ptr().cast::<Entity>(), self.len)
         }
     }
 
     /// `main.lua`'s `reset()`: `all_game_objects, num_game_objects = {}, 0`.
     #[no_panic]
     pub fn reset(&mut self) {
-        self.slots = [None; MAX_ENTITIES];
         self.len = 0;
     }
 
@@ -767,11 +787,9 @@ impl EntityPool {
     /// unbounded; this is the bounded-embedded-target equivalent).
     #[no_panic]
     pub fn spawn(&mut self, entity: Entity) -> Option<EntityIdx> {
-        if self.len >= MAX_ENTITIES {
-            return None;
-        }
+        let slot = self.slots.get_mut(self.len)?;
+        slot.write(entity);
         let idx = self.len as EntityIdx;
-        self.slots[self.len] = Some(entity);
         self.len += 1;
         Some(idx)
     }
@@ -785,19 +803,19 @@ impl EntityPool {
 
     #[no_panic]
     pub fn get(&self, idx: EntityIdx) -> Option<&Entity> {
-        self.slots.get(idx as usize).and_then(|s| s.as_ref())
+        self.live().get(idx as usize)
     }
 
     #[no_panic]
     pub fn get_mut(&mut self, idx: EntityIdx) -> Option<&mut Entity> {
-        self.slots.get_mut(idx as usize).and_then(|s| s.as_mut())
+        self.live_mut().get_mut(idx as usize)
     }
 
     /// `update_all_gameobjects`'s `update_lt` half: decrements `lt`,
     /// deactivating on underflow past zero (`gm.lt < 0`).
     #[no_panic]
     pub fn tick_lifetimes(&mut self) {
-        for slot in self.slots.iter_mut().take(self.len).flatten() {
+        for slot in self.live_mut() {
             if slot.active
                 && let Some(lt) = slot.lt.as_mut()
             {
@@ -811,11 +829,11 @@ impl EntityPool {
 
     #[no_panic]
     pub fn iter_active(&self) -> impl Iterator<Item = (EntityIdx, &Entity)> {
-        self.slots
+        self.live()
             .iter()
-            .take(self.len)
             .enumerate()
-            .filter_map(|(i, s)| s.as_ref().filter(|e| e.active).map(|e| (i as EntityIdx, e)))
+            .filter(|(_, e)| e.active)
+            .map(|(i, e)| (i as EntityIdx, e))
     }
 
     /// `draw_all_gameobjects`.

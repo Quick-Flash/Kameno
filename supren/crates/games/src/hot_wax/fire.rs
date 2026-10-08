@@ -563,10 +563,17 @@ impl LightMask {
         self.max_row = self.max_row.max(row);
         self.min_col = self.min_col.min(first_col);
         self.max_col = self.max_col.max(last_col);
-        let base = row as usize * 64;
-        for col in first_col..=last_col {
-            let idx = base + col as usize;
-            self.bits[idx / 32] |= 1 << (idx % 32);
+        // A row is two 32-bit words: set each word's share of the span at once.
+        if let Some(words) = self.bits.as_chunks_mut::<2>().0.get_mut(row as usize) {
+            for (word_index, word) in words.iter_mut().enumerate() {
+                let base = word_index as i32 * 32;
+                let (low, high) = ((first_col - base).max(0), (last_col - base).min(31));
+                if low <= high {
+                    let width = (high - low + 1) as u32;
+                    let bits = u32::MAX >> (32 - width);
+                    *word |= bits << low;
+                }
+            }
         }
     }
 
