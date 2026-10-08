@@ -7210,7 +7210,8 @@ name = "supren-protocol"
 version = "0.1.0"
 dependencies = [
  "cobs 0.2.3",
- "heapless 0.9.3",
+ "postcard",
+ "serde",
  "supren-no-panic",
  "supren-settings-macros",
 ]

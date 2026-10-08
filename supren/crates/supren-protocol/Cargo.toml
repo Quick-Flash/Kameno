@@ -5,7 +5,8 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
-heapless = { workspace = true }
+serde = { workspace = true }
+postcard = { workspace = true }
 cobs = { version = "0.2", default-features = false }
 supren-no-panic = { path = "../supren-no-panic" }
 

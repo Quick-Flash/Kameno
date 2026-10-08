@@ -10,18 +10,16 @@
 //! management) lives here so that porting to a new MCU requires only an impl of
 //! `FrameTransport` plus application-specific dispatch.
 
-use heapless::Vec as HVec;
-
 use crate::{
     codec::{
-        ENTITY_INFO_MAX_SIZE, ERROR_MAX_SIZE, EVENT_MAX_SIZE, VALUE_CHUNK_MAX_SIZE,
-        encode_entity_info, encode_error, encode_event, encode_get_all_done, encode_group_info,
-        encode_hello_resp, encode_set_multiple_resp, encode_set_resp, encode_value_chunk,
-        encode_value_resp,
+        ENTITY_INFO_MAX_SIZE, ERROR_MAX_SIZE, EVENT_MAX_SIZE, HELLO_MAX_SIZE,
+        VALUE_CHUNK_MAX_ITEMS, VALUE_CHUNK_MAX_SIZE, VALUE_RESP_MAX_SIZE, encode_entity_info,
+        encode_error, encode_event, encode_get_all_done, encode_group_info, encode_hello_resp,
+        encode_set_multiple_resp, encode_set_resp, encode_value_chunk, encode_value_resp,
     },
     entity::{DataType, MAX_BYTES_LEN, SettingDescriptor},
     frame::{Frame, MAX_FRAME_SIZE, encode_frame},
-    messages::{ErrorCode, MessageType, Request},
+    messages::{ErrorCode, HelloInfo, MessageType, PROTOCOL_VERSION, Request},
 };
 use supren_no_panic::{no_panic, panic_unproven};
 
@@ -72,6 +70,13 @@ pub struct Sub {
 /// Active subscription set.
 pub struct Subs {
     entries: [Option<Sub>; MAX_SUBS],
+}
+
+impl Default for Subs {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Subs {
@@ -132,7 +137,7 @@ impl Subs {
     ///
     /// * `now_ms`  — current monotonic time in milliseconds (from any source).
     /// * `get`     — called as `get(id, buf)`: fills `buf[0..8]` with the
-    ///               current value and returns `Some(len)`, or `None` to skip.
+    ///   current value and returns `Some(len)`, or `None` to skip.
     #[panic_unproven(
         reason = "async state machine; awaits transport or storage outside this crate"
     )]
@@ -226,6 +231,71 @@ pub async fn stream_schema<T: FrameTransport>(
 
 // ── Settings streaming ────────────────────────────────────────────────────────
 
+/// Scalar settings waiting to go out in one `ValueChunk` frame: up to
+/// `VALUE_CHUNK_MAX_ITEMS` `(id, 8 value bytes, value length)` entries.
+pub struct PendingChunk {
+    items: [(u16, [u8; 8], usize); VALUE_CHUNK_MAX_ITEMS],
+    len: usize,
+}
+
+impl PendingChunk {
+    #[no_panic]
+    pub const fn new() -> Self {
+        Self {
+            items: [(0, [0; 8], 0); VALUE_CHUNK_MAX_ITEMS],
+            len: 0,
+        }
+    }
+
+    #[no_panic]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    #[no_panic]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[no_panic]
+    pub fn is_full(&self) -> bool {
+        self.len >= VALUE_CHUNK_MAX_ITEMS
+    }
+
+    #[no_panic]
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Adds a setting, keeping at most its first 8 bytes. A full chunk ignores it.
+    #[no_panic]
+    pub fn push(&mut self, id: u16, value: &[u8]) {
+        let Some(item) = self.items.get_mut(self.len) else {
+            return;
+        };
+        let value = value.get(..8).unwrap_or(value);
+        item.0 = id;
+        item.1 = [0; 8];
+        if let Some(dest) = item.1.get_mut(..value.len()) {
+            dest.copy_from_slice(value);
+        }
+        item.2 = value.len();
+        self.len += 1;
+    }
+
+    #[no_panic]
+    fn items(&self) -> &[(u16, [u8; 8], usize)] {
+        self.items.get(..self.len).unwrap_or_default()
+    }
+}
+
+impl Default for PendingChunk {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Send `ValueChunk*` + `GetAllDone` for every setting in `descriptors`.
 ///
 /// `get(id, buf)` — fills `buf[..MAX_BYTES_LEN]` with the current value and
@@ -240,7 +310,7 @@ pub async fn stream_all_settings<T: FrameTransport>(
     seq: u8,
 ) -> Result<(), ()> {
     let total = descriptors.len() as u16;
-    let mut chunk: HVec<(u16, HVec<u8, 8>), 16> = HVec::new();
+    let mut chunk = PendingChunk::new();
     let mut payload_buf = [0u8; ENTITY_INFO_MAX_SIZE]; // large enough for encode_value_resp too
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
@@ -266,9 +336,7 @@ pub async fn stream_all_settings<T: FrameTransport>(
             )
             .await?;
         } else {
-            let mut hv: HVec<u8, 8> = HVec::new();
-            let _ = hv.extend_from_slice(&val_buf[..val_len.min(8)]);
-            let _ = chunk.push((desc.id, hv));
+            chunk.push(desc.id, val_buf.get(..val_len).unwrap_or_default());
             if chunk.is_full() {
                 flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
                 chunk.clear();
@@ -297,13 +365,19 @@ pub async fn stream_all_settings<T: FrameTransport>(
 #[panic_unproven(reason = "async state machine; awaits transport or storage outside this crate")]
 pub async fn flush_value_chunk<T: FrameTransport>(
     transport: &mut T,
-    chunk: &HVec<(u16, HVec<u8, 8>), 16>,
+    chunk: &PendingChunk,
     seq: u8,
     out_buf: &mut [u8],
 ) -> Result<(), ()> {
-    let pairs: HVec<(u16, &[u8]), 16> = chunk.iter().map(|(id, v)| (*id, v.as_slice())).collect();
+    let mut pairs: [(u16, &[u8]); VALUE_CHUNK_MAX_ITEMS] = [(0, &[]); VALUE_CHUNK_MAX_ITEMS];
+    for (pair, (id, value, len)) in pairs.iter_mut().zip(chunk.items()) {
+        *pair = (*id, value.get(..*len).unwrap_or_default());
+    }
     let mut payload_buf = [0u8; VALUE_CHUNK_MAX_SIZE];
-    let n = encode_value_chunk(pairs.as_slice(), &mut payload_buf);
+    let n = encode_value_chunk(
+        pairs.get(..chunk.len()).unwrap_or_default(),
+        &mut payload_buf,
+    );
     send_frame(
         transport,
         MessageType::ValueChunk,
@@ -449,8 +523,14 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
     match request {
         Request::Hello => {
             let (device_id, fw_version, schema_hash) = app.hello_info();
-            let mut payload = [0u8; 12];
-            let n = encode_hello_resp(device_id, fw_version, schema_hash, &mut payload);
+            let info = HelloInfo {
+                protocol_version: PROTOCOL_VERSION,
+                device_id,
+                fw_version,
+                schema_hash,
+            };
+            let mut payload = [0u8; HELLO_MAX_SIZE];
+            let n = encode_hello_resp(&info, &mut payload);
             send_frame(
                 transport,
                 MessageType::HelloResp,
@@ -482,7 +562,7 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
             let Some(val_len) = app.get(id, &mut val_buf) else {
                 err!(ErrorCode::InvalidEntity, Some(id));
             };
-            let mut payload_buf = [0u8; 2 + MAX_BYTES_LEN];
+            let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
             let n = encode_value_resp(id, &val_buf[..val_len], &mut payload_buf);
             send_frame(
                 transport,
@@ -499,7 +579,7 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
             let Some(val_len) = app.get(id, &mut val_buf) else {
                 err!(ErrorCode::InvalidEntity, Some(id));
             };
-            let mut payload_buf = [0u8; 2 + MAX_BYTES_LEN];
+            let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
             let n = encode_value_resp(id, &val_buf[..val_len], &mut payload_buf);
             send_frame(
                 transport,
@@ -605,5 +685,281 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
 
         // Multi-frame and session-management requests are handled upstream.
         _ => Ok(()),
+    }
+}
+
+/// Request-to-response tests that run the real session engine against a mock device and
+/// decode its frames the way `supren-gui` does, so the firmware encoders and the shared
+/// body types are checked against each other.
+#[cfg(test)]
+mod loopback {
+    use super::*;
+    use crate::body::{
+        DoneBody, ErrorBody, IdBody, Items, SetItem, SetMultipleRespBody, ValueBody, decode_body,
+        encode_body, push_item,
+    };
+    use crate::codec::decode_request;
+    use crate::frame::decode_frame;
+    use alloc::vec::Vec;
+    use core::future::Future;
+    use core::pin::pin;
+    use core::task::{Context, Poll, Waker};
+
+    static DESCRIPTORS: [SettingDescriptor; 2] = [
+        SettingDescriptor {
+            id: 1,
+            name: "small",
+            entity_group: 0,
+            flags: 0, // U8, writable
+            field_offset: 0,
+            constraints: [0; 16],
+            enum_variants: None,
+        },
+        SettingDescriptor {
+            id: 300,
+            name: "wide",
+            entity_group: 0,
+            flags: 1 << 4, // U16, writable
+            field_offset: 1,
+            constraints: [0; 16],
+            enum_variants: None,
+        },
+    ];
+
+    struct Device {
+        small: u8,
+        wide: u16,
+    }
+
+    impl AppDispatch for Device {
+        fn hello_info(&self) -> (u32, u32, u32) {
+            (7, 8, 9)
+        }
+        fn descriptors(&self) -> &'static [SettingDescriptor] {
+            &DESCRIPTORS
+        }
+        fn group_names(&self) -> impl Iterator<Item = (&'static str, u8)> {
+            core::iter::empty()
+        }
+        fn get(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
+            match id {
+                1 => {
+                    buf[0] = self.small;
+                    Some(1)
+                }
+                300 => {
+                    buf[..2].copy_from_slice(&self.wide.to_le_bytes());
+                    Some(2)
+                }
+                _ => None,
+            }
+        }
+        fn get_default(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
+            buf[0] = 0;
+            (id == 1).then_some(1)
+        }
+        async fn set(&mut self, id: u16, bytes: &[u8]) -> Result<(), ErrorCode> {
+            match (id, bytes) {
+                (1, [v]) => self.small = *v,
+                (300, [lo, hi]) => self.wide = u16::from_le_bytes([*lo, *hi]),
+                _ => return Err(ErrorCode::OutOfRange),
+            }
+            Ok(())
+        }
+        async fn set_multiple(
+            &mut self,
+            items: [(u16, u8, [u8; 8]); 16],
+            count: usize,
+        ) -> (u8, u8, u16) {
+            let (mut ok, mut failed, mut mask) = (0, 0, 0);
+            for (n, (id, len, value)) in items.iter().take(count).enumerate() {
+                if self.set(*id, &value[..*len as usize]).await.is_ok() {
+                    ok += 1;
+                } else {
+                    failed += 1;
+                    mask |= 1 << n;
+                }
+            }
+            (ok, failed, mask)
+        }
+        async fn sync(&mut self) -> Result<u8, ErrorCode> {
+            Ok(0)
+        }
+        async fn reset_all(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    /// Every frame the engine wrote: `(msg_type, seq, payload)`.
+    #[derive(Default)]
+    struct Wire(Vec<(u8, u8, Vec<u8>)>);
+
+    impl FrameTransport for Wire {
+        async fn write_bytes(&mut self, data: &[u8]) -> Result<(), ()> {
+            let mut copy = data.to_vec();
+            let frame = decode_frame(&mut copy).map_err(|_| ())?;
+            self.0
+                .push((frame.msg_type, frame.seq, frame.payload.to_vec()));
+            Ok(())
+        }
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let mut future = pin!(future);
+        let mut cx = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+                return value;
+            }
+        }
+    }
+
+    /// Sends `payload` as a request of `kind` to `device` and returns the frames it answers with.
+    fn ask(device: &mut Device, kind: MessageType, payload: &[u8]) -> Vec<(u8, u8, Vec<u8>)> {
+        let request = decode_request(kind as u8, payload).expect("request decodes");
+        let mut wire = Wire::default();
+        block_on(handle_single_request(&mut wire, device, request, 5)).unwrap();
+        wire.0
+    }
+
+    fn body<T: serde::Serialize>(value: &T) -> Vec<u8> {
+        let mut buf = [0u8; 256];
+        let n = encode_body(value, &mut buf).unwrap();
+        buf[..n].to_vec()
+    }
+
+    #[test]
+    fn get_returns_the_value_the_gui_asked_for() {
+        let mut device = Device {
+            small: 42,
+            wide: 513,
+        };
+        let frames = ask(&mut device, MessageType::GetReq, &body(&IdBody { id: 300 }));
+        assert_eq!(frames.len(), 1);
+        let (kind, seq, payload) = &frames[0];
+        assert_eq!((*kind, *seq), (MessageType::GetResp as u8, 5));
+        let value: ValueBody = decode_body(payload).unwrap();
+        assert_eq!((value.id, value.value), (300, &513u16.to_le_bytes()[..]));
+    }
+
+    #[test]
+    fn set_writes_the_device_and_acknowledges_the_id() {
+        let mut device = Device { small: 0, wide: 0 };
+        let set = body(&ValueBody {
+            id: 300,
+            value: &[0x34, 0x12],
+        });
+        let frames = ask(&mut device, MessageType::SetReq, &set);
+        assert_eq!(device.wide, 0x1234);
+        assert_eq!(frames[0].0, MessageType::SetResp as u8);
+        assert_eq!(
+            decode_body::<IdBody>(&frames[0].2),
+            Some(IdBody { id: 300 })
+        );
+    }
+
+    #[test]
+    fn errors_name_the_code_and_the_entity() {
+        let mut device = Device { small: 0, wide: 0 };
+        let frames = ask(
+            &mut device,
+            MessageType::GetReq,
+            &body(&IdBody { id: 9999 }),
+        );
+        assert_eq!(frames[0].0, MessageType::Error as u8);
+        assert_eq!(
+            decode_body::<ErrorBody>(&frames[0].2),
+            Some(ErrorBody {
+                code: ErrorCode::InvalidEntity as u8,
+                id: Some(9999)
+            })
+        );
+        // A value the descriptor rejects.
+        let rejected = body(&ValueBody {
+            id: 300,
+            value: &[1],
+        });
+        let frames = ask(&mut device, MessageType::SetReq, &rejected);
+        assert_eq!(
+            decode_body::<ErrorBody>(&frames[0].2).map(|e| e.code),
+            Some(ErrorCode::OutOfRange as u8)
+        );
+    }
+
+    #[test]
+    fn set_multiple_reports_which_items_failed() {
+        let mut device = Device { small: 0, wide: 0 };
+        let mut payload = [0u8; 64];
+        let mut len = 0;
+        for item in [
+            SetItem { id: 1, value: &[9] },
+            SetItem {
+                id: 300,
+                value: &[1], // too short for a u16
+            },
+            SetItem {
+                id: 300,
+                value: &[2, 0],
+            },
+        ] {
+            len = push_item(&item, &mut payload, len).unwrap();
+        }
+        let frames = ask(&mut device, MessageType::SetMultipleReq, &payload[..len]);
+        assert_eq!(device.small, 9);
+        assert_eq!(device.wide, 2);
+        assert_eq!(
+            decode_body::<SetMultipleRespBody>(&frames[0].2),
+            Some(SetMultipleRespBody {
+                success_count: 2,
+                failed_count: 1,
+                failed_mask: 0b10
+            })
+        );
+    }
+
+    #[test]
+    fn streaming_all_settings_ends_with_the_count() {
+        let device = Device {
+            small: 3,
+            wide: 700,
+        };
+        let mut wire = Wire::default();
+        block_on(stream_all_settings(
+            &mut wire,
+            &DESCRIPTORS,
+            |id, buf| device.get(id, buf),
+            2,
+        ))
+        .unwrap();
+        let mut values = Vec::new();
+        for (kind, _, payload) in &wire.0 {
+            if *kind == MessageType::ValueChunk as u8 {
+                let mut list = Items::<ValueBody>::new(payload);
+                values.extend((&mut list).map(|v| (v.id, v.value.to_vec())));
+                assert!(!list.is_malformed());
+            }
+        }
+        assert_eq!(
+            values,
+            [(1, alloc::vec![3]), (300, 700u16.to_le_bytes().to_vec())]
+        );
+        let (kind, _, payload) = wire.0.last().unwrap();
+        assert_eq!(*kind, MessageType::GetAllDone as u8);
+        assert_eq!(
+            decode_body::<DoneBody>(payload),
+            Some(DoneBody { total_count: 2 })
+        );
+    }
+
+    #[test]
+    fn hello_reports_the_protocol_version() {
+        let mut device = Device { small: 0, wide: 0 };
+        let frames = ask(&mut device, MessageType::HelloReq, &[]);
+        let info = crate::codec::decode_hello_resp(&frames[0].2).unwrap();
+        assert_eq!(info.protocol_version, crate::messages::PROTOCOL_VERSION);
+        assert_eq!(
+            (info.device_id, info.fw_version, info.schema_hash),
+            (7, 8, 9)
+        );
     }
 }

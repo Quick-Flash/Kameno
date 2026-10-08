@@ -46,12 +46,19 @@ supren/               # Firmware binary (no_std, thumbv8m target)
     driver/           # Low-level hardware drivers (MCP23017, DFPlayer, NeoPixel)
     tasks/            # Embassy async tasks (display, mcp23017, usb_serial, etc.)
   crates/
-    supren-core/      # Hardware-agnostic logic (settings types, IO abstractions, UI data)
-    supren-protocol/  # Binary USB protocol (codec, frames, messages, entity descriptors)
-    supren-protocol-derive/  # #[derive(Protocol)] proc macro
-    supren-settings-macros/  # define_settings! unified macro
+    supren-core/      # Hardware-agnostic logic (settings types, IO abstractions, UI, audio codec)
+    supren-protocol/  # Binary USB protocol (frames + CRC, postcard message bodies, session engine, entity descriptors)
+    supren-settings-macros/  # define_settings! unified macro and #[derive(Protocol)]
+    supren-math/      # f32 math replacing libm (FPU-backed sqrt/floor/..., sin/cos/atan2/exp approximations)
+    supren-no-panic/  # #[no_panic] / #[panic_unproven] attribute macros for the panic policy
+    games/            # Games (checked by the panic policy)
+    supren-games-macros/ # define_games! macros
+    render-engine/    # Strip-buffer rendering, text, glyph cache
     task-runtime/     # Embassy task management macros, CPU monitor
+supren-gui/           # Host app (settings, files, telemetry over the USB protocol)
+supren-build/         # Build tooling library (xtask, no-panic prover, unused-deps)
 xtask/                # Build tooling (runs on host/native)
+docs/                 # Design notes: protocol-improvements.md, panic-free-progress.md, math-benchmarks.md, stack-budget.md
 ```
 
 ## Architecture
@@ -99,15 +106,17 @@ Flash storage uses the `sequential-storage` crate (key-value map in `PERSISTENT_
 
 ### USB Protocol
 
-Custom binary protocol over USB CDC serial using COBS framing. The USB task (`tasks/usb_serial.rs`) feeds bytes into `CobsDecoder`, decodes frames, and dispatches:
+Custom binary protocol over USB CDC serial: COBS-framed `[msg_type, seq, len, payload, crc16]`, with each payload the postcard encoding of a body struct from `supren-protocol/src/body.rs` that firmware and `supren-gui` share. See `docs/protocol-improvements.md` for the wire format, the message-to-body table, how to add a message, and what is still hand-encoded. `HelloResp` carries `PROTOCOL_VERSION`; bump it when framing or any body changes.
+
+The USB task (`tasks/usb_serial.rs`) feeds bytes into `CobsDecoder`, decodes frames, and dispatches:
 - Single-response messages (Hello, Get, Set, Describe, Read) → `protocol_handler::handle_request`
-- Multi-frame responses handled inline: `GetSchema` streams `EntityInfo` frames then `SchemaDone`; `GetAllSettings` streams `ValueChunk` batches then `GetAllDone`; `GetAllTelemetry` streams live telemetry
+- Multi-frame responses handled inline: `GetSchema` streams `GroupInfo`/`EntityInfo` frames then `SchemaDone`; `GetAllSettings` streams `ValueChunk` batches then `GetAllDone`; `GetAllTelemetry` streams live telemetry
 
 `Set { active_profile }` is special-cased to call `set_active_profile()` for atomic profile swap.
 
 ### Telemetry
 
-`telemetry.rs` holds `SYSTEM_TELEMETRY`. Uptime is read from the clock on request; `frame_count` counts rendered display frames (incremented by the display task). Exposed via `GetAllTelemetry` using IDs `0x8001` (uptime) and `0x8002` (frame_count).
+`telemetry.rs` holds `SYSTEM_TELEMETRY`. Uptime is read from the clock on request; `frame_count` counts rendered display frames (incremented by the display task). Exposed via `GetAllTelemetry` as a `ValueChunk` with IDs `0x8001` (uptime), `0x8002` (frame_count), `0x8005`/`0x8006` (core 0/1 CPU load, ×10) and `0x8007`/`0x8008` (core 0/1 scheduler overhead, ×10). The constants live in `protocol_handler.rs` and `supren-gui/src/build_panel/telemetry.rs`.
 
 ### Embedded vs. Host Crates
 
@@ -116,8 +125,11 @@ The hardware-independent crates (`supren-core`, `supren-protocol`, `supren-games
 ## Key Constraints
 
 - **No unused dependencies** (`cargo xtask unused-deps`, part of `pre-commit`): every declared dependency must be used. The check combines every real build (each host member with `--all-targets --all-features`; the firmware for both feature sets), reporting a dependency only if all builds that compile its package find it unused, with a source-text check for dependencies rustc cannot see because another dependency also loads them. A dependency that only enables a feature, or is used by sources a test pulls in with `#[path]`, is never named in its own package: list it in that manifest with the reason: `[package.metadata.unused-dependencies] ignore = ["name"]`. Vendored crates (`vendor/`) are not checked.
-- **Panic policy** (`panic-policy.toml`): in paths marked `checked`, every function needs `#[no_panic]` (proven) or `#[panic_unproven(reason = "...")]` (documented debt). `cargo xtask no-panic` builds the shipping and diagnostics firmware (profiles `panic-check` and `panic-check-diagnostics`, function merging disabled so identical functions can't hide each other), reads their DWARF in-process (needs only `llvm-objdump`: `rustup component add llvm-tools`), and fails if any `#[no_panic]` function contains a panic site, including calls into code that may panic. Overflow is not checked (release has overflow checks off). When changing the instruction classification in `no_panic.rs`, remember Thumb-2 predication (`popls`, `bleq`) and test against real disassembly shapes. `async fn` can't be proven (its future has a resume trap and awaits outside code), so keep parsing and validation in synchronous `#[no_panic]` helpers (see `audio_codec/wav_stream.rs`). Detector tests: `supren-build/tests/fixtures/panic_fixture` is a tiny `no_panic` firmware built like the real one (`build-std`, immediate-abort). Its `fail_*` functions must be reported and its `ok_*` functions proven, and `src/no_panic/fixture_tests.rs` checks that against `panic_fixture.elf` on every test run. To cover a new panic shape, add a probe (plus a call from `_start`) and run `cargo xtask regen-panic-fixture`. `cargo xtask pre-commit` also rebuilds the fixture with the current toolchain (`cargo test -p supren-build -- --ignored`), which catches a compiler update lowering panics in a shape the detector misses. DWARF matching has its own fixture: `dwarf_fixture.rs` (rebuild command in its header).
-
+- **Panic policy** (`panic-policy.toml`; checked paths currently include `games`, `render-engine`, `supren-math`, `supren-protocol`, `task-runtime`, and parts of `supren-core` and `supren`): in paths marked `checked`, every function needs `#[no_panic]` (proven) or `#[panic_unproven(reason = "...")]` (documented debt). `cargo xtask no-panic` builds the shipping and diagnostics firmware (profiles `panic-check` and `panic-check-diagnostics`, with function merging and LLVM tail merging disabled so identical functions or identical panic blocks can't hide each other), reads their DWARF in-process (needs only `llvm-objdump`: `rustup component add llvm-tools`), and fails if any `#[no_panic]` function contains a panic site, including calls into code that may panic. Overflow is not checked (release has overflow checks off). When changing the instruction classification in `no_panic.rs`, remember Thumb-2 predication (`popls`, `bleq`) and test against real disassembly shapes. `async fn` can't be proven (its future has a resume trap and awaits outside code), so keep parsing and validation in synchronous `#[no_panic]` helpers (see `audio_codec/wav_stream.rs`). Detector tests: `supren-build/tests/fixtures/panic_fixture` is a tiny `no_panic` firmware built like the real one (`build-std`, immediate-abort). Its `fail_*` functions must be reported and its `ok_*` functions proven, and `src/no_panic/fixture_tests.rs` checks that against `panic_fixture.elf` on every test run. To cover a new panic shape, add a probe (plus a call from `_start`) and run `cargo xtask regen-panic-fixture`. `cargo xtask pre-commit` also rebuilds the fixture with the current toolchain (`cargo test -p supren-build -- --ignored`), which catches a compiler update lowering panics in a shape the detector misses. DWARF matching has its own fixture: `dwarf_fixture.rs` (rebuild command in its header).
+- **No `libm`**: use `supren_math` (`floor`, `sqrt`, `sin`, `cos`, `atan2`, `exp2`, ...). `libm` computes `sinf`/`cosf` in `f64`, which the FPU runs in software, and it carries bounds checks the prover cannot discharge. `libm` stays a dev-dependency of `supren-math` for its accuracy tests only. Accuracy and estimated cycle costs are in `docs/math-benchmarks.md`.
+- **No new `heapless` collections**: use a plain array plus a length, accessed with `get`/`get_mut`/`first_chunk`. `heapless::Vec` and `String` remain in older code (games, UI pages, tasks) and are being removed as files are touched.
+- **Make checks unnecessary, don't add them**: prefer exact-size array types, `NonZero` divisors, `& mask` indexing and slice patterns over `if` guards, and `unsafe` with a documented invariant (see `SettingsState`, `EntityPool`) over a check that only exists to appease the prover. Each replacement should leave code size and speed the same or better.
+- **Line endings are LF.** Files are stored with LF. Windows tools and Python text-mode writes produce CRLF; write files with `newline=""` or check `git ls-files --eol -m` for `w/crlf` before finishing.
 - **MPL-2.0 header required** on every source file. Template:
   ```rust
   /* This Source Code Form is subject to the terms of the Mozilla Public

@@ -2,7 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::messages::{CalibrationTarget, MessageType, Request};
+use crate::body::{
+    CalibrationBody, DoneBody, ErrorBody, FileListBody, IdBody, InstanceContextBody, Items,
+    PathBody, RenameBody, SET_ITEM_MAX_VALUE, SET_MULTIPLE_MAX_ITEMS, SetInstanceBody, SetItem,
+    SetMultipleRespBody, StatusBody, SubRespBody, SubscribeBody, SyncBody, ValueBody, decode_body,
+    encode_body, push_item,
+};
+use crate::messages::{CalibrationTarget, HelloInfo, MessageType, Request};
+use serde::Serialize;
 use supren_no_panic::no_panic;
 
 #[cfg(test)]
@@ -11,57 +18,146 @@ mod tests {
     use crate::frame::{Frame, MAX_FRAME_SIZE, MAX_PAYLOAD_SIZE, decode_frame, encode_frame};
 
     #[test]
-    fn test_encode_value_chunk_count_correct() {
-        let values: &[(u16, &[u8])] = &[(1, &[10u8]), (2, &[20u8, 21u8]), (3, &[30u8])];
+    fn hello_round_trips_with_the_protocol_version_first() {
+        let info = HelloInfo {
+            protocol_version: crate::messages::PROTOCOL_VERSION,
+            device_id: u32::MAX,
+            fw_version: 0x0102_0304,
+            schema_hash: 0xDEAD_BEEF,
+        };
+        let mut buf = [0u8; HELLO_MAX_SIZE];
+        let n = encode_hello_resp(&info, &mut buf);
+        assert!(n > 0 && n <= HELLO_MAX_SIZE);
+        assert_eq!(decode_hello_resp(&buf[..n]), Some(info));
+        // The version is the first field, so it reads on its own.
+        assert_eq!(buf[0], crate::messages::PROTOCOL_VERSION as u8);
+        assert_eq!(decode_hello_resp(&buf[..n - 1]), None);
+        assert_eq!(encode_hello_resp(&info, &mut buf[..3]), 0);
+    }
+
+    fn chunk_items(payload: &[u8]) -> (alloc::vec::Vec<(u16, alloc::vec::Vec<u8>)>, bool) {
+        let mut list = Items::<ValueBody>::new(payload);
+        let items = (&mut list).map(|v| (v.id, v.value.to_vec())).collect();
+        (items, list.is_malformed())
+    }
+
+    #[test]
+    fn value_chunk_round_trips_and_cuts_values_to_eight_bytes() {
+        let long = [7u8; 20];
+        let values: &[(u16, &[u8])] = &[(1, &[10u8]), (300, &[20u8, 21u8]), (3, &long)];
         let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
-        encode_value_chunk(values, &mut buf);
-        assert_eq!(buf[0], 3);
+        let len = encode_value_chunk(values, &mut buf);
+        let (items, malformed) = chunk_items(&buf[..len]);
+        assert!(!malformed);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[1], (300, alloc::vec![20, 21]));
+        assert_eq!(items[2], (3, alloc::vec![7; 8]));
     }
 
     #[test]
-    fn test_encode_value_chunk_trailing_slot_bytes_zeroed() {
-        let values: &[(u16, &[u8])] = &[(42, &[1u8, 2u8, 3u8])];
-        let mut buf = [0xFFu8; VALUE_CHUNK_MAX_SIZE];
-        encode_value_chunk(values, &mut buf);
-        // slot at offset=1: id(2)+len(1)+value(3)+padding(5) = 11 bytes
-        assert_eq!(&buf[7..12], &[0u8; 5]);
-    }
-
-    #[test]
-    fn test_encode_value_chunk_empty_returns_zero() {
+    fn value_chunk_empty_returns_zero() {
         let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
         assert_eq!(encode_value_chunk(&[], &mut buf), 0);
     }
 
     #[test]
-    fn test_encode_value_chunk_max_items() {
-        let data = [0u8; 8];
-        let pairs: [(u16, &[u8]); VALUE_CHUNK_MAX_ITEMS] =
-            core::array::from_fn(|i| (i as u16 + 1, data.as_slice()));
+    fn value_chunk_holds_the_maximum_items_in_its_buffer() {
+        // Largest ids (3-byte varint) with full 8-byte values: the worst case.
+        let data = [0xFFu8; 8];
+        let pairs: [(u16, &[u8]); VALUE_CHUNK_MAX_ITEMS + 4] =
+            core::array::from_fn(|i| (u16::MAX - i as u16, data.as_slice()));
         let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
         let len = encode_value_chunk(&pairs, &mut buf);
-        assert_eq!(buf[0], VALUE_CHUNK_MAX_ITEMS as u8);
-        assert_eq!(len, 1 + VALUE_CHUNK_MAX_ITEMS * 11);
+        assert_eq!(len, VALUE_CHUNK_MAX_SIZE);
+        assert_eq!(chunk_items(&buf[..len]).0.len(), VALUE_CHUNK_MAX_ITEMS);
     }
 
     #[test]
-    fn test_encode_event_max_value() {
-        let value = [1u8; 8];
-        let mut buf = [0u8; EVENT_MAX_SIZE];
-        let len = encode_event(42, &value, &mut buf);
-        assert_eq!(len, 11);
-        assert_eq!(buf[2], 8);
-        assert_eq!(&buf[3..11], &[1u8; 8]);
+    fn a_torn_chunk_is_reported_malformed() {
+        let mut buf = [0u8; VALUE_CHUNK_MAX_SIZE];
+        let len = encode_value_chunk(&[(1, &[1, 2, 3]), (2, &[4])], &mut buf);
+        let (items, malformed) = chunk_items(&buf[..len - 1]);
+        assert_eq!(items.len(), 1);
+        assert!(malformed);
     }
 
     #[test]
-    fn test_encode_event_partial_value() {
-        let value = [5u8, 6u8, 7u8];
+    fn event_round_trips() {
         let mut buf = [0u8; EVENT_MAX_SIZE];
-        let len = encode_event(99, &value, &mut buf);
-        assert_eq!(len, 6);
-        assert_eq!(buf[2], 3);
-        assert_eq!(&buf[3..6], &[5u8, 6u8, 7u8]);
+        let len = encode_event(65_000, &[1u8; 12], &mut buf);
+        assert_eq!(len, EVENT_MAX_SIZE);
+        let event: ValueBody = decode_body(&buf[..len]).unwrap();
+        assert_eq!((event.id, event.value), (65_000, &[1u8; 8][..]));
+        let len = encode_event(99, &[5, 6, 7], &mut buf);
+        let event: ValueBody = decode_body(&buf[..len]).unwrap();
+        assert_eq!((event.id, event.value), (99, &[5u8, 6, 7][..]));
+    }
+
+    #[test]
+    fn small_responses_round_trip() {
+        let mut buf = [0u8; 16];
+        let n = encode_set_resp(513, &mut buf);
+        assert_eq!(decode_body::<IdBody>(&buf[..n]), Some(IdBody { id: 513 }));
+        let n = encode_set_multiple_resp(3, 1, 0b100, &mut buf);
+        assert_eq!(
+            decode_body(&buf[..n]),
+            Some(SetMultipleRespBody {
+                success_count: 3,
+                failed_count: 1,
+                failed_mask: 0b100
+            })
+        );
+        let n = encode_get_all_done(1234, &mut buf);
+        assert_eq!(decode_body(&buf[..n]), Some(DoneBody { total_count: 1234 }));
+        let n = encode_sub_resp(7, 2, &mut buf);
+        assert_eq!(
+            decode_body(&buf[..n]),
+            Some(SubRespBody { id: 7, status: 2 })
+        );
+        let n = encode_sync_resp(4, &mut buf);
+        assert_eq!(decode_body(&buf[..n]), Some(SyncBody { queue_len: 4 }));
+        let n = encode_reset_all_resp(0, &mut buf);
+        assert_eq!(decode_body(&buf[..n]), Some(StatusBody { status: 0 }));
+        let n = encode_instance_context(2, 5, &mut buf);
+        assert_eq!(
+            decode_body(&buf[..n]),
+            Some(InstanceContextBody {
+                entity_group: 2,
+                instance_idx: 5
+            })
+        );
+        // Too small a buffer gives 0 rather than a panic.
+        assert_eq!(encode_set_resp(513, &mut buf[..1]), 0);
+    }
+
+    #[test]
+    fn error_with_and_without_an_entity_round_trips_inside_its_buffer() {
+        let mut buf = [0u8; ERROR_MAX_SIZE];
+        let n = encode_error(5, None, &mut buf);
+        assert_eq!(
+            decode_body(&buf[..n]),
+            Some(ErrorBody { code: 5, id: None })
+        );
+        let n = encode_error(9, Some(u16::MAX), &mut buf);
+        assert_eq!(n, ERROR_MAX_SIZE);
+        assert_eq!(
+            decode_body(&buf[..n]),
+            Some(ErrorBody {
+                code: 9,
+                id: Some(u16::MAX)
+            })
+        );
+    }
+
+    #[test]
+    fn list_subscriptions_response_round_trips() {
+        let mut buf = [0u8; 100];
+        let n = encode_list_subs_resp(&[(1, 10), (400, 60)], &mut buf);
+        let mut list = Items::<SubscribeBody>::new(&buf[..n]);
+        let subs: alloc::vec::Vec<_> = (&mut list).collect();
+        assert!(!list.is_malformed());
+        assert_eq!(subs.len(), 2);
+        assert_eq!((subs[1].id, subs[1].rate_hz), (400, 60));
     }
 
     #[test]
@@ -107,22 +203,25 @@ mod tests {
         assert_eq!(u16::from_le_bytes([buf[3], buf[4]]), 32);
     }
 
+    fn body<T: serde::Serialize>(value: &T) -> ([u8; 256], usize) {
+        let mut buf = [0u8; 256];
+        let n = crate::body::encode_body(value, &mut buf).unwrap();
+        (buf, n)
+    }
+
     #[test]
     fn test_decode_file_list_req_roundtrip() {
-        let mut payload = alloc::vec::Vec::new();
         let path = b"MUSIC/ROCK";
-        payload.push(path.len() as u8);
-        payload.extend_from_slice(path);
-        payload.extend_from_slice(&7u16.to_le_bytes());
-
-        let req = decode_request(MessageType::FileListReq as u8, &payload).unwrap();
-        match req {
+        let (buf, n) = body(&FileListBody {
+            path,
+            start_index: 7,
+        });
+        match decode_request(MessageType::FileListReq as u8, &buf[..n]).unwrap() {
             Request::FileList {
                 path: got_path,
                 path_len,
                 start_index,
             } => {
-                assert_eq!(path_len, path.len());
                 assert_eq!(&got_path[..path_len], path);
                 assert_eq!(start_index, 7);
             }
@@ -132,52 +231,38 @@ mod tests {
 
     #[test]
     fn test_decode_file_delete_req_rejects_oversized_path() {
-        let mut payload = alloc::vec::Vec::new();
-        payload.push(255u8); // claims a path longer than FILE_PATH_MAX_LEN
-        assert!(decode_request(MessageType::FileDeleteReq as u8, &payload).is_none());
+        let long = [b'a'; crate::file_ops::FILE_PATH_MAX_LEN + 1];
+        let (buf, n) = body(&PathBody { path: &long });
+        assert!(decode_request(MessageType::FileDeleteReq as u8, &buf[..n]).is_none());
+        // Claims a path that is not there.
+        assert!(decode_request(MessageType::FileDeleteReq as u8, &[200]).is_none());
     }
 
     #[test]
     fn test_decode_file_mkdir_req_roundtrip() {
-        let mut payload = alloc::vec::Vec::new();
         let path = b"MUSIC/Rock";
-        payload.push(path.len() as u8);
-        payload.extend_from_slice(path);
-
-        let req = decode_request(MessageType::FileMkdirReq as u8, &payload).unwrap();
-        match req {
+        let (buf, n) = body(&PathBody { path });
+        match decode_request(MessageType::FileMkdirReq as u8, &buf[..n]).unwrap() {
             Request::FileMkdir {
                 path: got_path,
                 path_len,
-            } => {
-                assert_eq!(path_len, path.len());
-                assert_eq!(&got_path[..path_len], path);
-            }
+            } => assert_eq!(&got_path[..path_len], path),
             _ => panic!("wrong variant"),
         }
     }
 
     #[test]
     fn test_decode_file_rename_req_roundtrip() {
-        let mut payload = alloc::vec::Vec::new();
-        let old_path = b"MUSIC/song.wav";
-        let new_path = b"MUSIC/favorite.wav";
-        payload.push(old_path.len() as u8);
-        payload.extend_from_slice(old_path);
-        payload.push(new_path.len() as u8);
-        payload.extend_from_slice(new_path);
-
-        let req = decode_request(MessageType::FileRenameReq as u8, &payload).unwrap();
-        match req {
+        let (old_path, new_path) = (b"MUSIC/song.wav", b"MUSIC/favorite.wav");
+        let (buf, n) = body(&RenameBody { old_path, new_path });
+        match decode_request(MessageType::FileRenameReq as u8, &buf[..n]).unwrap() {
             Request::FileRename {
                 old_path: got_old,
                 old_path_len,
                 new_path: got_new,
                 new_path_len,
             } => {
-                assert_eq!(old_path_len, old_path.len());
                 assert_eq!(&got_old[..old_path_len], old_path);
-                assert_eq!(new_path_len, new_path.len());
                 assert_eq!(&got_new[..new_path_len], new_path);
             }
             _ => panic!("wrong variant"),
@@ -186,35 +271,132 @@ mod tests {
 
     #[test]
     fn test_decode_file_rename_req_rejects_truncated_new_path() {
-        let mut payload = alloc::vec::Vec::new();
-        let old_path = b"a.wav";
-        payload.push(old_path.len() as u8);
-        payload.extend_from_slice(old_path);
-        payload.push(10u8); // claims a 10-byte new_path that isn't there
-        assert!(decode_request(MessageType::FileRenameReq as u8, &payload).is_none());
+        let (buf, n) = body(&RenameBody {
+            old_path: b"a.wav",
+            new_path: b"b.wav",
+        });
+        assert!(decode_request(MessageType::FileRenameReq as u8, &buf[..n - 2]).is_none());
+        // Trailing bytes are rejected too.
+        let mut extra = buf;
+        extra[n] = 9;
+        assert!(decode_request(MessageType::FileRenameReq as u8, &extra[..n + 1]).is_none());
     }
 
     #[test]
     fn test_decode_start_calibration_req() {
+        let target = |t: u8| body(&CalibrationBody { target: t });
+        let (buf, n) = target(0);
         assert!(matches!(
-            decode_request(MessageType::StartCalibrationReq as u8, &[0]),
+            decode_request(MessageType::StartCalibrationReq as u8, &buf[..n]),
             Some(Request::StartCalibration {
                 target: CalibrationTarget::Buttons
             })
         ));
+        let (buf, n) = target(1);
         assert!(matches!(
-            decode_request(MessageType::StartCalibrationReq as u8, &[1]),
+            decode_request(MessageType::StartCalibrationReq as u8, &buf[..n]),
             Some(Request::StartCalibration {
                 target: CalibrationTarget::Sticks
             })
         ));
         assert!(decode_request(MessageType::StartCalibrationReq as u8, &[]).is_none());
-        assert!(decode_request(MessageType::StartCalibrationReq as u8, &[2]).is_none());
+        let (buf, n) = target(2);
+        assert!(decode_request(MessageType::StartCalibrationReq as u8, &buf[..n]).is_none());
+    }
+
+    #[test]
+    fn settings_requests_round_trip() {
+        let (buf, n) = body(&ValueBody {
+            id: 300,
+            value: &[1, 2, 3],
+        });
+        match decode_request(MessageType::SetReq as u8, &buf[..n]).unwrap() {
+            Request::Set { id, value, len } => {
+                assert_eq!((id, &value[..len]), (300, &[1u8, 2, 3][..]))
+            }
+            _ => panic!("wrong variant"),
+        }
+        let too_long = [0u8; crate::entity::MAX_BYTES_LEN + 1];
+        let (buf, n) = body(&ValueBody {
+            id: 1,
+            value: &too_long,
+        });
+        assert!(decode_request(MessageType::SetReq as u8, &buf[..n]).is_none());
+
+        let (buf, n) = body(&SetInstanceBody {
+            instance_idx: 3,
+            id: 70,
+            value: &[9],
+        });
+        assert!(matches!(
+            decode_request(MessageType::SetInstanceReq as u8, &buf[..n]),
+            Some(Request::SetInstance {
+                instance_idx: 3,
+                id: 70,
+                len: 1,
+                ..
+            })
+        ));
+        let (buf, n) = body(&SubscribeBody { id: 5, rate_hz: 20 });
+        assert!(matches!(
+            decode_request(MessageType::SubReq as u8, &buf[..n]),
+            Some(Request::Subscribe { id: 5, rate_hz: 20 })
+        ));
+        let (buf, n) = body(&IdBody { id: 65_000 });
+        assert!(matches!(
+            decode_request(MessageType::GetReq as u8, &buf[..n]),
+            Some(Request::Get { id: 65_000 })
+        ));
+        assert!(decode_request(MessageType::GetReq as u8, &[]).is_none());
+    }
+
+    #[test]
+    fn set_multiple_round_trips_and_enforces_its_limits() {
+        let mut buf = [0u8; 200];
+        let mut len = 0;
+        for id in 0..3u16 {
+            len = push_item(
+                &SetItem {
+                    id: id + 100,
+                    value: &[id as u8; 4],
+                },
+                &mut buf,
+                len,
+            )
+            .unwrap();
+        }
+        match decode_request(MessageType::SetMultipleReq as u8, &buf[..len]).unwrap() {
+            Request::SetMultiple { count, items } => {
+                assert_eq!(count, 3);
+                assert_eq!(items[2], (102, 4, [2, 2, 2, 2, 0, 0, 0, 0]));
+            }
+            _ => panic!("wrong variant"),
+        }
+        assert!(decode_request(MessageType::SetMultipleReq as u8, &[]).is_none());
+        // A ninth value byte does not fit an item.
+        let mut long = [0u8; 40];
+        let n = push_item(
+            &SetItem {
+                id: 1,
+                value: &[0; 9],
+            },
+            &mut long,
+            0,
+        )
+        .unwrap();
+        assert!(decode_request(MessageType::SetMultipleReq as u8, &long[..n]).is_none());
+        // Seventeen items are too many.
+        let mut many = [0u8; 200];
+        let mut n = 0;
+        for _ in 0..17 {
+            n = push_item(&SetItem { id: 1, value: &[1] }, &mut many, n).unwrap();
+        }
+        assert!(decode_request(MessageType::SetMultipleReq as u8, &many[..n]).is_none());
     }
 }
 
-/// Exact buffer size required by `encode_event`: id(2) + len(1) + value(8).
-pub const EVENT_MAX_SIZE: usize = 11;
+/// Exact buffer size required by `encode_event`: id(3) + len(1) + value(8).
+pub const EVENT_MAX_SIZE: usize = VALUE_ITEM_MAX_SIZE;
 
 /// Upper bound for `encode_entity_info`:
 ///   base(22) + name_len(1) + name(63) + variant_count(1) + variants(32 × (value:1 + name_len:1 + name:31))
@@ -223,222 +405,142 @@ pub const ENTITY_INFO_MAX_SIZE: usize = 22 + 1 + 63 + 1 + 32 * (1 + 1 + 31);
 /// Maximum items per `encode_value_chunk` call.
 pub const VALUE_CHUNK_MAX_ITEMS: usize = 16;
 /// Exact buffer size required by `encode_value_chunk`: count(1) + items(N × 11).
-pub const VALUE_CHUNK_MAX_SIZE: usize = 1 + VALUE_CHUNK_MAX_ITEMS * 11;
+pub const VALUE_CHUNK_MAX_SIZE: usize = VALUE_CHUNK_MAX_ITEMS * VALUE_ITEM_MAX_SIZE;
+
+/// One list item: a 3-byte varint id, a 1-byte length and up to 8 value bytes.
+const VALUE_ITEM_MAX_SIZE: usize = 3 + 1 + SET_ITEM_MAX_VALUE;
+
+/// Copies `bytes` into a fixed array, `None` if it is longer than `N`.
+#[no_panic]
+fn to_array<const N: usize>(bytes: &[u8]) -> Option<[u8; N]> {
+    let mut array = [0u8; N];
+    array.get_mut(..bytes.len())?.copy_from_slice(bytes);
+    Some(array)
+}
 
 /// Decode request from frame payload
 #[no_panic]
 pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
+    const PATH: usize = crate::file_ops::FILE_PATH_MAX_LEN;
     let msg_type = MessageType::from_u8(msg_type)?;
 
     match msg_type {
         MessageType::HelloReq => Some(Request::Hello),
         MessageType::GetSchemaReq => Some(Request::GetSchema),
-        MessageType::DescribeReq => {
-            if payload.len() < 2 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            Some(Request::Describe { id })
-        }
-        MessageType::GetReq => {
-            if payload.len() < 2 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            Some(Request::Get { id })
-        }
+        MessageType::DescribeReq => Some(Request::Describe {
+            id: decode_body::<IdBody>(payload)?.id,
+        }),
+        MessageType::GetReq => Some(Request::Get {
+            id: decode_body::<IdBody>(payload)?.id,
+        }),
         MessageType::SetReq => {
-            if payload.len() < 2 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            let value_len = payload.len() - 2;
-            if value_len > crate::entity::MAX_BYTES_LEN {
-                return None;
-            }
-            let mut value = [0u8; crate::entity::MAX_BYTES_LEN];
-            value[..value_len].copy_from_slice(&payload[2..]);
+            let ValueBody { id, value } = decode_body(payload)?;
             Some(Request::Set {
                 id,
-                value,
-                len: value_len,
+                value: to_array(value)?,
+                len: value.len(),
             })
         }
         MessageType::SetInstanceReq => {
-            // [instance_idx: u8][setting_id: u16LE][value_len: u8][value...]
-            if payload.len() < 4 {
-                return None;
-            }
-            let instance_idx = payload[0];
-            let id = u16::from_le_bytes([payload[1], payload[2]]);
-            let value_len = payload[3] as usize;
-            if payload.len() < 4 + value_len || value_len > crate::entity::MAX_BYTES_LEN {
-                return None;
-            }
-            let mut value = [0u8; crate::entity::MAX_BYTES_LEN];
-            value[..value_len].copy_from_slice(&payload[4..4 + value_len]);
-            Some(Request::SetInstance {
+            let SetInstanceBody {
                 instance_idx,
                 id,
                 value,
-                len: value_len,
+            } = decode_body(payload)?;
+            Some(Request::SetInstance {
+                instance_idx,
+                id,
+                value: to_array(value)?,
+                len: value.len(),
             })
         }
-        MessageType::ReadReq => {
-            if payload.len() < 2 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            Some(Request::Read { id })
-        }
+        MessageType::ReadReq => Some(Request::Read {
+            id: decode_body::<IdBody>(payload)?.id,
+        }),
         MessageType::SubReq => {
-            if payload.len() < 4 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            let rate_hz = u16::from_le_bytes([payload[2], payload[3]]);
+            let SubscribeBody { id, rate_hz } = decode_body(payload)?;
             Some(Request::Subscribe { id, rate_hz })
         }
-        MessageType::UnsubReq => {
-            if payload.len() < 2 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            Some(Request::Unsubscribe { id })
-        }
+        MessageType::UnsubReq => Some(Request::Unsubscribe {
+            id: decode_body::<IdBody>(payload)?.id,
+        }),
         MessageType::ListSubsReq => Some(Request::ListSubscriptions),
         MessageType::GetAllSettingsReq => Some(Request::GetAllSettings),
         MessageType::GetAllTelemetryReq => Some(Request::GetAllTelemetry),
         MessageType::GetAllInstancesReq => Some(Request::GetAllInstances),
-        MessageType::ResetReq => {
-            if payload.len() < 2 {
-                return None;
-            }
-            let id = u16::from_le_bytes([payload[0], payload[1]]);
-            Some(Request::Reset { id })
-        }
+        MessageType::ResetReq => Some(Request::Reset {
+            id: decode_body::<IdBody>(payload)?.id,
+        }),
         MessageType::SyncReq => Some(Request::Sync),
         MessageType::ResetAllReq => Some(Request::ResetAll),
         MessageType::GetTaskStatsReq => Some(Request::GetTaskStats),
         MessageType::SetMultipleReq => {
-            let (&count, rest) = payload.split_first()?;
-            if count == 0 || count > 16 {
-                return None;
+            // One or more `SetItem`s back to back.
+            let mut items = [(0u16, 0u8, [0u8; SET_ITEM_MAX_VALUE]); SET_MULTIPLE_MAX_ITEMS];
+            let mut count = 0;
+            let mut list = Items::<SetItem>::new(payload);
+            for item in &mut list {
+                *items.get_mut(count)? = (item.id, item.value.len() as u8, to_array(item.value)?);
+                count += 1;
             }
-
-            // Each item is 11 bytes: 2 id + 1 len + 8 value (always 8 on the wire).
-            let (chunks, _) = rest.as_chunks::<11>();
-            let wanted = chunks.get(..count as usize)?;
-            let mut items = [(0u16, 0u8, [0u8; 8]); 16];
-            for (slot, item) in items.iter_mut().zip(wanted) {
-                let len = item[2];
-                if len > 8 {
-                    return None; // Invalid length
-                }
-                let mut value = [0u8; 8];
-                value.copy_from_slice(&item[3..11]);
-                *slot = (u16::from_le_bytes([item[0], item[1]]), len, value);
-            }
-
-            Some(Request::SetMultiple { count, items })
+            (count > 0 && !list.is_malformed()).then_some(Request::SetMultiple {
+                count: count as u8,
+                items,
+            })
         }
         MessageType::FileListReq => {
-            // [path_len:u8][path:N][start_index:u16LE]
-            if payload.is_empty() {
-                return None;
-            }
-            let path_len = payload[0] as usize;
-            if path_len > crate::file_ops::FILE_PATH_MAX_LEN || payload.len() < 1 + path_len + 2 {
-                return None;
-            }
-            let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
-            path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
-            let start_index = u16::from_le_bytes([payload[1 + path_len], payload[2 + path_len]]);
+            let FileListBody { path, start_index } = decode_body(payload)?;
             Some(Request::FileList {
-                path,
-                path_len,
+                path: to_array::<PATH>(path)?,
+                path_len: path.len(),
                 start_index,
             })
         }
         MessageType::FileDeleteReq => {
-            // [path_len:u8][path:N]
-            if payload.is_empty() {
-                return None;
-            }
-            let path_len = payload[0] as usize;
-            if path_len > crate::file_ops::FILE_PATH_MAX_LEN || payload.len() < 1 + path_len {
-                return None;
-            }
-            let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
-            path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
-            Some(Request::FileDelete { path, path_len })
+            let PathBody { path } = decode_body(payload)?;
+            Some(Request::FileDelete {
+                path: to_array::<PATH>(path)?,
+                path_len: path.len(),
+            })
         }
         MessageType::FileMkdirReq => {
-            // [path_len:u8][path:N]
-            if payload.is_empty() {
-                return None;
-            }
-            let path_len = payload[0] as usize;
-            if path_len > crate::file_ops::FILE_PATH_MAX_LEN || payload.len() < 1 + path_len {
-                return None;
-            }
-            let mut path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
-            path[..path_len].copy_from_slice(&payload[1..1 + path_len]);
-            Some(Request::FileMkdir { path, path_len })
+            let PathBody { path } = decode_body(payload)?;
+            Some(Request::FileMkdir {
+                path: to_array::<PATH>(path)?,
+                path_len: path.len(),
+            })
         }
         MessageType::FileRenameReq => {
-            // [old_path_len:u8][old_path:N][new_path_len:u8][new_path:M]
-            if payload.is_empty() {
-                return None;
-            }
-            let old_path_len = payload[0] as usize;
-            if old_path_len > crate::file_ops::FILE_PATH_MAX_LEN
-                || payload.len() < 1 + old_path_len + 1
-            {
-                return None;
-            }
-            let mut old_path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
-            old_path[..old_path_len].copy_from_slice(&payload[1..1 + old_path_len]);
-
-            let new_len_off = 1 + old_path_len;
-            let new_path_len = payload[new_len_off] as usize;
-            if new_path_len > crate::file_ops::FILE_PATH_MAX_LEN
-                || payload.len() < new_len_off + 1 + new_path_len
-            {
-                return None;
-            }
-            let mut new_path = [0u8; crate::file_ops::FILE_PATH_MAX_LEN];
-            new_path[..new_path_len]
-                .copy_from_slice(&payload[new_len_off + 1..new_len_off + 1 + new_path_len]);
-
+            let RenameBody { old_path, new_path } = decode_body(payload)?;
             Some(Request::FileRename {
-                old_path,
-                old_path_len,
-                new_path,
-                new_path_len,
+                old_path: to_array::<PATH>(old_path)?,
+                old_path_len: old_path.len(),
+                new_path: to_array::<PATH>(new_path)?,
+                new_path_len: new_path.len(),
             })
         }
         MessageType::EnterMassStorageReq => Some(Request::EnterMassStorage),
         MessageType::ExitMassStorageReq => Some(Request::ExitMassStorage),
         MessageType::StartCalibrationReq => Some(Request::StartCalibration {
-            target: CalibrationTarget::from_u8(*payload.first()?)?,
+            target: CalibrationTarget::from_u8(decode_body::<CalibrationBody>(payload)?.target)?,
         }),
         _ => None,
     }
 }
 
-/// Encode HELLO_RESP
+/// Encode HELLO_RESP. Returns 0 if `buf` is too small (a `HELLO_MAX_SIZE` buffer always fits).
 #[no_panic]
-pub fn encode_hello_resp(
-    device_id: u32,
-    fw_version: u32,
-    schema_hash: u32,
-    buf: &mut [u8],
-) -> usize {
-    buf[0..4].copy_from_slice(&device_id.to_le_bytes());
-    buf[4..8].copy_from_slice(&fw_version.to_le_bytes());
-    buf[8..12].copy_from_slice(&schema_hash.to_le_bytes());
-    12
+pub fn encode_hello_resp(info: &HelloInfo, buf: &mut [u8]) -> usize {
+    postcard::to_slice(info, buf).map_or(0, |written| written.len())
+}
+
+/// Largest `HelloInfo` encoding: a 3-byte varint `u16` and three 5-byte varint `u32`s.
+pub const HELLO_MAX_SIZE: usize = 3 + 3 * 5;
+
+/// Decode a HELLO_RESP payload.
+#[no_panic]
+pub fn decode_hello_resp(payload: &[u8]) -> Option<HelloInfo> {
+    postcard::from_bytes(payload).ok()
 }
 
 /// Encode a group name as a GroupInfo payload.
@@ -517,21 +619,32 @@ fn write_entity_info(desc: &crate::entity::SettingDescriptor, out: &mut Out) -> 
     Some(())
 }
 
+/// Encodes `body` into `buf`, 0 if it does not fit. Every `encode_*` below is this with a
+/// body type, so the layouts live in `body.rs`.
+#[no_panic]
+fn put<T: Serialize>(body: &T, buf: &mut [u8]) -> usize {
+    encode_body(body, buf).unwrap_or(0)
+}
+
+/// At most the first `SET_ITEM_MAX_VALUE` bytes of `value`.
+#[no_panic]
+fn short_value(value: &[u8]) -> &[u8] {
+    value.get(..SET_ITEM_MAX_VALUE).unwrap_or(value)
+}
+
+/// Largest GET_RESP / READ_RESP payload: a 3-byte varint id, a 1-byte length and the value.
+pub const VALUE_RESP_MAX_SIZE: usize = 3 + 1 + crate::entity::MAX_BYTES_LEN;
+
 /// Encode GET_RESP or READ_RESP
 #[no_panic]
 pub fn encode_value_resp(id: u16, value: &[u8], buf: &mut [u8]) -> usize {
-    buf[0..2].copy_from_slice(&id.to_le_bytes());
-    let len = value.len().min(buf.len() - 2);
-    buf[2..2 + len].copy_from_slice(&value[..len]);
-    2 + len
+    put(&ValueBody { id, value }, buf)
 }
 
-/// Encode SET_RESP — status byte is always 0 (errors are sent as Error frames instead).
+/// Encode SET_RESP (errors are sent as Error frames instead).
 #[no_panic]
 pub fn encode_set_resp(id: u16, buf: &mut [u8]) -> usize {
-    buf[0..2].copy_from_slice(&id.to_le_bytes());
-    buf[2] = 0;
-    3
+    put(&IdBody { id }, buf)
 }
 
 /// Encode SET_MULTIPLE_RESP
@@ -542,114 +655,112 @@ pub fn encode_set_multiple_resp(
     failed_mask: u16,
     buf: &mut [u8],
 ) -> usize {
-    buf[0] = success_count;
-    buf[1] = failed_count;
-    buf[2..4].copy_from_slice(&failed_mask.to_le_bytes());
-    4
+    put(
+        &SetMultipleRespBody {
+            success_count,
+            failed_count,
+            failed_mask,
+        },
+        buf,
+    )
 }
 
-/// Size of an ERROR payload: code, then an optional `u16` id.
-pub const ERROR_MAX_SIZE: usize = 3;
+/// Size of an ERROR payload: code, then an optional 3-byte varint id and its tag.
+pub const ERROR_MAX_SIZE: usize = 1 + 1 + 3;
 
 /// Encode ERROR
 #[no_panic]
 pub fn encode_error(code: u8, id: Option<u16>, buf: &mut [u8; ERROR_MAX_SIZE]) -> usize {
-    let [code_byte, id_lo, id_hi] = buf;
-    *code_byte = code;
-    if let Some(id) = id {
-        [*id_lo, *id_hi] = id.to_le_bytes();
-        3
-    } else {
-        1
-    }
+    put(&ErrorBody { code, id }, buf)
 }
 
-/// Encode VALUE_CHUNK (bulk get response).
-/// Format: [count:u8, (id:u16, len:u8, value[8]:u8)...]
-/// The typed buffer guarantees it can always hold up to `VALUE_CHUNK_MAX_ITEMS` items.
+/// Encode VALUE_CHUNK (bulk get response): up to `VALUE_CHUNK_MAX_ITEMS` `ValueBody`s back
+/// to back, each value cut to 8 bytes. Returns 0 for no values.
 #[no_panic]
 pub fn encode_value_chunk(values: &[(u16, &[u8])], buf: &mut [u8; VALUE_CHUNK_MAX_SIZE]) -> usize {
-    if values.is_empty() {
-        return 0;
+    let mut len = 0;
+    for &(id, value) in values.iter().take(VALUE_CHUNK_MAX_ITEMS) {
+        let item = ValueBody {
+            id,
+            value: short_value(value),
+        };
+        match push_item(&item, buf, len) {
+            Some(end) => len = end,
+            None => break,
+        }
     }
-    let count = values.len().min(VALUE_CHUNK_MAX_ITEMS);
-    buf[0] = count as u8;
-    let mut offset = 1;
-    for (id, value) in &values[..count] {
-        buf[offset..offset + 2].copy_from_slice(&id.to_le_bytes());
-        let len = value.len().min(8);
-        buf[offset + 2] = len as u8;
-        buf[offset + 3..offset + 3 + len].copy_from_slice(&value[..len]);
-        buf[offset + 3 + len..offset + 11].fill(0);
-        offset += 11;
-    }
-    offset
+    len
 }
 
-/// Encode RESET_ALL_RESP: [status:1]  (0 = ok)
+/// Encode RESET_ALL_RESP (0 = ok)
 #[no_panic]
 pub fn encode_reset_all_resp(status: u8, buf: &mut [u8]) -> usize {
-    buf[0] = status;
-    1
+    put(&StatusBody { status }, buf)
 }
 
 #[no_panic]
 pub fn encode_enter_mass_storage_resp(status: u8, buf: &mut [u8]) -> usize {
-    buf[0] = status;
-    1
+    put(&StatusBody { status }, buf)
 }
 
 #[no_panic]
 pub fn encode_exit_mass_storage_resp(status: u8, buf: &mut [u8]) -> usize {
-    buf[0] = status;
-    1
+    put(&StatusBody { status }, buf)
 }
 
-/// Encode SYNC_RESP: [queue_len:1]
+/// Encode SYNC_RESP
 #[no_panic]
 pub fn encode_sync_resp(queue_len: u8, buf: &mut [u8]) -> usize {
-    buf[0] = queue_len;
-    1
+    put(&SyncBody { queue_len }, buf)
 }
 
 /// Encode GET_ALL_DONE
 #[no_panic]
 pub fn encode_get_all_done(total_count: u16, buf: &mut [u8]) -> usize {
-    buf[0..2].copy_from_slice(&total_count.to_le_bytes());
-    2
+    put(&DoneBody { total_count }, buf)
 }
 
-/// Encode SUB_RESP: [id:2][status:1]
+/// Encode SUB_RESP
 #[no_panic]
 pub fn encode_sub_resp(id: u16, status: u8, buf: &mut [u8]) -> usize {
-    buf[0..2].copy_from_slice(&id.to_le_bytes());
-    buf[2] = status;
-    3
+    put(&SubRespBody { id, status }, buf)
 }
 
-/// Encode LIST_SUBS_RESP: [count:1, (id:u16, rate_hz:u16)...]
+/// Encode LIST_SUBS_RESP: up to 16 `SubscribeBody`s back to back.
 #[no_panic]
 pub fn encode_list_subs_resp(subs: &[(u16, u16)], buf: &mut [u8]) -> usize {
-    let count = subs.len().min(16);
-    buf[0] = count as u8;
-    let mut off = 1;
-    for (id, rate_hz) in &subs[..count] {
-        buf[off..off + 2].copy_from_slice(&id.to_le_bytes());
-        buf[off + 2..off + 4].copy_from_slice(&rate_hz.to_le_bytes());
-        off += 4;
+    let mut len = 0;
+    for &(id, rate_hz) in subs.iter().take(SET_MULTIPLE_MAX_ITEMS) {
+        match push_item(&SubscribeBody { id, rate_hz }, buf, len) {
+            Some(end) => len = end,
+            None => break,
+        }
     }
-    off
+    len
 }
 
-/// Encode EVENT: [id:2][len:1][value:N]
-/// The typed buffer guarantees the 11-byte capacity needed for a full event.
+/// Encode INSTANCE_CONTEXT
+#[no_panic]
+pub fn encode_instance_context(entity_group: u8, instance_idx: u8, buf: &mut [u8]) -> usize {
+    put(
+        &InstanceContextBody {
+            entity_group,
+            instance_idx,
+        },
+        buf,
+    )
+}
+
+/// Encode EVENT: a `ValueBody` with the value cut to 8 bytes.
 #[no_panic]
 pub fn encode_event(id: u16, value: &[u8], buf: &mut [u8; EVENT_MAX_SIZE]) -> usize {
-    buf[0..2].copy_from_slice(&id.to_le_bytes());
-    let len = value.len().min(8);
-    buf[2] = len as u8;
-    buf[3..3 + len].copy_from_slice(&value[..len]);
-    3 + len
+    put(
+        &ValueBody {
+            id,
+            value: short_value(value),
+        },
+        buf,
+    )
 }
 
 /// Max payload for a single `TaskStatFrame` (23-byte header + up to 64-byte name).
@@ -659,6 +770,7 @@ pub const TASK_STAT_FRAME_MAX_SIZE: usize = 87;
 /// [index:1][core:1][cpu_x10:4LE][run_count:4LE][missed:4LE][max_late:4LE]
 /// [max_poll:4LE][name_len:1][name:N]
 #[no_panic]
+#[allow(clippy::too_many_arguments)]
 pub fn encode_task_stat_frame(
     index: u8,
     core: u8,
@@ -717,6 +829,5 @@ pub fn encode_file_list_done(
 /// Encode FILE_DELETE_RESP/FILE_MKDIR_RESP/FILE_RENAME_RESP, all just [status:u8].
 #[no_panic]
 pub fn encode_file_status_resp(status: u8, buf: &mut [u8]) -> usize {
-    buf[0] = status;
-    1
+    put(&StatusBody { status }, buf)
 }

@@ -4,6 +4,20 @@
 
 use supren_no_panic::no_panic;
 
+/// Wire protocol version, sent in the `Hello` response. Bump it when framing or a
+/// message body changes; the host refuses a device that reports a different one.
+pub const PROTOCOL_VERSION: u16 = 1;
+
+/// Payload of `HelloResp`. `protocol_version` comes first so a host can read it
+/// even from a future layout of the fields after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HelloInfo {
+    pub protocol_version: u16,
+    pub device_id: u32,
+    pub fw_version: u32,
+    pub schema_hash: u32,
+}
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageType {

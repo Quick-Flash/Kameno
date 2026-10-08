@@ -9,12 +9,43 @@ use std::time::{Duration, Instant};
 
 use super::super::SERIAL_BAUD_RATE;
 use super::{SchemaEntry, SettingsCmd, SettingsMsg};
+use supren_protocol::body::{
+    CalibrationBody, ErrorBody, IdBody, InstanceContextBody, Items, SetInstanceBody, StatusBody,
+    ValueBody, decode_body,
+};
+use supren_protocol::codec::decode_hello_resp;
+use supren_protocol::entity::MAX_BYTES_LEN;
+use supren_protocol::messages::PROTOCOL_VERSION;
 
 // ── Settings protocol helpers ─────────────────────────────────────────────────
 
 pub struct OwnedFrame {
     pub msg_type: u8,
     pub payload: Vec<u8>,
+}
+
+/// Encodes a message body (see `supren_protocol::body`) into a new `Vec`, or `None` if it
+/// does not fit in a frame payload. A macro so the caller does not need to name serde's
+/// `Serialize` bound.
+macro_rules! encode_body_vec {
+    ($body:expr) => {{
+        let mut buf = [0u8; supren_protocol::frame::MAX_PAYLOAD_SIZE];
+        supren_protocol::body::encode_body($body, &mut buf)
+            .and_then(|n| buf.get(..n).map(<[u8]>::to_vec))
+    }};
+}
+pub(crate) use encode_body_vec;
+
+/// Accepts a `HelloResp` only from a device speaking this app's protocol version.
+pub fn check_hello(payload: &[u8]) -> Result<(), String> {
+    match decode_hello_resp(payload) {
+        Some(info) if info.protocol_version == PROTOCOL_VERSION => Ok(()),
+        Some(info) => Err(format!(
+            "Firmware speaks protocol {}, this app speaks {}. Update one of them.",
+            info.protocol_version, PROTOCOL_VERSION
+        )),
+        None => Err("Malformed hello response".to_string()),
+    }
 }
 
 /// `cancel` only needs `.try_recv()` to notice the sender side dropped
@@ -106,24 +137,21 @@ pub fn decode_entity_info(payload: &[u8]) -> Option<SchemaEntry> {
     })
 }
 
+/// The `(id, value bytes)` pairs of a `ValueChunk`, up to the first torn item.
 pub fn decode_value_chunk(payload: &[u8]) -> Vec<(u16, Vec<u8>)> {
-    if payload.is_empty() {
-        return vec![];
-    }
-    let count = payload[0] as usize;
-    let mut result = Vec::new();
-    let mut offset = 1;
-    for _ in 0..count {
-        if offset + 11 > payload.len() {
-            break;
-        }
-        let id = u16::from_le_bytes([payload[offset], payload[offset + 1]]);
-        let len = (payload[offset + 2] as usize).min(8);
-        let val = payload[offset + 3..offset + 3 + len].to_vec();
-        result.push((id, val));
-        offset += 11;
-    }
-    result
+    Items::<ValueBody>::new(payload)
+        .map(|item| (item.id, item.value.to_vec()))
+        .collect()
+}
+
+/// The error code of an `Error` response, or 0 if the payload is malformed.
+pub fn error_code(payload: &[u8]) -> u8 {
+    decode_body::<ErrorBody>(payload).map_or(0, |error| error.code)
+}
+
+/// True for a status response (`ResetAllResp`, `FileDeleteResp`, ...) that reports success.
+pub fn status_ok(payload: &[u8]) -> bool {
+    decode_body::<StatusBody>(payload).is_some_and(|status| status.status == 0)
 }
 
 /// Compute a new value by stepping dir (+1 or -1) from cur_bytes, respecting min/max constraints.
@@ -209,7 +237,10 @@ pub fn run_settings_protocol(
                 &rx,
             ) {
                 Some(f) if f.msg_type == MessageType::HelloResp as u8 => {
-                    break 'connected (p, cobs);
+                    match check_hello(&f.payload) {
+                        Ok(()) => break 'connected (p, cobs),
+                        Err(message) => last_err = message,
+                    }
                 }
                 // None = timeout OR port error OR cancel.
                 // Only exit if actually cancelled; otherwise retry.
@@ -300,17 +331,17 @@ pub fn run_settings_protocol(
         if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
             return;
         }
-        let payload = sid.to_le_bytes();
+        let Some(payload) = encode_body_vec!(&IdBody { id: sid }) else {
+            continue;
+        };
         send_frame!(MessageType::GetReq, &payload);
         if let Some(f) =
             read_next_proto_frame(&mut port, &mut cobs, &mut buf, Duration::from_secs(2), &rx)
             && f.msg_type == MessageType::GetResp as u8
-            && f.payload.len() >= 2
+            && let Some(value) = decode_body::<ValueBody>(&f.payload)
+            && value.id == sid
         {
-            let resp_id = u16::from_le_bytes([f.payload[0], f.payload[1]]);
-            if resp_id == sid {
-                let _ = tx.send(SettingsMsg::Values(vec![(sid, f.payload[2..].to_vec())]));
-            }
+            let _ = tx.send(SettingsMsg::Values(vec![(sid, value.value.to_vec())]));
         }
     }
 
@@ -347,8 +378,10 @@ pub fn run_settings_protocol(
                     ));
                     pending.clear();
                 }
-                current_group = f.payload.first().copied().unwrap_or(0);
-                current_instance = f.payload.get(1).copied().unwrap_or(0);
+                if let Some(context) = decode_body::<InstanceContextBody>(&f.payload) {
+                    current_group = context.entity_group;
+                    current_instance = context.instance_idx;
+                }
             } else if f.msg_type == MessageType::ValueChunk as u8 {
                 pending.extend(decode_value_chunk(&f.payload));
             } else if f.msg_type == MessageType::GetAllDone as u8 {
@@ -369,11 +402,14 @@ pub fn run_settings_protocol(
     loop {
         match rx.try_recv() {
             Ok(SettingsCmd::Set(id, bytes)) => {
-                let mut payload = [0u8; 2 + 64];
-                payload[0..2].copy_from_slice(&id.to_le_bytes());
-                let len = bytes.len().min(64);
-                payload[2..2 + len].copy_from_slice(&bytes[..len]);
-                send_frame!(MessageType::SetReq, &payload[..2 + len]);
+                let len = bytes.len().min(MAX_BYTES_LEN);
+                let Some(payload) = encode_body_vec!(&ValueBody {
+                    id,
+                    value: &bytes[..len],
+                }) else {
+                    continue;
+                };
+                send_frame!(MessageType::SetReq, &payload);
 
                 match read_next_proto_frame(
                     &mut port,
@@ -386,7 +422,7 @@ pub fn run_settings_protocol(
                         let _ = tx.send(SettingsMsg::SetOk(id));
                     }
                     Some(f) if f.msg_type == MessageType::Error as u8 => {
-                        let code = f.payload.first().copied().unwrap_or(0);
+                        let code = error_code(&f.payload);
                         let _ = tx.send(SettingsMsg::SetErr(id, format!("Error code {}", code)));
                     }
                     _ => {
@@ -395,14 +431,15 @@ pub fn run_settings_protocol(
                 }
             }
             Ok(SettingsCmd::SetInstance(instance_idx, id, bytes)) => {
-                // [instance_idx: u8][setting_id: u16LE][value_len: u8][value...]
-                let len = bytes.len().min(64);
-                let mut payload = [0u8; 1 + 2 + 1 + 64];
-                payload[0] = instance_idx;
-                payload[1..3].copy_from_slice(&id.to_le_bytes());
-                payload[3] = len as u8;
-                payload[4..4 + len].copy_from_slice(&bytes[..len]);
-                send_frame!(MessageType::SetInstanceReq, &payload[..4 + len]);
+                let len = bytes.len().min(MAX_BYTES_LEN);
+                let Some(payload) = encode_body_vec!(&SetInstanceBody {
+                    instance_idx,
+                    id,
+                    value: &bytes[..len],
+                }) else {
+                    continue;
+                };
+                send_frame!(MessageType::SetInstanceReq, &payload);
 
                 match read_next_proto_frame(
                     &mut port,
@@ -415,7 +452,7 @@ pub fn run_settings_protocol(
                         let _ = tx.send(SettingsMsg::SetInstanceOk(instance_idx, id));
                     }
                     Some(f) if f.msg_type == MessageType::Error as u8 => {
-                        let code = f.payload.first().copied().unwrap_or(0);
+                        let code = error_code(&f.payload);
                         let _ = tx.send(SettingsMsg::SetInstanceErr(
                             instance_idx,
                             id,
@@ -432,7 +469,11 @@ pub fn run_settings_protocol(
                 }
             }
             Ok(SettingsCmd::StartCalibration(target)) => {
-                let payload = [target as u8];
+                let Some(payload) = encode_body_vec!(&CalibrationBody {
+                    target: target as u8,
+                }) else {
+                    continue;
+                };
                 send_frame!(MessageType::StartCalibrationReq, &payload);
                 match read_next_proto_frame(
                     &mut port,
@@ -445,7 +486,7 @@ pub fn run_settings_protocol(
                         let _ = tx.send(SettingsMsg::CalibrationStarted);
                     }
                     Some(f) if f.msg_type == MessageType::Error as u8 => {
-                        let code = f.payload.first().copied().unwrap_or(0);
+                        let code = error_code(&f.payload);
                         let _ = tx.send(SettingsMsg::Error(format!("Error code {code}")));
                     }
                     _ => {

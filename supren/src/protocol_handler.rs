@@ -16,12 +16,12 @@ use supren_protocol::{
     SettingDescriptor,
     codec::{
         TASK_STAT_FRAME_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, encode_get_all_done,
-        encode_task_stat_frame, encode_value_chunk,
+        encode_instance_context, encode_task_stat_frame, encode_value_chunk,
     },
     entity::{DataType, MAX_BYTES_LEN},
     frame::MAX_FRAME_SIZE,
     messages::ErrorCode,
-    session::{AppDispatch, FrameTransport, flush_value_chunk, send_frame},
+    session::{AppDispatch, FrameTransport, PendingChunk, flush_value_chunk, send_frame},
 };
 
 use crate::board_settings::{
@@ -149,17 +149,22 @@ fn storage_err_to_code(e: StorageError) -> ErrorCode {
 /// Loads non-active instances from flash without changing the live device state.
 #[panic_unproven(reason = "async state machine; awaits transport and storage outside this crate")]
 pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
-    use heapless::Vec as HVec;
-
     let descriptors = all_setting_descriptors();
     let base_cache = get_cached_app_cache();
 
-    let mut groups: HVec<u8, 8> = HVec::new();
+    // The distinct entity groups, in first-seen order (at most 8).
+    let mut group_ids = [0u8; 8];
+    let mut group_count = 0;
     for desc in descriptors {
-        if !groups.contains(&desc.entity_group) {
-            let _ = groups.push(desc.entity_group);
+        let known = group_ids.get(..group_count).unwrap_or_default();
+        if !known.contains(&desc.entity_group)
+            && let Some(slot) = group_ids.get_mut(group_count)
+        {
+            *slot = desc.entity_group;
+            group_count += 1;
         }
     }
+    let groups = group_ids.get(..group_count).unwrap_or_default();
 
     let total_settings: u32 = groups
         .iter()
@@ -172,14 +177,15 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
     let mut payload_buf = [0u8; 4];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
-    for &group in &groups {
+    for &group in groups {
         for idx in 0..entity_instance_count(group) {
-            let ctx = [group, idx as u8];
+            let mut ctx = [0u8; 4];
+            let ctx_len = encode_instance_context(group, idx as u8, &mut ctx);
             send_frame(
                 transport,
                 supren_protocol::messages::MessageType::InstanceContext,
                 seq,
-                &ctx,
+                ctx.get(..ctx_len).unwrap_or_default(),
                 &mut out_buf,
             )
             .await?;
@@ -187,7 +193,7 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
             let mut temp_cache = base_cache;
             load_instance_into_cache(group, idx, &mut temp_cache).await;
 
-            let mut chunk: HVec<(u16, HVec<u8, 8>), 16> = HVec::new();
+            let mut chunk = PendingChunk::new();
             for desc in descriptors {
                 if desc.entity_group != group {
                     continue;
@@ -195,9 +201,7 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
                 if let Some(value) = dispatch_get(desc.id, &temp_cache) {
                     let mut val_bytes = [0u8; 8];
                     let val_len = value.to_bytes(&mut val_bytes);
-                    let mut hv: HVec<u8, 8> = HVec::new();
-                    let _ = hv.extend_from_slice(&val_bytes[..val_len.min(8)]);
-                    let _ = chunk.push((desc.id, hv));
+                    chunk.push(desc.id, val_bytes.get(..val_len).unwrap_or_default());
                     if chunk.is_full() {
                         flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
                         chunk.clear();

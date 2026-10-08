@@ -472,3 +472,20 @@ except 7 async ones in `session.rs` (`panic_unproven`, same resume-trap reason a
 - `entity_key` no longer panics: a missing, out-of-range or unexpected instance index returns
   `INVALID_KEY` (`u16::MAX`) in release builds, so a caller bug touches a scratch key rather
   than another entity's data. Debug builds and the `should_panic` tests still panic.
+
+### Protocol rework since then (2026-10-08, uncommitted)
+
+The wire format moved to postcard message bodies (`supren-protocol/src/body.rs`), described in
+`docs/protocol-improvements.md`. Panic-policy effects:
+- `decode_request` and the `encode_*` wrappers call postcard's `from_bytes`, `take_from_bytes`
+  and `to_slice`; the prover proves them as instantiated in the firmware (3,175 release /
+  3,191 diagnostics proven, 0 failing). No postcard panic sites reach the checked path.
+- `encode_body` and `decode_body` are generic `#[no_panic]` functions; a host-only `Vec`
+  helper was dropped because the prover scans feature-gated code and an allocating function
+  cannot be proven. `supren-gui` uses an `encode_body_vec!` macro instead.
+- `heapless` is gone from `supren-protocol` (`CobsDecoder` and the value-chunk buffer are
+  arrays with a length) and from `protocol_handler.rs`.
+- Frames carry a CRC-16, so a corrupt frame is rejected in `decode_frame` before any body is
+  parsed.
+- The number of `panic_unproven` functions is unchanged at 23 (the 16 older async functions
+  plus 7 in `session.rs`).

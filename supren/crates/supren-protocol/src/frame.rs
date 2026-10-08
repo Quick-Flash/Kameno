@@ -2,14 +2,47 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use heapless::Vec;
 use supren_no_panic::no_panic;
 
 pub const MAX_FRAME_SIZE: usize = 256;
-// COBS worst case for N bytes = N + ceil(N/254). Frame = 4 header + payload.
+// COBS worst case for N bytes = N + ceil(N/254). Frame = 4 header + payload + 2 CRC.
 // Need frame + ceil(frame/254) <= MAX_FRAME_SIZE - 1 (1 byte for delimiter).
-// At payload=250: frame=254, COBS=255, total=256. Payload=252 would produce COBS=258. Overflow.
-pub const MAX_PAYLOAD_SIZE: usize = MAX_FRAME_SIZE - 6;
+// At payload=248: frame=254, COBS=255, total=256. Payload=250 would produce COBS=258. Overflow.
+pub const MAX_PAYLOAD_SIZE: usize = MAX_FRAME_SIZE - 8;
+
+/// Header bytes before the payload: `msg_type`, `seq`, little-endian payload length.
+const HEADER_LEN: usize = 4;
+/// Checksum bytes after the payload.
+const CRC_LEN: usize = 2;
+
+/// CRC-16/CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF) lookup table.
+const CRC_TABLE: [u16; 256] = {
+    let mut table = [0u16; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = (i as u16) << 8;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x1021
+            } else {
+                crc << 1
+            };
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+/// CRC-16/CCITT-FALSE of `data`. Indexing the 256-entry table by a `u8` cannot go out of range.
+#[no_panic]
+pub fn crc16(data: &[u8]) -> u16 {
+    data.iter().fold(0xFFFF, |crc, &byte| {
+        (crc << 8) ^ CRC_TABLE[usize::from((crc >> 8) as u8 ^ byte)]
+    })
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
@@ -34,6 +67,7 @@ pub enum FrameError {
     BufferTooSmall,
     InvalidCobs,
     InvalidFrame,
+    BadChecksum,
 }
 
 /// Encode a frame with COBS encoding
@@ -44,24 +78,29 @@ pub fn encode_frame(frame: Frame, output: &mut [u8]) -> Result<usize, FrameError
         return Err(FrameError::BufferTooSmall);
     }
 
-    // Build unencoded frame: [msg_type, seq, len_lo, len_hi, payload...]
+    // Build unencoded frame: [msg_type, seq, len_lo, len_hi, payload..., crc_lo, crc_hi]
     let payload_len = frame.payload.len();
     if payload_len > MAX_PAYLOAD_SIZE {
         return Err(FrameError::BufferTooSmall);
     }
 
     let mut temp = [0u8; MAX_FRAME_SIZE];
-    let frame_len = 4 + payload_len;
-    let (header, body) = temp.split_at_mut(4);
+    let body_len = HEADER_LEN + payload_len;
+    let frame_len = body_len + CRC_LEN;
+    let (header, rest) = temp.split_at_mut(HEADER_LEN);
     header.copy_from_slice(&[
         frame.msg_type,
         frame.seq,
         (payload_len & 0xFF) as u8,
         ((payload_len >> 8) & 0xFF) as u8,
     ]);
-    body.get_mut(..payload_len)
+    rest.get_mut(..payload_len)
         .ok_or(FrameError::BufferTooSmall)?
         .copy_from_slice(frame.payload);
+    let crc = crc16(temp.get(..body_len).ok_or(FrameError::BufferTooSmall)?);
+    temp.get_mut(body_len..frame_len)
+        .ok_or(FrameError::BufferTooSmall)?
+        .copy_from_slice(&crc.to_le_bytes());
 
     // COBS encode into output (leaves room for delimiter)
     let last = output.len().saturating_sub(1);
@@ -130,35 +169,53 @@ pub fn decode_frame(buffer: &mut [u8]) -> Result<Frame<'_>, FrameError> {
     )
     .map_err(|_| FrameError::InvalidCobs)?;
 
-    if decoded_len < 4 {
+    if decoded_len < HEADER_LEN + CRC_LEN {
         return Err(FrameError::InvalidFrame);
     }
 
-    let buffer: &[u8] = buffer;
-    let (header, rest) = buffer
-        .split_first_chunk::<4>()
+    // Header, payload and checksum must account for exactly the decoded bytes.
+    let decoded = buffer.get(..decoded_len).ok_or(FrameError::InvalidFrame)?;
+    let (header, rest) = decoded
+        .split_first_chunk::<HEADER_LEN>()
         .ok_or(FrameError::InvalidFrame)?;
     let payload_len = header[2] as usize | ((header[3] as usize) << 8);
-
-    if 4 + payload_len > decoded_len {
+    if rest.len() != payload_len + CRC_LEN {
         return Err(FrameError::InvalidFrame);
+    }
+    let (payload, crc) = rest
+        .split_at_checked(payload_len)
+        .ok_or(FrameError::InvalidFrame)?;
+    let body = decoded
+        .get(..HEADER_LEN + payload_len)
+        .ok_or(FrameError::InvalidFrame)?;
+    if crc16(body).to_le_bytes()
+        != *crc
+            .first_chunk::<CRC_LEN>()
+            .ok_or(FrameError::InvalidFrame)?
+    {
+        return Err(FrameError::BadChecksum);
     }
 
     Ok(Frame {
         msg_type: header[0],
         seq: header[1],
-        payload: rest.get(..payload_len).ok_or(FrameError::InvalidFrame)?,
+        payload,
     })
 }
 
+/// Accumulates bytes from the wire until a zero delimiter ends a frame.
 pub struct CobsDecoder {
-    buffer: Vec<u8, MAX_FRAME_SIZE>,
+    buffer: [u8; MAX_FRAME_SIZE],
+    len: usize,
 }
 
 impl CobsDecoder {
     #[no_panic]
     pub const fn new() -> Self {
-        Self { buffer: Vec::new() }
+        Self {
+            buffer: [0; MAX_FRAME_SIZE],
+            len: 0,
+        }
     }
 
     /// Feed a byte into the decoder.
@@ -166,36 +223,29 @@ impl CobsDecoder {
     /// Clears the buffer on overflow so the decoder stays live after a bad frame.
     #[no_panic]
     pub fn feed(&mut self, byte: u8) -> Option<usize> {
-        if byte == 0 {
-            if self.buffer.is_empty() {
-                return None;
-            }
-            let len = self.buffer.len();
-            if self.buffer.push(0).is_err() {
-                // Overlong frame hit the delimiter — discard and reset.
-                self.buffer.clear();
-                return None;
-            }
-            Some(len + 1)
-        } else {
-            if self.buffer.push(byte).is_err() {
-                // Frame exceeded MAX_FRAME_SIZE without a delimiter — discard and reset.
-                self.buffer.clear();
-            }
-            None
+        if byte == 0 && self.len == 0 {
+            return None;
         }
+        // A full buffer means an overlong frame: discard it and start over.
+        let Some(slot) = self.buffer.get_mut(self.len) else {
+            self.len = 0;
+            return None;
+        };
+        *slot = byte;
+        self.len += 1;
+        (byte == 0).then_some(self.len)
     }
 
-    /// Get mutable access to the internal buffer for decoding
+    /// Get mutable access to the received bytes for decoding
     #[no_panic]
     pub fn buffer_mut(&mut self) -> &mut [u8] {
-        &mut self.buffer
+        self.buffer.get_mut(..self.len).unwrap_or_default()
     }
 
     /// Clear the buffer after processing
     #[no_panic]
     pub fn clear(&mut self) {
-        self.buffer.clear();
+        self.len = 0;
     }
 }
 
@@ -260,5 +310,53 @@ mod tests {
         ));
         let mut truncated = [5, 1, 2, 0];
         assert!(decode_frame(&mut truncated).is_err());
+    }
+
+    #[test]
+    fn crc16_matches_the_ccitt_false_check_value() {
+        assert_eq!(crc16(b"123456789"), 0x29B1);
+        assert_eq!(crc16(&[]), 0xFFFF);
+    }
+
+    #[test]
+    fn a_corrupted_byte_fails_the_checksum() {
+        let mut out = [0u8; MAX_FRAME_SIZE];
+        let n = encode_frame(Frame::new(3, 1, &[10, 20, 30, 40]), &mut out).unwrap();
+        // Flip one payload bit in the COBS data; the delimiter stays put.
+        out[4] ^= 0x01;
+        assert!(matches!(
+            decode_frame(&mut out[..n]),
+            Err(FrameError::BadChecksum)
+                | Err(FrameError::InvalidFrame)
+                | Err(FrameError::InvalidCobs)
+        ));
+    }
+
+    #[test]
+    fn a_maximum_payload_survives_a_round_trip() {
+        let payload = [0xABu8; MAX_PAYLOAD_SIZE];
+        let mut out = [0u8; MAX_FRAME_SIZE];
+        let n = encode_frame(Frame::new(1, 2, &payload), &mut out).unwrap();
+        assert!(n <= MAX_FRAME_SIZE);
+        assert_eq!(decode_frame(&mut out[..n]).unwrap().payload, &payload[..]);
+        let too_big = [0u8; MAX_PAYLOAD_SIZE + 1];
+        assert!(encode_frame(Frame::new(1, 2, &too_big), &mut out).is_err());
+    }
+
+    #[test]
+    fn the_stream_decoder_frames_bytes_and_recovers_from_overflow() {
+        let mut decoder = CobsDecoder::new();
+        assert_eq!(decoder.feed(0), None);
+        assert_eq!(decoder.feed(5), None);
+        assert_eq!(decoder.feed(0), Some(2));
+        assert_eq!(decoder.buffer_mut(), &[5, 0]);
+        decoder.clear();
+        for _ in 0..MAX_FRAME_SIZE {
+            assert_eq!(decoder.feed(1), None);
+        }
+        // One byte too many resets the decoder instead of panicking.
+        assert_eq!(decoder.feed(1), None);
+        assert_eq!(decoder.feed(7), None);
+        assert_eq!(decoder.feed(0), Some(2));
     }
 }

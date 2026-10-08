@@ -3,11 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 #![no_std]
+// The session API reports failure as `Err(())`: the transport already knows why.
+#![allow(clippy::result_unit_err)]
 
 // For testing, we need alloc
 #[cfg(test)]
 extern crate alloc;
 
+pub mod body;
 pub mod codec;
 pub mod entity;
 pub mod file_ops;

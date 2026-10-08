@@ -4,6 +4,7 @@
 
 use std::io::Write;
 use std::time::{Duration, Instant};
+use supren_protocol::body::{Items, ValueBody};
 
 use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, decode_frame, encode_frame};
 use supren_protocol::messages::MessageType;
@@ -187,24 +188,14 @@ fn parse_task_stat_frame(payload: &[u8]) -> Option<TaskStat> {
     })
 }
 
-// ValueChunk payload: count:u8, then N×11 bytes [id:u16LE, len:u8, value:8B].
+// ValueChunk payload: `ValueBody` items back to back (see `supren_protocol::body`).
 fn parse_value_chunk(payload: &[u8], data: &mut DeviceTelemetry) {
-    if payload.is_empty() {
-        return;
-    }
-    let count = payload[0] as usize;
-    for i in 0..count {
-        let offset = 1 + i * 11;
-        if offset + 11 > payload.len() {
-            break;
-        }
-        let id = u16::from_le_bytes([payload[offset], payload[offset + 1]]);
-        let len = payload[offset + 2] as usize;
-        if len < 4 {
+    for item in Items::<ValueBody>::new(payload) {
+        let id = item.id;
+        let Some(&[a, b, c, d]) = item.value.first_chunk::<4>() else {
             continue;
-        }
-        let v = &payload[offset + 3..offset + 3 + len.min(8)];
-        let raw = u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
+        };
+        let raw = u32::from_le_bytes([a, b, c, d]);
         match id {
             TELEMETRY_ID_UPTIME_MS => data.uptime_ms = raw,
             TELEMETRY_ID_FRAME_COUNT => data.frame_count = raw,

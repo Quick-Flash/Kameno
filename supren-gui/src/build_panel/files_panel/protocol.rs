@@ -6,11 +6,21 @@ use std::io::Write as _;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use supren_protocol::body::{FileListBody, PathBody, RenameBody};
+use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, encode_frame};
 use supren_protocol::messages::MessageType;
 
+/// `path` as bytes, cut to what the firmware accepts.
+fn clamp_path(path: &str) -> &[u8] {
+    let bytes = path.as_bytes();
+    bytes.get(..FILE_PATH_MAX_LEN).unwrap_or(bytes)
+}
+
 use super::super::SERIAL_BAUD_RATE;
-use super::super::settings::protocol::{OwnedFrame, read_next_proto_frame};
+use super::super::settings::protocol::{
+    OwnedFrame, check_hello, encode_body_vec, error_code, read_next_proto_frame, status_ok,
+};
 use super::{FileEntryUi, FilesCmd, FilesMsg};
 
 fn error_code_name(code: u8) -> &'static str {
@@ -110,7 +120,10 @@ fn connect(
         let mut cobs = CobsDecoder::new();
         match read_next_proto_frame(&mut p, &mut cobs, buf, Duration::from_millis(700), rx) {
             Some(f) if f.msg_type == MessageType::HelloResp as u8 => {
-                return ConnectOutcome::Connected(p, Box::new(cobs));
+                match check_hello(&f.payload) {
+                    Ok(()) => return ConnectOutcome::Connected(p, Box::new(cobs)),
+                    Err(message) => last_err = message,
+                }
             }
             None => {
                 if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
@@ -306,12 +319,10 @@ fn list_directory(
     start_index: u16,
     append: bool,
 ) -> Option<u16> {
-    let path_bytes = path.as_bytes();
-    let path_len = path_bytes.len().min(u8::MAX as usize);
-    let mut payload = Vec::with_capacity(1 + path_len + 2);
-    payload.push(path_len as u8);
-    payload.extend_from_slice(&path_bytes[..path_len]);
-    payload.extend_from_slice(&start_index.to_le_bytes());
+    let payload = encode_body_vec!(&FileListBody {
+        path: clamp_path(path),
+        start_index,
+    })?;
 
     send_frame(port, seq, MessageType::FileListReq, &payload);
 
@@ -341,7 +352,7 @@ fn list_directory(
             });
             return Some(next_start_index);
         } else if f.msg_type == MessageType::Error as u8 {
-            let code = f.payload.first().copied().unwrap_or(0);
+            let code = error_code(&f.payload);
             let _ = tx.send(FilesMsg::Error(format!(
                 "List failed: {}",
                 error_code_name(code)
@@ -380,22 +391,20 @@ fn delete_path(
     seq: &mut u8,
     path: &str,
 ) {
-    let path_bytes = path.as_bytes();
-    let path_len = path_bytes.len().min(u8::MAX as usize);
-    let mut payload = Vec::with_capacity(1 + path_len);
-    payload.push(path_len as u8);
-    payload.extend_from_slice(&path_bytes[..path_len]);
+    let Some(payload) = encode_body_vec!(&PathBody {
+        path: clamp_path(path),
+    }) else {
+        return;
+    };
 
     send_frame(port, seq, MessageType::FileDeleteReq, &payload);
 
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
-        Some(f)
-            if f.msg_type == MessageType::FileDeleteResp as u8 && f.payload.first() == Some(&0) =>
-        {
+        Some(f) if f.msg_type == MessageType::FileDeleteResp as u8 && status_ok(&f.payload) => {
             let _ = tx.send(FilesMsg::DeleteDone(path.to_string()));
         }
         Some(f) if f.msg_type == MessageType::Error as u8 => {
-            let code = f.payload.first().copied().unwrap_or(0);
+            let code = error_code(&f.payload);
             let _ = tx.send(FilesMsg::DeleteError(format!(
                 "Delete failed: {}",
                 error_code_name(code)
@@ -431,7 +440,7 @@ fn send_mass_storage_request(
     send_frame(port, seq, msg_type, &[]);
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(3), rx) {
         Some(f) if f.msg_type == MessageType::Error as u8 => {
-            let code = f.payload.first().copied().unwrap_or(0);
+            let code = error_code(&f.payload);
             let _ = tx.send(FilesMsg::MassStorageError(format!(
                 "Could not {}: {}",
                 action,
@@ -453,22 +462,20 @@ fn mkdir_path(
     seq: &mut u8,
     path: &str,
 ) {
-    let path_bytes = path.as_bytes();
-    let path_len = path_bytes.len().min(u8::MAX as usize);
-    let mut payload = Vec::with_capacity(1 + path_len);
-    payload.push(path_len as u8);
-    payload.extend_from_slice(&path_bytes[..path_len]);
+    let Some(payload) = encode_body_vec!(&PathBody {
+        path: clamp_path(path),
+    }) else {
+        return;
+    };
 
     send_frame(port, seq, MessageType::FileMkdirReq, &payload);
 
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
-        Some(f)
-            if f.msg_type == MessageType::FileMkdirResp as u8 && f.payload.first() == Some(&0) =>
-        {
+        Some(f) if f.msg_type == MessageType::FileMkdirResp as u8 && status_ok(&f.payload) => {
             let _ = tx.send(FilesMsg::MkdirDone(path.to_string()));
         }
         Some(f) if f.msg_type == MessageType::Error as u8 => {
-            let code = f.payload.first().copied().unwrap_or(0);
+            let code = error_code(&f.payload);
             let _ = tx.send(FilesMsg::MkdirError(format!(
                 "New folder failed: {}",
                 error_code_name(code)
@@ -493,26 +500,21 @@ fn rename_path(
     old_path: &str,
     new_path: &str,
 ) {
-    let old_bytes = old_path.as_bytes();
-    let old_len = old_bytes.len().min(u8::MAX as usize);
-    let new_bytes = new_path.as_bytes();
-    let new_len = new_bytes.len().min(u8::MAX as usize);
-    let mut payload = Vec::with_capacity(1 + old_len + 1 + new_len);
-    payload.push(old_len as u8);
-    payload.extend_from_slice(&old_bytes[..old_len]);
-    payload.push(new_len as u8);
-    payload.extend_from_slice(&new_bytes[..new_len]);
+    let Some(payload) = encode_body_vec!(&RenameBody {
+        old_path: clamp_path(old_path),
+        new_path: clamp_path(new_path),
+    }) else {
+        return;
+    };
 
     send_frame(port, seq, MessageType::FileRenameReq, &payload);
 
     match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
-        Some(f)
-            if f.msg_type == MessageType::FileRenameResp as u8 && f.payload.first() == Some(&0) =>
-        {
+        Some(f) if f.msg_type == MessageType::FileRenameResp as u8 && status_ok(&f.payload) => {
             let _ = tx.send(FilesMsg::RenameDone(new_path.to_string()));
         }
         Some(f) if f.msg_type == MessageType::Error as u8 => {
-            let code = f.payload.first().copied().unwrap_or(0);
+            let code = error_code(&f.payload);
             let _ = tx.send(FilesMsg::RenameError(format!(
                 "Rename failed: {}",
                 error_code_name(code)
