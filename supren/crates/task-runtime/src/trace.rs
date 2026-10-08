@@ -17,7 +17,43 @@ struct TraceTaskSlot {
     handle: AtomicPtr<TaskHandle>,
 }
 
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+
+    #[test]
+    fn full_table_preserves_registered_handles() {
+        static HANDLES: [TaskHandle; TRACE_TASK_SLOTS + 1] =
+            [const { TaskHandle::new("TEST") }; TRACE_TASK_SLOTS + 1];
+        for (index, handle) in HANDLES.iter().take(TRACE_TASK_SLOTS).enumerate() {
+            register_task_handle((index as u32 + 1) << 4, handle);
+        }
+        let before: [(u32, *mut TaskHandle); TRACE_TASK_SLOTS] = core::array::from_fn(|index| {
+            let slot = &TRACE_TASKS[index];
+            (
+                slot.task_id.load(Ordering::Relaxed),
+                slot.handle.load(Ordering::Relaxed),
+            )
+        });
+        register_task_handle(
+            ((TRACE_TASK_SLOTS + 1) as u32) << 4,
+            &HANDLES[TRACE_TASK_SLOTS],
+        );
+        for (slot, expected) in TRACE_TASKS.iter().zip(before) {
+            assert_ne!(expected.0, 0);
+            assert_eq!(
+                (
+                    slot.task_id.load(Ordering::Relaxed),
+                    slot.handle.load(Ordering::Relaxed)
+                ),
+                expected
+            );
+        }
+    }
+}
+
 impl TraceTaskSlot {
+    #[supren_no_panic::no_panic]
     const fn new() -> Self {
         Self {
             task_id: AtomicU32::new(0),
@@ -31,6 +67,7 @@ static TRACE_TASKS: [TraceTaskSlot; TRACE_TASK_SLOTS] =
 
 /// Register direct task-id lookup once during spawn. Trace hooks run for every
 /// poll, so they must not linearly scan all task handles.
+#[supren_no_panic::no_panic]
 pub fn register_task_handle(task_id: u32, handle: &'static TaskHandle) {
     let start = (task_id as usize >> 4) % TRACE_TASK_SLOTS;
     for offset in 0..TRACE_TASK_SLOTS {
@@ -51,10 +88,11 @@ pub fn register_task_handle(task_id: u32, handle: &'static TaskHandle) {
             }
         }
     }
-    panic!("task trace lookup table full");
+    // Full table still works: task_handle_for falls back to linker handles.
 }
 
 #[cfg(target_os = "none")]
+#[supren_no_panic::no_panic]
 fn task_handle_for(task_id: u32) -> Option<&'static TaskHandle> {
     let start = (task_id as usize >> 4) % TRACE_TASK_SLOTS;
     for offset in 0..TRACE_TASK_SLOTS {
@@ -90,6 +128,7 @@ pub struct TaskCpuAccum {
 }
 
 impl TaskCpuAccum {
+    #[supren_no_panic::no_panic]
     pub const fn new() -> Self {
         Self {
             current_start: AtomicU32::new(0),
@@ -101,6 +140,7 @@ impl TaskCpuAccum {
 
     /// `now` uses the executor's exclusive clock, excluding nested executor time.
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn exec_begin(&self, now: u32) {
         self.current_start.store(now, Ordering::Relaxed);
     }
@@ -108,6 +148,7 @@ impl TaskCpuAccum {
     /// Returns exclusive CPU ticks, using the same clock as `exec_begin`.
     /// Maximum poll ticks also exclude preemption; deadline lateness stays wall time.
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn exec_end(&self, now: u32, core: usize) -> u32 {
         let start = self.current_start.load(Ordering::Relaxed);
         let delta = now.wrapping_sub(start);
@@ -126,6 +167,7 @@ impl TaskCpuAccum {
     }
 
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn take_and_reset(&self) -> [u32; MAX_CORES] {
         // Called only from this task's poll. `exec_end` cannot run
         // concurrently for same task because scheduler owns each poll.
@@ -137,6 +179,7 @@ impl TaskCpuAccum {
         })
     }
 
+    #[supren_no_panic::no_panic]
     pub fn take_max_poll_and_reset(&self) -> u32 {
         let ticks = self.max_poll_ticks.load(Ordering::Relaxed);
         self.max_poll_ticks.store(0, Ordering::Relaxed);
@@ -144,6 +187,7 @@ impl TaskCpuAccum {
     }
 
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn record_migration(&self) {
         // Poll ownership gives one writer. Avoid exclusive RMW in trace path.
         let current = self.migrations.load(Ordering::Relaxed);
@@ -151,6 +195,7 @@ impl TaskCpuAccum {
             .store(current.wrapping_add(1), Ordering::Relaxed);
     }
 
+    #[supren_no_panic::no_panic]
     pub fn take_migrations_and_reset(&self) -> u32 {
         let migrations = self.migrations.load(Ordering::Relaxed);
         self.migrations.store(0, Ordering::Relaxed);
@@ -159,6 +204,7 @@ impl TaskCpuAccum {
 }
 
 impl Default for TaskCpuAccum {
+    #[supren_no_panic::no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -172,6 +218,7 @@ static SCHEDULER_TOTALS: [AtomicU32; MAX_CORES] = [const { AtomicU32::new(0) }; 
 /// Core is sole writer and uses plain atomic load/store. An atomic RMW
 /// here would set RP2350 event register immediately before executor WFE,
 /// turning idle loop into self-sustaining busy spin.
+#[supren_no_panic::no_panic]
 pub fn scheduler_overhead_total_for_core(core: u8) -> u32 {
     let Some(total) = SCHEDULER_TOTALS.get(core as usize) else {
         return 0;
@@ -202,6 +249,7 @@ mod embassy_trace {
     // (`record_migration`'s doc comment there).
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
+    #[supren_no_panic::no_panic]
     fn with_core(f: impl FnOnce(usize, &mut CoreTrace, u32)) {
         unsafe extern "Rust" {
             // Board supplies physical identity, including inside interrupt executors.
@@ -212,7 +260,10 @@ mod embassy_trace {
         // pair an old timestamp with a newer nesting state.
         cortex_m::interrupt::free(|_| {
             let core = unsafe { __supren_trace_current_core() } as usize;
-            let trace = unsafe { &mut *CORES[core].0.get() };
+            let Some(local) = CORES.get(core) else {
+                return;
+            };
+            let trace = unsafe { &mut *local.0.get() };
             let now = embassy_time::Instant::now().as_ticks() as u32;
             f(core, trace, now);
         });
@@ -224,6 +275,7 @@ mod embassy_trace {
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_poll_start(executor_id: u32) {
         with_core(|_, trace, now| trace.start(executor_id, now));
     }
@@ -233,15 +285,19 @@ mod embassy_trace {
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(executor_id: u32, task_id: u32) {
         with_core(|core, trace, now| {
             if let Some(handle) = task_handle_for(task_id) {
+                let Some(clock) = trace.clock(executor_id, now) else {
+                    return;
+                };
                 let previous_core = handle.core.load(Ordering::Relaxed);
                 if previous_core != crate::task_handle::CORE_UNKNOWN && previous_core != core as u8
                 {
                     handle.cpu_accum.record_migration();
                 }
-                handle.cpu_accum.exec_begin(trace.clock(executor_id, now));
+                handle.cpu_accum.exec_begin(clock);
                 handle.core.store(core as u8, Ordering::Relaxed);
             }
         });
@@ -254,12 +310,14 @@ mod embassy_trace {
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_exec_end(executor_id: u32, task_id: u32) {
         with_core(|core, trace, now| {
             if let Some(handle) = task_handle_for(task_id) {
-                let delta = handle
-                    .cpu_accum
-                    .exec_end(trace.clock(executor_id, now), core);
+                let Some(clock) = trace.clock(executor_id, now) else {
+                    return;
+                };
+                let delta = handle.cpu_accum.exec_end(clock, core);
                 trace.record_task(executor_id, delta);
             }
         });
@@ -272,13 +330,18 @@ mod embassy_trace {
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_executor_idle(executor_id: u32) {
         with_core(|core, trace, now| {
-            let overhead = trace.finish(executor_id, now);
+            let Some(overhead) = trace.finish(executor_id, now) else {
+                return;
+            };
             // Critical: no atomic RMW between this point and executor WFE.
             // RP2350 exclusive store sets event register; WFE would consume
             // that event immediately and spin through another empty poll.
-            let total = &SCHEDULER_TOTALS[core];
+            let Some(total) = SCHEDULER_TOTALS.get(core) else {
+                return;
+            };
             total.store(
                 total.load(Ordering::Relaxed).wrapping_add(overhead),
                 Ordering::Relaxed,
@@ -287,9 +350,12 @@ mod embassy_trace {
     }
 
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_ready_begin(_executor_id: u32, _task_id: u32) {}
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_new(_executor_id: u32, _task_id: u32) {}
     #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_end(_executor_id: u32, _task_id: u32) {}
 }

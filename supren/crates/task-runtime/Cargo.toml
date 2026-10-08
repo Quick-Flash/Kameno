@@ -5,6 +5,7 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
+supren-no-panic = { path = "../supren-no-panic" }
 embassy-time = { workspace = true }
 embassy-sync = { workspace = true }
 embassy-executor = { version = "0.10.0" }

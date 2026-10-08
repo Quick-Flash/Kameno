@@ -17,3 +17,5 @@
 "supren/crates/supren-core/src/ui" = "checked"
 "supren/crates/render-engine/src" = "checked"
 "supren/crates/games/src" = "checked"
+"supren/crates/supren-math/src" = "checked"
+"supren/crates/task-runtime/src" = "checked"

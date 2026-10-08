@@ -164,6 +164,25 @@ fn fail_generic<T: Into<u32>>(x: T) -> u8 {
     BUF[x.into() as usize]
 }
 
+/// Loop exits belong to safe inlined work, not the later conditional panic.
+#[inline(always)]
+fn ok_inlined_search(x: u8) -> u8 {
+    for (index, value) in BUF.iter().enumerate() {
+        if *value == x {
+            return index as u8;
+        }
+    }
+    8
+}
+
+#[inline(never)]
+fn fail_after_inlined_search(x: u8) -> u8 {
+    let found = ok_inlined_search(x);
+    black_box(found);
+    assert!(x != 77);
+    found
+}
+
 // ---- Must be proven --------------------------------------------------------
 
 #[inline(never)]
@@ -321,6 +340,7 @@ pub extern "C" fn _start() -> ! {
         28 => add(ok_as_chunks(k) as u32),
         29 => add(ok_jump_table(k, k.wrapping_add(1)).into()),
         30 => add(fail_transitive_call(k).into()),
+        31 => add(fail_after_inlined_search(k).into()),
         _ => {}
     }
     loop {}

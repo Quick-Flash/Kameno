@@ -918,6 +918,26 @@ impl Scanner<'_> {
 
 /// `#[test]` or `#[cfg(test)]`-gated (`cfg(not(test))` stays in firmware).
 fn test_only(attrs: &[syn::Attribute]) -> bool {
+    fn requires_test(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => {
+                use syn::parse::Parser;
+                let Ok(children) =
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+                        .parse2(list.tokens.clone())
+                else {
+                    return false;
+                };
+                if list.path.is_ident("all") {
+                    children.iter().any(requires_test)
+                } else {
+                    !children.is_empty() && children.iter().all(requires_test)
+                }
+            }
+            _ => false,
+        }
+    }
     attrs.iter().any(|attr| {
         if attr.path().is_ident("test") {
             return true;
@@ -928,11 +948,7 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
         let Ok(list) = attr.meta.require_list() else {
             return false;
         };
-        let tokens = list.tokens.to_string();
-        let words: Vec<&str> = tokens
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .collect();
-        words.contains(&"test") && !words.contains(&"not")
+        syn::parse2::<syn::Meta>(list.tokens.clone()).is_ok_and(|meta| requires_test(&meta))
     })
 }
 
@@ -1171,10 +1187,17 @@ fn disassembly_sites(text: &str) -> Sites {
             while first > 0
                 && let Some((_, prev_mnemonic, prev_operands, _)) = instructions[first - 1]
                 && !ends_flow(prev_mnemonic, prev_operands)
+                && branch_target(prev_mnemonic, prev_operands).is_none()
+                && !is_indirect_call(prev_mnemonic, prev_operands)
             {
                 first -= 1;
             }
-            let entered_by_fallthrough = first == 0 || instructions[first - 1].is_none();
+            // Conditional branches and returning calls end a basic block,
+            // but their fallthrough path still reaches this trap. Walking
+            // through them blames earlier, completed inlined functions.
+            let entered_by_fallthrough = first == 0
+                || instructions[first - 1]
+                    .is_none_or(|(_, mnemonic, operands, _)| !ends_flow(mnemonic, operands));
             let block_start = instructions[first].map_or(address, |(start, ..)| start);
             let sources: Vec<(u64, usize)> = branch_sources
                 .range(block_start..=address)
@@ -1183,12 +1206,12 @@ fn disassembly_sites(text: &str) -> Sites {
             if entered_by_fallthrough || sources.is_empty() && has_table_jump[symbol] {
                 direct.push(address);
                 may_panic[symbol] = true;
-            } else {
-                // No branch into a block no code falls into: unreachable.
-                for (source, source_symbol) in sources {
-                    direct.push(source);
-                    may_panic[source_symbol] = true;
-                }
+            }
+            // Shared tails can have both fallthrough and branching callers.
+            // Record each path so inlined callers retain their own verdict.
+            for (source, source_symbol) in sources {
+                direct.push(source);
+                may_panic[source_symbol] = true;
             }
         } else if let Some(callee) = target.and_then(|target| symbol_at.get(&target)) {
             // bl, or tail call by branch into another symbol's entry.
@@ -1299,6 +1322,28 @@ type CodeRanges = HashMap<(String, usize), Vec<(u64, u64)>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feature_or_test_modules_remain_in_firmware_policy() {
+        for (attrs, expected) in [
+            (syn::parse_quote!(#[cfg(test)]), true),
+            (
+                syn::parse_quote!(#[cfg(all(feature = "diagnostics", test))]),
+                true,
+            ),
+            (
+                syn::parse_quote!(#[cfg(any(feature = "diagnostics", test))]),
+                false,
+            ),
+            (
+                syn::parse_quote!(#[cfg(any(target_os = "none", test))]),
+                false,
+            ),
+            (syn::parse_quote!(#[cfg(not(test))]), false),
+        ] {
+            assert_eq!(test_only(&[attrs]), expected);
+        }
+    }
 
     #[test]
     fn generics_collapse_but_leading_qualifier_survives() {
@@ -1455,6 +1500,38 @@ mod tests {
 ",
         );
         assert!(sites.all().is_empty());
+    }
+
+    #[test]
+    fn safe_inlined_loop_exit_is_not_blamed_for_later_trap() {
+        let sites = disassembly_sites(
+            "10000000 <f>:\n\
+             10000000: cmp r0, #31\n\
+             10000002: bhs 0x10000008 <f+0x8>\n\
+             10000004: adds r0, #1\n\
+             10000006: b 0x10000000 <f>\n\
+             10000008: mov r1, r0\n\
+             1000000a: cbz r1, 0x10000010 <f+0x10>\n\
+             1000000c: mov r0, #1\n\
+             1000000e: trap\n\
+             10000010: bx lr\n",
+        );
+        assert_eq!(sites.direct, [0x1000000c]);
+    }
+
+    #[test]
+    fn shared_trap_tail_reports_branch_and_fallthrough_paths() {
+        let sites = disassembly_sites(
+            "10000000 <f>:\n\
+             10000000: cmp r0, #31\n\
+             10000002: bhs 0x10000008 <f+0x8>\n\
+             10000004: cmp r1, #0\n\
+             10000006: beq 0x1000000e <f+0xe>\n\
+             10000008: str r0, [r2]\n\
+             1000000a: trap\n\
+             1000000e: bx lr\n",
+        );
+        assert_eq!(sites.direct, [0x10000002, 0x10000008]);
     }
 
     #[test]

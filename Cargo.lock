@@ -7196,6 +7196,9 @@ dependencies = [
 [[package]]
 name = "supren-math"
 version = "0.1.0"
+dependencies = [
+ "supren-no-panic",
+]
 
 [[package]]
 name = "supren-no-panic"
@@ -7493,6 +7496,7 @@ dependencies = [
  "embassy-executor",
  "embassy-sync",
  "embassy-time",
+ "supren-no-panic",
 ]
 
 [[package]]

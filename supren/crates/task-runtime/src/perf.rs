@@ -42,6 +42,7 @@ struct ZoneCore {
 }
 
 impl ZoneCore {
+    #[supren_no_panic::no_panic]
     const fn new() -> Self {
         Self {
             count: AtomicU32::new(0),
@@ -59,6 +60,7 @@ pub struct Zone {
 }
 
 impl Zone {
+    #[supren_no_panic::no_panic]
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -66,8 +68,11 @@ impl Zone {
         }
     }
 
+    #[supren_no_panic::no_panic]
     fn record(&self, core: usize, cycles: u32) {
-        let core = &self.cores[core];
+        let Some(core) = self.cores.get(core) else {
+            return;
+        };
         // RMW atomics stay correct if a zone in an interrupt preempts this.
         core.count.fetch_add(1, Ordering::Relaxed);
         core.cycles.fetch_add(cycles, Ordering::Relaxed);
@@ -75,8 +80,11 @@ impl Zone {
     }
 
     /// Count, cycles, and max cycles since the previous call. Reporter only.
+    #[supren_no_panic::no_panic]
     pub(crate) fn take_window(&self, core: usize) -> (u32, u32, u32) {
-        let core = &self.cores[core];
+        let Some(core) = self.cores.get(core) else {
+            return (0, 0, 0);
+        };
         let count = core.count.load(Ordering::Relaxed);
         let cycles = core.cycles.load(Ordering::Relaxed);
         let max = core.max.swap(0, Ordering::Relaxed);
@@ -99,6 +107,7 @@ pub struct Guard {
 
 impl Guard {
     #[inline(always)]
+    #[supren_no_panic::no_panic]
     pub fn enter(zone: &'static Zone) -> Self {
         Self {
             zone,
@@ -111,6 +120,7 @@ impl Guard {
 
 impl Drop for Guard {
     #[inline(always)]
+    #[supren_no_panic::no_panic]
     fn drop(&mut self) {
         let cycles = cycle_count().wrapping_sub(self.start);
         self.zone.record(usize::from(self.core), cycles);
@@ -119,12 +129,14 @@ impl Drop for Guard {
 
 #[cfg(target_os = "none")]
 #[inline(always)]
+#[supren_no_panic::no_panic]
 fn cycle_count() -> u32 {
     cortex_m::peripheral::DWT::cycle_count()
 }
 
 #[cfg(target_os = "none")]
 #[inline(always)]
+#[supren_no_panic::no_panic]
 fn current_core() -> u8 {
     unsafe extern "Rust" {
         fn __supren_trace_current_core() -> u8;
@@ -133,11 +145,13 @@ fn current_core() -> u8 {
 }
 
 #[cfg(not(target_os = "none"))]
+#[supren_no_panic::no_panic]
 fn cycle_count() -> u32 {
     0
 }
 
 #[cfg(not(target_os = "none"))]
+#[supren_no_panic::no_panic]
 fn current_core() -> u8 {
     0
 }
@@ -145,6 +159,7 @@ fn current_core() -> u8 {
 /// Starts this core's DWT cycle counter. Each core has its own; call once on
 /// every core before its zones run.
 #[cfg(target_os = "none")]
+#[supren_no_panic::no_panic]
 pub fn enable_cycle_counter() {
     // SAFETY: only the trace-enable and cycle-counter-enable bits are set,
     // which nothing else in the firmware touches.
@@ -161,6 +176,7 @@ pub struct PollTimed<F> {
 }
 
 impl<F> PollTimed<F> {
+    #[supren_no_panic::no_panic]
     pub fn new(zone: &'static Zone, inner: F) -> Self {
         Self { zone, inner }
     }
@@ -169,6 +185,9 @@ impl<F> PollTimed<F> {
 impl<F: core::future::Future> core::future::Future for PollTimed<F> {
     type Output = F::Output;
 
+    #[supren_no_panic::panic_unproven(
+        reason = "Delegates to arbitrary wrapped future; its poll may panic"
+    )]
     fn poll(
         self: core::pin::Pin<&mut Self>,
         cx: &mut core::task::Context<'_>,
@@ -182,6 +201,7 @@ impl<F: core::future::Future> core::future::Future for PollTimed<F> {
 
 /// Every zone that has been compiled in, gathered by the linker.
 #[cfg(target_os = "none")]
+#[supren_no_panic::no_panic]
 pub(crate) fn all_zones() -> &'static [&'static Zone] {
     unsafe extern "Rust" {
         #[link_name = "__start___perf_zones"]
@@ -226,6 +246,7 @@ pub(crate) struct StatWindow {
 }
 
 impl Stat {
+    #[supren_no_panic::no_panic]
     pub const fn new(name: &'static str, is_span: bool) -> Self {
         Self {
             name,
@@ -238,6 +259,7 @@ impl Stat {
         }
     }
 
+    #[supren_no_panic::no_panic]
     pub fn record(&self, value: u32) {
         self.count.fetch_add(1, Ordering::Relaxed);
         self.sum.fetch_add(value, Ordering::Relaxed);
@@ -253,6 +275,7 @@ impl Stat {
     }
 
     /// Everything recorded since the previous call. Reporter only.
+    #[supren_no_panic::no_panic]
     pub(crate) fn take_window(&self) -> StatWindow {
         StatWindow {
             count: self.count.swap(0, Ordering::Relaxed),
@@ -271,6 +294,7 @@ pub struct SpanGuard {
 }
 
 impl SpanGuard {
+    #[supren_no_panic::no_panic]
     pub fn start(stat: &'static Stat) -> Self {
         Self {
             stat,
@@ -280,14 +304,22 @@ impl SpanGuard {
 }
 
 impl Drop for SpanGuard {
+    #[supren_no_panic::no_panic]
     fn drop(&mut self) {
-        let us = self.start.elapsed().as_micros().min(u64::from(u32::MAX));
+        let us = embassy_time::Duration::from_ticks(
+            embassy_time::Instant::now()
+                .as_ticks()
+                .wrapping_sub(self.start.as_ticks()),
+        )
+        .as_micros()
+        .min(u64::from(u32::MAX));
         self.stat.record(us as u32);
     }
 }
 
 /// Every stat that has been compiled in, gathered by the linker.
 #[cfg(target_os = "none")]
+#[supren_no_panic::no_panic]
 pub(crate) fn all_stats() -> &'static [&'static Stat] {
     unsafe extern "Rust" {
         #[link_name = "__start___perf_stats"]
@@ -393,6 +425,17 @@ macro_rules! perf_poll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_zone_core_does_not_change_valid_counters() {
+        let zone = Zone::new("test");
+        zone.record(0, 30);
+        for core in [MAX_CORES, usize::MAX] {
+            zone.record(core, 100);
+            assert_eq!(zone.take_window(core), (0, 0, 0));
+        }
+        assert_eq!(zone.take_window(0), (1, 30, 30));
+    }
 
     #[test]
     fn stat_window_buckets_spans_and_resets() {

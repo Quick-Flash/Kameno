@@ -8,27 +8,33 @@
 #![no_std]
 #![feature(core_float_math)]
 
+use supren_no_panic::no_panic;
+
 /// Square root. One `vsqrt.f32` on the device (libm's `sqrtf` is software).
 /// Both are correctly rounded IEEE square roots, so results are identical.
 #[inline(always)]
+#[no_panic]
 pub fn sqrt(x: f32) -> f32 {
     core::f32::math::sqrt(x)
 }
 
 /// Round down using the target's floating-point instruction when available.
 #[inline(always)]
+#[no_panic]
 pub fn floor(x: f32) -> f32 {
     core::f32::math::floor(x)
 }
 
 /// Round toward zero using the target's floating-point instruction when available.
 #[inline(always)]
+#[no_panic]
 pub fn trunc(x: f32) -> f32 {
     core::f32::math::trunc(x)
 }
 
 /// Compute `x * y + z` with one rounding, avoiding cancellation in phase math.
 #[inline(always)]
+#[no_panic]
 pub fn mul_add(x: f32, y: f32, z: f32) -> f32 {
     core::f32::math::mul_add(x, y, z)
 }

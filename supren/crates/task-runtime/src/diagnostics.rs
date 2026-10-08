@@ -26,10 +26,12 @@ pub(crate) struct Window<const TASKS: usize, const CORES: usize> {
     pub tasks: [TaskWindow; TASKS],
     pub cores: [CoreWindow; CORES],
 }
+#[supren_no_panic::no_panic]
 pub(crate) fn permille(ticks: u64, window: u64) -> u64 {
     ticks.saturating_mul(1000) / window.max(1)
 }
 impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
+    #[supren_no_panic::no_panic]
     pub fn new() -> Self {
         Self {
             ticks: 0,
@@ -37,8 +39,11 @@ impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
             cores: [CoreWindow::default(); CORES],
         }
     }
+    #[supren_no_panic::no_panic]
     pub fn task(&mut self, index: usize, sample: &TaskStatsSnapshot) {
-        let task = &mut self.tasks[index];
+        let Some(task) = self.tasks.get_mut(index) else {
+            return;
+        };
         task.ticks += u64::from(sample.total_runtime_ticks);
         task.iterations += u64::from(sample.run_count);
         task.missed += u64::from(sample.missed_deadlines);
@@ -46,16 +51,24 @@ impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
         task.max_late = task.max_late.max(sample.max_lateness_ticks);
         task.migrations += u64::from(sample.migrations);
     }
+    #[supren_no_panic::no_panic]
     pub fn core(&mut self, index: usize, task: u32, scheduler: u32) {
-        self.cores[index].task += u64::from(task);
-        self.cores[index].scheduler += u64::from(scheduler);
+        let Some(core) = self.cores.get_mut(index) else {
+            return;
+        };
+        core.task += u64::from(task);
+        core.scheduler += u64::from(scheduler);
     }
+    #[supren_no_panic::no_panic]
     pub fn advance(&mut self, ticks: u32) -> bool {
         self.ticks += u64::from(ticks);
         self.ticks >= embassy_time::Duration::from_secs(5).as_ticks()
     }
 
     #[cfg(target_os = "none")]
+    #[supren_no_panic::panic_unproven(
+        reason = "Async future has resume traps and awaits code outside synchronous panic proof"
+    )]
     pub async fn emit(&self, seq: u32) {
         use embassy_time::{Duration, Instant, Timer};
         let started = Instant::now();
@@ -85,7 +98,10 @@ impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
         }
         for (index, task) in self.tasks.iter().enumerate() {
             Timer::after_millis(1).await;
-            let name = crate::linker::all_task_handles()[index].name;
+            let Some(handle) = crate::linker::all_task_handles().get(index) else {
+                break;
+            };
+            let name = handle.name;
             defmt::info!(
                 "DIAG task seq={} name={} cpu_pm={} iterations={} max_poll_us={} missed={} max_late_us={} migrations={}",
                 seq,
@@ -104,13 +120,17 @@ impl<const TASKS: usize, const CORES: usize> Window<TASKS, CORES> {
         defmt::info!(
             "DIAG end seq={} emit_wall_us={}",
             seq,
-            started.elapsed().as_micros()
+            Duration::from_ticks(Instant::now().as_ticks().wrapping_sub(started.as_ticks()))
+                .as_micros()
         );
     }
 }
 
 /// One row per zone and core that ran during the window.
 #[cfg(target_os = "none")]
+#[supren_no_panic::panic_unproven(
+    reason = "Async future has resume traps and awaits code outside synchronous panic proof"
+)]
 async fn emit_zones(seq: u32, window_us: u64) {
     unsafe extern "Rust" {
         fn __supren_diag_cycles_per_us() -> u32;
@@ -141,6 +161,9 @@ async fn emit_zones(seq: u32, window_us: u64) {
 /// One row per stat that recorded anything during the window. Spans are
 /// microseconds, with `hist` counts below 1/2/4/8/16/32 ms and above.
 #[cfg(target_os = "none")]
+#[supren_no_panic::panic_unproven(
+    reason = "Async future has resume traps and awaits code outside synchronous panic proof"
+)]
 async fn emit_stats(seq: u32) {
     for stat in crate::perf::all_stats() {
         let window = stat.take_window();
@@ -197,6 +220,8 @@ mod tests {
         sample.total_runtime_ticks = 600;
         sample.max_poll_ticks = 12;
         sample.max_lateness_ticks = 30;
+        window.task(usize::MAX, &sample);
+        window.core(usize::MAX, u32::MAX, u32::MAX);
         window.task(0, &sample);
         window.core(0, 600, 40);
         window.advance(2000);

@@ -34,6 +34,7 @@ pub struct TaskStats {
 }
 
 impl TaskStats {
+    #[supren_no_panic::no_panic]
     pub const fn new() -> Self {
         Self {
             runtime_ticks_by_core: [const { AtomicU32::new(0) }; MAX_CORES],
@@ -48,6 +49,7 @@ impl TaskStats {
     }
 
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn take_and_reset(&self) -> TaskStatsSnapshot {
         let runtime_ticks_by_core = core::array::from_fn(|core| {
             self.runtime_ticks_by_core[core].swap(0, Ordering::Relaxed)
@@ -66,6 +68,7 @@ impl TaskStats {
     }
 
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn snapshot(&self) -> TaskStatsSnapshot {
         let runtime_ticks_by_core =
             core::array::from_fn(|core| self.runtime_ticks_by_core[core].load(Ordering::Relaxed));
@@ -84,6 +87,7 @@ impl TaskStats {
 }
 
 impl Default for TaskStats {
+    #[supren_no_panic::no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -105,6 +109,7 @@ pub struct TaskHandle {
 unsafe impl Sync for TaskHandle {}
 
 impl TaskHandle {
+    #[supren_no_panic::no_panic]
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -116,6 +121,7 @@ impl TaskHandle {
     }
 
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn core(&self) -> u8 {
         self.core.load(Ordering::Relaxed)
     }
@@ -139,6 +145,7 @@ impl TaskHandle {
     /// correctness or crash risk.
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
+    #[supren_no_panic::no_panic]
     pub fn update_stats(&self) {
         let cpu_ticks_by_core = self.cpu_accum.take_and_reset();
         let max_poll_ticks = self.cpu_accum.take_max_poll_and_reset();
@@ -164,6 +171,7 @@ impl TaskHandle {
     }
 
     #[inline]
+    #[supren_no_panic::no_panic]
     pub fn record_deadline_result(&self, missed: u32, lateness_ticks: u32) {
         self.stats
             .missed_deadlines
@@ -175,6 +183,7 @@ impl TaskHandle {
 
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
+    #[supren_no_panic::no_panic]
     pub fn task_id(&self) -> u32 {
         unsafe { *self.task_id.get() }
     }
@@ -182,6 +191,7 @@ impl TaskHandle {
     /// # Safety
     ///
     /// Call once during task creation, before any concurrent `task_id` read.
+    #[supren_no_panic::no_panic]
     pub unsafe fn set_task_id(&self, id: u32) {
         unsafe {
             *self.task_id.get() = id;

@@ -43,22 +43,32 @@ Host bench (all games, 200 frames x 10 strips, before -> after): Arduventure -85
 Ardynia -82%, Balmung -68%, Hot Wax -22%, PicoZelda -14%, other raw games within
 noise (+-8%). Not measured on the device yet.
 
-## Panic policy status (checked 2026-10-07)
+## Panic policy status (checked 2026-10-08)
 
 `panic-policy.toml` marks as checked: `supren-core` `io`, `audio_codec`, `ui`;
-`render-engine/src`; and the entire `games/src` tree.
+`render-engine/src`; the entire `games/src` tree; `supren-math/src`; and
+`task-runtime/src`.
 
 Games migration is complete. Every game function has `#[no_panic]`; no games,
 UI, or render-engine `#[panic_unproven]` exceptions remain. Constructors, input,
 updates, draw preparation, strip rendering, and dirty-region entry points are
 covered, including their instantiated render/initializer closures.
 
-`cargo xtask no-panic --upgrades` passes both firmware configurations:
-- Shipping: 3,048 proven, 0 failing, 746 annotated functions absent from firmware.
-- Diagnostics: 3,051 proven, 0 failing, 743 absent from firmware.
-- 3,794 `#[no_panic]` functions overall; absent functions have no machine-code
+`cargo xtask no-panic` passes both firmware configurations:
+- Shipping: 3,082 proven, 0 failing, 788 annotated functions absent from firmware.
+- Diagnostics: 3,097 proven, 0 failing, 773 absent from firmware.
+- 3,870 `#[no_panic]` functions overall; absent functions have no machine-code
   proof in that configuration.
-- Only 3 `#[panic_unproven]` functions remain, all async WAV-stream functions.
+- 9 `#[panic_unproven]` functions remain: 3 async WAV-stream functions,
+  4 async task-runtime functions, generic future polling, and task-spawn failure
+  logging through the existing defmt logger (which can panic on reentrant use).
+
+All four `supren-math` primitives (`sqrt`, `floor`, `trunc`, `mul_add`) are
+proven in both configurations. Their policy markers return function bodies
+unchanged, adding no runtime checks. Shipping ARM disassembly retains identical
+counts of `vsqrt.f32`, `vrintm.f32`, `vrintz.f32`, and `vfms.f32` instructions
+before and after annotation. Full ELF bytes differ; release memory remains
+2.07 MB flash and 260.58 KB RAM. Full pre-commit and math crate tests pass.
 
 The firmware outside checked paths still contains panic sites. These counts do
 not mean the entire firmware is panic-free. Debug assertions and arithmetic
@@ -268,3 +278,54 @@ because state machines await external readers and contain resume traps.
 
 - Largest stack frame is 11,648 bytes in the main task's `poll` (board bring-up
   inlined). It was 11,520 at HEAD, over the 8 KiB goal before this work.
+
+## Task runtime (checked 2026-10-08)
+
+`task-runtime/src` now requires panic-policy markers. CPU sampling lives in an
+always-inlined synchronous helper, so its arithmetic, task lookup, per-core
+aggregation, and diagnostic accumulation get machine-code proof independently
+of the async reporting loop. Four async functions and generic future polling
+retain explicit proof limits. Cold task-spawn failure logging also remains
+unproven because the firmware's defmt logger can panic on reentrant acquisition.
+
+Full trace registration tables now use the existing linker-table lookup fallback.
+Unmatched executor hooks and nesting beyond four tracked frames leave tracked
+parents intact; unsupported samples are omitted. Invalid diagnostic indices
+return without changing valid counters. No unchecked indexing or new buffers.
+Task pool exhaustion logs failure and preserves already spawned tasks.
+
+Timing uses raw wrapping ticks instead of Embassy's checked Add/Mul and elapsed
+operators. Valid-input arithmetic stays identical; tick overflow wraps instead
+of panicking. Zero loop rate maps to one second, using checked u32 division that
+lowers to predicated hardware `udiv`, rather than a panic branch. Normal constant
+rates still fold at compile time.
+
+ARM shipping codegen comparison against the pre-change firmware:
+
+| Trace hook | Instructions encountered, interrupts enabled | Interrupts masked |
+| --- | --- | --- |
+| Poll start | 40 → 38 | 39 → 38 |
+| Task begin | 56 → 55 | 54 → 54 |
+| Task end | 56 → 55 | 54 → 54 |
+| Executor idle | 55 → 54 | 53 → 53 |
+
+These count the local hook path with a stable timer read, matching executor,
+registered task, and valid depth. Counts include predicated instruction slots;
+callee bodies are excluded. Calls are unchanged, and the four hook bodies total
+1,192 → 1,174 bytes. This establishes no added instructions on the audited valid
+paths, not RP2350 cycle timings or identical whole-firmware layout. Tick rollover
+retry paths retain the same timer-read loop. The synchronous sampling helper is
+forced inline, so its extraction adds no call or allocation. Diagnostics CPU
+sampling checks task-table size once at task startup, then uses the validated
+fixed-size task table for each `from_fn` index. The sampled task callback has
+197 encountered instructions versus 206 in the pre-change build (Cortex-M33
+disassembly, valid task path), with no per-task bounds branch. This is
+instruction evidence, not RP2350 cycle timing. ADC deadline helper DWARF ranges
+total 166 → 140 bytes after removing checked overflow arithmetic.
+
+Coverage exposed two checker bugs, both fixed in host tooling: feature-or-test
+modules were incorrectly skipped, and trap-tail attribution walked backward
+through conditional branches into completed inlined functions. Regression tests
+and a rebuilt compiler-generated panic fixture cover both. Task-runtime tests
+cover normal accounting, unmatched hooks, excess nesting, a full registration
+table, invalid indices, loop rates, deadline slack, and tick overflow.

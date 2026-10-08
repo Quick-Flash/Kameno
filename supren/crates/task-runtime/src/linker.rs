@@ -5,6 +5,7 @@
 use crate::task_handle::TaskHandle;
 
 #[inline]
+#[supren_no_panic::no_panic]
 pub fn all_task_handles() -> &'static [&'static TaskHandle] {
     unsafe extern "Rust" {
         #[link_name = "__start___task_handles"]
