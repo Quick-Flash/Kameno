@@ -1,6 +1,6 @@
 # Panic-free work: where things stand
 
-Last updated 2026-10-07.
+Last updated 2026-10-08.
 
 ## Build note
 
@@ -54,8 +54,8 @@ updates, draw preparation, strip rendering, and dirty-region entry points are
 covered, including their instantiated render/initializer closures.
 
 `cargo xtask no-panic --upgrades` passes both firmware configurations:
-- Shipping: 3,050 proven, 0 failing, 744 annotated functions absent from firmware.
-- Diagnostics: 3,053 proven, 0 failing, 741 absent from firmware.
+- Shipping: 3,048 proven, 0 failing, 746 annotated functions absent from firmware.
+- Diagnostics: 3,051 proven, 0 failing, 743 absent from firmware.
 - 3,794 `#[no_panic]` functions overall; absent functions have no machine-code
   proof in that configuration.
 - Only 3 `#[panic_unproven]` functions remain, all async WAV-stream functions.
@@ -176,11 +176,58 @@ tests and both firmware panic proofs. Decode ARM disassembly with
 and fused subtraction emits `vfms.f32`; no `fmodf` implementation remains in
 the firmware. The default objdump decoder leaves these FPU instructions unknown.
 
-Clean release now reports 2.09 MB flash / 260.61 KB RAM: flash increased from
+At the end of the phase rewrite, release reported 2.09 MB flash / 260.61 KB RAM: flash increased from
 2.06 MB despite removing the general reducer; RAM stayed unchanged. Shipping
 panic-check ELF text increased by 30,324 bytes versus the preceding audit build.
 Source simplification and native instructions are not measured device speedups;
 RP2350 cycles and cache behavior still need on-device measurement.
+
+## Clipping and hot-path checks audit (2026-10-08)
+
+The earlier 30 KB increase was not an isolated phase-math measurement. The
+shared rectangle filler also acquired an inline hint between those builds.
+Removing that hint alone reduces shipping panic-check ELF text by 49,948 bytes.
+A tiny attribute had duplicated clipping/fill code across many renderers.
+
+Final changes:
+
+- `fill_rect_rows` explicitly stays shared with `#[inline(never)]`. Its rows
+  are clipped into one slice before drawing, replacing `take/skip` state and
+  out-of-line iterator calls. Invalid/reversed bounds yield an empty slice.
+  ARM function size is 154 bytes and it makes no helper calls. Column-range
+  validation is hoisted before the row loop by the compiler. Exhaustive tests
+  compare pixel clipping across negative, reversed, oversized, and extreme
+  integer coordinates.
+- Ink injection validates stamp row and column slices, then zips the three
+  fields. Per-pixel flattened-index checks disappear without unchecked access.
+  DWARF-matched ARM injection code drops from 791 to 759 static instructions;
+  twelve repeated index-shift/check sequences disappear. The complete `step`
+  function shrinks from 8,552 to 8,476 bytes. Existing simulation/pixel hash
+  tests remain bit-identical; 21 alternating host step runs change median
+  timing from 16,025 to 16,091 ns (0.4%, within noise).
+- Monochrome upscaling validates source rows only when decoding them. Repeated
+  upscale rows reuse the preceding decoded row without repeating source bounds
+  validation. Existing strip/crop/scale reference-pixel tests cover this path.
+- Entity-pool and decoder validation remain because inputs can be invalid.
+  Scalar table defaults and generic text/vector wrappers did not warrant new
+  abstractions or unchecked indexing.
+
+An early-return rectangle variant regressed Fissure rendering on the host and
+was rejected. The retained empty-slice variant was compared with committed
+pre-audit sources using 11 alternating optimized host runs. Every game's full
+framebuffer hash is stable and identical across versions. Median aggregate
+rendering changes from 1.687 to 1.629 ms (-3.4%). Selected raw games improve:
+Arduventure -29.8%, Ardynia -29.1%, Balmung -31.5%, Fissure -14.9%, Cryomancer
+-16.2%, Cursed Flail -19.6%. Largest observed median regression is 2.5%; timings
+remain host measurements, not RP2350 cycle claims.
+
+Combined changes reduce shipping panic-check ELF text by 54,596 bytes relative
+to this audit's starting ELF. This profile disables function merging; release
+flash size is checked separately. Final full `cargo xtask pre-commit` passes,
+including 1,660 games tests, 47 render tests, and shipping/diagnostics panic
+proofs. Clean release reports 2.07 MB flash / 260.58 KB RAM, down from this
+audit's 2.09 MB / 260.61 KB baseline. Device cycles and XIP-cache effects remain
+unmeasured.
 
 ## Next steps
 

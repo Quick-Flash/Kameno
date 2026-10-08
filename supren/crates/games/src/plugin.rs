@@ -291,13 +291,13 @@ pub fn blit_mono_rows(
             continue;
         }
         let sy = (native_y / scale) as usize;
-        let start = sy / 8 * width;
-        let Some(src_row) = src.get(start..start + width) else {
-            break;
-        };
         match previous {
             Some((previous_sy, above)) if previous_sy == sy => *row = *above,
             _ => {
+                let start = sy / 8 * width;
+                let Some(src_row) = src.get(start..start + width) else {
+                    break;
+                };
                 let bit = sy % 8;
                 let dst = row.get_mut(dst_x..).unwrap_or_default();
                 for (span, &byte) in dst

@@ -264,20 +264,36 @@ impl Ink {
             let j0 = ((cy - r).max(0.0)) as usize;
             let i1 = ((cx + r + 1.0).max(0.0) as usize).min(GW);
             let j1 = ((cy + r + 1.0).max(0.0) as usize).min(GH);
-            for j in j0..j1 {
-                for i in i0..i1 {
+            // Validate stamp rows/columns once, then walk matching fields.
+            // Pixel iteration needs no flattened-index bounds checks.
+            let (Some(u_rows), Some(v_rows), Some(dye_rows)) = (
+                self.u.as_chunks_mut::<GW>().0.get_mut(j0..j1),
+                self.v.as_chunks_mut::<GW>().0.get_mut(j0..j1),
+                dye.as_chunks_mut::<GW>().0.get_mut(j0..j1),
+            ) else {
+                continue;
+            };
+            for (row_offset, ((u_row, v_row), dye_row)) in
+                u_rows.iter_mut().zip(v_rows).zip(dye_rows).enumerate()
+            {
+                let j = j0 + row_offset;
+                let (Some(u_span), Some(v_span), Some(dye_span)) = (
+                    u_row.get_mut(i0..i1),
+                    v_row.get_mut(i0..i1),
+                    dye_row.get_mut(i0..i1),
+                ) else {
+                    continue;
+                };
+                for (column_offset, ((u, v), dye)) in
+                    u_span.iter_mut().zip(v_span).zip(dye_span).enumerate()
+                {
+                    let i = i0 + column_offset;
                     let ox = i as f32 - cx;
                     let oy = j as f32 - cy;
                     let w = 1.0 - (ox * ox + oy * oy) / (r * r);
                     if w <= 0.0 {
                         continue;
                     }
-                    let k = idx(i, j);
-                    let (Some(u), Some(v), Some(dye)) =
-                        (self.u.get_mut(k), self.v.get_mut(k), dye.get_mut(k))
-                    else {
-                        continue;
-                    };
                     let grip = w * JET_GRIP;
                     *u += (tx - *u) * grip;
                     *v += (ty - *v) * grip;
