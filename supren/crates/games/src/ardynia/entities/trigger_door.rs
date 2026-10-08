@@ -7,6 +7,7 @@
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::sprites::{HORIZONTAL_TRIGGER_DOOR_TILES, VERTICAL_TRIGGER_DOOR_TILES};
+use supren_no_panic::no_panic;
 
 /// If the door just spawned on top of the player (`health == 0` means
 /// "not yet physically present"), waits for the player to step off
@@ -15,6 +16,7 @@ use crate::ardynia::sprites::{HORIZONTAL_TRIGGER_DOOR_TILES, VERTICAL_TRIGGER_DO
 /// instant a room's puzzle locks it shut. Plays door-crash SFX when it materializes.
 ///
 /// ardynia:src/entities/triggerDoor.cpp:5 TriggerDoor::update
+#[no_panic]
 pub fn update(
     me: &mut Entity,
     player: &Entity,
@@ -36,6 +38,7 @@ pub fn update(
 /// Blocks the player while solid (`health != 0`).
 ///
 /// ardynia:src/entities/triggerDoor.cpp:17 TriggerDoor::onCollide
+#[no_panic]
 pub fn on_collide(me: &Entity, other: &mut Entity) -> EntityType {
     if other.kind == entity_types::PLAYER && me.health != 0 {
         other.undo_move();

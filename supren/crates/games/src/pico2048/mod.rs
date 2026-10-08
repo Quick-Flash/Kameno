@@ -14,6 +14,7 @@ pub mod render;
 pub mod settings;
 
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 use crate::pico8::math::Pico8Rng;
 
@@ -56,6 +57,7 @@ pub struct Board {
 }
 
 impl Board {
+    #[no_panic]
     pub fn new(seed: u64) -> Self {
         let mut rng = Pico8Rng::new();
         rng.srand(seed as u32);
@@ -65,10 +67,12 @@ impl Board {
         }
     }
 
+    #[no_panic]
     pub fn clear(&mut self) {
         self.tiles.clear();
     }
 
+    #[no_panic]
     pub fn reset(&mut self, seed: u64) {
         self.clear();
         self.rng.srand(seed as u32);
@@ -76,6 +80,7 @@ impl Board {
         self.add_2_or_4(Direction::Up);
     }
 
+    #[no_panic]
     fn destination_indices(&self, x: i8, y: i8) -> Vec<usize, MAX_TILES> {
         let mut out = Vec::new();
         for (i, tile) in self.tiles.iter().enumerate() {
@@ -86,6 +91,7 @@ impl Board {
         out
     }
 
+    #[no_panic]
     pub fn empty_cells(&self) -> Vec<Point, 16> {
         let mut out = Vec::new();
         for x in 1..=BOARD_SIZE {
@@ -98,10 +104,12 @@ impl Board {
         out
     }
 
+    #[no_panic]
     pub fn any_changed(&self) -> bool {
         self.tiles.iter().any(|t| t.loc != t.dest)
     }
 
+    #[no_panic]
     pub fn add_2_or_4(&mut self, dir: Direction) -> Option<u16> {
         let empty = self.empty_cells();
         if empty.is_empty() {
@@ -125,6 +133,7 @@ impl Board {
         Some(val)
     }
 
+    #[no_panic]
     pub fn reset_dest(&mut self) {
         for tile in &mut self.tiles {
             tile.dest = tile.loc;
@@ -132,18 +141,21 @@ impl Board {
         }
     }
 
+    #[no_panic]
     pub fn reset_loc(&mut self) {
         for tile in &mut self.tiles {
             tile.loc = tile.dest;
         }
     }
 
+    #[no_panic]
     pub fn remove_is_new(&mut self) {
         for tile in &mut self.tiles {
             tile.is_new = false;
         }
     }
 
+    #[no_panic]
     fn move_up(&mut self, x: i8) {
         for d in 2..=BOARD_SIZE {
             let tiles = self.destination_indices(x, d);
@@ -151,14 +163,18 @@ impl Board {
             loop {
                 if let Some(target) = self.destination_indices(x, u).first().copied() {
                     for index in tiles.iter().copied() {
-                        self.tiles[index].dest = Point { x, y: u + 1 };
+                        if let Some(tile) = self.tiles.get_mut(index) {
+                            tile.dest = Point { x, y: u + 1 };
+                        }
                     }
                     let _ = target;
                     break;
                 }
                 if u == 1 {
                     for index in tiles.iter().copied() {
-                        self.tiles[index].dest = Point { x, y: u };
+                        if let Some(tile) = self.tiles.get_mut(index) {
+                            tile.dest = Point { x, y: u };
+                        }
                     }
                     break;
                 }
@@ -167,6 +183,7 @@ impl Board {
         }
     }
 
+    #[no_panic]
     fn join_up(&mut self, x: i8) {
         for d in 2..=BOARD_SIZE {
             let Some(index) = self.destination_indices(x, d).first().copied() else {
@@ -175,15 +192,24 @@ impl Board {
             let Some(target_index) = self.destination_indices(x, d - 1).first().copied() else {
                 continue;
             };
-            if self.tiles[index].val == self.tiles[target_index].val {
-                let destination = self.tiles[target_index].dest;
-                self.tiles[index].dest = destination;
-                self.tiles[index].merged = true;
-                self.tiles[target_index].merged = true;
+            let (Some(&tile), Some(&target)) =
+                (self.tiles.get(index), self.tiles.get(target_index))
+            else {
+                continue;
+            };
+            if tile.val == target.val {
+                if let Some(tile) = self.tiles.get_mut(index) {
+                    tile.dest = target.dest;
+                    tile.merged = true;
+                }
+                if let Some(target) = self.tiles.get_mut(target_index) {
+                    target.merged = true;
+                }
             }
         }
     }
 
+    #[no_panic]
     pub fn merge_up(&mut self) {
         self.reset_dest();
         for x in 1..=BOARD_SIZE {
@@ -197,6 +223,7 @@ impl Board {
     // trick for each of the four directions); without a real call boundary
     // each call site gets its own inlined copy. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     pub fn rotate_90(&mut self) {
         for tile in &mut self.tiles {
             tile.loc = Point {
@@ -210,6 +237,7 @@ impl Board {
         }
     }
 
+    #[no_panic]
     pub fn remove_merged(&mut self) -> Vec<Tile, MAX_TILES> {
         let mut merged = Vec::new();
         let mut kept = Vec::new();
@@ -227,13 +255,16 @@ impl Board {
     // Called from `finish_turn`, itself called from `end_turn`; without
     // real call boundaries these inline together. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     pub fn add_doubles(&mut self) {
         let mut doubles = Vec::<Tile, MAX_TILES>::new();
         for x in 1..=BOARD_SIZE {
             for y in 1..=BOARD_SIZE {
                 let indices = self.destination_indices(x, y);
-                if indices.len() > 1 {
-                    let tile = self.tiles[indices[0]];
+                let first = indices.first().and_then(|&index| self.tiles.get(index));
+                if indices.len() > 1
+                    && let Some(&tile) = first
+                {
                     let _ = doubles.push(Tile {
                         val: tile.val * 2,
                         loc: tile.dest,
@@ -244,26 +275,29 @@ impl Board {
                 }
             }
         }
-        self.tiles.extend(doubles);
+        for &tile in doubles.iter() {
+            let _ = self.tiles.push(tile);
+        }
     }
 
+    /// Value of the first tile headed for `(x, y)`, if any.
+    #[no_panic]
+    fn value_at(&self, x: i8, y: i8) -> Option<u16> {
+        let index = self.destination_indices(x, y).first().copied()?;
+        self.tiles.get(index).map(|tile| tile.val)
+    }
+
+    #[no_panic]
     pub fn no_moves_left(&self) -> bool {
         for x in 1..=BOARD_SIZE {
             for y in 1..=BOARD_SIZE {
-                let Some(index) = self.destination_indices(x, y).first().copied() else {
+                let Some(val) = self.value_at(x, y) else {
                     return false;
                 };
-                let tile = self.tiles[index];
-                if x < BOARD_SIZE
-                    && (self.destination_indices(x + 1, y).is_empty()
-                        || tile.val == self.tiles[self.destination_indices(x + 1, y)[0]].val)
-                {
+                if x < BOARD_SIZE && self.value_at(x + 1, y).is_none_or(|next| next == val) {
                     return false;
                 }
-                if y < BOARD_SIZE
-                    && (self.destination_indices(x, y + 1).is_empty()
-                        || tile.val == self.tiles[self.destination_indices(x, y + 1)[0]].val)
-                {
+                if y < BOARD_SIZE && self.value_at(x, y + 1).is_none_or(|next| next == val) {
                     return false;
                 }
             }
@@ -271,6 +305,7 @@ impl Board {
         true
     }
 
+    #[no_panic]
     pub fn make_move(&mut self, direction: Direction) -> bool {
         match direction {
             Direction::Up => self.merge_up(),
@@ -301,6 +336,7 @@ impl Board {
         self.any_changed()
     }
 
+    #[no_panic]
     pub fn finish_turn(&mut self) -> (Vec<Tile, MAX_TILES>, u32) {
         self.add_doubles();
         let merged = self.remove_merged();

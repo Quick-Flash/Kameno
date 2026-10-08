@@ -5,7 +5,9 @@
 //! Player state machine — port of the Lua addplayer / movestate / attackstate
 //! / jumpstate / carrystate / damagestate / swimstate / fallstate functions.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 use super::game::{Entity, EntityKind, EntityName, PicoZeldaGame, PlayerData};
 use crate::pico8::Pico8;
@@ -14,6 +16,7 @@ use crate::pico8::renderer::Pico8Screen;
 impl PicoZeldaGame {
     // ── addplayer ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn add_player(&mut self, x: f32, y: f32) {
         let e = Entity {
             alive: true,
@@ -45,6 +48,7 @@ impl PicoZeldaGame {
     // ── update_player ────────────────────────────────────────────────────
 
     /// Called each frame for entity 0. Returns false only to signal game-over.
+    #[no_panic]
     pub fn update_player(&mut self) {
         let Some(mut e) = self.entities.slots[0].clone() else {
             return;
@@ -80,6 +84,7 @@ impl PicoZeldaGame {
     /// exact same frame a pit is triggered in the source, silently
     /// overwriting the fall state back to attack/jump. Matching exactly
     /// rather than guessing which divergence is "safe".
+    #[no_panic]
     fn move_state(&mut self, e: &mut Entity) {
         let curs = self.spcheck(e.x + 4.0, e.y + 4.0);
         if self.fget(curs, 3) {
@@ -104,6 +109,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn attack_state(&mut self, e: &mut Entity) {
         e.sp = 112;
         self.applycol(e, false);
@@ -114,6 +120,7 @@ impl PicoZeldaGame {
         Self::check_bounds_inner(e, &mut self.tmapx, &mut self.tmapy);
     }
 
+    #[no_panic]
     fn jump_state(&mut self, e: &mut Entity) {
         let jsp = if let EntityKind::Player(ref mut p) = e.kind {
             let j = p.jsp;
@@ -133,6 +140,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn carry_state(&mut self, e: &mut Entity) {
         e.sp = 120;
         if self.btnp(4) {
@@ -143,6 +151,7 @@ impl PicoZeldaGame {
         Self::check_bounds_inner(e, &mut self.tmapx, &mut self.tmapy);
     }
 
+    #[no_panic]
     fn damage_state(&mut self, e: &mut Entity) {
         if e.timer == 0.0 {
             e.state = 0;
@@ -152,6 +161,7 @@ impl PicoZeldaGame {
         Self::check_bounds_inner(e, &mut self.tmapx, &mut self.tmapy);
     }
 
+    #[no_panic]
     fn swim_state(&mut self, e: &mut Entity) {
         e.sp = 116;
         Self::get_input_inner(e, self.btn_held);
@@ -162,6 +172,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn fall_state(&mut self, e: &mut Entity) {
         if e.timer == 0.0 {
             e.state = 0;
@@ -176,6 +187,7 @@ impl PicoZeldaGame {
 
     // ── getinput (reads btn_held bitmask) ────────────────────────────────
 
+    #[no_panic]
     fn get_input_inner(e: &mut Entity, held: u8) {
         let btn = |b: u8| held & (1 << b) != 0;
         if btn(1) {
@@ -212,6 +224,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn get_use(&mut self, e: &mut Entity) {
         if self.btnp(5) && self.save.has_sword != 0 {
             e.timer = 6.0;
@@ -240,6 +253,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn check_interact_inner(e: &mut Entity, g: &PicoZeldaGame) {
         let (gx, gy) = if let EntityKind::Player(ref p) = e.kind {
             (p.gx, p.gy)
@@ -264,6 +278,7 @@ impl PicoZeldaGame {
     /// `hsp`/`vsp` are always whole-number steps (see `get_input_inner`),
     /// so `e.x`/`e.y` reliably lands on the boundary value precisely,
     /// same assumption the original Lua itself makes.
+    #[no_panic]
     fn check_bounds_inner(e: &mut Entity, tmapx: &mut i32, tmapy: &mut i32) {
         if e.x == 60.0 {
             e.x += 4.0;
@@ -283,6 +298,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn interaction(&mut self, gx: f32, gy: f32, dir: i32, px: f32, py: f32, e: &mut Entity) {
         let val = self.spcheck(gx, gy);
         if self.save.has_pow != 0 && (val == 30 || val == 31) {
@@ -325,10 +341,18 @@ impl PicoZeldaGame {
             // need a small key" — this port just did nothing at all.
             let mn = self.save.mapnum as usize;
             let eff = self.mapeffect;
-            if (1..=3).contains(&mn) && self.save.dungeonkeys[mn - 1] > 0 {
+            let keys = mn
+                .checked_sub(1)
+                .filter(|_| (1..=3).contains(&mn))
+                .and_then(|key| self.save.dungeonkeys.get(key).copied());
+            if keys.is_some_and(|keys| keys > 0) {
                 self.setat(gx, gy, 12);
-                self.save.dungeonkeys[mn - 1] -= 1;
-                self.save.dungeonsave[eff] = 0;
+                if let Some(keys) = self.save.dungeonkeys.get_mut(mn - 1) {
+                    *keys -= 1;
+                }
+                if let Some(saved) = self.save.dungeonsave.get_mut(eff) {
+                    *saved = 0;
+                }
             } else {
                 self.spawn_text("you need a small key");
             }
@@ -358,6 +382,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn apply_npc_action(&mut self, action: super::game::NpcAction, _e: &mut Entity) {
         use super::game::NpcAction;
         match action {
@@ -380,6 +405,7 @@ impl PicoZeldaGame {
     /// (`sspr(16,55,8,8,x*2+off,y*2+off,16-off*2,16-off*2,...)`) exactly
     /// — `off = 8 - timer` grows from 0 to 8 as `timer` counts down,
     /// shrinking the destination to nothing.
+    #[no_panic]
     pub fn draw_player(&self, e: &Entity, screen: &mut Pico8Screen<'_>) {
         if e.z != 0.0 {
             let cx = ((e.x + 4.0) * 2.0) as i32;
@@ -445,7 +471,7 @@ impl PicoZeldaGame {
                 0
             };
             let mut s: heapless::String<8> = heapless::String::new();
-            let _ = write!(s, "x{count}");
+            s.put("x").field(count);
             for xx in -1i32..=1 {
                 for yy in -1i32..=1 {
                     screen.print(&s, 118 + xx, yy, 0);
@@ -458,6 +484,7 @@ impl PicoZeldaGame {
     // ── get_4way_spr ─────────────────────────────────────────────────────
 
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn get_4way_spr(
         x: f32,
         y: f32,

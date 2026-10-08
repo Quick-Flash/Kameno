@@ -30,6 +30,7 @@ use crate::input::ButtonAction;
 use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use game::{PicoZeldaGame, PicoZeldaSaveData};
+use supren_no_panic::no_panic;
 
 /// Only resident while PicoZelda is the active game.
 pub struct PicoZeldaLive {
@@ -44,6 +45,7 @@ pub struct PicoZeldaLive {
 }
 
 impl PicoZeldaLive {
+    #[no_panic]
     pub fn new(save: &PicoZeldaSaveData) -> Self {
         let has_save = save.has_save != 0;
         let mut s = Self {
@@ -60,6 +62,7 @@ impl PicoZeldaLive {
     }
 
     /// Drain a pending save (if `game.save` was mutated since last drain).
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<PicoZeldaSaveData> {
         if self.save_dirty {
             self.save_dirty = false;
@@ -69,25 +72,30 @@ impl PicoZeldaLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         self.game.stamp as u64
     }
 
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.game.stamp
     }
 
     /// Convert `GameControls` to the PICO-8 button bitmask used by the game.
     /// PICO-8 layout: 0=left, 1=right, 2=up, 3=down, 4=O (jump/interact), 5=X (attack/use)
+    #[no_panic]
     fn controls_to_bits(c: &GameControls, menu_active: bool) -> u8 {
         let raw = c.raw_for_menu(menu_active);
         raw.pico8_bits()
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if c.cancel_pressed() {
             return UpdateOutput {
@@ -127,6 +135,7 @@ impl PicoZeldaLive {
     /// and `BalmungLive::tick` in this codebase (30 Hz here, matching
     /// PICO-8's default `_update()` — the source never defines
     /// `_update60`).
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 33; // 1000/30 Hz, matching PICO-8's own rate.
 
@@ -154,11 +163,13 @@ impl PicoZeldaLive {
     }
 
     /// Draw the current room: clear, map tiles, entities, player, HUD.
+    #[no_panic]
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut screen = Pico8Screen::with_target(&mut self.pico8, target).with_gfx(data::GFX_DATA);
         self.game.game_draw(&mut screen);
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.game
             .pending_sfx
@@ -168,6 +179,7 @@ impl PicoZeldaLive {
 }
 
 impl Default for PicoZeldaLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new(&PicoZeldaSaveData::default())
     }
@@ -368,6 +380,7 @@ impl crate::plugin::GamePlugin for PicoZeldaLive {
     type Scores = ();
     type Save = game::PicoZeldaSaveData;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -376,6 +389,7 @@ impl crate::plugin::GamePlugin for PicoZeldaLive {
         PicoZeldaLive::new(&data.save)
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -393,6 +407,7 @@ impl crate::plugin::GamePlugin for PicoZeldaLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -409,22 +424,27 @@ impl crate::plugin::GamePlugin for PicoZeldaLive {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         PicoZeldaLive::take_audio_event(self)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         PicoZeldaLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         PicoZeldaLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         PicoZeldaLive::stamp(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -435,6 +455,7 @@ impl crate::plugin::GamePlugin for PicoZeldaLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

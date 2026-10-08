@@ -5,6 +5,7 @@
 //! PICO-8 `pico checkmate.p8` update-side state.
 
 use heapless::{String, Vec};
+use supren_no_panic::no_panic;
 
 use super::engine::{
     self, MAX_MOVES, Mailbox, Move, Position, T_BISHOP, T_EMPTY, T_KNIGHT, T_QUEEN, T_ROOK, T_WHITE,
@@ -83,6 +84,7 @@ pub enum CpuDifficulty {
 const VERY_EASY_RANDOM_PERCENT: u32 = 15;
 
 impl CpuDifficulty {
+    #[no_panic]
     pub const fn depth(self) -> i8 {
         match self {
             Self::VeryEasy | Self::Easy => 1,
@@ -93,6 +95,7 @@ impl CpuDifficulty {
         }
     }
 
+    #[no_panic]
     pub const fn label(self) -> &'static str {
         match self {
             Self::VeryEasy => "very easy",
@@ -104,10 +107,12 @@ impl CpuDifficulty {
         }
     }
 
+    #[no_panic]
     pub const fn sometimes_random(self) -> bool {
         matches!(self, Self::VeryEasy)
     }
 
+    #[no_panic]
     fn next(self) -> Self {
         match self {
             Self::VeryEasy => Self::Easy,
@@ -119,6 +124,7 @@ impl CpuDifficulty {
         }
     }
 
+    #[no_panic]
     fn previous(self) -> Self {
         match self {
             Self::VeryEasy => Self::Expert,
@@ -187,7 +193,23 @@ pub struct CheckmateGame {
 }
 
 impl CheckmateGame {
+    /// Move-dot marker on 120-board square `loc` (0 outside the board).
+    #[inline]
+    #[no_panic]
+    pub fn movedot(&self, loc: usize) -> u8 {
+        self.movedots.get(loc).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    #[no_panic]
+    fn set_movedot(&mut self, loc: usize, dot: u8) {
+        if let Some(slot) = self.movedots.get_mut(loc) {
+            *slot = dot;
+        }
+    }
+
     /// Cart `_init()` followed by `show_logo()`.
+    #[no_panic]
     pub fn new() -> Self {
         let mailbox = Mailbox::new();
         let mut game = Self {
@@ -246,6 +268,7 @@ impl CheckmateGame {
         game
     }
 
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: caller supplies aligned, uninitialized game storage.
         unsafe {
@@ -303,6 +326,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     pub fn show_logo(&mut self) {
         self.phase = GamePhase::Logo;
         self.frame = 0;
@@ -310,6 +334,7 @@ impl CheckmateGame {
     }
 
     /// Cart `show_menu()`.
+    #[no_panic]
     pub fn show_menu(&mut self) {
         self.phase = GamePhase::Menu;
         self.frame = 0;
@@ -320,11 +345,13 @@ impl CheckmateGame {
     }
 
     /// Cart `fadeout()` starts a palette fade before changing screens.
+    #[no_panic]
     fn fadeout(&mut self) {
         self.fade_perc = 1.0;
     }
 
     /// Cart `start_game()`.
+    #[no_panic]
     pub fn start_game(&mut self) {
         self.fadeout();
         self.phase = GamePhase::Game;
@@ -355,16 +382,19 @@ impl CheckmateGame {
         self.start_animation();
     }
 
+    #[no_panic]
     fn button_pressed(&self, bit: u8) -> bool {
         self.held & (1 << bit) != 0 && self.previous & (1 << bit) == 0
     }
 
+    #[no_panic]
     fn button_repeated(&self, bit: u8) -> bool {
         self.held & (1 << bit) != 0
             && (self.previous & (1 << bit) == 0 || self.repeated & (1 << bit) != 0)
     }
 
     /// Cart `update_itext()`.
+    #[no_panic]
     fn update_info_text(&mut self) {
         if self.info_display == self.info_text {
             return;
@@ -375,10 +405,13 @@ impl CheckmateGame {
         }
         let next_len = (self.info_display.len() + 1).min(self.info_text.len());
         self.info_display.clear();
-        let _ = self.info_display.push_str(&self.info_text[..next_len]);
+        let _ = self
+            .info_display
+            .push_str(self.info_text.get(..next_len).unwrap_or_default());
     }
 
     /// Cart `curani()`.
+    #[no_panic]
     fn update_cursor_animation(&mut self) {
         self.selani += 1;
         if self.selani > 38 {
@@ -390,12 +423,14 @@ impl CheckmateGame {
         self.seloffset2 = if (self.selani / 8) % 2 == 1 { 1 } else { 0 };
     }
 
+    #[no_panic]
     pub fn set_buttons(&mut self, held: u8, repeated: u8) {
         self.previous = self.held;
         self.held = held;
         self.repeated = repeated;
     }
 
+    #[no_panic]
     pub fn cputurn(&self) -> bool {
         if self.board.side == T_WHITE {
             self.white_cpu
@@ -404,11 +439,13 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     pub fn reseed(&mut self, seed: u32) {
         self.animation_rng.srand(seed);
     }
 
     /// Cart `makemovedots()`.
+    #[no_panic]
     fn make_movedots(&mut self, moves: &Vec<Move, MAX_MOVES>) {
         self.clear_movedots();
         for mov in moves {
@@ -419,58 +456,64 @@ impl CheckmateGame {
             } else {
                 3
             };
-            self.movedots[mov.to()] = dot;
+            self.set_movedot(mov.to(), dot);
             if mov.enpas {
                 let target = if self.board.side == T_WHITE {
                     mov.to() + 10
                 } else {
                     mov.to() - 10
                 };
-                self.movedots[target] = 4;
+                self.set_movedot(target, 4);
             }
         }
     }
 
+    #[no_panic]
     fn clear_movedots(&mut self) {
         self.movedots = [0; BOARD_CELLS];
     }
 
+    #[no_panic]
     fn current_loc(&self) -> usize {
-        self.mailbox.mailbox64[self.cursor_x as usize + self.cursor_y as usize * 8]
+        self.mailbox
+            .sq64(self.cursor_x as usize + self.cursor_y as usize * 8)
     }
 
+    #[no_panic]
     fn regenerate_moves(&mut self) {
         if !self.moves_dirty {
             return;
         }
         self.moves_dirty = false;
-        let loc = self.mailbox.mailbox64[self.selected_x as usize + self.selected_y as usize * 8];
+        let loc = self
+            .mailbox
+            .sq64(self.selected_x as usize + self.selected_y as usize * 8);
         let mut moves = Vec::new();
         engine::piecemoves(&mut self.board, &self.mailbox, loc, &mut moves, false);
-        if self.board.color120[loc] == self.board.side {
+        if self.board.color(loc) == self.board.side {
             engine::purgebadmoves(&mut self.board, &self.mailbox, &mut moves);
         }
         self.make_movedots(&moves);
     }
 
+    #[no_panic]
     fn apply_selected_move(&mut self, mov: Move) {
         self.begin_move_animation(mov);
     }
 
+    #[no_panic]
     fn animation_xy(&self, loc: i16) -> (f32, f32) {
         match loc {
             -1 => (-1.0, -1.0),
             -3 => (8.0, -1.0),
             _ => {
                 let loc = loc as usize;
-                (
-                    self.mailbox.mailbox120x[loc] as f32,
-                    self.mailbox.mailbox120y[loc] as f32,
-                )
+                (self.mailbox.x120(loc) as f32, self.mailbox.y120(loc) as f32)
             }
         }
     }
 
+    #[no_panic]
     fn new_animation(&self, piece: i8, color: i8, from: i16, to: i16) -> Animation {
         let (fx, fy) = self.animation_xy(from);
         let (dx, dy) = self.animation_xy(to);
@@ -496,27 +539,25 @@ impl CheckmateGame {
     // real call boundary this function's full cost merges into its
     // caller's reported frame regardless. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn begin_move_animation(&mut self, mov: Move) {
         self.ui_mode = UiMode::Animation;
         self.last_move = Some(mov);
         self.big_text.clear();
-        self.animation_to = Some((
-            self.mailbox.mailbox120x[mov.to()],
-            self.mailbox.mailbox120y[mov.to()],
-        ));
+        self.animation_to = Some((self.mailbox.x120(mov.to()), self.mailbox.y120(mov.to())));
         self.animation_board.clone_from(&self.board);
         engine::makemove(&mut self.animation_board, mov);
         self.animations.clear();
-        let piece = self.board.piece120[mov.from()];
-        let color = self.board.color120[mov.from()];
+        let piece = self.board.piece(mov.from());
+        let color = self.board.color(mov.from());
         let _ = self.animations.push(self.new_animation(
             piece,
             color,
             mov.from() as i16,
             mov.to() as i16,
         ));
-        self.board.piece120[mov.from()] = T_EMPTY;
-        self.board.color120[mov.from()] = T_EMPTY;
+        self.board.set_piece(mov.from(), T_EMPTY);
+        self.board.set_color(mov.from(), T_EMPTY);
         if mov.cap {
             let taken = if mov.enpas {
                 if color == T_WHITE {
@@ -527,16 +568,16 @@ impl CheckmateGame {
             } else {
                 mov.to()
             };
-            let captured_piece = self.board.piece120[taken];
-            let captured_color = self.board.color120[taken];
+            let captured_piece = self.board.piece(taken);
+            let captured_color = self.board.color(taken);
             let exit = captured_color as i16 - 2;
             let mut captured =
                 self.new_animation(captured_piece, captured_color, taken as i16, exit);
             captured.delay = (1.0 / self.animations[0].t_speed) as i16 - 4;
             captured.t_speed *= 1.5;
             let _ = self.animations.push(captured);
-            self.board.piece120[taken] = T_EMPTY;
-            self.board.color120[taken] = T_EMPTY;
+            self.board.set_piece(taken, T_EMPTY);
+            self.board.set_color(taken, T_EMPTY);
         }
         if mov.castle != -1 {
             let (rook_from, rook_to) = match mov.castle {
@@ -545,21 +586,22 @@ impl CheckmateGame {
                 engine::BKCP => (28, 26),
                 _ => (21, 24),
             };
-            let rook = self.board.piece120[rook_from];
-            let rook_color = self.board.color120[rook_from];
+            let rook = self.board.piece(rook_from);
+            let rook_color = self.board.color(rook_from);
             let _ = self.animations.push(self.new_animation(
                 rook,
                 rook_color,
                 rook_from as i16,
                 rook_to as i16,
             ));
-            self.board.piece120[rook_from] = T_EMPTY;
-            self.board.color120[rook_from] = T_EMPTY;
+            self.board.set_piece(rook_from, T_EMPTY);
+            self.board.set_color(rook_from, T_EMPTY);
         }
         self.clear_movedots();
     }
 
     #[inline(never)]
+    #[no_panic]
     fn start_animation(&mut self) {
         self.ui_mode = UiMode::Animation;
         self.animation_to = Some((self.cursor_x, self.cursor_y));
@@ -571,10 +613,10 @@ impl CheckmateGame {
         {
             let source = &self.animation_board;
             for loc in 21..=98 {
-                if source.piece120[loc] <= 0 {
+                if source.piece(loc) <= 0 {
                     continue;
                 }
-                let side = source.color120[loc];
+                let side = source.color(loc);
                 let count = if side == -1 {
                     black += 1;
                     black
@@ -583,8 +625,7 @@ impl CheckmateGame {
                     white
                 };
                 let from = if side == -1 { 21 } else { 91 };
-                let mut animation =
-                    self.new_animation(source.piece120[loc], side, from, loc as i16);
+                let mut animation = self.new_animation(source.piece(loc), side, from, loc as i16);
                 let random_delay = p8_rnd(&mut self.animation_rng, 15.0) as i16;
                 animation.delay = 20 + (count as f32 * 1.5) as i16 + random_delay;
                 let _ = self.animations.push(animation);
@@ -595,6 +636,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     fn update_animation(&mut self) {
         let mut finished = 0;
         for animation in self.animations.iter_mut() {
@@ -622,6 +664,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     fn finish_animation(&mut self) {
         core::mem::swap(&mut self.board, &mut self.animation_board);
         if self.recent_positions.len() == 16 {
@@ -642,6 +685,7 @@ impl CheckmateGame {
     }
 
     /// Cart `roundstart()`.
+    #[no_panic]
     fn round_start(&mut self) {
         self.info_text.clear();
         let _ = self.info_text.push_str(if self.board.side == T_WHITE {
@@ -653,6 +697,7 @@ impl CheckmateGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn update_human(&mut self) {
         let mut next_x = self.cursor_x;
         let mut next_y = self.cursor_y;
@@ -686,8 +731,8 @@ impl CheckmateGame {
                     self.game_menu_selection = 0;
                     self.game_menu_height = 0;
                 } else if self.button_pressed(5)
-                    && self.board.piece120[loc] != T_EMPTY
-                    && self.board.color120[loc] == self.board.side
+                    && self.board.piece(loc) != T_EMPTY
+                    && self.board.color(loc) == self.board.side
                 {
                     self.ui_mode = UiMode::Move;
                     self.moves_dirty = true;
@@ -700,8 +745,9 @@ impl CheckmateGame {
                     self.selected_y = self.cursor_y;
                     self.moves_dirty = true;
                 } else if self.button_pressed(5) {
-                    let from = self.mailbox.mailbox64
-                        [self.selected_x as usize + self.selected_y as usize * 8];
+                    let from = self
+                        .mailbox
+                        .sq64(self.selected_x as usize + self.selected_y as usize * 8);
                     if loc == from {
                         self.ui_mode = UiMode::Select;
                         self.selected_x = self.cursor_x;
@@ -736,13 +782,16 @@ impl CheckmateGame {
                         self.promotion_selection = (self.promotion_selection + 1) % 4;
                     }
                     if self.button_pressed(5) {
-                        let from = self.mailbox.mailbox64
-                            [self.selected_x as usize + self.selected_y as usize * 8];
+                        let from = self
+                            .mailbox
+                            .sq64(self.selected_x as usize + self.selected_y as usize * 8);
                         let mut moves = Vec::new();
                         engine::piecemoves(&mut self.board, &self.mailbox, from, &mut moves, false);
                         engine::purgebadmoves(&mut self.board, &self.mailbox, &mut moves);
                         let promo = [T_QUEEN, T_ROOK, T_BISHOP, T_KNIGHT]
-                            [self.promotion_selection as usize];
+                            .get(self.promotion_selection as usize)
+                            .copied()
+                            .unwrap_or(T_QUEEN);
                         if let Some(mov) = moves
                             .iter()
                             .copied()
@@ -758,6 +807,7 @@ impl CheckmateGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn update_cpu(&mut self) {
         if self.cpu_wait > 0 {
             self.cpu_wait -= 1;
@@ -808,10 +858,8 @@ impl CheckmateGame {
                     self.cpu_repeat_count = 0;
                 }
                 self.cpu_last_move = Some(move_key);
-                self.cpu_target = Some((
-                    self.mailbox.mailbox120x[mov.from()],
-                    self.mailbox.mailbox120y[mov.from()],
-                ));
+                self.cpu_target =
+                    Some((self.mailbox.x120(mov.from()), self.mailbox.y120(mov.from())));
                 self.cpu_target_destination = false;
             }
         }
@@ -828,10 +876,8 @@ impl CheckmateGame {
                 self.selected_x = self.cursor_x;
                 self.selected_y = self.cursor_y;
                 if let Some(mov) = self.cpu_move {
-                    self.cpu_target = Some((
-                        self.mailbox.mailbox120x[mov.to()],
-                        self.mailbox.mailbox120y[mov.to()],
-                    ));
+                    self.cpu_target =
+                        Some((self.mailbox.x120(mov.to()), self.mailbox.y120(mov.to())));
                     self.cpu_target_destination = true;
                     self.cpu_wait = 10;
                 }
@@ -857,6 +903,7 @@ impl CheckmateGame {
         self.cpu_wait = 10;
     }
 
+    #[no_panic]
     fn update_menu(&mut self) {
         let old = self.game_menu_selection;
         if self.button_repeated(2) {
@@ -911,6 +958,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     fn move_menu_selection(&mut self, direction: i8) {
         loop {
             self.game_menu_selection = if direction < 0 {
@@ -929,6 +977,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     fn update_game_menu(&mut self) {
         if self.button_repeated(2) {
             self.game_menu_selection = self.game_menu_selection.wrapping_add(2) % 3;
@@ -963,6 +1012,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     fn winconditions(&mut self) {
         self.check = false;
         if engine::ischeck(&self.board, -self.board.side) {
@@ -1005,6 +1055,7 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     fn show_check(&mut self, inverse: bool) {
         let _ = self.big_text.push(BigText {
             kind: BigTextKind::Check,
@@ -1021,6 +1072,7 @@ impl CheckmateGame {
         });
     }
 
+    #[no_panic]
     fn show_mate(&mut self, inverse: bool) {
         let _ = self.big_text.push(BigText {
             kind: BigTextKind::Check,
@@ -1050,6 +1102,7 @@ impl CheckmateGame {
         });
     }
 
+    #[no_panic]
     fn show_draw(&mut self) {
         let _ = self.big_text.push(BigText {
             kind: BigTextKind::Draw,
@@ -1066,6 +1119,7 @@ impl CheckmateGame {
         });
     }
 
+    #[no_panic]
     fn update_big_text(&mut self) {
         let mut index = 0;
         let mut open_menu = false;
@@ -1138,12 +1192,14 @@ impl CheckmateGame {
         }
     }
 
+    #[no_panic]
     pub fn take_music(&mut self) -> Option<i16> {
         self.pending_music.take()
     }
 
     /// Cart `update_game()` core dispatch.
     #[inline(never)]
+    #[no_panic]
     pub fn update_game(&mut self) {
         if self.phase != GamePhase::Game {
             return;
@@ -1178,6 +1234,7 @@ impl CheckmateGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     pub fn tick(&mut self) {
         self.frame = self.frame.wrapping_add(1);
         self.update_cursor_animation();
@@ -1209,6 +1266,7 @@ impl CheckmateGame {
     }
 }
 
+#[no_panic]
 fn opening_animation_rng() -> Pico8Rng {
     // `genkeys()` consumes 12 * 119 values after `srand(1)`.
     let mut rng = Pico8Rng::new();
@@ -1220,6 +1278,7 @@ fn opening_animation_rng() -> Pico8Rng {
 }
 
 impl Default for CheckmateGame {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -1240,8 +1299,8 @@ mod tests {
         }
         assert_eq!(game.ui_mode, UiMode::Select);
         assert!(game.animations.is_empty());
-        assert_eq!(game.board.piece120[game.mailbox.mailbox64[4]], T_KING);
-        assert_eq!(game.board.piece120[game.mailbox.mailbox64[60]], T_KING);
+        assert_eq!(game.board.piece(game.mailbox.sq64(4)), T_KING);
+        assert_eq!(game.board.piece(game.mailbox.sq64(60)), T_KING);
     }
 
     #[test]

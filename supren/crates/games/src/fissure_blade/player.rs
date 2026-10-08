@@ -21,6 +21,7 @@ use super::entity::{
 };
 use super::save::FissureBladeSaveData;
 use crate::pico8::math::p8_flr;
+use supren_no_panic::no_panic;
 
 // ── Constants (`player.lua`'s own locals) ──────────────────────────────
 
@@ -41,6 +42,7 @@ const SHOOT_CHARGE_TIME: i32 = 5;
 const SLASH_OBJ_MAX_LT: i32 = 2 * SLASH_ANIM_SPEED as i32;
 const SLASH_OBJ_FRAMES: [i32; 2] = [108, 110];
 
+#[no_panic]
 fn decrement(v: &mut i32) {
     if *v > 0 {
         *v -= 1;
@@ -63,6 +65,7 @@ pub enum PlayerAnim {
 }
 
 /// `add_animation`'s per-state table: `(frames, speed, next_anim)`.
+#[no_panic]
 fn anim_table(state: PlayerAnim) -> (&'static [i32], u8, Option<PlayerAnim>) {
     match state {
         PlayerAnim::Idle => (&[1, 1, 2, 3, 2, 3, 2, 1, 1, 1, 1, 2, 1, 1, 1], 3, None),
@@ -83,6 +86,7 @@ fn anim_table(state: PlayerAnim) -> (&'static [i32], u8, Option<PlayerAnim>) {
     }
 }
 
+#[no_panic]
 fn change_animation(pd: &mut PlayerData, state: PlayerAnim, force: bool) {
     if pd.anim_state != state || force {
         pd.anim_state = state;
@@ -200,6 +204,7 @@ pub struct PlayerFrameEvents {
 // ── Construction ────────────────────────────────────────────────────────
 
 /// `create_player(x, y)`.
+#[no_panic]
 pub fn create_player(pool: &mut EntityPool, x: f32, y: f32) -> Option<(EntityIdx, PlayerData)> {
     let mut e = Entity::new(x, y, 1);
     e.collider = Some(
@@ -243,6 +248,7 @@ pub fn create_player(pool: &mut EntityPool, x: f32, y: f32) -> Option<(EntityIdx
 }
 
 /// `create_slash_obj(parent)`.
+#[no_panic]
 pub fn create_slash_obj(pool: &mut EntityPool) -> Option<EntityIdx> {
     let mut e = Entity::new(32.0, 32.0, 104).with_draw_mode(DrawMode::Big16);
     e.active = false;
@@ -260,6 +266,7 @@ pub fn create_slash_obj(pool: &mut EntityPool) -> Option<EntityIdx> {
 /// "fix": nothing in this game ever scans for layer 2 except bosses
 /// (looking for slash hits) and checkpoints never coexist with boss
 /// arenas, so it's harmless in practice. Ported as-is.
+#[no_panic]
 pub fn spawn_checkpoint(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityIdx> {
     let mut e = Entity::new(x, y, 103);
     e.collider = Some(Collider::new(16.0, layer::SLASH).colliding_with(&[layer::PLAYER]));
@@ -278,6 +285,7 @@ pub fn spawn_checkpoint(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityI
 /// `if plr.dying then return end` short-circuit for the *rest* of this
 /// function specifically.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn update_player(
     pool: &mut EntityPool,
     player_idx: EntityIdx,
@@ -512,6 +520,7 @@ pub fn update_player(
 /// `create_slash_obj`'s `slash_obj:update()` — tracks the parent's
 /// position + its own activation offset every frame, and advances its
 /// own 2-frame animation while active.
+#[no_panic]
 fn update_slash_obj(pool: &mut EntityPool, slash_idx: EntityIdx, parent_x: f32, parent_y: f32) {
     let Some(slot) = pool.get_mut(slash_idx) else {
         return;
@@ -527,6 +536,7 @@ fn update_slash_obj(pool: &mut EntityPool, slash_idx: EntityIdx, parent_x: f32, 
 }
 
 /// `animate_all()`'s player and slash-object entries run after collisions.
+#[no_panic]
 pub fn animate_player_objects(
     pool: &mut EntityPool,
     player_idx: Option<EntityIdx>,
@@ -547,6 +557,7 @@ pub fn animate_player_objects(
     }
 }
 
+#[no_panic]
 fn animate_slash(pool: &mut EntityPool, slash_idx: EntityIdx) {
     let Some(slot) = pool.get_mut(slash_idx) else {
         return;
@@ -577,6 +588,7 @@ fn animate_slash(pool: &mut EntityPool, slash_idx: EntityIdx) {
 /// requirement — the visible effect is the slash hitbox starts centered
 /// on the player for one frame before snapping to its swing offset.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn activate_slash_obj(
     pool: &mut EntityPool,
     slash_idx: EntityIdx,
@@ -607,6 +619,7 @@ fn activate_slash_obj(
 }
 
 /// `map_entry_exit(x, y)`. `x, y` are the player's room-local position.
+#[no_panic]
 fn map_entry_exit(x: f32, y: f32) -> Option<RoomTransition> {
     let (mut dx, mut dy) = (0, 0);
     let (mut entry_x, mut entry_y) = (x, y);
@@ -638,6 +651,7 @@ fn map_entry_exit(x: f32, y: f32) -> Option<RoomTransition> {
 /// The death sequence's independent "coroutine" (see [`update_player`]'s
 /// own doc comment for why it's folded in here instead of the source's
 /// separate `start_coroutine`).
+#[no_panic]
 fn tick_death_sequence(pd: &mut PlayerData, save: &mut FissureBladeSaveData) -> PlayerFrameEvents {
     let mut ev = PlayerFrameEvents::default();
     if pd.death_wait > 0 {
@@ -705,6 +719,7 @@ fn tick_death_sequence(pd: &mut PlayerData, save: &mut FissureBladeSaveData) -> 
 /// `plr_collision`: continuous push-out from a boss's body-block
 /// (`other.col_layer == 5`). `dash_time <= 0` gates it (matches the
 /// source: dashing lets the player pass through).
+#[no_panic]
 pub fn resolve_body_block_push(
     player: &mut Entity,
     dash_time: i32,
@@ -727,6 +742,7 @@ pub fn resolve_body_block_push(
 
 /// `plr_collision_enter`: reacts to an `ENEMY_ATTACK`-layer collider
 /// touching the player.
+#[no_panic]
 pub fn player_hit(
     pd: &mut PlayerData,
     save: &mut FissureBladeSaveData,
@@ -763,6 +779,7 @@ pub fn player_hit(
 }
 
 /// `checkpoint`'s `col_on_collision_enter` closure.
+#[no_panic]
 pub fn checkpoint_touched(
     save: &mut FissureBladeSaveData,
     camera: &mut CameraFx,

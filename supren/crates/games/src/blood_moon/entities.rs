@@ -9,6 +9,7 @@
 use super::data;
 use super::game::{BloodMoonGame, Entity, EntityKind, EntityTyp};
 use super::player::{apply_col, apply_move, box_col, calc_off_e, damage, dist, is_sword};
+use supren_no_panic::no_panic;
 
 /// `dm(x,y,sp,fl,ref,pl,look)` (`blood_moon.p8:848-864`) — the shared
 /// base every damage-object (sword/arrow/fireball/candle-fire) builds
@@ -16,6 +17,7 @@ use super::player::{apply_col, apply_move, box_col, calc_off_e, damage, dist, is
 /// off `ref` (the owning entity) at construction time; `look` is the
 /// `EntityTyp` this object damages on contact.
 #[allow(clippy::too_many_arguments)] // matches the source's own `dm(x,y,sp,fl,ref,pl,look)` shape
+#[no_panic]
 fn dm(
     x: f32,
     y: f32,
@@ -52,6 +54,7 @@ fn dm(
 /// is never touched again after construction, so getting this wrong
 /// makes it expire on its very first `du_tab` update instead of
 /// lasting the whole swing.
+#[no_panic]
 pub fn sword(
     x: f32,
     y: f32,
@@ -89,6 +92,7 @@ pub fn sword(
 /// `dir`, matching the source's `mget(64+o.dir,1)` reading `o.dir`
 /// *after* `dm` already set it).
 #[allow(clippy::too_many_arguments)] // matches the source's own `projectile(x,y,sp,fl,ref,pl,look)` shape
+#[no_panic]
 pub fn projectile(
     x: f32,
     y: f32,
@@ -111,6 +115,7 @@ pub fn projectile(
 
 /// `a_obj(x,y,sp)` (`blood_moon.p8:901-913`) — transient visual effect
 /// (poof/explosion particle), no collision.
+#[no_panic]
 pub fn a_obj(x: f32, y: f32, sp: i32) -> Entity {
     let mut e = Entity::base(
         x,
@@ -128,6 +133,7 @@ pub fn a_obj(x: f32, y: f32, sp: i32) -> Entity {
 }
 
 /// `bomb(x,y,this)` (`blood_moon.p8:812-832`).
+#[no_panic]
 pub fn bomb(x: f32, y: f32, ref_dir: i32, owner: usize) -> Entity {
     let mut e = dm(x, y, 93, ref_dir, 0, 0.0, 0, Some(EntityTyp::Enemy), owner);
     e.dir = 0;
@@ -142,6 +148,7 @@ pub fn bomb(x: f32, y: f32, ref_dir: i32, owner: usize) -> Entity {
 }
 
 /// `explosion(x,y)` (`blood_moon.p8:834-845`).
+#[no_panic]
 pub fn explosion(x: f32, y: f32) -> Entity {
     let mut e = a_obj(x, y, 164);
     e.typ = EntityTyp::Explos;
@@ -163,6 +170,7 @@ pub fn explosion(x: f32, y: f32) -> Entity {
 /// against tile flag 4 (destructible wall); every one that hits breaks
 /// that tile to id 1 (no early-exit — `check_int` runs unconditionally
 /// for all 5 points, matching the source's own unconditional loop).
+#[no_panic]
 fn des_tile(game: &mut BloodMoonGame, e: &Entity) {
     let (l, r) = (e.x + e.b_lef as f32, e.x + e.b_rig as f32);
     let (t, b) = (e.y + e.b_top as f32, e.y + e.b_bot as f32);
@@ -184,6 +192,7 @@ fn des_tile(game: &mut BloodMoonGame, e: &Entity) {
 /// shared lifetime: expire once `s_time` runs out (checked *before* the
 /// decrement, matching the source's own ordering), otherwise keep
 /// drifting on its own velocity. Returns `true` if this call expired it.
+#[no_panic]
 fn du_tab_1(e: &mut Entity) -> bool {
     let expired = e.s_time < 1.0;
     e.s_time -= 1.0;
@@ -196,6 +205,7 @@ fn du_tab_1(e: &mut Entity) -> bool {
 /// is the one that actually runs for them. Also retracts a sword early
 /// once its owner's swing animation has finished (`this.ref.state==1
 /// and this.typ=="sword"`), and breaks destructible walls it touches.
+#[no_panic]
 fn du_tab_2(game: &mut BloodMoonGame, e: &mut Entity, owner: usize) -> bool {
     let mut expired = du_tab_1(e);
     if e.typ == EntityTyp::Sword
@@ -212,6 +222,7 @@ fn du_tab_2(game: &mut BloodMoonGame, e: &mut Entity, owner: usize) -> bool {
 /// update (`dm(...)`'s `o.s_table = du_tab`, dispatched by `this.state`
 /// same as every other object). `idx` is the entity pool slot; returns
 /// `false` once it should be removed.
+#[no_panic]
 pub fn update_damage(game: &mut BloodMoonGame, idx: usize) -> bool {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return false;
@@ -234,12 +245,14 @@ pub fn update_damage(game: &mut BloodMoonGame, idx: usize) -> bool {
 /// `a_table[1]` (`blood_moon.p8:896-899`) — [`a_obj`]'s (and
 /// [`explosion`]'s, via `explosion`'s own `s_table` calling it directly)
 /// simple lifetime: count down, expire at 0.
+#[no_panic]
 fn a_table_1(e: &mut Entity) -> bool {
     e.s_time -= 1.0;
     e.s_time <= 0.0
 }
 
 /// `a_obj`'s own `s_table[1]` — just [`a_table_1`], no extra behavior.
+#[no_panic]
 pub fn update_anim(game: &mut BloodMoonGame, idx: usize) -> bool {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return false;
@@ -255,6 +268,7 @@ pub fn update_anim(game: &mut BloodMoonGame, idx: usize) -> bool {
 /// [`a_table_1`]'s lifetime *plus* breaking destructible walls it
 /// overlaps (an explosion is solid-adjacent-tile-breaking, unlike a
 /// plain [`a_obj`] poof).
+#[no_panic]
 pub fn update_explosion(game: &mut BloodMoonGame, idx: usize) -> bool {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return false;
@@ -276,6 +290,7 @@ pub fn update_explosion(game: &mut BloodMoonGame, idx: usize) -> bool {
 /// bomb never moves (no `apply_move` in its source `s_table`), so the
 /// closure's captured `x,y` upvalues equal `this.x,this.y` throughout —
 /// safe to read straight off `e.x,e.y` here.
+#[no_panic]
 pub fn update_bomb(game: &mut BloodMoonGame, idx: usize) -> bool {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return false;
@@ -314,6 +329,7 @@ pub fn update_bomb(game: &mut BloodMoonGame, idx: usize) -> bool {
 /// constructs a player and then runs it through
 /// `state::update_all_entities` must set a nonzero `hp` itself, or the
 /// hp≤0 death check fires on the very first frame.
+#[no_panic]
 pub fn player(x: f32, y: f32) -> Entity {
     use super::game::PlayerData;
     let mut e = Entity::base(
@@ -345,6 +361,7 @@ pub fn player(x: f32, y: f32) -> Entity {
 /// caller-supplied `dungeon_lv` parameter here rather than re-deriving
 /// `mx`/`my` inside this constructor, since spawn-time room coordinates
 /// belong to the caller ([`spawn`], Phase 8) not this constructor).
+#[no_panic]
 pub fn enemy(x: f32, y: f32, n: i32, dungeon_lv: i32) -> Entity {
     let stats = data::enemy_stats(n);
     let ind = 10240 + (n - 1) * 16;
@@ -375,6 +392,7 @@ pub fn enemy(x: f32, y: f32, n: i32, dungeon_lv: i32) -> Entity {
 /// `shield(this)` (`blood_moon.p8:933-940`) — an enemy facing the
 /// player (in its current `dir`) becomes an invulnerable "shield"
 /// instead of a damageable "enemy".
+#[no_panic]
 fn shield(game: &BloodMoonGame, e: &mut Entity) {
     let Some(p) = game.pl() else { return };
     let becomes_shield = (e.dir == 0 && p.x > e.x)
@@ -389,6 +407,7 @@ fn shield(game: &BloodMoonGame, e: &mut Entity) {
 }
 
 /// `base_move(this)` (`blood_moon.p8:942-946`).
+#[no_panic]
 pub(super) fn base_move(game: &BloodMoonGame, e: &mut Entity) {
     e.s_time -= 1.0;
     if e.s_time <= 0.0 {
@@ -398,6 +417,7 @@ pub(super) fn base_move(game: &BloodMoonGame, e: &mut Entity) {
 }
 
 /// `r_rng(b,t)` (`blood_moon.p8:1086-1088`) — inclusive both ends.
+#[no_panic]
 pub(super) fn r_rng(game: &mut BloodMoonGame, b: i32, t: i32) -> i32 {
     game.rng.range_inclusive(b, t)
 }
@@ -406,6 +426,7 @@ pub(super) fn r_rng(game: &mut BloodMoonGame, b: i32, t: i32) -> i32 {
 /// aimed at the player's current position. Also used by [`super::bosses`]
 /// (boss_4's own two `face_fire` call sites are the exact same function
 /// in the source, not a boss-specific variant).
+#[no_panic]
 pub(super) fn face_fire(game: &mut BloodMoonGame, e: &mut Entity) {
     let Some(p) = game.pl() else { return };
     let (px, py) = (p.x, p.y);
@@ -432,6 +453,7 @@ pub(super) fn face_fire(game: &mut BloodMoonGame, e: &mut Entity) {
 /// [`super::player::update_hitstun`] and dispatched separately in
 /// [`update_enemy`], not through this function). `es_idx` is 1-based,
 /// matching the source's own `es_table[n]` indexing.
+#[no_panic]
 fn es_update(game: &mut BloodMoonGame, e: &mut Entity, es_idx: i32, pj: i32) {
     match es_idx {
         1 => {
@@ -564,6 +586,7 @@ fn es_update(game: &mut BloodMoonGame, e: &mut Entity, es_idx: i32, pj: i32) {
 }
 
 /// `rnd_dir()` (`blood_moon.p8:1070-1072`).
+#[no_panic]
 fn rnd_dir(game: &mut BloodMoonGame) -> i32 {
     (game.rng.float01() * 4.0) as i32
 }
@@ -573,6 +596,7 @@ fn rnd_dir(game: &mut BloodMoonGame) -> i32 {
 /// (1=idle/move, 2=wait, 3=hitstun via `d_ch`). `n` is the enemy type id
 /// (1-based), used to re-read its verified timer-range fields
 /// (`data::enemy_stats(n).timer_ranges`) rather than caching them.
+#[no_panic]
 fn enemy_ch(game: &mut BloodMoonGame, e: &mut Entity, n: i32, new_state: i32) {
     let timers = data::enemy_stats(n).timer_ranges;
     match new_state {
@@ -596,6 +620,7 @@ fn enemy_ch(game: &mut BloodMoonGame, e: &mut Entity, n: i32, new_state: i32) {
 /// `this.hp <= 0`); the caller ([`super::world`]/Phase 9) is
 /// responsible for actually calling `df()`'s effect (`spawn_pickup` +
 /// a poof, `blood_moon.p8:1107-1111`) before removing it.
+#[no_panic]
 pub fn update_enemy(game: &mut BloodMoonGame, idx: usize) -> bool {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return true;
@@ -657,6 +682,7 @@ pub fn update_enemy(game: &mut BloodMoonGame, idx: usize) -> bool {
 /// then hand control back to the entity's own "state 1" behavior), but
 /// "state 1" for an enemy is `es_table[s_idx_1]`, not the player's
 /// movement, so this can't share that function directly.
+#[no_panic]
 fn enemy_hitstun(game: &mut BloodMoonGame, e: &mut Entity, s_idx_1: i32, pj: i32) {
     e.bpl = 4 + (e.s_time as i32).rem_euclid(2);
     if e.s_time > 45.0 {
@@ -677,6 +703,7 @@ fn enemy_hitstun(game: &mut BloodMoonGame, e: &mut Entity, s_idx_1: i32, pj: i32
 /// table verbatim rather than "roughly the same odds").
 const PUP: [i32; 5] = [11, 11, 11, 13, 14];
 
+#[no_panic]
 pub fn spawn_pickup(game: &mut BloodMoonGame, x: f32, y: f32) {
     if game.rng.float01() > 0.2 {
         return;
@@ -686,6 +713,7 @@ pub fn spawn_pickup(game: &mut BloodMoonGame, x: f32, y: f32) {
 }
 
 /// `pickup(x,y,n)` (`blood_moon.p8:1468-1510`).
+#[no_panic]
 pub fn pickup(x: f32, y: f32, n: i32) -> Entity {
     let mut e = Entity::base(x, y, EntityKind::Pickup { n });
     e.sp = 80 + n;
@@ -726,6 +754,7 @@ pub struct PickupResult {
 /// bob animation (`z`/`s_time`) still runs every frame regardless of
 /// collection this call, matching the source's own un-conditional
 /// trailing two lines.
+#[no_panic]
 pub fn update_pickup(game: &mut BloodMoonGame, idx: usize) -> (bool, PickupResult) {
     let mut result = PickupResult::default();
     let Some(mut e) = game.entities.get(idx).cloned() else {

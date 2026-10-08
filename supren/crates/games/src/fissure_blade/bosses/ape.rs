@@ -42,6 +42,7 @@ use super::{
     ExplosionEvents, MAX_PENDING_EXPLOSIONS, PendingExplosions,
 };
 use crate::pico8::math::p8_flr;
+use supren_no_panic::no_panic;
 
 const POST_ATTACK_TIME: i32 = 30;
 
@@ -58,6 +59,7 @@ enum ApeAnim {
     Underground,
 }
 
+#[no_panic]
 fn ape_anim_table(state: ApeAnim) -> (&'static [i32], u8, Option<ApeAnim>) {
     match state {
         ApeAnim::Idle => (&[25, 26, 27, 28], 3, None),
@@ -70,6 +72,7 @@ fn ape_anim_table(state: ApeAnim) -> (&'static [i32], u8, Option<ApeAnim>) {
     }
 }
 
+#[no_panic]
 fn change_anim(
     anim_state: &mut ApeAnim,
     anim_frame: &mut u8,
@@ -93,6 +96,7 @@ enum ApeAttack {
     DirectedSlam,
 }
 
+#[no_panic]
 fn attack_from_state(state: u8) -> ApeAttack {
     match state {
         2 => ApeAttack::Dive,
@@ -128,6 +132,7 @@ struct AttackState {
 }
 
 impl AttackState {
+    #[no_panic]
     const fn new(attack: ApeAttack) -> Self {
         Self {
             attack,
@@ -215,6 +220,7 @@ pub struct ApeBossEvents {
 // constructor's locals inline together into that one function regardless
 // of which arm ran. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 pub fn create_ape_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -263,6 +269,7 @@ pub fn create_ape_boss(
 
 /// `boss:update()`'s diving-position lerp half + `show_boss_finish_on_death`.
 /// Call once per frame regardless of attack state.
+#[no_panic]
 pub fn tick_ape_position(
     pool: &mut EntityPool,
     ape: &ApeBoss,
@@ -277,6 +284,7 @@ pub fn tick_ape_position(
     super::show_boss_finish_on_death(pool, ape.boss_idx, freeze_time)
 }
 
+#[no_panic]
 fn lerp(current: f32, target: f32, dt: f32) -> f32 {
     current + (target - current) * dt
 }
@@ -285,6 +293,7 @@ fn lerp(current: f32, target: f32, dt: f32) -> f32 {
 /// around the underground portion of the attack (the body-block
 /// collider shouldn't block the player while the ape isn't really
 /// there).
+#[no_panic]
 fn set_body_block_active(pool: &mut EntityPool, boss_idx: EntityIdx, active: bool) {
     let Some(EntityKind::Boss(bd)) = pool.get(boss_idx).map(|e| e.kind) else {
         return;
@@ -295,12 +304,14 @@ fn set_body_block_active(pool: &mut EntityPool, boss_idx: EntityIdx, active: boo
 }
 
 /// `boss:die()`: `boss_death(boss); plr_stats.beat_boss_1 = true`.
+#[no_panic]
 pub fn ape_die(save: &mut FissureBladeSaveData, boss_x: f32, boss_y: f32) -> BossDeathEvents {
     save.beat_boss_1 = true;
     super::boss_death(save, boss_x, boss_y)
 }
 
 /// `boss_collision`'s reaction, plus this boss's own `:die()` if it just died.
+#[no_panic]
 pub fn ape_hit(
     pool: &mut EntityPool,
     ape: &ApeBoss,
@@ -331,6 +342,7 @@ const MAX_CHAINED_STEPS: u8 = 32;
 /// auto-aim).
 // See wizard.rs's `tick_wizard_boss` doc comment.
 #[inline(never)]
+#[no_panic]
 pub fn tick_ape_boss(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -431,6 +443,7 @@ pub fn tick_ape_boss(
     ev
 }
 
+#[no_panic]
 fn start_next_attack(pool: &mut EntityPool, ape: &mut ApeBoss, mut boss_data: BossData) {
     super::advance_boss_state(&mut boss_data.state, NUM_APE_STATES);
     if let Some(EntityKind::Boss(bd)) = pool.get_mut(ape.boss_idx).map(|e| &mut e.kind) {
@@ -439,6 +452,7 @@ fn start_next_attack(pool: &mut EntityPool, ape: &mut ApeBoss, mut boss_data: Bo
     ape.attack = AttackState::new(attack_from_state(boss_data.state));
 }
 
+#[no_panic]
 fn tick_attack_step(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -457,6 +471,7 @@ fn tick_attack_step(
     }
 }
 
+#[no_panic]
 fn set_anim(ape: &mut ApeBoss, state: ApeAnim, force: bool) {
     change_anim(
         &mut ape.anim_state,
@@ -473,6 +488,7 @@ fn set_anim(ape: &mut ApeBoss, state: ApeAnim, force: bool) {
 // three handlers per call, but without a real call boundary they all
 // inline together into it regardless. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn tick_standing_slam(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -522,12 +538,14 @@ fn tick_standing_slam(
 
 // ── directed_slam ─────────────────────────────────────────────────────
 
+#[no_panic]
 fn d_slam_warning_time(phase2: bool) -> i32 {
     if phase2 { 15 } else { 25 }
 }
 
 // See `tick_standing_slam`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_directed_slam(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -632,6 +650,7 @@ fn tick_directed_slam(
 
 // See `tick_standing_slam`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_dive(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -679,12 +698,18 @@ fn tick_dive(
             }
         }
         3 => {
-            let (tx, ty) = DIVE_TARGETS[(ape.dive_index - 1) as usize];
+            let (tx, ty) = DIVE_TARGETS
+                .get((ape.dive_index - 1) as usize)
+                .copied()
+                .unwrap_or_default();
             ape.dive_target_x = tx;
             ape.dive_target_y = ty;
             ape.diving = true;
             set_body_block_active(pool, ape.boss_idx, false);
-            ape.panning_slam_dir = PANNING_SLAM_DIRS[(ape.dive_index - 1) as usize];
+            ape.panning_slam_dir = PANNING_SLAM_DIRS
+                .get((ape.dive_index - 1) as usize)
+                .copied()
+                .unwrap_or_default();
             ape.dive_index += 1;
             if ape.dive_index > 5 {
                 ape.dive_index = 1;
@@ -727,6 +752,7 @@ fn tick_dive(
     false
 }
 
+#[no_panic]
 fn run_dive_flip_iteration(ape: &mut ApeBoss, bx: f32, by: f32, ev: &mut ApeBossEvents) {
     let anim = if p8_flr((ape.attack.dive_k as f32 - 1.0) / 2.0) as i32 + 1 == 1 {
         ApeAnim::Dive1
@@ -743,6 +769,7 @@ fn run_dive_flip_iteration(ape: &mut ApeBoss, bx: f32, by: f32, ev: &mut ApeBoss
 
 // ── panning_slams (phase-2 `dive` only, an independent concurrent timer) ──
 
+#[no_panic]
 fn fire_panning_slam_burst(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -758,6 +785,7 @@ fn fire_panning_slam_burst(
     }
 }
 
+#[no_panic]
 fn start_panning_slams(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -777,6 +805,7 @@ fn start_panning_slams(
 
 /// Returns `true` once `panning_slams` has completed its 4 outer
 /// iterations and should be dropped.
+#[no_panic]
 fn tick_one_panning_slams(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -800,6 +829,7 @@ fn tick_one_panning_slams(
 // Called unconditionally from `tick_ape_boss`, but without a real call
 // boundary it inlines into that function's frame anyway. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn tick_panning_slams(pool: &mut EntityPool, pools: &AttackPools, ape: &mut ApeBoss) {
     let Some(mut state) = ape.panning_slams else {
         return;

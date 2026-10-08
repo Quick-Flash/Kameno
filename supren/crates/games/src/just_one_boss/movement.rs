@@ -10,6 +10,7 @@
 
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_cos, p8_rnd, p8_sin};
+use supren_no_panic::no_panic;
 
 use super::JustOneBossGame;
 use super::entity::{Easing, Entity, EntityIdx, EntityKind, EntityPool};
@@ -22,6 +23,7 @@ use super::entity::{Easing, Entity, EntityIdx, EntityKind, EntityPool};
 /// - `idle_mult` ramps towards 1.0 when idle, 0.0 when not (at ±0.05/frame).
 /// - `draw_offset_x = idle_mult * 3 * sin(f / 64)`
 /// - `draw_offset_y = idle_mult * n * sin(f / 32)`
+#[no_panic]
 pub fn calc_idle_mult(entity: &mut Entity, f: i32, n: f32, is_idle: bool) {
     // idle_mult is stored in draw_offset fields indirectly;
     // we use a dedicated approach: entity carries idle_mult in kind data
@@ -41,6 +43,7 @@ pub fn calc_idle_mult(entity: &mut Entity, f: i32, n: f32, is_idle: bool) {
 /// Draw a sprite region with 0.5 offset (sub-pixel alignment).
 /// Matches PICO-8 `draw_sprite(x, y, sx, sy, sw, sh, ...)`.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn draw_sprite(
     p8: &mut dyn Pico8,
     x: f32,
@@ -72,6 +75,7 @@ pub fn draw_sprite(
 
 /// Set all palette colors 1..15 to a single color.
 /// Matches PICO-8 `color_wash(c)`.
+#[no_panic]
 pub fn color_wash(p8: &mut dyn Pico8, c: i32) {
     for i in 1..=15 {
         p8.pal(i, c);
@@ -80,6 +84,7 @@ pub fn color_wash(p8: &mut dyn Pico8, c: i32) {
 
 /// Print text centered horizontally at x.
 /// Matches PICO-8 `print_centered(text, x, ...)`.
+#[no_panic]
 pub fn print_centered(p8: &mut dyn Pico8, text: &str, x: i32, y: i32, color: i32) {
     let offset = 2 * text.len() as i32;
     p8.print(text, x - offset, y, color);
@@ -89,6 +94,7 @@ pub fn print_centered(p8: &mut dyn Pico8, text: &str, x: i32, y: i32, color: i32
 
 /// Find an entity that occupies the same tile as `entity`.
 /// Matches PICO-8 `get_tile_occupant(entity)`.
+#[no_panic]
 pub fn get_tile_occupant(pool: &EntityPool, col: i32, row: i32) -> EntityIdx {
     for (idx, e) in pool.iter_render_order() {
         if e.occupies_tile && e.col() == col && e.row() == row {
@@ -105,6 +111,7 @@ impl JustOneBossGame {
 
     /// Random float in `[0, max)`. Wraps PICO-8 `rnd(max)`.
     #[inline]
+    #[no_panic]
     pub fn rnd(&mut self, max: f32) -> f32 {
         p8_rnd(&mut self.rng, max)
     }
@@ -112,6 +119,7 @@ impl JustOneBossGame {
     /// Random integer in `[min_val, max_val]` inclusive.
     /// Matches PICO-8 `rnd_int(min_val, max_val)`.
     #[inline]
+    #[no_panic]
     pub fn rnd_int(&mut self, min_val: i32, max_val: i32) -> i32 {
         let range = (1 + max_val - min_val) as f32;
         min_val + p8_rnd(&mut self.rng, range) as i32
@@ -120,6 +128,7 @@ impl JustOneBossGame {
     /// Random direction: -1 or 1.
     /// Matches PICO-8 `rnd_dir()`.
     #[inline]
+    #[no_panic]
     pub fn rnd_dir(&mut self) -> i32 {
         2 * self.rnd_int(0, 1) - 1
     }
@@ -131,6 +140,7 @@ impl JustOneBossGame {
     /// Matches PICO-8 `entity:poof(dx, dy, poof_sound)`.
     ///
     /// Note: Sound effect (sfx 11 or custom) should be played by caller.
+    #[no_panic]
     pub fn spawn_poof(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> i32 {
         let poof = Entity::new(27, x + dx, y + dy, EntityKind::Poof);
         self.entities.spawn(poof);
@@ -140,6 +150,7 @@ impl JustOneBossGame {
     /// Spawn a burst of particles from a source position.
     /// Returns indices of spawned particles (up to `num_particles`).
     /// Matches PICO-8 `spawn_particle_burst(source, dy, num_particles, color, speed)`.
+    #[no_panic]
     pub fn spawn_particle_burst(
         &mut self,
         source_x: f32,
@@ -182,6 +193,7 @@ impl JustOneBossGame {
 
     /// Spawn a magic tile at a random grid position.
     /// Matches PICO-8 `spawn_magic_tile(frames_to_death)`.
+    #[no_panic]
     pub fn spawn_magic_tile(&mut self, frames_to_death: i32) {
         // Check boss health capacity
         if let Some(bh_idx) = self.boss_health
@@ -210,6 +222,7 @@ impl JustOneBossGame {
     /// Slide an entity off-screen with a linear movement.
     /// Matches PICO-8 `slide(entity, dir)`.
     /// Returns the entity index for chaining.
+    #[no_panic]
     pub fn slide(&mut self, entity_idx: u8, dir: i32) -> EntityIdx {
         if let Some(e) = self.entities.get_mut(entity_idx) {
             let d = dir as f32;
@@ -234,6 +247,7 @@ pub struct ParticleBurst {
 }
 
 impl ParticleBurst {
+    #[no_panic]
     const fn new() -> Self {
         Self {
             indices: [0; 16],
@@ -241,6 +255,7 @@ impl ParticleBurst {
         }
     }
 
+    #[no_panic]
     fn push(&mut self, idx: u8) {
         if self.len < 16 {
             self.indices[self.len] = idx;
@@ -248,10 +263,12 @@ impl ParticleBurst {
         }
     }
 
+    #[no_panic]
     pub fn iter(&self) -> impl Iterator<Item = &u8> {
         self.indices[..self.len].iter()
     }
 
+    #[no_panic]
     pub fn get(&self, i: usize) -> Option<u8> {
         if i < self.len {
             Some(self.indices[i])

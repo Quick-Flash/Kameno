@@ -10,6 +10,7 @@
 //! by [`EntityIdx`].
 
 use crate::just_one_boss::data;
+use supren_no_panic::no_panic;
 
 // ── Index type ──────────────────────────────────────────────────────────
 
@@ -29,6 +30,7 @@ pub enum Easing {
 
 impl Easing {
     #[inline]
+    #[no_panic]
     pub fn apply(self, t: f32) -> f32 {
         match self {
             Self::Linear => t,
@@ -191,6 +193,7 @@ pub enum EntityKind {
 
 impl EntityKind {
     /// Get the class id for this entity kind.
+    #[no_panic]
     pub fn class_id(&self) -> ClassId {
         match self {
             Self::TopHat { .. } => ClassId::TopHat,
@@ -260,6 +263,7 @@ pub struct PlayerData {
 }
 
 impl Default for PlayerData {
+    #[no_panic]
     fn default() -> Self {
         Self {
             facing: 0,
@@ -303,6 +307,7 @@ pub struct BossData {
 }
 
 impl Default for BossData {
+    #[no_panic]
     fn default() -> Self {
         Self {
             expression: 4,
@@ -373,6 +378,7 @@ pub struct Entity {
 impl Entity {
     /// Create a new entity with properties loaded from sprite flag data.
     /// `class_id` is 1-indexed. `kind` is the pre-built EntityKind variant.
+    #[no_panic]
     pub fn new(class_id: u8, x: f32, y: f32, kind: EntityKind) -> Self {
         let props = data::entity_class_props(class_id);
         Self {
@@ -405,12 +411,14 @@ impl Entity {
 
     /// Column on the play grid (1-indexed, matching PICO-8's `self:col()`).
     #[inline]
+    #[no_panic]
     pub fn col(&self) -> i32 {
         1 + libm::floorf(self.x / 10.0) as i32
     }
 
     /// Row on the play grid (1-indexed, matching PICO-8's `self:row()`).
     #[inline]
+    #[no_panic]
     pub fn row(&self) -> i32 {
         1 + libm::floorf(self.y / 8.0) as i32
     }
@@ -421,6 +429,7 @@ impl Entity {
     /// Most entities check same grid cell (col + row).
     /// MirrorLaser is column-only (vertical beam spans all rows).
     #[inline]
+    #[no_panic]
     pub fn is_hitting(&self, other: &Entity) -> bool {
         if matches!(self.kind, EntityKind::MirrorLaser { .. }) {
             self.col() == other.col()
@@ -433,6 +442,7 @@ impl Entity {
 
     /// Start a bezier movement towards `(end_x, end_y)` over `dur` frames.
     /// Returns `dur - 1` (the number of frames until arrival), matching PICO-8.
+    #[no_panic]
     pub fn start_move(
         &mut self,
         end_x: f32,
@@ -465,6 +475,7 @@ impl Entity {
     }
 
     /// Start a relative bezier movement. Destination = current pos + (dx, dy).
+    #[no_panic]
     pub fn start_move_relative(
         &mut self,
         dx: f32,
@@ -478,6 +489,7 @@ impl Entity {
 
     /// Apply velocity (with optional bezier interpolation) for one frame.
     /// This is the core of PICO-8's `apply_velocity`.
+    #[no_panic]
     pub fn apply_velocity(&mut self) {
         if let Some(ref mut mv) = self.movement {
             mv.frames += 1;
@@ -512,6 +524,7 @@ impl Entity {
     }
 
     /// Cancel any in-progress bezier movement.
+    #[no_panic]
     pub fn cancel_move(&mut self) {
         self.vx = 0.0;
         self.vy = 0.0;
@@ -521,6 +534,7 @@ impl Entity {
     // ── Lifecycle ───────────────────────────────────────────────────
 
     /// Mark this entity as finished (triggers `on_death` in the game loop).
+    #[no_panic]
     pub fn die(&mut self) {
         if !self.finished {
             self.finished = true;
@@ -540,12 +554,14 @@ pub struct EntityPool {
 }
 
 impl Default for EntityPool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl EntityPool {
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             for i in 0..super::MAX_ENTITIES {
@@ -556,6 +572,7 @@ impl EntityPool {
         }
     }
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             slots: [None; super::MAX_ENTITIES],
@@ -566,18 +583,22 @@ impl EntityPool {
 
     /// Number of live entities.
     #[inline]
+    #[no_panic]
     pub fn count(&self) -> usize {
         self.count
     }
 
     /// Allocate a new entity, returning its pool index. Returns `None` if full.
+    #[no_panic]
     pub fn spawn(&mut self, entity: Entity) -> EntityIdx {
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.is_none() {
                 *slot = Some(entity);
                 self.count += 1;
                 // Append to the render order
-                self.order[self.count - 1] = i as u8;
+                if let Some(order) = self.order.get_mut(self.count - 1) {
+                    *order = i as u8;
+                }
                 return Some(i as u8);
             }
         }
@@ -586,17 +607,20 @@ impl EntityPool {
 
     /// Get an entity by index.
     #[inline]
+    #[no_panic]
     pub fn get(&self, idx: u8) -> Option<&Entity> {
         self.slots.get(idx as usize).and_then(|s| s.as_ref())
     }
 
     /// Get a mutable entity by index.
     #[inline]
+    #[no_panic]
     pub fn get_mut(&mut self, idx: u8) -> Option<&mut Entity> {
         self.slots.get_mut(idx as usize).and_then(|s| s.as_mut())
     }
 
     /// Remove finished entities from the pool.
+    #[no_panic]
     pub fn filter_finished(&mut self) {
         for slot in self.slots.iter_mut() {
             if let Some(e) = slot
@@ -610,11 +634,14 @@ impl EntityPool {
     }
 
     /// Rebuild the render-order array from live slots.
+    #[no_panic]
     fn rebuild_order(&mut self) {
         let mut n = 0;
-        for i in 0..super::MAX_ENTITIES {
-            if self.slots[i].is_some() {
-                self.order[n] = i as u8;
+        for (i, slot) in self.slots.iter().enumerate() {
+            if slot.is_some()
+                && let Some(order) = self.order.get_mut(n)
+            {
+                *order = i as u8;
                 n += 1;
             }
         }
@@ -622,8 +649,9 @@ impl EntityPool {
 
     /// Sort entities by render_layer (ascending), breaking ties by y (ascending).
     /// Uses insertion sort matching the PICO-8 `is_rendered_on_top_of` ordering.
+    #[no_panic]
     pub fn sort_for_render(&mut self) {
-        let n = self.count;
+        let n = self.count.min(self.order.len());
         if n <= 1 {
             return;
         }
@@ -631,12 +659,12 @@ impl EntityPool {
         for i in 1..n {
             let mut j = i;
             while j > 0 {
-                let a = self.order[j - 1] as usize;
-                let b = self.order[j] as usize;
                 // is_rendered_on_top_of(a, b): a goes after b if
                 //   same layer → a.y > b.y, else a.layer > b.layer
-                let ea = self.slots[a].as_ref().unwrap();
-                let eb = self.slots[b].as_ref().unwrap();
+                let (Some(ea), Some(eb)) = (self.get(self.order[j - 1]), self.get(self.order[j]))
+                else {
+                    break;
+                };
                 let swap = if ea.render_layer == eb.render_layer {
                     ea.y > eb.y
                 } else {
@@ -653,11 +681,12 @@ impl EntityPool {
     }
 
     /// Iterate over live entities in render order.
+    #[no_panic]
     pub fn iter_render_order(&self) -> impl Iterator<Item = (u8, &Entity)> {
-        let n = self.count;
-        self.order[..n]
+        self.order
             .iter()
-            .filter_map(move |&idx| self.slots[idx as usize].as_ref().map(|e| (idx, e)))
+            .take(self.count)
+            .filter_map(move |&idx| self.get(idx).map(|e| (idx, e)))
     }
 
     /// Run hit detection: for every pair (i, j), if i's hitbox overlaps j's
@@ -665,13 +694,15 @@ impl EntityPool {
     /// pair. Caller handles `on_hurt`.
     ///
     /// Returns a fixed-size buffer of hit pairs (attacker_idx, victim_idx).
+    #[no_panic]
     pub fn detect_hits(&self) -> HitBuffer {
         self.detect_hits_in(&[true; super::MAX_ENTITIES])
     }
 
+    #[no_panic]
     pub fn detect_hits_in(&self, frame_entities: &[bool; super::MAX_ENTITIES]) -> HitBuffer {
         let mut buf = HitBuffer::new();
-        let n = self.count;
+        let n = self.count.min(self.order.len());
         for ii in 0..n {
             for jj in 0..n {
                 if ii == jj {
@@ -679,11 +710,13 @@ impl EntityPool {
                 }
                 let ai = self.order[ii] as usize;
                 let bi = self.order[jj] as usize;
-                if !frame_entities[ai] || !frame_entities[bi] {
+                let in_frame = |i: usize| frame_entities.get(i).is_some_and(|&live| live);
+                if !in_frame(ai) || !in_frame(bi) {
                     continue;
                 }
-                let a = self.slots[ai].as_ref().unwrap();
-                let b = self.slots[bi].as_ref().unwrap();
+                let (Some(a), Some(b)) = (self.get(ai as u8), self.get(bi as u8)) else {
+                    continue;
+                };
                 if (a.hitbox_channel & b.hurtbox_channel) != 0
                     && a.is_hitting(b)
                     && b.invincibility_frames <= 0
@@ -696,6 +729,7 @@ impl EntityPool {
     }
 
     /// Remove all entities, optionally only boss-generated ones.
+    #[no_panic]
     pub fn clear(&mut self, boss_generated_only: bool) {
         for slot in self.slots.iter_mut() {
             if let Some(e) = slot
@@ -709,6 +743,7 @@ impl EntityPool {
     }
 
     /// Remove every entity except two persistent scene entities.
+    #[no_panic]
     pub fn retain_two(&mut self, first: u8, second: u8) {
         for (idx, slot) in self.slots.iter_mut().enumerate() {
             if idx as u8 != first && idx as u8 != second && slot.take().is_some() {
@@ -728,6 +763,7 @@ pub struct HitBuffer {
 }
 
 impl HitBuffer {
+    #[no_panic]
     const fn new() -> Self {
         Self {
             pairs: [(0, 0); 64],
@@ -735,6 +771,7 @@ impl HitBuffer {
         }
     }
 
+    #[no_panic]
     fn push(&mut self, attacker: u8, victim: u8) {
         if self.len < self.pairs.len() {
             self.pairs[self.len] = (attacker, victim);
@@ -743,8 +780,9 @@ impl HitBuffer {
     }
 
     /// Iterate over (attacker_idx, victim_idx) pairs.
+    #[no_panic]
     pub fn iter(&self) -> impl Iterator<Item = &(u8, u8)> {
-        self.pairs[..self.len].iter()
+        self.pairs.iter().take(self.len)
     }
 }
 

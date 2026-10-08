@@ -5,7 +5,9 @@
 //! Reusable score-table widget.  Games call this from their own Scores
 //! state and add their own header / decoration around it.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use embedded_graphics::draw_target::DrawTarget;
@@ -53,6 +55,7 @@ const RANK_BLOCK: u32 = 24;
 
 /// Render a score table with a plain-text header.  The caller adds its
 /// own decoration (game logo, bottom motif) before or after calling this.
+#[no_panic]
 pub fn render<D>(target: &mut D, title_color: Rgb565, model: Model<'_>, has_views: bool)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -79,7 +82,7 @@ where
             palette_color(i as u32),
         );
         let mut rank: String<2> = String::new();
-        let _ = write!(rank, "{}", i + 1);
+        rank.field(i + 1);
         draw_text(
             target,
             &rank,
@@ -94,7 +97,7 @@ where
                 let mut v: String<16> = String::new();
                 fmt_time(e.time_ms, &mut v);
                 let mut sub: String<20> = String::new();
-                let _ = write!(sub, "L{}", e.level);
+                sub.put("L").field(e.level);
                 (e.initials, v, sub, e.time_ms == 0)
             }
             Model::Points {
@@ -105,12 +108,17 @@ where
             } => {
                 let e = &table.entries[i];
                 let mut v: String<16> = String::new();
-                let _ = write!(v, "{}", e.score);
+                v.field(e.score);
                 let mut sub: String<20> = String::new();
                 if *show_level {
-                    let _ = write!(sub, "L{}  {} {}", e.level, e.lines, sub_unit);
+                    sub.put("L")
+                        .field(e.level)
+                        .put("  ")
+                        .field(e.lines)
+                        .put(" ")
+                        .field(sub_unit);
                 } else {
-                    let _ = write!(sub, "{} {}", e.lines, sub_unit);
+                    sub.field(e.lines).put(" ").field(sub_unit);
                 }
                 (e.initials, v, sub, e.score == 0)
             }
@@ -157,7 +165,7 @@ where
             ..
         } => {
             let mut line: String<24> = String::new();
-            let _ = write!(line, "YOUR SCORE  {score}");
+            line.put("YOUR SCORE  ").field(score);
             draw_menu_button(
                 target,
                 Rectangle::new(Point::new(28, 238), Size::new(184, 24)),
@@ -173,7 +181,7 @@ where
             let mut t: String<16> = String::new();
             fmt_time(*time, &mut t);
             let mut line: String<24> = String::new();
-            let _ = write!(line, "YOUR TIME  {t}");
+            line.put("YOUR TIME  ").field(t.as_str());
             draw_menu_button(
                 target,
                 Rectangle::new(Point::new(28, 238), Size::new(184, 24)),

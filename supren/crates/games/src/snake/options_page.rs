@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::text_ext::PutField as _;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -9,6 +10,8 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Color;
@@ -21,12 +24,14 @@ use super::theme::{draw_snake, draw_snake_word, snake_word_width};
 
 const HINT: Rectangle = Rectangle::new(Point::new(0, 302), Size::new(240, 14));
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 92 + i as i32 * 40), Size::new(200, 30))
 }
 
 /// Snake options page — click-to-edit `SIZE` (Small/Medium/Large), then back.
 /// Mirrors the tetris options interaction; state owned by the renderer.
+#[no_panic]
 pub fn render<D>(target: &mut D, opts: &SnakeOptions, selected: usize, editing: bool)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -39,7 +44,7 @@ where
 
     let edit_val = |mut out: String<12>, label: &str, editing_this: bool| -> String<12> {
         if editing_this {
-            let _ = core::fmt::Write::write_fmt(&mut out, format_args!("< {label} >"));
+            out.put("< ").field(label).put(" >");
         } else {
             let _ = core::fmt::Write::write_str(&mut out, label);
         }

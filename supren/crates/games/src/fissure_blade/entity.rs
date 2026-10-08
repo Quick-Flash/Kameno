@@ -24,6 +24,7 @@
 
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_cos, p8_flr_i, p8_sin, sign};
+use supren_no_panic::no_panic;
 
 /// The source's own pool sizes (`create_enemy_attack_pools`: 20
 /// explosions + 20 warnings + 30 projectiles + 10 swords + 10 arena
@@ -64,6 +65,7 @@ pub mod layer {
 /// (the source would divide by zero / produce NaN here — never actually
 /// hit by any real call site, since every caller passes a direction that
 /// came from at least one nonzero component).
+#[no_panic]
 pub fn clamp_vec_to_length(x: f32, y: f32, target_length: f32) -> (f32, f32) {
     let magnitude = supren_math::sqrt(x * x + y * y);
     if magnitude == 0.0 {
@@ -84,18 +86,21 @@ pub struct Buttons {
 
 impl Buttons {
     #[inline]
+    #[no_panic]
     pub fn is_held(&self, b: u8) -> bool {
         self.held & (1 << b) != 0
     }
 
     /// `get_btn_pressed`: held now, not held last frame.
     #[inline]
+    #[no_panic]
     pub fn pressed(&self, b: u8) -> bool {
         self.is_held(b) && self.prev & (1 << b) == 0
     }
 
     /// `get_btn_released`: not held now, held last frame.
     #[inline]
+    #[no_panic]
     pub fn released(&self, b: u8) -> bool {
         !self.is_held(b) && self.prev & (1 << b) != 0
     }
@@ -124,6 +129,7 @@ pub enum DrawMode {
 /// coordinates instead, same visual result. `game_time` mirrors the source's
 /// global `game_time` counter and is needed for the animated Sword and
 /// ArenaLaser shapes.
+#[no_panic]
 pub fn draw_entity(
     screen: &mut impl Pico8,
     e: &Entity,
@@ -246,6 +252,7 @@ pub fn draw_entity(
 
 /// `animate(fake_boss)`: source animation uses default max_tic 3 and loops
 /// `60,60,61,62,61,62,61,60,60,60,61,60,60,60`.
+#[no_panic]
 pub fn tick_fake_boss(e: &mut Entity) {
     let EntityKind::FakeBoss { frame, tic } = &mut e.kind else {
         return;
@@ -255,7 +262,7 @@ pub fn tick_fake_boss(e: &mut Entity) {
         *tic = 0;
         *frame = (*frame + 1) % 14;
     }
-    e.spr = [60, 60, 61, 62, 61, 62, 61, 60, 60, 60, 61, 60, 60, 60][*frame as usize];
+    e.spr = [60, 60, 61, 62, 61, 62, 61, 60, 60, 60, 61, 60, 60, 60][*frame as usize % 14];
 }
 
 // ── Kind ─────────────────────────────────────────────────────────────
@@ -325,6 +332,7 @@ pub struct Collider {
 }
 
 impl Collider {
+    #[no_panic]
     pub const fn new(radius: f32, layer: u8) -> Self {
         Self {
             radius,
@@ -334,6 +342,7 @@ impl Collider {
     }
 
     /// Builder: add layers this collider actively scans for.
+    #[no_panic]
     pub const fn colliding_with(mut self, layers: &[u8]) -> Self {
         let mut i = 0;
         while i < layers.len() {
@@ -343,15 +352,18 @@ impl Collider {
         self
     }
 
+    #[no_panic]
     fn is_static(&self) -> bool {
         self.collide_mask == 0
     }
 
+    #[no_panic]
     fn wants_layer(&self, layer: u8) -> bool {
         self.collide_mask & (1 << layer) != 0
     }
 }
 
+#[no_panic]
 fn circle_overlap(a: &Entity, b: &Entity) -> bool {
     let (ac, bc) = match (a.collider, b.collider) {
         (Some(ac), Some(bc)) => (ac, bc),
@@ -401,6 +413,7 @@ pub struct CollisionState {
 }
 
 impl CollisionState {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             prev_pairs: heapless::Vec::new(),
@@ -412,6 +425,7 @@ impl CollisionState {
 /// other active collider whose layer is in its `collide_mask`, testing
 /// circle-circle overlap. Returns this frame's events; `state` carries
 /// enter/exit tracking across frames.
+#[no_panic]
 pub fn update_colliders(
     pool: &EntityPool,
     state: &mut CollisionState,
@@ -512,6 +526,7 @@ pub fn update_colliders(
 /// return tile 0 (matching `mget`'s own bounds check).
 pub type LiveMap = [u8; super::data::MAP_W * super::data::MAP_H];
 
+#[no_panic]
 fn live_mget(live_map: &LiveMap, x: i32, y: i32) -> u8 {
     if x < 0 || y < 0 || x as usize >= super::data::MAP_W || y as usize >= super::data::MAP_H {
         return 0;
@@ -519,6 +534,7 @@ fn live_mget(live_map: &LiveMap, x: i32, y: i32) -> u8 {
     live_map[y as usize * super::data::MAP_W + x as usize]
 }
 
+#[no_panic]
 pub fn map_collision(
     live_map: &LiveMap,
     room_tile_x: i32,
@@ -535,16 +551,18 @@ pub fn map_collision(
 /// `engine/physics.lua`'s `update_physics(gm)`. `room_tile_x`/`room_tile_y`
 /// is the current room's origin in absolute map tiles (`maps.lua`'s
 /// global `map_x, map_y`).
+#[no_panic]
 pub fn update_physics(live_map: &LiveMap, room_tile_x: i32, room_tile_y: i32, e: &mut Entity) {
     if !e.collide_with_map {
         e.x += e.vx;
         e.y += e.vy;
         return;
     }
-    let radius = e
-        .collider
-        .expect("collide_with_map entity must have a collider")
-        .radius;
+    let Some(collider) = e.collider else {
+        debug_assert!(false, "collide_with_map entity must have a collider");
+        return;
+    };
+    let radius = collider.radius;
 
     let mut remainder_x = e.vx;
     let mut remainder_y = e.vy;
@@ -618,6 +636,7 @@ pub fn update_physics(live_map: &LiveMap, room_tile_x: i32, room_tile_y: i32, e:
 /// what that means (wrap in place, or switch to a different state) since
 /// PICO-8 keys animations by name/string and this project uses per-kind
 /// enums instead (see this module's own doc comment).
+#[no_panic]
 pub fn animate_tick(
     frames: &[i32],
     max_tic: u8,
@@ -637,7 +656,7 @@ pub fn animate_tick(
     let idx = (*curr_frame as usize)
         .saturating_sub(1)
         .min(frames.len().saturating_sub(1));
-    (frames[idx], just_completed)
+    (frames.get(idx).copied().unwrap_or_default(), just_completed)
 }
 
 // ── Entity ───────────────────────────────────────────────────────────
@@ -672,6 +691,7 @@ pub struct Entity {
 
 impl Entity {
     /// `new_gameobject(x, y, sp)` — no `big`/`lt`.
+    #[no_panic]
     pub const fn new(x: f32, y: f32, spr: i32) -> Self {
         Self {
             x,
@@ -692,16 +712,19 @@ impl Entity {
         }
     }
 
+    #[no_panic]
     pub const fn with_draw_mode(mut self, mode: DrawMode) -> Self {
         self.draw_mode = mode;
         self
     }
 
+    #[no_panic]
     pub const fn with_lt(mut self, lt: i32) -> Self {
         self.lt = Some(lt);
         self
     }
 
+    #[no_panic]
     pub const fn with_collider(mut self, collider: Collider) -> Self {
         self.collider = Some(collider);
         self
@@ -714,6 +737,7 @@ pub struct EntityPool {
 }
 
 impl EntityPool {
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             for i in 0..MAX_ENTITIES {
@@ -723,6 +747,7 @@ impl EntityPool {
         }
     }
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             slots: [None; MAX_ENTITIES],
@@ -731,6 +756,7 @@ impl EntityPool {
     }
 
     /// `main.lua`'s `reset()`: `all_game_objects, num_game_objects = {}, 0`.
+    #[no_panic]
     pub fn reset(&mut self) {
         self.slots = [None; MAX_ENTITIES];
         self.len = 0;
@@ -739,6 +765,7 @@ impl EntityPool {
     /// `new_gameobject`: appends and returns the new entity's index, or
     /// `None` if the pool is full (the source's Lua table grows
     /// unbounded; this is the bounded-embedded-target equivalent).
+    #[no_panic]
     pub fn spawn(&mut self, entity: Entity) -> Option<EntityIdx> {
         if self.len >= MAX_ENTITIES {
             return None;
@@ -751,22 +778,26 @@ impl EntityPool {
 
     /// The index the *next* `spawn` call would return — used to record
     /// a contiguous pool's start index right before populating it.
+    #[no_panic]
     pub fn next_index(&self) -> EntityIdx {
         self.len as EntityIdx
     }
 
+    #[no_panic]
     pub fn get(&self, idx: EntityIdx) -> Option<&Entity> {
         self.slots.get(idx as usize).and_then(|s| s.as_ref())
     }
 
+    #[no_panic]
     pub fn get_mut(&mut self, idx: EntityIdx) -> Option<&mut Entity> {
         self.slots.get_mut(idx as usize).and_then(|s| s.as_mut())
     }
 
     /// `update_all_gameobjects`'s `update_lt` half: decrements `lt`,
     /// deactivating on underflow past zero (`gm.lt < 0`).
+    #[no_panic]
     pub fn tick_lifetimes(&mut self) {
-        for slot in self.slots[..self.len].iter_mut().flatten() {
+        for slot in self.slots.iter_mut().take(self.len).flatten() {
             if slot.active
                 && let Some(lt) = slot.lt.as_mut()
             {
@@ -778,14 +809,17 @@ impl EntityPool {
         }
     }
 
+    #[no_panic]
     pub fn iter_active(&self) -> impl Iterator<Item = (EntityIdx, &Entity)> {
-        self.slots[..self.len]
+        self.slots
             .iter()
+            .take(self.len)
             .enumerate()
             .filter_map(|(i, s)| s.as_ref().filter(|e| e.active).map(|e| (i as EntityIdx, e)))
     }
 
     /// `draw_all_gameobjects`.
+    #[no_panic]
     pub fn draw_all(
         &self,
         screen: &mut impl Pico8,
@@ -802,6 +836,7 @@ impl EntityPool {
 
     /// Source `plr:post_create()` appends slash object after room objects,
     /// so render active slash objects after normal entity pass.
+    #[no_panic]
     pub fn draw_slashes(
         &self,
         screen: &mut impl Pico8,
@@ -818,12 +853,14 @@ impl EntityPool {
 }
 
 impl Default for EntityPool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 /// `create_enemy_bodyblock(enemy, size, offset_y)`.
+#[no_panic]
 pub fn create_enemy_bodyblock(
     pool: &mut EntityPool,
     parent: EntityIdx,
@@ -838,6 +875,7 @@ pub fn create_enemy_bodyblock(
 
 /// `block:update()`: `block.x, block.y = enemy.x, enemy.y + offset_y`.
 /// Call once per frame for every active body-block entity.
+#[no_panic]
 pub fn update_body_block(pool: &mut EntityPool, block_idx: EntityIdx) {
     let Some(block) = pool.get(block_idx) else {
         return;

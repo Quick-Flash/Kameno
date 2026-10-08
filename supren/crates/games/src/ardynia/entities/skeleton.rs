@@ -8,6 +8,7 @@ use crate::ardynia::entity::{Entity, HEIGHT, WIDTH, util};
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::state::ArdyniaSaveData;
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 const SKELETON_VEL_COUNT: i32 = 5;
 
@@ -34,6 +35,7 @@ const SKELETON_VEL_TABLE: [(i8, i8); SKELETON_VEL_COUNT as usize] =
     [(0, 0), (0, 1), (0, -1), (1, 0), (-1, 0)];
 
 /// ardynia:src/entities/skeleton.cpp:16 Skeleton::update
+#[no_panic]
 pub fn update(
     me: &mut Entity,
     _player: &Entity,
@@ -45,7 +47,7 @@ pub fn update(
     // deal with.
     let factor = save.current_dungeon as i16 + 1;
 
-    if frame as i16 % (30 / factor) == 0 {
+    if frame as i16 % (30 / factor.max(1)).max(1) == 0 {
         me.mirror = 1 - me.mirror;
     }
 

@@ -36,6 +36,7 @@
 //! skip if it never fires.
 
 use core::f32::consts::PI;
+use supren_no_panic::no_panic;
 
 use crate::rng::XorShift64;
 
@@ -82,6 +83,7 @@ pub struct BossTransition {
 /// a plain `Golem` (as opposed to `GolemBoss`) never triggers the
 /// aggro/lock/music sequence (`Mob.boss` gates all of it in
 /// `golem_update`, matching `if s.boss then ... end`).
+#[no_panic]
 pub fn golem_new(x: f32, y: f32) -> Mob {
     let mut m = Mob::new(MobKind::Golem, x, y);
     m.health = 400;
@@ -99,6 +101,7 @@ pub fn golem_new(x: f32, y: f32) -> Mob {
 
 /// balmung.lua:1835-1839 `GolemBoss(x,y)` — `Golem(x,y)` with
 /// `boss=true`, enabling the aggro/lock/music sequence.
+#[no_panic]
 pub fn golem_boss_new(x: f32, y: f32) -> Mob {
     let mut m = golem_new(x, y);
     m.kind = MobKind::GolemBoss;
@@ -108,6 +111,7 @@ pub fn golem_boss_new(x: f32, y: f32) -> Mob {
 
 /// balmung.lua:1681-1787 `Golem.Update` (shared by `GolemBoss`).
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn golem_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -248,6 +252,7 @@ pub fn golem_update(
 /// `HitEffect` spawn are now [`golem_update`], called once per frame.
 /// See `curse_draw`'s doc comment (`effect.rs`) for why this split
 /// exists project-wide.
+#[no_panic]
 pub fn golem_draw(
     m: &Mob,
     tic: &mut impl Tic80,
@@ -258,7 +263,7 @@ pub fn golem_draw(
 ) {
     if m.health > 0 {
         cam.sprc(tic, 332, m.x - 8.0, m.y - 2.0, 0, 1, 0, 0, 2, 1);
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -296,7 +301,7 @@ pub fn golem_draw(
             );
         }
     } else if m.state_timer >= 0 {
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -319,6 +324,7 @@ pub fn golem_draw(
 // ── ArcherBoss support effects ──────────────────────────────────────
 
 /// balmung.lua:1841-1850 `Leaf(x,y)`.
+#[no_panic]
 pub fn leaf_new(x: f32, y: f32, rng: &mut XorShift64) -> Effect {
     let mut e = Effect::new(EffectKind::Leaf, x, y, 10);
     e.dx = (rng.float01() - 0.5) * 0.2;
@@ -330,12 +336,14 @@ pub fn leaf_new(x: f32, y: f32, rng: &mut XorShift64) -> Effect {
 /// itself is [`leaf_update`], called once per frame from
 /// `GameSession::update_effects`. See `curse_draw`'s doc comment
 /// (`effect.rs`) for why this split exists.
+#[no_panic]
 pub fn leaf_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     tic.pix((e.x - cam.x) as i32, (e.y - cam.y) as i32, 5);
 }
 
 /// balmung.lua:1845-1848 `Leaf.Draw`'s drift, hoisted out so it only
 /// ever runs once per frame.
+#[no_panic]
 pub fn leaf_update(e: &mut Effect) {
     e.x += e.dx;
     e.y += e.dy;
@@ -345,10 +353,12 @@ pub fn leaf_update(e: &mut Effect) {
 /// `Crosshair` (balmung.lua:1852-1860, not yet spawned by anything
 /// ported), just drawn at the player's current position instead of its
 /// own `x`/`y` (which stay `0, 0`).
+#[no_panic]
 pub fn player_crosshair_new() -> Effect {
     Effect::new(EffectKind::PlayerCrosshair, 0.0, 0.0, 10)
 }
 
+#[no_panic]
 pub fn player_crosshair_draw(
     e: &Effect,
     tic: &mut impl Tic80,
@@ -362,10 +372,12 @@ pub fn player_crosshair_draw(
 }
 
 /// balmung.lua:1872-1879 `RisingArrow(x,y)`.
+#[no_panic]
 pub fn rising_arrow_new(x: f32, y: f32) -> Effect {
     Effect::new(EffectKind::RisingArrow, x, y, 60)
 }
 
+#[no_panic]
 pub fn rising_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     cam.sprc(
         tic,
@@ -383,6 +395,7 @@ pub fn rising_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
 
 /// balmung.lua:1881-1897 `FallingArrow(x,y)`. Spawns a `Blast` on its
 /// last frame (`life==1`).
+#[no_panic]
 pub fn falling_arrow_new(x: f32, y: f32) -> Effect {
     Effect::new(EffectKind::FallingArrow, x, y, 70)
 }
@@ -391,6 +404,7 @@ pub fn falling_arrow_new(x: f32, y: f32) -> Effect {
 /// spawn half is [`falling_arrow_update`], called once per frame from
 /// `GameSession::update_effects`. See `curse_draw`'s doc comment
 /// (`effect.rs`) for why this split exists.
+#[no_panic]
 pub fn falling_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     let warn = ((e.life / 2) % 2 == 1 && e.life < 20) || (e.life >= 20 && (e.life / 3) % 3 == 1);
     if warn {
@@ -413,6 +427,7 @@ pub fn falling_arrow_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
 /// balmung.lua:1881-1897 `FallingArrow.Draw`'s spawn half — spawns a
 /// `Blast` on its last frame (`life==1`). Hoisted out so it only ever
 /// fires once per frame.
+#[no_panic]
 pub fn falling_arrow_update(e: &Effect, tic: &mut impl Tic80) -> Option<Projectile> {
     if e.life == 1 {
         let mut b = blast_new(e.x, e.y);
@@ -425,6 +440,7 @@ pub fn falling_arrow_update(e: &Effect, tic: &mut impl Tic80) -> Option<Projecti
 
 /// balmung.lua:1899-1912 `ArrowBarrage()` — spawns `FallingArrow`s at
 /// (or near) the player's position periodically.
+#[no_panic]
 pub fn arrow_barrage_new() -> Effect {
     Effect::new(EffectKind::ArrowBarrage, 0.0, 0.0, 240)
 }
@@ -434,6 +450,7 @@ pub fn arrow_barrage_new() -> Effect {
 /// `*_update` pairs there's no pixel-only counterpart: the whole thing
 /// is a side effect, called once per frame from
 /// `GameSession::update_effects`, never from `draw_effects`.
+#[no_panic]
 pub fn arrow_barrage_update(
     e: &Effect,
     player_x: f32,
@@ -457,6 +474,7 @@ pub fn arrow_barrage_update(
 /// balmung.lua:1914-1928 `ArcherBoss(x,y)`'s own-field setup.
 /// `player_attack_power` is the player's `attackpower` stat
 /// (`Player`/phase 6), which sets this boss's scaling health.
+#[no_panic]
 pub fn archer_boss_new(x: f32, y: f32, player_attack_power: i32) -> Mob {
     let mut m = Mob::new(MobKind::ArcherBoss, x, y);
     m.health = 250 + player_attack_power * 15;
@@ -479,6 +497,7 @@ pub fn archer_boss_new(x: f32, y: f32, player_attack_power: i32) -> Mob {
 // every iteration. See docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 pub fn archer_boss_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -588,13 +607,14 @@ pub fn archer_boss_update(
 /// function is now [`archer_boss_update`], called once per frame — see
 /// `curse_draw`'s doc comment (`effect.rs`) for why this split exists
 /// project-wide.
+#[no_panic]
 pub fn archer_boss_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     if m.state == STATE_WALK && super::data::is_grass(m.current_tile(tic) as u8) {
         return;
     }
     cam.sprc(tic, 321, m.x - 4.0, m.y - 3.0, 0, 1, 0, 0, 1, 1);
     if m.health > 0 {
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -622,6 +642,7 @@ pub fn archer_boss_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64)
 /// visual (draws a bolt lerping from `(x,y)` to `(x2,y2)` as it winds
 /// up). Reuses `dx`/`dy` to hold the *absolute* `x2,y2` (see
 /// `EffectKind::LerpProj`'s doc comment).
+#[no_panic]
 pub fn lerp_proj_new(x: f32, y: f32, x2: f32, y2: f32) -> Effect {
     let mut e = Effect::new(EffectKind::LerpProj, x, y, 55);
     e.dx = x2;
@@ -630,6 +651,7 @@ pub fn lerp_proj_new(x: f32, y: f32, x2: f32, y2: f32) -> Effect {
 }
 
 /// balmung.lua:2040-2046 `LerpProj.Draw`.
+#[no_panic]
 pub fn lerp_proj_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     if frame.is_multiple_of(2) {
         let d = 1.0 - e.life as f32 / 40.0;
@@ -672,6 +694,7 @@ pub fn lerp_proj_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera, frame: u64
 /// aggro trigger like every other boss's room lock — so the caller
 /// (phase 7) must apply that lock the moment this mob is spawned, not
 /// wait for a `BossTransition::aggro` that will never come for this one.
+#[no_panic]
 pub fn arcane_boss_new(player_attack_power: i32) -> Mob {
     let mut m = Mob::new(MobKind::ArcaneBoss, 45.0 * 8.0, 14.0 * 8.0);
     m.maxhealth = 300 + player_attack_power * 10;
@@ -705,6 +728,7 @@ pub const ARCANE_BOSS_ROOM: RoomRect = (50, 10, 70, 20);
 // Same reasoning as `archer_boss_update`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 pub fn arcane_boss_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -824,10 +848,11 @@ pub fn arcane_boss_update(
 /// periodic death-throes `Hit`-particle spawn is now
 /// [`arcane_boss_update`], called once per frame. See `curse_draw`'s
 /// doc comment (`effect.rs`) for why this split exists project-wide.
+#[no_panic]
 pub fn arcane_boss_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     if m.health > 0 {
         cam.sprc(tic, 332, m.x - 8.0, m.y - 2.0, 0, 1, 0, 0, 2, 1);
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -879,6 +904,7 @@ pub fn arcane_boss_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64)
 /// every other boss, on death `siegfried_update` sets
 /// `BossTransition::end_game` instead of a `music(2)` victory track —
 /// ported exactly (see `siegfried_update`).
+#[no_panic]
 pub fn siegfried_new(x: f32, y: f32, player_attack_power: i32) -> Mob {
     let mut m = Mob::new(MobKind::Siegfried, x, y);
     m.health = 300 + player_attack_power * 30;
@@ -898,6 +924,7 @@ pub fn siegfried_new(x: f32, y: f32, player_attack_power: i32) -> Mob {
 /// `"Sigfried"` (not `"Siegfried"`) is a typo in the source, preserved
 /// verbatim per this project's fidelity rules.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn siegfried_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -958,10 +985,10 @@ pub fn siegfried_update(
                     for i in -2..=2i32 {
                         let aa = i.abs();
                         let mut att = projectile_dir(
-                            m.x + (2 - 2 * aa) as f32 * util::COS[m.dir as usize]
-                                - 3.0 * i as f32 * util::SIN[m.dir as usize],
-                            m.y + (2 - 2 * aa) as f32 * util::SIN[m.dir as usize]
-                                + 3.0 * i as f32 * util::COS[m.dir as usize],
+                            m.x + (2 - 2 * aa) as f32 * util::COS[m.dir as usize & 7]
+                                - 3.0 * i as f32 * util::SIN[m.dir as usize & 7],
+                            m.y + (2 - 2 * aa) as f32 * util::SIN[m.dir as usize & 7]
+                                + 3.0 * i as f32 * util::COS[m.dir as usize & 7],
                             m.dir,
                             1.0 - aa as f32 * 0.2,
                         );
@@ -1024,11 +1051,12 @@ pub fn siegfried_update(
 }
 
 /// balmung.lua:2298-2322 `Siegfried.Draw`.
+#[no_panic]
 pub fn siegfried_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     let st = m.state_timer;
     cam.sprc(tic, 321, m.x - 4.0, m.y - 3.0, 0, 1, 0, 0, 1, 1);
     if m.health > 0 {
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -1040,7 +1068,7 @@ pub fn siegfried_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
         cam.sprc(tic, sp, m.x - 4.0, m.y - 6.0, 0, 1, flip, 0, 1, 1);
         if m.state == STATE_ATTACK {
             if m.attackid == 0 {
-                let sd = util::add_angles(m.dir as i32, (st - 50).clamp(-3, 3)) as usize;
+                let sd = util::add_angles(m.dir as i32, (st - 50).clamp(-3, 3)) as usize & 7;
                 cam.spr45c(
                     tic,
                     453,

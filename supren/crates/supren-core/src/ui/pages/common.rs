@@ -97,7 +97,6 @@ pub(super) const LEFT_X: i32 = 14;
 const TRANSITION_MS: u64 = 650;
 const TRANSITION_US: u64 = TRANSITION_MS * 1000;
 pub(super) const BYTES_PER_PX: i32 = 2;
-pub(super) const ROW_STRIDE: i32 = DISPLAY_WIDTH * BYTES_PER_PX;
 // Margin around each item's baseline the background gets redrawn/text gets
 // drawn within — needs to cover the tallest glyph's ascent/descent
 // (`FONT_LARGE` is 20px tall) plus how far an item can move between this
@@ -451,16 +450,11 @@ pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
     if clamped_y0 >= clamped_y1 {
         return;
     }
-    let stride = display.width_px() * BYTES_PER_PX as usize;
     let tables = BlendTables::build(tint, alpha_pct);
-    let buf = display.as_mut_rgb565_bytes();
-    let row_len = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
-    for y in clamped_y0..clamped_y1 {
-        let row_off = (y - window_y0) as usize * stride;
-        let Some(row) = buf.get_mut(row_off..row_off + row_len) else {
-            return;
-        };
-        for pixel in row.as_chunks_mut::<{ BYTES_PER_PX as usize }>().0 {
+    let first = (clamped_y0 - window_y0) as usize;
+    let last = (clamped_y1 - window_y0) as usize;
+    for row in display.pixel_rows().iter_mut().take(last).skip(first) {
+        for pixel in row {
             *pixel = tables.blend_pixel(u16::from_be_bytes(*pixel)).to_be_bytes();
         }
     }
@@ -502,44 +496,31 @@ pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
     window_y0: i32,
     window_height: i32,
 ) {
-    let dst_stride = display.width_px() * BYTES_PER_PX as usize;
-    let row_len = DISPLAY_WIDTH as usize * BYTES_PER_PX as usize;
-    let dst = display.as_mut_rgb565_bytes();
-
     let clip_y0 = window_y0.max(0);
     let clip_y1 = (window_y0 + window_height).min(DISPLAY_HEIGHT);
     if clip_y0 >= clip_y1 {
         return;
     }
 
-    // Same contiguous-run optimization as the non-windowed blit: source and
-    // destination rows are adjacent with no gaps, so the whole `[clip_y0,
-    // clip_y1)` band is one `copy_from_slice` instead of one per row.
-    // `clip_y0 - window_y0` accounts for a window clipped at the top
-    // (real strip calls never actually clip, but this keeps the fast
-    // path correct for any window shape).
-    if dst_stride == row_len {
-        let src_off = (clip_y0 * ROW_STRIDE) as usize;
-        let dst_off = (clip_y0 - window_y0) as usize * dst_stride;
-        let len = (clip_y1 - clip_y0) as usize * row_len;
-        if let (Some(dst), Some(src)) = (
-            dst.get_mut(dst_off..dst_off + len),
-            BACKGROUND.get(src_off..src_off + len),
-        ) {
-            dst.copy_from_slice(src);
-        }
-    } else {
-        for global_y in clip_y0..clip_y1 {
-            let local_y = global_y - window_y0;
-            let src_off = (global_y * ROW_STRIDE) as usize;
-            let dst_off = local_y as usize * dst_stride;
-            if let (Some(dst), Some(src)) = (
-                dst.get_mut(dst_off..dst_off + row_len),
-                BACKGROUND.get(src_off..src_off + row_len),
-            ) {
-                dst.copy_from_slice(src);
-            }
-        }
+    // Source and destination rows are adjacent with no gaps, so the whole
+    // `[clip_y0, clip_y1)` band is one `copy_from_slice` instead of one per
+    // row. `clip_y0 - window_y0` accounts for a window clipped at the top
+    // (real strip calls never actually clip, but this keeps the copy
+    // correct for any window shape). Rows the buffer or image lack are skipped.
+    let src = BACKGROUND
+        .as_chunks::<{ BYTES_PER_PX as usize }>()
+        .0
+        .as_chunks::<{ DISPLAY_WIDTH as usize }>()
+        .0
+        .get(clip_y0 as usize..clip_y1 as usize)
+        .unwrap_or_default();
+    let dst = display
+        .pixel_rows()
+        .get_mut((clip_y0 - window_y0) as usize..)
+        .unwrap_or_default();
+    let len = src.len().min(dst.len());
+    if let (Some(dst), Some(src)) = (dst.get_mut(..len), src.get(..len)) {
+        dst.copy_from_slice(src);
     }
 }
 

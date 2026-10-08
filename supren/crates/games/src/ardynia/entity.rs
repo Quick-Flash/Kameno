@@ -20,6 +20,7 @@
 //! ardynia:src/entityTemplates.h
 
 use super::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// Arduboy's native screen size — ardynia:src/direction.h (WIDTH/HEIGHT
 /// come from Arduboy2, not a project header, but every room/entity
@@ -46,6 +47,7 @@ pub const MIRROR_VERTICAL: MirrorMode = 2;
 /// ardynia:src/util.h ardynia:src/util.cpp
 pub mod util {
     use super::{HEIGHT, WIDTH};
+    use supren_no_panic::no_panic;
 
     /// ardynia:src/util.cpp:4 Util::clamp
     ///
@@ -53,11 +55,13 @@ pub mod util {
     /// maxVal) -> uint8_t` — callers that pass a wider (`i16`) value
     /// get it implicitly narrowed to `i8` first (two's-complement
     /// truncation), same as `val as i8` here.
+    #[no_panic]
     pub fn clamp(val: i8, min_val: i8, max_val: i8) -> u8 {
         val.max(min_val).min(max_val) as u8
     }
 
     /// ardynia:src/util.cpp:8 Util::isOffScreen
+    #[no_panic]
     pub fn is_off_screen(x: i16, y: i8, margin: u8) -> bool {
         x < 0 || y < 0 || x + margin as i16 >= WIDTH - 16 || y as i16 + margin as i16 >= HEIGHT
     }
@@ -106,6 +110,7 @@ impl EntityKind {
     /// `entityType & ENTITY_MASK` decode — `None` for a raw byte outside
     /// the 25 real entity types (e.g. `UNSET`/`PLAYER`/`ITEM_DROP`, or a
     /// corrupt value).
+    #[no_panic]
     pub fn from_raw(raw: EntityType) -> Option<EntityKind> {
         use EntityKind::*;
         Some(match raw & entity_types::ENTITY_MASK {
@@ -138,6 +143,7 @@ impl EntityKind {
         })
     }
 
+    #[no_panic]
     pub fn template(self) -> &'static EntityTemplate {
         &ENTITY_TEMPLATES[self as usize]
     }
@@ -161,6 +167,7 @@ pub struct EntityTemplate {
     pub tiles: Option<&'static [u8]>,
 }
 
+#[no_panic]
 const fn t(
     width: u8,
     height: u8,
@@ -387,6 +394,7 @@ pub struct Entity {
 
 impl Default for Entity {
     /// ardynia:entity.h:62 Entity()
+    #[no_panic]
     fn default() -> Self {
         Entity {
             kind: entity_types::UNSET,
@@ -415,6 +423,7 @@ impl Default for Entity {
 
 impl Entity {
     /// ardynia:entity.h:12 determineDirection
+    #[no_panic]
     fn determine_direction(px: i16, py: i8, x: i16, y: i8, prev_dir: Direction) -> Direction {
         if px == x && py == y {
             return prev_dir;
@@ -438,6 +447,7 @@ impl Entity {
     /// overworld→dungeon) rather than stepping from where it was.
     ///
     /// ardynia:entity.h:92 moveTo
+    #[no_panic]
     pub fn move_to(&mut self, new_x: i16, new_y: i8, reset_prev: bool) {
         if reset_prev {
             self.prev_x = new_x;
@@ -459,6 +469,7 @@ impl Entity {
     /// C++'s implicit int promotion for `uint8_t - uint8_t`) rather than
     /// `u8` subtraction, which would panic on overflow if `width`/
     /// `height` ever exceeds `max_x`/`max_y`.
+    #[no_panic]
     pub fn stay_inside(&mut self, min_x: u8, max_x: u8, min_y: u8, max_y: u8) {
         self.x = util::clamp(
             self.x as i8,
@@ -473,17 +484,20 @@ impl Entity {
     }
 
     /// ardynia:entity.h:112 isOffScreen
+    #[no_panic]
     pub fn is_off_screen(&self) -> bool {
         self.x < 0 || self.y < 0 || self.x >= WIDTH - 16 || self.y as i16 >= HEIGHT
     }
 
     /// ardynia:entity.h:116 undoMove
+    #[no_panic]
     pub fn undo_move(&mut self) {
         self.x = self.prev_x;
         self.y = self.prev_y;
     }
 
     /// ardynia:entity.cpp:43 overlaps
+    #[no_panic]
     pub fn overlaps(&self, other: &Entity) -> bool {
         !(other.x >= self.x + self.width as i16
             || other.x + other.width as i16 <= self.x
@@ -492,6 +506,7 @@ impl Entity {
     }
 
     /// ardynia:entity.cpp:52 bounceBack
+    #[no_panic]
     pub fn bounce_back(&mut self, bounce_away_from_a: &Entity, bounce_away_from_b: &Entity) {
         let acx = bounce_away_from_a.x as i8 + (bounce_away_from_a.width / 2) as i8;
         let acy = bounce_away_from_a.y + (bounce_away_from_a.height / 2) as i8;
@@ -535,6 +550,7 @@ impl Entity {
 
     /// Fakes a spin animation via mirror-flipping (no dedicated spin
     /// art) — used by `Boomerang`. ardynia:entity.cpp:75 rotateViaMirror
+    #[no_panic]
     pub fn rotate_via_mirror(&mut self, frame: u8) {
         self.mirror = if frame > 49 {
             MIRROR_HORIZONTAL | MIRROR_VERTICAL
@@ -552,6 +568,7 @@ impl Entity {
     }
 
     /// ardynia:entity.cpp:19 moveTowardsOtherEntity
+    #[no_panic]
     pub fn move_towards_other_entity(&mut self, other: &Entity, amount: u8) {
         let ox = other.x;
         let oy = other.y;

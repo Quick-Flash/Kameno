@@ -23,6 +23,7 @@ pub const BOARD_WIDTH: usize = 10;
 pub const BOARD_HEIGHT: usize = 20;
 
 pub use crate::color::Color;
+use supren_no_panic::no_panic;
 
 // Tetromino struct
 #[derive(Clone, Copy)]
@@ -122,6 +123,7 @@ pub use crate::rng::RandomGenerator;
 use crate::color::color_from_index;
 
 impl<R: RandomGenerator> Tetris<R> {
+    #[no_panic]
     pub fn new(mut rng: R) -> Self {
         let first = TETROMINOS[rng.bounded(7)];
         let next = TETROMINOS[rng.bounded(7)];
@@ -149,6 +151,7 @@ impl<R: RandomGenerator> Tetris<R> {
     /// palette follow it) with `garbage_rows` of random-colored garbage
     /// pre-filled at the bottom. Each garbage row keeps at least one gap, so
     /// nothing clears for free.
+    #[no_panic]
     pub fn with_options(rng: R, start_level: u8, garbage_rows: u8) -> Self {
         let mut game = Self::new(rng);
         game.start_level = start_level.min(29);
@@ -164,6 +167,7 @@ impl<R: RandomGenerator> Tetris<R> {
         game
     }
 
+    #[no_panic]
     pub fn is_game_over(&self) -> bool {
         self.game_over
     }
@@ -171,21 +175,25 @@ impl<R: RandomGenerator> Tetris<R> {
     /// Current level — the starting level plus one per 10 lines cleared,
     /// capped so the speed table (and score multiplier) stops growing at 29
     /// like the NES original.
+    #[no_panic]
     pub fn level(&self) -> u32 {
         (self.start_level as u32 + self.lines / 10).min(29)
     }
 
     /// Bitmask of rows currently held in the line-clear phase.
+    #[no_panic]
     pub fn clearing_rows(&self) -> u32 {
         self.clearing
     }
 
+    #[no_panic]
     pub fn is_clearing(&self) -> bool {
         self.clearing != 0
     }
 
     /// Rows the current piece can still fall before it would lock — the
     /// ghost-piece offset. 0 while resting, clearing, or game over.
+    #[no_panic]
     pub fn drop_distance(&self) -> i8 {
         if self.game_over || self.is_clearing() {
             return 0;
@@ -201,10 +209,12 @@ impl<R: RandomGenerator> Tetris<R> {
     }
 
     // Control functions
+    #[no_panic]
     pub fn move_left(&mut self) -> bool {
         self.try_move((-1, 0))
     }
 
+    #[no_panic]
     pub fn move_right(&mut self) -> bool {
         self.try_move((1, 0))
     }
@@ -213,6 +223,7 @@ impl<R: RandomGenerator> Tetris<R> {
     /// returns true if it locked. Every locked piece scores `level + 1`, so
     /// the score keeps moving between line clears and moves faster at higher
     /// levels.
+    #[no_panic]
     pub fn move_down(&mut self) -> bool {
         if self.game_over || self.is_clearing() {
             return false;
@@ -233,6 +244,7 @@ impl<R: RandomGenerator> Tetris<R> {
     /// Player-initiated drop: like `move_down`, but each row dropped under
     /// player control scores an extra `level + 1` — dropping faster is worth
     /// more, and more so at higher levels.
+    #[no_panic]
     pub fn soft_drop(&mut self) -> bool {
         if self.game_over || self.is_clearing() {
             return false;
@@ -252,6 +264,7 @@ impl<R: RandomGenerator> Tetris<R> {
     /// visual orientations, so `cw` is ignored for them — they just toggle,
     /// like the NES — but J/L/T honor `cw` for real independent CW/CCW
     /// rotation.
+    #[no_panic]
     pub fn rotate(&mut self, cw: bool) -> bool {
         if self.game_over || self.is_clearing() {
             return false;
@@ -282,6 +295,7 @@ impl<R: RandomGenerator> Tetris<R> {
     /// Collapses the rows marked by the line-clear phase, applies NES scoring
     /// (base × (level + 1), using the level *before* these lines count), and
     /// spawns the next piece. No-op unless `is_clearing`.
+    #[no_panic]
     pub fn finish_clear(&mut self) {
         if self.clearing == 0 {
             return;
@@ -290,8 +304,9 @@ impl<R: RandomGenerator> Tetris<R> {
         let mut cleared = 0u32;
         for y in 0..BOARD_HEIGHT {
             if self.clearing & (1 << y) != 0 {
-                for yy in (1..=y).rev() {
-                    self.board[yy] = self.board[yy - 1];
+                // Shift rows 0..y down one, then clear the top row.
+                if let Some(rows) = self.board.get_mut(..=y) {
+                    rows.copy_within(..y, 1);
                 }
                 self.board[0] = [None; BOARD_WIDTH];
                 cleared += 1;
@@ -303,6 +318,7 @@ impl<R: RandomGenerator> Tetris<R> {
         self.spawn_new_piece();
     }
 
+    #[no_panic]
     fn try_move(&mut self, delta: (i8, i8)) -> bool {
         if self.game_over || self.is_clearing() {
             return false;
@@ -316,6 +332,7 @@ impl<R: RandomGenerator> Tetris<R> {
         }
     }
 
+    #[no_panic]
     fn can_place(&self, piece: &[(u8, u8); 4], pos: (i8, i8)) -> bool {
         for &(dx, dy) in piece {
             let x = pos.0 + dx as i8;
@@ -333,6 +350,7 @@ impl<R: RandomGenerator> Tetris<R> {
 
     /// Locks the current piece into the board and marks any completed rows
     /// for the line-clear phase (they collapse later, in `finish_clear`).
+    #[no_panic]
     fn lock_piece(&mut self) {
         if self.game_over {
             return;
@@ -340,7 +358,9 @@ impl<R: RandomGenerator> Tetris<R> {
         for &(dx, dy) in &self.current_piece.shape {
             let x = (self.piece_pos.0 + dx as i8) as usize;
             let y = (self.piece_pos.1 + dy as i8) as usize;
-            self.board[y][x] = Some(self.current_piece.color);
+            if let Some(cell) = self.board.get_mut(y).and_then(|row| row.get_mut(x)) {
+                *cell = Some(self.current_piece.color);
+            }
         }
         for y in 0..BOARD_HEIGHT {
             if self.board[y].iter().all(|&cell| cell.is_some()) {
@@ -350,6 +370,7 @@ impl<R: RandomGenerator> Tetris<R> {
     }
 
     /// Promotes the previewed piece to current and draws a new preview.
+    #[no_panic]
     fn spawn_new_piece(&mut self) {
         if self.game_over {
             return;

@@ -15,6 +15,7 @@
 
 use crate::pico8::Pico8;
 use crate::scores::{HighScores, ScoreEntry};
+use supren_no_panic::no_panic;
 
 use super::movement::print_centered;
 
@@ -32,6 +33,7 @@ pub enum TitleMenuItem {
 pub const TITLE_MENU_MAX_ITEMS: usize = 5;
 
 /// Build the current item list. Returns the items and the count (always all five).
+#[no_panic]
 pub fn title_menu_items() -> ([TitleMenuItem; TITLE_MENU_MAX_ITEMS], usize) {
     (
         [
@@ -49,12 +51,14 @@ pub fn title_menu_items() -> ([TitleMenuItem; TITLE_MENU_MAX_ITEMS], usize) {
 /// `str`. No heap, no `heapless` — `drawing.rs` stays usable in host tests
 /// without the `render` feature, so this follows the same manual fixed
 /// buffer pattern as `draw_prompt`.
+#[no_panic]
 fn menu_row(buf: &mut [u8; 24], is_selected: bool) -> &mut [u8] {
     buf[0] = if is_selected { b'>' } else { b' ' };
     buf[1] = b' ';
     buf
 }
 
+#[no_panic]
 fn write_label(buf: &mut [u8; 24], label: &[u8]) -> usize {
     let n = label.len().min(buf.len() - 2);
     buf[2..2 + n].copy_from_slice(&label[..n]);
@@ -63,6 +67,7 @@ fn write_label(buf: &mut [u8; 24], label: &[u8]) -> usize {
 
 /// Draw the title menu (item list, or the high-score table). Called after
 /// the title screen's own background art.
+#[no_panic]
 pub fn draw_title_menu(
     p8: &mut dyn Pico8,
     selected: usize,
@@ -104,6 +109,7 @@ pub fn draw_title_menu(
 }
 
 /// Format a `u32` into `buf`, right-aligned, returning the written slice.
+#[no_panic]
 fn format_number(n: u32, buf: &mut [u8; 6]) -> usize {
     if n == 0 {
         buf[0] = b'0';
@@ -123,6 +129,7 @@ fn format_number(n: u32, buf: &mut [u8; 6]) -> usize {
     len
 }
 
+#[no_panic]
 fn draw_score_row(p8: &mut dyn Pico8, rank: usize, entry: &ScoreEntry, y: i32) {
     let mut buf = [0u8; 24];
     let mut pos = 0;
@@ -148,6 +155,7 @@ fn draw_score_row(p8: &mut dyn Pico8, rank: usize, entry: &ScoreEntry, y: i32) {
     }
 }
 
+#[no_panic]
 fn draw_high_scores(p8: &mut dyn Pico8, scores: &HighScores) {
     p8.rectfill(0, 0, 127, 127, 0);
     print_centered(p8, "high scores", 64, 4, 7);

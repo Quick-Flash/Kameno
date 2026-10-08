@@ -20,6 +20,7 @@ use crate::plugin::IncrementalRedraw;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;
+use supren_no_panic::no_panic;
 
 /// Largest supported grid, bounding the ring buffer. Must cover every
 /// [`options::SnakeSize`] preset.
@@ -48,6 +49,7 @@ pub enum Direction {
 }
 
 impl Direction {
+    #[no_panic]
     fn delta(self) -> (i8, i8) {
         match self {
             Self::Up => (0, -1),
@@ -57,6 +59,7 @@ impl Direction {
         }
     }
 
+    #[no_panic]
     fn opposite(self) -> Self {
         match self {
             Self::Up => Self::Down,
@@ -98,12 +101,14 @@ pub struct Snake {
 
 impl Snake {
     /// A default walled game — used by tests and as the base for sized games.
+    #[no_panic]
     pub fn new(now_ms: u64) -> Self {
         Self::with_size(now_ms, 12, 16, false)
     }
 
     /// A game on a `width × height` grid (clamped to the ring-buffer max).
     /// `wrap` selects wrap-around edges instead of deadly walls.
+    #[no_panic]
     pub fn with_size(now_ms: u64, width: i8, height: i8, wrap: bool) -> Self {
         let width = width.clamp(6, MAX_W);
         let height = height.clamp(8, MAX_H);
@@ -135,26 +140,32 @@ impl Snake {
         snake
     }
 
+    #[no_panic]
     pub fn width(&self) -> i8 {
         self.width
     }
+    #[no_panic]
     pub fn height(&self) -> i8 {
         self.height
     }
     /// Current heading — for drawing the head's eyes.
+    #[no_panic]
     pub fn direction(&self) -> Direction {
         self.dir
     }
 
     /// Segment position by age: 0 = head, `len - 1` = tail.
+    #[no_panic]
     pub fn segment(&self, i: usize) -> (i8, i8) {
         self.body[(self.head + MAX_LEN - i) % MAX_LEN]
     }
 
+    #[no_panic]
     fn occupies(&self, cell: (i8, i8), segments: usize) -> bool {
         (0..segments).any(|i| self.segment(i) == cell)
     }
 
+    #[no_panic]
     fn spawn_food(&mut self) {
         // Rejection-sample a free cell; the board has free cells whenever
         // the game isn't already won.
@@ -172,25 +183,30 @@ impl Snake {
 
     /// Queues a heading change for the next step. Reversals are rejected at
     /// application time, so two quick taps can't fold the snake onto itself.
+    #[no_panic]
     pub fn set_direction(&mut self, d: Direction) {
         self.queued_dir = Some(d);
     }
 
     /// Monotonic change counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.stamp
     }
 
     /// Current speed tier (grows every `FOODS_PER_TIER` foods).
+    #[no_panic]
     pub fn speed_tier(&self) -> u32 {
         self.foods / FOODS_PER_TIER
     }
 
+    #[no_panic]
     fn step_interval(&self) -> u64 {
         (BASE_STEP_MS - (self.foods as u64 * STEP_DECREASE_MS).min(BASE_STEP_MS - MIN_STEP_MS))
             .max(MIN_STEP_MS)
     }
 
+    #[no_panic]
     fn step(&mut self) {
         if let Some(d) = self.queued_dir.take()
             && d != self.dir.opposite()
@@ -208,8 +224,8 @@ impl Snake {
         if off {
             if self.wrap {
                 // Wrap around: re-enter from the opposite edge.
-                new_head.0 = new_head.0.rem_euclid(self.width);
-                new_head.1 = new_head.1.rem_euclid(self.height);
+                new_head.0 = new_head.0.rem_euclid(self.width.max(1));
+                new_head.1 = new_head.1.rem_euclid(self.height.max(1));
             } else {
                 self.game_over = true;
                 return;
@@ -241,6 +257,7 @@ impl Snake {
 
     /// Advances time: one step per interval; long gaps (pause menus) resync
     /// instead of bursting. Returns whether the state changed.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> bool {
         if self.game_over {
             return false;
@@ -261,6 +278,7 @@ impl Snake {
     }
 
     /// Returns the final result exactly once after the game ends.
+    #[no_panic]
     pub fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         if !self.game_over || self.score_reported {
             return None;

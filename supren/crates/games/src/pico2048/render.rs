@@ -7,6 +7,7 @@
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_rnd, p8_sin};
 use crate::scores::HighScores;
+use supren_no_panic::no_panic;
 
 use super::data;
 use super::game::{GameState, Pico2048Game};
@@ -15,6 +16,7 @@ const TW: i32 = 27;
 const OFS: i32 = -16;
 const ANIM_FRAMES: f32 = 6.0;
 
+#[no_panic]
 fn sprite_for(value: u16) -> Option<(i32, i32, i32)> {
     Some(match value {
         2 => (67, 24, 32),
@@ -33,10 +35,12 @@ fn sprite_for(value: u16) -> Option<(i32, i32, i32)> {
     })
 }
 
+#[no_panic]
 fn tween(a: f32, b: f32, t: u32) -> i32 {
     (a + (b - a) * (t as f32 / ANIM_FRAMES).min(1.0)) as i32
 }
 
+#[no_panic]
 pub fn draw(game: &mut Pico2048Game, screen: &mut impl Pico8) {
     screen.rectfill(0, 0, 127, 127, 0);
     match game.state {
@@ -45,6 +49,7 @@ pub fn draw(game: &mut Pico2048Game, screen: &mut impl Pico8) {
     }
 }
 
+#[no_panic]
 pub fn draw_title(game: &Pico2048Game, screen: &mut impl Pico8) {
     let time = game.clock as f32 / 60.0;
     for (sx, dx, delta) in [(24, 10, 0.0), (0, 37, -0.1), (48, 64, -0.2), (72, 91, -0.3)] {
@@ -65,6 +70,7 @@ pub fn draw_title(game: &Pico2048Game, screen: &mut impl Pico8) {
     print_number(screen, game.high_score, 39, 120, 5);
 }
 
+#[no_panic]
 pub fn draw_game(game: &mut Pico2048Game, screen: &mut impl Pico8) {
     if game.frozen {
         if game.frame % 8 > 3 {
@@ -164,6 +170,7 @@ pub fn draw_game(game: &mut Pico2048Game, screen: &mut impl Pico8) {
     screen.camera(0, 0);
 }
 
+#[no_panic]
 fn rounded_rect(screen: &mut impl Pico8, x0: i32, y0: i32, x1: i32, y1: i32, color: i32) {
     screen.rect(x0 + 2, y0, x1 - 2, y0, color);
     screen.rect(x0 + 2, y1, x1 - 2, y1, color);
@@ -175,6 +182,7 @@ fn rounded_rect(screen: &mut impl Pico8, x0: i32, y0: i32, x1: i32, y1: i32, col
     screen.pset(x1 - 1, y1 - 1, color);
 }
 
+#[no_panic]
 pub fn draw_settings_menu(screen: &mut impl Pico8, selection: u8, music_on: bool, sfx_on: bool) {
     screen.rectfill(14, 28, 113, 99, 0);
     screen.rect(14, 28, 113, 99, 7);
@@ -194,6 +202,7 @@ pub fn draw_settings_menu(screen: &mut impl Pico8, selection: u8, music_on: bool
     screen.print("resume", 43, 84, if selection == 2 { 10 } else { 7 });
 }
 
+#[no_panic]
 pub fn draw_high_scores(screen: &mut impl Pico8, scores: &HighScores) {
     screen.rectfill(10, 20, 117, 108, 0);
     screen.rect(10, 20, 117, 108, 7);
@@ -218,6 +227,7 @@ pub fn draw_high_scores(screen: &mut impl Pico8, scores: &HighScores) {
     screen.print("back to return", 32, 102, 5);
 }
 
+#[no_panic]
 pub fn draw_initials(screen: &mut impl Pico8, score: u32, initials: &[u8; 3], cursor: usize) {
     screen.rectfill(10, 20, 117, 108, 0);
     screen.rect(10, 20, 117, 108, 7);
@@ -240,6 +250,7 @@ pub fn draw_initials(screen: &mut impl Pico8, score: u32, initials: &[u8; 3], cu
     screen.print("center: done", 34, 108, 5);
 }
 
+#[no_panic]
 fn print_number(screen: &mut impl Pico8, value: u32, x: i32, y: i32, color: i32) {
     let mut buffer = [0u8; 10];
     let mut n = value;
@@ -266,10 +277,9 @@ mod tests {
     fn title_render_writes_pixels_inside_128_canvas() {
         let mut game = Pico2048Game::new(1, 0);
         let mut state = Pico8State::new();
-        let mut pixels = [0u8; 128 * 128 * 2];
+        let mut pixels = [[[0u8; 2]; 240]; 128];
         let target = ScreenTarget {
             buf: &mut pixels,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -278,16 +288,15 @@ mod tests {
         };
         let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
         draw(&mut game, &mut screen);
-        assert!(pixels.chunks_exact(2).any(|pixel| pixel != [0, 0]));
+        assert!(pixels.as_flattened().iter().any(|pixel| *pixel != [0, 0]));
     }
 
     #[test]
     fn high_scores_render_uses_pico_font_and_palette() {
         let mut state = Pico8State::new();
-        let mut pixels = [0u8; 128 * 128 * 2];
+        let mut pixels = [[[0u8; 2]; 240]; 128];
         let target = ScreenTarget {
             buf: &mut pixels,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -296,11 +305,12 @@ mod tests {
         };
         let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
         draw_high_scores(&mut screen, &crate::scores::HighScores::default());
-        assert!(pixels.chunks_exact(2).any(|pixel| pixel != [0, 0]));
+        assert!(pixels.as_flattened().iter().any(|pixel| *pixel != [0, 0]));
     }
 }
 
 #[allow(dead_code)]
+#[no_panic]
 fn _asset_reference() -> &'static [u8; 8192] {
     data::GFX_DATA
 }

@@ -14,6 +14,7 @@ use crate::GameId;
 use crate::input::GameControls;
 use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 use super::{ArduventureGame, ButtonState};
 
@@ -21,12 +22,14 @@ impl CoreGame for ArduventureGame {
     const ID: GameId = GameId::Arduventure;
     type Options = ();
 
+    #[no_panic]
     fn new_session(_ctx: SessionContext, _opts: &()) -> Self {
         let mut game = ArduventureGame::new();
         game.reset();
         game
     }
 
+    #[no_panic]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         let raw = c.raw_for_menu(self.accepts_shared_menu_controls());
         let buttons = ButtonState {
@@ -44,6 +47,7 @@ impl CoreGame for ArduventureGame {
         (true, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, now_ms: u64) -> (bool, GameRequest) {
         let changed = self.advance(now_ms);
         let req = if self.take_exit_request() {
@@ -54,14 +58,17 @@ impl CoreGame for ArduventureGame {
         (changed, req)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         self.visual_dirty_key()
     }
 
+    #[no_panic]
     fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         None
     }

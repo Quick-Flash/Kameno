@@ -9,9 +9,11 @@
 
 use embedded_graphics::pixelcolor::Rgb565;
 use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
+use supren_no_panic::no_panic;
 
 pub type UiFont<'a> = multi_mono_font::MultiMonoFontList<'a>;
 
+#[no_panic]
 pub const fn rgb565(hex: u32) -> Rgb565 {
     Rgb565::new(
         ((hex >> 19) & 0xFF) as u8,

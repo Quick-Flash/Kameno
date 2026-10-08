@@ -6,6 +6,7 @@
 
 use super::{Board, Direction};
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 const ANIM_FRAMES: u32 = 6;
 const FREEZE_FRAMES: u32 = 24;
@@ -57,6 +58,7 @@ pub struct Pico2048Game {
 }
 
 impl Pico2048Game {
+    #[no_panic]
     pub fn new(seed: u64, high_score: u32) -> Self {
         let mut board = Board::new(seed);
         board.reset(seed);
@@ -81,6 +83,7 @@ impl Pico2048Game {
         }
     }
 
+    #[no_panic]
     pub fn reset_game(&mut self) {
         self.anim = true;
         self.anim_t = 0;
@@ -99,10 +102,12 @@ impl Pico2048Game {
         self.board.add_2_or_4(Direction::Up);
     }
 
+    #[no_panic]
     fn pressed(held: u8, previous: u8, bit: u8) -> bool {
         held & bit != 0 && previous & bit == 0
     }
 
+    #[no_panic]
     fn direction_pressed(held: u8, previous: u8) -> Option<Direction> {
         if Self::pressed(held, previous, 1 << 2) {
             Some(Direction::Up)
@@ -117,6 +122,7 @@ impl Pico2048Game {
         }
     }
 
+    #[no_panic]
     fn end_turn(&mut self) {
         let (merged, turn_score) = self.board.finish_turn();
         self.score += turn_score;
@@ -153,7 +159,7 @@ impl Pico2048Game {
             });
         }
 
-        for tile in merged {
+        for tile in merged.iter() {
             if tile.val.saturating_mul(2) > self.highest_seen {
                 self.highest_seen = tile.val.saturating_mul(2);
                 let _ = self.pending_sfx.push(33);
@@ -166,6 +172,7 @@ impl Pico2048Game {
         }
     }
 
+    #[no_panic]
     fn update_effects(&mut self) {
         for ripple in &mut self.ripples {
             let ratio = ripple.size / ripple.max_size;
@@ -195,6 +202,7 @@ impl Pico2048Game {
         }
     }
 
+    #[no_panic]
     pub fn tick(&mut self, held: u8, previous: u8) {
         self.clock = self.clock.wrapping_add(1);
         match self.state {
@@ -207,6 +215,7 @@ impl Pico2048Game {
         }
     }
 
+    #[no_panic]
     pub fn take_sfx(&mut self) -> Option<u8> {
         if self.pending_sfx.is_empty() {
             None
@@ -218,6 +227,7 @@ impl Pico2048Game {
     // Called from `tick`'s `match self.state`; without a real call
     // boundary it inlines into that function regardless. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn tick_game(&mut self, held: u8, previous: u8) {
         self.frame = self.frame.wrapping_add(1);
         if self.frozen {
@@ -263,6 +273,7 @@ trait DigitCount {
 }
 
 impl DigitCount for u32 {
+    #[no_panic]
     fn to_string_digits(self) -> usize {
         if self < 10 {
             1

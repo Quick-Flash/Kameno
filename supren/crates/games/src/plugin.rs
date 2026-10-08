@@ -20,6 +20,8 @@
 use crate::GameId;
 use crate::input::GameControls;
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
+use supren_render::{PixelRow, fill_rect_rows};
 
 pub(crate) use supren_render::InPlaceSlot;
 
@@ -131,6 +133,7 @@ pub struct IncrementalRedraw<T> {
 }
 
 impl<T: Default> Default for IncrementalRedraw<T> {
+    #[no_panic]
     fn default() -> Self {
         Self {
             needs_full: true,
@@ -197,10 +200,12 @@ pub trait GameFrame {
 }
 
 impl<T: CoreGame> GameFrame for T {
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         CoreGame::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         CoreGame::visual_key(self, now_ms)
     }
@@ -208,21 +213,16 @@ impl<T: CoreGame> GameFrame for T {
 
 // ── StripBuf ─────────────────────────────────────────────────────────
 
-/// One strip of the display's raw RGB565 bytes, handed to
-/// [`GamePlugin::draw_raw`] by the strip renderer.
+/// One strip of the display, handed to [`GamePlugin::draw_raw`] by the
+/// strip renderer.
 ///
-/// The strip covers screen rows `[window_y0, window_y0 + strip_height)`,
-/// so a game drawing at screen row `y` writes to buffer row
-/// `y - window_y0`. `display_w`/`display_h` are the full screen size —
-/// games resolve their own letterbox geometry from those, not from the
-/// strip's dimensions.
+/// The strip covers screen rows `[window_y0, window_y0 + rows.len())`,
+/// so a game drawing at screen row `y` writes to `rows[y - window_y0]`.
+/// `display_w`/`display_h` are the full screen size — games resolve their
+/// own letterbox geometry from those, not from the strip's dimensions.
 pub struct StripBuf<'a> {
-    /// Raw RGB565 bytes for this strip, big-endian, `stride_px` pixels per row.
-    pub dst: &'a mut [u8],
-    /// Row stride in pixels (equal to the display width in practice).
-    pub stride_px: usize,
-    /// Number of rows in this strip.
-    pub strip_height: usize,
+    /// This strip's rows of big-endian RGB565 pixels.
+    pub rows: &'a mut [PixelRow],
     /// Screen-space Y of this strip's first row.
     pub window_y0: i32,
     /// Full display width in pixels.
@@ -238,37 +238,19 @@ impl StripBuf<'_> {
     /// clipped to this strip. The viewport is the screen-space rectangle
     /// `(origin_x, origin_y, scaled_w, scaled_h)`; everything outside it
     /// that falls inside this strip is filled with black.
+    #[no_panic]
     pub fn letterbox(&mut self, origin_x: i32, origin_y: i32, scaled_w: i32, scaled_h: i32) {
-        let strip_h = self.strip_height as i32;
-        let stride_bytes = self.stride_px * 2;
-        let display_w = self.display_w;
-        let window_y0 = self.window_y0;
-        let dst = &mut *self.dst;
-        let mut fill_rect = |x0: i32, y0_global: i32, w: i32, h: i32| {
-            let x0 = x0.max(0);
-            let w = w.min(display_w - x0).max(0);
-            if w == 0 {
-                return;
-            }
-            let y0_local = (y0_global - window_y0).max(0);
-            let y1_local = (y0_global + h - window_y0).min(strip_h);
-            for y in y0_local..y1_local {
-                let row_start = y as usize * stride_bytes + x0 as usize * 2;
-                let row_end = row_start + w as usize * 2;
-                if let Some(row) = dst.get_mut(row_start..row_end) {
-                    row.fill(0); // RGB565 black
-                }
-            }
+        let (w, h) = (self.display_w, self.display_h);
+        let y0 = self.window_y0;
+        let right = origin_x + scaled_w;
+        let bottom = origin_y + scaled_h;
+        let mut fill = |x0: i32, x1: i32, top: i32, bot: i32| {
+            fill_rect_rows(self.rows, x0, x1.min(w), top - y0, bot - y0, [0; 2]);
         };
-        fill_rect(0, 0, display_w, origin_y); // top
-        fill_rect(0, origin_y + scaled_h, display_w, self.display_h); // bottom
-        fill_rect(0, origin_y, origin_x, scaled_h); // left
-        fill_rect(
-            origin_x + scaled_w,
-            origin_y,
-            display_w - origin_x - scaled_w,
-            scaled_h,
-        ); // right
+        fill(0, w, 0, origin_y); // top
+        fill(0, w, bottom, bottom + h); // bottom
+        fill(0, origin_x, origin_y, bottom); // left
+        fill(right, w, origin_y, bottom); // right
     }
 }
 
@@ -278,6 +260,57 @@ impl StripBuf<'_> {
 pub const MONO_FG: [u8; 2] = 0xFFFFu16.to_be_bytes();
 /// See [`MONO_FG`].
 pub const MONO_BG: [u8; 2] = 0x0000u16.to_be_bytes();
+
+/// Blits a paged 1-bit framebuffer (Arduboy/SSD1306 layout: byte
+/// `x + page * width` holds column `x` of rows `page * 8 ..= page * 8 + 7`,
+/// LSB on top) into `rows`, upscaled by `scale`, with its top-left at
+/// `(origin_x, origin_y)` relative to `rows[0]`. Only rows inside `rows`
+/// are visited. A negative `origin_x` must be a multiple of `scale`
+/// (whole cropped columns), as the fit geometries produce.
+#[no_panic]
+#[allow(clippy::too_many_arguments)]
+pub fn blit_mono_rows(
+    rows: &mut [PixelRow],
+    src: &[u8],
+    width: usize,
+    origin_x: i32,
+    origin_y: i32,
+    scale: i32,
+    fg: [u8; 2],
+    bg: [u8; 2],
+) {
+    let scale = scale.max(1);
+    let dst_x = origin_x.max(0) as usize;
+    let skip = ((dst_x as i32 - origin_x) / scale) as usize;
+    // Rows repeated by the upscale copy the row above instead of decoding
+    // the source again.
+    let mut previous: Option<(usize, &PixelRow)> = None;
+    for (y, row) in rows.iter_mut().enumerate() {
+        let native_y = y as i32 - origin_y;
+        if native_y < 0 {
+            continue;
+        }
+        let sy = (native_y / scale) as usize;
+        let start = sy / 8 * width;
+        let Some(src_row) = src.get(start..start + width) else {
+            break;
+        };
+        match previous {
+            Some((previous_sy, above)) if previous_sy == sy => *row = *above,
+            _ => {
+                let bit = sy % 8;
+                let dst = row.get_mut(dst_x..).unwrap_or_default();
+                for (span, &byte) in dst
+                    .chunks_mut(scale as usize)
+                    .zip(src_row.iter().skip(skip))
+                {
+                    span.fill(if (byte >> bit) & 1 != 0 { fg } else { bg });
+                }
+            }
+        }
+        previous = Some((sy, row));
+    }
+}
 
 // ── DirtyRegions ─────────────────────────────────────────────────────
 
@@ -314,6 +347,7 @@ pub struct GameData<G: GamePlugin> {
 }
 
 impl<G: GamePlugin> Default for GameData<G> {
+    #[no_panic]
     fn default() -> Self {
         Self {
             options: crate::host::Persisted::new(),
@@ -328,17 +362,20 @@ impl<G: GamePlugin> Default for GameData<G> {
 impl<G: GamePlugin> GameData<G> {
     /// Mark scores as needing a flash write. Call after updating
     /// `self.scores` in place (e.g. via `scores.submit(entry)`).
+    #[no_panic]
     pub fn mark_scores_dirty(&mut self) {
         self.scores_dirty = true;
     }
 
     /// Mark save data as needing a flash write. Call after mutating
     /// `self.save`.
+    #[no_panic]
     pub fn mark_save_dirty(&mut self) {
         self.save_dirty = true;
     }
 
     /// Take scores for flash persistence if dirty, clearing the flag.
+    #[no_panic]
     pub fn take_scores_if_dirty(&mut self) -> Option<G::Scores>
     where
         G::Scores: Clone,
@@ -352,6 +389,7 @@ impl<G: GamePlugin> GameData<G> {
     }
 
     /// Take save data for flash persistence if dirty, clearing the flag.
+    #[no_panic]
     pub fn take_save_if_dirty(&mut self) -> Option<G::Save>
     where
         G::Save: Clone,
@@ -411,6 +449,7 @@ pub trait GamePlugin: Sized {
     /// and must not form references to uninitialized fields. If it unwinds,
     /// implementation must clean up any partially initialized owned resources.
     #[inline(never)]
+    #[no_panic]
     unsafe fn init_session(destination: *mut Self, ctx: SessionContext, data: &GameData<Self>) {
         unsafe { destination.write(Self::new_session(ctx, data)) };
     }
@@ -418,6 +457,7 @@ pub trait GamePlugin: Sized {
     /// Optional post-construction hook — called once after `new_session`
     /// for games that need a separate start step (replaces the Balmung
     /// special-case in the old `enter_game`).
+    #[no_panic]
     fn post_start(&mut self) {}
 
     /// Once-per-frame draw preparation, called before the strip loop begins.
@@ -426,6 +466,7 @@ pub trait GamePlugin: Sized {
     /// once per strip, so any side-effecting render work — advancing particle
     /// or cloud positions, rendering into an internal framebuffer, computing a
     /// per-frame damage cache — must happen here instead, exactly once.
+    #[no_panic]
     fn prepare_draw(&mut self) {}
 
     /// Process one frame of button/encoder input. Returns whether the
@@ -437,6 +478,7 @@ pub trait GamePlugin: Sized {
 
     /// Drains one audio event produced by simulation. Called until empty once
     /// per UI frame, before strip rendering begins.
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         None
     }
@@ -456,6 +498,7 @@ pub trait GamePlugin: Sized {
     /// The screen-row viewport that the game draws into, as `(first_row,
     /// last_row_exclusive)` in display-pixel coordinates. `None` means the
     /// game occupies the full screen (default).
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let _ = (display_w, display_h);
         None
@@ -464,12 +507,14 @@ pub trait GamePlugin: Sized {
     /// Which strip row bands changed this frame (for incremental repaints).
     /// `display_h` is the physical screen height in pixels; used by games
     /// whose viewport geometry depends on it. Default: no dirty-band info.
+    #[no_panic]
     fn dirty_regions(&mut self, display_h: i32) -> DirtyRegions {
         let _ = display_h;
         [None, None, None]
     }
 
     /// True if the game requires a single (non-ping-pong) display buffer.
+    #[no_panic]
     fn wants_single_buffer(&self) -> bool {
         false
     }
@@ -478,6 +523,7 @@ pub trait GamePlugin: Sized {
     /// draw was handled, `false` for raw-framebuffer games (caller uses
     /// [`draw_raw`](Self::draw_raw) instead). Default implementation returns
     /// `false`, so raw-only games do not need to override this method.
+    #[no_panic]
     fn draw<D>(
         &mut self,
         target: &mut D,
@@ -503,6 +549,7 @@ pub trait GamePlugin: Sized {
     ///
     /// Called once per strip per frame. Anything that must happen exactly
     /// once per frame belongs in [`prepare_draw`](Self::prepare_draw).
+    #[no_panic]
     fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
         let _ = (buf, data);
         false
@@ -626,5 +673,92 @@ mod session_storage_tests {
         assert_eq!(DROPS.load(Ordering::Relaxed), 0);
         drop(slot);
         assert_eq!(DROPS.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[cfg(test)]
+mod blit_mono_tests {
+    extern crate std;
+    use super::*;
+    use supren_render::STRIP_WIDTH;
+
+    /// The per-pixel blit `blit_mono_rows` replaced, over a byte buffer.
+    #[allow(clippy::too_many_arguments)]
+    fn reference(
+        dst: &mut [u8],
+        src: &[u8],
+        width: usize,
+        origin_x: i32,
+        origin_y: i32,
+        scale: i32,
+        fg: [u8; 2],
+        bg: [u8; 2],
+    ) {
+        for page in 0..src.len() / width {
+            for x in 0..width {
+                let byte = src[x + page * width];
+                for bit in 0..8 {
+                    let color = if (byte >> bit) & 1 != 0 { fg } else { bg };
+                    for dy in 0..scale {
+                        let y = origin_y + (page * 8 + bit) as i32 * scale + dy;
+                        for dx in 0..scale {
+                            let px = origin_x + x as i32 * scale + dx;
+                            if y < 0 || px < 0 || px >= STRIP_WIDTH as i32 {
+                                continue;
+                            }
+                            let i = (y as usize * STRIP_WIDTH + px as usize) * 2;
+                            if i + 1 < dst.len() {
+                                dst[i..i + 2].copy_from_slice(&color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_per_pixel_blit_across_strips_crop_and_scale() {
+        let src: std::vec::Vec<u8> = (0..128 * 8).map(|i| (i * 37 % 251) as u8).collect();
+        let (fg, bg) = ([0xFF, 0xFE], [0x01, 0x02]);
+        for (origin_x, origin_y, scale) in [(-8, 32, 2), (0, 0, 1), (56, -5, 1), (-6, 10, 3)] {
+            const H: usize = 320;
+            let mut expected = std::vec![0x55u8; STRIP_WIDTH * H * 2];
+            reference(&mut expected, &src, 128, origin_x, origin_y, scale, fg, bg);
+            let mut actual = std::vec![[[0x55u8; 2]; STRIP_WIDTH]; H];
+            for y0 in (0..H).step_by(32) {
+                blit_mono_rows(
+                    &mut actual[y0..y0 + 32],
+                    &src,
+                    128,
+                    origin_x,
+                    origin_y - y0 as i32,
+                    scale,
+                    fg,
+                    bg,
+                );
+            }
+            assert!(
+                actual.as_flattened().as_flattened() == &expected[..],
+                "{origin_x},{origin_y},{scale}"
+            );
+        }
+    }
+}
+
+/// Test helpers for drawing into strip-shaped rows from native-resolution
+/// tests.
+#[cfg(test)]
+pub(crate) mod test_rows {
+    extern crate std;
+    use std::vec::Vec;
+    use supren_render::PixelRow;
+
+    /// The first `width` columns of `rows` as RGB565 bytes: the layout of a
+    /// `width`-pixel-wide byte framebuffer.
+    pub fn native_bytes(rows: &[PixelRow], width: usize) -> Vec<u8> {
+        rows.iter()
+            .flat_map(|row| row[..width].as_flattened().iter().copied())
+            .collect()
     }
 }

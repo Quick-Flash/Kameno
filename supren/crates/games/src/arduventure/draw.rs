@@ -16,6 +16,7 @@
 
 /// Framebuffer width in pixels. Unchanged from the original Arduboy —
 /// only height was extended (see FB_H).
+use supren_no_panic::no_panic;
 pub const FB_W: usize = 128;
 /// Framebuffer height in pixels. Real Arduboy hardware was 64; extended
 /// here to show more of the world above/below the player during
@@ -37,11 +38,13 @@ pub struct Framebuffer {
 }
 
 impl Framebuffer {
+    #[no_panic]
     pub const fn new() -> Self {
         Self { buf: [0; FB_SIZE] }
     }
 
     /// Fill entire screen: 0 = black (all off), 1 = white (all on).
+    #[no_panic]
     pub fn fill(&mut self, color: u8) {
         let val = if color != 0 { 0xFF } else { 0x00 };
         self.buf.fill(val);
@@ -49,6 +52,7 @@ impl Framebuffer {
 
     /// Set a single pixel. `color`: 0 = off, nonzero = on.
     #[inline]
+    #[no_panic]
     pub fn set_pixel(&mut self, x: i16, y: i16, color: u8) {
         if x < 0 || x >= FB_W as i16 || y < 0 || y >= FB_H as i16 {
             return;
@@ -67,6 +71,7 @@ impl Framebuffer {
 
     /// Get a single pixel. Returns 0 or 1.
     #[inline]
+    #[no_panic]
     pub fn get_pixel(&self, x: i16, y: i16) -> u8 {
         if x < 0 || x >= FB_W as i16 || y < 0 || y >= FB_H as i16 {
             return 0;
@@ -87,43 +92,65 @@ impl Framebuffer {
     ///
     /// For tile data (like `tileSheet`) that has no width/height header, use
     /// [`draw_overwrite_wh`] instead.
+    #[no_panic]
     pub fn draw_overwrite(&mut self, x: i16, y: i16, sprite_data: &[u8], frame: u8) {
         let w = sprite_data[0] as usize;
         let h = sprite_data[1] as usize;
         let pages = h.div_ceil(8);
         let frame_size = w * pages;
         let offset = 2 + frame as usize * frame_size;
-        self.blit_overwrite(x, y, w, h, &sprite_data[offset..offset + frame_size]);
+        self.blit_overwrite(
+            x,
+            y,
+            w,
+            h,
+            sprite_data
+                .get(offset..offset + frame_size)
+                .unwrap_or_default(),
+        );
     }
 
     /// Draw with explicit width/height (for headerless data like tile sheets).
+    #[no_panic]
     pub fn draw_overwrite_wh(&mut self, x: i16, y: i16, w: usize, h: usize, frame_data: &[u8]) {
         self.blit_overwrite(x, y, w, h, frame_data);
     }
 
     /// Draw a sprite using "self-masked" mode: sprite=1 → pixel on,
     /// sprite=0 → unchanged.
+    #[no_panic]
     pub fn draw_self_masked(&mut self, x: i16, y: i16, sprite_data: &[u8], frame: u8) {
         let w = sprite_data[0] as usize;
         let h = sprite_data[1] as usize;
         let pages = h.div_ceil(8);
         let frame_size = w * pages;
         let offset = 2 + frame as usize * frame_size;
-        self.blit_self_masked(x, y, w, h, &sprite_data[offset..offset + frame_size]);
+        self.blit_self_masked(
+            x,
+            y,
+            w,
+            h,
+            sprite_data
+                .get(offset..offset + frame_size)
+                .unwrap_or_default(),
+        );
     }
 
     /// Draw self-masked with explicit width/height (for headerless data like font).
+    #[no_panic]
     pub fn draw_self_masked_wh(&mut self, x: i16, y: i16, w: usize, h: usize, frame_data: &[u8]) {
         self.blit_self_masked(x, y, w, h, frame_data);
     }
 
     /// Draw erase with explicit width/height (for headerless data like font).
+    #[no_panic]
     pub fn draw_erase_wh(&mut self, x: i16, y: i16, w: usize, h: usize, frame_data: &[u8]) {
         self.blit_erase(x, y, w, h, frame_data);
     }
 
     /// Draw a 5×8 font glyph from the FONT array.
     /// `color`: true = white (self-masked), false = erase.
+    #[no_panic]
     pub fn draw_font_glyph(&mut self, x: i16, y: i16, font: &[u8], glyph: u8, color: bool) {
         let offset = glyph as usize * 5;
         if offset + 5 > font.len() {
@@ -141,28 +168,47 @@ impl Framebuffer {
     ///
     /// Data layout per column per page: [sprite_byte, mask_byte].
     /// mask=1 means "write this pixel from sprite", mask=0 means "leave unchanged".
+    #[no_panic]
     pub fn draw_plus_mask(&mut self, x: i16, y: i16, sprite_data: &[u8], frame: u8) {
         let w = sprite_data[0] as usize;
         let h = sprite_data[1] as usize;
         let pages = h.div_ceil(8);
         let frame_size = w * pages * 2; // 2 bytes per column per page (sprite + mask)
         let offset = 2 + frame as usize * frame_size;
-        self.blit_plus_mask(x, y, w, h, &sprite_data[offset..offset + frame_size]);
+        self.blit_plus_mask(
+            x,
+            y,
+            w,
+            h,
+            sprite_data
+                .get(offset..offset + frame_size)
+                .unwrap_or_default(),
+        );
     }
 
     /// Draw a sprite using "erase" mode: sprite=1 → pixel OFF,
     /// sprite=0 → unchanged.
+    #[no_panic]
     pub fn draw_erase(&mut self, x: i16, y: i16, sprite_data: &[u8], frame: u8) {
         let w = sprite_data[0] as usize;
         let h = sprite_data[1] as usize;
         let pages = h.div_ceil(8);
         let frame_size = w * pages;
         let offset = 2 + frame as usize * frame_size;
-        self.blit_erase(x, y, w, h, &sprite_data[offset..offset + frame_size]);
+        self.blit_erase(
+            x,
+            y,
+            w,
+            h,
+            sprite_data
+                .get(offset..offset + frame_size)
+                .unwrap_or_default(),
+        );
     }
 
     // ── Internal blitters ───────────────────────────────────────────────
 
+    #[no_panic]
     fn blit_overwrite(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
         let pages = h.div_ceil(8);
         for col in 0..w {
@@ -171,7 +217,7 @@ impl Framebuffer {
                 continue;
             }
             for page in 0..pages {
-                let byte = data[col + page * w];
+                let byte = data.get(col + page * w).copied().unwrap_or(0);
                 let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
                     h % 8
                 } else {
@@ -186,6 +232,7 @@ impl Framebuffer {
         }
     }
 
+    #[no_panic]
     fn blit_self_masked(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
         let pages = h.div_ceil(8);
         for col in 0..w {
@@ -194,7 +241,7 @@ impl Framebuffer {
                 continue;
             }
             for page in 0..pages {
-                let byte = data[col + page * w];
+                let byte = data.get(col + page * w).copied().unwrap_or(0);
                 let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
                     h % 8
                 } else {
@@ -210,6 +257,7 @@ impl Framebuffer {
         }
     }
 
+    #[no_panic]
     fn blit_plus_mask(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
         let pages = h.div_ceil(8);
         for col in 0..w {
@@ -219,8 +267,8 @@ impl Framebuffer {
             }
             for page in 0..pages {
                 let idx = (col + page * w) * 2;
-                let sprite_byte = data[idx];
-                let mask_byte = data[idx + 1];
+                let sprite_byte = data.get(idx).copied().unwrap_or(0);
+                let mask_byte = data.get(idx + 1).copied().unwrap_or(0);
                 let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
                     h % 8
                 } else {
@@ -237,6 +285,7 @@ impl Framebuffer {
         }
     }
 
+    #[no_panic]
     fn blit_erase(&mut self, x: i16, y: i16, w: usize, h: usize, data: &[u8]) {
         let pages = h.div_ceil(8);
         for col in 0..w {
@@ -245,7 +294,7 @@ impl Framebuffer {
                 continue;
             }
             for page in 0..pages {
-                let byte = data[col + page * w];
+                let byte = data.get(col + page * w).copied().unwrap_or(0);
                 let bits_in_page = if page == pages - 1 && !h.is_multiple_of(8) {
                     h % 8
                 } else {
@@ -263,6 +312,7 @@ impl Framebuffer {
 }
 
 impl Default for Framebuffer {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

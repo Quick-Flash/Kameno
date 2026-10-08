@@ -8,6 +8,7 @@
 //! `is_flashing()`); this module only owns the timing/decay state.
 
 use crate::pico8::math::{Pico8Rng, p8_rnd};
+use supren_no_panic::no_panic;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CameraFx {
@@ -26,6 +27,7 @@ pub struct CameraFx {
 }
 
 impl CameraFx {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             shake_mag: 0.0,
@@ -41,6 +43,7 @@ impl CameraFx {
     }
 
     /// `flash_camera(color, time)`.
+    #[no_panic]
     pub fn flash(&mut self, color: i32, time: i32) {
         self.flash_countdown = time;
         self.flash_color = color;
@@ -49,6 +52,7 @@ impl CameraFx {
 
     /// `shake_camera(magnitude, zx, zy)` — `zx`/`zy` default `false`
     /// when omitted at the call site (`zx or false, zy or false`).
+    #[no_panic]
     pub fn shake(&mut self, magnitude: f32, zx: bool, zy: bool) {
         self.shake_mag += magnitude;
         self.shaking = true;
@@ -60,6 +64,7 @@ impl CameraFx {
     /// (`camera_fx()`'s `if camera_shaking then p_shake() else camera(0,0);
     /// cam_shake_x,y=0,0 end`, folded into one call here since both
     /// branches just settle `shake_x`/`shake_y`).
+    #[no_panic]
     pub fn tick_shake(&mut self, rng: &mut Pico8Rng) {
         if !self.shaking {
             self.shake_x = 0.0;
@@ -82,6 +87,7 @@ impl CameraFx {
     /// `p_flash`'s countdown half — call once per frame; draw the overlay
     /// (if [`is_flashing`](Self::is_flashing)) before or after per the
     /// renderer's own layering, then call this to age the countdown.
+    #[no_panic]
     pub fn tick_flash(&mut self) {
         if !self.flashing {
             return;
@@ -94,15 +100,18 @@ impl CameraFx {
     }
 
     /// `camera_fx()` runs after `_draw()` in the source.
+    #[no_panic]
     pub fn tick_frame_end(&mut self, rng: &mut Pico8Rng) {
         self.tick_shake(rng);
         self.tick_flash();
     }
 
+    #[no_panic]
     pub fn is_flashing(&self) -> bool {
         self.flashing
     }
 
+    #[no_panic]
     pub fn flash_color(&self) -> i32 {
         self.flash_color
     }

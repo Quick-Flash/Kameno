@@ -9,7 +9,7 @@
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use supren_no_panic::no_panic;
 
-use crate::ui::display::{DISPLAY_WIDTH, RawPixelBytes};
+use crate::ui::display::RawPixelBytes;
 
 #[inline(always)]
 #[no_panic]
@@ -28,18 +28,7 @@ pub(crate) fn fill_rect<D: RawPixelBytes>(
     y0: i32,
     y1: i32,
 ) {
-    let (x0, x1) = (x0.max(0) as usize, x1.min(DISPLAY_WIDTH) as usize);
-    if x0 >= x1 {
-        return;
-    }
-    let color = rgb565_be(color);
-    let rows = display.pixel_rows();
-    let height = rows.len() as i32;
-    let first = y0.max(0).min(height) as usize;
-    let last = y1.max(0).min(height) as usize;
-    for row in rows.iter_mut().take(last).skip(first) {
-        row[x0..x1].fill(color);
-    }
+    supren_render::fill_rect_rows(display.pixel_rows(), x0, x1, y0, y1, rgb565_be(color));
 }
 
 /// Paints the set bits of a 1-bit image (rows padded to whole bytes, most
@@ -81,6 +70,7 @@ pub(crate) fn blit_mask<D: RawPixelBytes>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::display::DISPLAY_WIDTH;
     use embedded_graphics::image::{GetPixel, ImageRaw};
     use embedded_graphics::pixelcolor::BinaryColor;
     use embedded_graphics::prelude::*;

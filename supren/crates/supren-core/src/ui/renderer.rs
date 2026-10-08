@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_time::Instant;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
@@ -624,7 +624,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// mode) a change to the edited field/cursor — deliberately not the redraw
     /// flags, which persist across full repaints and so can't tell a fresh input
     /// apart from a stale pending redraw.
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn handle_input(&mut self, controls: UIControls) -> bool {
         let prev_page = self.menu_system.current_page;
 
@@ -1162,7 +1162,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         changed && matches!(self.menu_system.current_page, MenuState::HidOutputs)
     }
 
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn update(&mut self, startup_time_ms: u64, now_ms: u64) {
         self.menu_system.transition(startup_time_ms);
 
@@ -1243,7 +1243,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     /// Passthrough, see `GamesHost::balmung_draw_timings`'s own doc
     /// comment.
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn balmung_draw_timings(&self) -> Option<supren_games::balmung::game::DrawPhaseTimings> {
         self.screen_session
             .game()
@@ -1272,7 +1272,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// needs this (rebuilds `sgrp.strip_cache` — see
     /// `settings_group::SgrpStripCache`'s own doc comment for why);
     /// every other page is a no-op here.
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn prepare_strip_frame(&mut self) {
         if self.menu_system.current_page != MenuState::StickInputs {
             self.ink_last_step = None;
@@ -1333,7 +1333,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     // One shared copy: inlined into the display task it would also grow that
     // task's future and stack frame.
     #[inline(never)]
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn render_strip_window<D: RawPixelBytes>(
         &mut self,
         display: &mut D,
@@ -1411,10 +1411,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     &self.game_data,
                 );
                 if !handled {
+                    let rows = display.pixel_rows();
+                    let rows = rows.get_mut(..h.min(rows.len())).unwrap_or_default();
                     game.draw_raw_strip(
-                        display.as_mut_rgb565_bytes(),
-                        w,
-                        h,
+                        rows,
                         window_y0,
                         DISPLAY_WIDTH,
                         DISPLAY_HEIGHT,
@@ -1656,7 +1656,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// For animating pages the range covers the title plus all items
     /// whose Y falls within one `ROW_HEIGHT` of the screen edges
     /// (same logic as the framebuffer path's `occupied_band`).
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         use crate::ui::display::DISPLAY_HEIGHT;
         use crate::ui::pages::common::{TITLE_MARGIN, TITLE_Y};
@@ -1896,11 +1896,11 @@ mod music_tests {
         r.update(0, 3);
         r.prepare_strip_frame();
         assert_eq!(r.screen_session.ink().unwrap() as *const _, address);
-        let mut pixels = [0; 240 * 16 * 2];
+        let mut pixels = [[[0; 2]; 240]; 16];
         r.screen_session
             .ink()
             .unwrap()
-            .render_rows(&mut pixels, 480, 64, 16);
+            .render_rows(&mut pixels, 64, 16);
         let stepped_pixels = pixels;
         r.menu_system.current_page = MenuState::Menu;
         r.update(0, 4);
@@ -1912,12 +1912,12 @@ mod music_tests {
         r.screen_session
             .ink()
             .unwrap()
-            .render_rows(&mut pixels, 480, 64, 16);
+            .render_rows(&mut pixels, 64, 16);
         assert_ne!(pixels, stepped_pixels);
         let mut baseline = crate::ui::ink::Ink::new();
         baseline.reset();
-        let mut expected = [0; 240 * 16 * 2];
-        baseline.render_rows(&mut expected, 480, 64, 16);
+        let mut expected = [[[0; 2]; 240]; 16];
+        baseline.render_rows(&mut expected, 64, 16);
         assert_eq!(pixels, expected);
         r.screen_session
             .enter_game(supren_games::GameId::Mario, 6, &r.game_data);

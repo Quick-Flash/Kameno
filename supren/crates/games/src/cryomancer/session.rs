@@ -8,6 +8,7 @@ use crate::host::{HostRequest, UpdateOutput};
 use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::plugin::GameAudioEvent;
+use supren_no_panic::no_panic;
 
 use super::{CryomancerGame, CryomancerSaveData, data};
 
@@ -21,6 +22,7 @@ pub struct CryomancerLive {
 }
 
 impl CryomancerLive {
+    #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, save: &CryomancerSaveData) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
@@ -32,6 +34,7 @@ impl CryomancerLive {
         }
     }
 
+    #[no_panic]
     pub fn new(save: &CryomancerSaveData) -> Self {
         Self {
             pico8: Pico8State::new(),
@@ -43,6 +46,7 @@ impl CryomancerLive {
         }
     }
 
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<CryomancerSaveData> {
         if self.save_dirty {
             self.save_dirty = false;
@@ -52,20 +56,25 @@ impl CryomancerLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.game.stamp
     }
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         self.game.stamp as u64
     }
 
+    #[no_panic]
     fn controls_to_bits(c: &GameControls) -> u8 {
         c.raw.pico8_bits()
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if c.cancel_pressed() {
             return UpdateOutput {
@@ -80,6 +89,7 @@ impl CryomancerLive {
         }
     }
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64, save: &mut CryomancerSaveData) -> HostRequest {
         // Cryomancer cart defines `_update`, not `_update60`; PICO-8 runs it
         // at exactly 30 Hz. Keep fractional milliseconds in accumulator.
@@ -100,6 +110,7 @@ impl CryomancerLive {
         HostRequest::None
     }
 
+    #[no_panic]
     pub fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         self.game
             .take_sfx()
@@ -115,6 +126,7 @@ impl CryomancerLive {
             })
     }
 
+    #[no_panic]
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut screen = Pico8Screen::with_target(&mut self.pico8, target)
             .with_gfx(data::GFX_DATA)
@@ -143,6 +155,7 @@ impl crate::plugin::GamePlugin for CryomancerLive {
     type Scores = ();
     type Save = CryomancerSaveData;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -151,6 +164,7 @@ impl crate::plugin::GamePlugin for CryomancerLive {
         CryomancerLive::new(&data.save)
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         _ctx: crate::plugin::SessionContext,
@@ -159,6 +173,7 @@ impl crate::plugin::GamePlugin for CryomancerLive {
         unsafe { CryomancerLive::init_session(destination, &data.save) };
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -173,6 +188,7 @@ impl crate::plugin::GamePlugin for CryomancerLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -185,22 +201,27 @@ impl crate::plugin::GamePlugin for CryomancerLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         CryomancerLive::take_audio_event(self)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         CryomancerLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         CryomancerLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         CryomancerLive::stamp(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -211,6 +232,7 @@ impl crate::plugin::GamePlugin for CryomancerLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

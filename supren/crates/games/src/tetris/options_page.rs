@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Color;
@@ -28,6 +30,7 @@ const LOGO_WORD: &[u8] = b"OPTIONS";
 const LOGO_BLOCK: i32 = 7;
 const LOGO_Y: i32 = 16;
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 92 + i as i32 * 40), Size::new(200, 30))
 }
@@ -35,6 +38,7 @@ fn item_rect(i: usize) -> Rectangle {
 /// Tetris options page — click-to-edit: center enters edit on the selected
 /// row (value shows `< n >`), up/down or the encoder adjusts, center
 /// confirms, left cancels. Pure display; state is owned by the renderer.
+#[no_panic]
 pub fn render<D>(target: &mut D, opts: &TetrisOptions, selected: usize, editing: bool)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -50,9 +54,9 @@ where
     for (i, (label, value, color)) in rows.iter().enumerate() {
         let mut v: String<8> = String::new();
         if editing && i == selected {
-            let _ = write!(v, "< {value} >");
+            v.put("< ").field(value).put(" >");
         } else {
-            let _ = write!(v, "{value}");
+            v.field(value);
         }
         draw_option_row(target, item_rect(i), label, &v, *color, i == selected);
     }

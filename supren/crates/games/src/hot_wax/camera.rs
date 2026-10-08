@@ -15,15 +15,18 @@
 //! this module itself is complete, not a stub.
 
 use crate::pico8::math::{Pico8Rng, p8_atan2, p8_cos, p8_flr, p8_max, p8_sin, p8_sqrt};
+use supren_no_panic::no_panic;
 
 /// `lerp_to(a,b,i,m)` (`hot_wax.p8:1953`) — lerp `a` toward `b` by
 /// fraction `i`, snapping to `b` once within `m`.
+#[no_panic]
 fn lerp_to(a: f32, b: f32, i: f32, m: f32) -> f32 {
     let r = (1.0 - i) * a + i * b;
     if (b - r).abs() < m { b } else { r }
 }
 
 /// `round(n) = flr(n+0.5)` (`hot_wax.p8:1939`).
+#[no_panic]
 fn round(n: f32) -> i32 {
     p8_flr(n + 0.5) as i32
 }
@@ -44,6 +47,7 @@ impl Camera {
     /// `init_camera()` — `hot_wax.p8:1819`. `trans_x` starts at -40 (board
     /// parked off-screen left) and `trans_y` at 32, matching the source's
     /// literal `pip"0,0,0,0,0,0,-40,32"`.
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             cam_x: 0.0,
@@ -59,6 +63,7 @@ impl Camera {
 
     /// `update_camera()` — `hot_wax.p8:1823`. `title_or_gameover` is
     /// `TITLE or GAMEOVER` at the call site.
+    #[no_panic]
     pub fn update(&mut self, title_or_gameover: bool, rng: &mut Pico8Rng) {
         self.trans_x = lerp_to(
             self.trans_x,
@@ -101,6 +106,7 @@ impl Camera {
     }
 
     /// `get_camera()` — `hot_wax.p8:1856`.
+    #[no_panic]
     pub fn get(&self) -> (i32, i32) {
         (
             round(self.cam_x + self.shk_x + self.trans_x),
@@ -109,6 +115,7 @@ impl Camera {
     }
 
     /// `push_camera(a, pow)` — `hot_wax.p8:1860`.
+    #[no_panic]
     pub fn push(&mut self, a: f32, pow: f32) {
         self.cam_vx += pow * p8_cos(a);
         self.cam_vy += pow * p8_sin(a);
@@ -117,6 +124,7 @@ impl Camera {
     }
 
     /// `add_shake(p)` — `hot_wax.p8:1867`.
+    #[no_panic]
     pub fn add_shake(&mut self, p: f32, rng: &mut Pico8Rng) {
         let a = crate::pico8::math::p8_rnd(rng, 1.0);
         self.shk_x += p * p8_cos(a);
@@ -125,6 +133,7 @@ impl Camera {
 }
 
 impl Default for Camera {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

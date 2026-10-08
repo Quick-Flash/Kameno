@@ -8,6 +8,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use super::theme::{TILE, draw_blockdude_title, draw_scene};
@@ -23,12 +24,14 @@ pub const ITEM_START: usize = 0;
 pub const ITEM_LEVELS: usize = 1;
 pub const ITEM_BACK: usize = 2;
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 120 + i as i32 * 40), Size::new(200, 30))
 }
 
 /// Block Dude start menu. Pure display; selection/activation owned by the
 /// renderer.
+#[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
     D: DrawTarget<Color = Rgb565>,

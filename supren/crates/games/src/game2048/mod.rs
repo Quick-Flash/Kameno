@@ -16,6 +16,7 @@ pub mod theme;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
 use crate::tetris::RandomGenerator;
+use supren_no_panic::no_panic;
 
 pub const SIZE: usize = 4;
 
@@ -41,6 +42,7 @@ pub struct Game2048 {
 }
 
 impl Game2048 {
+    #[no_panic]
     pub fn new(now_ms: u64) -> Self {
         let mut g = Self {
             board: [[0; SIZE]; SIZE],
@@ -57,16 +59,19 @@ impl Game2048 {
     }
 
     /// Monotonic change counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.stamp
     }
 
     /// The largest tile on the board.
+    #[no_panic]
     pub fn highest(&self) -> u16 {
         self.board.iter().flatten().copied().max().unwrap_or(0)
     }
 
     /// Places a 2 (90%) or 4 (10%) in a random empty cell.
+    #[no_panic]
     fn spawn(&mut self) {
         let mut empty = [(0usize, 0usize); SIZE * SIZE];
         let mut n = 0;
@@ -91,6 +96,7 @@ impl Game2048 {
 
     /// Slides one line toward index 0, merging equal neighbours once each.
     /// Returns the new line, the score gained, and whether it changed.
+    #[no_panic]
     fn slide_left(line: [u16; SIZE]) -> ([u16; SIZE], u32, bool) {
         let mut vals = [0u16; SIZE];
         let mut n = 0;
@@ -121,6 +127,7 @@ impl Game2048 {
     }
 
     /// The `i`-th line for `mv`, oriented so a left-slide is the move.
+    #[no_panic]
     fn get_line(&self, mv: Move, i: usize) -> [u16; SIZE] {
         let mut l = [0u16; SIZE];
         for (k, cell) in l.iter_mut().enumerate() {
@@ -134,6 +141,7 @@ impl Game2048 {
         l
     }
 
+    #[no_panic]
     fn set_line(&mut self, mv: Move, i: usize, l: [u16; SIZE]) {
         for (k, &v) in l.iter().enumerate() {
             match mv {
@@ -146,6 +154,7 @@ impl Game2048 {
     }
 
     /// True when the board is full with no adjacent equal tiles left to merge.
+    #[no_panic]
     fn is_stuck(&self) -> bool {
         for r in 0..SIZE {
             for c in 0..SIZE {
@@ -165,6 +174,7 @@ impl Game2048 {
 
     /// Applies a move. Returns whether the board changed (a no-op move spawns
     /// nothing and doesn't count).
+    #[no_panic]
     pub fn make_move(&mut self, mv: Move) -> bool {
         if self.game_over {
             return false;
@@ -192,6 +202,7 @@ impl Game2048 {
     }
 
     /// Returns the final result exactly once after the game ends.
+    #[no_panic]
     pub fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         if !self.game_over || self.score_reported {
             return None;

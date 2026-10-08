@@ -11,10 +11,15 @@ use super::screen::MapRam;
 use super::tables::PieceTables;
 use super::{fire, particles};
 use crate::pico8::math::p8_flr_i;
+use supren_no_panic::no_panic;
 
 /// `get_piece_bounds(p, a)` — `hot_wax.p8:1024-1042`.
+#[no_panic]
 pub fn get_piece_bounds(pieces: &PieceTables, p: i32, a: i32) -> (i32, i32, i32, i32) {
-    let d = pieces.pieces[p as usize].expect("get_piece_bounds: undefined piece id");
+    let Some(d) = pieces.pieces.get(p as usize).copied().flatten() else {
+        debug_assert!(false, "get_piece_bounds: undefined piece id {p}");
+        return (0, 0, 0, 0);
+    };
     let a = a.rem_euclid(4);
     let (xa, ya, xb, yb) = (
         i32::from(d.xa),
@@ -23,11 +28,11 @@ pub fn get_piece_bounds(pieces: &PieceTables, p: i32, a: i32) -> (i32, i32, i32,
         i32::from(d.yb),
     );
     match a {
-        0 => (xa, ya, xb, yb),
         1 => (3 - yb, xa, 3 - ya, xb),
         2 => (3 - xb, 3 - yb, 3 - xa, 3 - ya),
         3 => (ya, 3 - xb, yb, 3 - xa),
-        _ => unreachable!("a.rem_euclid(4) is always 0..=3"),
+        // `a.rem_euclid(4)` is 0..=3, so this is rotation 0.
+        _ => (xa, ya, xb, yb),
     }
 }
 
@@ -36,15 +41,16 @@ pub fn get_piece_bounds(pieces: &PieceTables, p: i32, a: i32) -> (i32, i32, i32,
 /// `bget` — this is cart-authored piece data, not the live board), and
 /// returns the tile id offset by rotation `a` (`tl+a`), matching the 4
 /// rotation variants `init_pieces` built into `TILES`.
+#[no_panic]
 pub fn get_piece_pt(pieces: &PieceTables, map: &MapRam, p: i32, a: i32, xx: i32, yy: i32) -> i32 {
     let _ = pieces; // bounds not needed here; kept as a parameter to mirror the source's `local d=PIECES[p]` (unused in get_piece_pt itself, present for signature symmetry with get_piece_bounds)
     let a = a.rem_euclid(4);
     let (mx, my) = match a {
-        0 => (xx, yy),
         1 => (yy, 3 - xx),
         2 => (3 - xx, 3 - yy),
         3 => (3 - yy, xx),
-        _ => unreachable!("a.rem_euclid(4) is always 0..=3"),
+        // `a.rem_euclid(4)` is 0..=3, so this is rotation 0.
+        _ => (xx, yy),
     };
     if !(0..=3).contains(&mx) || !(0..=3).contains(&my) {
         return 0;
@@ -57,6 +63,7 @@ pub fn get_piece_pt(pieces: &PieceTables, map: &MapRam, p: i32, a: i32, xx: i32,
 }
 
 /// `timer()` — `hot_wax.p8:428-431`.
+#[no_panic]
 pub fn timer(game: &mut HotWaxGame) {
     game.player.tim = 32.0 / (1.0 + game.player.lvl as f32 * 0.25);
 }
@@ -69,6 +76,7 @@ pub fn timer(game: &mut HotWaxGame) {
 /// `local d = PIECES[pce]` in the source (`hot_wax.p8:278`) is computed
 /// but never read — `get_piece_bounds` re-fetches it internally — so
 /// it's not ported; a dead local, not an omission.
+#[no_panic]
 pub fn check_move(game: &HotWaxGame, dx: i32, dy: i32, da: i32, rec: bool) -> (bool, i32) {
     let pce = game.player.cur;
     let a = (game.player.a + da).rem_euclid(4);
@@ -118,6 +126,7 @@ pub fn check_move(game: &HotWaxGame, dx: i32, dy: i32, da: i32, rec: bool) -> (b
 /// `check_move(0,1,0,true)` — `rec=true` here doesn't change behavior
 /// (the wall-kick retry only ever triggers for `da~=0`, and this checks
 /// `da=0`), but is ported literally rather than dropped.
+#[no_panic]
 pub fn check_lock(game: &mut HotWaxGame) {
     let (ok, _) = check_move(game, 0, 1, 0, true);
     game.locking = !ok;
@@ -127,6 +136,7 @@ pub fn check_lock(game: &mut HotWaxGame) {
 }
 
 /// `attempt_move(dx,dy,da)` — `hot_wax.p8:236-269`.
+#[no_panic]
 pub fn attempt_move(game: &mut HotWaxGame, dx: i32, dy: i32, da: i32) {
     if dx + dy * 2 + da * 8 == 0 {
         return;
@@ -180,6 +190,7 @@ pub fn attempt_move(game: &mut HotWaxGame, dx: i32, dy: i32, da: i32) {
 /// `over` is always `false`. Hardcoded rather than literally translated:
 /// reproducing an unreachable check as unreachable code in the port too
 /// would just be confusing dead code, not added fidelity.
+#[no_panic]
 pub fn place(game: &mut HotWaxGame) -> bool {
     let pce = game.player.cur;
     let a = game.player.a;
@@ -216,8 +227,10 @@ pub fn place(game: &mut HotWaxGame) -> bool {
                 let mx = x + xx;
                 game.map_ram.bset(mx, my, tl);
                 game.map_ram.gset(mx, my, g);
-                lst[lst_len] = (mx, my, tl);
-                lst_len += 1;
+                if let Some(slot) = lst.get_mut(lst_len) {
+                    *slot = (mx, my, tl);
+                    lst_len += 1;
+                }
                 n += 1;
 
                 let bl = game.map_ram.gget(mx, my + 1);
@@ -240,11 +253,13 @@ pub fn place(game: &mut HotWaxGame) -> bool {
         }
     }
 
-    for &(mx, my, tl) in &lst[..lst_len] {
+    for &(mx, my, tl) in lst.iter().take(lst_len) {
         fire::catch_fire(game, mx, my, tl);
     }
 
-    game.gpn[g as usize] = n;
+    if let Some(count) = game.gpn.get_mut(g as usize) {
+        *count = n;
+    }
 
     fire::check_snuf(game);
 
@@ -252,6 +267,7 @@ pub fn place(game: &mut HotWaxGame) -> bool {
 }
 
 /// `new_piece(p)` — `hot_wax.p8:371-427`.
+#[no_panic]
 pub fn new_piece(game: &mut HotWaxGame) {
     let piece_max = game.pieces.lua_len(); // #PIECES (8 for the current cart)
 

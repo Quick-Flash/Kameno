@@ -7,6 +7,7 @@
 use crate::ardynia::entity::{Direction, Entity, HEIGHT, MIRROR_HORIZONTAL, WIDTH};
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 /// Bounces diagonally around the top portion of the room, spawning a
 /// `Blob` roughly every 50 frames. `duration` doubles as a "moving
@@ -16,6 +17,7 @@ use crate::rng::XorShift64;
 /// same way.
 ///
 /// ardynia:src/entities/blobMother.cpp:4 BlobMother::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64) -> EntityType {
     if frame % 2 == 1 || frame % 3 == 2 {
         return entity_types::UNSET;

@@ -15,7 +15,9 @@ use crate::host::{HostRequest, UpdateOutput};
 use crate::input::GameControls;
 use crate::plugin::{CoreGame, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
+use crate::text_ext::PutField as _;
 use crate::ui::MenuNav;
+use supren_no_panic::no_panic;
 
 use super::menu as g2048_menu;
 use crate::pico2048::settings::Pico2048Settings;
@@ -42,12 +44,14 @@ pub struct Game2048Persisted {
 }
 
 impl Default for Game2048Persisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Game2048Persisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             scores: HighScores::default(),
@@ -60,23 +64,28 @@ impl Game2048Persisted {
         }
     }
 
+    #[no_panic]
     pub fn set_scores(&mut self, scores: HighScores) {
         self.scores = scores;
     }
 
+    #[no_panic]
     pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.pending_score.take()
     }
 
+    #[no_panic]
     pub fn set_settings(&mut self, settings: Pico2048Settings) {
         self.settings = settings;
     }
 
+    #[no_panic]
     pub fn update_settings(&mut self, settings: Pico2048Settings) {
         self.settings = settings;
         self.pending_settings = Some(settings);
     }
 
+    #[no_panic]
     pub fn take_pending_settings(&mut self) -> Option<Pico2048Settings> {
         self.pending_settings.take()
     }
@@ -100,12 +109,14 @@ pub struct Game2048Live {
 }
 
 impl Default for Game2048Live {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Game2048Live {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             page: Page::Menu,
@@ -122,10 +133,12 @@ impl Game2048Live {
 
     // ── Public queries ───────────────────────────────────────────────
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match self.page {
             Page::Play => self
@@ -136,12 +149,14 @@ impl Game2048Live {
         }
     }
 
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
     }
 
     // ── Input ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut Game2048Persisted) -> UpdateOutput {
         let request = match self.page {
             Page::Menu => self.input_menu(c),
@@ -156,6 +171,7 @@ impl Game2048Live {
         }
     }
 
+    #[no_panic]
     fn input_menu(&mut self, c: &GameControls) -> HostRequest {
         self.menu_nav.step(c, g2048_menu::ITEM_COUNT);
         if c.confirm_pressed() {
@@ -177,6 +193,7 @@ impl Game2048Live {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls) -> HostRequest {
         if self.is_frozen() {
             if c.confirm_pressed() || c.cancel_pressed() {
@@ -202,6 +219,7 @@ impl Game2048Live {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
@@ -216,6 +234,7 @@ impl Game2048Live {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_scores(&mut self, c: &GameControls) -> HostRequest {
         if c.cancel_pressed() || c.confirm_pressed() {
             self.page = Page::Menu;
@@ -223,6 +242,7 @@ impl Game2048Live {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_initials(&mut self, c: &GameControls, p: &mut Game2048Persisted) -> HostRequest {
         if crate::ui::controls::edit_initials(c, &mut self.initials, &mut self.initials_cursor) {
             if let Some(mut entry) = self.initials_entry.take() {
@@ -237,6 +257,7 @@ impl Game2048Live {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64, p: &Game2048Persisted) {
         if self.page != Page::Play {
             return;
@@ -259,6 +280,7 @@ impl Game2048Live {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
+    #[no_panic]
     fn start_game(&mut self, now_ms: u64) {
         let ctx = SessionContext {
             now_ms,
@@ -285,6 +307,7 @@ mod render_impl {
     use embedded_graphics::prelude::Point;
 
     impl Game2048Live {
+        #[no_panic]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -322,8 +345,7 @@ mod render_impl {
                 Page::Initials => {
                     let mut value: heapless::String<16> = heapless::String::new();
                     if let Some(score) = self.hs_your_score {
-                        use core::fmt::Write;
-                        let _ = write!(value, "{score}");
+                        value.field(score);
                     }
                     initials_widget::render(
                         target,

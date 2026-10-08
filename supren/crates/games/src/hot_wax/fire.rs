@@ -13,12 +13,14 @@ use super::game::{BOARD_CELLS, BOARD_H, BOARD_W, BurnCell, DIRS, HotWaxGame, add
 use super::particles;
 use super::screen::HotWaxScreen;
 use crate::pico8::math::{Pico8Rng, p8_cos, p8_flr_i, p8_rnd, p8_sin, p8_sqrt};
+use supren_no_panic::no_panic;
 
 /// `spread_fire(x,y,v,live)` — `hot_wax.p8:445-465`. For each of the 4
 /// board directions, threatens the neighbor tile that has a matching
 /// facing opening (an "opening in direction `sd`" on the neighbor lets
 /// fire coming *from* `(x,y)`, which sits on that side of it, spread
 /// in). Returns how many neighbors were threatened.
+#[no_panic]
 pub fn spread_fire(game: &mut HotWaxGame, x: i32, y: i32, v: f32, live: bool) -> i32 {
     let mut n = 0i32;
     for (sd, &(dx, dy)) in DIRS.iter().enumerate() {
@@ -58,6 +60,7 @@ pub fn spread_fire(game: &mut HotWaxGame, x: i32, y: i32, v: f32, live: bool) ->
 }
 
 /// `burn(x,y,v)` — `hot_wax.p8:469-490`.
+#[no_panic]
 pub fn burn(game: &mut HotWaxGame, x: i32, y: i32, v: f32) {
     game.rem_tile(x, y);
 
@@ -87,6 +90,7 @@ pub fn burn(game: &mut HotWaxGame, x: i32, y: i32, v: f32) {
 /// whether the empty space just beyond it is already targeted by an
 /// existing, not-yet-caught fire threat from some direction — if so,
 /// adopts that threat onto this tile's own matching direction slot.
+#[no_panic]
 pub fn catch_fire(game: &mut HotWaxGame, x: i32, y: i32, tl: i32) {
     // `local burn,a,burnb={caught=true},y*9+x` (hot_wax.p8:493): 3 LHS
     // vars, 2 RHS values — `burnb` starts unassigned (false), not some
@@ -131,7 +135,7 @@ pub fn catch_fire(game: &mut HotWaxGame, x: i32, y: i32, tl: i32) {
         }
     }
 
-    if burnb {
+    if burnb && a < game.burnin.len() {
         match game.burnin[a] {
             Some(mut exburn) if exburn.dirs.iter().any(|d| d.is_some()) => {
                 for (i, &v) in burn_dirs.iter().enumerate() {
@@ -159,6 +163,7 @@ pub fn catch_fire(game: &mut HotWaxGame, x: i32, y: i32, tl: i32) {
 /// that's since become blocked (something placed there, or it's off the
 /// bottom edge), and drops the whole entry once every direction is
 /// clear.
+#[no_panic]
 pub fn check_snuf(game: &mut HotWaxGame) {
     for i in 0..BOARD_CELLS {
         let Some(mut d) = game.burnin[i] else {
@@ -187,6 +192,7 @@ pub fn check_snuf(game: &mut HotWaxGame) {
 /// `check_catch()` — `hot_wax.p8:744-750`. `gravdrop` is populated by
 /// `update_gravity` (phase 6, still a stub), so this is correctly a
 /// no-op until then rather than something faked.
+#[no_panic]
 pub fn check_catch(game: &mut HotWaxGame) {
     for i in 0..BOARD_CELLS {
         if let Some(tl) = game.gravdrop[i].take() {
@@ -199,6 +205,7 @@ pub fn check_catch(game: &mut HotWaxGame) {
 
 /// `check_bombs()` — `hot_wax.p8:759-769`. Any currently-threatened,
 /// not-yet-caught, unburnt (`<0x10`) occupied cell detonates.
+#[no_panic]
 pub fn check_bombs(game: &mut HotWaxGame) {
     let snapshot = game.burnin;
     for (i, entry) in snapshot.iter().enumerate() {
@@ -222,6 +229,7 @@ pub fn check_bombs(game: &mut HotWaxGame) {
 /// the now-final count `n` as the real intensity. By pass 1 every tile
 /// in radius is already gone (pass 0 removed it), so the `tl>0x10`
 /// re-check on pass 1 can never fire again — `n` isn't double-counted.
+#[no_panic]
 pub fn boom(game: &mut HotWaxGame, x: i32, y: i32) {
     let mut n = 0i32;
     for i in 0..2i32 {
@@ -267,6 +275,7 @@ pub fn boom(game: &mut HotWaxGame, x: i32, y: i32) {
 /// `PieceTables::lua_len`'s derivation this is a deliberate,
 /// deterministic stand-in for something the original never actually
 /// guaranteed, not a reproduction of a specific real-hardware order.
+#[no_panic]
 pub fn update_fires(game: &mut HotWaxGame) -> bool {
     if !game.fire_active {
         game.fire_snapshot = game.burnin;
@@ -332,6 +341,7 @@ pub struct Wick {
 }
 
 impl Wick {
+    #[no_panic]
     pub fn draw(&self, screen: &mut HotWaxScreen) {
         screen.spr(self.sprite, self.x, self.y, 1, 1, self.flip_x, self.flip_y);
     }
@@ -379,6 +389,7 @@ impl GfxFlames {
     // so dropping flames at 64 is no longer needed.
     const CAP: usize = 200;
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             entries: [FlameEntry::EMPTY; Self::CAP],
@@ -387,6 +398,7 @@ impl GfxFlames {
     }
 
     /// Caller supplies aligned, writable, exclusively owned storage.
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: write every entry and length without borrowing incomplete Self.
         unsafe {
@@ -401,16 +413,19 @@ impl GfxFlames {
     /// `GFX_FLAMES={}` — `hot_wax.p8:186`. Only `len` needs resetting:
     /// nothing ever reads past it, so the stale entries beyond the old
     /// `len` don't need clearing every frame.
+    #[no_panic]
     pub fn clear(&mut self) {
         self.len = 0;
     }
 
+    #[no_panic]
     pub fn count(&self) -> usize {
         self.len
     }
 }
 
 impl Default for GfxFlames {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -419,8 +434,9 @@ impl Default for GfxFlames {
 /// `flame_at(x,y,s,wick)` — `hot_wax.p8:620-622`. Overwrites any
 /// existing entry at the same `(x, y)`, matching Lua table-assignment
 /// semantics (`GFX_FLAMES[y*128+x] = {...}` replaces, not accumulates).
+#[no_panic]
 pub fn flame_at(flames: &mut GfxFlames, x: i32, y: i32, s: f32, wick: Option<Wick>) {
-    for entry in &mut flames.entries[..flames.len] {
+    for entry in flames.entries.iter_mut().take(flames.len) {
         if entry.x == x && entry.y == y {
             entry.s = s;
             entry.wick = wick;
@@ -445,6 +461,7 @@ const FLAME_ROWS: [[(i32, i32, i32); 4]; 4] = [
 
 /// `draw_flame(x,y,v,lay)` — cheap procedural flame renderer.
 /// `full_detail` remains in signature for call-site compatibility.
+#[no_panic]
 pub fn draw_flame(
     screen: &mut HotWaxScreen,
     _rng: &mut Pico8Rng,
@@ -505,6 +522,7 @@ struct LightMask {
 }
 
 impl LightMask {
+    #[no_panic]
     fn new() -> Self {
         Self {
             bits: [0; 256],
@@ -531,6 +549,7 @@ impl LightMask {
         self.max_col = self.max_col.max(col);
     }
 
+    #[no_panic]
     fn set_span(&mut self, row: i32, first_col: i32, last_col: i32) {
         if !(0..128).contains(&row) {
             return;
@@ -557,17 +576,23 @@ impl LightMask {
             return false;
         }
         let idx = (row * 64 + col) as usize;
-        (self.bits[idx / 32] >> (idx % 32)) & 1 != 0
+        self.bits
+            .get(idx / 32)
+            .is_some_and(|&bits| (bits >> (idx % 32)) & 1 != 0)
     }
 
     #[inline]
+    #[no_panic]
     fn get_valid(&self, row: i32, col: i32) -> bool {
         let idx = (row * 64 + col) as usize;
-        (self.bits[idx / 32] >> (idx % 32)) & 1 != 0
+        self.bits
+            .get(idx / 32)
+            .is_some_and(|&bits| (bits >> (idx % 32)) & 1 != 0)
     }
 
     /// `(min_row, max_row, min_col, max_col)` inclusive, or `None` if
     /// nothing was ever `set()`.
+    #[no_panic]
     fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
         if self.min_row > self.max_row {
             None
@@ -584,6 +609,7 @@ impl LightMask {
 // `draw_fire`'s own two 1KB `LightMask` locals in one frame. See
 // docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn add_line(tbl: &mut LightMask, tbl2: &mut LightMask, y: f32, xa: f32, xb: f32, p: i32) {
     if y < 0.0 || y >= 128.0 {
         return;
@@ -614,6 +640,7 @@ const GLOW_CAP: usize = 4;
 /// `circfill`/`spr`), which are still under that same active camera and
 /// apply the shift automatically — so it correctly uses the raw world
 /// coordinate, unshifted, matching the source's own `x=i%128` there.
+#[no_panic]
 pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut GfxFlames) {
     if game.game_over.is_some() {
         return;
@@ -633,8 +660,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
     let mut tbl2 = LightMask::new();
 
     let ti = game.t;
-    for slot in 0..flames.len {
-        let entry = flames.entries[slot];
+    for (slot, &entry) in flames.entries.iter().take(flames.len).enumerate() {
         let x = entry.x + camx;
         let y = entry.y + camy;
         // Glow needs only flicker phase. Derive it directly instead of
@@ -655,7 +681,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
         let r = 8.0 + entry.s * 2.0 + 2.5 * p8_cos(ti + v);
         let r = p8_flr_i(r.min(32.0));
         for yy in 0..=r {
-            let v = i32::from(game.circles.circles[r as usize][yy as usize]);
+            let v = game.circles.half_width(r, yy);
             add_line(
                 &mut tbl,
                 &mut tbl2,
@@ -677,7 +703,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
         let r2 = r - 3;
         if r2 >= 0 {
             for yy in 0..=r2 {
-                let v = i32::from(game.circles.circles[r2 as usize][yy as usize]);
+                let v = game.circles.half_width(r2, yy);
                 add_line(
                     &mut tbl,
                     &mut tbl2,
@@ -728,8 +754,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
 
     screen.pal(1, 0);
     for j in 0..2i32 {
-        for slot in 0..flames.len {
-            let entry = flames.entries[slot];
+        for &entry in flames.entries.iter().take(flames.len) {
             let x = entry.x;
             let y = entry.y;
             draw_flame(screen, &mut game.rng, ti, x, y, entry.s, j, false);

@@ -22,6 +22,7 @@
 use super::physics;
 use super::tic80::Tic80;
 use super::util;
+use supren_no_panic::no_panic;
 
 /// State machine values `Mob.state` uses. balmung.lua:211-216.
 pub const STATE_IDLE: u8 = 0;
@@ -293,6 +294,7 @@ pub struct Mob {
 
 impl Mob {
     /// balmung.lua:218-248 `Mob(x,y)`.
+    #[no_panic]
     pub fn new(kind: MobKind, x: f32, y: f32) -> Self {
         Self {
             kind,
@@ -365,6 +367,7 @@ impl Mob {
     }
 
     /// balmung.lua:258-262 `Mob.CanAct`.
+    #[no_panic]
     pub fn can_act(&self) -> bool {
         self.knockback <= 0 && self.stun <= 0 && self.health > 0
     }
@@ -377,6 +380,7 @@ impl Mob {
     /// dispatch (phase 5's per-kind `update` functions) calls this
     /// explicitly first, mirroring the source's explicit `supUpdate`
     /// call rather than Rust trait-style method overriding.
+    #[no_panic]
     pub fn base_update(&mut self, tic: &impl Tic80, frame: u64) {
         if self.invuln > 0 {
             self.invuln -= 1;
@@ -395,16 +399,19 @@ impl Mob {
     }
 
     /// balmung.lua:249-251 `Mob.FacePoint`.
+    #[no_panic]
     pub fn face_point(&mut self, tx: f32, ty: f32) {
         self.dir = util::atan(tx - self.x, ty - self.y);
     }
 
     /// balmung.lua:252-254 `Mob.UpdateTimer`.
+    #[no_panic]
     pub fn update_timer(&mut self) {
         self.state_timer = (self.state_timer - 1).max(0);
     }
 
     /// balmung.lua:255-257 `Mob.CurrentTile`.
+    #[no_panic]
     pub fn current_tile(&self, tic: &impl Tic80) -> i32 {
         tic.mget(
             libm::floorf(self.x / 8.0) as i32,
@@ -415,6 +422,7 @@ impl Mob {
     /// balmung.lua:263-268 `Mob.PlaceFree`. `x1`/`y1` default to this
     /// mob's own current position when `None` (the source's `x1=x1 or
     /// s.x`).
+    #[no_panic]
     pub fn place_free(&self, tic: &impl Tic80, x1: Option<f32>, y1: Option<f32>) -> bool {
         let x1 = x1.unwrap_or(self.x);
         let y1 = y1.unwrap_or(self.y);
@@ -430,6 +438,7 @@ impl Mob {
     }
 
     /// balmung.lua:272-280 `Mob.SeesPoint`.
+    #[no_panic]
     pub fn sees_point(&self, tic: &impl Tic80, x1: f32, y1: f32) -> bool {
         let d = util::dist1(self.x, self.y, x1, y1);
         if d > 160.0 {
@@ -443,12 +452,14 @@ impl Mob {
     }
 
     /// balmung.lua:269-271 `Mob.SeesPlayer`.
+    #[no_panic]
     pub fn sees_player(&self, tic: &impl Tic80, player_x: f32, player_y: f32) -> bool {
         self.sees_point(tic, player_x, player_y)
     }
 
     /// balmung.lua:297-320 `Mob.Move`. `frame` is the global frame
     /// counter (`t`) the source's sub-pixel-speed trick reads.
+    #[no_panic]
     pub fn mv(&mut self, tic: &impl Tic80, frame: u64, dir: i32, mag: f32) -> bool {
         if mag == 0.0 {
             return false;
@@ -458,16 +469,27 @@ impl Mob {
         } else {
             (dir.rem_euclid(8), mag)
         };
-        let int_mag = libm::truncf(mag);
+        let int_mag = supren_math::trunc(mag);
         let fr = mag - int_mag;
         let mut mag = int_mag;
         if fr != 0.0 {
             let period = 1.0 / fr;
-            if (frame as f32) % period < 1.0 {
+            let frame = frame as f32;
+            // Fused subtraction preserves the fractional tick near a multiple.
+            // Rounded division may choose the next quotient; correct that case.
+            let mut phase =
+                supren_math::mul_add(-supren_math::floor(frame / period), period, frame);
+            // At long uptimes the quotient can exceed f32's exact integer
+            // range. Reduce its residual again instead of losing whole ticks.
+            while phase >= period || phase <= -period {
+                phase = supren_math::mul_add(-supren_math::floor(phase / period), period, phase);
+            }
+            let phase = if phase < 0.0 { phase + period } else { phase };
+            if phase < 1.0 {
                 mag += 1.0;
             }
         }
-        let dir = dir as usize;
+        let dir = dir as usize & 7;
         let mut moved = false;
         self.dx = mag * util::COS[dir];
         if self.place_free(tic, Some(self.x + self.dx), Some(self.y)) {
@@ -487,11 +509,12 @@ impl Mob {
     /// (`0,+1,-1,+2,-2` around `self.dir`) until it finds a clear
     /// direction to actually move in, committing to that as the new
     /// facing.
+    #[no_panic]
     pub fn move_around_obstacles(&mut self, tic: &impl Tic80, frame: u64, amt: f32) {
         const LOOK: f32 = 2.0;
         for d in [0, 1, -1, 2, -2] {
             let dd = util::add_angles(self.dir as i32, d);
-            let ddu = dd as usize;
+            let ddu = dd as usize & 7;
             if self.place_free(
                 tic,
                 Some(self.x + util::COS[ddu] * LOOK),
@@ -505,6 +528,7 @@ impl Mob {
     }
 
     /// balmung.lua:353-356 `Mob.Despawn`.
+    #[no_panic]
     pub fn despawn(&mut self, tic: &mut impl Tic80) {
         self.delete = true;
         tic.mset(self.spawnx, self.spawny, self.spawntile);
@@ -516,6 +540,7 @@ impl Mob {
     /// live `BalmungSaveData` + `data::SAVELOCS` lookup; the phase-7
     /// game loop does that itself right after calling this (it already
     /// has both in scope, and `Mob` has no business owning save state).
+    #[no_panic]
     pub fn prevent_spawning(&mut self, tic: &impl Tic80) {
         self.spawntile = tic.mget(self.spawnx, self.spawny) as u8;
     }
@@ -525,6 +550,7 @@ impl Mob {
 /// it needs simultaneous access to `mobs[self_index]` and every other
 /// entry, which a `&mut self` method can't express in Rust; the
 /// source's `m~=s` identity check becomes an index comparison instead.
+#[no_panic]
 pub fn handle_mob_collisions(mobs: &mut [Mob], self_index: usize, tic: &impl Tic80, frame: u64) {
     if mobs[self_index].health <= 0 || !mobs[self_index].collide {
         return;
@@ -576,6 +602,7 @@ pub fn handle_mob_collisions(mobs: &mut [Mob], self_index: usize, tic: &impl Tic
 /// a wall, the wall doesn't move). Any *deliberate* displacement
 /// (knockback) is already its own separate, attack-triggered mechanic
 /// (`knockback`/`knockbackdir`), unaffected by this.
+#[no_panic]
 pub fn handle_player_mob_collisions(player: &mut Mob, mobs: &[Mob], tic: &impl Tic80, frame: u64) {
     if player.health <= 0 {
         return;
@@ -723,6 +750,28 @@ mod tests {
         let mut m = Mob::new(MobKind::Imp, 100.0, 100.0);
         m.mv(&tic, 0, 0, -2.0); // dir 0 (east) negated = west
         assert_eq!(m.x, 98.0);
+    }
+
+    #[test]
+    fn fractional_movement_matches_source_tick_schedule() {
+        let mut state = Tic80State::new();
+        clear_tiles(&mut state, 10, 10, 15, 15);
+        let tic = Tic80Screen::state_only(&mut state);
+        for magnitude in [0.125_f32, 0.25, 0.5, 0.75, 1.1, 1.25, 1.5] {
+            let fraction = magnitude - libm::truncf(magnitude);
+            let period = 1.0 / fraction;
+            for frame in (0..4096).chain([1 << 24, (1 << 24) + 1, 1 << 32, u64::MAX]) {
+                let mut mob = Mob::new(MobKind::Imp, 100.0, 100.0);
+                mob.mv(&tic, frame, 0, magnitude);
+                let step = libm::truncf(magnitude)
+                    + if libm::fmodf(frame as f32, period) < 1.0 {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                assert_eq!(mob.x, 100.0 + step, "magnitude={magnitude}, frame={frame}");
+            }
+        }
     }
 
     #[test]

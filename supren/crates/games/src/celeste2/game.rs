@@ -6,12 +6,15 @@
 //! queries, and camera. Direct port of `main.lua` + `gamestate.lua`.
 
 use super::*;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 // ── Object lifecycle ────────────────────────────────────────────────────
 
 impl Celeste2Game {
     /// Allocate and initialize a new object at `(x, y)`.
     /// Returns the index, or `None` if the pool is full.
+    #[no_panic]
     pub(crate) fn create_object(
         &mut self,
         obj_type: ObjType,
@@ -37,6 +40,7 @@ impl Celeste2Game {
 
     /// Destroy an object by marking it inactive.
     #[allow(dead_code)]
+    #[no_panic]
     pub(crate) fn destroy_object(&mut self, idx: usize) {
         if idx < MAX_OBJECTS {
             self.objects[idx].active = false;
@@ -47,6 +51,7 @@ impl Celeste2Game {
 
     /// Check if an object at `(ox, oy)` offset collides with solid tiles
     /// or solid objects.
+    #[no_panic]
     pub(crate) fn check_solid(&self, idx: usize, ox: f32, oy: f32) -> bool {
         let o = &self.objects[idx];
         let hx = ox + o.x + o.hitbox.x as f32;
@@ -85,6 +90,7 @@ impl Celeste2Game {
     }
 
     /// Test if two objects' hitboxes overlap with offset `(ox, oy)` on `a`.
+    #[no_panic]
     pub(crate) fn overlaps(&self, a: usize, b: usize, ox: f32, oy: f32) -> bool {
         if a == b {
             return false;
@@ -99,6 +105,7 @@ impl Celeste2Game {
 
     /// Test if a point `(px, py)` is inside an object's hitbox.
     #[allow(dead_code)]
+    #[no_panic]
     pub(crate) fn contains(&self, idx: usize, px: f32, py: f32) -> bool {
         let o = &self.objects[idx];
         px >= o.x + o.hitbox.x as f32
@@ -111,6 +118,7 @@ impl Celeste2Game {
 
     /// Move an object along X with subpixel remainder and collision.
     /// Returns `true` if a collision occurred.
+    #[no_panic]
     pub(crate) fn move_x(&mut self, idx: usize, dx: f32) -> bool {
         self.objects[idx].remainder_x += dx;
         let mx = p8_flr_i(self.objects[idx].remainder_x + 0.5);
@@ -132,6 +140,7 @@ impl Celeste2Game {
 
     /// Move an object along Y with subpixel remainder and collision.
     /// Returns `true` if a collision occurred.
+    #[no_panic]
     pub(crate) fn move_y(&mut self, idx: usize, dy: f32) -> bool {
         self.objects[idx].remainder_y += dy;
         let my = p8_flr_i(self.objects[idx].remainder_y + 0.5);
@@ -154,6 +163,7 @@ impl Celeste2Game {
     /// Corner correction — nudge perpendicular when blocked.
     /// Port of `object.corner_correct` from `object.lua`.
     #[allow(dead_code)]
+    #[no_panic]
     pub(crate) fn corner_correct(
         &mut self,
         idx: usize,
@@ -167,6 +177,7 @@ impl Celeste2Game {
 
     /// Corner correction that also checks the corrected position is hazard-free.
     /// Used by the player to avoid being nudged into spikes.
+    #[no_panic]
     pub(crate) fn corner_correct_with_hazard(
         &mut self,
         idx: usize,
@@ -178,6 +189,7 @@ impl Celeste2Game {
         self.corner_correct_inner(idx, dir_x, dir_y, side_dist, only_sign, true)
     }
 
+    #[no_panic]
     fn corner_correct_inner(
         &mut self,
         idx: usize,
@@ -209,6 +221,7 @@ impl Celeste2Game {
 
     /// Check if the player at offset `(ox, oy)` overlaps any hazard object,
     /// respecting directional hazard rules.
+    #[no_panic]
     pub(crate) fn check_hazards_at(&self, idx: usize, ox: f32, oy: f32) -> bool {
         for k in 0..MAX_OBJECTS {
             if k == idx || !self.objects[k].active || self.objects[k].hazard == 0 {
@@ -234,6 +247,7 @@ impl Celeste2Game {
 
     /// Move player along X with corner correction on collision.
     /// Port of player.on_collide_x.
+    #[no_panic]
     pub(crate) fn move_x_player(&mut self, idx: usize, dx: f32) -> bool {
         self.objects[idx].remainder_x += dx;
         let mx = p8_flr_i(self.objects[idx].remainder_x + 0.5);
@@ -268,6 +282,7 @@ impl Celeste2Game {
 
     /// Move player along Y with corner correction on ceiling collision.
     /// Port of player.on_collide_y.
+    #[no_panic]
     pub(crate) fn move_y_player(&mut self, idx: usize, dy: f32) -> bool {
         self.objects[idx].remainder_y += dy;
         let my = p8_flr_i(self.objects[idx].remainder_y + 0.5);
@@ -299,6 +314,7 @@ impl Celeste2Game {
     // ── Game lifecycle ──────────────────────────────────────────────
 
     /// Initialize game state — port of `game_start()`.
+    #[no_panic]
     pub(crate) fn game_start(&mut self, p8: &mut dyn Pico8) {
         // reset particles
         for i in 0..MAX_SNOW {
@@ -339,6 +355,7 @@ impl Celeste2Game {
     }
 
     /// Load a level — port of `goto_level()`.
+    #[no_panic]
     pub(crate) fn goto_level(&mut self, index: i32, p8: &mut dyn Pico8) {
         self.level_index = index;
         self.level_checkpoint = -1;
@@ -365,6 +382,7 @@ impl Celeste2Game {
     }
 
     /// Restart the current level — port of `restart_level()`.
+    #[no_panic]
     pub(crate) fn restart_level(&mut self, p8: &mut dyn Pico8) {
         self.camera_x = 0.0;
         self.camera_y = 0.0;
@@ -404,6 +422,7 @@ impl Celeste2Game {
     }
 
     /// Advance to the next level.
+    #[no_panic]
     pub(crate) fn next_level(&mut self, p8: &mut dyn Pico8) {
         self.level_index += 1;
         self.goto_level(self.level_index, p8);
@@ -412,6 +431,7 @@ impl Celeste2Game {
     // ── Update ──────────────────────────────────────────────────────
 
     /// One frame of game logic — port of `_update()`.
+    #[no_panic]
     pub(crate) fn update(&mut self, p8: &mut dyn Pico8) {
         // title screen
         if self.level_index == 0 {
@@ -486,6 +506,7 @@ impl Celeste2Game {
     /// Must be called exactly **once per frame**, before the first [`draw`]
     /// call. Strip rendering calls `draw()` multiple times per frame (once
     /// per strip); this method ensures position updates happen only once.
+    #[no_panic]
     pub fn prepare_draw(&mut self) {
         // snow
         let t = self.time();
@@ -510,6 +531,7 @@ impl Celeste2Game {
     }
 
     /// Draw the current frame — port of `_draw()`.
+    #[no_panic]
     pub fn draw(&mut self, p8: &mut dyn Pico8) {
         p8.pal_reset();
 
@@ -583,8 +605,7 @@ impl Celeste2Game {
                     // per-tile palette swap: only for tiles with flag 7
                     let palette_swapped = lev.pal_swap_count > 0 && data::fget(tile, 7);
                     if palette_swapped {
-                        for i in 0..lev.pal_swap_count as usize {
-                            let (from, to) = lev.pal_swaps[i];
+                        for &(from, to) in lev.pal_swaps.iter().take(lev.pal_swap_count as usize) {
                             p8.pal(from, to);
                         }
                     }
@@ -602,20 +623,13 @@ impl Celeste2Game {
             p8.rect(32, 390, 96, 432, 7);
             // berry icon + count
             p8.spr(21, 44, 396, 1, 1, false, false);
-            let mut buf = [0u8; 8];
-            let len = write_score_line(self.berry_count, &mut buf);
-            if let Ok(t) = core::str::from_utf8(&buf[..len]) {
-                p8.print(t, 56, 398, 7);
-            }
+            p8.print(&score_line(self.berry_count), 56, 398, 7);
             // timer icon + time
             p8.spr(87, 44, 408, 1, 1, false, false);
             self.draw_time(56, 408, p8);
             // skull icon + death count
             p8.spr(71, 44, 420, 1, 1, false, false);
-            let len2 = write_score_line(self.death_count, &mut buf);
-            if let Ok(t) = core::str::from_utf8(&buf[..len2]) {
-                p8.print(t, 56, 421, 7);
-            }
+            p8.print(&score_line(self.death_count), 56, 421, 7);
         }
 
         // draw objects (player last)
@@ -725,6 +739,7 @@ impl Celeste2Game {
 
     /// Update camera target based on current camera mode.
     /// Port of the 8 `camera_modes` closures in `gamestate.lua`.
+    #[no_panic]
     pub(crate) fn update_camera(&mut self, px: f32, py: f32) {
         let Some(lev) = self.level() else { return };
         let lw = lev.width as f32 * 8.0;
@@ -750,8 +765,12 @@ impl Celeste2Game {
             }
             3 => {
                 self.camera_target_x = p8_max(0.0, p8_min(lw - 128.0, px - 56.0));
-                for i in 0..lev.camera_barriers_x_count as usize {
-                    self.camera_x_barrier(lev.camera_barriers_x[i], px);
+                for &barrier in lev
+                    .camera_barriers_x
+                    .iter()
+                    .take(lev.camera_barriers_x_count as usize)
+                {
+                    self.camera_x_barrier(barrier, px);
                 }
                 if py < lev.camera_barrier_y as f32 * 8.0 + 3.0 {
                     self.camera_target_y = 0.0;
@@ -787,8 +806,12 @@ impl Celeste2Game {
                     self.c_offset = 96.0;
                 }
                 self.camera_target_x = p8_max(0.0, p8_min(lw - 128.0, px - self.c_offset));
-                for i in 0..lev.camera_barriers_x_count as usize {
-                    self.camera_x_barrier(lev.camera_barriers_x[i], px);
+                for &barrier in lev
+                    .camera_barriers_x
+                    .iter()
+                    .take(lev.camera_barriers_x_count as usize)
+                {
+                    self.camera_x_barrier(barrier, px);
                 }
                 if self.c_flag {
                     self.camera_target_x = p8_max(self.camera_target_x, 672.0);
@@ -819,6 +842,7 @@ impl Celeste2Game {
         self.camera_y += (self.camera_target_y - self.camera_y) / 4.0;
     }
 
+    #[no_panic]
     fn camera_x_barrier(&mut self, tile_x: i32, px: f32) {
         let bx = tile_x as f32 * 8.0;
         if px < bx - 8.0 {
@@ -829,6 +853,7 @@ impl Celeste2Game {
     }
 
     #[allow(dead_code)]
+    #[no_panic]
     pub(crate) fn snap_camera(&mut self, p8: &mut dyn Pico8) {
         self.camera_x = self.camera_target_x;
         self.camera_y = self.camera_target_y;
@@ -837,6 +862,7 @@ impl Celeste2Game {
 
     // ── Drawing helpers ─────────────────────────────────────────────
 
+    #[no_panic]
     fn draw_title(&mut self, p8: &mut dyn Pico8) {
         p8.camera(0, 0);
         p8.rectfill(0, 0, 127, 127, 0);
@@ -874,6 +900,7 @@ impl Celeste2Game {
         self.draw_snow(p8);
     }
 
+    #[no_panic]
     fn draw_level_intro(&mut self, p8: &mut dyn Pico8) {
         p8.camera(0, 0);
         p8.rectfill(0, 0, 127, 127, 0);
@@ -882,36 +909,33 @@ impl Celeste2Game {
             && let Some(title) = lev.title
         {
             if self.level_index != 8 {
-                let label_buf = &mut [0u8; 16];
-                let label_len = write_level_label(self.level_index - 2, label_buf);
-                if let Ok(label) = core::str::from_utf8(&label_buf[..label_len]) {
-                    self.print_center(label, 64, 56, 7, p8);
-                }
+                let mut label = heapless::String::<16>::new();
+                label
+                    .put("level ")
+                    .put_u32((self.level_index - 2).unsigned_abs());
+                self.print_center(&label, 64, 56, 7, p8);
             }
             self.print_center(title, 64, 64, 7, p8);
         }
     }
 
+    #[no_panic]
     fn draw_time(&self, x: i32, y: i32, p8: &mut dyn Pico8) {
         let h = self.minutes / 60;
         let m = self.minutes % 60;
         let s = self.seconds;
-        let mut buf = [0u8; 16];
-        let mut pos = 0;
         // HH:MM:SS
-        pos += write_zero_pad(h, 2, &mut buf[pos..]);
-        buf[pos] = b':';
-        pos += 1;
-        pos += write_zero_pad(m, 2, &mut buf[pos..]);
-        buf[pos] = b':';
-        pos += 1;
-        pos += write_zero_pad(s, 2, &mut buf[pos..]);
+        let mut text = heapless::String::<16>::new();
+        text.put_u32_zero_padded(h.unsigned_abs(), 2)
+            .put(":")
+            .put_u32_zero_padded(m.unsigned_abs(), 2)
+            .put(":")
+            .put_u32_zero_padded(s.unsigned_abs(), 2);
         p8.rectfill(x, y, x + 32, y + 6, 0);
-        if let Ok(text) = core::str::from_utf8(&buf[..pos]) {
-            p8.print(text, x + 1, y + 1, 7);
-        }
+        p8.print(&text, x + 1, y + 1, 7);
     }
 
+    #[no_panic]
     fn draw_snow(&mut self, p8: &mut dyn Pico8) {
         let cx = self.camera_x;
         let cy = self.camera_y;
@@ -932,6 +956,7 @@ impl Celeste2Game {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn draw_clouds(
         &mut self,
         scale: f32,
@@ -949,8 +974,15 @@ impl Celeste2Game {
         for i in 0..count.min(MAX_CLOUDS) {
             let c = &self.clouds[i];
             let s = c.s * scale;
-            let x = ox + (cam_x + (c.x - cam_x * 0.9) % (128.0 + s) - s / 2.0) * sx;
-            let y = oy + (cam_y + (c.y - cam_y * 0.9) % (128.0 + s / 2.0)) * sy;
+            // Clouds keep the source's signed wrapping, unlike tile coordinates.
+            let offset_x = c.x - cam_x * 0.9;
+            let offset_y = c.y - cam_y * 0.9;
+            let span_x = 128.0 + s;
+            let span_y = 128.0 + s / 2.0;
+            let wrapped_x = offset_x - supren_math::trunc(offset_x / span_x) * span_x;
+            let wrapped_y = offset_y - supren_math::trunc(offset_y / span_y) * span_y;
+            let x = ox + (cam_x + wrapped_x - s / 2.0) * sx;
+            let y = oy + (cam_y + wrapped_y) * sy;
             // clip region for this cloud
             let clip_x = (x - s / 2.0 - cam_x) as i32;
             let clip_y = (y - s / 2.0 - cam_y) as i32;
@@ -974,12 +1006,14 @@ impl Celeste2Game {
         p8.clip_reset();
     }
 
+    #[no_panic]
     fn print_center(&self, text: &str, x: i32, y: i32, c: i32, p8: &mut dyn Pico8) {
         let offset = (text.len() as i32 * 4 - 1) / 2;
         p8.print(text, x - offset, y, c);
     }
 
     /// Start the title-screen flash sequence (UI layer calls this).
+    #[no_panic]
     pub fn confirm_start(&mut self, p8: &mut dyn Pico8) {
         if self.level_index != 0 || self.titlescreen_flash != -100 {
             return;
@@ -991,52 +1025,10 @@ impl Celeste2Game {
 
 // ── Formatting helpers (no_std) ─────────────────────────────────────────
 
-/// Write `val` zero-padded to `width` digits into `buf`. Returns bytes written.
-fn write_zero_pad(val: i32, width: usize, buf: &mut [u8]) -> usize {
-    let mut tmp = [0u8; 10];
-    let mut v = val.unsigned_abs();
-    let mut n = 0;
-    if v == 0 {
-        tmp[0] = b'0';
-        n = 1;
-    } else {
-        while v > 0 {
-            tmp[n] = b'0' + (v % 10) as u8;
-            n += 1;
-            v /= 10;
-        }
-    }
-    let pad = width.saturating_sub(n);
-    let total = pad + n;
-    if total > buf.len() {
-        return 0;
-    }
-    for b in buf.iter_mut().take(pad) {
-        *b = b'0';
-    }
-    for i in 0..n {
-        buf[pad + i] = tmp[n - 1 - i];
-    }
-    total
-}
-
-/// Write "X " + number for score display. Returns bytes written.
-fn write_score_line(val: i32, buf: &mut [u8]) -> usize {
-    if buf.len() < 3 {
-        return 0;
-    }
-    buf[0] = b'X';
-    buf[1] = b' ';
-    2 + write_zero_pad(val, 1, &mut buf[2..])
-}
-
-/// Write "level N" into `buf`. Returns bytes written.
-fn write_level_label(num: i32, buf: &mut [u8]) -> usize {
-    let prefix = b"level ";
-    let plen = prefix.len();
-    if plen >= buf.len() {
-        return 0;
-    }
-    buf[..plen].copy_from_slice(prefix);
-    plen + write_zero_pad(num, 1, &mut buf[plen..])
+/// "X " + `val` (sign dropped) for the score display.
+#[no_panic]
+fn score_line(val: i32) -> heapless::String<8> {
+    let mut out = heapless::String::new();
+    out.put("X ").put_u32(val.unsigned_abs());
+    out
 }

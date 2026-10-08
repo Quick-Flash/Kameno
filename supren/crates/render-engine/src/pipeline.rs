@@ -13,7 +13,7 @@
 use crate::draw_target::CommandSink;
 use crate::raw_pixels::RawPixelBytes;
 use crate::strip::render_strip;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 
 // Largest production batches: game HUD/overlay text (600 commands).
 // Derive bytes from the target layout; host pointers make commands larger.
@@ -58,7 +58,7 @@ impl Drop for ScratchGuard {
 /// Uses display's window rows when present, otherwise full screen.
 /// Buffer is not cleared; draw background before calling when needed.
 #[inline(never)]
-#[panic_unproven(reason = "draws through a render_via_commands closure that is not yet proven")]
+#[no_panic]
 pub fn render_via_commands<D, const N: usize>(
     display: &mut D,
     width: i32,
@@ -75,7 +75,7 @@ pub fn render_via_commands<D, const N: usize>(
 /// full-screen coordinates; window selects rows written to pixel buffer.
 /// window_height must fit display's actual buffer capacity.
 #[inline(never)]
-#[panic_unproven(reason = "draws through embedded-graphics, which is not proven panic-free")]
+#[no_panic]
 pub fn render_via_commands_windowed<D, const N: usize>(
     display: &mut D,
     width: i32,

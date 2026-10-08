@@ -34,6 +34,7 @@ use game::HotWaxGame;
 use render::MapBoardCache;
 use save::HotWaxSave;
 use screen::{HotWaxScreen, HotWaxState, IndexedFb, MapRam, SpriteFlagsRam};
+use supren_no_panic::no_panic;
 use tables::{CircleTables, ColorTables};
 
 /// Fixed logic-tick period — the source's `dt=0.03` assumes `_update` is
@@ -78,6 +79,7 @@ pub struct HotWaxLive {
 }
 
 impl HotWaxLive {
+    #[no_panic]
     pub fn new(seed: u64) -> Self {
         let map_ram = MapRam::from_rom(data::MAP_ROM);
         let mut flags_ram = SpriteFlagsRam::from_rom(data::SPRITE_FLAGS);
@@ -106,6 +108,7 @@ impl HotWaxLive {
     /// either; reusing `self.game.rng` here (via
     /// [`HotWaxGame::new_with_rng`] instead of [`HotWaxGame::new`])
     /// matches that instead of reseeding from a fixed value every time.
+    #[no_panic]
     fn restart(&mut self) {
         let rng = self.game.rng;
         unsafe {
@@ -124,10 +127,12 @@ impl HotWaxLive {
     /// comment for why this runs here instead of in `render::draw_ui`,
     /// and [`Self::maybe_save_final_score`] for the actual high-score
     /// persistence, which this no longer has anything to do with.
+    #[no_panic]
     fn update_ui_score(&mut self) {
         self.ui_score = self.score_display_value();
     }
 
+    #[no_panic]
     fn score_display_value(&self) -> f32 {
         self.game.player.qscore.min(9) as f32 + self.game.player.score as f32 / 10_000.0
     }
@@ -151,6 +156,7 @@ impl HotWaxLive {
     /// `game_over` is set (`update_game`'s GAMEOVER branch is empty),
     /// so the value worth persisting is already fully known then —
     /// `ui_score` climbing toward it is cosmetic only.
+    #[no_panic]
     fn maybe_save_final_score(&mut self, data: &mut crate::plugin::GameData<Self>) {
         if self.game.game_over.is_none() || self.game_over_score_saved {
             self.high_score_display = data.save.get(self.game.diff) as f32 / 65536.0;
@@ -176,6 +182,7 @@ impl HotWaxLive {
     /// `render::draw_ui`'s doc comment), so `render::draw_ui` always
     /// renders the plain restart prompt whose `btnp(4)` check this
     /// mirrors unconditionally on `ti>0.6`.
+    #[no_panic]
     fn update_gameover_effects(&mut self) {
         let Some(go) = self.game.game_over else {
             return;
@@ -196,6 +203,7 @@ impl HotWaxLive {
 }
 
 impl Default for HotWaxLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new(0)
     }
@@ -217,6 +225,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
     type Scores = ();
     type Save = HotWaxSave;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -224,10 +233,12 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         HotWaxLive::new(ctx.seed)
     }
 
+    #[no_panic]
     fn post_start(&mut self) {
         self.game.start();
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         ctx: crate::plugin::SessionContext,
@@ -255,6 +266,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         }
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -274,6 +286,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
     // generated wrapper. Same reasoning as draw_raw's #[inline(never)]
     // elsewhere in this codebase. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -309,6 +322,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.game
             .pending_music
@@ -322,18 +336,22 @@ impl crate::plugin::GamePlugin for HotWaxLive {
             })
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         self.game.game_over.is_some()
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         self.stamp as u64
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.stamp
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -342,6 +360,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
         ))
     }
 
+    #[no_panic]
     fn prepare_draw(&mut self) {
         let mut screen = HotWaxScreen::new(&mut self.fb, &mut self.state, data::GFX_DATA);
         render::draw_game_cached(
@@ -356,6 +375,7 @@ impl crate::plugin::GamePlugin for HotWaxLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,
@@ -363,9 +383,9 @@ impl crate::plugin::GamePlugin for HotWaxLive {
     ) -> bool {
         // Outside of active play (title screen, game over), favor
         // showing the full right edge over a centered crop — see
-        // `blit_to_rgb565`'s own doc comment.
+        // `blit_to_rows`'s own doc comment.
         let in_menu = self.game.title || self.game.game_over.is_some();
-        screen::blit_to_rgb565(&self.fb, &self.state, buf, in_menu);
+        screen::blit_to_rows(&self.fb, &self.state, buf, in_menu);
         true
     }
 }

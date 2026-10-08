@@ -4,6 +4,7 @@
 
 //! Cryomancer PICO-8 cart data extracted from `cryomancer.p8.png`.
 
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 pub static MAP_DATA: &[u8; 8192] = include_bytes!("data/map.bin");
 pub static SPRITE_FLAGS: &[u8; 256] = include_bytes!("data/sprite_flags.bin");
@@ -14,6 +15,7 @@ pub const MAP_W: usize = 128;
 pub const MAP_H: usize = 64;
 
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> u8 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -22,6 +24,7 @@ pub fn mget(x: i32, y: i32) -> u8 {
 }
 
 #[inline]
+#[no_panic]
 pub fn fget(tile: u8, flag: u8) -> bool {
     flag < 8 && SPRITE_FLAGS[tile as usize] & (1 << flag) != 0
 }

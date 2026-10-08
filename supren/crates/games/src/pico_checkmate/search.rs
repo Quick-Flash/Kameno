@@ -6,6 +6,7 @@
 
 use embassy_time::{Duration, Instant};
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 use crate::pico8::math::Pico8Rng;
 
@@ -56,6 +57,7 @@ const KING_END: [i16; 64] = [
     -30, -50,
 ];
 
+#[no_panic]
 fn table(piece: i8, endgame: bool) -> &'static [i16; 64] {
     match (piece, endgame) {
         (T_PAWN, _) => &PAWN,
@@ -70,11 +72,12 @@ fn table(piece: i8, endgame: bool) -> &'static [i16; 64] {
 }
 
 /// Lua `evalpos()`.
+#[no_panic]
 pub fn evalpos(pos: &Position, mailbox: &Mailbox) -> i16 {
-    if pos.piece120[pos.king_w] != T_KING {
+    if pos.piece(pos.king_w) != T_KING {
         return -MATE;
     }
-    if pos.piece120[pos.king_b] != T_KING {
+    if pos.piece(pos.king_b) != T_KING {
         return MATE;
     }
     let mut score = 0;
@@ -83,14 +86,17 @@ pub fn evalpos(pos: &Position, mailbox: &Mailbox) -> i16 {
     let mut white_minors = 0;
     let mut black_minors = 0;
     for x in 0..64 {
-        let loc = mailbox.mailbox64[x];
-        let piece = pos.piece120[loc];
+        let loc = mailbox.sq64(x);
+        let piece = pos.piece(loc);
         if piece > 0 && piece != T_KING {
-            let side = pos.color120[loc];
-            let mut value = PVALUES[(piece - 1) as usize];
+            let side = pos.color(loc);
+            let mut value = PVALUES.get((piece - 1) as usize).copied().unwrap_or(0);
             let is_black = side != T_WHITE;
             if is_black {
-                value += table(piece, false)[mailbox.inv64[x]];
+                value += table(piece, false)
+                    .get(mailbox.inv(x))
+                    .copied()
+                    .unwrap_or(0);
                 value = -value;
             } else {
                 value += table(piece, false)[x];
@@ -114,10 +120,11 @@ pub fn evalpos(pos: &Position, mailbox: &Mailbox) -> i16 {
     }
     let end_white = white_queen == 0 || (white_queen > 0 && white_minors < 2);
     let end_black = black_queen == 0 || (black_queen > 0 && black_minors < 2);
-    score += PVALUES[(T_KING - 1) as usize]
-        + table(T_KING, end_white)[mailbox.mailbox120[pos.king_w] as usize];
+    let king_square = |end: bool, i: usize| table(T_KING, end).get(i).copied().unwrap_or(0);
+    score +=
+        PVALUES[(T_KING - 1) as usize] + king_square(end_white, mailbox.sq120(pos.king_w) as usize);
     score -= PVALUES[(T_KING - 1) as usize]
-        + table(T_KING, end_black)[mailbox.inv64[mailbox.mailbox120[pos.king_b] as usize]];
+        + king_square(end_black, mailbox.inv(mailbox.sq120(pos.king_b) as usize));
     score
 }
 
@@ -149,6 +156,7 @@ struct SearchFrame {
 }
 
 impl SearchFrame {
+    #[no_panic]
     fn new(depth: i8, alpha: i16, beta: i16) -> Self {
         Self {
             order: [0; MAX_MOVES],
@@ -192,6 +200,7 @@ pub struct SearchState {
 }
 
 impl SearchState {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             frames: Vec::new(),
@@ -218,6 +227,7 @@ impl SearchState {
         }
     }
 
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: caller supplies aligned, uninitialized SearchState storage.
         unsafe {
@@ -245,6 +255,7 @@ impl SearchState {
         }
     }
 
+    #[no_panic]
     fn addleaf(&mut self) {
         self.nodes_used = self.nodes_used.saturating_add(1);
         self.leaf1 += 1;
@@ -254,6 +265,7 @@ impl SearchState {
         }
     }
 
+    #[no_panic]
     fn budget_exhausted(&self) -> bool {
         self.nodes_used >= self.node_budget
             || (self.nodes_used & 7 == 0
@@ -278,27 +290,33 @@ impl SearchState {
         }
     }
 
+    #[no_panic]
     fn store_pv(&mut self, key: u32, mov: Move) {
         self.pv[(key as usize) % self.pv.len()] = Some(PvEntry { key, mov });
     }
 
     /// Lua `picknextmove()`.
+    #[no_panic]
     fn picknextmove(rng: &mut Pico8Rng, moves: &mut Vec<Move, MAX_MOVES>, index: usize) -> Move {
         let mut best = index;
         for j in index..moves.len() {
-            if moves[j].val > moves[best].val
-                || (moves[j].val == moves[best].val && rng.random(2) == 0)
-            {
+            let (Some(candidate), Some(current)) = (moves.get(j), moves.get(best)) else {
+                break;
+            };
+            if candidate.val > current.val || (candidate.val == current.val && rng.random(2) == 0) {
                 best = j;
             }
         }
-        moves.swap(index, best);
-        moves[index]
+        if index < moves.len() && best < moves.len() {
+            moves.swap(index, best);
+        }
+        moves.get(index).copied().unwrap_or_default()
     }
 
     // One move buffer serves every node. Frames retain permutations rather than
     // 256 full Move records; restoring a parent regenerates its original list.
     #[inline(never)]
+    #[no_panic]
     fn alphabeta(
         &mut self,
         pos: &mut Position,
@@ -307,25 +325,26 @@ impl SearchState {
         alpha: i16,
         beta: i16,
     ) -> i16 {
-        assert!(depth <= MAX_SEARCH_DEPTH);
+        debug_assert!(depth <= MAX_SEARCH_DEPTH);
         self.frames.clear();
-        self.frames
-            .push(SearchFrame::new(depth, alpha, beta))
-            .unwrap();
+        let _ = self.frames.push(SearchFrame::new(depth, alpha, beta));
         let mut moves = Vec::new();
         let mut returned: Option<i16> = None;
         loop {
-            let level = self.frames.len() - 1;
+            let level = self.frames.len().saturating_sub(1);
             if let Some(child_value) = returned.take() {
                 engine::takemove(pos);
-                let frame = &mut self.frames[level];
+                let Some(frame) = self.frames.get_mut(level) else {
+                    return child_value;
+                };
                 let value = -child_value;
                 if value > frame.alpha {
                     if value >= frame.beta {
-                        returned = Some(frame.beta);
+                        let beta = frame.beta;
+                        returned = Some(beta);
                         self.frames.pop();
                         if self.frames.is_empty() {
-                            return returned.unwrap();
+                            return beta;
                         }
                         continue;
                     }
@@ -347,12 +366,20 @@ impl SearchState {
                     pos.cancastle = cancastle;
                     pos.ply = ply;
                     Self::award_saved_pv(&mut moves, frame.pv_move);
-                    assert_eq!(moves.len(), usize::from(frame.len));
+                    debug_assert_eq!(moves.len(), usize::from(frame.len));
                 }
             }
 
-            if !self.frames[level].started {
-                let depth = self.frames[level].depth;
+            let Some(&SearchFrame {
+                started,
+                depth,
+                beta,
+                ..
+            }) = self.frames.get(level)
+            else {
+                return 0;
+            };
+            if !started {
                 let mut result = None;
                 if depth >= 0 && self.budget_exhausted() {
                     result = Some(evalpos(pos, mailbox) * pos.side as i16);
@@ -363,10 +390,10 @@ impl SearchState {
                     self.addleaf();
                     if self.budget_exhausted() {
                         result = Some(score);
-                    } else if score >= self.frames[level].beta {
-                        result = Some(self.frames[level].beta);
-                    } else {
-                        self.frames[level].alpha = self.frames[level].alpha.max(score);
+                    } else if score >= beta {
+                        result = Some(beta);
+                    } else if let Some(frame) = self.frames.get_mut(level) {
+                        frame.alpha = frame.alpha.max(score);
                     }
                 }
                 if let Some(value) = result {
@@ -398,7 +425,9 @@ impl SearchState {
                     .filter(|entry| entry.key == pos.poskey)
                     .map(|entry| (entry.mov.from, entry.mov.to, entry.mov.promo));
                 Self::award_saved_pv(&mut moves, pv_move);
-                let frame = &mut self.frames[level];
+                let Some(frame) = self.frames.get_mut(level) else {
+                    return 0;
+                };
                 frame.started = true;
                 frame.oldalpha = frame.alpha;
                 frame.generation_cancastle = generation_cancastle;
@@ -409,7 +438,9 @@ impl SearchState {
                 }
             }
 
-            let frame = &mut self.frames[level];
+            let Some(frame) = self.frames.get_mut(level) else {
+                return 0;
+            };
             if frame.index == frame.len {
                 let value = frame.alpha;
                 let best = frame.best.filter(|_| value != frame.oldalpha);
@@ -425,15 +456,32 @@ impl SearchState {
             }
             let index = usize::from(frame.index);
             let mut best = index;
+            let value_at = |order: &[u8], i: usize| {
+                order
+                    .get(i)
+                    .and_then(|&m| moves.get(usize::from(m)))
+                    .map(|m| m.val)
+            };
             for j in index..usize::from(frame.len) {
-                let candidate = moves[usize::from(frame.order[j])].val;
-                let current = moves[usize::from(frame.order[best])].val;
+                let (Some(candidate), Some(current)) =
+                    (value_at(&frame.order, j), value_at(&frame.order, best))
+                else {
+                    break;
+                };
                 if candidate > current || (candidate == current && self.rng.random(2) == 0) {
                     best = j;
                 }
             }
-            frame.order.swap(index, best);
-            let mov = moves[usize::from(frame.order[index])];
+            if index < frame.order.len() && best < frame.order.len() {
+                frame.order.swap(index, best);
+            }
+            let Some(&mov) = frame
+                .order
+                .get(index)
+                .and_then(|&m| moves.get(usize::from(m)))
+            else {
+                return frame.alpha;
+            };
             frame.index += 1;
             if frame.depth > 0
                 && frame.len > 1
@@ -449,12 +497,16 @@ impl SearchState {
             // entry, they must add a leaf before testing budget/fifty-move rules.
             let child = SearchFrame::new(frame.depth - 1, -frame.beta, -frame.alpha);
             engine::makemove(pos, mov);
-            self.frames
-                .push(child)
-                .expect("chess search exceeds legal-game depth bound");
+            if self.frames.push(child).is_err() {
+                // Deeper than the frame stack (a legal game never gets
+                // here): score the child as a leaf instead.
+                debug_assert!(false, "chess search exceeds legal-game depth bound");
+                returned = Some(evalpos(pos, mailbox) * pos.side as i16);
+            }
         }
     }
 
+    #[no_panic]
     fn award_saved_pv(moves: &mut Vec<Move, MAX_MOVES>, pv_move: Option<(u8, u8, i8)>) {
         if let Some((from, to, promo)) = pv_move {
             for mov in moves.iter_mut() {
@@ -573,6 +625,7 @@ impl SearchState {
 
     /// Lua `getbestmove()` at source depth 3.
     #[inline(never)]
+    #[no_panic]
     pub fn begin(
         &mut self,
         board: &Position,
@@ -600,6 +653,7 @@ impl SearchState {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn depth_zero(&mut self, pos: &mut Position, mailbox: &Mailbox) -> bool {
         self.nodes_used = 0;
         let _ = self.alphabeta(pos, mailbox, 0, -32_767, 32_767);
@@ -608,6 +662,7 @@ impl SearchState {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn initialize_root(&mut self, pos: &mut Position, mailbox: &Mailbox) {
         self.root_moves.clear();
         engine::getallmoves(pos, mailbox, &mut self.root_moves, pos.side, false);
@@ -624,6 +679,7 @@ impl SearchState {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn process_root_move(&mut self, pos: &mut Position, mailbox: &Mailbox) {
         let root_len = self.root_moves.len();
         let mov = Self::picknextmove(&mut self.rng, &mut self.root_moves, self.root_index);
@@ -657,8 +713,9 @@ impl SearchState {
 
     /// Runs one iterative-deepening pass. Returns true when search is done.
     #[inline(never)]
+    #[no_panic]
     pub fn step(&mut self, mailbox: &Mailbox) -> bool {
-        self.deadline = Some(Instant::now() + SEARCH_SLICE);
+        self.deadline = Instant::now().checked_add(SEARCH_SLICE);
         let Some(pos_ptr) = self.position.as_mut().map(|pos| pos as *mut Position) else {
             return true;
         };
@@ -706,11 +763,13 @@ impl SearchState {
         done
     }
 
+    #[no_panic]
     pub fn searching(&self) -> bool {
         self.position.is_some()
     }
 
     #[inline(never)]
+    #[no_panic]
     pub fn random_move(&mut self, board: &Position, mailbox: &Mailbox) -> Option<Move> {
         let pos = self.position.get_or_insert_with(|| board.clone());
         self.root_moves.clear();
@@ -727,6 +786,7 @@ impl SearchState {
         result
     }
 
+    #[no_panic]
     pub fn getbestmove(&mut self, board: &Position, mailbox: &Mailbox) -> Option<Move> {
         self.begin(board, board.poskey, None, 3, &[]);
         while !self.step(mailbox) {}
@@ -735,6 +795,7 @@ impl SearchState {
 }
 
 impl Default for SearchState {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -848,8 +909,8 @@ mod tests {
             (63, T_QUEEN, -T_WHITE),
             (64, T_BISHOP, T_WHITE),
         ] {
-            board.piece120[square] = piece;
-            board.color120[square] = side;
+            board.set_piece(square, piece);
+            board.set_color(square, side);
         }
         board.king_w = 91;
         board.king_b = 28;

@@ -15,6 +15,24 @@ pub fn sqrt(x: f32) -> f32 {
     core::f32::math::sqrt(x)
 }
 
+/// Round down using the target's floating-point instruction when available.
+#[inline(always)]
+pub fn floor(x: f32) -> f32 {
+    core::f32::math::floor(x)
+}
+
+/// Round toward zero using the target's floating-point instruction when available.
+#[inline(always)]
+pub fn trunc(x: f32) -> f32 {
+    core::f32::math::trunc(x)
+}
+
+/// Compute `x * y + z` with one rounding, avoiding cancellation in phase math.
+#[inline(always)]
+pub fn mul_add(x: f32, y: f32, z: f32) -> f32 {
+    core::f32::math::mul_add(x, y, z)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// `health` doubles as "is dormant": `0` means an inert item drop,
 /// `1` means an active bomb counting down to explode. Flickers via
@@ -16,6 +17,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 /// and `uint8_t frame` — both dropped here, not just unused.
 ///
 /// ardynia:src/entities/bomb.cpp:4 Bomb::update
+#[no_panic]
 pub fn update(me: &mut Entity, audio: &mut crate::ardynia::audio::Audio) -> EntityType {
     if me.health == 0 {
         return entity_types::UNSET;

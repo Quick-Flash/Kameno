@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::tetris::session::TetrisSession;
@@ -69,6 +71,7 @@ const PROGRESS_MAX_COMMANDS: usize = 60;
 const HINT_STRIP_MAX_COMMANDS: usize = 350;
 
 #[inline]
+#[no_panic]
 fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
     target
         .window_rows()
@@ -77,6 +80,7 @@ fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
 
 /// Playfield/panel frame — the stroke takes the current level's color, so
 /// the whole surface visibly shifts hue on level-up along with the pieces.
+#[no_panic]
 fn board_frame_style(accent: Rgb565) -> PrimitiveStyle<Rgb565> {
     PrimitiveStyleBuilder::new()
         .fill_color(TOKYO_BG)
@@ -87,6 +91,7 @@ fn board_frame_style(accent: Rgb565) -> PrimitiveStyle<Rgb565> {
 
 /// Draws the next-piece preview in the panel (piece shapes fit a 4×2 box),
 /// in the current level's palette.
+#[no_panic]
 fn draw_preview<D>(target: &mut D, piece: &Tetromino, level: u32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -106,6 +111,7 @@ where
 /// Level progress: 10 mini blocks along the panel bottom, one per line
 /// toward the next level, in the current level's cycle color. Empty slots
 /// are dark outlines.
+#[no_panic]
 fn draw_level_progress<D>(target: &mut D, game: &crate::tetris::Tetris<crate::rng::XorShift64>)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -133,6 +139,7 @@ where
     }
 }
 
+#[no_panic]
 pub fn render<D>(
     target: &mut D,
     session: Option<&TetrisSession>,
@@ -247,14 +254,14 @@ pub fn render<D>(
     // One `render_via_commands` call per row — bounds transient cost to a
     // single row's worth of cells (see this file's own `*_MAX_COMMANDS`
     // doc comment), not the whole board and not one call per cell.
-    for y in 0..BOARD_HEIGHT {
+    for (y, row) in s.game.board.iter().enumerate() {
         let row_y0 = geo.cell_point(0, y as i32).y;
         if !window_intersects(target, row_y0, row_y0 + geo.cell) {
             continue;
         }
         let row_clearing = clearing & (1 << y) != 0;
         render_via_commands::<_, ROW_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
-            for x in 0..BOARD_WIDTH {
+            for (x, &cell) in row.iter().enumerate() {
                 let top_left = geo.cell_point(x as i32, y as i32);
                 if row_clearing {
                     // Completed row: blink solid <-> empty before collapsing. The
@@ -268,7 +275,7 @@ pub fn render<D>(
                     }
                     continue;
                 }
-                let mut color = s.game.board[y][x];
+                let mut color = cell;
                 let mut active = false;
                 if !s.game.game_over && !s.game.is_clearing() {
                     for &(dx, dy) in &s.game.current_piece.shape {
@@ -444,16 +451,16 @@ pub fn render<D>(
     match s.mode {
         GameMode::Marathon => {
             let mut v: String<16> = String::new();
-            let _ = write!(v, "{}", s.game.score);
+            v.field(s.game.score);
             sections[0] = ("SCORE", v);
             let mut v: String<16> = String::new();
-            let _ = write!(v, "{level}");
+            v.field(level);
             sections[1] = ("LEVEL", v);
             let mut v: String<16> = String::new();
-            let _ = write!(v, "{}", s.game.lines);
+            v.field(s.game.lines);
             sections[2] = ("LINES", v);
             let mut v: String<16> = String::new();
-            let _ = write!(v, "{}", best_score.max(s.game.score));
+            v.field(best_score.max(s.game.score));
             sections[3] = ("BEST", v);
         }
         GameMode::Sprint => {
@@ -461,16 +468,18 @@ pub fn render<D>(
             fmt_time(s.elapsed_ms().min(u32::MAX as u64) as u32, &mut v);
             sections[0] = ("TIME", v);
             let mut v: String<16> = String::new();
-            let _ = write!(v, "{level}");
+            v.field(level);
             sections[1] = ("LEVEL", v);
             let mut v: String<16> = String::new();
-            let _ = write!(v, "{}/{}", s.game.lines.min(SPRINT_LINES), SPRINT_LINES);
+            v.field(s.game.lines.min(SPRINT_LINES))
+                .put("/")
+                .field(SPRINT_LINES);
             sections[2] = ("LINES", v);
             let mut v: String<16> = String::new();
             if best_sprint_ms > 0 {
                 fmt_time(best_sprint_ms, &mut v);
             } else {
-                let _ = write!(v, "-");
+                v.put("-");
             }
             sections[3] = ("BEST", v);
         }
@@ -561,6 +570,7 @@ pub fn render<D>(
 #[cfg(test)]
 mod tetris_command_pipeline_tests {
     use core::convert::Infallible;
+    use core::fmt::Write;
 
     use embedded_graphics::Pixel;
     use embedded_graphics::geometry::OriginDimensions;
@@ -713,7 +723,13 @@ mod tetris_command_pipeline_tests {
                     }
                     continue;
                 }
-                let mut color = s.game.board[y][x];
+                let mut color = s
+                    .game
+                    .board
+                    .get(y)
+                    .and_then(|row| row.get(x))
+                    .copied()
+                    .flatten();
                 let mut active = false;
                 if !s.game.game_over && !s.game.is_clearing() {
                     for &(dx, dy) in &s.game.current_piece.shape {

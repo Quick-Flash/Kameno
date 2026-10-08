@@ -19,7 +19,9 @@ use crate::plugin::{CoreGame, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
 use crate::snake::Snake;
 use crate::snake::options::SnakeOptions;
+use crate::text_ext::PutField as _;
 use crate::ui::MenuNav;
+use supren_no_panic::no_panic;
 
 use super::menu as snake_menu;
 use super::options::ITEM_COUNT as OPT_COUNT;
@@ -50,12 +52,14 @@ pub struct SnakePersisted {
 }
 
 impl Default for SnakePersisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl SnakePersisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             options: Persisted::new(),
@@ -64,18 +68,22 @@ impl SnakePersisted {
         }
     }
 
+    #[no_panic]
     pub fn set_options(&mut self, opts: SnakeOptions) {
         self.options.val = opts;
     }
 
+    #[no_panic]
     pub fn set_scores(&mut self, scores: HighScores) {
         self.scores = scores;
     }
 
+    #[no_panic]
     pub fn take_pending_options(&mut self) -> Option<SnakeOptions> {
         self.options.take_pending()
     }
 
+    #[no_panic]
     pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.pending_score.take()
     }
@@ -125,12 +133,14 @@ pub struct SnakeLive {
 }
 
 impl Default for SnakeLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl SnakeLive {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             page: Page::Menu,
@@ -151,11 +161,13 @@ impl SnakeLive {
     // ── Public queries ───────────────────────────────────────────────
 
     /// True when the gameplay is in a frozen state (game over).
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
     /// Visual fingerprint for render-gating.
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match self.page {
             Page::Play => self
@@ -167,6 +179,7 @@ impl SnakeLive {
         }
     }
 
+    #[no_panic]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         let Some(s) = self.game.as_ref().filter(|_| self.page == Page::Play) else {
             self.strip_snapshot = None;
@@ -205,12 +218,14 @@ impl SnakeLive {
     }
 
     /// Whether gameplay is currently active (for single-buffer check).
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
     }
 
     // ── Input ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut SnakePersisted) -> UpdateOutput {
         let request = match self.page {
             Page::Menu => self.input_menu(c, p),
@@ -226,6 +241,7 @@ impl SnakeLive {
         }
     }
 
+    #[no_panic]
     fn input_menu(&mut self, c: &GameControls, p: &SnakePersisted) -> HostRequest {
         self.menu_nav.step(c, snake_menu::ITEM_COUNT);
         if c.confirm_pressed() {
@@ -252,6 +268,7 @@ impl SnakeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_options(&mut self, c: &GameControls, p: &mut SnakePersisted) -> HostRequest {
         if crate::ui::controls::edit_options(
             c,
@@ -266,6 +283,7 @@ impl SnakeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls) -> HostRequest {
         if self.is_frozen() {
             if c.confirm_pressed() || c.cancel_pressed() {
@@ -291,6 +309,7 @@ impl SnakeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls, p: &SnakePersisted) -> HostRequest {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
@@ -305,6 +324,7 @@ impl SnakeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_scores(&mut self, c: &GameControls) -> HostRequest {
         if c.cancel_pressed() || c.confirm_pressed() {
             self.page = Page::Menu;
@@ -312,6 +332,7 @@ impl SnakeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_initials(&mut self, c: &GameControls, p: &mut SnakePersisted) -> HostRequest {
         if crate::ui::controls::edit_initials(c, &mut self.initials, &mut self.initials_cursor) {
             if let Some(mut entry) = self.initials_entry.take() {
@@ -326,6 +347,7 @@ impl SnakeLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64, p: &SnakePersisted) {
         if self.page != Page::Play {
             return;
@@ -351,6 +373,7 @@ impl SnakeLive {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
+    #[no_panic]
     fn start_game(&mut self, now_ms: u64, p: &SnakePersisted) {
         let ctx = SessionContext {
             now_ms,
@@ -380,6 +403,7 @@ mod render_impl {
 
     impl SnakeLive {
         /// Draw the current page.
+        #[no_panic]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -420,8 +444,7 @@ mod render_impl {
                 Page::Initials => {
                     let mut value: heapless::String<16> = heapless::String::new();
                     if let Some(score) = self.hs_your_score {
-                        use core::fmt::Write;
-                        let _ = write!(value, "{score}");
+                        value.field(score);
                     }
                     initials_widget::render(
                         target,
@@ -435,6 +458,7 @@ mod render_impl {
             }
         }
 
+        #[no_panic]
         fn draw_gameplay<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -480,6 +504,7 @@ impl crate::plugin::GamePlugin for SnakeLive {
     type Scores = crate::scores::HighScores;
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         _ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -487,6 +512,7 @@ impl crate::plugin::GamePlugin for SnakeLive {
         SnakeLive::new()
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -517,6 +543,7 @@ impl crate::plugin::GamePlugin for SnakeLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -535,22 +562,27 @@ impl crate::plugin::GamePlugin for SnakeLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         SnakeLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         SnakeLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.as_ref().map_or(0, |g| g.stamp())
     }
 
+    #[no_panic]
     fn wants_single_buffer(&self) -> bool {
         SnakeLive::is_playing(self)
     }
 
+    #[no_panic]
     fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
         SnakeLive::strip_dirty_regions(self)
     }
@@ -561,6 +593,7 @@ impl crate::plugin::GamePlugin for SnakeLive {
     // own #[inline(never)] elsewhere in this codebase. See
     // docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn draw<D>(
         &mut self,
         target: &mut D,

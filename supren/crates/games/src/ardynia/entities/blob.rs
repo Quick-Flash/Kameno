@@ -7,11 +7,13 @@
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 /// Rests most frames; roughly 1-in-61 frames, hops one step towards the
 /// player and holds the "hop" sprite frame for 10 frames.
 ///
 /// ardynia:src/entities/blob.cpp:5 Blob::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64) -> EntityType {
     if frame as i32 == rng.range(0, 61) {
         me.move_towards_other_entity(player, 1);

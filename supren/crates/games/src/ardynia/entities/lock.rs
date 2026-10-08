@@ -8,6 +8,7 @@ use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
 use crate::ardynia::state::ArdyniaSaveData;
+use supren_no_panic::no_panic;
 
 /// Consumes a key (or boss key) from the current dungeon's count and
 /// removes itself. The original takes `Player&` for the third param (a
@@ -16,6 +17,7 @@ use crate::ardynia::state::ArdyniaSaveData;
 /// practice on AVR) but never reads it; dropped here.
 ///
 /// ardynia:src/entities/lock.cpp:12 Lock::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &Entity,
@@ -24,10 +26,14 @@ pub fn on_collide(
 ) -> EntityType {
     if other.kind == entity_types::PLAYER {
         let dungeon = save.current_dungeon as usize;
-        if me.kind == entity_types::LOCK && save.num_keys[dungeon] > 0 {
-            save.num_keys[dungeon] -= 1;
+        let keys = save.num_keys.get(dungeon).copied().unwrap_or(0);
+        let boss_keys = save.boss_keys.get(dungeon).copied().unwrap_or(0);
+        if me.kind == entity_types::LOCK && keys > 0 {
+            if let Some(keys) = save.num_keys.get_mut(dungeon) {
+                *keys -= 1;
+            }
             trigger_lock(me, game, save);
-        } else if me.kind == entity_types::BOSS_LOCK && save.boss_keys[dungeon] > 0 {
+        } else if me.kind == entity_types::BOSS_LOCK && boss_keys > 0 {
             trigger_lock(me, game, save);
         }
     }
@@ -36,6 +42,7 @@ pub fn on_collide(
 }
 
 /// ardynia:src/entities/lock.cpp:6 triggerLock
+#[no_panic]
 fn trigger_lock(me: &mut Entity, game: &mut Game, save: &mut ArdyniaSaveData) {
     game.set_current_room_triggered(save);
     me.kind = entity_types::UNSET;

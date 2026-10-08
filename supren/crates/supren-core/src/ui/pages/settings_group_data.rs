@@ -44,14 +44,17 @@ pub(super) fn short_name(full_name: &'static str) -> &'static str {
 /// and `use_categories` won't bucket them.
 #[no_panic]
 pub(super) fn category_of(full_name: &'static str) -> &'static str {
-    let mut parts = full_name.split('.');
-    let first = parts.next().unwrap_or(full_name);
-    let second = parts.next();
-    let has_third = parts.next().is_some();
-    match second {
-        Some(sub) if has_third => sub,
-        _ => first,
-    }
+    let mut dots = full_name
+        .bytes()
+        .enumerate()
+        .filter(|&(_, b)| b == b'.')
+        .map(|(pos, _)| pos);
+    let segment = match (dots.next(), dots.next()) {
+        (Some(first), Some(second)) => full_name.get(first + 1..second),
+        (Some(first), None) => full_name.get(..first),
+        (None, _) => None,
+    };
+    segment.unwrap_or(full_name)
 }
 
 /// Display name once inside a category page, e.g. `ui.left.pin` -> `left.pin`.
@@ -512,5 +515,18 @@ pub(super) fn fmt_edit_value(
         None => {
             let _ = out.push('?');
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn category_of_buckets_by_sub_group() {
+        assert_eq!(category_of("volume"), "volume");
+        assert_eq!(category_of("display.spi"), "display");
+        assert_eq!(category_of("io_config.ui.left"), "ui");
+        assert_eq!(category_of("io_config.ui.left.pin"), "ui");
     }
 }

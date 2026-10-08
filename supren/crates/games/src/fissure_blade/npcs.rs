@@ -7,6 +7,7 @@
 use super::cutscenes::{CutsceneLine, CutsceneState};
 use super::data;
 use super::entity::{Collider, Entity, EntityIdx, EntityKind, EntityPool, layer};
+use supren_no_panic::no_panic;
 
 /// `npcs.lua`'s own trailing padding — always appended to the dialogue
 /// line for `#line`-based reveal/pause timing (never rendered, it's
@@ -17,6 +18,7 @@ const NPC_TEXT_PADDING_LEN: usize = 40;
 
 /// `create_npc(x, y)`. `x, y` are room-local pixel coordinates
 /// (`maps.lua`'s `read_map` passes the tile's own `gx, gy`).
+#[no_panic]
 pub fn create_npc(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityIdx> {
     let mut e = Entity::new(x, y, -1);
     e.collider = Some(Collider::new(16.0, layer::SLASH).colliding_with(&[layer::PLAYER]));
@@ -28,6 +30,7 @@ pub fn create_npc(pool: &mut EntityPool, x: f32, y: f32) -> Option<EntityIdx> {
 /// whole-game end-montage state) isn't modeled yet (Phase 9), so this
 /// only covers ordinary gameplay; AND this with `!ending` once that
 /// state exists.
+#[no_panic]
 pub fn npc_creation_stops_music(x: f32) -> bool {
     x == 84.0 || x == 124.0
 }
@@ -40,13 +43,16 @@ pub fn npc_creation_stops_music(x: f32) -> bool {
 /// directly here instead, since the width is pure string math (last
 /// line's length, PICO-8 `print`'s cursor resets to the start x on
 /// `\n` and the measurement only cares about the final line).
+#[no_panic]
 fn measure_text_width(text: &str) -> f32 {
-    let last_line = text.rsplit('\n').next().unwrap_or(text);
+    let start = text.bytes().rposition(|b| b == b'\n').map_or(0, |i| i + 1);
+    let last_line = text.get(start..).unwrap_or(text);
     last_line.len() as f32 * 4.0
 }
 
 /// `mid(a, b, c)`: PICO-8's median-of-three (not a plain clamp when
 /// `a > c`, though every real call site here has `a <= c`).
+#[no_panic]
 fn p8_mid(a: f32, b: f32, c: f32) -> f32 {
     if (a <= b && b <= c) || (c <= b && b <= a) {
         b
@@ -63,6 +69,7 @@ fn p8_mid(a: f32, b: f32, c: f32) -> f32 {
 /// silently doing nothing useful in that case — see `data::npc_dialogue`'s
 /// own doc comment). Caller is responsible for setting `saw_text = true`
 /// on the NPC entity once this returns `Some`.
+#[no_panic]
 pub fn touch_npc(x: f32, y: f32) -> Option<CutsceneState> {
     let txt = data::npc_dialogue(x as i32)?;
     let x_len = measure_text_width(txt);

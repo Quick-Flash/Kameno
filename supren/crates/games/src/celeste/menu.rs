@@ -6,7 +6,9 @@
 //! `Pico8` trait (PICO-8 font/palette) rather than the app's regular menu
 //! widgets — these are Celeste's own screens, not shared framework pages.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 use heapless::String;
 
@@ -26,6 +28,7 @@ use crate::plugin::SaveUiMode;
 /// explicit way out, replacing a left-press shortcut.
 // See CelesteGame::draw's doc comment in game.rs.
 #[inline(never)]
+#[no_panic]
 pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
     const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD", "QUIT"];
     for (i, label) in ITEMS.into_iter().enumerate() {
@@ -33,7 +36,7 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
         let color = if i == selected { 7 } else { 6 };
         let prefix = if i == selected { "> " } else { "  " };
         let mut line: String<12> = String::new();
-        let _ = write!(line, "{prefix}{label}");
+        line.field(prefix).field(label);
         // Fixed-width prefix keeps the centered x stable across selection
         // changes — only the label text differs per row.
         screen.print(&line, 64 - (line.len() as i32) * 2, y, color);
@@ -47,6 +50,7 @@ pub fn render_title_menu(screen: &mut Pico8Screen<'_>, selected: usize) {
 /// still owns drawing the borders around it).
 // See CelesteGame::draw's doc comment in game.rs.
 #[inline(never)]
+#[no_panic]
 pub fn render_save_slots(
     screen: &mut Pico8Screen<'_>,
     mode: SaveUiMode,
@@ -73,23 +77,22 @@ pub fn render_save_slots(
             Some(cp) => {
                 // Full words with a fixed separator (not squashed together
                 // like "RM11 2FR") — easier to actually read on a tiny font.
-                let _ = write!(
-                    line,
-                    "ROOM {} - {} FRUIT",
-                    cp.room_number() + 1,
-                    cp.fruit_count()
-                );
+                line.put("ROOM ")
+                    .field(cp.room_number() + 1)
+                    .put(" - ")
+                    .field(cp.fruit_count())
+                    .put(" FRUIT");
                 screen.print(&line, 6, y, text_color);
                 line.clear();
-                let _ = write!(
-                    line,
-                    "{} DEATHS - {}:{:02}",
-                    cp.deaths, cp.minutes, cp.seconds
-                );
+                line.field(cp.deaths)
+                    .put(" DEATHS - ")
+                    .field(cp.minutes)
+                    .put(":")
+                    .put_u32_zero_padded((cp.seconds) as u32, 2);
                 screen.print(&line, 6, y + 9, text_color);
             }
             None => {
-                let _ = write!(line, "SLOT {} - EMPTY", i + 1);
+                line.put("SLOT ").field(i + 1).put(" - EMPTY");
                 screen.print(&line, 6, y, text_color);
             }
         }

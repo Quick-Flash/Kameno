@@ -29,6 +29,7 @@ use super::data;
 use super::mob::Mob;
 use super::tic80::Tic80;
 use super::util;
+use supren_no_panic::no_panic;
 
 /// Which behavior a `Projectile` has. Only the plain player/enemy shot
 /// (`Projectile`/`FireAtPoint`/`FireAtPlayer`, balmung.lua:382-474) and
@@ -73,6 +74,7 @@ impl Projectile {
     /// balmung.lua:382-389 — `dir` is computed the same way the source's
     /// own constructor does it (`s.dir=atan(dx,dy)`, line 384), not left
     /// to the caller.
+    #[no_panic]
     pub fn new(x: f32, y: f32, dx: f32, dy: f32) -> Self {
         Self {
             kind: ProjectileKind::Basic,
@@ -99,12 +101,14 @@ impl Projectile {
 /// needed. The source's `dir=(dir+64)%8` is a no-op for any `dir`
 /// already in 0-7 (64 is a multiple of 8), so it's dropped here too —
 /// same reasoning as `util::add_angles`'s dropped dead branch.
+#[no_panic]
 pub fn projectile_dir(x: f32, y: f32, dir: u8, sp: f32) -> Projectile {
     let d = dir as usize % 8;
     Projectile::new(x, y, sp * util::COS[d], sp * util::SIN[d])
 }
 
 /// balmung.lua:463-470 `FireAtPoint`.
+#[no_panic]
 pub fn fire_at_point(x: f32, y: f32, tx: f32, ty: f32, sp: f32) -> Projectile {
     let dx = tx - x;
     let dy = ty - y;
@@ -113,6 +117,7 @@ pub fn fire_at_point(x: f32, y: f32, tx: f32, ty: f32, sp: f32) -> Projectile {
 }
 
 /// balmung.lua:472-474 `FireAtPlayer`.
+#[no_panic]
 pub fn fire_at_player(x: f32, y: f32, player_x: f32, player_y: f32, sp: f32) -> Projectile {
     fire_at_point(x, y, player_x, player_y, sp)
 }
@@ -135,6 +140,7 @@ pub struct ProjectileHitEvent {
 /// the source's `cutscene>0` early-out on the player-hit check (a
 /// cutscene-mode invincibility window) — movement/wall-collision/life
 /// countdown still run regardless.
+#[no_panic]
 pub fn projectile_update(
     p: &mut Projectile,
     tic: &impl Tic80,
@@ -177,8 +183,8 @@ pub fn projectile_update(
 
     let blocking = p.can_block
         && player.block
-        && util::COS[player.dir as usize] * util::COS[p.dir as usize]
-            + util::SIN[player.dir as usize] * util::SIN[p.dir as usize]
+        && util::COS[player.dir as usize & 7] * util::COS[p.dir as usize & 7]
+            + util::SIN[player.dir as usize & 7] * util::SIN[p.dir as usize & 7]
             < 0.0;
     p.life = 1;
     if blocking {
@@ -209,6 +215,7 @@ pub fn projectile_update(
 }
 
 /// balmung.lua:455-457 `Projectile.Draw`.
+#[no_panic]
 pub fn projectile_draw(p: &Projectile, tic: &mut impl Tic80, cam: &super::camera::Camera) {
     cam.spr45c(tic, p.sprite, p.x - 4.0, p.y - 4.0, 0, 1, 0, p.dir, 1, 1);
 }

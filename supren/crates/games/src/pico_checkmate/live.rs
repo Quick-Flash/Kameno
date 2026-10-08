@@ -9,6 +9,7 @@ use crate::input::ButtonAction;
 use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 use super::{data, game::CheckmateGame, render};
 
@@ -23,6 +24,7 @@ pub struct PicoCheckmateLive {
 }
 
 impl PicoCheckmateLive {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             game: CheckmateGame::new(),
@@ -35,10 +37,12 @@ impl PicoCheckmateLive {
         }
     }
 
+    #[no_panic]
     fn controls_to_bits(c: &GameControls) -> u8 {
         c.raw.pico8_bits()
     }
 
+    #[no_panic]
     fn repeated_to_bits(c: &GameControls) -> u8 {
         crate::input::RawButtons {
             left: c.left == ButtonAction::HeldRepeating,
@@ -50,6 +54,7 @@ impl PicoCheckmateLive {
         .pico8_bits()
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if c.cancel_pressed() {
             return UpdateOutput {
@@ -78,6 +83,7 @@ impl PicoCheckmateLive {
         }
     }
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 16;
 
@@ -91,6 +97,7 @@ impl PicoCheckmateLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn collect_audio(&mut self) {
         if let Some(track) = self.game.take_music() {
             self.pending_music = Some(track);
@@ -112,6 +119,7 @@ impl PicoCheckmateLive {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         if let Some(track) = self.pending_music.take() {
             return Some(crate::plugin::GameAudioEvent::PicoCheckmateMusic(track));
@@ -125,6 +133,7 @@ impl PicoCheckmateLive {
         }
     }
 
+    #[no_panic]
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut screen =
             Pico8Screen::with_target(&mut self.pico8, target).with_gfx(&data::GFX_DATA);
@@ -133,6 +142,7 @@ impl PicoCheckmateLive {
 }
 
 impl Default for PicoCheckmateLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -153,6 +163,7 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
     type Scores = ();
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -162,6 +173,7 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
         live
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         ctx: crate::plugin::SessionContext,
@@ -180,6 +192,7 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
         }
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &GameControls,
@@ -193,6 +206,7 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
         (out.redraw, request)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -204,10 +218,12 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
         }
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         self.game.ui_mode == super::game::UiMode::Over
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         let game = &self.game;
         let mut key = 0xcbf2_9ce4_8422_2325u64;
@@ -248,14 +264,17 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
         key
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.frame
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         PicoCheckmateLive::take_audio_event(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -266,6 +285,7 @@ impl crate::plugin::GamePlugin for PicoCheckmateLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

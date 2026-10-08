@@ -4,7 +4,7 @@
 
 //! Ardynia 128×64 monochrome framebuffer and rendering primitives —
 //! verbatim port of `src/drawBitmap.cpp`, `src/renderer.cpp`,
-//! `src/renderer.h`, plus `blit_to_rgb565` for output to the display.
+//! `src/renderer.h`, plus `blit_to_rows` for output to the display.
 //!
 //! The Arduboy display is 128×64 monochrome, page-addressed (8 vertical
 //! pixels per byte, LSB = top pixel). This framebuffer mirrors that
@@ -21,6 +21,7 @@
 
 use super::entity::{MIRROR_HORIZONTAL, MIRROR_VERTICAL, MirrorMode};
 use super::strings::{FONT_TILES, FONT_TILES_LOWER_MASK, FONT_TILES_UPPER_MASK};
+use supren_no_panic::no_panic;
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -50,23 +51,27 @@ pub struct Framebuffer {
 }
 
 impl Default for Framebuffer {
+    #[no_panic]
     fn default() -> Self {
         Self { buf: [0; FB_SIZE] }
     }
 }
 
 impl Framebuffer {
+    #[no_panic]
     pub fn clear(&mut self) {
         self.buf.fill(0);
     }
 
     /// Fill entire buffer with a color (0 = black, 1 = white).
+    #[no_panic]
     pub fn fill(&mut self, color: u8) {
         self.buf.fill(if color != 0 { 0xFF } else { 0x00 });
     }
 
     /// Set a single pixel.
     #[inline]
+    #[no_panic]
     pub fn set_pixel(&mut self, x: i16, y: i16, color: u8) {
         if x < 0 || x >= FB_W as i16 || y < 0 || y >= FB_H as i16 {
             return;
@@ -85,6 +90,7 @@ impl Framebuffer {
 
     /// Get a single pixel. Returns 0 or 1.
     #[inline]
+    #[no_panic]
     pub fn get_pixel(&self, x: i16, y: i16) -> u8 {
         if x < 0 || x >= FB_W as i16 || y < 0 || y >= FB_H as i16 {
             return 0;
@@ -99,6 +105,7 @@ impl Framebuffer {
 
     /// ardynia:src/renderer.cpp:4 Renderer::fillRect
     /// Arduboy's fillRect — sets all pixels in the given rect.
+    #[no_panic]
     pub fn fill_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         for dy in 0..h as i16 {
             for dx in 0..w as i16 {
@@ -109,6 +116,7 @@ impl Framebuffer {
 
     /// ardynia:src/renderer.cpp:8 Renderer::drawRect
     /// Arduboy's drawRect — draws the outline of a rect.
+    #[no_panic]
     pub fn draw_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         let w = w as i16;
         let h = h as i16;
@@ -135,6 +143,7 @@ impl Framebuffer {
     ///
     /// ardynia:src/drawBitmap.cpp:16 drawBitmap
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn draw_bitmap(
         &mut self,
         x: i16,
@@ -151,9 +160,9 @@ impl Framebuffer {
             return;
         }
 
-        let w = bitmap[0] as usize;
-        let h = bitmap[1] as usize;
-        let bitmap = &bitmap[2..]; // skip header
+        let w = bitmap.first().copied().unwrap_or(0) as usize;
+        let h = bitmap.get(1).copied().unwrap_or(0) as usize;
+        let bitmap = bitmap.get(2..).unwrap_or_default(); // skip header
 
         // Off-screen early-out.
         let xi = x as i32;
@@ -183,7 +192,10 @@ impl Framebuffer {
             if mask_start + frame_offset > bitmap.len() {
                 return;
             }
-            (&bitmap[bmp_start..], Some(&bitmap[mask_start..]))
+            (
+                bitmap.get(bmp_start..).unwrap_or_default(),
+                bitmap.get(mask_start..),
+            )
         } else {
             let bmp_start = frame as usize * frame_offset;
             if bmp_start + frame_offset > bitmap.len() {
@@ -197,10 +209,8 @@ impl Framebuffer {
             // device under panic = "immediate-abort". `.get()` degrades to
             // "no mask" instead of panicking if that ever changes.
             let mask_data = mask.and_then(|m| m.get(mask_frame_resolved as usize * frame_offset..));
-            (&bitmap[bmp_start..], mask_data)
+            (bitmap.get(bmp_start..).unwrap_or_default(), mask_data)
         };
-
-        let has_mask = mask_data.is_some();
 
         // y offset within the page.
         let y_abs = (y as i32).unsigned_abs() as usize;
@@ -268,11 +278,10 @@ impl Framebuffer {
 
         for _a in 0..loop_h {
             for _i_col in 0..rendered_width {
-                let mut data = bmp_data[bofs as usize];
-                let mut mdata: u16 = if has_mask {
-                    mask_data.unwrap()[mask_ofs as usize] as u16
-                } else {
-                    0xFF
+                let mut data = bmp_data.get(bofs as usize).copied().unwrap_or(0);
+                let mut mdata: u16 = match mask_data {
+                    Some(mask) => mask.get(mask_ofs as usize).copied().unwrap_or(0) as u16,
+                    None => 0xFF,
                 };
 
                 if draw_mode != DrawMode::Normal {
@@ -346,6 +355,7 @@ impl Framebuffer {
     /// Custom font drawing — each byte in the string selects a glyph via
     /// `ch >> 1` as the frame index, with `ch & 1` choosing upper/lower
     /// mask (half-height glyphs, 4px offset). Terminated by 0xFF.
+    #[no_panic]
     pub fn draw_string(&mut self, mut x: i16, y: i16, str_data: &[u8]) {
         for &ch in str_data {
             if ch == 0xFF {
@@ -379,6 +389,7 @@ impl Framebuffer {
 /// Reverse the bits of a byte (for vertical mirroring).
 /// ardynia:src/drawBitmap.cpp:144-151
 #[inline]
+#[no_panic]
 fn reverse_bits(mut b: u8) -> u8 {
     b = (b & 0xF0) >> 4 | (b & 0x0F) << 4;
     b = (b & 0xCC) >> 2 | (b & 0x33) << 2;
@@ -400,6 +411,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    #[no_panic]
     pub fn clear(&mut self) {
         self.fb.clear();
         self.translate_x = 0;
@@ -407,6 +419,7 @@ impl Renderer {
     }
 
     /// ardynia:src/renderer.cpp:4
+    #[no_panic]
     pub fn fill_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         self.fb.fill_rect(
             x + self.translate_x,
@@ -418,6 +431,7 @@ impl Renderer {
     }
 
     /// ardynia:src/renderer.cpp:8
+    #[no_panic]
     pub fn draw_rect(&mut self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         self.fb.draw_rect(
             x + self.translate_x,
@@ -429,6 +443,7 @@ impl Renderer {
     }
 
     /// ardynia:src/renderer.cpp:12 drawOverwrite
+    #[no_panic]
     pub fn draw_overwrite(
         &mut self,
         x: i16,
@@ -452,6 +467,7 @@ impl Renderer {
     }
 
     /// ardynia:src/renderer.cpp:16 drawPlusMask
+    #[no_panic]
     pub fn draw_plus_mask(
         &mut self,
         x: i16,
@@ -475,54 +491,27 @@ impl Renderer {
     }
 
     /// ardynia:src/renderer.cpp:20 drawString
+    #[no_panic]
     pub fn draw_string(&mut self, x: i16, y: i16, str_data: &[u8]) {
         self.fb
             .draw_string(x + self.translate_x, y + self.translate_y as i16, str_data);
     }
 
-    /// Blit the monochrome framebuffer to a destination RGB565 buffer
-    /// at a given scale and origin, suitable for `GamesHost::draw_raw`.
+    /// Blit the monochrome framebuffer into `rows` at a given scale and
+    /// origin, suitable for `GamesHost::draw_raw`.
     ///
     /// `fg`/`bg` are big-endian RGB565 pixel values for on/off.
-    #[allow(clippy::too_many_arguments)]
-    pub fn blit_to_rgb565(
+    #[no_panic]
+    pub fn blit_to_rows(
         &self,
-        dst: &mut [u8],
-        stride_px: usize,
+        rows: &mut [supren_render::PixelRow],
         origin_x: i32,
         origin_y: i32,
         scale: i32,
         fg: [u8; 2],
         bg: [u8; 2],
     ) {
-        for page in 0..FB_PAGES {
-            for x in 0..FB_W {
-                let byte = self.fb.buf[x + page * FB_W];
-                for bit in 0..8usize {
-                    let sy = page * 8 + bit;
-                    let color = if (byte >> bit) & 1 != 0 { fg } else { bg };
-                    for dy in 0..scale {
-                        let dst_y = origin_y + sy as i32 * scale + dy;
-                        if dst_y < 0 {
-                            continue;
-                        }
-                        let dst_y = dst_y as usize;
-                        for dx in 0..scale {
-                            let dst_x = origin_x + x as i32 * scale + dx;
-                            if dst_x < 0 || dst_x >= stride_px as i32 {
-                                continue;
-                            }
-                            let dst_x = dst_x as usize;
-                            let idx = (dst_y * stride_px + dst_x) * 2;
-                            if idx + 1 < dst.len() {
-                                dst[idx] = color[0];
-                                dst[idx + 1] = color[1];
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        crate::plugin::blit_mono_rows(rows, &self.fb.buf, FB_W, origin_x, origin_y, scale, fg, bg);
     }
 }
 
@@ -539,6 +528,7 @@ pub struct FitGeometry {
 
 /// Compute the geometry for fitting 128×64 into the given display size.
 /// Uses 2× scale (256×128), cropping horizontally if needed.
+#[no_panic]
 pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
     let native_w = FB_W as i32;
     let native_h = FB_H as i32;
@@ -695,19 +685,17 @@ mod tests {
     }
 
     #[test]
-    fn blit_to_rgb565_basic() {
+    fn blit_to_rows_basic() {
         let mut r = Renderer::default();
         r.fb.set_pixel(0, 0, 1);
-        // Scale 1, origin (0,0), 4×4 dst
-        let mut dst = [0u8; 4 * 4 * 2]; // 4x4 pixels, 2 bytes each
+        let mut rows = [[[0x12u8; 2]; supren_render::STRIP_WIDTH]; 4];
         let fg = [0xFF, 0xFF];
         let bg = [0x00, 0x00];
-        r.blit_to_rgb565(&mut dst, 4, 0, 0, 1, fg, bg);
-        // Pixel (0,0) should be fg
-        assert_eq!(dst[0], 0xFF);
-        assert_eq!(dst[1], 0xFF);
-        // Pixel (1,0) should be bg
-        assert_eq!(dst[2], 0x00);
-        assert_eq!(dst[3], 0x00);
+        r.blit_to_rows(&mut rows, 0, 0, 1, fg, bg);
+        assert_eq!(rows[0][0], fg);
+        assert_eq!(rows[0][1], bg);
+        assert_eq!(rows[1][0], bg);
+        // Right of the 128-wide image stays untouched.
+        assert_eq!(rows[0][128], [0x12; 2]);
     }
 }

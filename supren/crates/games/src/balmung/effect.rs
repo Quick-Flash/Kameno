@@ -18,6 +18,7 @@
 //! fields their kind needs — not speculated here.
 
 /// Which behavior an `Effect` has.
+use supren_no_panic::no_panic;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectKind {
     /// balmung.lua:483-490 HitEffect — a brief impact flash.
@@ -106,6 +107,7 @@ pub struct Effect {
 }
 
 impl Effect {
+    #[no_panic]
     pub fn new(kind: EffectKind, x: f32, y: f32, life: i32) -> Self {
         Self {
             kind,
@@ -120,23 +122,27 @@ impl Effect {
     }
 
     /// balmung.lua:483-485 HitEffect — base `Effect` with `life=11`.
+    #[no_panic]
     pub fn hit(x: f32, y: f32) -> Self {
         Self::new(EffectKind::Hit, x, y, 11)
     }
 
     /// balmung.lua:501-503 Wither — base `Effect` with `life=79`.
+    #[no_panic]
     pub fn wither(x: f32, y: f32) -> Self {
         Self::new(EffectKind::Wither, x, y, 79)
     }
 
     /// balmung.lua:491-493 CurseEffect — base `Effect` with a randomized
     /// `life` in `[40,100]` (unlike `hit`/`wither`'s fixed lifespans).
+    #[no_panic]
     pub fn curse(x: f32, y: f32, rng: &mut crate::rng::XorShift64) -> Self {
         Self::new(EffectKind::Curse, x, y, rng.range_inclusive(40, 100))
     }
 }
 
 /// balmung.lua:486-488 `HitEffect.Draw`.
+#[no_panic]
 pub fn hit_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::camera::Camera) {
     cam.sprc(
         tic,
@@ -158,6 +164,7 @@ pub fn hit_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::cam
 /// per strip under strip rendering, so it must stay pure — see
 /// `project-balmung-draw-side-effects` memory / the design doc's §19
 /// risk #1 discussion for why).
+#[no_panic]
 pub fn curse_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::camera::Camera) {
     tic.pix((e.x - cam.x) as i32, (e.y - cam.y) as i32, 1);
 }
@@ -165,11 +172,13 @@ pub fn curse_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::c
 /// balmung.lua:494-497 `CurseEffect.Draw`'s drift, hoisted out so it
 /// only ever runs once per frame regardless of how many times
 /// [`curse_draw`] is called for the same frame.
+#[no_panic]
 pub fn curse_update(e: &mut Effect) {
     e.y -= 0.05;
 }
 
 /// balmung.lua:504-506 `Wither.Draw`.
+#[no_panic]
 pub fn wither_draw(e: &Effect, tic: &mut impl super::tic80::Tic80, cam: &super::camera::Camera) {
     cam.sprc(tic, 377 - e.life / 20, e.x, e.y, 0, 1, 0, 0, 1, 1);
 }

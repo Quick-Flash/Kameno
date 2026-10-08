@@ -5,6 +5,8 @@
 //! Actor and particle pools from the cart's three Lua arrays.
 
 use crate::pico8::math::{p8_cos, p8_sin};
+use crate::vec_ext::remove_at;
+use supren_no_panic::no_panic;
 
 use super::data::MapRam;
 use super::game::CursedFlailGame;
@@ -59,6 +61,7 @@ pub struct Particle {
     pub kind: ParticleKind,
 }
 
+#[no_panic]
 pub fn spawn_room_actors(game: &mut CursedFlailGame) {
     game.actors.clear();
     game.has_enemies = false;
@@ -94,6 +97,7 @@ pub fn spawn_room_actors(game: &mut CursedFlailGame) {
     }
 }
 
+#[no_panic]
 pub fn spawn_enemy(game: &mut CursedFlailGame, x: f32, y: f32) {
     let _ = game.actors.push(Actor {
         kind: ActorKind::Enemy,
@@ -110,6 +114,7 @@ pub fn spawn_enemy(game: &mut CursedFlailGame, x: f32, y: f32) {
     });
 }
 
+#[no_panic]
 pub fn spawn_bullet(game: &mut CursedFlailGame, x: f32, y: f32, speed: f32, angle_offset: f32) {
     let angle =
         crate::pico8::math::p8_atan2(game.player.x - x, game.player.y - 2.0 - y) + angle_offset;
@@ -128,6 +133,7 @@ pub fn spawn_bullet(game: &mut CursedFlailGame, x: f32, y: f32, speed: f32, angl
     });
 }
 
+#[no_panic]
 pub fn spawn_curse(game: &mut CursedFlailGame, x: f32, y: f32, angle: f32) {
     let _ = game.parts.push(Particle {
         x,
@@ -142,6 +148,7 @@ pub fn spawn_curse(game: &mut CursedFlailGame, x: f32, y: f32, angle: f32) {
     });
 }
 
+#[no_panic]
 pub fn spawn_shard(game: &mut CursedFlailGame, x: f32, y: f32, sprite: i32) {
     for i in 0..4 {
         let angle = (i * 2 + 1) as f32 / 16.0;
@@ -160,6 +167,7 @@ pub fn spawn_shard(game: &mut CursedFlailGame, x: f32, y: f32, sprite: i32) {
     }
 }
 
+#[no_panic]
 pub fn spawn_puff(game: &mut CursedFlailGame, x: f32, y: f32) {
     let _ = game.parts.push(Particle {
         x,
@@ -170,6 +178,7 @@ pub fn spawn_puff(game: &mut CursedFlailGame, x: f32, y: f32) {
     });
 }
 
+#[no_panic]
 pub fn break_blocks(game: &mut CursedFlailGame) {
     for xx in (-9..=7).step_by(4) {
         for yy in (-9..=7).step_by(4) {
@@ -195,6 +204,7 @@ pub fn break_blocks(game: &mut CursedFlailGame) {
     }
 }
 
+#[no_panic]
 pub fn toggle_switch(game: &mut CursedFlailGame) {
     game.pending_sfx = Some(16);
     if game.switch_wait > 0 {
@@ -216,6 +226,7 @@ pub fn toggle_switch(game: &mut CursedFlailGame) {
     }
 }
 
+#[no_panic]
 pub fn unlock_blocks(game: &mut CursedFlailGame) {
     game.shake += 8.0;
     for mx in game.room.mx..=game.room.mx + game.room.mw {
@@ -233,9 +244,13 @@ pub fn unlock_blocks(game: &mut CursedFlailGame) {
     }
 }
 
+#[no_panic]
 pub fn update_particles(game: &mut CursedFlailGame) {
     for i in (0..game.parts.len()).rev() {
-        let mut p = game.parts[i];
+        let Some(&p) = game.parts.get(i) else {
+            continue;
+        };
+        let mut p = p;
         p.t += 1;
         match p.kind {
             ParticleKind::Curse {
@@ -244,7 +259,7 @@ pub fn update_particles(game: &mut CursedFlailGame) {
                 angle,
             } => {
                 if p.t > 20 {
-                    game.parts.remove(i);
+                    remove_at(&mut game.parts, i);
                     continue;
                 }
                 let a = angle + p.t as f32 / 120.0;
@@ -254,19 +269,24 @@ pub fn update_particles(game: &mut CursedFlailGame) {
             }
             ParticleKind::Puff => {
                 if p.t > 2 {
-                    game.parts.remove(i);
+                    remove_at(&mut game.parts, i);
                     continue;
                 }
             }
             ParticleKind::Shard { .. } => {}
         }
-        game.parts[i] = p;
+        if let Some(slot) = game.parts.get_mut(i) {
+            *slot = p;
+        }
     }
     for i in (0..game.overparts.len()).rev() {
-        let mut p = game.overparts[i];
+        let Some(&p) = game.overparts.get(i) else {
+            continue;
+        };
+        let mut p = p;
         p.t += 1;
         if p.t > 10 {
-            game.overparts.remove(i);
+            remove_at(&mut game.overparts, i);
             continue;
         }
         if let ParticleKind::Shard { sx, sy, dx, dy } = p.kind {
@@ -279,26 +299,33 @@ pub fn update_particles(game: &mut CursedFlailGame) {
                 dy: dy + 0.5,
             };
         }
-        game.overparts[i] = p;
+        if let Some(slot) = game.overparts.get_mut(i) {
+            *slot = p;
+        }
     }
 }
 
+#[no_panic]
 pub fn update_actors(game: &mut CursedFlailGame) {
     for i in (0..game.actors.len()).rev() {
-        let mut actor = game.actors[i];
+        let Some(&actor) = game.actors.get(i) else {
+            continue;
+        };
+        let mut actor = actor;
         let remove = match actor.kind {
             ActorKind::Bullet => update_bullet(game, &mut actor),
             ActorKind::Enemy => update_enemy(game, &mut actor),
             ActorKind::Boss => update_boss(game, &mut actor),
         };
         if remove {
-            game.actors.remove(i);
-        } else {
-            game.actors[i] = actor;
+            remove_at(&mut game.actors, i);
+        } else if let Some(slot) = game.actors.get_mut(i) {
+            *slot = actor;
         }
     }
 }
 
+#[no_panic]
 fn update_bullet(game: &mut CursedFlailGame, actor: &mut Actor) -> bool {
     if game.actors.len() <= 1
         || actor.x < -4.0
@@ -321,6 +348,7 @@ fn update_bullet(game: &mut CursedFlailGame, actor: &mut Actor) -> bool {
     false
 }
 
+#[no_panic]
 fn update_enemy(game: &mut CursedFlailGame, actor: &mut Actor) -> bool {
     if CursedFlailGame::distance(game.flail.x, game.flail.y, actor.x, actor.y - 2.0) < 9.0 {
         spawn_shard(game, actor.x, actor.y - 12.0, 231);
@@ -343,6 +371,7 @@ fn update_enemy(game: &mut CursedFlailGame, actor: &mut Actor) -> bool {
     false
 }
 
+#[no_panic]
 fn update_boss(game: &mut CursedFlailGame, actor: &mut Actor) -> bool {
     if !actor.inv
         && CursedFlailGame::distance(game.flail.x, game.flail.y, actor.x, actor.y - 6.0) < 11.0

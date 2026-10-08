@@ -11,6 +11,7 @@
 //! Original: 128×64 monochrome at 60 fps. This port renders into a 128×64
 //! monochrome framebuffer that the UI layer scales/colors to the display.
 
+use supren_no_panic::no_panic;
 pub mod audio;
 mod audio_data;
 pub mod data;
@@ -211,6 +212,7 @@ pub enum GameState {
 }
 
 impl GameState {
+    #[no_panic]
     pub const fn from_u8(v: u8) -> Self {
         match v {
             0 => Self::MenuIntro,
@@ -338,6 +340,7 @@ pub enum Region {
 }
 
 impl Region {
+    #[no_panic]
     pub const fn from_u8(v: u8) -> Self {
         match v {
             0 => Self::FieldsSwamp,
@@ -421,6 +424,13 @@ pub struct Player {
 }
 
 impl Player {
+    /// `has_stuff[index]`, or 0 past its end.
+    #[no_panic]
+    pub fn stuff(&self, index: usize) -> u8 {
+        self.has_stuff.get(index).copied().unwrap_or(0)
+    }
+
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             x: PLAYER_START_X,
@@ -451,6 +461,7 @@ impl Player {
 }
 
 impl Default for Player {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -474,6 +485,7 @@ pub struct Enemy {
 }
 
 impl Enemy {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             element_type: 0,
@@ -490,6 +502,7 @@ impl Enemy {
 }
 
 impl Default for Enemy {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -536,6 +549,7 @@ pub struct ArduventureSaveData {
 
 impl ArduventureSaveData {
     /// Snapshot the player into save data.
+    #[no_panic]
     pub fn from_player(p: &Player) -> Self {
         Self {
             x: p.x,
@@ -565,6 +579,7 @@ impl ArduventureSaveData {
     }
 
     /// Restore a player from save data.
+    #[no_panic]
     pub fn to_player(&self) -> Player {
         Player {
             x: self.x,
@@ -595,6 +610,7 @@ impl ArduventureSaveData {
 }
 
 impl Default for ArduventureSaveData {
+    #[no_panic]
     fn default() -> Self {
         Self::from_player(&Player::new())
     }
@@ -620,6 +636,7 @@ pub struct ArduventureSaveSlots {
 }
 
 impl ArduventureSaveSlots {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             slots: [None; ARDUVENTURE_SAVE_SLOTS],
@@ -628,6 +645,7 @@ impl ArduventureSaveSlots {
 }
 
 impl Default for ArduventureSaveSlots {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -797,6 +815,7 @@ pub struct ArduventureGame {
 }
 
 impl ArduventureGame {
+    #[no_panic]
     fn play_song(&mut self, song: SongId) {
         if self.current_song == song {
             return;
@@ -807,6 +826,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn toggle_sound(&mut self) {
         self.sound_enabled = !self.sound_enabled;
         self.pending_audio = Some(crate::plugin::GameAudioEvent::ArduventureMusic(
@@ -818,10 +838,12 @@ impl ArduventureGame {
         ));
     }
 
+    #[no_panic]
     pub fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.pending_audio.take()
     }
 
+    #[no_panic]
     pub(crate) fn accepts_shared_menu_controls(&self) -> bool {
         matches!(
             self.game_state,
@@ -852,6 +874,7 @@ impl ArduventureGame {
     }
 
     /// Create a new game instance with default state.
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             game_state: GameState::MenuIntro,
@@ -948,11 +971,13 @@ impl ArduventureGame {
     }
 
     /// Reset all state in-place.
+    #[no_panic]
     pub fn reset(&mut self) {
         *self = Self::new();
     }
 
     /// Monotonic frame counter — increments every `update()` call.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.total_frames
     }
@@ -969,6 +994,7 @@ impl ArduventureGame {
     /// previous always-redraw-every-tick behavior, since they're visited far
     /// less and enumerating their visual-affecting fields correctly would be
     /// much riskier than the win is worth.
+    #[no_panic]
     pub fn visual_dirty_key(&self) -> u64 {
         if self.game_state != GameState::GamePlaying {
             return self.total_frames as u64 | (1 << 56);
@@ -1012,11 +1038,13 @@ impl ArduventureGame {
     }
 
     /// Snapshot the player into save data.
+    #[no_panic]
     pub fn save_data(&self) -> ArduventureSaveData {
         ArduventureSaveData::from_player(&self.player)
     }
 
     /// Load save data, restoring the player and entering gameplay.
+    #[no_panic]
     pub fn load_save(&mut self, data: &ArduventureSaveData) {
         self.player = data.to_player();
         self.first_game = false;
@@ -1030,6 +1058,7 @@ impl ArduventureGame {
     /// Take a pending save or delete (slot index + new value, if one was
     /// triggered by the player) for the UI layer to persist to flash.
     /// `None` as the value means the slot should be deleted.
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<(u8, Option<ArduventureSaveData>)> {
         self.pending_save.take()
     }
@@ -1037,6 +1066,7 @@ impl ArduventureGame {
     /// True (once) if the player selected "Exit" on the main menu, asking
     /// to leave Arduventure entirely — the UI layer should tear down the
     /// session and return to the games list.
+    #[no_panic]
     pub fn take_exit_request(&mut self) -> bool {
         core::mem::take(&mut self.exit_requested)
     }
@@ -1044,6 +1074,7 @@ impl ArduventureGame {
     /// Feed loaded save slots from flash (called by the UI layer at
     /// startup). Sets `first_game = false` if any slot has data, so the
     /// Continue option appears.
+    #[no_panic]
     pub fn set_loaded_saves(&mut self, slots: ArduventureSaveSlots) {
         self.save_slots = slots;
         self.first_game = !self.save_slots.slots.iter().any(Option::is_some);
@@ -1051,6 +1082,7 @@ impl ArduventureGame {
 
     /// Ticks game logic at a fixed 60 Hz rate, independent of poll rate.
     /// Returns whether at least one simulation frame ran.
+    #[no_panic]
     pub fn advance(&mut self, _now_ms: u64) -> bool {
         const FRAME_MS: u64 = 16; // ~60 Hz
 
@@ -1064,6 +1096,7 @@ impl ArduventureGame {
     }
 
     /// Access the internal 128×64 monochrome framebuffer (Arduboy page layout).
+    #[no_panic]
     pub fn framebuffer(&self) -> &draw::Framebuffer {
         &self.fb
     }
@@ -1079,6 +1112,7 @@ impl ArduventureGame {
     /// `buf_idx` is which of the firmware's two ping-ponged display
     /// buffers this draw is being transmitted to (0 or 1) — see
     /// `prev_fb`'s doc comment for why this must be tracked per buffer.
+    #[no_panic]
     pub fn dirty_native_row_range(&mut self, buf_idx: usize) -> Option<(i16, i16)> {
         let prev = match &self.prev_fb[buf_idx] {
             Some(p) => p,
@@ -1103,76 +1137,61 @@ impl ArduventureGame {
         }
     }
 
-    /// Blit the 128×64 monochrome framebuffer into an RGB565 byte buffer at
-    /// the given integer scale, positioned at `(origin_x, origin_y)`.
-    /// `stride_px` is the destination width in pixels.
-    /// `fg`/`bg` are RGB565 big-endian pixel values for on/off pixels.
-    #[allow(clippy::too_many_arguments)]
-    pub fn blit_to_rgb565(
+    /// Blit the monochrome framebuffer into `rows` at the given integer
+    /// scale, positioned at `(origin_x, origin_y)`. `fg`/`bg` are RGB565
+    /// big-endian pixel values for on/off pixels.
+    #[no_panic]
+    pub fn blit_to_rows(
         &self,
-        dst: &mut [u8],
-        stride_px: usize,
+        rows: &mut [supren_render::PixelRow],
         origin_x: i32,
         origin_y: i32,
         scale: i32,
         fg: [u8; 2],
         bg: [u8; 2],
     ) {
-        let src = &self.fb.buf;
-        for page in 0..(draw::FB_H / 8) {
-            for x in 0..128usize {
-                let byte = src[x + page * 128];
-                for bit in 0..8usize {
-                    let sy = page * 8 + bit;
-                    let color = if (byte >> bit) & 1 != 0 { fg } else { bg };
-                    // Write scale×scale block of the chosen color
-                    for dy in 0..scale {
-                        let dst_y = origin_y + sy as i32 * scale + dy;
-                        if dst_y < 0 {
-                            continue;
-                        }
-                        let dst_y = dst_y as usize;
-                        for dx in 0..scale {
-                            let dst_x = origin_x + x as i32 * scale + dx;
-                            if dst_x < 0 || dst_x >= stride_px as i32 {
-                                continue;
-                            }
-                            let dst_x = dst_x as usize;
-                            let idx = (dst_y * stride_px + dst_x) * 2;
-                            if idx + 1 < dst.len() {
-                                dst[idx] = color[0];
-                                dst[idx + 1] = color[1];
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        crate::plugin::blit_mono_rows(
+            rows,
+            &self.fb.buf,
+            draw::FB_W,
+            origin_x,
+            origin_y,
+            scale,
+            fg,
+            bg,
+        );
     }
 
     /// Set the current button state. Call this before `advance()`.
+    #[no_panic]
     pub fn set_buttons(&mut self, buttons: ButtonState) {
         self.buttons = buttons;
     }
 
     /// Whether a button was just pressed this frame (rising edge).
+    #[no_panic]
     fn just_pressed_a(&self) -> bool {
         self.buttons.a && !self.prev_buttons.a
     }
+    #[no_panic]
     fn just_pressed_b(&self) -> bool {
         self.buttons.b && !self.prev_buttons.b
     }
+    #[no_panic]
     fn just_pressed_start(&self) -> bool {
         self.buttons.start && !self.prev_buttons.start
     }
+    #[no_panic]
     fn just_pressed_back(&self) -> bool {
         self.buttons.back && !self.prev_buttons.back
     }
+    #[no_panic]
     fn just_pressed_any(&self) -> bool {
         self.just_pressed_a() || self.just_pressed_b()
     }
 
     /// Single frame update — called at 60 Hz by `advance()`.
+    #[no_panic]
     fn update(&mut self) {
         self.total_frames += 1;
         self.frame_count = self.frame_count.wrapping_add(1);
@@ -1256,6 +1275,7 @@ impl ArduventureGame {
 
     /// Draw the current frame into the internal framebuffer.
     /// Call this after `advance()` to get the rendered frame.
+    #[no_panic]
     pub fn draw(&mut self) {
         match self.game_state {
             GameState::MenuIntro => self.draw_menu_intro(),
@@ -1380,7 +1400,7 @@ impl ArduventureGame {
     // ── GamePlaying state ───────────────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_playing(&mut self) {
         self.previous_game_state = GameState::GamePlaying;
         // Was a dialogue already showing *before* this tick's investigate
@@ -1498,6 +1518,7 @@ impl ArduventureGame {
     /// double-advances the cycle. Must run exactly once per real tick, so
     /// it's called from state_game_playing()/state_walking_through_door()
     /// instead; draw_player() only reads player_frame now.
+    #[no_panic]
     fn advance_player_frame(&mut self) {
         if self.player_walking {
             if self.frame_count.is_multiple_of(ANIMATION_SPEED as u32) {
@@ -1511,7 +1532,7 @@ impl ArduventureGame {
     // ── WalkingThroughDoor state ─────────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_walking_through_door(&mut self) {
         self.advance_player_frame();
         if self.frame_count.is_multiple_of(8) {
@@ -1521,8 +1542,9 @@ impl ArduventureGame {
             self.counter_down = true;
             if self.player_direction == Facing::South {
                 let door = self.player.last_door as usize;
-                self.player.x = data::DOORS[door][0] as i16 * 16;
-                self.player.y = data::DOORS[door][1] as i16 * 16 + 12;
+                let [door_x, door_y] = data::DOORS.get(door).copied().unwrap_or_default();
+                self.player.x = door_x as i16 * 16;
+                self.player.y = door_y as i16 * 16 + 12;
             } else {
                 let chunk = world::get_chunk(self.player_reduced_x, self.player_reduced_y);
                 let chunk_num = chunk & 0x7F;
@@ -1544,6 +1566,7 @@ impl ArduventureGame {
 
     // ── Investigation ────────────────────────────────────────────────
 
+    #[no_panic]
     fn investigate_people(&mut self, x: i16, y: i16) {
         // Collision: point (x,y) vs NPC rect (npc.x-8, npc.y, 32, 32)
         if x >= self.npc.x - 8 && x < self.npc.x + 24 && y >= self.npc.y && y < self.npc.y + 32 {
@@ -1594,6 +1617,7 @@ impl ArduventureGame {
     /// sentence index, 254, distinct from any real one and from 255 — the
     /// "nothing shown yet" sentinel `prev_sentence` starts at) so the
     /// rolling reveal still resets correctly the first time this shows.
+    #[no_panic]
     fn fill_house_npc_tip(&mut self) {
         const FAKE_SENTENCE_INDEX: u8 = 254;
         if data::TEXT_ROLL && self.prev_sentence != FAKE_SENTENCE_INDEX {
@@ -1633,12 +1657,13 @@ impl ArduventureGame {
         self.text_box[0] = MSG.len() as u8;
     }
 
+    #[no_panic]
     fn investigate_objects(&mut self, object: u8) {
         // Amulet rocks (tile 31) — blocking paths between regions
         // Original AVR wraps shifts mod 8: region 9→bit1(water), 10→bit2(leaf), 11→bit3(fire)
         if object == world::TILE_ROCK {
             let bit = self.player.current_region & 7;
-            if self.player.has_stuff[7] & (1 << bit) != 0 {
+            if self.player.stuff(7) & (1 << bit) != 0 {
                 // Player has the matching amulet equipped
                 self.player.game_triggers[3] |= 1 << bit;
                 text::fill_with_sentence(
@@ -1745,6 +1770,7 @@ impl ArduventureGame {
         self.investigating = false;
     }
 
+    #[no_panic]
     fn found_last_piece(&mut self) -> u8 {
         if self.player.boss_active_alive & 0xF0 == 0xF0 {
             // Have all blade pieces → put blade in inventory
@@ -1755,6 +1781,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn open_chest(&mut self) {
         let region = self.player.current_region;
         let last_door = self.player.last_door;
@@ -1778,7 +1805,7 @@ impl ArduventureGame {
             let boss_idx = last_door - 28;
             if self.player.boss_active_alive & 0xF0 == 0xF0
                 || self.player.boss_active_alive & (1 << boss_idx) != 0
-                || self.player.has_stuff[6] & (1 << boss_idx) == 0
+                || self.player.stuff(6) & (1 << boss_idx) == 0
             {
                 self.game_state = GameState::GameBoss;
             } else {
@@ -1806,7 +1833,9 @@ impl ArduventureGame {
         }
         // Generic chests — rewards based on door index
         else {
-            self.player.game_triggers[(last_door / 8) as usize] |= 1 << (last_door % 8);
+            if let Some(bits) = self.player.game_triggers.get_mut((last_door / 8) as usize) {
+                *bits |= 1 << (last_door % 8);
+            }
             let amount = ((last_door / 5) * 2) + 1;
             let door_mod = last_door % 5;
             match door_mod {
@@ -1881,6 +1910,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn open_minimap(&mut self) {
         if self.player.game_triggers[3] & (1 << 3) != 0 {
             self.game_state = GameState::GameMap;
@@ -1910,6 +1940,7 @@ impl ArduventureGame {
     /// player has pressed start, so there's no overlap with its other
     /// uses elsewhere in the game.
     #[inline(never)]
+    #[no_panic]
     fn state_menu_intro(&mut self) {
         if self.fade_counter > 0 {
             if self.frame_count.is_multiple_of(DITHER_STEP_FRAMES as u32) {
@@ -1953,6 +1984,7 @@ impl ArduventureGame {
     /// Main menu: PLAY / SOUND / CREDITS — always all three now. There's
     /// no more a hidden "Continue"/"New Game" split; MenuPlay covers both.
     #[inline(never)]
+    #[no_panic]
     fn state_menu_main(&mut self) {
         const ITEMS: u8 = 4;
         if self.nav_up() {
@@ -1996,6 +2028,7 @@ impl ArduventureGame {
     /// (`slot_delete_selected`); confirming an armed slot asks "are you
     /// sure" instead of loading it straight away.
     #[inline(never)]
+    #[no_panic]
     fn state_menu_play(&mut self) {
         let back_row = ARDUVENTURE_SAVE_SLOTS as u8;
         if self.nav_up() {
@@ -2032,13 +2065,13 @@ impl ArduventureGame {
             }
             let slot = self.cursor_y as usize;
             if self.slot_delete_selected {
-                if self.save_slots.slots[slot].is_some() {
+                if self.save_slots.slots.get(slot).is_some_and(Option::is_some) {
                     self.cursor_yes_no_y = false; // default to "No"
                     self.game_state = GameState::ConfirmDeleteSave;
                     // cursor_y (the slot index) is intentionally left
                     // alone — state_confirm_delete_save() reads it.
                 }
-            } else if let Some(save) = self.save_slots.slots[slot] {
+            } else if let Some(&Some(save)) = self.save_slots.slots.get(slot) {
                 self.active_slot = self.cursor_y;
                 self.load_save(&save);
             } else {
@@ -2056,12 +2089,14 @@ impl ArduventureGame {
     /// Confirming clears the slot and returns to MenuPlay showing it as
     /// EMPTY; declining just returns without changing anything.
     #[inline(never)]
+    #[no_panic]
     fn state_confirm_delete_save(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
             if self.cursor_yes_no_y {
-                let slot = self.cursor_y as usize;
-                self.save_slots.slots[slot] = None;
+                if let Some(saved) = self.save_slots.slots.get_mut(self.cursor_y as usize) {
+                    *saved = None;
+                }
                 self.pending_save = Some((self.cursor_y, None));
             }
             self.game_state = GameState::MenuPlay;
@@ -2074,6 +2109,7 @@ impl ArduventureGame {
     /// `exit_requested` (see its doc comment); No returns to the main
     /// menu, still on the Exit row.
     #[inline(never)]
+    #[no_panic]
     fn state_confirm_exit(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -2093,6 +2129,7 @@ impl ArduventureGame {
     /// exit — that's MenuMain's own Exit row); No returns to Inventory,
     /// still on the Quit row.
     #[inline(never)]
+    #[no_panic]
     fn state_confirm_quit(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -2114,7 +2151,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_menu_credits(&mut self) {
         if self.just_pressed_b() {
             self.play_song(SongId::Title);
@@ -2124,14 +2161,14 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_menu_new(&mut self) {
         self.play_song(SongId::Name);
         self.game_state = GameState::GameNew;
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_new(&mut self) {
         if self.nav_up() {
             self.cursor_y = if self.cursor_y > 0 {
@@ -2197,7 +2234,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_intro(&mut self) {
         text::fill_with_sentence(
             &mut self.text_box,
@@ -2255,6 +2292,7 @@ impl ArduventureGame {
     /// row, which asks its own confirmation) — see `draw_game_inventory`
     /// for the matching labels.
     #[inline(never)]
+    #[no_panic]
     fn state_game_inventory(&mut self) {
         self.advance_player_frame();
         const ROWS: u8 = 8;
@@ -2310,7 +2348,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_map(&mut self) {
         if self.just_pressed_b() || self.just_pressed_a() {
             self.game_state = GameState::GamePlaying;
@@ -2326,7 +2364,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_equip(&mut self) {
         const ITEMS: u8 = 3; // Weapon / Armor / Amulet
         if self.nav_up() {
@@ -2351,7 +2389,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_stats(&mut self) {
         // Its own inventory row now (3=Trophy is a separate row), not
         // chained into GameObjects — returns straight to Inventory.
@@ -2362,7 +2400,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_objects(&mut self) {
         if self.just_pressed_any() {
             self.game_state = GameState::GameInventory;
@@ -2371,11 +2409,11 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_items_equip(&mut self) {
         if !self.yes_no {
             let state_offset = self.game_state as u8 - GameState::GameItems as u8;
-            let count = Self::bit_count(self.player.has_stuff[2 * state_offset as usize]);
+            let count = Self::bit_count(self.player.stuff(2 * state_offset as usize));
             if self.nav_up() && count > 0 {
                 self.cursor_y = if self.cursor_y > 0 {
                     self.cursor_y - 1
@@ -2404,7 +2442,7 @@ impl ArduventureGame {
                 }
             } else if self.just_pressed_b() {
                 let state_offset = self.game_state as u8 - GameState::GameItems as u8;
-                if self.player.has_stuff[2 * state_offset as usize] != 0 {
+                if self.player.stuff(2 * state_offset as usize) != 0 {
                     self.question = true;
                     self.yes_no = true;
                 }
@@ -2429,7 +2467,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_shop(&mut self) {
         if !self.yes_no {
             if self.just_pressed_a() {
@@ -2469,7 +2507,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_inn(&mut self) {
         self.player.health = self.player.health_total;
         self.player.magic = self.player.magic_total;
@@ -2507,9 +2545,13 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn buy_item(&mut self) {
         self.need_more_money = true;
-        if self.player.gold >= data::SHOP_PRICES[self.cursor_y as usize] as u16 {
+        let Some(&price) = data::SHOP_PRICES.get(self.cursor_y as usize) else {
+            return;
+        };
+        if self.player.gold >= price as u16 {
             self.question = false;
             self.need_more_money = false;
             self.player.gold -= data::SHOP_PRICES[self.cursor_y as usize] as u16;
@@ -2518,14 +2560,28 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn select_items_equipment(&mut self) {
         let state_offset = (self.game_state as u8 - GameState::GameItems as u8) as usize;
         // Set equipped
-        self.player.has_stuff[2 * state_offset + 1] = 1 << self.inventory_selection;
+        if let Some(equipped) = self.player.has_stuff.get_mut(2 * state_offset + 1) {
+            *equipped = 1 << self.inventory_selection;
+        }
         match self.game_state {
             GameState::GameItems => {
-                self.player.items_amount[self.inventory_selection as usize] -= 1;
-                if self.player.items_amount[self.inventory_selection as usize] == 0 {
+                let amount = self
+                    .player
+                    .items_amount
+                    .get_mut(self.inventory_selection as usize);
+                if let Some(amount) = amount {
+                    *amount -= 1;
+                }
+                if self
+                    .player
+                    .items_amount
+                    .get(self.inventory_selection as usize)
+                    .is_some_and(|&amount| amount == 0)
+                {
                     self.player.has_stuff[0] &= !(1 << self.inventory_selection);
                 }
                 // Item effects
@@ -2553,6 +2609,7 @@ impl ArduventureGame {
 
     // ── Battle system ────────────────────────────────────────────────
 
+    #[no_panic]
     fn check_battle(&mut self) {
         if self.player_steps > 200 {
             if self.player.current_region >= Region::Fields as u8
@@ -2566,6 +2623,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn setup_battle(&mut self) {
         self.song_playing = 0;
         self.play_song(SongId::Battle);
@@ -2613,7 +2671,7 @@ impl ArduventureGame {
                         StatType::Offense,
                         ElementType::Fire,
                     );
-                    if self.player.has_stuff[3] & (1 << 7) == 0 {
+                    if self.player.stuff(3) & (1 << 7) == 0 {
                         self.enemy.defense = 255;
                         self.enemy.spec_defense = 255;
                         self.enemy.defends_left = 0;
@@ -2646,6 +2704,7 @@ impl ArduventureGame {
         self.magic_cost = data::MAGIC_COST[self.magic_type as usize];
     }
 
+    #[no_panic]
     fn create_enemy(&mut self, player_level: u8) {
         let region = self
             .player
@@ -2670,6 +2729,7 @@ impl ArduventureGame {
         self.init_enemy_stats(level, stat_type, adj_region);
     }
 
+    #[no_panic]
     fn create_enemy_ex(
         &mut self,
         _player_level: u8,
@@ -2688,6 +2748,7 @@ impl ArduventureGame {
         self.init_enemy_stats(lvl, stat_type as u8, adj_region);
     }
 
+    #[no_panic]
     fn init_enemy_stats(&mut self, level: u8, stat_type: u8, region: u8) {
         self.enemy.level = level;
         let lvl = level as u16;
@@ -2721,12 +2782,14 @@ impl ArduventureGame {
         self.enemy.speed = speed.min(255) as u8;
     }
 
+    #[no_panic]
     fn get_damage_mult(&mut self, spell_type: u8, defense_type: u8) -> u8 {
         let idx = spell_type as usize * 4 + defense_type as usize;
         self.crit = data::TYPE_TABLE[idx.min(15)];
         self.crit
     }
 
+    #[no_panic]
     fn damage_enemy(
         &mut self,
         player_attack: u16,
@@ -2746,6 +2809,7 @@ impl ArduventureGame {
         self.enemy.health = ehp.max(0);
     }
 
+    #[no_panic]
     fn damage_player(&mut self, enemy_attack: u8) {
         let divisor = (self.player.defense as u16 + self.player.defense_addition as u16).max(1);
         let dmg = enemy_attack as u16 * self.player.level as u16 / divisor;
@@ -2754,6 +2818,7 @@ impl ArduventureGame {
         self.player.health = php.max(0) as u8;
     }
 
+    #[no_panic]
     fn gain_experience(&mut self, enemy_level: u8) {
         if self.player.level < 33 {
             let region_factor = (self.player.current_region as u16)
@@ -2781,18 +2846,24 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn get_enemy_offset(&mut self) -> i8 {
         if self.offset_index < 6 {
             self.offset_index += 1;
         }
         match self.battle_progress {
-            BattleState::LevelUp | BattleState::EnemyDead => {
-                data::OFFSET_DEAD[self.offset_index as usize]
-            }
-            _ => data::OFFSET_ATTACK[self.offset_index as usize],
+            BattleState::LevelUp | BattleState::EnemyDead => data::OFFSET_DEAD
+                .get(self.offset_index as usize)
+                .copied()
+                .unwrap_or_default(),
+            _ => data::OFFSET_ATTACK
+                .get(self.offset_index as usize)
+                .copied()
+                .unwrap_or_default(),
         }
     }
 
+    #[no_panic]
     fn get_magic_name(&self) -> u8 {
         if self.magic_type != ElementType::Normal as u8 {
             120 + self.magic_type
@@ -2801,6 +2872,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn get_enemy_name(&self) -> u8 {
         if !self.is_boss {
             (self.enemy.images >> 4) + 221
@@ -2810,7 +2882,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_battle(&mut self) {
         if self.fade_counter < 6 {
             self.flash_black = true;
@@ -2990,6 +3062,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn state_game_battle_input(&mut self) {
         if self.battle_progress != BattleState::Start {
             return;
@@ -3060,6 +3133,7 @@ impl ArduventureGame {
     // (this is what "you cannot escape" during a boss fight locked up
     // on). Checking the button press directly is also simply the
     // correct match for an instantly-shown, non-rolling message.
+    #[no_panic]
     fn state_game_battle_escape_input(&mut self) {
         if self.just_pressed_b() {
             self.player.gold = self
@@ -3070,6 +3144,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn state_game_battle_no_escape_input(&mut self) {
         if self.just_pressed_b() {
             self.battle_progress = BattleState::EnemyTurn;
@@ -3077,15 +3152,22 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_boss(&mut self) {
         self.is_boss = true;
         self.setup_battle();
     }
 
+    #[no_panic]
     fn battle_give_rewards(&mut self) {
         self.found_something = false;
-        match self.battle_reward_type[self.fade_counter as usize] {
+        let reward = self.fade_counter as usize;
+        match self
+            .battle_reward_type
+            .get(reward)
+            .copied()
+            .unwrap_or(u8::MAX)
+        {
             0 => {
                 // Gold
                 text::fill_with_sentence(
@@ -3098,7 +3180,7 @@ impl ArduventureGame {
                 text::fill_with_number(
                     &mut self.text_box,
                     28,
-                    self.battle_reward_numb[self.fade_counter as usize] as i16,
+                    self.battle_reward_numb.get(reward).copied().unwrap_or(0) as i16,
                 );
                 text::fill_with_word(&mut self.text_box, 11, 125);
             }
@@ -3124,7 +3206,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_battle_rewards(&mut self) {
         if self.just_pressed_b() || self.just_pressed_a() {
             self.fade_counter += 1;
@@ -3141,6 +3223,7 @@ impl ArduventureGame {
     /// *different* save from mid-playthrough would let one file clobber
     /// another, which is exactly what the player doesn't want.
     #[inline(never)]
+    #[no_panic]
     fn state_game_save(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_a() {
@@ -3151,7 +3234,9 @@ impl ArduventureGame {
             if self.cursor_yes_no_y {
                 let slot = self.active_slot;
                 let data = ArduventureSaveData::from_player(&self.player);
-                self.save_slots.slots[slot as usize] = Some(data);
+                if let Some(saved) = self.save_slots.slots.get_mut(slot as usize) {
+                    *saved = Some(data);
+                }
                 self.pending_save = Some((slot, Some(data)));
             }
             // Straight back to Inventory either way — Sound and Main Menu
@@ -3165,7 +3250,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_sound(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -3178,7 +3263,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_end(&mut self) {
         self.buttons_up_down_a();
         if self.just_pressed_b() {
@@ -3194,7 +3279,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn state_game_over(&mut self) {
         if self.just_pressed_b() {
             self.play_song(SongId::Title);
@@ -3203,6 +3288,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn buttons_up_down_a(&mut self) {
         if self.just_pressed_up() {
             self.cursor_yes_no_y = true;
@@ -3211,18 +3297,22 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn just_pressed_up(&self) -> bool {
         self.buttons.up && !self.prev_buttons.up
     }
 
+    #[no_panic]
     fn just_pressed_down(&self) -> bool {
         self.buttons.down && !self.prev_buttons.down
     }
 
+    #[no_panic]
     fn just_pressed_left(&self) -> bool {
         self.buttons.left && !self.prev_buttons.left
     }
 
+    #[no_panic]
     fn just_pressed_right(&self) -> bool {
         self.buttons.right && !self.prev_buttons.right
     }
@@ -3231,6 +3321,7 @@ impl ArduventureGame {
     /// frames once held past `NAV_REPEAT_DELAY` — for menu cursor
     /// hold-to-repeat. `held_frames` is one of `up_held`/`down_held`/etc.,
     /// incremented once per real tick in `update()`.
+    #[no_panic]
     fn nav_repeat_fires(held_frames: u16) -> bool {
         held_frames == 1
             || (held_frames > NAV_REPEAT_DELAY
@@ -3241,16 +3332,19 @@ impl ArduventureGame {
     /// while held. Use for stepping a `cursor_y` list; use
     /// `just_pressed_up()` instead for anything that should only ever
     /// fire once per press (e.g. toggling a flag).
+    #[no_panic]
     fn nav_up(&self) -> bool {
         Self::nav_repeat_fires(self.up_held)
     }
 
+    #[no_panic]
     fn nav_down(&self) -> bool {
         Self::nav_repeat_fires(self.down_held)
     }
 
     // ── Movement & Collision ─────────────────────────────────────────
 
+    #[no_panic]
     fn check_player_collision(&mut self, orientation: Facing) -> bool {
         let dir = orientation as usize;
         let p1x = self.player.x as u16 + data::COLLISION_POINTS[dir * 2][0] as u16;
@@ -3272,15 +3366,18 @@ impl ArduventureGame {
         false
     }
 
+    #[no_panic]
     fn get_collision_people(&self, fx: i16, fy: i16) -> bool {
         fx >= self.npc.x - 1 && fx < self.npc.x + 14 && fy >= self.npc.y && fy < self.npc.y + 16
     }
 
+    #[no_panic]
     fn update_player(&mut self) {
         self.player_reduced_x = (self.player.x / 96) as u8;
         self.player_reduced_y = (self.player.y / 96) as u8;
     }
 
+    #[no_panic]
     fn check_region(&mut self) {
         self.player.current_region =
             world::get_region(self.player_reduced_x, self.player_reduced_y);
@@ -3306,6 +3403,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn check_cam(&mut self) {
         self.cam_x = self.player.x - 56;
         // Was `- 24` against the original 64px-tall canvas (24px visible
@@ -3317,6 +3415,7 @@ impl ArduventureGame {
 
     // ── NPC ───────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn get_area(&self) -> usize {
         let test_area = (self.player.x as u16 / 384) + (self.player.y as u16 / 384) * 8;
         match test_area {
@@ -3327,6 +3426,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn update_people(&mut self) {
         let area = self.get_area();
         let npc_entry = &data::NPC_DATA[area];
@@ -3337,6 +3437,7 @@ impl ArduventureGame {
 
     // ── Map fog ───────────────────────────────────────────────────────
 
+    #[no_panic]
     fn discover_map(&mut self) {
         let wx = self.player.x;
         let wy = self.player.y;
@@ -3346,11 +3447,14 @@ impl ArduventureGame {
         let x = ((wx as u16 + 112) / 768) as u8;
         let y = (((wy as u16 + 112) / 768) * 4) as u8;
         let idx = (x + y) as usize;
-        self.player.map_fog[idx / 8] |= 1 << (idx % 8);
+        if let Some(bits) = self.player.map_fog.get_mut(idx / 8) {
+            *bits |= 1 << (idx % 8);
+        }
     }
 
     // ── Drawing ───────────────────────────────────────────────────────
 
+    #[no_panic]
     fn draw_tiles(&mut self) {
         // The original loops use byte wrapping: `for (byte x = 128; x <= 128; x -= 16)`
         // iterates 128, 112, 96, ..., 16, 0. Same for y, up to SCREEN_H
@@ -3380,11 +3484,15 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn draw_player(&mut self) {
         // player_frame is advanced in state_game_playing() (once per real
         // tick) — see the comment there for why it can't live here anymore.
-        let sprite_frame =
-            data::ANIM_SEQ[self.player_frame as usize] + 3 * self.player_direction as u8;
+        let sprite_frame = data::ANIM_SEQ
+            .get(self.player_frame as usize)
+            .copied()
+            .unwrap_or(0)
+            + 3 * self.player_direction as u8;
         let px = self.player.x - self.cam_x + 2;
         let py = self.player.y - self.cam_y;
         let bob = (self.player_frame % 2) as i16;
@@ -3403,6 +3511,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn blinking_eyes(&mut self, x: i16, y: i16) {
         let blinking = if (self.global_frame % 32) < 4 {
             self.global_frame % 32
@@ -3436,10 +3545,12 @@ impl ArduventureGame {
     /// title-sequence timing constants are u16 — see `SPLASH_FRAMES`'s doc
     /// comment) into a dither level (u8, `dither_erase`'s domain), clamped
     /// to `DITHER_LEVELS - 1`.
+    #[no_panic]
     fn dither_progress(elapsed_frames: u16) -> u8 {
         (elapsed_frames / DITHER_STEP_FRAMES as u16).min((DITHER_LEVELS - 1) as u16) as u8
     }
 
+    #[no_panic]
     fn dither_erase(&mut self, level: u8) {
         for page in 0..(draw::FB_H / 8) {
             for x in 0..draw::FB_W {
@@ -3457,6 +3568,7 @@ impl ArduventureGame {
 
     // ── NPC drawing ──────────────────────────────────────────────────
 
+    #[no_panic]
     fn draw_people(&mut self) {
         if self.npc.npc_type == 0 {
             return;
@@ -3482,7 +3594,7 @@ impl ArduventureGame {
     // ── Menu drawing ─────────────────────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_menu_intro(&mut self) {
         self.fb.fill(0);
         if self.fade_counter > 0 {
@@ -3531,6 +3643,7 @@ impl ArduventureGame {
 
     /// The static logo art shared by the title screen's fade-in, idle,
     /// and fade-out phases.
+    #[no_panic]
     fn draw_title_logo(&mut self) {
         self.fb
             .draw_self_masked(52, 16, &data::TITLE_SWORD_GUARD, 0);
@@ -3543,6 +3656,7 @@ impl ArduventureGame {
     /// `draw_menu_intro`'s final branch), but drawn statically (no blink
     /// check) as part of the exit fade, so it fades out together with the
     /// logo instead of vanishing the instant "start" is pressed.
+    #[no_panic]
     fn draw_start_prompt(&mut self) {
         self.fb.draw_erase(61, 52, &data::TITLE_START_MASK, 0);
         text::fill_with_word(&mut self.text_box, 0, 148);
@@ -3562,6 +3676,7 @@ impl ArduventureGame {
 
     /// The "presents"-style splash text, shared by its shown and
     /// fading-out phases.
+    #[no_panic]
     fn draw_splash_text(&mut self) {
         text::fill_with_sentence(
             &mut self.text_box,
@@ -3589,6 +3704,7 @@ impl ArduventureGame {
     /// template with an optional "CONTINUE" substitution built for the
     /// old Continue/New Game split, which doesn't apply to this menu).
     #[inline(never)]
+    #[no_panic]
     fn draw_menu_main(&mut self) {
         self.fb.fill(0);
         const PLAY: [u8; 4] = [16, 12, 1, 25];
@@ -3610,7 +3726,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_menu_credits(&mut self) {
         self.fb.fill(0);
         text::fill_with_sentence(
@@ -3635,7 +3751,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_new(&mut self) {
         self.fb.fill(0xff);
         let mut ax: u8 = 12;
@@ -3690,7 +3806,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_intro(&mut self) {
         if self.fade_counter < 4 {
             // Pure render — text_roll_amount/text_reset are advanced in
@@ -3734,7 +3850,7 @@ impl ArduventureGame {
     // ── Inventory/Stats/Map drawing ──────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_inventory(&mut self) {
         // Redraw the world from scratch rather than assuming it's already
         // correct in `self.fb` — true coming straight from GamePlaying
@@ -3787,7 +3903,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_equip(&mut self) {
         // See draw_game_inventory's comment — same staleness risk.
         self.draw_tiles();
@@ -3821,19 +3937,20 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_stats(&mut self) {
         self.fb.fill(0);
         self.draw_player_stats();
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_objects(&mut self) {
         self.fb.fill(0);
         self.draw_player_objects();
     }
 
+    #[no_panic]
     fn draw_sub_menu_stuff(&mut self) {
         self.fb.fill(1);
         text::draw_rectangle(&mut self.fb, 0, 0, 130, 8, false);
@@ -3842,7 +3959,7 @@ impl ArduventureGame {
         self.draw_list();
 
         let state_offset = self.game_state as u8 - GameState::GameItems as u8;
-        if self.player.has_stuff[2 * state_offset as usize] != 0 {
+        if self.player.stuff(2 * state_offset as usize) != 0 {
             self.fb
                 .draw_font_glyph(5, 9 + self.cursor_y as i16 * 6, &data::FONT, 44, false);
         }
@@ -3863,7 +3980,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_shop(&mut self) {
         self.fb.fill(1);
         text::draw_rectangle(&mut self.fb, 0, 0, 130, 8, false);
@@ -3890,7 +4007,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_inn(&mut self) {
         if self.talking_with_npc {
             // Pure render — text_roll_amount is advanced in
@@ -3934,6 +4051,7 @@ impl ArduventureGame {
     // ui/pages/arduventure.rs), so x=0 clipped the first character or two
     // of every battle message.
     #[inline(never)]
+    #[no_panic]
     fn draw_game_battle(&mut self) {
         if self.fade_counter < 6 {
             self.flash_screen(false);
@@ -4388,7 +4506,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_battle_rewards(&mut self) {
         self.fb.fill(0);
         self.battle_give_rewards();
@@ -4406,6 +4524,7 @@ impl ArduventureGame {
         );
     }
 
+    #[no_panic]
     fn flash_screen(&mut self, color: bool) {
         if self.fade_counter < 6 {
             if self.frame_count.is_multiple_of(16) {
@@ -4421,6 +4540,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn draw_shop(&mut self) {
         for i in (0..TOTAL_SHOP_ITEMS).rev() {
             let pos_y = i * 6;
@@ -4455,11 +4575,12 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn draw_list(&mut self) {
         let state_offset = (self.game_state as u8 - GameState::GameItems as u8) as usize;
         let mut position_text: u8 = 0;
         for i in 0u8..8 {
-            if self.player.has_stuff[2 * state_offset] & (1 << i) != 0 {
+            if self.player.stuff(2 * state_offset) & (1 << i) != 0 {
                 // Item name
                 text::fill_with_word(&mut self.text_box, 0, 97 + (8 * state_offset as u8) + i);
                 text::draw_text_box(
@@ -4507,7 +4628,7 @@ impl ArduventureGame {
                     );
                 }
                 // Non-items: show "equipped" if equipped
-                else if self.player.has_stuff[2 * state_offset + 1] & (1 << i) != 0 {
+                else if self.player.stuff(2 * state_offset + 1) & (1 << i) != 0 {
                     text::fill_with_word(&mut self.text_box, 0, 81);
                     text::draw_text_box(
                         &mut self.fb,
@@ -4592,7 +4713,7 @@ impl ArduventureGame {
         }
 
         // "Nothing" message if empty
-        if self.player.has_stuff[2 * state_offset] == 0 {
+        if self.player.stuff(2 * state_offset) == 0 {
             text::fill_with_sentence(
                 &mut self.text_box,
                 self.game_state as u8 + 3,
@@ -4615,6 +4736,7 @@ impl ArduventureGame {
         }
     }
 
+    #[no_panic]
     fn show_stats_title(&mut self) {
         text::fill_with_sentence(
             &mut self.text_box,
@@ -4647,6 +4769,7 @@ impl ArduventureGame {
     /// Trophy screen (blade pieces/boss cards, `draw_player_objects`) is
     /// its own inventory row now, not chained after Stats, so it needed
     /// its own heading instead of reusing Stats' sentence.
+    #[no_panic]
     fn show_collection_title(&mut self) {
         // Trailing 0 is a real space glyph before the name — without it
         // "OF" and the name sit flush against each other with nothing
@@ -4686,12 +4809,14 @@ impl ArduventureGame {
         text::draw_rectangle(&mut self.fb, 0, 10, 130, SCREEN_H, true);
     }
 
+    #[no_panic]
     fn fill_with_player_stats(&mut self, start: u8, value: u8, total: u8) {
         text::fill_with_number(&mut self.text_box, start, value as i16);
         text::fill_with_word(&mut self.text_box, start + 3, 43); // "/"
         text::fill_with_number(&mut self.text_box, start + 4, total as i16);
     }
 
+    #[no_panic]
     fn draw_player_stats(&mut self) {
         self.show_stats_title();
 
@@ -4763,6 +4888,7 @@ impl ArduventureGame {
     /// See `draw_player_stats`'s second block for why each stat line is
     /// drawn independently instead of bundled into one multi-line
     /// `text_box`.
+    #[no_panic]
     fn draw_single_stat_line(&mut self, y: u8, word_index: u8, value: i16) {
         let mut pos: u8 = 1;
         pos += text::fill_with_word(&mut self.text_box, pos, word_index);
@@ -4786,6 +4912,7 @@ impl ArduventureGame {
         );
     }
 
+    #[no_panic]
     fn draw_player_objects(&mut self) {
         self.show_collection_title();
 
@@ -4854,7 +4981,7 @@ impl ArduventureGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_game_map(&mut self) {
         self.fb.fill(1);
         if self.player.current_region > Region::Canyons as u8 {
@@ -4945,6 +5072,7 @@ impl ArduventureGame {
             .draw_overwrite(px, py, &data::MINI_MAP_PLAYER, self.global_frame % 4);
     }
 
+    #[no_panic]
     fn draw_yes_no_question(&mut self) {
         self.fb.fill(0);
         let sentence = match self.game_state {
@@ -5007,6 +5135,7 @@ impl ArduventureGame {
     /// — no slot picker, see `state_game_save`. Shows what's currently in
     /// that slot (so overwriting an existing save is visible) plus a Y/N
     /// confirmation, mirroring `draw_confirm_delete_save`'s layout.
+    #[no_panic]
     fn draw_save_slots_screen(&mut self) {
         self.fb.fill(0);
         // "SAVE?" = S=19 A=1 V=22 E=5 ?=40.
@@ -5016,7 +5145,12 @@ impl ArduventureGame {
             self.fb
                 .draw_font_glyph(x0 + i as i16 * 6, 12, &data::FONT, g, true);
         }
-        let slot = self.save_slots.slots[self.active_slot as usize];
+        let slot = self
+            .save_slots
+            .slots
+            .get(self.active_slot as usize)
+            .copied()
+            .flatten();
         self.draw_slot_row(32, slot, false, false);
 
         text::fill_with_sentence(
@@ -5047,6 +5181,7 @@ impl ArduventureGame {
     /// filled slot for deletion (see `state_menu_play`); the armed row
     /// shows " DEL" after its content so it's unambiguous before the
     /// confirmation prompt.
+    #[no_panic]
     fn draw_menu_play_screen(&mut self) {
         self.fb.fill(0);
         for i in 0..ARDUVENTURE_SAVE_SLOTS {
@@ -5075,6 +5210,7 @@ impl ArduventureGame {
     /// One row of the save/play slot pickers: cursor arrow (if selected),
     /// then either the save's name + level (plus " DEL" if armed for
     /// deletion) or "EMPTY".
+    #[no_panic]
     fn draw_slot_row(
         &mut self,
         y: i16,
@@ -5131,6 +5267,7 @@ impl ArduventureGame {
     /// it's drawn from direct glyphs; only the shared "Y/N" hint (used
     /// by the Sound/End prompts too) still goes through the dictionary.
     #[inline(never)]
+    #[no_panic]
     fn draw_confirm_delete_save(&mut self) {
         self.fb.fill(0);
         // "DELETE SAVE?" = D E L E T E (space) S A V E ?
@@ -5166,6 +5303,7 @@ impl ArduventureGame {
     /// "Exit game? Y/N" — see `state_confirm_exit`. Same layout as
     /// `draw_confirm_delete_save`.
     #[inline(never)]
+    #[no_panic]
     fn draw_confirm_exit(&mut self) {
         self.fb.fill(0);
         // "EXIT GAME?" = E X I T (space) G A M E ?
@@ -5201,6 +5339,7 @@ impl ArduventureGame {
     /// "Quit? Y/N" — see `state_confirm_quit`. Same layout as
     /// `draw_confirm_exit`.
     #[inline(never)]
+    #[no_panic]
     fn draw_confirm_quit(&mut self) {
         self.fb.fill(0);
         // "QUIT?" = Q U I T ?
@@ -5235,18 +5374,21 @@ impl ArduventureGame {
 
     // ── Helpers ─────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn clear_cursor(&mut self) {
         self.cursor_x = 0;
         self.cursor_y = 0;
     }
 
     /// Count set bits in a byte.
+    #[no_panic]
     pub fn bit_count(val: u8) -> u8 {
         val.count_ones() as u8
     }
 
     /// Pseudo-random number generator matching the original.
     /// `max_value` must be ≤ 26.
+    #[no_panic]
     pub fn generate_random_number(&mut self, max_value: u8) -> u8 {
         self.random_counter = self.random_counter.wrapping_add(self.frame_count as u8);
         let nr = self.random_counter as u16;
@@ -5256,6 +5398,7 @@ impl ArduventureGame {
 }
 
 impl Default for ArduventureGame {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

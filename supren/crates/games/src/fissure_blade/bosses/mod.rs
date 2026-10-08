@@ -68,6 +68,7 @@ use super::entity::{
 };
 use super::save::FissureBladeSaveData;
 use crate::pico8::math::{p8_cos, p8_sin};
+use supren_no_panic::no_panic;
 
 // ── Boss ─────────────────────────────────────────────────────────────
 
@@ -90,6 +91,7 @@ impl BossData {
     /// `go(boss)`: `yield(60)` then `state_selector(boss)`. Returns
     /// `true` exactly once, the frame the delay expires — the caller
     /// should then call [`advance_boss_state`] and start that attack.
+    #[no_panic]
     pub fn tick_go_timer(&mut self) -> bool {
         if self.go_wait < 0 {
             return false;
@@ -104,6 +106,7 @@ impl BossData {
 }
 
 /// `state_selector(boss)`'s advance-and-wrap half.
+#[no_panic]
 pub fn advance_boss_state(state: &mut u8, num_states: u8) {
     *state += 1;
     if *state > num_states {
@@ -134,6 +137,7 @@ pub struct BossSpawnEvents {
 // boundary it inlines separately into each of them. See docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 pub fn create_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -195,6 +199,7 @@ pub struct BossHitEvents {
 /// (truthy only for the melee slash hitbox) becomes `matches!(other.kind,
 /// EntityKind::SlashObj(_))` here. Deactivates `other` directly for a
 /// projectile hit (`other.active = false`), matching the source.
+#[no_panic]
 pub fn boss_collision(
     boss_entity: &mut Entity,
     other: &mut Entity,
@@ -258,6 +263,7 @@ pub struct BossDeathEvents {
 /// Phase 7-9 update function simply stops advancing its attack step
 /// machine once `dying` is set, rather than needing an explicit
 /// "coroutine table" cleanup.
+#[no_panic]
 pub fn boss_death(save: &mut FissureBladeSaveData, boss_x: f32, boss_y: f32) -> BossDeathEvents {
     save.can_leave_room = true;
     BossDeathEvents {
@@ -280,6 +286,7 @@ pub struct BossFinishEvents {
 /// out. `body_block_idx` gets deactivated directly (matches
 /// `boss.body_block.active = false`); `player_iframes` should be set to
 /// `120` by the caller (this game state lives in `PlayerData`, not here).
+#[no_panic]
 pub fn show_boss_finish_on_death(
     pool: &mut EntityPool,
     boss_idx: EntityIdx,
@@ -311,6 +318,7 @@ pub fn show_boss_finish_on_death(
 
 /// `boss_finish_obj(x, y, lt)` — a fading double-line X telegraph.
 /// `lt` defaults to `10` (the source's `lt or 10`).
+#[no_panic]
 pub fn spawn_boss_finish_obj(pool: &mut EntityPool, x: f32, y: f32, lt: i32) -> Option<EntityIdx> {
     let mut e = Entity::new(x, y, -1).with_lt(lt);
     e.kind = EntityKind::BossFinishLine;
@@ -337,6 +345,7 @@ pub struct PoolRange {
 }
 
 impl PoolRange {
+    #[no_panic]
     pub fn get_from_pool(&self, pool: &EntityPool) -> EntityIdx {
         let mut last = self.start;
         for i in 0..self.len {
@@ -361,6 +370,7 @@ pub struct AttackPools {
     pub arena_lasers: PoolRange,
 }
 
+#[no_panic]
 fn spawn_inactive(
     pool: &mut EntityPool,
     kind: EntityKind,
@@ -376,6 +386,7 @@ fn spawn_inactive(
 /// `create_enemy_attack_pools()` — called both at cart boot and on
 /// every `reset()`/room load in the source; call this once per
 /// `World::load_room` the same way.
+#[no_panic]
 pub fn populate_attack_pools(pool: &mut EntityPool) -> Option<AttackPools> {
     let explosions_start = pool.next_index();
     for _ in 0..EXPLOSION_POOL_SIZE {
@@ -484,6 +495,7 @@ pub fn populate_attack_pools(pool: &mut EntityPool) -> Option<AttackPools> {
 /// The warning half of `warn_and_explode_circle` —
 /// `deal(circle_warning_pool:get_from_pool(), "x,y,r_max,rate,lt,r,active", {x,y,r_max,5,warn_time,0,true})`.
 /// `rate` is always `5` at this, the only real call site.
+#[no_panic]
 pub fn activate_circle_warning(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -511,6 +523,7 @@ pub fn activate_circle_warning(
 /// `deal(explosion, "x,y,r,lt,active,col_radius", {x,y,r_max,5,true,r_max})`.
 /// Returns the events the source's own two remaining lines
 /// (`particle_burst`, `shake_camera`, `sfx"52"`) would have triggered.
+#[no_panic]
 pub fn activate_explosion(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -575,6 +588,7 @@ pub struct PendingExplosions {
 }
 
 impl PendingExplosions {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             slots: [PendingExplosion {
@@ -593,6 +607,7 @@ impl PendingExplosions {
 /// defaults to `0.25` when omitted (every real call site passes one
 /// explicitly, so this takes it as a required argument).
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn warn_and_explode_circle(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -628,6 +643,7 @@ pub fn warn_and_explode_circle(
 // real call boundary it inlines separately into each of them. See
 // docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 pub fn tick_pending_explosions(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -651,6 +667,7 @@ pub fn tick_pending_explosions(
 
 /// `warning:update()` — grows `r` toward `r_max` at `rate`/frame. Call
 /// once per frame for every active `CircleWarning` entity.
+#[no_panic]
 pub fn tick_circle_warning(pool: &mut EntityPool, idx: EntityIdx) {
     let Some(e) = pool.get_mut(idx) else { return };
     if !e.active {
@@ -693,6 +710,7 @@ pub struct ProjectileData {
 /// `false` when omitted (every boss call site omits it; only the
 /// player's own charged shot passes `true`).
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn shoot_projectile(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -736,6 +754,7 @@ pub fn shoot_projectile(
 /// *non-radial* exit case in practice (radial projectiles orbit inside
 /// bounds and only ever deactivate via the `radial_dist < 1` return-trip
 /// case below, never by exiting the screen).
+#[no_panic]
 pub fn tick_projectile(
     pool: &mut EntityPool,
     idx: EntityIdx,
@@ -786,6 +805,7 @@ impl SwordData {
     /// `sword.compute_pos(radius)` — `radius` defaults to `20` when
     /// omitted (the source's `radius = radius or 20`), though every
     /// real call site passes one explicitly.
+    #[no_panic]
     pub fn compute_pos(&self, radius: f32) -> (f32, f32) {
         (
             self.cx + p8_cos(self.time) * radius,
@@ -798,6 +818,7 @@ impl SwordData {
 /// pre-populated into `sword_pool`; `sword_boss`'s own `sword_slash`
 /// attack, Phase 9, is what actually configures `cx, cy, time` on a
 /// pool slot via `sword_pool:get_from_pool()`).
+#[no_panic]
 pub fn get_sword_from_pool(pools: &AttackPools, pool: &EntityPool) -> EntityIdx {
     pools.swords.get_from_pool(pool)
 }
@@ -806,6 +827,7 @@ pub fn get_sword_from_pool(pools: &AttackPools, pool: &EntityPool) -> EntityIdx 
 /// `if swinging then time += spin_speed end`) — the 6-point particle
 /// trail is deferred (no particle system yet); returns the 6 trail
 /// point positions for whichever future phase wires that up.
+#[no_panic]
 pub fn tick_sword(pool: &mut EntityPool, idx: EntityIdx) -> Option<[(f32, f32); 6]> {
     let e = pool.get_mut(idx)?;
     if !e.active {
@@ -845,6 +867,7 @@ pub struct ArenaLaserData {
 }
 
 /// `shoot_arena_laser(dir, speed)` + `create_arena_laser`'s `gm:shoot`.
+#[no_panic]
 pub fn shoot_arena_laser(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -901,6 +924,7 @@ pub fn shoot_arena_laser(
 /// `gm:update()`/hitbox `:update()` — both just `die_on_exit`. Deactivates
 /// the whole laser (main beam + all 8 hitboxes) once the main beam
 /// exits the screen, matching the source's `gm:die()`.
+#[no_panic]
 pub fn tick_arena_laser(pool: &mut EntityPool, idx: EntityIdx) {
     let Some(gm) = pool.get(idx) else { return };
     if !gm.active {
@@ -927,6 +951,7 @@ pub fn tick_arena_laser(pool: &mut EntityPool, idx: EntityIdx) {
 /// `create_fake_boss(x, y, noflash)`.
 // See ape.rs's `create_ape_boss` doc comment.
 #[inline(never)]
+#[no_panic]
 pub fn create_fake_boss(
     pool: &mut EntityPool,
     x: f32,

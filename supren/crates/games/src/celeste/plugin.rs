@@ -18,6 +18,7 @@ use crate::GameId;
 use crate::input::GameControls;
 use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 use super::CelesteGame;
 
@@ -25,12 +26,14 @@ impl CoreGame for CelesteGame {
     const ID: GameId = GameId::Celeste;
     type Options = ();
 
+    #[no_panic]
     fn new_session(_ctx: SessionContext, _opts: &()) -> Self {
         // Celeste needs a seed (Instant::now) and pico8 init + optional
         // checkpoint load — session creation stays in the renderer.
         CelesteGame::new(0)
     }
 
+    #[no_panic]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         // Gameplay button latching (d-pad + A jump + B dash), applied to
         // `Pico8` next tick (see `renderer.rs`'s `update()`). Title/pause/
@@ -42,20 +45,24 @@ impl CoreGame for CelesteGame {
         (changed, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
         // Celeste tick needs pico8 state (set_buttons_raw + advance with
         // Pico8Screen) — stays in the renderer's update() match arm.
         (false, GameRequest::None)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         self.stamp() as u64 | (1 << 58)
     }
 
+    #[no_panic]
     fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         None
     }

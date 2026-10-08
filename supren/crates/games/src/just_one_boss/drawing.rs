@@ -9,6 +9,7 @@
 //! calling each entity's draw function followed by a palette reset.
 
 use crate::pico8::Pico8;
+use supren_no_panic::no_panic;
 
 use super::entity::{BossData, EntityKind, EntityPool, PlayerData, PlayerHealthAnim};
 use super::movement::{color_wash, draw_sprite, print_centered};
@@ -21,6 +22,7 @@ use super::{JustOneBossGame, data, format_timer};
 /// `draw_sprite`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn entity_draw_sprite(
     p8: &mut dyn Pico8,
     ex: f32,
@@ -53,6 +55,7 @@ fn entity_draw_sprite(
 
 /// Draw the 16×16 tile background map using JOB's own map data and sprite
 /// sheet (the `Pico8` trait's `map()` reads Celeste's map, not JOB's).
+#[no_panic]
 fn draw_map(p8: &mut dyn Pico8, tx: i32, ty: i32) {
     for cy in 0..16 {
         for cx in 0..16 {
@@ -88,6 +91,7 @@ fn draw_map(p8: &mut dyn Pico8, tx: i32, ty: i32) {
 // whatever calls this. See docs/stack-budget.md.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 fn draw_entity(
     p8: &mut dyn Pico8,
     pool: &EntityPool,
@@ -498,6 +502,7 @@ fn draw_entity(
 // ── Sub-draw functions ─────────────────────────────────────────────────
 
 /// Draw the "press O to <text>" prompt. Returns true if drawn.
+#[no_panic]
 fn draw_prompt(p8: &mut dyn Pico8, is_active: bool, frames_alive: i32, text: &str) -> bool {
     if frames_alive % 30 < 22 && is_active {
         let mut prompt = [0u8; 32];
@@ -531,6 +536,7 @@ fn draw_prompt(p8: &mut dyn Pico8, is_active: bool, frames_alive: i32, text: &st
 }
 
 /// Draw one side of the curtains.
+#[no_panic]
 fn draw_curtain(p8: &mut dyn Pico8, x: i32, dir: i32, amount_closed: f32) {
     let closed = (dir as f32 * amount_closed) as i32;
     p8.rectfill(x - 10 * dir, 0, x + closed, 127, 0);
@@ -550,6 +556,7 @@ fn draw_curtain(p8: &mut dyn Pico8, x: i32, dir: i32, amount_closed: f32) {
 // See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 fn draw_player(
     p8: &mut dyn Pico8,
     x: f32,
@@ -618,6 +625,7 @@ fn draw_player(
 // See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 fn draw_player_health(
     p8: &mut dyn Pico8,
     x: f32,
@@ -664,6 +672,7 @@ fn draw_player_health(
 // See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 fn draw_boss(
     p8: &mut dyn Pico8,
     _pool: &EntityPool,
@@ -685,6 +694,7 @@ fn draw_boss(
     let mut expression = bd.expression;
 
     // Apply reflection colors
+    #[no_panic]
     fn apply_boss_colors(p8: &mut dyn Pico8, bd: &BossData) {
         // show or hide crack
         p8.pal(2, if bd.is_cracked { 6 } else { 7 });
@@ -756,6 +766,7 @@ fn draw_boss(
 // See `draw_entity`'s doc comment above.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
+#[no_panic]
 fn draw_hand(
     p8: &mut dyn Pico8,
     x: f32,
@@ -841,6 +852,7 @@ fn draw_hand(
 }
 
 /// Format a score value as "N00" into a buffer. Returns bytes written.
+#[no_panic]
 fn format_score_value(value: i32, buf: &mut [u8; 8]) -> usize {
     let mut pos = 0;
     if value >= 10 {
@@ -860,6 +872,7 @@ fn format_score_value(value: i32, buf: &mut [u8; 8]) -> usize {
 
 impl JustOneBossGame {
     /// Draw the current frame (equivalent to PICO-8 `_draw()`).
+    #[no_panic]
     pub fn draw_frame(&self, p8: &mut dyn Pico8) {
         // Calculate screen shake
         let shake_x = if self.freeze_frames <= 0 && self.screen_shake_frames > 0 {
@@ -970,6 +983,7 @@ impl JustOneBossGame {
 /// has no pause menu). Without this, pressing start freezes the game with no
 /// visible feedback and no discoverable way back to the games list.
 /// Mirrors Celeste's `render_pause_overlay` box styling.
+#[no_panic]
 pub fn draw_pause_overlay(p8: &mut dyn Pico8) {
     p8.camera(0, 0);
     p8.pal_reset();
@@ -986,6 +1000,7 @@ pub fn draw_pause_overlay(p8: &mut dyn Pico8) {
     print_centered(p8, "b: quit to menu", 64, Y0 + 24, 6);
 }
 
+#[no_panic]
 fn draw_victory_score(
     p8: &mut dyn Pico8,
     center_x: i32,
@@ -1011,6 +1026,7 @@ fn draw_victory_score(
 // ── Formatting helpers ─────────────────────────────────────────────────
 
 /// Format an integer into a buffer. Returns bytes written.
+#[no_panic]
 fn format_int(n: i32, buf: &mut [u8; 4]) -> usize {
     let mut pos = 0;
     let n = n.unsigned_abs();
@@ -1032,6 +1048,7 @@ fn format_int(n: i32, buf: &mut [u8; 4]) -> usize {
 }
 
 /// Format score as "N00" (PICO-8 displays score * 100).
+#[no_panic]
 fn format_score(score: i32, buf: &mut [u8; 12]) -> usize {
     let mut pos = 0;
     let n = score.unsigned_abs();
@@ -1108,13 +1125,11 @@ mod tests {
         let mut game = JustOneBossGame::new(42);
         game.game_init();
         let mut state = Pico8State::new();
-        const STRIDE: usize = 128;
-        let mut buf = [0u8; STRIDE * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         let mut screen = Pico8Screen::with_target(
             &mut state,
             ScreenTarget {
                 buf: &mut buf,
-                stride_px: STRIDE,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -1125,10 +1140,7 @@ mod tests {
         .with_gfx(data::GFX_DATA);
         game.draw_frame(&mut screen);
 
-        let pixel = |x: usize, y: usize| {
-            let offset = (y * STRIDE + x) * 2;
-            [buf[offset], buf[offset + 1]]
-        };
+        let pixel = |x: usize, y: usize| buf[y][x];
         assert_eq!(pixel(120, 120), [0, 0]);
         assert_eq!(pixel(100, 10), [0, 0]);
         let title_pixels = (25..100)

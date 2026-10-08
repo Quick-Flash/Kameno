@@ -15,6 +15,7 @@ use super::entity::{
 use super::movement::get_tile_occupant;
 use super::promise::Action;
 use super::{JustOneBossGame, decrement_counter, decrement_counter_prop};
+use supren_no_panic::no_panic;
 
 // ── Direction constants ─────────────────────────────────────────────────
 
@@ -34,28 +35,33 @@ pub const DIR_DELTAS: [(i32, i32); 4] = [
 
 // ── Player step/movement ────────────────────────────────────────────────
 
-/// Helper: get mutable PlayerData from an entity. Panics if not Player/PlayerReflection.
-fn pd_mut(entity: &mut Entity) -> &mut PlayerData {
+/// Helper: mutable PlayerData of a Player/PlayerReflection entity.
+#[no_panic]
+fn pd_mut(entity: &mut Entity) -> Option<&mut PlayerData> {
     match &mut entity.kind {
-        EntityKind::Player(pd) | EntityKind::PlayerReflection(pd) => pd,
-        _ => panic!("not a player entity"),
+        EntityKind::Player(pd) | EntityKind::PlayerReflection(pd) => Some(pd),
+        _ => None,
     }
 }
 
-/// Helper: get immutable PlayerData from an entity.
-fn pd_ref(entity: &Entity) -> &PlayerData {
+/// Helper: PlayerData of a Player/PlayerReflection entity.
+#[no_panic]
+fn pd_ref(entity: &Entity) -> Option<&PlayerData> {
     match &entity.kind {
-        EntityKind::Player(pd) | EntityKind::PlayerReflection(pd) => pd,
-        _ => panic!("not a player entity"),
+        EntityKind::Player(pd) | EntityKind::PlayerReflection(pd) => Some(pd),
+        _ => None,
     }
 }
 
 /// Try to start a step in the given direction.
 /// Returns `true` if the step was accepted.
 /// Matches PICO-8 `player:step(dir)`.
+#[no_panic]
 pub fn player_step(entity: &mut Entity, dir: u8) -> bool {
     let dc = entity.default_counter;
-    let pd = pd_mut(entity);
+    let Some(pd) = pd_mut(entity) else {
+        return false;
+    };
     if pd.step_dir.is_none() && pd.teeter_frames <= 0 && dc <= 0 && pd.stun_frames <= 0 {
         pd.facing = dir;
         pd.step_dir = Some(dir);
@@ -70,21 +76,28 @@ pub fn player_step(entity: &mut Entity, dir: u8) -> bool {
 
 /// Queue a step: if the step can't start immediately, save it as next_step_dir.
 /// Matches PICO-8 `player:queue_step(dir)`.
+#[no_panic]
 pub fn player_queue_step(entity: &mut Entity, dir: u8) {
-    if !player_step(entity, dir) {
-        pd_mut(entity).next_step_dir = Some(dir);
+    if !player_step(entity, dir)
+        && let Some(pd) = pd_mut(entity)
+    {
+        pd.next_step_dir = Some(dir);
     }
 }
 
 /// Apply current step velocity for one frame.
 /// Handles step_frames countdown and chaining to next_step_dir.
 /// Matches PICO-8 `player:apply_step()`.
+#[no_panic]
 pub fn player_apply_step(entity: &mut Entity) {
-    let dir = match pd_ref(entity).step_dir {
-        Some(d) => d,
-        None => return,
+    let Some(&PlayerData {
+        step_dir: Some(dir),
+        step_frames: dist,
+        ..
+    }) = pd_ref(entity)
+    else {
+        return;
     };
-    let dist = pd_ref(entity).step_frames;
     if dir > 1 {
         // up or down
         let sign = 2 * dir as i32 - 5; // up=-1, down=1
@@ -95,7 +108,9 @@ pub fn player_apply_step(entity: &mut Entity) {
         entity.vx += (2 * dir as i32 * dist - dist) as f32;
     }
 
-    let pd = pd_mut(entity);
+    let Some(pd) = pd_mut(entity) else {
+        return;
+    };
     pd.step_frames = decrement_counter(pd.step_frames);
     if pd.step_frames <= 0 {
         pd.step_dir = None;
@@ -111,13 +126,18 @@ pub fn player_apply_step(entity: &mut Entity) {
 
 /// Undo a step: snap back to previous grid position.
 /// Matches PICO-8 `player:undo_step()`.
+#[no_panic]
 pub fn player_undo_step(entity: &mut Entity) {
-    let pd = pd_mut(entity);
+    let Some(pd) = pd_mut(entity) else {
+        return;
+    };
     let prev_col = pd.prev_col;
     let prev_row = pd.prev_row;
     entity.x = 10.0 * prev_col as f32 - 5.0;
     entity.y = 8.0 * prev_row as f32 - 4.0;
-    let pd = pd_mut(entity);
+    let Some(pd) = pd_mut(entity) else {
+        return;
+    };
     pd.step_frames = 0;
     pd.step_dir = None;
     pd.next_step_dir = None;
@@ -126,6 +146,7 @@ pub fn player_undo_step(entity: &mut Entity) {
 /// Bump reaction: undo step + set bump counter + screen shake.
 /// Matches PICO-8 `player:bump()`.
 /// Returns (freeze_frames, shake_frames) for freeze_and_shake_screen.
+#[no_panic]
 pub fn player_bump(entity: &mut Entity) -> (i32, i32) {
     // sfx(20,2) -- player bump (caller handles)
     player_undo_step(entity);
@@ -142,6 +163,7 @@ pub struct PlayerInput {
 }
 
 impl PlayerInput {
+    #[no_panic]
     pub fn any_pressed(&self) -> bool {
         self.btnp.iter().any(|&b| b)
     }
@@ -149,6 +171,7 @@ impl PlayerInput {
 
 /// Buffer player inputs during freeze frames.
 /// Matches PICO-8 `player:check_inputs()` called during freeze.
+#[no_panic]
 pub fn player_check_inputs(game: &mut JustOneBossGame, input: &PlayerInput) {
     let player_idx = match game.player {
         Some(idx) => idx,
@@ -170,6 +193,7 @@ pub fn player_check_inputs(game: &mut JustOneBossGame, input: &PlayerInput) {
 ///
 /// This handles: counter decrements, input checking, step queuing,
 /// movement application, boundary teeter, obstacle collision.
+#[no_panic]
 pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
     let player_idx = match game.player {
         Some(idx) => idx,
@@ -194,11 +218,14 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
     let had_step = game
         .entities
         .get(player_idx)
-        .is_some_and(|e| pd_ref(e).step_dir.is_some());
+        .and_then(pd_ref)
+        .is_some_and(|pd| pd.step_dir.is_some());
 
     // Check inputs
     {
-        let e = game.entities.get_mut(player_idx).unwrap();
+        let Some(e) = game.entities.get_mut(player_idx) else {
+            return true;
+        };
         for dir in 0..4u8 {
             if input.btnp[dir as usize] {
                 player_queue_step(e, dir);
@@ -208,9 +235,14 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
 
     // Apply delayed step from teetering or stun
     {
-        let e = game.entities.get_mut(player_idx).unwrap();
-        let next = pd_ref(e).next_step_dir;
-        let has_step = pd_ref(e).step_dir.is_some();
+        let Some(e) = game.entities.get_mut(player_idx) else {
+            return true;
+        };
+        let Some(pd) = pd_ref(e) else {
+            return true;
+        };
+        let next = pd.next_step_dir;
+        let has_step = pd.step_dir.is_some();
         if let Some(dir) = next
             && !has_step
         {
@@ -222,7 +254,8 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
         && game
             .entities
             .get(player_idx)
-            .is_some_and(|e| pd_ref(e).step_dir.is_some())
+            .and_then(pd_ref)
+            .is_some_and(|pd| pd.step_dir.is_some())
         && game.boss.is_none()
         && game.boss_phase <= 0
         && game.get_boss_health() <= 0;
@@ -232,12 +265,17 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
 
     // Save previous position, apply movement
     let (col, prev_col, prev_row) = {
-        let e = game.entities.get_mut(player_idx).unwrap();
+        let Some(e) = game.entities.get_mut(player_idx) else {
+            return true;
+        };
         let pc = e.col();
         let pr = e.row();
-        pd_mut(e).prev_col = pc;
-        pd_mut(e).prev_row = pr;
-        let stun = pd_ref(e).stun_frames;
+        let Some(pd) = pd_mut(e) else {
+            return true;
+        };
+        pd.prev_col = pc;
+        pd.prev_row = pr;
+        let stun = pd.stun_frames;
         if stun <= 0 {
             e.vx = 0.0;
             e.vy = 0.0;
@@ -251,7 +289,9 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
                 // Teeter off edge
                 if !(1..=8).contains(&col) || !(1..=5).contains(&row) {
                     player_undo_step(e);
-                    pd_mut(e).teeter_frames = 11;
+                    if let Some(pd) = pd_mut(e) {
+                        pd.teeter_frames = 11;
+                    }
                     game.pending_sfx = Some(19);
                 }
             }
@@ -283,9 +323,9 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
             }
 
             // Bump the player
-            let (freeze, shake) = {
-                let e = game.entities.get_mut(player_idx).unwrap();
-                player_bump(e)
+            let (freeze, shake) = match game.entities.get_mut(player_idx) {
+                Some(e) => player_bump(e),
+                None => (0, 0),
             };
             game.freeze_and_shake_screen(freeze, shake);
             game.pending_sfx = Some(20);
@@ -309,6 +349,7 @@ pub fn player_update(game: &mut JustOneBossGame, input: &PlayerInput) -> bool {
 
 /// Copy player state to the player reflection entity.
 /// Matches PICO-8 `player_reflection:copy_player()`.
+#[no_panic]
 pub fn copy_player_to_reflection(game: &mut JustOneBossGame, player_idx: u8, refl_idx: u8) {
     // Read player state
     let (
@@ -368,6 +409,7 @@ pub fn copy_player_to_reflection(game: &mut JustOneBossGame, player_idx: u8, ref
 
 /// Player reflection update: copy player state and check for occupant collisions.
 /// Matches PICO-8 `player_reflection:update()`.
+#[no_panic]
 pub fn player_reflection_update(game: &mut JustOneBossGame) -> bool {
     let refl_idx = match game.player_reflection {
         Some(idx) => idx,
@@ -431,6 +473,7 @@ pub fn player_reflection_update(game: &mut JustOneBossGame) -> bool {
 /// Player get_hurt logic.
 /// Returns `true` if the player actually took damage (wasn't invincible).
 /// Matches PICO-8 `player:get_hurt()`.
+#[no_panic]
 pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
     let player_idx = match game.player {
         Some(idx) => idx,
@@ -581,6 +624,7 @@ pub fn player_get_hurt(game: &mut JustOneBossGame) -> bool {
 impl JustOneBossGame {
     /// Spawn the player entity at the default grid position.
     /// Matches PICO-8 `spawn_entity(11)` with default x=45, y=20.
+    #[no_panic]
     pub fn spawn_player(&mut self) -> EntityIdx {
         let pd = PlayerData {
             tertiary_color: 0, // PICO-8 sets it to 0, not 1
@@ -595,6 +639,7 @@ impl JustOneBossGame {
 
     /// Spawn the player reflection entity.
     /// Matches PICO-8 `spawn_entity(16)`.
+    #[no_panic]
     pub fn spawn_player_reflection(&mut self) -> EntityIdx {
         let player_idx = self.player?;
 
@@ -623,6 +668,7 @@ impl JustOneBossGame {
 
     /// Spawn the player health bar.
     /// Matches PICO-8 `spawn_entity(12)`.
+    #[no_panic]
     pub fn spawn_player_health(&mut self) -> EntityIdx {
         let e = Entity::new(
             12,
@@ -659,7 +705,7 @@ mod tests {
     fn step_starts_movement() {
         let mut e = make_player_entity();
         assert!(player_step(&mut e, DIR_RIGHT));
-        let pd = pd_ref(&e);
+        let pd = pd_ref(&e).unwrap();
         assert_eq!(pd.facing, DIR_RIGHT);
         assert_eq!(pd.step_dir, Some(DIR_RIGHT));
         assert_eq!(pd.step_frames, 4);
@@ -668,14 +714,14 @@ mod tests {
     #[test]
     fn step_blocked_during_stun() {
         let mut e = make_player_entity();
-        pd_mut(&mut e).stun_frames = 5;
+        pd_mut(&mut e).unwrap().stun_frames = 5;
         assert!(!player_step(&mut e, DIR_LEFT));
     }
 
     #[test]
     fn step_blocked_during_teeter() {
         let mut e = make_player_entity();
-        pd_mut(&mut e).teeter_frames = 3;
+        pd_mut(&mut e).unwrap().teeter_frames = 3;
         assert!(!player_step(&mut e, DIR_UP));
     }
 
@@ -691,7 +737,7 @@ mod tests {
         let mut e = make_player_entity();
         player_step(&mut e, DIR_RIGHT);
         player_queue_step(&mut e, DIR_UP);
-        assert_eq!(pd_ref(&e).next_step_dir, Some(DIR_UP));
+        assert_eq!(pd_ref(&e).unwrap().next_step_dir, Some(DIR_UP));
     }
 
     #[test]
@@ -702,7 +748,7 @@ mod tests {
         e.vx = 0.0;
         player_apply_step(&mut e);
         assert_eq!(e.vx, 4.0);
-        assert_eq!(pd_ref(&e).step_frames, 3);
+        assert_eq!(pd_ref(&e).unwrap().step_frames, 3);
     }
 
     #[test]
@@ -738,21 +784,21 @@ mod tests {
     #[test]
     fn undo_step_snaps_to_prev() {
         let mut e = make_player_entity();
-        pd_mut(&mut e).prev_col = 5;
-        pd_mut(&mut e).prev_row = 3;
+        pd_mut(&mut e).unwrap().prev_col = 5;
+        pd_mut(&mut e).unwrap().prev_row = 3;
         player_step(&mut e, DIR_RIGHT);
         player_undo_step(&mut e);
         assert_eq!(e.x, 45.0); // 10*5 - 5
         assert_eq!(e.y, 20.0); // 8*3 - 4
-        assert_eq!(pd_ref(&e).step_frames, 0);
-        assert!(pd_ref(&e).step_dir.is_none());
+        assert_eq!(pd_ref(&e).unwrap().step_frames, 0);
+        assert!(pd_ref(&e).unwrap().step_dir.is_none());
     }
 
     #[test]
     fn bump_sets_counter_and_returns_shake() {
         let mut e = make_player_entity();
-        pd_mut(&mut e).prev_col = 5;
-        pd_mut(&mut e).prev_row = 3;
+        pd_mut(&mut e).unwrap().prev_col = 5;
+        pd_mut(&mut e).unwrap().prev_row = 3;
         let (freeze, shake) = player_bump(&mut e);
         assert_eq!(freeze, 0);
         assert_eq!(shake, 5);
@@ -795,7 +841,7 @@ mod tests {
         for _ in 0..4 {
             player_update(&mut g, &input);
             input.btnp[dir] = false;
-            if pd_ref(g.entities.get(idx).unwrap()).teeter_frames > 0 {
+            if pd_ref(g.entities.get(idx).unwrap()).unwrap().teeter_frames > 0 {
                 teetered = true;
                 break;
             }
@@ -924,7 +970,7 @@ mod tests {
 
         // Should have moved exactly 10 pixels (one grid cell) right
         assert_eq!(e.x, start_x + 10.0);
-        assert!(pd_ref(&e).step_dir.is_none());
+        assert!(pd_ref(&e).unwrap().step_dir.is_none());
     }
 
     #[test]

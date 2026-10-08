@@ -9,6 +9,7 @@
 //! combined because the cart uses both shared map storage ranges. Keep map
 //! data mutable at runtime because the source uses `mset`.
 
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 pub static MAP_ROM: &[u8; 8192] = include_bytes!("data/map.bin");
 pub static SPRITE_FLAGS: &[u8; 256] = include_bytes!("data/sprite_flags.bin");
@@ -24,14 +25,17 @@ pub struct MapRam {
 }
 
 impl MapRam {
+    #[no_panic]
     pub fn from_rom() -> Self {
         Self { cells: *MAP_ROM }
     }
 
+    #[no_panic]
     pub fn reset(&mut self) {
         self.cells.copy_from_slice(MAP_ROM);
     }
 
+    #[no_panic]
     pub fn get(&self, x: i32, y: i32) -> u8 {
         if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
             return 0;
@@ -39,12 +43,14 @@ impl MapRam {
         self.cells[y as usize * MAP_W + x as usize]
     }
 
+    #[no_panic]
     pub fn set(&mut self, x: i32, y: i32, value: u8) {
         if x >= 0 && y >= 0 && x < MAP_W as i32 && y < MAP_H as i32 {
             self.cells[y as usize * MAP_W + x as usize] = value;
         }
     }
 
+    #[no_panic]
     pub fn flags(tile: u8) -> u8 {
         SPRITE_FLAGS[tile as usize]
     }

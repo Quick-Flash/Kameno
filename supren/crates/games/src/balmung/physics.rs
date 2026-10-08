@@ -9,10 +9,12 @@
 //! isn't a `Mob` at all.
 
 use libm::floorf;
+use supren_no_panic::no_panic;
 
 /// Whether any tile the `w`×`h` box at `(x, y)` (top-left corner, same
 /// convention as the source) overlaps is `SOLID`, or (unless `climb`)
 /// `CLIMB`.
+#[no_panic]
 pub fn box_solid(
     mget: &impl Fn(i32, i32) -> u8,
     x: f32,

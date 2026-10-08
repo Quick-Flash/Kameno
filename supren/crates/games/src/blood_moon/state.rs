@@ -25,6 +25,7 @@ use super::game::{
 use super::game::{EntityKind, EntityTyp};
 use super::player::{self, TileEffect};
 use super::world::{self, SecretEffect};
+use supren_no_panic::no_panic;
 
 // SFX 15 has 32 notes at 13 PICO-8 ticks each. The source keeps attempting
 // SFX 0 until this sound ends; at the game's 60 Hz update rate that is 208 frames.
@@ -45,6 +46,7 @@ const ITEM_FANFARE_FRAMES: i32 = 45;
 /// itself ever calls every real frame); every other state here
 /// corresponds to a *different* top-level function the source calls
 /// instead of `_update60` while a blocking loop is in progress.
+#[no_panic]
 pub fn game_update(game: &mut BloodMoonGame) {
     if game.boss_death_sfx_ticks > 0 && game.pending_sfx.is_none() {
         game.pending_sfx = Some(0);
@@ -100,13 +102,17 @@ pub fn game_update(game: &mut BloodMoonGame) {
 // Only called when `game.save_exit` is set, but without a real call
 // boundary inlines unconditionally into `game_update`. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn save_active_slot(game: &mut BloodMoonGame) {
     let mhp = game.mhp;
     if let Some(p) = game.pl_mut() {
         p.hp = mhp;
     }
     if let Some(slot) = game.active_slot {
-        game.slots.slots[slot] = Some(game.to_save_data());
+        let save = game.to_save_data();
+        if let Some(saved) = game.slots.slots.get_mut(slot) {
+            *saved = Some(save);
+        }
     }
 }
 
@@ -116,6 +122,7 @@ fn save_active_slot(game: &mut BloodMoonGame) {
 /// `cartdata()` API) survives `run()` within the same cart session, so
 /// this preserves `slots` and resets everything else — exactly matching
 /// what a fresh `_init()` would see.
+#[no_panic]
 fn full_reset(game: &mut BloodMoonGame) {
     let slots = game.slots;
     *game = BloodMoonGame::new(slots);
@@ -127,6 +134,7 @@ fn full_reset(game: &mut BloodMoonGame) {
 // handlers per call, but without real call boundaries they all inline
 // together into `game_update` regardless. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn title_update(game: &mut BloodMoonGame, aty: i32, x_hold: i32) {
     let x_hold = if game.btn(4) { x_hold + 1 } else { 0 };
     let previous_aty = aty;
@@ -173,6 +181,7 @@ fn title_update(game: &mut BloodMoonGame, aty: i32, x_hold: i32) {
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn cutscene_update(game: &mut BloodMoonGame, kind: CutsceneKind, word_idx: i32) {
     if game.btnp(4) || game.btnp(5) {
         match kind {
@@ -189,7 +198,7 @@ fn cutscene_update(game: &mut BloodMoonGame, kind: CutsceneKind, word_idx: i32) 
     // `i += 1` (`blood_moon.p8:1940`) — only while words remain; once
     // exhausted the source's own `if i <= #b_st` guard stops advancing
     // it, so clamp the same way rather than counting forever.
-    let word_count = draw::cutscene_text(kind).split(' ').count() as i32;
+    let word_count = crate::text_ext::split_byte(draw::cutscene_text(kind), b' ').count() as i32;
     let advanced = (word_idx + 1).min(word_count);
     game.game_state = GameState::Cutscene {
         kind,
@@ -201,6 +210,7 @@ fn cutscene_update(game: &mut BloodMoonGame, kind: CutsceneKind, word_idx: i32) 
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn transition_out_update(game: &mut BloodMoonGame, step: i32, next: TransitionOutNext) {
     if step == 0 {
         game.pending_music = Some(-1);
@@ -230,6 +240,7 @@ fn transition_out_update(game: &mut BloodMoonGame, step: i32, next: TransitionOu
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn transition_in_update(game: &mut BloodMoonGame, step: i32, next: TransitionInNext) {
     let advanced = step + 1;
     if advanced < TRANSITION_STEPS {
@@ -273,9 +284,16 @@ fn transition_in_update(game: &mut BloodMoonGame, step: i32, next: TransitionInN
 /// [`GameState`] (either straight to [`GameState::TransitionIn`], or via
 /// [`GameState::BossCut`] first if this room's secret is a boss
 /// trigger — see [`super::game::BossCutResume`]'s doc comment for why).
+#[no_panic]
 fn boot_active_slot(game: &mut BloodMoonGame) {
     let Some(slot) = game.active_slot else { return };
-    let save = game.slots.slots[slot].unwrap_or_default();
+    let save = game
+        .slots
+        .slots
+        .get(slot)
+        .copied()
+        .flatten()
+        .unwrap_or_default();
     game.load_save_fields(&save);
     game.pending_music = Some(game.room_music());
     // `an = 0` (`blood_moon.p8:66`) -- the water-tile-flip/shadow-blink
@@ -324,6 +342,7 @@ fn boot_active_slot(game: &mut BloodMoonGame) {
 /// (`blood_moon.p8:72-76`), run either directly from
 /// [`boot_active_slot`] or, if a boss triggered, once
 /// [`GameState::BossCut`] finishes.
+#[no_panic]
 fn finish_boot_after_secret(game: &mut BloodMoonGame) {
     world::spawn(game);
     world::load_objs(game);
@@ -337,6 +356,7 @@ fn finish_boot_after_secret(game: &mut BloodMoonGame) {
 
 /// `flag_tab[2]`'s own remaining statement after `load_secret()`
 /// returns (`blood_moon.p8:355`).
+#[no_panic]
 fn finish_door_arrival(game: &mut BloodMoonGame) {
     world::load_objs(game);
     game.pending_music = Some(game.room_music());
@@ -346,6 +366,7 @@ fn finish_door_arrival(game: &mut BloodMoonGame) {
 
 /// `_update60`'s room-transition branch's own remaining statements
 /// after `load_secret()` returns (`blood_moon.p8:103-105`).
+#[no_panic]
 fn finish_scroll_arrival(game: &mut BloodMoonGame) {
     world::load_objs(game);
     if let Some((x, y)) = game.pl().map(|p| (p.x, p.y)) {
@@ -359,6 +380,7 @@ fn finish_scroll_arrival(game: &mut BloodMoonGame) {
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn playing_update(game: &mut BloodMoonGame) {
     if game.mx != game.mx2 || game.my != game.my2 {
         begin_room_transition(game);
@@ -387,7 +409,7 @@ fn playing_update(game: &mut BloodMoonGame) {
         // same once-per-frame effect without making draw (which this
         // port may call independently of a new tick, e.g. a plain
         // repaint) a place that mutates game state.
-        p.hp = p.hp.clamp(0, mhp);
+        p.hp = p.hp.max(0).min(mhp);
     }
 }
 
@@ -395,6 +417,7 @@ fn playing_update(game: &mut BloodMoonGame) {
 /// `scroll(offx,offy)` call — the instant part (loading both map
 /// halves, computing the pan offset) runs immediately; the pan itself
 /// becomes [`GameState::Scrolling`].
+#[no_panic]
 fn begin_room_transition(game: &mut BloodMoonGame) {
     game.p2 = world::load_map(game, game.mx, game.my, 16, 0);
     let mut offx = 0;
@@ -427,6 +450,7 @@ fn begin_room_transition(game: &mut BloodMoonGame) {
 /// reaches `(0,0)` (`blood_moon.p8:99-105`).
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn scrolling_update(game: &mut BloodMoonGame, ox: i32, oy: i32, ox2: i32, oy2: i32) {
     let oxs = if ox < 0 {
         4
@@ -487,6 +511,7 @@ fn scrolling_update(game: &mut BloodMoonGame, ox: i32, oy: i32, ox2: i32, oy2: i
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn pause_update(game: &mut BloodMoonGame) {
     let previous_item = game.i_ch;
     if game.btnp(1) {
@@ -508,6 +533,7 @@ fn pause_update(game: &mut BloodMoonGame) {
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn game_over_update(game: &mut BloodMoonGame) {
     if game.pending_music.is_none() {
         game.pending_music = Some(63);
@@ -521,6 +547,7 @@ fn game_over_update(game: &mut BloodMoonGame) {
 
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn boss_cut_update(
     game: &mut BloodMoonGame,
     step: i32,
@@ -566,6 +593,7 @@ fn boss_cut_update(
 /// `game_over()`'s `btn`, this one really is `btnp`/just-pressed).
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn dungeon_banner_update(game: &mut BloodMoonGame, text_idx: usize, resume: BossCutResume) {
     if !(game.btnp(4) || game.btnp(5)) {
         return;
@@ -591,6 +619,7 @@ fn dungeon_banner_update(game: &mut BloodMoonGame, text_idx: usize, resume: Boss
 /// wait ends).
 // See `title_update`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn item_fanfare_update(
     game: &mut BloodMoonGame,
     step: i32,
@@ -642,6 +671,7 @@ fn item_fanfare_update(
 /// `sec_table[12..15]` (`blood_moon.p8:1306-1335`)'s own boss-spawn
 /// bodies, minus the `boss_cut()` call itself (already run by
 /// [`boss_cut_update`]'s steps).
+#[no_panic]
 fn spawn_boss_set(game: &mut BloodMoonGame, boss: u8, pickup_n: i32) {
     let gate = world::sec(game, 0.0, 0.0, 2, pickup_n);
     let _ = game.entities.add(gate);
@@ -682,6 +712,7 @@ fn spawn_boss_set(game: &mut BloodMoonGame, boss: u8, pickup_n: i32) {
 /// are deliberately *not* called here — see [`TransitionOutNext::
 /// DoorTeleport`]'s doc comment for why they wait for
 /// [`TransitionInNext::DoorArrival`] instead.
+#[no_panic]
 fn door_teleport_instant(game: &mut BloodMoonGame) {
     let room = game.mx + game.my * 16;
     let (dest_room, dest_tile) = data::door_destination(room);
@@ -707,6 +738,7 @@ fn door_teleport_instant(game: &mut BloodMoonGame) {
 /// see those variants' own doc comments in `player.rs` for the source
 /// references. Hazard is a no-op while the player is mid-jump (`this.typ
 /// == "jump"`, `blood_moon.p8:359`).
+#[no_panic]
 fn apply_tile_effect(game: &mut BloodMoonGame, effect: TileEffect) {
     match effect {
         TileEffect::None => {}
@@ -745,12 +777,13 @@ fn apply_tile_effect(game: &mut BloodMoonGame, effect: TileEffect) {
 /// processing this frame immediately, matching the source's own control
 /// flow never returning to `_update60`'s remaining lines once
 /// `game_over()`/`outro()` are entered.
+#[no_panic]
 fn update_all_entities(game: &mut BloodMoonGame) -> bool {
     let mut indices: heapless::Vec<usize, { super::game::MAX_ENTITIES }> = heapless::Vec::new();
     for (i, _) in game.entities.iter() {
         let _ = indices.push(i);
     }
-    for idx in indices {
+    for &idx in indices.iter() {
         // Base `object.update`'s own `this.bpl = this.pl` (`blood_moon.
         // p8:184`) — refreshed unconditionally for *every* entity, every
         // frame, before its own `s_table` dispatch runs (so a hitstun

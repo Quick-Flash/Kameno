@@ -23,6 +23,7 @@
 //! (software framebuffer, or direct-to-display) is plugged in by the
 //! caller.
 
+use supren_no_panic::no_panic;
 pub mod data;
 pub mod math;
 pub mod menu;
@@ -62,6 +63,7 @@ pub trait Pico8 {
     fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32);
 
     /// Draw a filled ellipse defined by its bounding box. PICO-8's `ovalfill()`.
+    #[no_panic]
     fn ovalfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         let _ = (x0, y0, x1, y1, col);
     }
@@ -71,6 +73,7 @@ pub trait Pico8 {
     /// to `rectfill(x,y,x,y,col)`), so any impl that provides `rectfill`
     /// gets a working `circ` for free; `Pico8Screen` overrides this with a
     /// faster cam-offset-aware version.
+    #[no_panic]
     fn circ(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
         if r < 0 {
             return;
@@ -102,18 +105,21 @@ pub trait Pico8 {
     }
 
     /// Draw a single pixel.
+    #[no_panic]
     fn pset(&mut self, x: i32, y: i32, col: i32) {
         self.rectfill(x, y, x, y, col);
     }
 
     /// Draw one pixel blended against a known underlying PICO-8 color.
     /// Default keeps compatibility with state-only renderers.
+    #[no_panic]
     fn pset_blended(&mut self, x: i32, y: i32, foreground: i32, background: i32, _alpha: f32) {
         let _ = background;
         self.pset(x, y, foreground);
     }
 
     /// Draw a rectangle outline.
+    #[no_panic]
     fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         self.rectfill(x0, y0, x1, y0, col);
         self.rectfill(x0, y1, x1, y1, col);
@@ -122,9 +128,11 @@ pub trait Pico8 {
     }
 
     /// Set the clipping rectangle. All draws outside are discarded.
+    #[no_panic]
     fn clip(&mut self, _x: i32, _y: i32, _w: i32, _h: i32) {}
 
     /// Reset the clipping rectangle to the full screen.
+    #[no_panic]
     fn clip_reset(&mut self) {}
 
     /// Draw a sub-region of the sprite sheet to screen, optionally
@@ -134,6 +142,7 @@ pub trait Pico8 {
     /// `flip_x,flip_y`: mirror horizontally/vertically. Mirrors PICO-8's
     /// own `sspr()` signature exactly.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn sspr(
         &mut self,
         _sx: i32,
@@ -157,6 +166,7 @@ pub trait Pico8 {
 
     /// Print text with an 8-neighbor outline. Default implementation keeps
     /// compatibility for renderers without a fused text path.
+    #[no_panic]
     fn print_outlined(&mut self, text: &str, x: i32, y: i32, col: i32, outline_col: i32) {
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -176,6 +186,7 @@ pub trait Pico8 {
     fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32);
 
     /// Native screen-space Y rows rendered by current target pass.
+    #[no_panic]
     fn visible_y_range(&self) -> (i32, i32) {
         (0, 128)
     }
@@ -186,6 +197,7 @@ pub trait Pico8 {
     fn pal(&mut self, a: i32, b: i32);
 
     /// Set sprite-sheet color transparency.
+    #[no_panic]
     fn palt(&mut self, _color: i32, _transparent: bool) {}
 
     /// Reset the palette to the default 16 PICO-8 colors.

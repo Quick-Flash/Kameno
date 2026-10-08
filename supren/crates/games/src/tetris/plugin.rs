@@ -13,6 +13,7 @@ use crate::input::GameControls;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 use super::options::TetrisOptions;
 use super::session::{GameMode, TetrisSession};
@@ -25,6 +26,7 @@ pub struct TetrisSessionOptions {
 }
 
 impl Default for TetrisSessionOptions {
+    #[no_panic]
     fn default() -> Self {
         Self {
             opts: TetrisOptions::default(),
@@ -37,10 +39,12 @@ impl CoreGame for TetrisSession {
     const ID: GameId = GameId::Tetris;
     type Options = TetrisSessionOptions;
 
+    #[no_panic]
     fn new_session(ctx: SessionContext, opts: &TetrisSessionOptions) -> Self {
         TetrisSession::with_options_seeded(ctx.now_ms, ctx.seed, opts.opts, opts.mode)
     }
 
+    #[no_panic]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         let mut changed = false;
         if c.left.pressed_or_repeated() {
@@ -63,15 +67,18 @@ impl CoreGame for TetrisSession {
         (changed, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, now_ms: u64) -> (bool, GameRequest) {
         self.tick(now_ms);
         (true, GameRequest::None)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         self.game.is_game_over() || self.is_sprint_done()
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         let blink = self.clear_blink(now_ms).unwrap_or(false) as u64;
         let danger = !self.game.is_game_over()
@@ -87,6 +94,7 @@ impl CoreGame for TetrisSession {
         (self.stamp() as u64) | (blink << 32) | (pulse << 33) | (clock_ds << 34)
     }
 
+    #[no_panic]
     fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         self.take_game_over_score()
     }

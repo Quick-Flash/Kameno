@@ -34,6 +34,7 @@ use crate::input::ButtonAction;
 use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use game::{BloodMoonGame, BloodMoonSaveSlots};
+use supren_no_panic::no_panic;
 
 /// Only resident while Blood Moon is the active game.
 pub struct BloodMoonLive {
@@ -44,6 +45,7 @@ pub struct BloodMoonLive {
 }
 
 impl BloodMoonLive {
+    #[no_panic]
     pub const fn new(slots: &BloodMoonSaveSlots) -> Self {
         Self {
             pico8: Pico8State::new(),
@@ -57,6 +59,7 @@ impl BloodMoonLive {
     /// drain) — the *whole* `BloodMoonSaveSlots` (all 3 slots), matching
     /// how `ArduventureSaveSlots`/`CelesteSaveSlots` persist: one flash
     /// entry for every slot together, not per-slot entries.
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<BloodMoonSaveSlots> {
         if self.save_dirty {
             self.save_dirty = false;
@@ -66,14 +69,17 @@ impl BloodMoonLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         self.game.stamp as u64
     }
 
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.game.stamp
     }
@@ -102,11 +108,13 @@ impl BloodMoonLive {
     /// this port's own edge detection is the only edge detector now,
     /// instead of layering one edge detector's *lossy* output on top of
     /// another and hoping they stay in sync.
+    #[no_panic]
     fn controls_to_bits(c: &GameControls, menu_active: bool) -> u8 {
         let raw = c.raw_for_menu(menu_active);
         raw.pico8_bits() | (u8::from(raw.start) << 6)
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if c.cancel_pressed() {
             return UpdateOutput {
@@ -137,6 +145,7 @@ impl BloodMoonLive {
     /// `17` (not `16`) is the closer single-integer-ms approximation of
     /// 1000/60 = 16.67 (17ms/frame = 58.8 Hz, vs 16ms/frame = 62.5 Hz —
     /// 58.8 is closer to 60 than 62.5 is).
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 17;
 
@@ -159,11 +168,13 @@ impl BloodMoonLive {
         HostRequest::None
     }
 
+    #[no_panic]
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         let mut screen = Pico8Screen::with_target(&mut self.pico8, target).with_gfx(data::GFX_DATA);
         draw::draw(&mut screen, &mut self.game);
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.game
             .pending_music
@@ -179,6 +190,7 @@ impl BloodMoonLive {
 }
 
 impl Default for BloodMoonLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new(&BloodMoonSaveSlots::default())
     }
@@ -220,12 +232,11 @@ mod tests {
             actual.handle_input(&controls);
             expected.tick(frame * 17);
             actual.tick(frame * 17);
-            let mut expected_pixels = [0; 128 * 128 * 2];
-            let mut actual_pixels = [0; 128 * 128 * 2];
-            fn target(buf: &mut [u8]) -> ScreenTarget<'_> {
+            let mut expected_pixels = [[[0u8; 2]; 240]; 128];
+            let mut actual_pixels = [[[0u8; 2]; 240]; 128];
+            fn target(buf: &mut [supren_render::PixelRow]) -> ScreenTarget<'_> {
                 ScreenTarget {
                     buf,
-                    stride_px: 128,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -454,6 +465,7 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
     type Scores = ();
     type Save = game::BloodMoonSaveSlots;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -462,6 +474,7 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
         BloodMoonLive::new(&data.save)
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         _ctx: crate::plugin::SessionContext,
@@ -475,6 +488,7 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
         }
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -492,6 +506,7 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -508,22 +523,27 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         BloodMoonLive::take_audio_event(self)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         BloodMoonLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         BloodMoonLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         BloodMoonLive::stamp(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -534,6 +554,7 @@ impl crate::plugin::GamePlugin for BloodMoonLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

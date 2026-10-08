@@ -6,13 +6,17 @@
 //! update loop, and draw loop.
 
 use super::*;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 // ── Free-standing helper functions ──────────────────────────────────────
 
+#[no_panic]
 pub(crate) fn tile_at(room: Vec2i, x: i32, y: i32, p8: &dyn Pico8) -> i32 {
     p8.mget(room.x * 16 + x, room.y * 16 + y)
 }
 
+#[no_panic]
 pub(crate) fn tile_flag_at(
     room: Vec2i,
     x: i32,
@@ -36,14 +40,17 @@ pub(crate) fn tile_flag_at(
     false
 }
 
+#[no_panic]
 pub(crate) fn solid_at(room: Vec2i, x: i32, y: i32, w: i32, h: i32, p8: &dyn Pico8) -> bool {
     tile_flag_at(room, x, y, w, h, 0, p8)
 }
 
+#[no_panic]
 pub(crate) fn ice_at(room: Vec2i, x: i32, y: i32, w: i32, h: i32, p8: &dyn Pico8) -> bool {
     tile_flag_at(room, x, y, w, h, 4, p8)
 }
 
+#[no_panic]
 pub(crate) fn spikes_at(room: Vec2i, x: f32, y: f32, w: i32, h: i32, xspd: f32, yspd: f32) -> bool {
     let x0 = p8_max(0.0, p8_flr(x / 8.0)) as i32;
     let x1 = p8_min(15.0, (x + w as f32 - 1.0) / 8.0) as i32;
@@ -75,6 +82,7 @@ pub(crate) fn spikes_at(room: Vec2i, x: f32, y: f32, w: i32, h: i32, xspd: f32, 
 impl CelesteGame {
     // ── Sfx helper ──────────────────────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn psfx(&self, num: i32, p8: &mut dyn Pico8) {
         if self.sfx_timer <= 0 {
             p8.sfx(num);
@@ -83,64 +91,23 @@ impl CelesteGame {
 
     // ── Draw time ───────────────────────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn draw_time(&self, x: f32, y: f32, p8: &mut dyn Pico8) {
-        let s = self.seconds;
-        let m = self.minutes;
-        let mut buf = [0u8; 16];
-        // format "M:SS"
-        let mut pos = 0;
-        // minutes
-        {
-            let mut tmp = [0u8; 10];
-            let mut v = m;
-            let mut n = 0;
-            if v == 0 {
-                buf[pos] = b'0';
-                pos += 1;
-            } else {
-                while v > 0 {
-                    tmp[n] = b'0' + (v % 10) as u8;
-                    n += 1;
-                    v /= 10;
-                }
-                for i in (0..n).rev() {
-                    buf[pos] = tmp[i];
-                    pos += 1;
-                }
-            }
+        // "M:SS"; a negative field prints nothing, like the original digit loop.
+        let mut text = heapless::String::<16>::new();
+        if self.minutes >= 0 {
+            text.put_u32(self.minutes as u32);
         }
-        buf[pos] = b':';
-        pos += 1;
-        // seconds (zero-padded to 2 digits)
-        if s < 10 {
-            buf[pos] = b'0';
-            pos += 1;
+        text.put(":");
+        if self.seconds >= 0 {
+            text.put_u32_zero_padded(self.seconds as u32, 2);
         }
-        {
-            let mut tmp = [0u8; 10];
-            let mut v = s;
-            let mut n = 0;
-            if v == 0 {
-                buf[pos] = b'0';
-                pos += 1;
-            } else {
-                while v > 0 {
-                    tmp[n] = b'0' + (v % 10) as u8;
-                    n += 1;
-                    v /= 10;
-                }
-                for i in (0..n).rev() {
-                    buf[pos] = tmp[i];
-                    pos += 1;
-                }
-            }
-        }
-        let time_str = core::str::from_utf8(&buf[..pos]).unwrap_or("0:00");
-        p8.print(time_str, x as i32, y as i32, 7);
+        p8.print(&text, x as i32, y as i32, 7);
     }
 
     // ── Object collision / movement ─────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn obj_is_solid(&self, idx: usize, ox: f32, oy: f32) -> bool {
         let o = &self.objects[idx];
         if oy > 0.0
@@ -161,6 +128,7 @@ impl CelesteGame {
             || self.obj_check(idx, ObjType::FakeWall, ox, oy)
     }
 
+    #[no_panic]
     pub(crate) fn obj_is_ice(&self, idx: usize, ox: f32, oy: f32) -> bool {
         let o = &self.objects[idx];
         let p8: &dyn Pico8 = &DummyP8;
@@ -174,6 +142,7 @@ impl CelesteGame {
         )
     }
 
+    #[no_panic]
     pub(crate) fn obj_collide(
         &self,
         idx: usize,
@@ -203,10 +172,12 @@ impl CelesteGame {
         None
     }
 
+    #[no_panic]
     pub(crate) fn obj_check(&self, idx: usize, obj_type: ObjType, ox: f32, oy: f32) -> bool {
         self.obj_collide(idx, obj_type, ox, oy).is_some()
     }
 
+    #[no_panic]
     pub(crate) fn obj_move(&mut self, idx: usize, ox: f32, oy: f32) {
         // x
         self.objects[idx].rem.x += ox;
@@ -220,6 +191,7 @@ impl CelesteGame {
         self.obj_move_y(idx, amount);
     }
 
+    #[no_panic]
     pub(crate) fn obj_move_x(&mut self, idx: usize, amount: f32, start: f32) {
         if self.objects[idx].solids {
             let step = sign(amount);
@@ -239,6 +211,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn obj_move_y(&mut self, idx: usize, amount: f32) {
         if self.objects[idx].solids {
             let step = sign(amount);
@@ -260,6 +233,7 @@ impl CelesteGame {
 
     // ── Object lifecycle ────────────────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn init_object(
         &mut self,
         obj_type: ObjType,
@@ -291,6 +265,7 @@ impl CelesteGame {
         Some(idx)
     }
 
+    #[no_panic]
     pub(crate) fn destroy_object(&mut self, idx: usize) {
         for i in idx..MAX_OBJECTS - 1 {
             self.objects[i] = self.objects[i + 1];
@@ -298,6 +273,7 @@ impl CelesteGame {
         self.objects[MAX_OBJECTS - 1].active = false;
     }
 
+    #[no_panic]
     pub(crate) fn kill_player(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.sfx_timer = 12;
         p8.sfx(0);
@@ -326,11 +302,13 @@ impl CelesteGame {
 
     // ── Room management ─────────────────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn restart_room(&mut self) {
         self.will_restart = true;
         self.delay_restart = 15;
     }
 
+    #[no_panic]
     pub(crate) fn next_room(&mut self, p8: &mut dyn Pico8) {
         let room = (self.room.x, self.room.y);
         if room == (3, 1) {
@@ -346,6 +324,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     pub(crate) fn load_room(&mut self, x: i32, y: i32, p8: &mut dyn Pico8) {
         self.has_dashed = false;
         self.has_key = false;
@@ -387,6 +366,7 @@ impl CelesteGame {
 
     // ── Update loop ─────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn update(&mut self, p8: &mut dyn Pico8) {
         self.total_frames = self.total_frames.wrapping_add(1);
         self.frames = (self.frames + 1) % 30;
@@ -478,6 +458,7 @@ impl CelesteGame {
     /// frame**, before the first [`draw`] call. Strip rendering calls
     /// `draw()` multiple times per frame (once per strip); this method
     /// ensures the position updates happen only once.
+    #[no_panic]
     pub fn prepare_draw(&mut self) {
         self.draw_side_effects_done = false;
         if self.freeze > 0 {
@@ -549,6 +530,7 @@ impl CelesteGame {
     // call boundary this large, always-run function's locals inline
     // together with whichever of those two also ran. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     pub fn draw(&mut self, p8: &mut dyn Pico8) {
         // NOTE: no `freeze > 0` early-return here. With strip rendering each
         // strip buffer must be painted every frame — skipping leaves stale
@@ -699,24 +681,38 @@ impl CelesteGame {
 struct DummyP8;
 
 impl Pico8 for DummyP8 {
+    #[no_panic]
     fn btn(&self, _k: i32) -> bool {
         false
     }
+    #[no_panic]
     fn sfx(&mut self, _n: i32) {}
+    #[no_panic]
     fn music(&mut self, _n: i32, _fade: i32, _mask: i32) {}
+    #[no_panic]
     fn camera(&mut self, _x: i32, _y: i32) {}
+    #[no_panic]
     fn pal(&mut self, _a: i32, _b: i32) {}
+    #[no_panic]
     fn pal_reset(&mut self) {}
+    #[no_panic]
     fn spr(&mut self, _n: i32, _x: i32, _y: i32, _w: i32, _h: i32, _fx: bool, _fy: bool) {}
+    #[no_panic]
     fn map(&mut self, _cx: i32, _cy: i32, _sx: i32, _sy: i32, _cw: i32, _ch: i32, _layer: i32) {}
+    #[no_panic]
     fn rectfill(&mut self, _x0: i32, _y0: i32, _x1: i32, _y1: i32, _c: i32) {}
+    #[no_panic]
     fn circfill(&mut self, _x: i32, _y: i32, _r: i32, _c: i32) {}
+    #[no_panic]
     fn print(&mut self, _s: &str, _x: i32, _y: i32, _c: i32) {}
+    #[no_panic]
     fn line(&mut self, _x0: i32, _y0: i32, _x1: i32, _y1: i32, _c: i32) {}
 
+    #[no_panic]
     fn mget(&self, x: i32, y: i32) -> i32 {
         data::mget(x, y)
     }
+    #[no_panic]
     fn fget(&self, tile: i32, flag: i32) -> bool {
         data::fget(tile, flag)
     }
@@ -732,7 +728,6 @@ mod tests {
     use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
     /// Native (scale=1, crop=0) RGB565 test buffer size: 128×128×2 bytes.
-    const NATIVE_BYTES: usize = 128 * 128 * 2;
 
     /// Helper: create a game + screen, init, and return both. State and
     /// pixel buffer are heap-allocated and leaked (tests don't care) so the
@@ -740,14 +735,13 @@ mod tests {
     fn make_game(seed: u32) -> (CelesteGame, Pico8Screen<'static>) {
         let state: &'static mut Pico8State =
             alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
-        let buf: &'static mut [u8; NATIVE_BYTES] =
-            alloc::boxed::Box::leak(alloc::boxed::Box::new([0u8; NATIVE_BYTES]));
+        let buf: &'static mut [supren_render::PixelRow] =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new([[[0u8; 2]; 240]; 128]));
         let mut game = CelesteGame::new(seed);
         let mut screen = Pico8Screen::with_target(
             state,
             ScreenTarget {
                 buf,
-                stride_px: 128,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -1002,13 +996,12 @@ mod tests {
         // state/buffer, unlike `make_game`, since nothing needs to outlive
         // this function.
         let mut state = Pico8State::new();
-        let mut buf = [0u8; NATIVE_BYTES];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         let mut game = CelesteGame::new(42);
         let mut screen = Pico8Screen::with_target(
             &mut state,
             ScreenTarget {
                 buf: &mut buf,
-                stride_px: 128,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -1031,7 +1024,11 @@ mod tests {
         game.draw(&mut screen);
         drop(screen);
         // The framebuffer should not be all-zero (draw fills with bg color + draws objects)
-        let nonzero = buf.chunks_exact(2).filter(|px| *px != [0, 0]).count();
+        let nonzero = buf
+            .as_flattened()
+            .iter()
+            .filter(|px| **px != [0, 0])
+            .count();
         assert!(
             nonzero > 0,
             "Framebuffer should have visible pixels after draw"

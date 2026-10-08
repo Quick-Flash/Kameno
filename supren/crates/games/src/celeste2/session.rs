@@ -12,6 +12,7 @@ use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8AudioEvent, Pico8Screen};
 use crate::plugin::{CoreGame, GameAudioEvent, GameRequest, SaveUiMode};
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 use super::Celeste2Game;
 use super::save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
@@ -20,6 +21,7 @@ use super::save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
 /// sheet, for calls that only need button-state/camera side effects
 /// (`title_input`, `init`, `load_checkpoint`) — see `Pico8Screen::
 /// state_only`'s doc comment for why no destination buffer is needed there.
+#[no_panic]
 fn state_only_screen(state: &mut crate::pico8::renderer::Pico8State) -> Pico8Screen<'_> {
     Pico8Screen::state_only(state).with_gfx(crate::celeste2::data::GFX_DATA)
 }
@@ -31,22 +33,26 @@ pub struct Celeste2Persisted {
 }
 
 impl Default for Celeste2Persisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Celeste2Persisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             saves: Persisted::new(),
         }
     }
 
+    #[no_panic]
     pub fn set_saves(&mut self, saves: Celeste2SaveSlots) {
         self.saves.val = saves;
     }
 
+    #[no_panic]
     pub fn take_pending_saves(&mut self) -> Option<Celeste2SaveSlots> {
         self.saves.take_pending()
     }
@@ -61,12 +67,14 @@ pub struct Celeste2Live {
 }
 
 impl Default for Celeste2Live {
+    #[no_panic]
     fn default() -> Self {
         Self::new(0)
     }
 }
 
 impl Celeste2Live {
+    #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, seed: u32) {
         unsafe {
             Celeste2Game::init_in_place(core::ptr::addr_of_mut!((*destination).game), seed);
@@ -76,6 +84,7 @@ impl Celeste2Live {
         }
     }
 
+    #[no_panic]
     pub fn new(seed: u32) -> Self {
         let mut game = Celeste2Game::new(seed);
         init_game(&mut game);
@@ -88,16 +97,19 @@ impl Celeste2Live {
 
     // ── Public queries ───────────────────────────────────────────────
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
 
     /// Run once-per-frame draw preparation (advance snow/cloud drift).
     /// Must be called before the first strip [`draw`].
+    #[no_panic]
     pub fn prepare_draw(&mut self) {
         self.game.prepare_draw();
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         CoreGame::visual_key(&self.game, now_ms)
     }
@@ -105,6 +117,7 @@ impl Celeste2Live {
     // ── Input ────────────────────────────────────────────────────────
 
     #[inline(never)]
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut Celeste2Persisted) -> UpdateOutput {
         let (redraw, request) = if self.game.save_ui.is_some() {
             (true, self.input_save_ui(c, p))
@@ -120,6 +133,7 @@ impl Celeste2Live {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls) -> (bool, HostRequest) {
         if c.pause_pressed() {
             self.paused = true;
@@ -130,6 +144,7 @@ impl Celeste2Live {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn input_title(&mut self, c: &GameControls) -> HostRequest {
         // `title_input` mutates game fields and receives its PICO-8 state as
         // separate argument. Keep state in place; copying `Pico8State` here
@@ -153,6 +168,7 @@ impl Celeste2Live {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         if c.cancel_pressed() {
             self.paused = false;
@@ -179,6 +195,7 @@ impl Celeste2Live {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn input_save_ui(&mut self, c: &GameControls, p: &mut Celeste2Persisted) -> HostRequest {
         let Some(mode) = self.game.save_ui else {
             return HostRequest::None;
@@ -194,12 +211,14 @@ impl Celeste2Live {
         }
         match mode {
             SaveUiMode::Save => {
-                p.saves.val.slots[self.game.save_sel] = Some(self.game.checkpoint());
-                p.saves.persist();
+                if let Some(slot) = p.saves.val.slots.get_mut(self.game.save_sel) {
+                    *slot = Some(self.game.checkpoint());
+                    p.saves.persist();
+                }
                 self.game.save_ui = None;
             }
             SaveUiMode::Load => {
-                if let Some(cp) = p.saves.val.slots[self.game.save_sel] {
+                if let Some(&Some(cp)) = p.saves.val.slots.get(self.game.save_sel) {
                     self.load_checkpoint(c.now_ms as u32, cp);
                     self.game.save_ui = None;
                 }
@@ -208,6 +227,7 @@ impl Celeste2Live {
         HostRequest::None
     }
 
+    #[no_panic]
     fn load_checkpoint(&mut self, seed: u32, cp: Celeste2Checkpoint) {
         self.game.reset(seed);
         {
@@ -224,6 +244,7 @@ impl Celeste2Live {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) {
         if self.paused || self.game.save_ui.is_some() {
             return;
@@ -233,10 +254,12 @@ impl Celeste2Live {
     }
 
     /// Monotonic frame counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.game.stamp()
     }
 
+    #[no_panic]
     fn collect_audio(&mut self) {
         let bank = self.game.level_index.clamp(0, 8) as u8;
         while let Some(event) = self.game.pico8.take_audio_event() {
@@ -250,6 +273,7 @@ impl Celeste2Live {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         if self.pending_audio.is_empty() {
             None
@@ -259,6 +283,7 @@ impl Celeste2Live {
     }
 }
 
+#[no_panic]
 fn init_game(game: &mut Celeste2Game) {
     let mut pico8 = game.pico8;
     {
@@ -276,6 +301,7 @@ mod render_impl {
     use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
     impl Celeste2Live {
+        #[no_panic]
         pub fn draw(&mut self, target: ScreenTarget<'_>, saves: &Celeste2SaveSlots) {
             if let Some(mode) = self.game.save_ui {
                 let mut menu_pico8 = Pico8State::new();
@@ -313,6 +339,7 @@ impl crate::plugin::GamePlugin for Celeste2Live {
     type Scores = ();
     type Save = Celeste2SaveSlots;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -320,6 +347,7 @@ impl crate::plugin::GamePlugin for Celeste2Live {
         Celeste2Live::new(ctx.now_ms as u32)
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         ctx: crate::plugin::SessionContext,
@@ -328,6 +356,7 @@ impl crate::plugin::GamePlugin for Celeste2Live {
         unsafe { Celeste2Live::init_session(destination, ctx.now_ms as u32) };
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -352,6 +381,7 @@ impl crate::plugin::GamePlugin for Celeste2Live {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -361,22 +391,27 @@ impl crate::plugin::GamePlugin for Celeste2Live {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         Celeste2Live::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         Celeste2Live::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         Celeste2Live::stamp(self)
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         Celeste2Live::take_audio_event(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -387,12 +422,14 @@ impl crate::plugin::GamePlugin for Celeste2Live {
 
     /// Advances cloud / particle / snow positions — visual-only state that
     /// must move exactly once per frame, not once per strip.
+    #[no_panic]
     fn prepare_draw(&mut self) {
         Celeste2Live::prepare_draw(self);
     }
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

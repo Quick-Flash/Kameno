@@ -6,6 +6,7 @@ use super::Tetris;
 use super::options::TetrisOptions;
 use crate::rng::XorShift64;
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 /// Gravity interval per level, ms per row — keeps accelerating all the way
 /// to level 29 (the NES "kill screen" speed), then stays there.
@@ -86,10 +87,12 @@ pub struct TetrisSession {
 }
 
 impl TetrisSession {
+    #[no_panic]
     pub fn new(now_ms: u64) -> Self {
         Self::with_options(now_ms, TetrisOptions::default(), GameMode::Marathon)
     }
 
+    #[no_panic]
     pub fn with_options(now_ms: u64, opts: TetrisOptions, mode: GameMode) -> Self {
         Self::with_options_seeded(now_ms, now_ms, opts, mode)
     }
@@ -97,6 +100,7 @@ impl TetrisSession {
     /// Like `with_options` but allows the RNG seed to differ from the wall-clock
     /// start time — used by `GamePlugin::new_session` so a future "fixed seed"
     /// feature can override the seed without affecting timing.
+    #[no_panic]
     pub fn with_options_seeded(
         now_ms: u64,
         seed: u64,
@@ -127,21 +131,25 @@ impl TetrisSession {
     }
 
     /// Monotonic change counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.stamp
     }
 
     /// Active play time in ms (pauses excluded).
+    #[no_panic]
     pub fn elapsed_ms(&self) -> u64 {
         self.elapsed_ms
     }
 
+    #[no_panic]
     pub fn is_sprint_done(&self) -> bool {
         self.sprint_done
     }
 
     /// A successful move/rotation while grounded earns more lock-delay time,
     /// up to the reset cap — classic "move reset" behavior.
+    #[no_panic]
     fn reset_lock_delay(&mut self) {
         if self.lock_deadline_ms.is_some() && self.lock_resets < MAX_LOCK_RESETS {
             self.lock_resets += 1;
@@ -149,10 +157,12 @@ impl TetrisSession {
         }
     }
 
+    #[no_panic]
     fn frozen(&self) -> bool {
         self.game.is_game_over() || self.sprint_done
     }
 
+    #[no_panic]
     pub fn move_left(&mut self) -> bool {
         if self.frozen() {
             return false;
@@ -165,6 +175,7 @@ impl TetrisSession {
         moved
     }
 
+    #[no_panic]
     pub fn move_right(&mut self) -> bool {
         if self.frozen() {
             return false;
@@ -177,6 +188,7 @@ impl TetrisSession {
         moved
     }
 
+    #[no_panic]
     pub fn rotate(&mut self, cw: bool) -> bool {
         if self.frozen() {
             return false;
@@ -191,6 +203,7 @@ impl TetrisSession {
 
     /// Instantly drops the piece to its landing spot and locks it (no lock
     /// delay), scoring 2×(level+1) per cell — the classic hard-drop bonus.
+    #[no_panic]
     pub fn hard_drop(&mut self) {
         if self.frozen() || self.game.is_clearing() {
             return;
@@ -210,6 +223,7 @@ impl TetrisSession {
     /// Tracks whether down is held. While active, gravity accelerates to
     /// `SOFT_DROP_MS` and each gravity row scores soft-drop points. Ignored
     /// (until a release re-arms it) right after a hard drop.
+    #[no_panic]
     pub fn set_soft_drop(&mut self, active: bool) {
         if !active {
             self.soft_drop_armed = true;
@@ -217,6 +231,7 @@ impl TetrisSession {
         self.soft_drop = active && self.soft_drop_armed;
     }
 
+    #[no_panic]
     fn drop_interval(&self) -> u64 {
         let base = LEVEL_DROP_MS[(self.game.level() as usize).min(LEVEL_DROP_MS.len() - 1)];
         if self.soft_drop {
@@ -230,6 +245,7 @@ impl TetrisSession {
 
     /// True while completed rows are blinking, with the current blink phase —
     /// `Some(true)` = rows drawn highlighted, `Some(false)` = rows hidden.
+    #[no_panic]
     pub fn clear_blink(&self, now_ms: u64) -> Option<bool> {
         let start = self.clear_started_ms?;
         Some((now_ms.saturating_sub(start) / CLEAR_BLINK_PHASE_MS).is_multiple_of(2))
@@ -239,6 +255,7 @@ impl TetrisSession {
     /// grounded-piece lock delay, and gravity. Returns whether the game state
     /// changed. Pause gaps (> `PAUSE_GAP_MS` between ticks) don't advance the
     /// sprint clock, and gravity resyncs instead of bursting.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> bool {
         let delta = now_ms.saturating_sub(self.last_now_ms);
         self.last_now_ms = now_ms;
@@ -297,6 +314,7 @@ impl TetrisSession {
 
     /// Returns the final result exactly once, the first time it's called
     /// after the game ends — the caller submits it to the high-score table.
+    #[no_panic]
     pub fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         if !self.game.is_game_over() || self.score_reported {
             return None;
@@ -311,6 +329,7 @@ impl TetrisSession {
     }
 
     /// Returns the sprint finish time exactly once when the race is won.
+    #[no_panic]
     pub fn take_sprint_result(&mut self) -> Option<u32> {
         if !self.sprint_done || self.sprint_reported {
             return None;

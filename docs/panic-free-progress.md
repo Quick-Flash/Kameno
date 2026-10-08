@@ -1,68 +1,192 @@
 # Panic-free work: where things stand
 
-Last updated 2026-10-07. Uncommitted when written; commit before switching PCs.
+Last updated 2026-10-07.
 
-## First thing to do on the other PC
+## Build note
 
-The last change (exact-size pixel rows) was never run through the checks.
-
-```sh
-cargo xtask test
-cargo xtask no-panic --upgrades   # also lists #[panic_unproven] functions that now prove clean
-cargo xtask clippy
-cargo xtask unused-deps
-cargo xtask check-licenses
-```
-
-Before that change: `no-panic` passed (430 proven, 0 failing, 13 `panic_unproven`), and
-all other checks passed. Fix anything the exact-size-rows change broke first.
+`.cargo/config.toml` must spell the target table unquoted,
+`[target.thumbv8m.main-none-eabihf]`, and `NO_MERGE_ARGS` in
+`supren-build/src/build.rs` must match. With `[target."thumbv8m.main-none-eabihf"]`
+cargo dropped the linker-script rustflags and every firmware build failed to link
+(`undefined symbol: __sidata`, `__bi_entries_start`).
 
 `llvm-objdump` must be on PATH for the stack report in `cargo xtask build-release`
 (rustup's `llvm-tools` component; it lives under the toolchain's `lib/rustlib/*/bin`).
 
-## Exact-size pixel rows (just finished, unchecked)
+## Exact-size pixel rows (done, checked 2026-10-07)
 
 - `render-engine/src/raw_pixels.rs`: `STRIP_WIDTH = 240`, `PixelRow = [[u8; 2]; 240]`,
   `RawPixelBytes::pixel_rows()` (default drops a partial row, debug-asserts width).
 - `StripBuffer` stores `[PixelRow; HEIGHT]`; its width must be 240 (compile-time check).
-- `render_strip(commands, strip_y0, rows)`, `WindowedTarget`, `pipeline`,
-  `ui/raster.rs` (`fill_rect`, `blit_mask`) and the glyph writer in
-  `draw_str_cached_direct` use rows.
-- Tests that used 4/8/12/64-wide buffers were changed to 240 wide.
+- On rows: `render_strip`, `WindowedTarget`, `pipeline`, `ui/raster.rs`
+  (`fill_rect`, `blit_mask`), the glyph writer in `draw_str_cached_direct`,
+  `common.rs` background blit and translucent bar, `Ink::render_rows`,
+  `stick_inputs::blend_line`.
+- Fixed while checking: `fill_rect` with negative `x1` wrapped to a huge index and
+  panicked; `category_of` no longer uses `str::split`; `Ink::inject` uses `get_mut`.
+- All checks pass: no-panic 557 proven, 0 failing, 14 `panic_unproven`.
 
-### Still on the old `as_mut_rgb565_bytes` byte-slice path (not covered)
+- Games draw through rows too: `StripBuf { rows, window_y0, display_w, display_h,
+  back_idx }`, `GamesHost::draw_raw_strip(rows, ..)`, and the pico8/balmung
+  `ScreenTarget { buf: &mut [PixelRow], .. }` (no `stride_px`). Native-resolution
+  tests now use 240-wide rows; `plugin::test_rows::native_bytes` gives the old
+  byte layout where a test needs it.
+- `supren_render::fill_rect_rows` is the shared clipped fill (letterbox, pico8
+  `fill_run`/`blend_pixel`, balmung `fill_run`/`rect`, `ui::raster::fill_rect`).
+  Keep its shape (`max`/`min`, no early return): a `clamp` + early-return version
+  made pico8 games ~40% slower on the host bench.
+- `plugin::blit_mono_rows` replaces the Arduventure/Ardynia per-pixel blits; it
+  visits only the strip's rows and copies upscale-repeated rows. Hot Wax's blit
+  does the same.
 
-- `supren-core/src/ui/pages/common.rs`: background blit, translucent-bar blend
-- `supren-core/src/ui/ink.rs`: `render_rows`
-- `supren-core/src/ui/pages/stick_inputs.rs`: `blend_line`
-- the games' raw-draw renderers (`GamesHost::draw_raw` and each game's `draw_raw`)
+Host bench (all games, 200 frames x 10 strips, before -> after): Arduventure -85%,
+Ardynia -82%, Balmung -68%, Hot Wax -22%, PicoZelda -14%, other raw games within
+noise (+-8%). Not measured on the device yet.
 
-Move these to `pixel_rows()` for the same guarantee (no "buffer too short" branch).
-
-## Panic policy status
+## Panic policy status (checked 2026-10-07)
 
 `panic-policy.toml` marks as checked: `supren-core` `io`, `audio_codec`, `ui`;
-`render-engine/src`; `games/src` `color`, `frame_clock`, `rng`, `scores`, `input`,
-`audio`, `minesweeper/`, and the audio files of cryomancer, mario, ardynia, arduventure.
+`render-engine/src`; and the entire `games/src` tree.
 
-Remaining `#[panic_unproven]` (13):
-- `render_via_commands`, `render_via_commands_windowed` (run a caller-supplied closure)
-- `InPlaceSlot::initialize` (runs a whole game session's initializer)
-- 3 WAV-stream functions (async)
-- 7 `UiRenderer`/`ScreenSession` entry points that reach panics in game code:
-  `handle_input`, `update`, `balmung_draw_timings`, `prepare_strip_frame`,
-  `render_strip_window`, `strip_dirty_regions`, `enter_game`
+Games migration is complete. Every game function has `#[no_panic]`; no games,
+UI, or render-engine `#[panic_unproven]` exceptions remain. Constructors, input,
+updates, draw preparation, strip rendering, and dirty-region entry points are
+covered, including their instantiated render/initializer closures.
 
-## Next steps (in order)
+`cargo xtask no-panic --upgrades` passes both firmware configurations:
+- Shipping: 3,050 proven, 0 failing, 744 annotated functions absent from firmware.
+- Diagnostics: 3,053 proven, 0 failing, 741 absent from firmware.
+- 3,794 `#[no_panic]` functions overall; absent functions have no machine-code
+  proof in that configuration.
+- Only 3 `#[panic_unproven]` functions remain, all async WAV-stream functions.
 
-1. Find which games' `tick`, `handle_input`, `prepare_draw`, `draw_raw`, `dirty_regions`
-   still panic: mark the other embedded-graphics games (`snake`, `tetris`, `blockdude`,
-   `game2048`, `uncleworm`) as checked in `panic-policy.toml`, annotate with
-   `#[no_panic]`, and fix what the prover reports.
-2. Convert their remaining `write!` calls to `supren_render::text::PutText`
-   (`snake` also has 3 `Text::new` calls that were not converted).
-3. Then the raw-draw games, smallest first.
-4. After each batch run `cargo xtask no-panic --upgrades` and promote what proves clean.
+The firmware outside checked paths still contains panic sites. These counts do
+not mean the entire firmware is panic-free. Debug assertions and arithmetic
+with release overflow checks disabled follow the existing policy.
+
+## Games fixes and validation
+
+- Replaced remaining formatting and font measurement/drawing paths with
+  `PutText`, `PutField`, and `draw_text` while preserving valid-input pixels.
+- Guarded entity pools, board/table lookups, vector removal, and Mario decoder
+  indexing/division. Malformed decoder data returns existing `DecodeError`
+  variants; missing entities are skipped.
+- Removed the general `fmodf` implementation. Game timers use integer modulo;
+  bounded coordinates/phases use floor arithmetic. See game-phase changes below.
+- Checkmate search uses checked deadline addition. Balmung draw timing uses
+  saturating elapsed durations.
+- Mario's in-place constructor initializes every field before returning a map
+  decoding error, so session initialization can retain valid storage without
+  a release-mode `expect`. Debug builds still assert bundled maps decode.
+- Host suite passes, including all 1,660 games tests. Clippy, unused dependency,
+  and license checks pass.
+
+Full `cargo xtask pre-commit` passes, including rebuilt detector fixture, clean
+firmware build, both panic proofs, and GUI check.
+
+## Runtime-cost audit (2026-10-07)
+
+Reviewed pending migration changes, including game state, text, entity lookup,
+decoder, raw rendering, and UI helpers. Panic freedom does not imply zero
+runtime cost. The marker macros return their function tokens unchanged, but
+algorithm and invalid-input behavior changes need separate assessment.
+
+Removed avoidable costs found during review:
+
+- `PutField` formats small integers through `put_u32`/`put_i32`, and `usize`
+  through the platform's matching width. Previously every integer widened to
+  64 bits. Shipping ARM disassembly drops calls to `put_u64` from 70 to 1;
+  the remaining call formats a genuine 64-bit value. Integer boundary tests
+  cover both widths and signs.
+- Mario `ActorStore` no longer stores or clears a dummy `Actor` for invalid
+  mutation. Mutable access returns `Option<&mut Actor>` (null-pointer niche,
+  no separate tag or storage), saving 40 bytes per store on ARM. Callers
+  propagate `MissingActor` through their
+  existing `Result`; mutation tests cover empty and stale indexes. ARM code
+  inlines the accessor instead of retaining the previous three calls.
+- Tetris rendering iterates actual rows/cells instead of checking board
+  indexes per cell. Row collapse copies only retained rows instead of rotating
+  the discarded row back to the top.
+- Balmung rendering reads its draw order directly instead of copying all
+  64 entries. Ink validates its dye channel once before its nested loops.
+- The audit initially chunked float remainder into eight-bit reductions. That
+  implementation and its general IEEE tests have since been removed in favor
+  of the game-specific arithmetic described below.
+
+Shipping disassembly contains no calls to `text_ext` or `vec_ext` wrappers:
+generic dispatch is erased, with no allocation or virtual dispatch introduced.
+Checked access still performs bounds checks when the compiler cannot prove
+indexes valid; the old indexing operations also required bounds checks, but
+their failure branches aborted instead of returning a fallback/error. This
+does not prove instruction-for-instruction equivalence for every call site.
+
+Seven alternating host optimized render runs preserve earlier improvements
+against pre-migration `HEAD`: roughly 6x Arduventure, 5x Ardynia, 3x Balmung.
+Median aggregate rendering improves from 2.139 ms to 1.863 ms (13%); audit edits
+alone leave that aggregate within 0.1%. Individual games vary, including small
+regressions; aggregate timing does not prove every rewrite has zero cost.
+Host timing is noisy and is not a device cycle benchmark. The now-removed
+float remainder measured 2 ns versus libm's 4 ns for an eight-bit exponent gap,
+and 67 ns versus 16 ns for a 240-bit gap. These synthetic host measurements do
+not describe the replacements below or establish RP2350 performance. Device
+cycles and XIP-cache effects remain unmeasured.
+
+At the end of the initial cost audit, full `cargo xtask pre-commit` passed and
+release reported 2.06 MB flash / 260.61 KB RAM. Shipping `panic-check` ELF text
+then shrank by 28,024 bytes versus the pre-audit ELF. These figures precede the
+game-phase changes below; proof profiles disable function merging and do not
+measure release flash size.
+
+## Game-phase arithmetic (2026-10-07)
+
+Production games no longer call `fmodf`, and the custom general IEEE remainder
+function is gone. Libm remains for other existing math, and in the fractional
+movement regression test as a reference.
+
+- Blood Moon boss countdowns are initialized to whole ticks and decrement by
+  exactly one. Their 20/45-tick events now use integer modulo. Shared `s_time`
+  stays `f32` because pickup entities use fractional animation; no timer field
+  or extra entity state was added.
+- Cryomancer's 60-frame animation uses `frame % 60` before float conversion.
+  Balmung's day/night phase reduces integer frames into its 21,600-frame cycle
+  before applying the offset and converting to float. This avoids loss of phase
+  precision at long uptimes.
+- `p8_modulo` wraps bounded coordinates/phases with floor-based arithmetic.
+  Its positive periods are game constants, not arbitrary IEEE divisors.
+  Eight-pixel tile wrapping is tested against 16.16 fixed-point coordinates on
+  both sides of the 0/2/6/8 boundaries, including negative tile positions.
+  Non-power-of-two visual periods can round; full IEEE remainder bit equivalence
+  is deliberately no longer the contract.
+- Celeste 2 cloud wrapping uses truncation to preserve the previous signed
+  placement rule. It does not switch negative cloud offsets to Euclidean wrap.
+- Balmung fractional movement needs more care than ordinary visual wrapping:
+  plain divide/floor/subtract changes speed-0.75 movement at frame 4. Fused
+  multiply-add preserves the small residual, with quotient correction and
+  residual reduction when long-uptime quotients exceed f32's integer precision.
+  Tests compare actual movement with the old reference schedule across seven
+  speeds, 4,096 consecutive frames, and long-uptime samples through `u64::MAX`.
+- `supren-math` exposes core floor, truncation, and fused multiply-add primitives
+  alongside its existing hardware square root. These avoid generic libm
+  reductions and let the compiler select target floating-point instructions.
+
+Additional behavior tests cover boss teleport boundaries and repeating day/night
+colors at long uptimes. Full `cargo xtask pre-commit` passes with 1,660 games
+tests and both firmware panic proofs. Decode ARM disassembly with
+`llvm-objdump -d --mcpu=cortex-m33`: rounding emits `vrintm.f32` / `vrintz.f32`,
+and fused subtraction emits `vfms.f32`; no `fmodf` implementation remains in
+the firmware. The default objdump decoder leaves these FPU instructions unknown.
+
+Clean release now reports 2.09 MB flash / 260.61 KB RAM: flash increased from
+2.06 MB despite removing the general reducer; RAM stayed unchanged. Shipping
+panic-check ELF text increased by 30,324 bytes versus the preceding audit build.
+Source simplification and native instructions are not measured device speedups;
+RP2350 cycles and cache behavior still need on-device measurement.
+
+## Next steps
+
+Games work needs no further panic-policy migration. Future firmware coverage
+can opt additional paths into `panic-policy.toml`. Async WAV exceptions remain
+because state machines await external readers and contain resume traps.
 
 ## Tools and tricks
 
@@ -75,6 +199,13 @@ Remaining `#[panic_unproven]` (13):
 
 ## Behaviour changes to remember
 
+- Release firmware no longer aborts on: PICO-8 `map`/`mget`/`fget` without
+  `with_map()` (draws nothing / reads 0), a Hot Wax tile with no TILES entry
+  (skipped), a Checkmate piece with no sprite (skipped). Debug builds and host
+  tests still panic on all three (`debug_assert!`).
+- `UncleWormLive::start_game` is `#[inline(never)]`: inlined, it put a
+  9,024-byte frame in `GamesHost::handle_input_uncle_worm`.
+
 - `RandomGenerator::bounded(0)` returns 0 (`n.max(1)`); the random sequences are unchanged.
 - Characters outside printable ASCII in glyph-cache text draw as `?`.
 - A 0 ms startup animation counts as finished.
@@ -82,8 +213,11 @@ Remaining `#[panic_unproven]` (13):
   sequences and an `uncleworm` pixel test failed (possible latent apple-draw
   mismatch for some layouts, not investigated).
 
+- Invalid Mario palette/board indexes use bounded lookups; unknown tile writes
+  leave the destination unchanged. Invalid optional sprite metadata draws no
+  upper sprites instead of reaching `unreachable!`.
+
 ## Known unrelated
 
 - Largest stack frame is 11,648 bytes in the main task's `poll` (board bring-up
   inlined). It was 11,520 at HEAD, over the 8 KiB goal before this work.
-- `.idea/Supren.iml` shows as modified; that is the IDE, not this work.

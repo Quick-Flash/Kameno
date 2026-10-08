@@ -15,6 +15,7 @@
 //! ends the game.
 
 use core::f32::consts::PI;
+use supren_no_panic::no_panic;
 
 use libm::{cosf, roundf, sinf};
 
@@ -79,11 +80,13 @@ pub struct Apple {
 }
 
 impl Apple {
+    #[no_panic]
     pub fn radius(&self) -> i16 {
         self.size * APPLE_SCALE
     }
 }
 
+#[no_panic]
 fn dist2(a: (i16, i16), b: (i16, i16)) -> i32 {
     let dx = (a.0 - b.0) as i32;
     let dy = (a.1 - b.1) as i32;
@@ -129,11 +132,13 @@ pub struct UncleWorm {
 }
 
 impl UncleWorm {
+    #[no_panic]
     pub fn new(now_ms: u64) -> Self {
         Self::with_speed(now_ms, WormSpeed::default())
     }
 
     /// A game at the chosen speed.
+    #[no_panic]
     pub fn with_speed(now_ms: u64, speed: WormSpeed) -> Self {
         let mut g = Self {
             body: heapless::Vec::new(),
@@ -172,18 +177,21 @@ impl UncleWorm {
 
     /// Wall thickness (px) for the current level — the play area closes in each
     /// level but never shrinks below a usable interior.
+    #[no_panic]
     pub fn wall_px(&self) -> i16 {
         let base = 6 + self.level as i16 * 6;
         base.clamp(6, BOARD_W / 2 - 40)
     }
 
     /// Gate opening column range `[lo, hi)` (px) on the top wall.
+    #[no_panic]
     pub fn gate(&self) -> (i16, i16) {
         (BOARD_W / 2 - GATE_HALF, BOARD_W / 2 + GATE_HALF)
     }
 
     /// Places the worm at the bottom-center of the interior, heading up, at
     /// the initial length. Called at start and on every level change.
+    #[no_panic]
     fn reset_worm(&mut self) {
         let w = self.wall_px();
         self.fx = (BOARD_W / 2) as f32;
@@ -199,6 +207,7 @@ impl UncleWorm {
 
     /// Scatters this level's apples across the interior (more each level),
     /// rejecting overlaps. If none fit, the level is immediately complete.
+    #[no_panic]
     fn regen_apples(&mut self) {
         let n = (4 + self.level as usize).min(MAX_APPLES);
         let w = self.wall_px();
@@ -238,6 +247,7 @@ impl UncleWorm {
         self.lvl_complete = count == 0;
     }
 
+    #[no_panic]
     fn next_level(&mut self) {
         self.level += 1;
         self.reset_worm();
@@ -245,28 +255,39 @@ impl UncleWorm {
     }
 
     /// Trail point by age: 0 = head, `len - 1` = tail.
+    #[no_panic]
     pub fn segment(&self, i: usize) -> (i16, i16) {
-        self.body[(self.head + MAX_SEG - i) % MAX_SEG]
+        self.body
+            .get((self.head + MAX_SEG - i) % MAX_SEG)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Whether `p` coincides with any body point (used by the renderer to skip
     /// erasing a vacated tail a curve still covers).
+    #[no_panic]
     pub fn occupied(&self, p: (i16, i16)) -> bool {
         (0..self.len).any(|i| self.segment(i) == p)
     }
 
     /// The apple currently in play, if any (only one is active at a time).
+    #[no_panic]
     pub fn apple(&self) -> Option<Apple> {
-        (self.apple_idx < self.apple_count).then(|| self.apples[self.apple_idx])
+        self.apples
+            .get(self.apple_idx)
+            .copied()
+            .filter(|_| self.apple_idx < self.apple_count)
     }
 
     /// Latches steering for subsequent steps: -1 left, +1 right, 0 straight.
+    #[no_panic]
     pub fn set_steer(&mut self, dir: i8) {
         self.steer = dir.clamp(-1, 1);
     }
 
     /// Current heading as a (dx, dy) vector scaled by 256 — for orienting the
     /// head's eyes when drawing.
+    #[no_panic]
     pub fn heading(&self) -> (i32, i32) {
         (
             (cosf(self.angle) * 256.0) as i32,
@@ -275,10 +296,12 @@ impl UncleWorm {
     }
 
     /// Monotonic change counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.stamp
     }
 
+    #[no_panic]
     fn try_eat(&mut self, p: (i16, i16)) {
         if let Some(a) = self.apple() {
             let reach = (a.radius() + WORM_R) as i32;
@@ -294,6 +317,7 @@ impl UncleWorm {
     }
 
     /// Advances the worm one step forward along its (possibly steered) heading.
+    #[no_panic]
     fn step(&mut self) {
         self.angle += self.steer as f32 * TURN_RAD;
         self.fx += cosf(self.angle) * STEP_PX;
@@ -359,6 +383,7 @@ impl UncleWorm {
     /// Advances wall-clock time: one forward step per the speed interval; long
     /// gaps (pause menus) resync rather than bursting. Returns whether the
     /// drawable state changed.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> bool {
         if self.game_over {
             return false;
@@ -378,6 +403,7 @@ impl UncleWorm {
     }
 
     /// The final result, returned exactly once after the game ends.
+    #[no_panic]
     pub fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         if !self.game_over || self.score_reported {
             return None;

@@ -14,6 +14,7 @@ use crate::GameId;
 use crate::input::GameControls;
 use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 use super::JustOneBossGame;
 
@@ -21,10 +22,12 @@ impl CoreGame for JustOneBossGame {
     const ID: GameId = GameId::JustOneBoss;
     type Options = ();
 
+    #[no_panic]
     fn new_session(ctx: SessionContext, _opts: &()) -> Self {
         JustOneBossGame::new(ctx.seed as u32)
     }
 
+    #[no_panic]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         // Map d-pad + buttons to PICO-8 button layout:
         // 0=left, 1=right, 2=up, 3=down, 4=A(O), 5=B(X)
@@ -34,22 +37,26 @@ impl CoreGame for JustOneBossGame {
         (changed, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
         // Tick is handled by advance() called from the renderer.
         // JOB uses its own frame pacing rather than the framework's tick.
         (false, GameRequest::None)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         self.game_over
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         // Use stamp as primary visual key, with a unique bit to avoid
         // collisions with other games.
         self.stamp() as u64 | (1 << 56)
     }
 
+    #[no_panic]
     fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         if self.game_over && !self.game_over_score_taken {
             self.game_over_score_taken = true;

@@ -5,7 +5,8 @@
 //! Reusable initials-entry widget.  Games call this from their own
 //! Initials state and add their own decoration around it.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use embedded_graphics::draw_target::DrawTarget;
@@ -29,6 +30,7 @@ const TILE: u32 = 40;
 const TILE_GAP: i32 = 12;
 const TILE_COLORS: [Color; 3] = [Color::Cyan, Color::Yellow, Color::Purple];
 
+#[no_panic]
 fn tile_rect(i: usize) -> Rectangle {
     let total = 3 * TILE as i32 + 2 * TILE_GAP;
     let x0 = (DISPLAY_WIDTH - total) / 2;
@@ -42,6 +44,7 @@ fn tile_rect(i: usize) -> Rectangle {
 /// adds its own decoration (game logo, bottom motif) around this.
 ///
 /// `value` is the formatted score/time string displayed above the tiles.
+#[no_panic]
 pub fn render<D>(
     target: &mut D,
     title_color: Rgb565,
@@ -61,7 +64,7 @@ pub fn render<D>(
         Alignment::Center,
     );
     let mut txt: String<16> = String::new();
-    let _ = write!(txt, "{value}");
+    txt.field(value);
     draw_text(
         target,
         &txt,

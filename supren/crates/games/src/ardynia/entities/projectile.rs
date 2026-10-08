@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 const PROJECTILE_VELOCITY: i8 = 2;
 
@@ -24,6 +25,7 @@ const SPAWN_DATA: [(i8, i8, i8, i8); 4] = [
 /// `tookDamageCount`, and fizzles out at zero duration.
 ///
 /// ardynia:src/entities/projectile.cpp:17 Projectile::update
+#[no_panic]
 pub fn update(
     me: &mut Entity,
     player: &Entity,

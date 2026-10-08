@@ -18,6 +18,7 @@
 /// nibble-swap-during-extraction requirement documented in picozelda's
 /// `data.rs`/`extract_cart.py`, reused verbatim by this cart's own
 /// `extract_cart.py`).
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 
 /// 128×64 tilemap, one byte per tile, row-major (rows 0-31 + rows 32-63,
@@ -48,6 +49,7 @@ pub const MAP_H: usize = 64;
 // ── Pixel / tile / flag accessors ───────────────────────────────────────
 
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
     if x & 1 == 0 { byte >> 4 } else { byte & 0x0F }
@@ -55,6 +57,7 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
 
 /// `mget(x, y)`. Out-of-bounds reads return 0 (PICO-8's own behavior).
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> i32 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -64,6 +67,7 @@ pub fn mget(x: i32, y: i32) -> i32 {
 
 /// `fget(tile, flag)`.
 #[inline]
+#[no_panic]
 pub fn fget(tile: i32, flag: i32) -> bool {
     if tile < 0 || tile >= TILE_FLAGS.len() as i32 {
         return false;
@@ -79,8 +83,12 @@ pub fn fget(tile: i32, flag: i32) -> bool {
 /// bug in the calling code, not a legitimate "read past the end" the way
 /// `mget`'s off-map reads are.
 #[inline]
+#[no_panic]
 pub fn ext_peek(addr: usize) -> u8 {
-    EXT_MEM[addr - EXT_MEM_BASE]
+    EXT_MEM
+        .get(addr.wrapping_sub(EXT_MEM_BASE))
+        .copied()
+        .unwrap_or(0)
 }
 
 // ── Verified table accessors (BLOODMOON_PORT_PLAN.md's memory map) ─────
@@ -93,6 +101,7 @@ pub fn ext_peek(addr: usize) -> u8 {
 /// `0x40/128=0`... expressed here as a raw map-byte read at the
 /// equivalent `(x,y)` PICO-8 would compute internally.
 #[inline]
+#[no_panic]
 fn map_region_peek(addr: i32) -> u8 {
     // 0x2000-0x2FFF -> map.bin bytes [0..0x1000); 0x1000-0x1FFF -> map.bin
     // bytes [0x1000..0x2000) (rows 32-63 alias). Mirrors
@@ -106,10 +115,12 @@ fn map_region_peek(addr: i32) -> u8 {
     }
 }
 
+#[no_panic]
 pub fn dir_offset_x(dir: i32) -> i32 {
     map_region_peek(0x2040 + dir) as i32 - 1
 }
 
+#[no_panic]
 pub fn dir_offset_y(dir: i32) -> i32 {
     map_region_peek(0x2044 + dir) as i32 - 1
 }
@@ -122,10 +133,12 @@ pub fn dir_offset_y(dir: i32) -> i32 {
 /// accessor rather than reused, since the source itself treats these as
 /// two distinct tables — collapsing them would be a coincidence-of-data
 /// assumption, not a verified guarantee.
+#[no_panic]
 pub fn projectile_velocity_x(dir: i32) -> i32 {
     mget(64 + dir, 1) - 2
 }
 
+#[no_panic]
 pub fn projectile_velocity_y(dir: i32) -> i32 {
     mget(68 + dir, 1) - 2
 }
@@ -143,6 +156,7 @@ pub struct EnemyStats {
     pub solid: bool,
 }
 
+#[no_panic]
 pub fn enemy_stats(n: i32) -> EnemyStats {
     let ind = 10240 + (n - 1) * 16;
     let b = |off: i32| map_region_peek(ind + off) as i32;
@@ -161,17 +175,20 @@ pub fn enemy_stats(n: i32) -> EnemyStats {
 /// `npal()`'s base screen palette: `pal(i, peek(12160+i), 1)`, i=1..15.
 /// Verified values reach the dark/secondary bank (>=128) for 4 of 15
 /// entries — see `celeste::data::PALETTE_RGB565_DARK`.
+#[no_panic]
 pub fn base_palette_target(i: i32) -> i32 {
     map_region_peek(12160 + i) as i32
 }
 
 /// Room column-pattern table: `peek(32768 + n*14 + j)`.
+#[no_panic]
 pub fn room_pattern_tile(n: i32, j: i32) -> i32 {
     ext_peek((32768 + n * 14 + j) as usize) as i32
 }
 
 /// Per-room 16-column pattern-id row: `peek(36352 + i + offset)`,
 /// `offset = memx*288 + memy*18`.
+#[no_panic]
 pub fn room_pattern_id(memx: i32, memy: i32, i: i32) -> i32 {
     let offset = memx * 288 + memy * 18;
     ext_peek((36352 + i + offset) as usize) as i32
@@ -179,23 +196,27 @@ pub fn room_pattern_id(memx: i32, memy: i32, i: i32) -> i32 {
 
 /// `load_map`'s return value (`p1`/`p2`, fed to `set_pal`):
 /// `peek(36368+offset)`.
+#[no_panic]
 pub fn room_palette_id(memx: i32, memy: i32) -> i32 {
     let offset = memx * 288 + memy * 18;
     ext_peek((36368 + offset) as usize) as i32
 }
 
 /// `load_secret`: `ind = 41472 + loc*2` — 2 bytes/room.
+#[no_panic]
 pub fn secret_bytes(loc: i32) -> (u8, u8) {
     let ind = (41472 + loc * 2) as usize;
     (ext_peek(ind), ext_peek(ind + 1))
 }
 
 /// `set_pal(n)`: `pal(i, peek(41984+n*4+i))`, i=0..3.
+#[no_panic]
 pub fn draw_palette(n: i32, i: i32) -> i32 {
     ext_peek((41984 + n * 4 + i) as usize) as i32
 }
 
 /// `spawn`: `peek(42048 + room*2)` / `+1`.
+#[no_panic]
 pub fn spawn_pair(room: i32) -> (i32, i32) {
     let ind = (42048 + room * 2) as usize;
     (ext_peek(ind) as i32, ext_peek(ind + 1) as i32)
@@ -204,11 +225,13 @@ pub fn spawn_pair(room: i32) -> (i32, i32) {
 /// `enemy(x,y,n)`'s difficulty lookup: `mget(flr(mx/2),flr(my/2)+18)` —
 /// a per-region tier (0/1/2) on the *static* map, verified as a real
 /// designed gradient (`BLOODMOON_PORT_PLAN.md`), not noise.
+#[no_panic]
 pub fn dungeon_lv(mx: i32, my: i32) -> i32 {
     mget(mx / 2, my / 2 + 18)
 }
 
 /// `object.draw`: `ind = 42560+af*24+dir*6` — 6-byte anim block.
+#[no_panic]
 pub fn anim_lookup(af: i32, dir: i32) -> [i32; 6] {
     let ind = (42560 + af * 24 + dir * 6) as usize;
     core::array::from_fn(|k| ext_peek(ind + k) as i32)
@@ -217,6 +240,7 @@ pub fn anim_lookup(af: i32, dir: i32) -> [i32; 6] {
 /// `flag_tab[2]`'s door-destination table: `peek(40960+room*2)`
 /// (destination room, `ml`) / `peek(40961+room*2)` (destination tile
 /// within that room, `mxy`) — sparse, most rooms `(0,0)`.
+#[no_panic]
 pub fn door_destination(room: i32) -> (i32, i32) {
     let ind = (40960 + room * 2) as usize;
     (ext_peek(ind) as i32, ext_peek(ind + 1) as i32)

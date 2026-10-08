@@ -56,6 +56,7 @@ use super::tables::{CircleTables, ColorTables, PieceTables};
 use super::{fire, gravity, particles, piece};
 use crate::input::GameControls;
 use crate::pico8::math::{Pico8Rng, p8_flr, p8_rnd};
+use supren_no_panic::no_panic;
 
 /// `DIRS={[0]={-1,0}, {1,0}, {0,-1}, {0,1}}` (`hot_wax.p8:15`) — left,
 /// right, up, down, in that index order (matches `fget`'s flag-bit
@@ -78,6 +79,7 @@ pub const BOARD_H: i32 = 20;
 pub const BOARD_CELLS: usize = (BOARD_W * BOARD_H) as usize; // 180
 
 /// `irnd(n) = flr(rnd(n))` (`hot_wax.p8:1943`).
+#[no_panic]
 pub fn irnd(rng: &mut Pico8Rng, n: f32) -> i32 {
     p8_flr(p8_rnd(rng, n)) as i32
 }
@@ -91,6 +93,7 @@ pub struct BurnDirs {
 }
 
 impl BurnDirs {
+    #[no_panic]
     pub const fn new(dirs: [Option<f32>; 4]) -> Self {
         let mut out = Self {
             values: [0.0; 4],
@@ -107,14 +110,19 @@ impl BurnDirs {
         out
     }
 
+    #[no_panic]
     pub fn get(&self, index: usize) -> Option<f32> {
-        let value = self.values[index];
+        let value = *self.values.get(index)?;
         (self.present & (1 << index) != 0).then_some(value)
     }
 
+    #[no_panic]
     pub fn set(&mut self, index: usize, value: Option<f32>) {
-        // Index through array even on None to preserve bounds checking.
-        let destination = &mut self.values[index];
+        // Checks the index even on None; debug builds report a bad one.
+        let Some(destination) = self.values.get_mut(index) else {
+            debug_assert!(false, "BurnDirs index {index} out of range");
+            return;
+        };
         if let Some(value) = value {
             *destination = value;
             self.present |= 1 << index;
@@ -123,6 +131,7 @@ impl BurnDirs {
         }
     }
 
+    #[no_panic]
     pub fn iter(&self) -> impl Iterator<Item = Option<f32>> + '_ {
         (0..4).map(|index| self.get(index))
     }
@@ -170,6 +179,7 @@ pub struct Player {
 
 impl Player {
     /// `ptbl(split"lvl,prog,score,qscore", split"1,0,0,0")` (`hot_wax.p8:76`).
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             cur: 0,
@@ -190,6 +200,7 @@ impl Player {
 }
 
 impl Default for Player {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -271,6 +282,7 @@ pub struct HotWaxGame {
 }
 
 impl HotWaxGame {
+    #[no_panic]
     pub fn new(
         map_ram: MapRam,
         flags_ram: SpriteFlagsRam,
@@ -291,6 +303,7 @@ impl HotWaxGame {
     /// source, so PICO-8's RNG carries on from wherever it was rather
     /// than resetting — restarting through this entry point instead of
     /// [`Self::new`] preserves that.
+    #[no_panic]
     pub fn new_with_rng(
         map_ram: MapRam,
         flags_ram: SpriteFlagsRam,
@@ -350,6 +363,7 @@ impl HotWaxGame {
     /// Build ROM-derived tables directly in final storage. Large table values
     /// never coexist as caller locals during session creation.
     #[inline(never)]
+    #[no_panic]
     pub(super) unsafe fn init_from_rom(
         destination: *mut Self,
         rng: Pico8Rng,
@@ -422,6 +436,7 @@ impl HotWaxGame {
         }
     }
 
+    #[no_panic]
     pub(super) fn start(&mut self) {
         self.init_game();
         self.pending_music = Some(0);
@@ -430,12 +445,14 @@ impl HotWaxGame {
     /// `init_game()` — `hot_wax.p8:75-93`. The board-clearing loop is
     /// commented out in the source (see the port plan's board-clear
     /// note); not ported here either, for the same reason.
+    #[no_panic]
     fn init_game(&mut self) {
         self.camera = Camera::new(); // init_camera()
         new_turn(self);
     }
 
     /// `get_gn()` — `hot_wax.p8:1925`: smallest unused group id (1-based).
+    #[no_panic]
     pub fn get_gn(&self) -> i32 {
         let mut i = 1usize;
         while i < self.gpn.len() && self.gpn[i] != 0 {
@@ -457,13 +474,15 @@ impl HotWaxGame {
     /// just write into whatever unrelated memory `y*9+x` lands on for a
     /// wildly out-of-range call — not worth reproducing, and every real
     /// call site already keeps `(x, y)` on the 9×20 board).
+    #[no_panic]
     pub fn rem_tile(&mut self, x: i32, y: i32) {
         let g = self.map_ram.gget(x, y);
         if g != 0 {
-            let slot = &mut self.gpn[g as usize];
-            *slot -= 1;
-            if *slot <= 0 {
-                *slot = 0; // "nil" sentinel — see `gpn`'s own doc comment
+            if let Some(slot) = self.gpn.get_mut(g as usize) {
+                *slot -= 1;
+                if *slot <= 0 {
+                    *slot = 0; // "nil" sentinel — see `gpn`'s own doc comment
+                }
             }
             self.map_ram.gset(x, y, 0);
         }
@@ -477,6 +496,7 @@ impl HotWaxGame {
 /// `add_score(n)` — `hot_wax.p8:1227-1233`. Small and self-contained
 /// enough, and directly updating real `Player` fields, to port here in
 /// full rather than stub it alongside `render.rs`'s other phase-7 work.
+#[no_panic]
 pub fn add_score(game: &mut HotWaxGame, n: i32) {
     game.player.score += n;
     if game.player.score >= 10000 {
@@ -491,6 +511,7 @@ pub fn add_score(game: &mut HotWaxGame, n: i32) {
 /// Lua's multi-assignment sets the extra LHS variables to `nil` when the
 /// RHS runs out of values, it does not repeat the single `true`. See
 /// this module's own doc comment.
+#[no_panic]
 pub fn end_turn(game: &mut HotWaxGame) {
     piece::place(game);
     game.bombing = true;
@@ -505,6 +526,7 @@ pub fn end_turn(game: &mut HotWaxGame) {
 /// `playing`; `bombing` is untouched (already `false` by the time this
 /// runs in every real call path — see the module doc comment for why
 /// that's not accidental).
+#[no_panic]
 pub fn new_turn(game: &mut HotWaxGame) {
     if game.player.prog >= 12 {
         game.player.lvl += 1;
@@ -530,6 +552,7 @@ pub fn new_turn(game: &mut HotWaxGame) {
 /// for `btnp` below, and get cleared once consumed (see
 /// `HotWaxLive::tick`'s doc comment), so checking them here for "is
 /// still held" would go stale after a single logic frame.
+#[no_panic]
 pub(super) fn btn(c: &GameControls, b: i32) -> bool {
     (0..6).contains(&b) && c.raw.pico8_bits() & (1 << b) != 0
 }
@@ -542,6 +565,7 @@ pub(super) fn btn(c: &GameControls, b: i32) -> bool {
 /// each logic frame consumes them (see its own doc comment) so a
 /// `Pressed`/`HeldRepeating` edge fires exactly once, not once per
 /// catch-up iteration or real tick until the next fresh input poll.
+#[no_panic]
 pub(super) fn btnp(c: &GameControls, b: i32) -> bool {
     let a = match b {
         0 => c.left,
@@ -553,17 +577,20 @@ pub(super) fn btnp(c: &GameControls, b: i32) -> bool {
     a.pressed_or_repeated()
 }
 
+#[no_panic]
 pub(super) fn accept(c: &GameControls) -> bool {
     c.confirm_pressed()
 }
 
 /// `mid(a,b,c)` clamp, PICO-8's three-argument median (`hot_wax.p8:108`).
+#[no_panic]
 fn mid(a: i32, b: i32, c: i32) -> i32 {
     a.max(b.min(c)).min(b.max(c))
 }
 
 /// `update_game()` — `hot_wax.p8:94-181`.
 #[inline(never)]
+#[no_panic]
 pub fn update_game(game: &mut HotWaxGame, c: &GameControls) {
     // Keep simulation rate stable during boom effects. The old 0.005 value
     // made every wait and particle lifetime take six times longer.

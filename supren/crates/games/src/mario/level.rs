@@ -5,6 +5,7 @@
 //! `dc` level decoder, preserving fractional block metadata.
 
 use super::data;
+use supren_no_panic::no_panic;
 
 /// Bounds verified across 38 composed maps and five backgrounds.
 pub const MAX_COLUMNS: usize = 480;
@@ -35,15 +36,19 @@ const TRAITS: [[usize; 6]; 16] = [
 pub struct Tile(u16);
 
 impl Tile {
+    #[no_panic]
     pub(super) const fn new(sprite: u8, block_kind: u8) -> Self {
         Self(sprite as u16 * 16 + block_kind as u16)
     }
+    #[no_panic]
     pub const fn sprite(self) -> u8 {
         (self.0 / 16) as u8
     }
+    #[no_panic]
     pub const fn block_kind(self) -> u8 {
         (self.0 % 16) as u8
     }
+    #[no_panic]
     fn encode(self) -> Result<u8, DecodeError> {
         data::TILE_VALUES
             .binary_search(&self.0)
@@ -82,6 +87,7 @@ pub struct Level {
 }
 
 impl Default for Level {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -90,6 +96,7 @@ impl Default for Level {
 impl Level {
     /// # Safety
     /// Destination must be aligned, writable, and exclusively owned.
+    #[no_panic]
     pub(super) unsafe fn init_in_place(destination: *mut Self) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).tiles).write_bytes(0, 1);
@@ -100,6 +107,7 @@ impl Level {
         }
     }
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             tiles: [[0; MAX_COLUMNS]; ROWS],
@@ -110,6 +118,7 @@ impl Level {
         }
     }
 
+    #[no_panic]
     pub fn tile(&self, column: i32, row: i32) -> Tile {
         if column < 0 || row < 0 {
             return Tile(0);
@@ -118,9 +127,12 @@ impl Level {
             .get(row as usize)
             .and_then(|tiles| tiles.get(column as usize))
             .copied()
-            .map_or(Tile(0), |code| Tile(data::TILE_VALUES[usize::from(code)]))
+            .map_or(Tile(0), |code| {
+                Tile(crate::vec_ext::entry(&data::TILE_VALUES, usize::from(code)))
+            })
     }
 
+    #[no_panic]
     pub(super) fn set_tile(&mut self, column: i32, row: i32, tile: Tile) {
         if column >= 0
             && row >= 0
@@ -129,13 +141,14 @@ impl Level {
                 .get_mut(row as usize)
                 .and_then(|tiles| tiles.get_mut(column as usize))
         {
-            *destination = tile
-                .encode()
-                .expect("Mario tile missing from source dictionary");
+            if let Ok(code) = tile.encode() {
+                *destination = code;
+            }
         }
     }
 
     /// Repeat background before foreground, matching `nl`.
+    #[no_panic]
     pub fn load(&mut self, map: u8) -> Result<(), DecodeError> {
         if map == 0 {
             return Err(DecodeError::InvalidMap);
@@ -149,6 +162,7 @@ impl Level {
         self.decode_map(map, 0)
     }
 
+    #[no_panic]
     fn decode_map(&mut self, map: u8, repeat: usize) -> Result<(), DecodeError> {
         let index = usize::from(map);
         if index == 0 || index >= data::LEVEL_OFFSETS.len() {
@@ -167,7 +181,9 @@ impl Level {
             let (mut x, mut y) = if object >= 128 {
                 let x = object % 16;
                 let y = reader.read(1)?;
-                object = REMAP[object / 16 - 8];
+                object = *REMAP
+                    .get(object / 16 - 8)
+                    .ok_or(DecodeError::InvalidDefinition)?;
                 (x, y)
             } else {
                 (reader.read(1)?, reader.read(1)?)
@@ -185,7 +201,7 @@ impl Level {
             let dw = usize::from(definition[2] / 16) + 1;
             let dh = usize::from(definition[2] % 16) + 1;
             let kind = usize::from(definition[3] / 16);
-            let traits = TRAITS[kind];
+            let traits = *TRAITS.get(kind).ok_or(DecodeError::InvalidDefinition)?;
             if traits[0] == 0 {
                 return Err(DecodeError::InvalidDefinition);
             }
@@ -200,9 +216,15 @@ impl Level {
                     dw,
                     dh,
                     extra,
-                ][selector - 1];
+                ]
+                .get(selector.wrapping_sub(1))
+                .copied()
+                .ok_or(DecodeError::InvalidDefinition)?;
             }
             let [xv, yv, border_start, border_end, pxsize, pysize] = params;
+            if pxsize == 0 || pysize == 0 {
+                return Err(DecodeError::InvalidDefinition);
+            }
             let tw = (dw + xv).max(xv * 16 * (kind / 13)) - 1;
             let th = (dh + yv).max(yv * usize::from(data::OBJECT_DEFINITIONS[0]) * (kind / 13)) - 1;
             let metadata = if (65..=74).contains(&object) {
@@ -224,14 +246,24 @@ impl Level {
             for repetition in 0..=repeat {
                 for column in 0..=tw {
                     for row in 0..=th {
-                        let px =
-                            (column as isize - dw as isize).rem_euclid(pxsize as isize) as usize;
-                        let py = (row as isize - dh as isize).rem_euclid(pysize as isize) as usize;
+                        let px = (column as isize - dw as isize)
+                            .checked_rem_euclid(pxsize as isize)
+                            .ok_or(DecodeError::InvalidDefinition)?
+                            as usize;
+                        let py = (row as isize - dh as isize)
+                            .checked_rem_euclid(pysize as isize)
+                            .ok_or(DecodeError::InvalidDefinition)?
+                            as usize;
                         let tx = sx
                             + if column >= dw {
                                 border_start * dw
                                     + px
-                                    + border_end * (column / tw * (pxsize - px) + dw)
+                                    + border_end
+                                        * (column
+                                            .checked_div(tw)
+                                            .ok_or(DecodeError::InvalidDefinition)?
+                                            * (pxsize - px)
+                                            + dw)
                             } else {
                                 column
                             };
@@ -239,7 +271,12 @@ impl Level {
                             + if row >= dh {
                                 border_start * dh
                                     + py
-                                    + border_end * (row / th * (pysize - py) + dh)
+                                    + border_end
+                                        * (row
+                                            .checked_div(th)
+                                            .ok_or(DecodeError::InvalidDefinition)?
+                                            * (pysize - py)
+                                            + dh)
                             } else {
                                 row
                             };
@@ -247,7 +284,9 @@ impl Level {
                             return Err(DecodeError::InvalidLookup);
                         }
                         let tile = data::LOOKUP_TILES[ty * 109 + tx];
-                        if data::SPRITE_FLAGS[usize::from(tile)] < 128 && y + row < ROWS {
+                        if crate::vec_ext::entry(data::SPRITE_FLAGS, usize::from(tile)) < 128
+                            && y + row < ROWS
+                        {
                             let destination = self.tiles[y + row]
                                 .get_mut(x + column + repetition * 48)
                                 .ok_or(DecodeError::TooManyColumns)?;
@@ -267,13 +306,19 @@ struct Nibbles {
 }
 
 impl Nibbles {
+    #[no_panic]
     fn read(&mut self, count: usize) -> Result<usize, DecodeError> {
         if self.cursor + count > self.limit {
             return Err(DecodeError::TruncatedRecord);
         }
         let mut result = 0;
         for _ in 0..count {
-            result = result * 16 + usize::from(data::LEVEL_NIBBLES[self.cursor - 1]);
+            result = result * 16
+                + usize::from(
+                    *data::LEVEL_NIBBLES
+                        .get(self.cursor.wrapping_sub(1))
+                        .ok_or(DecodeError::TruncatedRecord)?,
+                );
             self.cursor += 1;
         }
         Ok(result)

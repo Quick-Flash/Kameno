@@ -18,20 +18,28 @@
 use super::TEXT_BOX_SIZE;
 use super::data;
 use super::draw::Framebuffer;
+use supren_no_panic::no_panic;
 
 /// Find the byte offset of word/sentence `index` in a length-prefixed array.
 ///
 /// Each entry is: `[length, byte0, byte1, ...]`. Skips `index` entries to
 /// find the start of the desired one.
+#[no_panic]
 fn find_begin(index: u8, data_array: &[u8]) -> usize {
     let mut i: usize = 0;
     let mut remaining = index;
     while remaining > 0 {
-        let len = data_array[i] as usize;
+        let len = data_array.get(i).copied().unwrap_or(0) as usize;
         i += len + 1;
         remaining -= 1;
     }
     i
+}
+
+/// `LIBRARY[index]`, or 0 past its end.
+#[no_panic]
+fn library_byte(index: usize) -> u8 {
+    data::LIBRARY.get(index).copied().unwrap_or(0)
 }
 
 /// Copy a word from LIBRARY into `text_box` starting at `start_point`.
@@ -42,9 +50,10 @@ fn find_begin(index: u8, data_array: &[u8]) -> usize {
 /// characters, so callers building a line out of several words/numbers can
 /// chain positions (`pos += fill_with_word(...)`) instead of hand-deriving
 /// magic offsets — see `ArduventureGame::draw_player_stats`.
+#[no_panic]
 pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_index: u8) -> u8 {
     let start_word = find_begin(word_index, &data::LIBRARY);
-    let size_word = data::LIBRARY[start_word] as usize;
+    let size_word = library_byte(start_word) as usize;
     let dest_start = if start_point == 0 {
         1
     } else {
@@ -53,7 +62,7 @@ pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_
     for i in 0..size_word {
         let dst = dest_start + i;
         if dst < TEXT_BOX_SIZE {
-            text_box[dst] = data::LIBRARY[start_word + 1 + i];
+            text_box[dst] = library_byte(start_word + 1 + i);
         }
     }
     if start_point == 0 {
@@ -67,6 +76,7 @@ pub fn fill_with_word(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, word_
 /// Uses font glyphs 27–36 for digits '0'–'9'. The original does
 /// `digit_char - 21` where digit_char is ASCII ('0'=48), giving 48-21=27.
 /// Returns the number of characters written — see `fill_with_word`.
+#[no_panic]
 pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, number: i16) -> u8 {
     let dest_start = if start_point == 0 {
         1
@@ -121,6 +131,7 @@ pub fn fill_with_number(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, num
 ///
 /// `name` layout: `[length, char0, char1, char2, char3, char4]`.
 /// Copies `name[0]` characters starting from `name[1]`.
+#[no_panic]
 pub fn fill_with_name(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, name: &[u8; 6]) {
     let name_len = name[0] as usize;
     let dest_start = if start_point == 0 {
@@ -146,6 +157,7 @@ pub fn fill_with_name(text_box: &mut [u8; TEXT_BOX_SIZE], start_point: u8, name:
 /// and their character glyphs are appended.
 ///
 /// Returns the new `prev_sentence` value for rolling-text tracking.
+#[no_panic]
 pub fn fill_with_sentence(
     text_box: &mut [u8; TEXT_BOX_SIZE],
     sentence_index: u8,
@@ -159,11 +171,14 @@ pub fn fill_with_sentence(
     *prev_sentence = sentence_index;
 
     let start_sentence = find_begin(sentence_index, &data::SENTENCES);
-    let size_sentence = data::SENTENCES[start_sentence] as usize;
+    let size_sentence = data::SENTENCES.get(start_sentence).copied().unwrap_or(0) as usize;
     let mut total_chars: usize = 0;
 
     for i in 0..size_sentence {
-        let raw = data::SENTENCES[start_sentence + 1 + i];
+        let raw = data::SENTENCES
+            .get(start_sentence + 1 + i)
+            .copied()
+            .unwrap_or(0);
         if raw == data::NEWLINE {
             // 255 → line break sentinel
             if 1 + total_chars < TEXT_BOX_SIZE {
@@ -182,10 +197,10 @@ pub fn fill_with_sentence(
                 other => other,
             };
             let start_word = find_begin(word_of_library, &data::LIBRARY);
-            let size_word = data::LIBRARY[start_word] as usize;
+            let size_word = library_byte(start_word) as usize;
             for k in 0..size_word {
                 if 1 + total_chars < TEXT_BOX_SIZE {
-                    text_box[1 + total_chars] = data::LIBRARY[start_word + 1 + k];
+                    text_box[1 + total_chars] = library_byte(start_word + 1 + k);
                 }
                 total_chars += 1;
             }
@@ -224,6 +239,7 @@ pub struct DrawTextBoxResult {
 /// computes `limit` itself, possibly advancing roll state first) and
 /// `draw_text_box_at` (which takes an already-known roll amount and does
 /// no state mutation at all — see its doc comment for why that matters).
+#[no_panic]
 fn draw_chars(
     fb: &mut Framebuffer,
     text_box: &[u8; TEXT_BOX_SIZE],
@@ -249,6 +265,7 @@ fn draw_chars(
 }
 
 /// Render `text_box` contents to the framebuffer.
+#[no_panic]
 pub fn draw_text_box(
     fb: &mut Framebuffer,
     text_box: &[u8; TEXT_BOX_SIZE],
@@ -299,6 +316,7 @@ pub fn draw_text_box(
 /// under gating it can run zero or more times for a given tick, which
 /// used to desync the reveal and silently break the "press B to close"
 /// check (see the caller in `ArduventureGame::state_game_playing`).
+#[no_panic]
 pub fn advance_text_roll(
     text_box: &[u8; TEXT_BOX_SIZE],
     roll_amount: u8,
@@ -321,6 +339,7 @@ pub fn advance_text_roll(
 /// Pure render of an already-computed roll amount (see `advance_text_roll`)
 /// — draws up to `roll_amount` characters without advancing anything, so
 /// it's safe to call any number of times per tick under render gating.
+#[no_panic]
 pub fn draw_text_box_at(
     fb: &mut Framebuffer,
     text_box: &[u8; TEXT_BOX_SIZE],
@@ -334,6 +353,7 @@ pub fn draw_text_box_at(
 
 /// Draw a filled rectangle using the 5×8 "full block" font glyph (index 56).
 /// Matches the original `drawRectangle()` which tiles glyph 56 across the area.
+#[no_panic]
 pub fn draw_rectangle(
     fb: &mut Framebuffer,
     start_x: u8,

@@ -4,11 +4,13 @@
 
 //! Sprite data extracted from `2048.p8.png`.
 
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
 pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
 
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     let byte = GFX_DATA[y * 64 + x / 2];
     if x.is_multiple_of(2) {
@@ -19,6 +21,7 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
 }
 
 /// Color returned by source `pget(x*tw+ofs,y*tw+ofs+5)` for merged tile.
+#[no_panic]
 pub fn ripple_color(value: u16) -> u8 {
     let (sx, sy) = match value {
         2 => (24, 32),

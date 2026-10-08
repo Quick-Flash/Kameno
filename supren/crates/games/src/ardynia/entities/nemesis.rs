@@ -20,6 +20,7 @@ use crate::ardynia::entity::{Direction, Entity, MIRROR_HORIZONTAL};
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 /// ardynia:src/entities/nemesis.h:9 NemesisMode — same variant order as
 /// the original (`Hold`, the default/initial state, is deliberately
@@ -44,6 +45,7 @@ pub enum NemesisMode {
 /// sword tracks the boss instead of the real player. The full
 /// match-based dispatch this generalizes to lands with the rest of
 /// port phase 5; this is just the one call site that needs it early.
+#[no_panic]
 fn dispatch_sword_update(sword: &mut Entity, nemesis: &Entity) {
     if sword.kind == entity_types::UNSET {
         return;
@@ -56,6 +58,7 @@ fn dispatch_sword_update(sword: &mut Entity, nemesis: &Entity) {
 }
 
 /// ardynia:src/entities/nemesis.cpp:7 Nemesis::update
+#[no_panic]
 pub fn update(
     me: &mut Entity,
     player: &Entity,
@@ -124,6 +127,7 @@ pub fn update(
 }
 
 /// ardynia:src/entities/nemesis.cpp:70 Nemesis::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &Entity,

@@ -39,6 +39,7 @@ use super::mob::{Mob, MobKind};
 use super::tic80::Tic80;
 use super::util;
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 /// balmung.lua:540-558 `Player(x,y)`'s own-field setup (there's no
 /// separate `Player()` constructor in the source — this is just
@@ -47,6 +48,7 @@ use crate::rng::XorShift64;
 /// `health`/`stamina` aren't set here — those come from
 /// `player_respawn_reset` (`RespawnPlayer`, balmung.lua:2623-2635),
 /// which phase 7 calls once at game start.
+#[no_panic]
 pub fn player_new(x: f32, y: f32) -> Mob {
     let mut m = Mob::new(MobKind::Player, x, y);
     m.climb = true;
@@ -66,6 +68,7 @@ pub fn player_new(x: f32, y: f32) -> Mob {
 /// reseeding) is phase 7's job, since it needs state this module
 /// doesn't own. `spawn_x`/`spawn_y` are pixel coordinates (already
 /// `*8+4`, matching `player.spawnx*8+4`).
+#[no_panic]
 pub fn player_respawn_reset(m: &mut Mob, spawn_x: f32, spawn_y: f32) {
     m.x = spawn_x;
     m.y = spawn_y;
@@ -79,6 +82,7 @@ pub fn player_respawn_reset(m: &mut Mob, spawn_x: f32, spawn_y: f32) {
 }
 
 /// balmung.lua:559-561 `player.Attacking`.
+#[no_panic]
 pub fn attacking(m: &Mob) -> bool {
     m.attack > -m.cooldown
 }
@@ -110,6 +114,7 @@ pub struct PlayerTransition {
 /// range" plus its index) — see `PlayerTransition::interact_mob_index`
 /// for why it can't perform the interaction itself.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn player_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -178,8 +183,8 @@ pub fn player_update(
             if dx != 0.0 || dy != 0.0 {
                 m.dir = util::atan(dx, dy);
             }
-            let hx = m.x + 6.0 * util::COS[m.dir as usize];
-            let hy = m.y + 6.0 * util::SIN[m.dir as usize];
+            let hx = m.x + 6.0 * util::COS[m.dir as usize & 7];
+            let hy = m.y + 6.0 * util::SIN[m.dir as usize & 7];
             if let Some(idx) = interact(hx, hy) {
                 interact_mob_index = Some(idx);
             } else {
@@ -275,11 +280,13 @@ pub fn player_update(
 /// and life-1 pickup edge, reused by `heart_new`/`coin_new` below (the
 /// source's own `Drop` base constructor, specialized per-kind only in
 /// `sp`/`v`/`OnPickup`).
+#[no_panic]
 fn drop_new(kind: EffectKind, x: f32, y: f32, rng: &mut XorShift64) -> Effect {
     Effect::new(kind, x, y, rng.range_inclusive(30, 120))
 }
 
 /// balmung.lua:752-761 `Heart(x,y)`.
+#[no_panic]
 pub fn heart_new(x: f32, y: f32, rng: &mut XorShift64) -> Effect {
     let mut e = drop_new(EffectKind::HeartDrop, x, y, rng);
     e.dy = -0.2; // `s.v` — reused field, same idea as `LerpProj`'s `dx`/`dy` reuse.
@@ -291,11 +298,13 @@ pub fn heart_new(x: f32, y: f32, rng: &mut XorShift64) -> Effect {
 /// `EffectKind::CoinSmall`/`CoinMedium`/`CoinLarge`'s own doc
 /// comments) — `sp`/`val` aren't stored per-instance, just implied by
 /// `kind`.
+#[no_panic]
 pub fn coin_new(kind: EffectKind, x: f32, y: f32, rng: &mut XorShift64) -> Effect {
     drop_new(kind, x, y, rng)
 }
 
 /// balmung.lua:775-787 `DropCoins(x,y,amt)`.
+#[no_panic]
 pub fn drop_coins(x: f32, y: f32, amt: i32, rng: &mut XorShift64, mut spawn: impl FnMut(Effect)) {
     let mut amt = amt;
     while amt > 40 {
@@ -336,6 +345,7 @@ pub enum DropPickup {
     Money(i32),
 }
 
+#[no_panic]
 fn drop_sprite(kind: EffectKind) -> i32 {
     match kind {
         EffectKind::HeartDrop => 262,
@@ -353,6 +363,7 @@ fn drop_sprite(kind: EffectKind) -> i32 {
 /// update_effects`'s job. The pickup-firing and homing-motion halves
 /// are [`drop_update`], called once per frame from there too — see
 /// `curse_draw`'s doc comment (`effect.rs`) for why this split exists.
+#[no_panic]
 pub fn drop_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     if e.life > 1 {
         cam.sprc(
@@ -373,6 +384,7 @@ pub fn drop_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
 /// balmung.lua:739-747 `Drop.Draw`'s pickup-firing (`life==1`) and
 /// homing-motion (`life>1`, drifts toward the player) halves. Hoisted
 /// out so both only ever run once per frame.
+#[no_panic]
 pub fn drop_update(
     e: &mut Effect,
     tic: &mut impl Tic80,
@@ -406,6 +418,7 @@ pub fn drop_update(
 /// tracks the player separately from the enemy list — see the
 /// `player.rs` module doc.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn player_attack(
     player: &mut Mob,
     mobs: &mut [Mob],
@@ -488,6 +501,7 @@ pub fn player_attack(
 /// live in a draw call) when the sword's active frame window lines up
 /// — see the inline comments below for exactly which frames.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn player_draw(
     m: &mut Mob,
     mobs: &mut [Mob],
@@ -509,7 +523,7 @@ pub fn player_draw(
     if m.attackid_player == 3 && m.attack < 5 && m.attack > 0 {
         m.y -= 1.0;
     }
-    let dir = m.dir as usize;
+    let dir = m.dir as usize & 7;
     let mut swordx = -util::COS[dir] - 4.0;
     let mut swordy = -util::SIN[dir] - 7.0;
     let mut swordangle = 1u8;
@@ -582,9 +596,9 @@ pub fn player_draw(
             );
         }
     }
-    let mut shieldx = -util::COS[facedir as usize] - 4.0;
-    let mut shieldy = -util::SIN[facedir as usize] - 6.0;
-    let mut shieldfront = util::SIN[facedir as usize] < 0.0;
+    let mut shieldx = -util::COS[facedir as usize & 7] - 4.0;
+    let mut shieldy = -util::SIN[facedir as usize & 7] - 6.0;
+    let mut shieldfront = util::SIN[facedir as usize & 7] < 0.0;
     if m.block {
         shieldfront = util::SIN[dir] >= 0.0;
         shieldx = 2.0 * util::COS[dir] - 4.0;
@@ -610,7 +624,7 @@ pub fn player_draw(
     if !shieldfront {
         cam.sprc(tic, 275, m.x + shieldx, m.y + shieldy, 0, 1, 0, 0, 1, 1);
     }
-    let flip = if util::COS[facedir as usize] < 0.0 {
+    let flip = if util::COS[facedir as usize & 7] < 0.0 {
         1
     } else {
         0

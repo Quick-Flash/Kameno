@@ -16,6 +16,7 @@ use crate::pico8::Pico8;
 use crate::pico8::math::{p8_cos, p8_flr_i, p8_sin};
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget, strip_screen_target};
 use crate::plugin::{GameData, GamePlugin, GameRequest, SessionContext, StripBuf};
+use supren_no_panic::no_panic;
 
 use actors::{ActorKind, ParticleKind};
 use game::CursedFlailGame;
@@ -31,6 +32,7 @@ pub struct CursedFlailLive {
 }
 
 impl CursedFlailLive {
+    #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, seed: u64) {
         unsafe {
             CursedFlailGame::init_in_place(core::ptr::addr_of_mut!((*destination).game), seed);
@@ -41,6 +43,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     pub fn new(seed: u64) -> Self {
         Self {
             game: CursedFlailGame::new(seed),
@@ -51,6 +54,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw(&mut self, target: ScreenTarget<'_>) {
         self.game.prepare_camera();
         let (shake_x, shake_y) = self.game.random_shake();
@@ -84,6 +88,7 @@ impl CursedFlailLive {
         Self::draw_overlay(game, &mut screen);
     }
 
+    #[no_panic]
     fn draw_particles<S: Pico8>(game: &CursedFlailGame, screen: &mut S, overlay: bool) {
         let particles = if overlay {
             &game.overparts
@@ -122,6 +127,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw_actors<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         for actor in &game.actors {
             match actor.kind {
@@ -208,6 +214,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw_shadows<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         if !game.player_death {
             screen.ovalfill(
@@ -239,6 +246,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw_player<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         let frame = crate::pico8::math::p8_flr_i(game.player.frame);
         let mut sprite = game.player.sprite + frame;
@@ -259,6 +267,7 @@ impl CursedFlailLive {
         );
     }
 
+    #[no_panic]
     fn draw_flail<S: Pico8>(game: &CursedFlailGame, screen: &mut S, jitter: (i32, i32)) {
         if !game.show_flail {
             return;
@@ -303,6 +312,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw_overlay<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         if game.room.id == 0 && game.show_controls {
             screen.rect(2, 119, 24, 119, 5);
@@ -350,6 +360,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw_chest<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         if game.room.id != 0 {
             return;
@@ -364,6 +375,7 @@ impl CursedFlailLive {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn draw_outlined_sprite<S: Pico8>(
         screen: &mut S,
         sprite: i32,
@@ -386,10 +398,12 @@ impl CursedFlailLive {
         screen.spr(sprite, x, y, w, h, flip, false);
     }
 
+    #[no_panic]
     fn centered<S: Pico8>(screen: &mut S, text: &str, y: i32, color: i32) {
         screen.print(text, 64 - 2 * text.len() as i32, y, color);
     }
 
+    #[no_panic]
     fn draw_transition<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         let color = if game.respawning { 8 } else { 0 };
         let tm = (game.transition as f32 - 30.0) / 15.0;
@@ -411,6 +425,7 @@ impl CursedFlailLive {
         }
     }
 
+    #[no_panic]
     fn draw_logo<S: Pico8>(game: &CursedFlailGame, screen: &mut S) {
         let mut color = 13;
         let mut offset = 0;
@@ -440,6 +455,7 @@ impl CursedFlailLive {
 }
 
 impl Default for CursedFlailLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new(0)
     }
@@ -458,14 +474,17 @@ impl GamePlugin for CursedFlailLive {
     type Scores = ();
     type Save = ();
 
+    #[no_panic]
     fn new_session(ctx: SessionContext, _data: &GameData<Self>) -> Self {
         Self::new(ctx.seed)
     }
 
+    #[no_panic]
     unsafe fn init_session(destination: *mut Self, ctx: SessionContext, _data: &GameData<Self>) {
         unsafe { CursedFlailLive::init_session(destination, ctx.seed) };
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &GameControls,
@@ -480,6 +499,7 @@ impl GamePlugin for CursedFlailLive {
         (true, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, now_ms: u64, _data: &mut GameData<Self>) -> GameRequest {
         let (frames, deadline) =
             crate::frame_clock::due_frames(self.next_tick_ms, now_ms, FRAME_MS);
@@ -492,6 +512,7 @@ impl GamePlugin for CursedFlailLive {
         GameRequest::None
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.game
             .pending_music
@@ -505,18 +526,22 @@ impl GamePlugin for CursedFlailLive {
             })
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         self.stamp as u64
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.stamp
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -527,6 +552,7 @@ impl GamePlugin for CursedFlailLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(&mut self, buf: StripBuf<'_>, _data: &GameData<Self>) -> bool {
         self.draw(strip_screen_target(
             buf,
@@ -545,17 +571,16 @@ mod tests {
         let mut live = CursedFlailLive::new(1);
         live.game.logo_wait = 0;
         live.game.transition = 0;
-        let mut buffer = [0u8; 128 * 128 * 2];
+        let mut buffer = [[[0u8; 2]; 240]; 128];
         live.draw(ScreenTarget {
             buf: &mut buffer,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
             crop_x: 0,
             native_h: 128,
         });
-        assert!(buffer.iter().any(|byte| *byte != 0));
+        assert!(buffer.as_flattened().iter().any(|px| *px != [0, 0]));
     }
 
     #[test]
@@ -564,17 +589,19 @@ mod tests {
         for room_id in 0..8 {
             live.game.logo_wait = 0;
             live.game.transition = 0;
-            let mut buffer = [0u8; 128 * 128 * 2];
+            let mut buffer = [[[0u8; 2]; 240]; 128];
             live.draw(ScreenTarget {
                 buf: &mut buffer,
-                stride_px: 128,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
                 crop_x: 0,
                 native_h: 128,
             });
-            assert!(buffer.iter().any(|byte| *byte != 0), "room {room_id}");
+            assert!(
+                buffer.as_flattened().iter().any(|px| *px != [0, 0]),
+                "room {room_id}"
+            );
             if room_id < 7 {
                 live.game.load_room(true);
             }

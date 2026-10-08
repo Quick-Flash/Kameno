@@ -5,7 +5,9 @@
 //! Block Dude level select — a list of the built-in levels with each one's
 //! best move-count (once earned) and a lock on the ones not yet reached.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
@@ -24,6 +26,7 @@ const ROW_Y0: i32 = 40;
 const ROW_H: i32 = 22;
 const ROW_GAP: i32 = 2;
 
+#[no_panic]
 fn row_rect(i: usize) -> Rectangle {
     Rectangle::new(
         Point::new(16, ROW_Y0 + i as i32 * (ROW_H + ROW_GAP)),
@@ -33,6 +36,7 @@ fn row_rect(i: usize) -> Rectangle {
 
 /// Renders the level list. `selected` is highlighted; levels at index
 /// `>= unlocked` are locked. `best[i] == 0` means no best recorded yet.
+#[no_panic]
 pub fn render<D>(target: &mut D, selected: usize, best: &[u16; NUM_LEVELS], unlocked: usize)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -56,7 +60,7 @@ where
         };
         let y = r.top_left.y + 15;
         let mut name: String<12> = String::new();
-        let _ = write!(name, "LEVEL {}", i + 1);
+        name.put("LEVEL ").field(i + 1);
         draw_text(
             target,
             &name,
@@ -67,11 +71,11 @@ where
 
         let mut info: String<12> = String::new();
         if locked {
-            let _ = write!(info, "LOCKED");
+            info.put("LOCKED");
         } else if best_i > 0 {
-            let _ = write!(info, "BEST {best_i}");
+            info.put("BEST ").field(best_i);
         } else {
-            let _ = write!(info, "-");
+            info.put("-");
         }
         let info_color = if sel { TOKYO_BG } else { TOKYO_COMMENT };
         draw_text(

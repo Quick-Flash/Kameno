@@ -16,6 +16,7 @@
 //! drift from the actual `gfx.bin`/`map.bin`.
 
 use super::screen::{SpriteFlagsRam, sget};
+use supren_no_panic::no_panic;
 
 // ── ColorTables (init_colors, hot_wax.p8:1994-2018) ─────────────────
 
@@ -37,6 +38,7 @@ pub struct ColorTables {
 }
 
 impl ColorTables {
+    #[no_panic]
     pub fn build(gfx: &[u8; 8192]) -> Self {
         let mut lit = [0u8; 16];
         let mut drk = [0u8; 16];
@@ -46,7 +48,7 @@ impl ColorTables {
         for i in 0..16i32 {
             // hot_wax.p8:1997: CVAL[sget(i,7)],DRK[i],LIT[i],NORM[i] = i,sget(i,2),sget(i,4),i
             let ranked_color = sget(gfx, i, 7);
-            cval[ranked_color as usize] = i as u8;
+            cval[(ranked_color & 15) as usize] = i as u8;
             drk[i as usize] = sget(gfx, i, 2);
             lit[i as usize] = sget(gfx, i, 4);
         }
@@ -56,9 +58,10 @@ impl ColorTables {
         ddrk[0] = norm;
         llit[0] = norm;
         for i in 1..9usize {
+            let (prev_d, prev_l) = (ddrk[i - 1], llit[i - 1]);
             for c in 0..16usize {
-                ddrk[i][c] = drk[ddrk[i - 1][c] as usize];
-                llit[i][c] = lit[llit[i - 1][c] as usize];
+                ddrk[i][c] = drk[(prev_d[c] & 15) as usize];
+                llit[i][c] = lit[(prev_l[c] & 15) as usize];
             }
         }
 
@@ -100,6 +103,19 @@ pub struct CircleTables {
 }
 
 impl CircleTables {
+    /// `CIRCLES[r][row]`; 0 outside the table.
+    #[inline]
+    #[no_panic]
+    pub fn half_width(&self, r: i32, row: i32) -> i32 {
+        let (Ok(r), Ok(row)) = (usize::try_from(r), usize::try_from(row)) else {
+            return 0;
+        };
+        self.circles
+            .get(r)
+            .and_then(|widths| widths.get(row))
+            .map_or(0, |&width| i32::from(width))
+    }
+
     /// `lit` is [`ColorTables::lit`] — real `_init()` calls `init_colors()`
     /// before `init_circles()`, so `LIGHT0`/`LIGHT1`/`LIGHT2`
     /// (`hot_wax.p8:2156-2158`) see the already-built `LIT` table; this
@@ -119,6 +135,7 @@ impl CircleTables {
     ///
     /// Reuses the session framebuffer before drawing starts; clears it on return.
     #[inline(never)]
+    #[no_panic]
     pub fn build(lit: &[u8; 16], fb: &mut super::screen::IndexedFb) -> Self {
         let mut out = Self {
             circles: [[0; 33]; 33],
@@ -131,6 +148,7 @@ impl CircleTables {
     }
 
     /// Caller provides aligned, exclusive storage with no live value.
+    #[no_panic]
     pub(super) unsafe fn init(
         destination: *mut Self,
         lit: &[u8; 16],
@@ -147,6 +165,7 @@ impl CircleTables {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn populate(&mut self, lit: &[u8; 16], fb: &mut super::screen::IndexedFb) {
         use super::screen::{HotWaxScreen, HotWaxState};
 
@@ -166,7 +185,12 @@ impl CircleTables {
                 for x in 0..=r {
                     if screen.pget(x, y) == 1 {
                         // 0 <= r - x <= r <= 32: one byte is lossless.
-                        circles[r as usize][(r - y) as usize] = (r - x) as u8;
+                        if let Some(cell) = circles
+                            .get_mut(r as usize)
+                            .and_then(|row| row.get_mut((r - y) as usize))
+                        {
+                            *cell = (r - x) as u8;
+                        }
                         break;
                     }
                 }
@@ -257,6 +281,7 @@ impl PieceTables {
     /// so it stays correct if the map data ever changes, and so it's
     /// self-evidently the same value `new_piece` actually needs, not a
     /// number that happens to match today.
+    #[no_panic]
     pub fn lua_len(&self) -> i32 {
         let mut n = 0usize;
         while n < 31 && self.pieces[n + 1].is_some() {
@@ -277,6 +302,7 @@ const REMAP_FLAG_BITS: [u8; 8] = [4, 8, 0, 2, 0, 0, 0, 1];
 /// box and two-color palette from its sprite-sheet pixels, then for
 /// every distinct sprite tile the piece uses, remaps that tile's flag
 /// byte and probes its edges to build wick-stub offsets.
+#[no_panic]
 pub fn init_pieces(
     map: &super::screen::MapRam,
     flags: &mut SpriteFlagsRam,
@@ -292,6 +318,7 @@ pub fn init_pieces(
 }
 
 /// Caller provides aligned, exclusive storage with no live value.
+#[no_panic]
 pub(super) unsafe fn init_pieces_in_place(
     destination: *mut PieceTables,
     map: &super::screen::MapRam,
@@ -312,6 +339,7 @@ pub(super) unsafe fn init_pieces_in_place(
 }
 
 #[inline(never)]
+#[no_panic]
 fn populate_pieces(
     tables: &mut PieceTables,
     map: &super::screen::MapRam,
@@ -347,8 +375,10 @@ fn populate_pieces(
                     xb = xb.max(xx);
                     yb = yb.max(yy);
                     last_tile = Some(til);
-                    if !unique_tiles[..unique_count].contains(&til) {
-                        unique_tiles[unique_count] = til;
+                    if !unique_tiles.iter().take(unique_count).any(|&t| t == til)
+                        && let Some(slot) = unique_tiles.get_mut(unique_count)
+                    {
+                        *slot = til;
                         unique_count += 1;
                     }
                 }
@@ -402,7 +432,10 @@ fn populate_pieces(
             yb = 2;
         }
 
-        pieces[i as usize] = Some(PieceDef {
+        let Some(piece) = pieces.get_mut(i as usize) else {
+            continue;
+        };
+        *piece = Some(PieceDef {
             xa: xa as u8,
             ya: ya as u8,
             xb: xb as u8,
@@ -411,13 +444,13 @@ fn populate_pieces(
             cb,
         });
 
-        for &base_tl in &unique_tiles[..unique_count] {
+        for &base_tl in unique_tiles.iter().take(unique_count) {
             // hot_wax.p8:2072-2082: remap tl+0/1/2's flags onto tl+1/2/3.
             for k in 1..=3i32 {
                 let pf = flags.fget_raw(base_tl + k - 1) as i32;
                 let mut nf = 0i32;
-                for af in 1..=8i32 {
-                    let bf = REMAP_FLAG_BITS[(af - 1) as usize] as i32;
+                for (af, &bf) in (1..=8i32).zip(REMAP_FLAG_BITS.iter()) {
+                    let bf = bf as i32;
                     if pf & af != 0 {
                         nf |= bf;
                     }

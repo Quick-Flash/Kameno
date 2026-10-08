@@ -18,7 +18,8 @@ use super::{
 };
 use crate::pico8::Pico8;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-use core::fmt::Write;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 #[derive(
     Clone,
@@ -36,6 +37,7 @@ pub enum Character {
 }
 
 impl Character {
+    #[no_panic]
     fn name(self) -> &'static str {
         match self {
             Self::Mario => "mario",
@@ -58,11 +60,13 @@ pub enum GameError {
     MissingPipeDestination,
 }
 impl From<DecodeError> for GameError {
+    #[no_panic]
     fn from(error: DecodeError) -> Self {
         Self::Level(error)
     }
 }
 impl From<BlockError> for GameError {
+    #[no_panic]
     fn from(error: BlockError) -> Self {
         Self::Blocks(error)
     }
@@ -131,9 +135,11 @@ pub struct MarioGame {
 
 impl MarioGame {
     /// Construct large pools directly in host-owned storage.
+    /// Every field is initialized even when bundled map decoding returns an error.
     ///
     /// # Safety
     /// Destination must be aligned, writable, and exclusively owned.
+    #[no_panic]
     pub unsafe fn init_in_place(
         destination: *mut Self,
         now_ms: u64,
@@ -141,11 +147,11 @@ impl MarioGame {
     ) -> Result<(), GameError> {
         unsafe {
             Level::init_in_place(core::ptr::addr_of_mut!((*destination).level));
-            (*destination).level.load(1)?;
+            let loaded = (*destination).level.load(1);
             Blocks::init_in_place(core::ptr::addr_of_mut!((*destination).blocks));
             core::ptr::addr_of_mut!((*destination).player).write(Player::new(
                 data::INITIAL_X[0],
-                data::INITIAL_Y[usize::from((*destination).level.kind - 1)],
+                crate::vec_ext::entry(&data::INITIAL_Y, usize::from((*destination).level.kind - 1)),
             ));
             core::ptr::addr_of_mut!((*destination).spawns).write(SpawnState::new());
             core::ptr::addr_of_mut!((*destination).draw_frame).write(None);
@@ -180,17 +186,19 @@ impl MarioGame {
             core::ptr::addr_of_mut!((*destination).pressed).write(0);
             core::ptr::addr_of_mut!((*destination).last_ms).write(now_ms);
             core::ptr::addr_of_mut!((*destination).frame_remainder).write(0);
+            loaded?;
         }
         Ok(())
     }
 
+    #[no_panic]
     pub fn new(now_ms: u64, top_score: u32) -> Result<Self, GameError> {
         let mut level = Level::new();
         level.load(1)?;
         Ok(Self {
             player: Player::new(
                 data::INITIAL_X[0],
-                data::INITIAL_Y[usize::from(level.kind - 1)],
+                crate::vec_ext::entry(&data::INITIAL_Y, usize::from(level.kind - 1)),
             ),
             level,
             blocks: Blocks::new(),
@@ -230,30 +238,37 @@ impl MarioGame {
     }
 
     /// Keep press edges until simulation consumes them, even after release.
+    #[no_panic]
     pub fn set_buttons(&mut self, buttons: u8) {
         let buttons = buttons & 63;
         self.pressed |= buttons & !self.held;
         self.held = buttons;
     }
 
+    #[no_panic]
     pub fn scene(&self) -> Scene {
         self.scene
     }
+    #[no_panic]
     pub fn selected_level(&self) -> u8 {
         self.selected_level
     }
+    #[no_panic]
     pub fn selected_character(&self) -> Character {
         self.selected_character
     }
+    #[no_panic]
     pub(super) fn start_title_game(&mut self, character: Character) {
         self.selected_level = 1;
         self.selected_character = character;
         self.set_buttons(16);
     }
+    #[no_panic]
     pub fn frame(&self) -> u32 {
         self.frame
     }
 
+    #[no_panic]
     pub(super) fn checkpoint(&self) -> Option<MarioCheckpoint> {
         if self.scene == Scene::Title {
             return None;
@@ -261,6 +276,7 @@ impl MarioGame {
         self.level_entry
     }
 
+    #[no_panic]
     pub(super) fn load_checkpoint(&mut self, checkpoint: MarioCheckpoint, now_ms: u64) -> bool {
         if !checkpoint.is_valid() {
             return false;
@@ -299,7 +315,8 @@ impl MarioGame {
         self.held = 0;
         self.pressed = 0;
         self.frame_remainder = 0;
-        self.reload_level(true).expect("validated Mario save level");
+        let reloaded = self.reload_level(true);
+        debug_assert!(reloaded.is_ok(), "validated Mario save level");
         self.visible_scene = self.scene;
         self.visible_level = self.selected_level;
         self.visible_character = self.character;
@@ -310,15 +327,18 @@ impl MarioGame {
     }
 
     /// Millisecond input, exact 60 Hz phase; limit catchup to four frames.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> Result<bool, GameError> {
         self.tick_with_audio(now_ms, |_| {})
     }
 
+    #[no_panic]
     pub fn synchronize_clock(&mut self, now_ms: u64) {
         self.last_ms = now_ms;
     }
 
     /// Deliver each simulated frame's commands before next frame clears them.
+    #[no_panic]
     pub fn tick_with_audio(
         &mut self,
         now_ms: u64,
@@ -340,12 +360,14 @@ impl MarioGame {
         Ok(frames != 0)
     }
 
+    #[no_panic]
     fn step(&mut self) -> Result<(), GameError> {
         self.draw_frame = None;
         self.blocks.title = self.scene == Scene::Title;
         self.blocks.begin_frame();
         self.blocks.time = self.timer;
-        for attempt in self.spawns.step(&self.level, self.camera) {
+        // By reference: a heapless `IntoIter`'s drop has a bounds check.
+        for &attempt in self.spawns.step(&self.level, self.camera).iter() {
             self.blocks.spawn_live(attempt, self.selected_level)?;
         }
         let mut count = self.blocks.actors.len();
@@ -457,14 +479,16 @@ impl MarioGame {
             }
             if self.blocks.transition_timer == 0 && self.timer == 93 * 256 + 192 {
                 self.blocks.track(if self.blocks.star_timer <= 1 {
-                    data::LEVEL_TRACKS[usize::from(self.level.kind - 1)]
+                    crate::vec_ext::entry(&data::LEVEL_TRACKS, usize::from(self.level.kind - 1))
                 } else {
                     5
                 })?;
             }
             if self.blocks.transition_timer == 0 && self.blocks.star_timer == 1 {
-                self.blocks
-                    .track(data::LEVEL_TRACKS[usize::from(self.level.kind - 1)])?;
+                self.blocks.track(crate::vec_ext::entry(
+                    &data::LEVEL_TRACKS,
+                    usize::from(self.level.kind - 1),
+                ))?;
             }
             if self.blocks.transition_timer == 0 && self.blocks.sound_timer % 16 == 15 {
                 self.blocks.sound(4, 0)?;
@@ -494,9 +518,11 @@ impl MarioGame {
                     }
                 }
                 if self.player.y < 120 * ONE {
-                    let offset = (self.player.x - self.camera).clamp(48 * ONE, self.x_scroll);
+                    let offset = (self.player.x - self.camera)
+                        .max(48 * ONE)
+                        .min(self.x_scroll);
                     let right = (i32::from(self.level.width_tiles) * 8 * ONE - screen_limit).max(0);
-                    self.camera = self.camera.max((self.player.x - offset).clamp(0, right));
+                    self.camera = self.camera.max((self.player.x - offset).max(0).min(right));
                     let left = self.camera + 4 * ONE;
                     let right = (i32::from(self.level.width_tiles) * 8 - 4) * ONE;
                     // PICO-8 mid accepts bounds in either order.
@@ -527,7 +553,10 @@ impl MarioGame {
                         (124, Some(108)),
                         (148, Some(132)),
                         (145, Some(130)),
-                    ][usize::from(self.selected_level / 4 - 1)];
+                    ]
+                    .get(usize::from((self.selected_level / 4).wrapping_sub(1)))
+                    .copied()
+                    .unwrap_or((107, None));
                     actor.set_width(8);
                     actor.sprite = sprite;
                     actor.set_second_sprite(second);
@@ -607,6 +636,7 @@ impl MarioGame {
         Ok(())
     }
 
+    #[no_panic]
     fn capture_draw_frame(&mut self) -> Result<(), GameError> {
         let first = self.camera.div_euclid(8 * ONE);
         let mut tiles = [[0; 17]; 14];
@@ -642,6 +672,7 @@ impl MarioGame {
         Ok(())
     }
 
+    #[no_panic]
     fn pipe_tile(&self, x_offset: i32, height_factor: i32, sprite: u8) -> bool {
         let x = self.player.x + x_offset;
         let y = self.player.y
@@ -651,11 +682,14 @@ impl MarioGame {
             == super::level::Tile::new(sprite, 0)
     }
 
+    #[no_panic]
     fn use_pipes(&mut self) -> Result<bool, GameError> {
         let mut reloaded = false;
         let automatic = self.map_number == 28;
         let control = self.blocks.transition_timer == 0 && !automatic;
-        for &route in data::PIPE_ROUTES[usize::from(self.selected_level - 1)] {
+        for &route in
+            crate::vec_ext::entry(&data::PIPE_ROUTES, usize::from(self.selected_level - 1))
+        {
             if u16::from(self.map_number) != route[0] || !self.player.grounded {
                 continue;
             }
@@ -744,6 +778,7 @@ impl MarioGame {
         Ok(reloaded)
     }
 
+    #[no_panic]
     fn use_vines(&mut self) -> Result<bool, GameError> {
         use super::level::Tile;
         let mut reloaded = false;
@@ -785,8 +820,12 @@ impl MarioGame {
                     self.player.layer = 0;
                 }
             } else if self.vine_timer == 320 {
-                self.map_number =
-                    34 + b"0000000010000200000001"[usize::from(self.selected_level - 1)] - b'0';
+                self.map_number = 34
+                    + b"0000000010000200000001"
+                        .get(usize::from(self.selected_level - 1))
+                        .copied()
+                        .unwrap_or(b'0')
+                    - b'0';
                 self.reload_level(false)?;
                 self.blocks.spawn(22, 36 * ONE, 120 * ONE)?;
                 self.player.dy = -ONE / 2;
@@ -814,6 +853,7 @@ impl MarioGame {
         Ok(reloaded)
     }
 
+    #[no_panic]
     fn reload_level(&mut self, new_level: bool) -> Result<(), GameError> {
         let capture_entry = new_level || self.blocks.dead;
         let restart = self.blocks.lives <= 0;
@@ -834,7 +874,7 @@ impl MarioGame {
             self.map_number = if self.selected_level == 6 && self.minus {
                 6
             } else {
-                data::LEVEL_MAPS[usize::from(self.selected_level - 1)]
+                crate::vec_ext::entry(&data::LEVEL_MAPS, usize::from(self.selected_level - 1))
             };
             self.player.x = 0;
         } else if death_exit {
@@ -845,22 +885,39 @@ impl MarioGame {
         }
         self.level.load(self.map_number)?;
         if new_level || restart || self.blocks.dead {
-            self.timer = u32::from(data::INITIAL_TIMES[usize::from(self.selected_level - 1)]) * 256;
+            self.timer = u32::from(crate::vec_ext::entry(
+                &data::INITIAL_TIMES,
+                usize::from(self.selected_level - 1),
+            )) * 256;
         }
-        let checkpoint = i32::from(data::CHECKPOINTS[usize::from(self.map_number - 1)]) * ONE;
+        let checkpoint = i32::from(crate::vec_ext::entry(
+            &data::CHECKPOINTS,
+            usize::from(self.map_number - 1),
+        )) * ONE;
         let (x, y) = if death_exit
             || self.player.x >= checkpoint && self.pipe_timer == 0 && self.vine_timer == 0
         {
             self.camera = checkpoint;
             (checkpoint + 24 * ONE, 88 * ONE)
         } else if self.sky_fall {
-            self.camera = [10, 10, 0, 8, 10][usize::from(self.map_number / 4 - 1)] * 128 * ONE;
+            self.camera = [10, 10, 0, 8, 10]
+                .get(usize::from(self.map_number / 4 - 1))
+                .copied()
+                .unwrap_or(0)
+                * 128
+                * ONE;
             (self.camera + 24 * ONE, 0)
         } else {
             self.camera = 0;
             (
-                i32::from(data::INITIAL_X[usize::from(self.map_number - 1)]) * ONE,
-                i32::from(data::INITIAL_Y[usize::from(self.level.kind - 1)]) * ONE,
+                i32::from(crate::vec_ext::entry(
+                    &data::INITIAL_X,
+                    usize::from(self.map_number - 1),
+                )) * ONE,
+                i32::from(crate::vec_ext::entry(
+                    &data::INITIAL_Y,
+                    usize::from(self.level.kind - 1),
+                )) * ONE,
             )
         };
         self.player.reload(x, y);
@@ -887,8 +944,10 @@ impl MarioGame {
         if restart {
             self.blocks.stop_music()?;
         } else {
-            self.blocks
-                .track(data::LEVEL_TRACKS[usize::from(self.level.kind - 1)])?;
+            self.blocks.track(crate::vec_ext::entry(
+                &data::LEVEL_TRACKS,
+                usize::from(self.level.kind - 1),
+            ))?;
             if self.level.kind == 9 {
                 self.blocks.sound(14, 3)?;
             }
@@ -911,10 +970,12 @@ impl MarioGame {
     }
 
     /// Every draw uses fresh renderer state; gameplay and input stay untouched.
+    #[no_panic]
     pub fn draw(&self, target: ScreenTarget<'_>) {
         self.draw_with_title_menu(target, None);
     }
 
+    #[no_panic]
     pub(super) fn draw_with_title_menu(&self, target: ScreenTarget<'_>, selection: Option<usize>) {
         let mut state = Pico8State::new();
         let mut screen = Pico8Screen::with_target(&mut state, target)
@@ -962,16 +1023,14 @@ impl MarioGame {
             screen.spr(96, 50, 60, 1, 1, false, false);
             self.palette(&mut screen, identity_palette());
             let mut label = heapless::String::<16>::new();
-            write!(
-                label,
-                "world {}-{}",
-                (self.visible_level + 3) / 4,
-                (self.visible_level - 1) % 4 + 1
-            )
-            .unwrap();
+            label
+                .put("world ")
+                .put_u32(u32::from((self.visible_level + 3) / 4))
+                .put("-")
+                .put_u32(u32::from((self.visible_level - 1) % 4 + 1));
             text(&mut screen, &label, 46, 44, 7);
             let mut lives = heapless::String::<8>::new();
-            write!(lives, ":  {}", self.blocks.lives).unwrap();
+            lives.put(":  ").put_i32(i32::from(self.blocks.lives));
             text(&mut screen, &lives, 62, 62, 7);
             return;
         }
@@ -993,7 +1052,14 @@ impl MarioGame {
             for column in first_column..=first_column + 16 {
                 let tile = self.draw_frame.as_ref().map_or_else(
                     || self.level.tile(column, row).sprite(),
-                    |frame| frame.tiles[row as usize][(column - first_column) as usize],
+                    |frame| {
+                        frame
+                            .tiles
+                            .get(row as usize)
+                            .and_then(|tiles| tiles.get((column - first_column) as usize))
+                            .copied()
+                            .unwrap_or(0)
+                    },
                 );
                 if tile != 0 {
                     screen.spr(
@@ -1050,7 +1116,9 @@ impl MarioGame {
                 text(&mut screen, "quit", 47 - offset, menu_y + row_height * 3, 7);
             }
             let mut score = heapless::String::<16>::new();
-            write!(score, "top-{:06}", self.top_score % 1_000_000).unwrap();
+            score
+                .put("top-")
+                .put_u32_zero_padded(self.top_score % 1_000_000, 6);
             text(
                 &mut screen,
                 &score,
@@ -1077,6 +1145,7 @@ impl MarioGame {
         screen.rectfill(0, 124, 127, 127, 0);
     }
 
+    #[no_panic]
     fn draw_messages(&self, screen: &mut impl Pico8) {
         if self
             .draw_frame
@@ -1089,7 +1158,10 @@ impl MarioGame {
                 .map_or(self.blocks.transition_elapsed, |frame| frame.elapsed);
             if elapsed > 210 {
                 let mut label = heapless::String::<32>::new();
-                write!(label, "thank you {}!", self.visible_character.name()).unwrap();
+                label
+                    .put("thank you ")
+                    .put(self.visible_character.name())
+                    .put("!");
                 text(screen, &label, 32, 44, 7);
             }
             if elapsed > 320 {
@@ -1126,6 +1198,7 @@ impl MarioGame {
         }
     }
 
+    #[no_panic]
     fn draw_player(&self, screen: &mut impl Pico8) {
         let player = self
             .draw_frame
@@ -1163,56 +1236,49 @@ impl MarioGame {
         self.palette(screen, identity_palette());
     }
 
+    #[no_panic]
     fn hud(&self, screen: &mut impl Pico8) {
         self.palette(screen, identity_palette());
         text(screen, self.visible_character.name(), 12, 8, 7);
         text(screen, "world", 72, 8, 7);
         text(screen, "time", 100, 8, 7);
         let mut score = heapless::String::<16>::new();
-        write!(
-            score,
-            "{:06}",
+        score.put_u32_zero_padded(
             self.draw_frame
                 .as_ref()
                 .map_or(self.blocks.score, |frame| frame.score)
-                % 1_000_000
-        )
-        .unwrap();
+                % 1_000_000,
+            6,
+        );
         text(screen, &score, 12, 13, 7);
         let mut coins = heapless::String::<4>::new();
-        write!(
-            coins,
-            "{:02}",
-            self.draw_frame
-                .as_ref()
-                .map_or(self.blocks.coins, |frame| frame.coins)
-        )
-        .unwrap();
+        coins.put_u32_zero_padded(
+            u32::from(
+                self.draw_frame
+                    .as_ref()
+                    .map_or(self.blocks.coins, |frame| frame.coins),
+            ),
+            2,
+        );
         text(screen, &coins, 52, 13, 7);
         let mut world = heapless::String::<8>::new();
         if self.visible_level == 6 && self.minus {
-            world.push_str(" -1").unwrap();
+            world.put(" -1");
         } else {
-            write!(
-                world,
-                "{}-{}",
-                (self.visible_level + 3) / 4,
-                (self.visible_level - 1) % 4 + 1
-            )
-            .unwrap();
+            world
+                .put_u32(u32::from((self.visible_level + 3) / 4))
+                .put("-")
+                .put_u32(u32::from((self.visible_level - 1) % 4 + 1));
         }
         text(screen, &world, 76, 13, 7);
         if self.visible_scene == Scene::Level && self.map_number != 28 {
             let mut time = heapless::String::<8>::new();
-            write!(
-                time,
-                "{}",
+            time.put_u32(
                 self.draw_frame
                     .as_ref()
                     .map_or(self.timer, |frame| frame.timer)
-                    .div_ceil(256)
-            )
-            .unwrap();
+                    .div_ceil(256),
+            );
             text(screen, &time, 104, 13, 7);
         }
         self.palette(screen, self.terrain_palette());
@@ -1220,6 +1286,7 @@ impl MarioGame {
         self.palette(screen, identity_palette());
     }
 
+    #[no_panic]
     fn draw_actors(&self, screen: &mut impl Pico8, layer: i8) {
         let camera = self
             .draw_frame
@@ -1241,6 +1308,7 @@ impl MarioGame {
         self.palette(screen, identity_palette());
     }
 
+    #[no_panic]
     fn draw_actor(
         &self,
         screen: &mut impl Pico8,
@@ -1257,7 +1325,9 @@ impl MarioGame {
         }
         let mut palette = identity_palette();
         for (index, color) in actor.colors(kind).bytes().enumerate() {
-            palette[index + 1] = color & 15;
+            if let Some(entry) = palette.get_mut(index + 1) {
+                *entry = color & 15;
+            }
         }
         self.palette(screen, palette);
         if actor.id == 28 {
@@ -1278,7 +1348,12 @@ impl MarioGame {
             y -= 8;
         }
         if let Some([left, right]) = actor.upper_sprites() {
-            let sprites = [actor.sprite, actor.second_sprite().unwrap(), left, right];
+            let sprites = [
+                actor.sprite,
+                actor.second_sprite().unwrap_or(actor.sprite),
+                left,
+                right,
+            ];
             let base_y = y - if actor.flip_y() { 8 } else { 0 };
             for (index, sprite) in sprites.into_iter().enumerate() {
                 let column = index % 2;
@@ -1398,6 +1473,7 @@ impl MarioGame {
         }
     }
 
+    #[no_panic]
     fn terrain_palette(&self) -> [u8; 16] {
         const COLORS: [&str; 12] = [
             "142?8<",
@@ -1414,14 +1490,17 @@ impl MarioGame {
             "134;;89;",
         ];
         let mut palette = identity_palette();
-        for pair in COLORS[usize::from(
-            self.draw_frame
-                .as_ref()
-                .map_or(self.level.kind, |frame| frame.kind)
-                - 1,
-        )]
-        .as_bytes()
-        .chunks_exact(2)
+        for pair in COLORS
+            .get(usize::from(
+                self.draw_frame
+                    .as_ref()
+                    .map_or(self.level.kind, |frame| frame.kind)
+                    .wrapping_sub(1),
+            ))
+            .copied()
+            .unwrap_or("")
+            .as_bytes()
+            .chunks_exact(2)
         {
             palette[usize::from(pair[0] & 15)] = pair[1] & 15;
         }
@@ -1436,6 +1515,7 @@ impl MarioGame {
         palette
     }
 
+    #[no_panic]
     fn player_palette(&self, screen: &mut impl Pico8, character: Character) {
         let player = self
             .draw_frame
@@ -1467,11 +1547,14 @@ impl MarioGame {
         }
         let mut palette = identity_palette();
         for (index, color) in colors.bytes().enumerate() {
-            palette[index + 1] = color & 15;
+            if let Some(entry) = palette.get_mut(index + 1) {
+                *entry = color & 15;
+            }
         }
         self.palette(screen, palette);
     }
 
+    #[no_panic]
     fn palette(&self, screen: &mut impl Pico8, palette: [u8; 16]) {
         const NORMAL: [u8; 16] = [0, 3, 28, 27, 4, 5, 6, 7, 8, 9, 25, 26, 12, 22, 14, 15];
         const UNDERGROUND: [u8; 16] = [0, 3, 19, 27, 4, 5, 6, 7, 8, 9, 25, 11, 12, 22, 1, 15];
@@ -1481,17 +1564,19 @@ impl MarioGame {
             NORMAL
         };
         for (index, color) in palette.iter().enumerate() {
-            screen.pal(index as i32, i32::from(display[usize::from(*color)]));
+            screen.pal(index as i32, i32::from(display[usize::from(*color & 15)]));
         }
         screen.palt(0, false);
         screen.palt(12, true);
     }
 }
 
+#[no_panic]
 fn identity_palette() -> [u8; 16] {
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 }
 
+#[no_panic]
 fn demo_value(table: &[u8], frame: u32) -> u8 {
     let mut start = 0;
     let mut value = 0;
@@ -1505,6 +1590,7 @@ fn demo_value(table: &[u8], frame: u32) -> u8 {
     value
 }
 
+#[no_panic]
 fn text(screen: &mut impl Pico8, label: &str, x: i32, y: i32, color: i32) {
     for (index, character) in label.bytes().enumerate() {
         if character < 32 {
@@ -1524,6 +1610,7 @@ fn text(screen: &mut impl Pico8, label: &str, x: i32, y: i32, color: i32) {
 
 #[cfg(test)]
 mod tests {
+    use core::fmt::Write;
     extern crate std;
     use super::*;
     use crate::mario::level::Tile;
@@ -1534,11 +1621,10 @@ mod tests {
         game.set_buttons(0);
     }
 
-    fn render(game: &MarioGame) -> std::vec::Vec<u8> {
-        let mut pixels = std::vec![0; 128 * 128 * 2];
+    fn render(game: &MarioGame) -> std::vec::Vec<supren_render::PixelRow> {
+        let mut pixels = std::vec![[[0u8; 2]; 240]; 128];
         game.draw(ScreenTarget {
             buf: &mut pixels,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -1703,13 +1789,12 @@ mod tests {
         }
     }
 
-    fn render_strips(game: &MarioGame) -> std::vec::Vec<u8> {
+    fn render_strips(game: &MarioGame) -> std::vec::Vec<supren_render::PixelRow> {
         let mut strips = std::vec::Vec::new();
         for start in (0..128).step_by(16) {
-            let mut pixels = std::vec![0; 128 * 16 * 2];
+            let mut pixels = std::vec![[[0u8; 2]; 240]; 16];
             game.draw(ScreenTarget {
                 buf: &mut pixels,
-                stride_px: 128,
                 origin_x: 0,
                 origin_y: -start,
                 scale: 1,
@@ -2411,10 +2496,10 @@ mod tests {
             let y = if case == 8 { 101 * ONE } else { game.player.y };
             game.blocks.spawn(item, x, y).unwrap();
             if case == 8 {
-                game.blocks.actors.last_mut().unwrap().dy = -ONE;
+                game.blocks.actors.newest_mut().unwrap().dy = -ONE;
             }
             if case == 13 {
-                game.blocks.actors.last_mut().unwrap().dx = ONE / 2;
+                game.blocks.actors.newest_mut().unwrap().dx = ONE / 2;
             }
             if case == 9 || case == 10 {
                 game.blocks
@@ -2499,8 +2584,8 @@ mod tests {
                 for (index, color) in colors.bytes().enumerate() {
                     expected_palette[index + 1] = color & 15;
                 }
-                let mut actual_pixels = [0; 10];
-                let mut expected_pixels = [0; 10];
+                let mut actual_pixels = [[[0u8; 2]; 240]; 1];
+                let mut expected_pixels = [[[0u8; 2]; 240]; 1];
                 for (pixels, actual) in [(&mut actual_pixels, true), (&mut expected_pixels, false)]
                 {
                     let mut state = Pico8State::new();
@@ -2508,7 +2593,6 @@ mod tests {
                         &mut state,
                         ScreenTarget {
                             buf: pixels,
-                            stride_px: 5,
                             origin_x: 0,
                             origin_y: 0,
                             scale: 1,
@@ -2594,11 +2678,11 @@ mod tests {
             if case == 5 {
                 for x in [72, 112, 152] {
                     game.blocks.spawn(33, x * ONE, 30 * ONE).unwrap();
-                    let actor = game.blocks.actors.last_mut().unwrap();
+                    let actor = game.blocks.actors.newest_mut().unwrap();
                     actor.dx = 0;
                     actor.dy = 0;
                 }
-                game.blocks.actors.regular_mut(0).set_countdown(1);
+                game.blocks.actors.regular_mut(0).unwrap().set_countdown(1);
                 game.blocks.fireball_count = 3;
             } else if case == 7 {
                 game.blocks.spawn(19, 24 * ONE, 88 * ONE).unwrap();
@@ -2610,18 +2694,18 @@ mod tests {
                 game.blocks
                     .spawn(33, if case == 8 { 77 * ONE } else { 85 * ONE }, 90 * ONE)
                     .unwrap();
-                let actor = game.blocks.actors.last_mut().unwrap();
+                let actor = game.blocks.actors.newest_mut().unwrap();
                 actor.dx = if case == 8 { 2 * ONE } else { -2 * ONE };
                 actor.dy = 0;
             } else if case == 10 {
                 game.blocks.spawn(33, 72 * ONE, 30 * ONE).unwrap();
-                let actor = game.blocks.actors.last_mut().unwrap();
+                let actor = game.blocks.actors.newest_mut().unwrap();
                 actor.dx = 0;
                 actor.dy = 0;
                 actor.set_countdown(1);
             } else if case == 11 {
                 game.blocks.spawn(33, 250 * ONE, 40 * ONE).unwrap();
-                let actor = game.blocks.actors.last_mut().unwrap();
+                let actor = game.blocks.actors.newest_mut().unwrap();
                 actor.dx = 2 * ONE;
                 actor.dy = 0;
             }
@@ -2815,7 +2899,7 @@ mod tests {
         assert_eq!(walking, render_strips(&game));
         let enemy = game.blocks.actors.at(0);
         game.blocks.spawn(33, enemy.x, enemy.y).unwrap();
-        let fireball = game.blocks.actors.last_mut().unwrap();
+        let fireball = game.blocks.actors.newest_mut().unwrap();
         fireball.dx = 0;
         fireball.dy = 0;
         let count = game.blocks.begin_frame();
@@ -2857,7 +2941,7 @@ mod tests {
         game.player = Player::new(72, 72);
         game.player.y = 130 * ONE;
         game.blocks.spawn(28, 120 * ONE, 104 * ONE).unwrap();
-        let scale = game.blocks.actors.regular_mut(0);
+        let scale = game.blocks.actors.regular_mut(0).unwrap();
         scale.set_center_x(72 * ONE);
         scale.set_origin_y(56 * ONE);
         scale.set_xv(6);
@@ -2897,12 +2981,12 @@ mod tests {
             game.blocks.quest = case == 3;
             game.blocks.spawn(id, 72 * ONE, 80 * ONE).unwrap();
             if id == 28 {
-                let first = game.blocks.actors.regular_mut(0);
+                let first = game.blocks.actors.regular_mut(0).unwrap();
                 first.set_center_x(72 * ONE);
                 first.set_origin_y(56 * ONE);
                 first.set_xv(6);
                 game.blocks.spawn(28, 120 * ONE, 104 * ONE).unwrap();
-                let second = game.blocks.actors.regular_mut(1);
+                let second = game.blocks.actors.regular_mut(1).unwrap();
                 second.set_center_x(72 * ONE);
                 second.set_origin_y(56 * ONE);
                 second.set_xv(6);
@@ -3986,7 +4070,7 @@ mod tests {
                 game.blocks
                     .spawn(enemy_id, 72 * ONE, 185 * ONE / 2)
                     .unwrap();
-                game.blocks.actors.regular_mut(0).age = if case == 5 { 0 } else { 3 };
+                game.blocks.actors.regular_mut(0).unwrap().age = if case == 5 { 0 } else { 3 };
                 match case {
                     0 | 7 => {
                         game.player.y = 87 * ONE;
@@ -4001,13 +4085,13 @@ mod tests {
                         game.player.dy = ONE;
                     }
                     8 => {
-                        game.blocks.actors.regular_mut(0).x = 291 * ONE / 4;
+                        game.blocks.actors.regular_mut(0).unwrap().x = 291 * ONE / 4;
                         game.player.y = 87 * ONE;
                         game.player.dy = ONE;
                     }
                     9 => {
                         game.blocks.spawn(19, 72 * ONE, 88 * ONE).unwrap();
-                        let a = game.blocks.actors.last_mut().unwrap();
+                        let a = game.blocks.actors.newest_mut().unwrap();
                         a.set_flags(128 << 3);
                         a.set_countdown(-1);
                         a.set_gravity(0);
@@ -4016,7 +4100,7 @@ mod tests {
                     10 => {
                         game.blocks.actors.clear();
                         game.blocks.spawn(20, 72 * ONE, 185 * ONE / 2).unwrap();
-                        let a = game.blocks.actors.last_mut().unwrap();
+                        let a = game.blocks.actors.newest_mut().unwrap();
                         a.set_flags(128 << 3);
                         a.set_countdown(-1);
                         a.set_gravity(0);
@@ -4024,7 +4108,7 @@ mod tests {
                         game.blocks
                             .spawn(enemy_id, 72 * ONE, 185 * ONE / 2)
                             .unwrap();
-                        game.blocks.actors.last_mut().unwrap().age = 3;
+                        game.blocks.actors.newest_mut().unwrap().age = 3;
                     }
                     14 => {
                         game.player.hit_timer = 1;
@@ -4037,13 +4121,13 @@ mod tests {
                         }
                     }
                     17 => {
-                        game.blocks.actors.regular_mut(0).x = 157 * ONE / 2;
+                        game.blocks.actors.regular_mut(0).unwrap().x = 157 * ONE / 2;
                     }
                     18 => {
-                        game.blocks.actors.regular_mut(0).x = 157 * ONE / 2 - 1;
+                        game.blocks.actors.regular_mut(0).unwrap().x = 157 * ONE / 2 - 1;
                     }
                     19 => {
-                        game.blocks.actors.regular_mut(0).age = 2;
+                        game.blocks.actors.regular_mut(0).unwrap().age = 2;
                     }
                     20 | 22 => {
                         if case == 22 {
@@ -4053,12 +4137,12 @@ mod tests {
                         game.blocks
                             .spawn(enemy_id, 72 * ONE, 185 * ONE / 2)
                             .unwrap();
-                        game.blocks.actors.last_mut().unwrap().age = 3;
+                        game.blocks.actors.newest_mut().unwrap().age = 3;
                     }
                     21 => {
                         game.blocks.actors.clear();
                         game.blocks.spawn(19, 72 * ONE, 185 * ONE / 2).unwrap();
-                        let a = game.blocks.actors.last_mut().unwrap();
+                        let a = game.blocks.actors.newest_mut().unwrap();
                         a.set_flags(128 << 3);
                         a.set_countdown(-1);
                         a.set_gravity(0);
@@ -4066,13 +4150,14 @@ mod tests {
                         game.blocks
                             .spawn(enemy_id, 72 * ONE, 185 * ONE / 2)
                             .unwrap();
-                        game.blocks.actors.last_mut().unwrap().age = 3;
+                        game.blocks.actors.newest_mut().unwrap().age = 3;
                     }
                     23 => {
                         game.player.dy = -ONE;
                     }
                     24..=27 => {
-                        game.blocks.actors.regular_mut(0).dx = if case < 26 { 0 } else { 2 * ONE };
+                        game.blocks.actors.regular_mut(0).unwrap().dx =
+                            if case < 26 { 0 } else { 2 * ONE };
                         if case % 2 == 1 {
                             game.player.y = 87 * ONE;
                             game.player.dy = ONE;
@@ -4081,7 +4166,7 @@ mod tests {
                     28 | 29 => {
                         game.blocks.actors.clear();
                         game.blocks.spawn(12, 72 * ONE, 185 * ONE / 2).unwrap();
-                        game.blocks.actors.regular_mut(0).age = 3;
+                        game.blocks.actors.regular_mut(0).unwrap().age = 3;
                         game.selected_level = 2;
                         if case == 29 {
                             game.blocks.star_timer = 20;

@@ -15,13 +15,15 @@ use crate::pico8::{
     Pico8,
     renderer::{Pico8Screen, Pico8State, ScreenTarget},
 };
+use crate::text_ext::PutField as _;
 use crate::{
     input::GameControls,
     plugin::{
         GameAudioEvent, GameData, GamePlugin, GameRequest, SaveUiMode, SessionContext, StripBuf,
     },
 };
-use core::fmt::Write;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 pub struct MarioLive {
     game: MarioGame,
@@ -60,15 +62,13 @@ mod tests {
         live: &mut MarioLive,
         data: &GameData<MarioLive>,
         height: usize,
-    ) -> std::vec::Vec<u8> {
-        let mut pixels = std::vec![0; 128 * 128 * 2];
+    ) -> std::vec::Vec<supren_render::PixelRow> {
+        let mut pixels = std::vec![[[0u8; 2]; 240]; 128];
         for start in (0..128).step_by(height) {
             let end = (start + height).min(128);
             live.draw_raw(
                 StripBuf {
-                    dst: &mut pixels[start * 256..end * 256],
-                    stride_px: 128,
-                    strip_height: end - start,
+                    rows: &mut pixels[start..end],
                     window_y0: start as i32,
                     display_w: 128,
                     display_h: 128,
@@ -331,12 +331,10 @@ mod tests {
     fn title_menu_preserves_source_background_logo_and_font() {
         let data = GameData::<MarioLive>::default();
         let mut live = in_place(0);
-        let mut original = std::vec![0; 128 * 128 * 2];
+        let mut original = std::vec![[[0u8; 2]; 240]; 128];
         live.game.draw(crate::pico8::renderer::strip_screen_target(
             StripBuf {
-                dst: &mut original,
-                stride_px: 128,
-                strip_height: 128,
+                rows: &mut original,
                 window_y0: 0,
                 display_w: 128,
                 display_h: 128,
@@ -361,10 +359,8 @@ mod tests {
                     {
                         continue;
                     }
-                    let pixel = (y * 128 + x) * 2;
                     assert_eq!(
-                        menu[pixel..pixel + 2],
-                        original[pixel..pixel + 2],
+                        menu[y][x], original[y][x],
                         "background pixel ({x}, {y}), selection {selection}"
                     );
                 }
@@ -502,9 +498,14 @@ impl GamePlugin for MarioLive {
     type Scores = ();
     type Save = MarioSaveSlots;
 
+    #[no_panic]
     fn new_session(ctx: SessionContext, _: &GameData<Self>) -> Self {
+        let mut game = core::mem::MaybeUninit::<MarioGame>::uninit();
+        // SAFETY: constructor initializes every field even if bundled map fails to decode.
+        let loaded = unsafe { MarioGame::init_in_place(game.as_mut_ptr(), ctx.now_ms, 0) };
+        debug_assert!(loaded.is_ok(), "verified Mario map");
         Self {
-            game: MarioGame::new(ctx.now_ms, 0).expect("verified Mario map"),
+            game: unsafe { game.assume_init() },
             paused: false,
             pause_selection: 0,
             save_ui: None,
@@ -513,10 +514,15 @@ impl GamePlugin for MarioLive {
         }
     }
 
+    #[no_panic]
     unsafe fn init_session(destination: *mut Self, ctx: SessionContext, _: &GameData<Self>) {
         unsafe {
-            MarioGame::init_in_place(core::ptr::addr_of_mut!((*destination).game), ctx.now_ms, 0)
-                .expect("verified Mario map");
+            let loaded = MarioGame::init_in_place(
+                core::ptr::addr_of_mut!((*destination).game),
+                ctx.now_ms,
+                0,
+            );
+            debug_assert!(loaded.is_ok(), "verified Mario map");
             core::ptr::addr_of_mut!((*destination).paused).write(false);
             core::ptr::addr_of_mut!((*destination).pause_selection).write(0);
             core::ptr::addr_of_mut!((*destination).save_ui).write(None);
@@ -525,6 +531,7 @@ impl GamePlugin for MarioLive {
         }
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         controls: &GameControls,
@@ -549,19 +556,21 @@ impl GamePlugin for MarioLive {
                 SlotAction::Confirm => match mode {
                     SaveUiMode::Save => {
                         if let Some(checkpoint) = self.game.checkpoint() {
-                            data.save.slots[self.pause_selection] = Some(checkpoint);
-                            data.mark_save_dirty();
+                            if let Some(slot) = data.save.slots.get_mut(self.pause_selection) {
+                                *slot = Some(checkpoint);
+                                data.mark_save_dirty();
+                            }
                             self.save_ui = None;
                             self.pause_selection = 1;
                             self.save_notice = true;
                         }
                     }
                     SaveUiMode::Load => {
-                        if let Some(checkpoint) = data.save.slots[self.pause_selection] {
+                        if let Some(&Some(checkpoint)) = data.save.slots.get(self.pause_selection) {
                             if self.game.load_checkpoint(checkpoint, controls.now_ms) {
                                 self.audio.clear();
                                 for &command in &self.game.blocks.audio_commands {
-                                    self.audio.push(command.pack()).expect("Mario level audio");
+                                    let _ = self.audio.push(command.pack());
                                 }
                                 self.save_ui = None;
                                 self.paused = false;
@@ -601,7 +610,7 @@ impl GamePlugin for MarioLive {
                         self.game.synchronize_clock(controls.now_ms);
                     }
                     3 => return (true, GameRequest::Quit),
-                    _ => unreachable!(),
+                    _ => return (false, GameRequest::None),
                 }
                 return (true, GameRequest::None);
             }
@@ -656,27 +665,30 @@ impl GamePlugin for MarioLive {
         (false, GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, now_ms: u64, _: &mut GameData<Self>) -> GameRequest {
         if self.is_frozen() {
             self.game.synchronize_clock(now_ms);
         } else {
-            self.game
-                .tick_with_audio(now_ms, |command| {
-                    self.audio
-                        .push(command.pack())
-                        .expect("drain Mario audio after each host update");
-                })
-                .expect("verified Mario simulation bounds");
+            // The audio buffer is sized for the four-frame catch-up cap.
+            let ticked = self.game.tick_with_audio(now_ms, |command| {
+                let pushed = self.audio.push(command.pack());
+                debug_assert!(pushed.is_ok(), "drain Mario audio after each host update");
+            });
+            debug_assert!(ticked.is_ok(), "verified Mario simulation bounds");
         }
         GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         self.paused || self.save_ui.is_some()
     }
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.frame()
     }
+    #[no_panic]
     fn visual_key(&self, _: u64) -> u64 {
         u64::from(self.game.frame())
             | (u64::from(self.paused) << 32)
@@ -685,6 +697,7 @@ impl GamePlugin for MarioLive {
             | (u64::from(self.save_ui.is_some()) << 36)
             | (u64::from(self.save_ui == Some(SaveUiMode::Load)) << 37)
     }
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         if self.audio.is_empty() {
             None
@@ -692,6 +705,7 @@ impl GamePlugin for MarioLive {
             Some(GameAudioEvent::Mario(Command::unpack(self.audio.remove(0))))
         }
     }
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -699,6 +713,7 @@ impl GamePlugin for MarioLive {
             (geo.origin_y + geo.scaled_h).min(display_h),
         ))
     }
+    #[no_panic]
     fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
         let target = crate::pico8::renderer::strip_screen_target(
             buf,
@@ -707,7 +722,6 @@ impl GamePlugin for MarioLive {
         self.game.draw_with_title_menu(
             ScreenTarget {
                 buf: &mut *target.buf,
-                stride_px: target.stride_px,
                 origin_x: target.origin_x,
                 origin_y: target.origin_y,
                 scale: target.scale,
@@ -736,18 +750,18 @@ impl GamePlugin for MarioLive {
                     let y = 48 + index as i32 * 14;
                     let mut label = heapless::String::<32>::new();
                     if let Some(checkpoint) = slot.filter(|checkpoint| checkpoint.is_valid()) {
-                        write!(
-                            label,
-                            "{}: {}-{} L{} C{}",
-                            index + 1,
-                            (checkpoint.level + 3) / 4,
-                            (checkpoint.level - 1) % 4 + 1,
-                            checkpoint.lives,
-                            checkpoint.coins
-                        )
-                        .unwrap();
+                        label
+                            .field(index + 1)
+                            .put(": ")
+                            .field((checkpoint.level + 3) / 4)
+                            .put("-")
+                            .field((checkpoint.level - 1) % 4 + 1)
+                            .put(" L")
+                            .field(checkpoint.lives)
+                            .put(" C")
+                            .field(checkpoint.coins);
                     } else {
-                        write!(label, "{}: EMPTY", index + 1).unwrap();
+                        label.field(index + 1).put(": EMPTY");
                     }
                     if index == self.pause_selection {
                         screen.print(">", 26, y, 10);

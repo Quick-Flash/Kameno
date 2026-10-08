@@ -13,6 +13,7 @@
 //!
 //! ardynia:src/entityTypes.h ardynia:src/entityExpressions.h
 
+use supren_no_panic::no_panic;
 pub type EntityType = u8;
 
 // Max of 32 entity type ids, and max of 8 misc-flag values per room.
@@ -94,6 +95,7 @@ pub const VERTICAL: u8 = 1;
 /// at most 128×64, so this covers the full room.
 ///
 /// ardynia:src/entityExpressions.h:4 xy
+#[no_panic]
 pub const fn xy(x: u8, y: u8) -> u8 {
     ((x / 8) << 4) | (y / 4)
 }
@@ -102,6 +104,7 @@ pub const fn xy(x: u8, y: u8) -> u8 {
 /// bits) into one byte — the first byte of every entity-def pair.
 ///
 /// ardynia:src/entityExpressions.h:8 miscAndEntityType
+#[no_panic]
 pub const fn misc_and_entity_type(misc: u8, entity_type: EntityType) -> u8 {
     (misc << 5) | entity_type
 }

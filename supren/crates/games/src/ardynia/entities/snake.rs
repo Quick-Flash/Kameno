@@ -7,6 +7,7 @@
 use crate::ardynia::entity::{self, Entity, MIRROR_HORIZONTAL};
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::map::{TileDef, TileRoom};
+use supren_no_panic::no_panic;
 
 /// `duration` reused as a 2-state mode flag (file-scope `enum
 /// SnakeMode` in the original): `Leisure` ambles back and forth until
@@ -24,6 +25,7 @@ const PURSUE_VELOCITY: i8 = 3;
 const SNAKE_MIRRORS: [u8; 4] = [MIRROR_HORIZONTAL, 0, 0, 0];
 
 /// ardynia:src/entities/snake.cpp:21 Snake::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity, frame: u8, tile_room: &TileRoom) -> EntityType {
     if !frame.is_multiple_of(4) {
         return entity_types::UNSET;

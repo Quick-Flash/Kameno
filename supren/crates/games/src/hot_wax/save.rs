@@ -11,6 +11,7 @@
 //! value = real score × 65536), not as plain integers, to keep that
 //! display code byte-for-byte faithful.
 
+use supren_no_panic::no_panic;
 #[derive(
     Clone,
     Copy,
@@ -31,6 +32,7 @@ pub struct HotWaxSave {
 
 impl HotWaxSave {
     /// `dget(diff)` — `diff` is 1..=3, matching the source's `DIFF` global.
+    #[no_panic]
     pub fn get(&self, diff: i32) -> i32 {
         self.high_scores
             .get((diff - 1) as usize)
@@ -39,6 +41,7 @@ impl HotWaxSave {
     }
 
     /// `dset(diff, score)`.
+    #[no_panic]
     pub fn set(&mut self, diff: i32, score: i32) {
         if let Some(slot) = self.high_scores.get_mut((diff - 1) as usize) {
             *slot = score;

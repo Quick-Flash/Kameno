@@ -29,6 +29,7 @@
 
 /// Sprite bank 0 (ids 0-255) — the map tileset + most mob sprites.
 /// 256 × 32 bytes (8×8 px, 4bpp, per-sprite blocks — see module doc).
+use supren_no_panic::no_panic;
 pub static TILES_DATA: &[u8; 8192] = include_bytes!("data/tiles.bin");
 
 /// Sprite bank 1 (ids 256-511) — bosses, splash art, HUD elements.
@@ -102,6 +103,7 @@ pub const PALETTE_RGB888: [(u8, u8, u8); 16] = [
 /// single array read. Same "precompute once instead of every frame"
 /// idea as `Tic80State::palette_rgb565`, just applied to the other
 /// per-pixel hot path.
+#[no_panic]
 const fn unpack_bank(packed: &[u8; 8192]) -> [u8; 16384] {
     let mut out = [0u8; 16384];
     let mut i = 0;
@@ -121,8 +123,9 @@ pub static SPRITES_UNPACKED: [u8; 16384] = unpack_bank(SPRITES_DATA);
 /// either way — bank 1's ids 256-511 map to local 0-255 by subtracting
 /// 256 first). `x`/`y` in 0..8. Returns a palette index 0-15.
 #[inline]
+#[no_panic]
 pub fn sprite_pixel(bank: &[u8; 16384], sprite_id: usize, x: usize, y: usize) -> u8 {
-    bank[sprite_id * 64 + y * 8 + x]
+    bank.get(sprite_id * 64 + y * 8 + x).copied().unwrap_or(0)
 }
 
 /// `mget(x, y)` — the tile (bank-0 sprite id) at map cell `(x, y)`.
@@ -130,6 +133,7 @@ pub fn sprite_pixel(bank: &[u8; 16384], sprite_id: usize, x: usize, y: usize) ->
 /// (`balmung.lua`'s `savelocs`-building scan at boot relies on exactly
 /// this: it scans `i` up to 249, 10 columns past the real 240-wide map).
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> u8 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -169,6 +173,7 @@ pub const GRASS: &[u8] = &[3, 6, 11, 54, 120];
 /// often, across every active mob, adds up. Same "precompute once
 /// instead of every frame" idea as `ANIM_TILE_LUT`/`TILES_UNPACKED`,
 /// turning each check into a single array read.
+#[no_panic]
 const fn build_membership_lut(ids: &[u8]) -> [bool; 256] {
     let mut lut = [false; 256];
     let mut i = 0;
@@ -184,18 +189,22 @@ static WATER_LUT: [bool; 256] = build_membership_lut(WATER);
 static GRASS_LUT: [bool; 256] = build_membership_lut(GRASS);
 
 #[inline]
+#[no_panic]
 pub fn is_solid(tile: u8) -> bool {
     SOLID_LUT[tile as usize]
 }
 #[inline]
+#[no_panic]
 pub fn is_climb(tile: u8) -> bool {
     CLIMB_LUT[tile as usize]
 }
 #[inline]
+#[no_panic]
 pub fn is_water(tile: u8) -> bool {
     WATER_LUT[tile as usize]
 }
 #[inline]
+#[no_panic]
 pub fn is_grass(tile: u8) -> bool {
     GRASS_LUT[tile as usize]
 }
@@ -215,6 +224,7 @@ pub const ANIM_TILES: &[(u8, u8)] = &[(14, 2), (30, 2), (46, 2), (137, 4)];
 /// that aren't animated at all — this turns that into a single array
 /// read, same "precompute once instead of every frame" idea as
 /// `TILES_UNPACKED`/`palette_rgb565`.
+#[no_panic]
 const fn build_anim_tile_lut() -> [u8; 256] {
     let mut lut = [0xFFu8; 256];
     let mut group = 0;
@@ -249,6 +259,7 @@ pub static ANIM_TILE_LUT: [u8; 256] = build_anim_tile_lut();
 /// `draw_game`'s own doc comment for the full reasoning and why this
 /// is provably pixel-identical to the old always-`cls`-first
 /// behavior).
+#[no_panic]
 const fn build_tile_opaque_lut() -> [bool; 256] {
     let mut opaque = [true; 256];
     let mut sprite_id = 0;

@@ -35,6 +35,7 @@
 /// left pixel). `Pico8Screen::with_raw_cart_gfx` converts this convention at
 /// draw time because shared renderer assets use high-nibble-left packing.
 /// Sprites 0-127 (16 per row, 8 rows).
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 4096] = include_bytes!("data/gfx.bin");
 
 /// Per-tile flags, indexed by sprite index (0..127). Bit 0 = solid
@@ -87,6 +88,7 @@ pub const TILE_ENDING_CUTSCENE: u8 = 63;
 /// `maps.lua`'s `is_top_layer(map_spr) = map_spr >= 103 and map_spr <= 107`
 /// — decorative tiles drawn as gameobjects on top of the background fill,
 /// same as any `map_map`-keyed tile, but without a spawn function.
+#[no_panic]
 pub fn is_top_layer(map_spr: u8) -> bool {
     (103..=107).contains(&map_spr)
 }
@@ -94,6 +96,7 @@ pub fn is_top_layer(map_spr: u8) -> bool {
 /// `maps.lua`'s `pre_read_map`: the background-fill tile a special/cached
 /// cell gets overwritten with depends on which horizontal third of the
 /// world it's in (`x` is an absolute tile column, 0..127).
+#[no_panic]
 pub fn background_fill_tile(x: usize) -> u8 {
     if (48..=80).contains(&x) {
         114
@@ -109,6 +112,7 @@ pub fn background_fill_tile(x: usize) -> u8 {
 /// Read a single pixel from the sprite sheet. Returns a color index 0-15.
 /// Out-of-range coordinates return 0.
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     if x >= GFX_W || y >= GFX_H {
         return 0;
@@ -121,12 +125,14 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
 
 /// Full flag byte for a sprite slot. Out-of-range returns 0.
 #[inline]
+#[no_panic]
 pub fn fget_raw(sprite: u8) -> u8 {
     TILE_FLAGS.get(sprite as usize).copied().unwrap_or(0)
 }
 
 /// Whether bit `flag` is set on `sprite`'s flags.
 #[inline]
+#[no_panic]
 pub fn fget_bit(sprite: u8, flag: u8) -> bool {
     (fget_raw(sprite) >> flag) & 1 != 0
 }
@@ -135,6 +141,7 @@ pub fn fget_bit(sprite: u8, flag: u8) -> bool {
 
 /// Tile index at absolute map cell `(x, y)`. Out-of-bounds returns 0.
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> u8 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -148,6 +155,7 @@ pub fn mget(x: i32, y: i32) -> u8 {
 /// (map_x % 16) * 8 + 4 = index" — a fixed one-shot line per distinct x
 /// column an NPC tile can occupy; several physical NPC tiles across
 /// different rooms can share the same column and line.
+#[no_panic]
 pub fn npc_dialogue(x: i32) -> Option<&'static str> {
     Some(match x {
         20 => "insects form a community\nbeneath the noble mushrooms.",

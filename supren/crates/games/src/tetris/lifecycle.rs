@@ -17,7 +17,9 @@ use crate::scores::{HighScores, ScoreEntry, SprintEntry, SprintScores};
 use crate::tetris::options::TetrisOptions;
 use crate::tetris::plugin::TetrisSessionOptions;
 use crate::tetris::session::{GameMode, TetrisSession};
+use crate::text_ext::PutField as _;
 use crate::ui::MenuNav;
+use supren_no_panic::no_panic;
 
 use super::menu as tetris_menu;
 use super::options::ITEM_COUNT as OPT_COUNT;
@@ -72,12 +74,14 @@ pub struct TetrisPersisted {
 }
 
 impl Default for TetrisPersisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl TetrisPersisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             options: Persisted::new(),
@@ -88,26 +92,32 @@ impl TetrisPersisted {
         }
     }
 
+    #[no_panic]
     pub fn set_options(&mut self, opts: TetrisOptions) {
         self.options.val = opts;
     }
 
+    #[no_panic]
     pub fn set_marathon_scores(&mut self, scores: HighScores) {
         self.marathon_scores = scores;
     }
 
+    #[no_panic]
     pub fn set_sprint_scores(&mut self, scores: SprintScores) {
         self.sprint_scores = scores;
     }
 
+    #[no_panic]
     pub fn take_pending_options(&mut self) -> Option<TetrisOptions> {
         self.options.take_pending()
     }
 
+    #[no_panic]
     pub fn take_pending_marathon_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.pending_marathon_score.take()
     }
 
+    #[no_panic]
     pub fn take_pending_sprint_score(&mut self) -> Option<(SprintEntry, bool)> {
         self.pending_sprint_score.take()
     }
@@ -164,12 +174,14 @@ struct TetrisStripSnapshot {
 }
 
 impl Default for TetrisLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl TetrisLive {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             page: Page::Menu,
@@ -193,10 +205,12 @@ impl TetrisLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match self.page {
             Page::Play => self
@@ -207,6 +221,7 @@ impl TetrisLive {
         }
     }
 
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
     }
@@ -215,6 +230,7 @@ impl TetrisLive {
     /// rows outside this band; renderer still produces complete pixels inside
     /// it. Piece-only movement uses old/new piece and ghost bounds. Structural
     /// changes remain conservative.
+    #[no_panic]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         const BOARD_Y: i32 = 46;
         const CELL: i32 = 13;
@@ -282,6 +298,7 @@ impl TetrisLive {
 
     // ── Input ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> UpdateOutput {
         self.last_now_ms = c.now_ms;
         let request = match self.page {
@@ -298,6 +315,7 @@ impl TetrisLive {
         }
     }
 
+    #[no_panic]
     fn input_menu(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
         self.menu_nav.step(c, tetris_menu::ITEM_COUNT);
         if c.confirm_pressed() {
@@ -331,6 +349,7 @@ impl TetrisLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_options(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> HostRequest {
         if crate::ui::controls::edit_options(
             c,
@@ -345,6 +364,7 @@ impl TetrisLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls) -> HostRequest {
         if self.is_frozen() {
             if c.confirm_pressed() || c.cancel_pressed() {
@@ -363,6 +383,7 @@ impl TetrisLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls, p: &TetrisPersisted) -> HostRequest {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
@@ -377,6 +398,7 @@ impl TetrisLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_scores(&mut self, c: &GameControls) -> HostRequest {
         if c.up == ButtonAction::Pressed
             || c.down == ButtonAction::Pressed
@@ -390,6 +412,7 @@ impl TetrisLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_initials(&mut self, c: &GameControls, p: &mut TetrisPersisted) -> HostRequest {
         if crate::ui::controls::edit_initials(c, &mut self.initials, &mut self.initials_cursor) {
             if let Some(pending) = self.pending_initials.take() {
@@ -419,6 +442,7 @@ impl TetrisLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64, p: &mut TetrisPersisted) {
         self.last_now_ms = now_ms;
         if self.page != Page::Play {
@@ -469,6 +493,7 @@ impl TetrisLive {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
+    #[no_panic]
     fn start_game(&mut self, now_ms: u64, p: &TetrisPersisted) {
         let ctx = SessionContext {
             now_ms,
@@ -488,6 +513,7 @@ impl TetrisLive {
 
     /// Navigate away from the frozen gameplay screen — either to initials
     /// entry (if the result placed) or straight to scores.
+    #[no_panic]
     fn advance_after_game_over(&mut self) {
         self.game_over_at_ms = None;
         if self.pending_initials.is_some() {
@@ -521,6 +547,7 @@ mod render_impl {
     const LOGO_Y: i32 = 16;
 
     impl TetrisLive {
+        #[no_panic]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -586,8 +613,7 @@ mod render_impl {
                     let mut value: heapless::String<16> = heapless::String::new();
                     match &self.pending_initials {
                         Some(PendingResult::Marathon(entry)) => {
-                            use core::fmt::Write;
-                            let _ = write!(value, "{}", entry.score);
+                            value.field(entry.score);
                         }
                         Some(PendingResult::Sprint { time_ms, .. }) => {
                             use crate::ui::game_theme::fmt_time;
@@ -629,6 +655,7 @@ impl crate::plugin::GamePlugin for TetrisLive {
     type Scores = TetrisScores;
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         _ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -636,6 +663,7 @@ impl crate::plugin::GamePlugin for TetrisLive {
         TetrisLive::new()
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -671,6 +699,7 @@ impl crate::plugin::GamePlugin for TetrisLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -691,22 +720,27 @@ impl crate::plugin::GamePlugin for TetrisLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         TetrisLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         TetrisLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.as_ref().map_or(0, |g| g.stamp())
     }
 
+    #[no_panic]
     fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
         TetrisLive::strip_dirty_regions(self)
     }
 
+    #[no_panic]
     fn draw<D>(
         &mut self,
         target: &mut D,

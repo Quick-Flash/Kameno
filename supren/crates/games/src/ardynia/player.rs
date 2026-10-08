@@ -18,6 +18,7 @@ use super::game::{ChestState, Game, RoomType};
 use super::state::ArdyniaSaveData;
 use crate::input::ButtonAction;
 use crate::input::GameControls;
+use supren_no_panic::no_panic;
 
 pub const MAX_PLAYER_ENTITIES: usize = 2;
 pub const MAX_BOMB_COUNT: u8 = 6;
@@ -49,6 +50,7 @@ pub struct Player {
 
 impl Player {
     /// ardynia:src/entities/player.h:32 Player(px, py, game)
+    #[no_panic]
     pub fn new(px: i16, py: i8) -> Self {
         let mut entity = Entity {
             kind: entity_types::PLAYER,
@@ -73,6 +75,7 @@ impl Player {
     }
 
     /// ardynia:src/entities/player.cpp:17 Player::reset
+    #[no_panic]
     pub fn reset(&mut self, save: &ArdyniaSaveData) {
         self.entity.move_to(
             WIDTH / 2 - self.entity.width as i16,
@@ -99,6 +102,7 @@ impl Player {
     }
 
     /// ardynia:src/entities/player.cpp:38 Player::useSword
+    #[no_panic]
     pub fn use_sword(&mut self, save: &ArdyniaSaveData) {
         if save.has_sword == 0 || self.entities[0].kind != entity_types::UNSET {
             return;
@@ -108,6 +112,7 @@ impl Player {
     }
 
     /// ardynia:src/entities/player.cpp:47 Player::bButtonAction
+    #[no_panic]
     pub fn b_button_action(&mut self) {
         if self.entities[1].kind != entity_types::UNSET
             || self.b_button_entity_type == entity_types::UNSET
@@ -143,6 +148,7 @@ impl Player {
     /// Button mapping: d-pad movement uses `raw` (held-down) state;
     /// sword (`a`) and B-item (`b`) use edge-triggered `Pressed`.
     /// The session remaps physical Supren buttons before calling.
+    #[no_panic]
     pub fn update(&mut self, controls: &GameControls, save: &ArdyniaSaveData) -> EntityType {
         if self.entity.took_damage_count > 0 {
             self.entity.took_damage_count -= 1;
@@ -196,11 +202,15 @@ impl Player {
     /// the player) — dropped, not just unused.
     ///
     /// ardynia:src/entities/player.cpp:174 Player::onCollide
+    #[no_panic]
     pub fn on_collide(
         game: &mut Game,
         other_index: usize,
         save: &mut ArdyniaSaveData,
     ) -> EntityType {
+        if other_index >= game.entities.len() {
+            return entity_types::UNSET;
+        }
         if game.entities[other_index].kind == entity_types::CHEST {
             game.player.entity.undo_move();
             Self::receive_item_from_chest(game, other_index, save);
@@ -234,7 +244,9 @@ impl Player {
 
         if game.entities[other_index].kind == entity_types::KEY {
             game.entities[other_index].kind = entity_types::UNSET;
-            save.num_keys[save.current_dungeon as usize] += 1;
+            if let Some(keys) = save.num_keys.get_mut(save.current_dungeon as usize) {
+                *keys += 1;
+            }
             game.set_current_room_triggered(save);
             game.player.audio.play(super::audio::Effect::SuccessJingle);
         }
@@ -243,6 +255,7 @@ impl Player {
     }
 
     /// ardynia:src/entities/player.cpp:220 Player::receiveItemFromChest
+    #[no_panic]
     fn receive_item_from_chest(game: &mut Game, chest_index: usize, save: &mut ArdyniaSaveData) {
         let chest = game.entities[chest_index];
 
@@ -306,12 +319,16 @@ impl Player {
             }
 
             if received_item == entity_types::KEY {
-                save.num_keys[save.current_dungeon as usize] += 1;
+                if let Some(keys) = save.num_keys.get_mut(save.current_dungeon as usize) {
+                    *keys += 1;
+                }
                 // toast(gotKey) — deferred.
             }
 
             if received_item == entity_types::BOSS_KEY {
-                save.boss_keys[save.current_dungeon as usize] += 1;
+                if let Some(keys) = save.boss_keys.get_mut(save.current_dungeon as usize) {
+                    *keys += 1;
+                }
                 // toast(gotBossKey) — deferred.
             }
 

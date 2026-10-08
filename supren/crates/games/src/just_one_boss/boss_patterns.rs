@@ -14,6 +14,7 @@ use super::JustOneBossGame;
 use super::boss::{bd_mut, bd_ref, boss_hand_indices};
 use super::entity::{Easing, Entity, EntityIdx, EntityKind, ScreenData};
 use super::promise::{Action, ActionResult, EntityMethod, PromiseIdx, ReflectionAttack};
+use supren_no_panic::no_panic;
 
 // ── Action Dispatch ─────────────────────────────────────────────────────
 
@@ -21,6 +22,7 @@ use super::promise::{Action, ActionResult, EntityMethod, PromiseIdx, ReflectionA
 /// promise that has started but not yet been given a result.
 ///
 /// Returns the ActionResult to feed back into the promise pool.
+#[no_panic]
 pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResult {
     match action {
         Action::Noop => ActionResult::Done,
@@ -523,13 +525,13 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
             for (i, e) in game.entities.iter_render_order() {
                 if let EntityKind::FlowerPatch { parent: Some(p) } = e.kind
                     && p == boss
-                    && count < 40
+                    && let Some(slot) = flower_indices.get_mut(count)
                 {
-                    flower_indices[count] = i;
+                    *slot = i;
                     count += 1;
                 }
             }
-            for &idx in &flower_indices[..count] {
+            for &idx in flower_indices.iter().take(count) {
                 super::supporting_entities::flower_bloom(game, idx);
             }
             ActionResult::Done
@@ -841,6 +843,7 @@ pub fn dispatch_action(game: &mut JustOneBossGame, action: Action) -> ActionResu
     }
 }
 
+#[no_panic]
 fn queue_boss_reflection_attack(game: &mut JustOneBossGame, attack: ReflectionAttack) {
     let reflection = match game.boss_reflection {
         Some(reflection) => reflection,
@@ -914,6 +917,7 @@ fn queue_boss_reflection_attack(game: &mut JustOneBossGame, attack: ReflectionAt
     }
 }
 
+#[no_panic]
 fn handle_boss_health_milestone(game: &mut JustOneBossGame, health: i32) {
     if game.boss_phase == 0 {
         match health {
@@ -984,6 +988,7 @@ fn handle_boss_health_milestone(game: &mut JustOneBossGame, health: i32) {
     }
 }
 
+#[no_panic]
 fn finish_boss_fight(game: &mut JustOneBossGame) {
     if let Some(boss) = game.boss {
         super::boss::boss_cancel_everything(game, boss);
@@ -1013,6 +1018,7 @@ fn finish_boss_fight(game: &mut JustOneBossGame) {
 }
 
 /// Dispatch an EntityMethod. Most of these build promise sequences.
+#[no_panic]
 fn dispatch_entity_method(
     game: &mut JustOneBossGame,
     entity: u8,
@@ -1177,6 +1183,7 @@ fn dispatch_entity_method(
 
 // ── Helper: ternary for hard mode ───────────────────────────────────────
 
+#[no_panic]
 fn ternary_hard_mode<T>(game: &JustOneBossGame, hard_val: T, normal_val: T) -> T {
     if game.hard_mode { hard_val } else { normal_val }
 }
@@ -1185,6 +1192,7 @@ fn ternary_hard_mode<T>(game: &JustOneBossGame, hard_val: T, normal_val: T) -> T
 
 /// Hand: pound the mirror.
 /// Matches PICO-8 `hand:pound()`.
+#[no_panic]
 fn build_hand_pound(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
     // Get mirror ref and hand dir
     let e = game.entities.get(hand)?;
@@ -1225,6 +1233,7 @@ fn build_hand_pound(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
 
 /// Hand: throw cards across rows.
 /// Matches PICO-8 `hand:throw_cards()`.
+#[no_panic]
 fn build_hand_throw_cards(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
     let e = game.entities.get(hand)?;
     let (is_right_hand, is_reflection, dir) = match &e.kind {
@@ -1310,6 +1319,7 @@ fn build_hand_throw_cards(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
 
 /// Hand: flourish wand — move to position and cast spell effect.
 /// Matches PICO-8 `hand:flourish_wand()`.
+#[no_panic]
 fn build_hand_flourish_wand(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
     let e = game.entities.get(hand)?;
     let dir = match &e.kind {
@@ -1339,6 +1349,7 @@ fn build_hand_flourish_wand(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx 
 
 /// Hand: move to temple position (beside mirror).
 /// Matches PICO-8 `hand:move_to_temple()`.
+#[no_panic]
 fn build_hand_move_to_temple(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx {
     let e = game.entities.get(hand)?;
     let (mirror_idx, dir) = match &e.kind {
@@ -1371,6 +1382,7 @@ fn build_hand_move_to_temple(game: &mut JustOneBossGame, hand: u8) -> PromiseIdx
 
 /// Boss: throw hat.
 /// Matches PICO-8 `boss:throw_hat()`.
+#[no_panic]
 fn build_boss_throw_hat(game: &mut JustOneBossGame, boss: u8) -> PromiseIdx {
     let (lh, rh) = boss_hand_indices(game, boss);
     let bx = game.entities.get(boss).map_or(40.0, |e| e.x);
@@ -1466,6 +1478,7 @@ fn build_boss_throw_hat(game: &mut JustOneBossGame, boss: u8) -> PromiseIdx {
 
 /// Boss: throw coins at a target.
 /// Matches PICO-8 `boss:throw_coins(target, num_coins)`.
+#[no_panic]
 fn build_boss_throw_coins(
     game: &mut JustOneBossGame,
     boss: u8,
@@ -1545,6 +1558,7 @@ fn build_boss_throw_coins(
 
 /// Boss: shoot lasers.
 /// Matches PICO-8 `boss:shoot_lasers(sweep)`.
+#[no_panic]
 fn build_boss_shoot_lasers(game: &mut JustOneBossGame, boss: u8, sweep: bool) -> PromiseIdx {
     let (lh, rh) = boss_hand_indices(game, boss);
 
@@ -1588,6 +1602,7 @@ fn build_boss_shoot_lasers(game: &mut JustOneBossGame, boss: u8, sweep: bool) ->
 
 /// Boss or reflection: shoot a single laser.
 /// Matches PICO-8 `self:shoot_laser(long_duration)`.
+#[no_panic]
 fn build_shoot_laser(game: &mut JustOneBossGame, entity: u8, long_duration: bool) -> PromiseIdx {
     let charge_wait = ternary_hard_mode(game, 2, 12);
     let laser_dur = if long_duration { 173 } else { 31 };
@@ -1618,6 +1633,7 @@ fn build_shoot_laser(game: &mut JustOneBossGame, entity: u8, long_duration: bool
 
 /// Boss: conjure flowers.
 /// Matches PICO-8 `boss:conjure_flowers(extra_delay)`.
+#[no_panic]
 fn build_boss_conjure_flowers(
     game: &mut JustOneBossGame,
     boss: u8,
@@ -1694,6 +1710,7 @@ fn build_boss_conjure_flowers(
 
 /// Boss: cast reflection (spawn player or boss reflection).
 /// Matches PICO-8 `boss:cast_reflection(upgraded_version)`.
+#[no_panic]
 fn build_boss_cast_reflection(game: &mut JustOneBossGame, boss: u8, upgraded: bool) -> PromiseIdx {
     let (lh, rh) = boss_hand_indices(game, boss);
 
@@ -1806,6 +1823,7 @@ fn build_boss_cast_reflection(game: &mut JustOneBossGame, boss: u8, upgraded: bo
 
 /// Boss: reel (hurt reaction).
 /// Matches PICO-8 `boss:reel(times)`.
+#[no_panic]
 fn build_boss_reel(game: &mut JustOneBossGame, boss: u8, times: i32) -> PromiseIdx {
     // Spawn a heart
     // appear + set_pose on all, set is_cracked
@@ -1884,6 +1902,7 @@ fn build_boss_reel(game: &mut JustOneBossGame, boss: u8, times: i32) -> PromiseI
 
 /// Boss: phase change animation.
 /// Matches PICO-8 `boss:phase_change()`.
+#[no_panic]
 fn build_boss_phase_change(game: &mut JustOneBossGame, boss: u8) -> PromiseIdx {
     game.next_reflection_color = 1;
     let (left, right) = boss_hand_indices(game, boss);
@@ -2111,6 +2130,7 @@ fn build_boss_phase_change(game: &mut JustOneBossGame, boss: u8) -> PromiseIdx {
 
 /// Boss: decide next action (attack selection loop).
 /// Matches PICO-8 `boss:decide_next_action()`.
+#[no_panic]
 fn build_boss_decide_next_action(game: &mut JustOneBossGame, boss: u8) {
     // Attack selection based on boss_phase
     // This builds a promise sequence for one attack, then chains back to decide_next_action
@@ -2416,6 +2436,7 @@ fn build_boss_decide_next_action(game: &mut JustOneBossGame, boss: u8) {
 
 /// Boss: intro sequence.
 /// Matches PICO-8 `boss:intro()`.
+#[no_panic]
 fn build_boss_intro(game: &mut JustOneBossGame, boss: u8) -> PromiseIdx {
     // PICO-8 lines 982-991: phase animation owns whole intro. Battle
     // state and first magic tile start only after returned phase promise.
@@ -2438,6 +2459,7 @@ fn build_boss_intro(game: &mut JustOneBossGame, boss: u8) -> PromiseIdx {
 
 /// Boss reflection: reform (merge back into main boss then die).
 /// Matches PICO-8 `reflection:reform()`.
+#[no_panic]
 fn build_boss_reflection_reform(game: &mut JustOneBossGame, entity: u8) -> PromiseIdx {
     // Move towards main boss position then die
     let (bx, by) = if let Some(bi) = game.boss {
@@ -2499,6 +2521,7 @@ fn build_boss_reflection_reform(game: &mut JustOneBossGame, entity: u8) -> Promi
 
 /// Spawn flower patches at positions determined by `conjure_flowers_counter`.
 /// Matches PICO-8 `conjure_flowers` inline function spawn logic.
+#[no_panic]
 fn spawn_flower_patches(game: &mut JustOneBossGame, boss: u8) -> i32 {
     let is_reflection = game
         .entities
@@ -2550,11 +2573,13 @@ fn spawn_flower_patches(game: &mut JustOneBossGame, boss: u8) -> i32 {
     // Shuffle locations (Fisher-Yates)
     for i in 0..loc_count {
         let j = game.rnd_int(i as i32, (loc_count - 1) as i32) as usize;
-        locations.swap(i, j);
+        if i < locations.len() && j < locations.len() {
+            locations.swap(i, j);
+        }
     }
 
     // Spawn flower patches
-    for &(x, y) in &locations[..loc_count] {
+    for &(x, y) in locations.iter().take(loc_count) {
         let flower = Entity::new(
             18,
             x as f32,
@@ -2569,6 +2594,7 @@ fn spawn_flower_patches(game: &mut JustOneBossGame, boss: u8) -> i32 {
 
 /// Spawn a coin from the boss towards the target entity's current grid position.
 /// Matches PICO-8 `throw_coins` inline coin spawn.
+#[no_panic]
 fn spawn_coin_towards(game: &mut JustOneBossGame, boss: u8, target: EntityIdx) {
     // Get target position (fall back to player)
     let target_idx = target.or(game.player);

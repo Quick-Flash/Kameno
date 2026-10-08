@@ -7,7 +7,8 @@
 //! numbered tile drawer. Distinct from tetris's beveled blocks and snake's
 //! rounded cells.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
@@ -26,6 +27,7 @@ pub const BOARD_BG: Rgb565 = rgb565(0x121826);
 
 /// Fill color for a tile of the given value. Small values are cool, warming
 /// through orange to gold at 2048+, so progress reads at a glance.
+#[no_panic]
 pub fn tile_color(value: u16) -> Rgb565 {
     match value {
         2 => rgb565(0x3A4A6B),
@@ -43,6 +45,7 @@ pub fn tile_color(value: u16) -> Rgb565 {
 }
 
 /// Text color that reads on `tile_color(value)`.
+#[no_panic]
 pub fn text_color(value: u16) -> Rgb565 {
     if value <= 4 { TOKYO_FG } else { TOKYO_BG }
 }
@@ -56,6 +59,7 @@ pub const DECOR_H: i32 = 24;
 /// in its own `render_via_commands` call instead of drawing a whole
 /// multi-tile composition (the board, or the "2048" logo) in one pass —
 /// see `render.rs`'s own `TILE_MAX_COMMANDS` doc comment.
+#[no_panic]
 pub fn draw_label_tile<D>(
     target: &mut D,
     top_left: Point,
@@ -94,6 +98,7 @@ pub fn draw_label_tile<D>(
 /// inline, factored out (rendering overhaul Phase 4) so `render.rs` can
 /// draw each tile through its own `render_via_commands` call instead of
 /// the whole logo in one pass.
+#[no_panic]
 pub fn digit_tile_positions(
     center_x: i32,
     top_y: i32,
@@ -117,6 +122,7 @@ pub fn digit_tile_positions(
 }
 
 /// The "2048" logo: the four digits each on their own colored tile.
+#[no_panic]
 pub fn draw_2048_title<D>(target: &mut D, center_x: i32, top_y: i32, tile: i32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -127,6 +133,7 @@ where
 }
 
 /// A small row of ascending tiles for the bottom of 2048's menus.
+#[no_panic]
 pub fn draw_2048_decor<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -152,6 +159,7 @@ where
 
 /// Draws one 2048 board tile: a rounded square in the value's color with the
 /// number centered on it (4-digit values use the small font to fit).
+#[no_panic]
 pub fn draw_tile<D>(target: &mut D, top_left: Point, size: u32, value: u16)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -161,7 +169,7 @@ where
         return;
     }
     let mut txt: String<8> = String::new();
-    let _ = write!(txt, "{value}");
+    txt.field(value);
     draw_label_tile(
         target,
         top_left,

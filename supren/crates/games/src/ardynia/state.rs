@@ -21,6 +21,7 @@
 
 // Counting the overworld as a "dungeon" and all 5 secret areas as a
 // single "dungeon".
+use supren_no_panic::no_panic;
 pub const MAX_DUNGEON_COUNT: usize = 5;
 pub const MAX_ROOM_COUNT: usize = 8 * 8 + 7 * 6;
 pub const ROOM_STATE_BYTE_COUNT: usize = MAX_ROOM_COUNT / 8 + 1;
@@ -57,6 +58,7 @@ pub struct ArdyniaSaveData {
 
 impl Default for ArdyniaSaveData {
     /// ardynia:src/state.cpp:64 State::load's no-save-found branch.
+    #[no_panic]
     fn default() -> Self {
         ArdyniaSaveData {
             total_health: 2,
@@ -77,6 +79,7 @@ impl ArdyniaSaveData {
     /// room has been triggered or visited (i.e. play has begun).
     ///
     /// ardynia:src/state.cpp:48 State::hasUserSaved
+    #[no_panic]
     pub fn has_user_saved(&self) -> bool {
         self.room_states.iter().any(|&b| b != 0)
             || self
@@ -85,6 +88,7 @@ impl ArdyniaSaveData {
                 .any(|row| row.iter().any(|&b| b != 0))
     }
 
+    #[no_panic]
     pub fn is_in_dungeon(&self) -> bool {
         self.current_dungeon > 0
     }
@@ -96,6 +100,7 @@ impl ArdyniaSaveData {
     /// when `room_index` already accounts for it.
     ///
     /// ardynia:src/state.cpp:12 State::isTriggered
+    #[no_panic]
     pub fn is_triggered(&self, mut room_index: u8, consider_map: bool) -> bool {
         if consider_map && self.is_in_dungeon() {
             room_index += DUNGEON_ROOM_OFFSET;
@@ -105,11 +110,14 @@ impl ArdyniaSaveData {
         let bit_to_grab = room_index % 8;
         let bit_mask = 1u8 << bit_to_grab;
 
-        self.room_states[byte_to_grab] & bit_mask != 0
+        self.room_states
+            .get(byte_to_grab)
+            .is_some_and(|&bits| bits & bit_mask != 0)
     }
 
     /// Set a room's state — e.g. after the user takes a key, so it
     /// never respawns. ardynia:src/state.cpp:30 State::setTriggered
+    #[no_panic]
     pub fn set_triggered(&mut self, mut room_index: u8) {
         if self.is_in_dungeon() {
             room_index += DUNGEON_ROOM_OFFSET;
@@ -119,7 +127,9 @@ impl ArdyniaSaveData {
         let bit_to_set = room_index % 8;
         let bit_mask = 1u8 << bit_to_set;
 
-        self.room_states[byte_to_set] |= bit_mask;
+        if let Some(bits) = self.room_states.get_mut(byte_to_set) {
+            *bits |= bit_mask;
+        }
     }
 
     /// Fog-of-war: has this room been visited on the current dungeon's
@@ -128,6 +138,7 @@ impl ArdyniaSaveData {
     /// early-return.
     ///
     /// ardynia:src/map.cpp:11 Map::render's per-room read (`hasVisited`)
+    #[no_panic]
     pub fn has_visited_room(&self, room_x: u8, room_y: u8, map_width_in_rooms: u8) -> bool {
         let dungeon_index = self.current_dungeon;
         if dungeon_index > 3 {
@@ -139,10 +150,14 @@ impl ArdyniaSaveData {
         let bit_to_grab = room_index % 8;
         let bit_mask = 1u8 << bit_to_grab;
 
-        self.map_states[dungeon_index as usize][byte_to_grab] & bit_mask != 0
+        self.map_states
+            .get(dungeon_index as usize)
+            .and_then(|states| states.get(byte_to_grab))
+            .is_some_and(|&bits| bits & bit_mask != 0)
     }
 
     /// ardynia:src/map.cpp:42 Map::visitRoom
+    #[no_panic]
     pub fn visit_room(&mut self, room_x: u8, room_y: u8, map_width_in_rooms: u8) {
         let dungeon_index = self.current_dungeon;
         if dungeon_index > 3 {
@@ -154,7 +169,13 @@ impl ArdyniaSaveData {
         let bit_to_set = room_index % 8;
         let bit_mask = 1u8 << bit_to_set;
 
-        self.map_states[dungeon_index as usize][byte_to_set] |= bit_mask;
+        if let Some(bits) = self
+            .map_states
+            .get_mut(dungeon_index as usize)
+            .and_then(|states| states.get_mut(byte_to_set))
+        {
+            *bits |= bit_mask;
+        }
     }
 }
 

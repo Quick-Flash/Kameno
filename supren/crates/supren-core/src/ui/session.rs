@@ -4,7 +4,7 @@
 
 use super::ink::Ink;
 use supren_games::{GameDataStore, GameId, GamesHost};
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 use supren_render::InPlaceSlot;
 
 /// Only mutually exclusive live screen state occupies this storage.
@@ -45,7 +45,7 @@ impl ScreenSession {
     }
 
     #[inline(never)]
-    #[panic_unproven(reason = "calls GamesHost, which is not under the panic policy yet")]
+    #[no_panic]
     pub(crate) fn enter_game(&mut self, id: GameId, now_ms: u64, data: &GameDataStore) {
         if !matches!(self, Self::Game(_)) {
             *self = Self::Empty;
@@ -128,12 +128,20 @@ mod tests {
             game.prepare_draw();
             let mut painted = false;
             for y in (0..320).step_by(32) {
-                let mut pixels = [0xa5; 240 * 32 * 2];
+                let mut pixels = [[[0xa5; 2]; 240]; 32];
                 assert!(
-                    game.draw_strip(&mut pixels, 240, 32, y, 240, 320, 0, &data)
-                        || game.draw_raw_strip(&mut pixels, 240, 32, y, 240, 320, 0, &data)
+                    game.draw_strip(
+                        pixels.as_flattened_mut().as_flattened_mut(),
+                        240,
+                        32,
+                        y,
+                        240,
+                        320,
+                        0,
+                        &data
+                    ) || game.draw_raw_strip(&mut pixels, y, 240, 320, 0, &data)
                 );
-                painted |= pixels.iter().any(|&byte| byte != 0xa5);
+                painted |= pixels.as_flattened().iter().any(|&px| px != [0xa5; 2]);
             }
             assert!(painted, "{id:?} failed after Ink reuse");
             session.enter_ink();

@@ -16,15 +16,18 @@ use super::entities::{a_obj, base_move, face_fire, r_rng};
 use super::game::{BloodMoonGame, Entity, EntityKind, EntityTyp};
 use super::player::{apply_col, box_col, damage, is_sword};
 use super::world::{f_clr_spot, load_map};
+use supren_no_panic::no_panic;
 
 /// `lock_boss()` (`blood_moon.p8:1516-1519`) — reseals the boss-room
 /// door tiles.
+#[no_panic]
 pub(super) fn lock_boss(game: &mut BloodMoonGame) {
     game.mset(7, 13, 73);
     game.mset(8, 13, 73);
 }
 
 /// `dec_st(this,st)` (`blood_moon.p8:1578-1581`).
+#[no_panic]
 fn dec_st(e: &mut Entity, st: i32) {
     e.s_time -= 1.0;
     if e.s_time <= 0.0 {
@@ -37,12 +40,14 @@ fn dec_st(e: &mut Entity, st: i32) {
 /// runs. `flash` is the source's own global screen-flash flag
 /// (`blood_moon.p8:85,118`), a draw-time concern reported back rather
 /// than performed here.
+#[no_panic]
 fn b_dm(e: &mut Entity, flash: &mut bool) {
     *flash = true;
     e.state = 2;
 }
 
 /// `b_ch_dm(this)` (`blood_moon.p8:1573-1576`).
+#[no_panic]
 fn b_ch_dm(game: &mut BloodMoonGame, e: &mut Entity) {
     e.typ = EntityTyp::Shield;
     game.pending_sfx = Some(0);
@@ -50,6 +55,7 @@ fn b_ch_dm(game: &mut BloodMoonGame, e: &mut Entity) {
 
 /// `poof(xx,yy)` (`blood_moon.p8:1853-1859`) — a 2×2 grid of poof
 /// particles, used by boss_4's teleport-in.
+#[no_panic]
 fn poof(game: &mut BloodMoonGame, xx: f32, yy: f32) {
     for j in [-3.0, 3.0] {
         for k in [-3.0, 3.0] {
@@ -61,6 +67,7 @@ fn poof(game: &mut BloodMoonGame, xx: f32, yy: f32) {
 /// `boss(x,y)` (`blood_moon.p8:1532-1554`)'s shared constructor
 /// defaults — `typ="enemy"`, everything else is the boss-specific
 /// constructor's job.
+#[no_panic]
 fn boss_base(x: f32, y: f32, kind: EntityKind) -> Entity {
     let mut e = Entity::base(x, y, kind);
     e.typ = EntityTyp::Enemy;
@@ -68,6 +75,7 @@ fn boss_base(x: f32, y: f32, kind: EntityKind) -> Entity {
 }
 
 /// `boss_1()` (`blood_moon.p8:1583-1651`).
+#[no_panic]
 pub fn boss1() -> Entity {
     let mut e = boss_base(56.0, 60.0, EntityKind::Boss1);
     e.b_rig = 16;
@@ -78,6 +86,7 @@ pub fn boss1() -> Entity {
 }
 
 /// `boss_2(xx,yy)` (`blood_moon.p8:1652-1695`).
+#[no_panic]
 pub fn boss2(xx: f32, yy: f32) -> Entity {
     let mut e = boss_base(
         xx,
@@ -100,6 +109,7 @@ pub fn boss2(xx: f32, yy: f32) -> Entity {
 
 /// `boss_3(xx,yy)` (`blood_moon.p8:1714-1767`) — needs RNG at
 /// construction (`this.hsp = r_rng(-1,1)`), unlike every other boss.
+#[no_panic]
 pub fn boss3(game: &mut BloodMoonGame, xx: f32, yy: f32) -> Entity {
     let mut e = boss_base(xx, yy, EntityKind::Boss3);
     e.hp = 10;
@@ -114,6 +124,7 @@ pub fn boss3(game: &mut BloodMoonGame, xx: f32, yy: f32) -> Entity {
 }
 
 /// `boss_4()` (`blood_moon.p8:1769-1841`).
+#[no_panic]
 pub fn boss4() -> Entity {
     let mut e = boss_base(56.0, 56.0, EntityKind::Boss4);
     e.hp = 16;
@@ -125,6 +136,7 @@ pub fn boss4() -> Entity {
 /// `calc_jump(this)` (`blood_moon.p8:1696-1712`) — boss_2's
 /// jump/invulnerability-window animation. Operates on the two fields
 /// [`EntityKind::Boss2`] carries beyond the common `Entity` fields.
+#[no_panic]
 fn calc_jump(game: &mut BloodMoonGame, e: &mut Entity, jsp: &mut f32, inv: &mut i32) {
     e.a_time = 0;
     *inv -= 1;
@@ -147,6 +159,7 @@ fn calc_jump(game: &mut BloodMoonGame, e: &mut Entity, jsp: &mut f32, inv: &mut 
 /// 1589-1616`). States 4/5 write the boss-room's exit corridor open,
 /// tile-by-tile, as `s_time` counts down — a real per-frame effect, not
 /// a blocking loop (no `flip()` inside it).
+#[no_panic]
 fn boss1_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
     match e.state {
         1 => {
@@ -163,7 +176,8 @@ fn boss1_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
             for i in 2..=11i32 {
                 game.mset(2 + (e.s_time / 10.0) as i32, i, 24);
             }
-            if e.s_time % 20.0 == 0.0 {
+            // Boss states assign whole ticks and decrement by exactly one.
+            if (e.s_time as i32) % 20 == 0 {
                 load_map(game, game.mx, game.my, 0, 0);
             }
             lock_boss(game);
@@ -173,7 +187,7 @@ fn boss1_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
             for i in 2..=11i32 {
                 game.mset(13 - (e.s_time / 10.0) as i32, i, 24);
             }
-            if e.s_time % 20.0 == 0.0 {
+            if (e.s_time as i32) % 20 == 0 {
                 load_map(game, game.mx, game.my, 0, 0);
             }
             lock_boss(game);
@@ -183,6 +197,7 @@ fn boss1_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
 }
 
 /// `boss_1`'s `c_table` (`blood_moon.p8:1618-1638`).
+#[no_panic]
 fn boss1_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
     match e.state {
         1 => {
@@ -207,6 +222,7 @@ fn boss1_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
 /// `inv` are [`EntityKind::Boss2`]'s extra fields, threaded through
 /// explicitly (extract/mutate/write-back, same shape [`update_secret`]
 /// uses for its own extra `EntityKind` fields).
+#[no_panic]
 fn boss2_s_table(
     game: &mut BloodMoonGame,
     e: &mut Entity,
@@ -241,6 +257,7 @@ fn boss2_s_table(
 }
 
 /// `boss_2`'s `c_table` (`blood_moon.p8:1683-1693`).
+#[no_panic]
 fn boss2_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
     match e.state {
         1 => e.s_time = 1200.0,
@@ -260,6 +277,7 @@ fn boss2_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
 /// frame (`this.s_table[1](this)`, `blood_moon.p8:1743`) — literally the
 /// state-1 body, not "whatever `this.state` now is" (which `dec_st`
 /// above it may or may not have just changed).
+#[no_panic]
 fn boss3_state1_move(game: &mut BloodMoonGame, e: &mut Entity, idx: usize) {
     let (l_hsp, l_vsp) = (e.hsp, e.vsp);
     apply_col(game, e, e.spd());
@@ -279,6 +297,7 @@ fn boss3_state1_move(game: &mut BloodMoonGame, e: &mut Entity, idx: usize) {
 }
 
 /// `boss_3`'s `s_table` (`blood_moon.p8:1724-1747`).
+#[no_panic]
 fn boss3_s_table(game: &mut BloodMoonGame, e: &mut Entity, idx: usize) {
     match e.state {
         1 => boss3_state1_move(game, e, idx),
@@ -295,6 +314,7 @@ fn boss3_s_table(game: &mut BloodMoonGame, e: &mut Entity, idx: usize) {
 }
 
 /// `boss_3`'s `c_table` (`blood_moon.p8:1748-1760`).
+#[no_panic]
 fn boss3_c_table(e: &mut Entity, flash: &mut bool) {
     match e.state {
         1 => {
@@ -312,6 +332,7 @@ fn boss3_c_table(e: &mut Entity, flash: &mut bool) {
 }
 
 /// `boss_4`'s `s_table` (`blood_moon.p8:1774-1813`).
+#[no_panic]
 fn boss4_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
     match e.state {
         1 => {
@@ -339,7 +360,8 @@ fn boss4_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
         }
         4 => {
             e.sp = 187;
-            if e.s_time % 45.0 == 0.0 {
+            // Boss timers are integer ticks; pickup animation uses a separate entity.
+            if (e.s_time as i32) % 45 == 0 {
                 let (x, y) = f_clr_spot(game);
                 e.x = x;
                 e.y = y;
@@ -351,7 +373,7 @@ fn boss4_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
         }
         5 => {
             e.sp = 190;
-            if e.s_time % 45.0 == 0.0 {
+            if (e.s_time as i32) % 45 == 0 {
                 let (x, _) = f_clr_spot(game);
                 e.x = x;
                 e.y = 16.0;
@@ -366,6 +388,7 @@ fn boss4_s_table(game: &mut BloodMoonGame, e: &mut Entity, flash: &mut bool) {
 }
 
 /// `boss_4`'s `c_table` (`blood_moon.p8:1815-1839`).
+#[no_panic]
 fn boss4_c_table(game: &mut BloodMoonGame, e: &mut Entity) {
     match e.state {
         1 => {
@@ -412,6 +435,7 @@ pub struct BossUpdate {
     pub defeated: Option<i32>,
 }
 
+#[no_panic]
 pub fn update_boss(game: &mut BloodMoonGame, idx: usize, pickup_n: i32) -> BossUpdate {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return BossUpdate {
@@ -571,6 +595,27 @@ mod tests {
         dec_st(&mut e, 5);
         assert_eq!(e.s_time, 0.0);
         assert_eq!(e.state, 5, "expired -- transitions to the target state");
+    }
+
+    #[test]
+    fn boss4_teleports_only_on_45_tick_boundaries() {
+        for state in [4, 5] {
+            for ticks in [1, 44, 45, 46, 89, 90, 91, 120] {
+                let mut game = BloodMoonGame::new(BloodMoonSaveSlots::default());
+                game.entities
+                    .add(super::super::entities::player(56.0, 60.0))
+                    .unwrap();
+                let mut boss = boss4();
+                boss.state = state;
+                boss.s_time = ticks as f32;
+                boss4_s_table(&mut game, &mut boss, &mut false);
+                assert_eq!(
+                    game.entities.iter().count(),
+                    if ticks % 45 == 0 { 6 } else { 1 }
+                );
+                assert_eq!(boss.s_time, (ticks - 1) as f32);
+            }
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ use super::game::{
 };
 use crate::pico8::Pico8;
 use crate::pico8::renderer::Pico8Screen;
+use supren_no_panic::no_panic;
 
 impl PicoZeldaGame {
     // ── Main entity update loop ──────────────────────────────────────────
@@ -43,13 +44,14 @@ impl PicoZeldaGame {
     /// door(s) could be silently replaced by a phantom copy of the door
     /// just used, sending the player back the way they came instead of
     /// wherever they actually stepped.
+    #[no_panic]
     pub fn update_entities(&mut self) {
         let n = self.entities.count;
         let mut to_remove: heapless::Vec<usize, 16> = heapless::Vec::new();
         let pause = self.pause;
 
         for i in 1..n {
-            let Some(e) = self.entities.slots[i].clone() else {
+            let Some(Some(e)) = self.entities.slots.get(i).cloned() else {
                 continue;
             };
             if pause && e.name != EntityName::Text {
@@ -80,16 +82,19 @@ impl PicoZeldaGame {
                 break;
             }
             if keep {
-                self.entities.slots[i] = Some(cloned);
+                if let Some(slot) = self.entities.slots.get_mut(i) {
+                    *slot = Some(cloned);
+                }
             } else {
                 let _ = to_remove.push(i);
             }
         }
-        for i in to_remove {
+        for &i in to_remove.iter() {
             self.entities.remove(i);
         }
     }
 
+    #[no_panic]
     fn tick_entity(&mut self, idx: usize, e: &mut Entity) -> bool {
         match &e.kind.clone() {
             EntityKind::Sword(_) => self.update_sword(idx, e),
@@ -121,6 +126,7 @@ impl PicoZeldaGame {
 
     // ── draw_entities ────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn draw_entities(&self, screen: &mut Pico8Screen<'_>) {
         let n = self.entities.count;
         for i in 1..n {
@@ -131,6 +137,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     pub(super) fn draw_entity(&self, e: &Entity, screen: &mut Pico8Screen<'_>) {
         match &e.kind {
             // All of Sword/Held/Proj/Debris/Block draw via `outline_sprite`
@@ -220,7 +227,7 @@ impl PicoZeldaGame {
                 screen.rectfill(4, 6, 124, 26, 10);
                 screen.rect(4, 6, 124, 26, 0);
                 let reveal = (e.timer as usize).min(st.len());
-                let s = &st[..reveal];
+                let s = st.get(..reveal).unwrap_or(st);
                 for xx in -1i32..=1 {
                     for yy in -1i32..=1 {
                         screen.print(s, 7 + xx, 11 + yy, 0);
@@ -335,6 +342,7 @@ impl PicoZeldaGame {
 
     // ── Sword ────────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn update_sword(&mut self, idx: usize, e: &mut Entity) -> bool {
         let timer = self.entities.get(0).map_or(0.0, |p| p.timer);
         let pstate = self.entities.get(0).map_or(-1, |p| p.state);
@@ -383,6 +391,7 @@ impl PicoZeldaGame {
     /// here deleted the held item with no throw at all, so releasing a
     /// carried block/pot just made it vanish ("no dialog"-adjacent but
     /// actually a missing mechanic entirely: nothing was ever thrown).
+    #[no_panic]
     fn update_held(&mut self, _idx: usize, e: &mut Entity) -> bool {
         let (px, py, pstate, pdir) = self
             .entities
@@ -410,6 +419,7 @@ impl PicoZeldaGame {
     /// debris. This is a distinct entity from the enemy-shot `Proj`
     /// (`project()`) despite the similar Lua name — different motion
     /// model (arc + shadow vs. straight line), different spawner.
+    #[no_panic]
     pub fn spawn_thrown_item(&mut self, sp: i32, px: f32, py: f32, direction: i32) {
         let (hsp, vsp) = match direction {
             0 => (1.0, 0.0),
@@ -447,6 +457,7 @@ impl PicoZeldaGame {
     /// tile always stops it; a hazard tile only stops it once it's
     /// landed, `z<=0` — matching `colcheck`'s own `this.name != "enemy"`
     /// branch, which this entity hits since it's named `"generic"`).
+    #[no_panic]
     fn update_thrown_item(&mut self, _idx: usize, e: &mut Entity) -> bool {
         let colv = self.spcheck(e.x, e.y);
         let collided = if self.fget(colv, 3) && e.z > 0.0 {
@@ -472,6 +483,7 @@ impl PicoZeldaGame {
     /// the source at all (only the solid-tile/player-hit check stops
     /// it) — trusting room walls to eventually block it, same as the
     /// source; room transitions reset the entity pool regardless.
+    #[no_panic]
     fn update_proj(&mut self, idx: usize, e: &mut Entity) -> bool {
         e.x += e.hsp;
         e.y += e.vsp;
@@ -500,6 +512,7 @@ impl PicoZeldaGame {
     /// `draw_entity`'s `Debris` arm for what actually creates the
     /// "burst" look (4 static-origin copies expanding outward as
     /// `timer` climbs, not physical motion).
+    #[no_panic]
     fn update_debris(&mut self, _idx: usize, e: &mut Entity) -> bool {
         e.timer += 1.0;
         e.timer < 8.0
@@ -517,6 +530,7 @@ impl PicoZeldaGame {
     /// own doc comment), and never actually finished sliding/settled at
     /// all — `blocktrigger`'s tile-27 check (see its own doc comment)
     /// could therefore never fire.
+    #[no_panic]
     fn update_block(&mut self, _idx: usize, e: &mut Entity) -> bool {
         e.timer -= 1.0;
         e.x += e.hsp;
@@ -539,6 +553,7 @@ impl PicoZeldaGame {
     /// sine-wave bob that continued forever (never settling) and wrote
     /// directly into `e.y` (corrupting the pickup's actual world
     /// position over time, not just its drawn position).
+    #[no_panic]
     fn update_pickup(&mut self, _idx: usize, e: &mut Entity) -> bool {
         let (action, sfx) = if let EntityKind::Pickup(ref p) = e.kind {
             (p.action, p.sfx)
@@ -561,6 +576,7 @@ impl PicoZeldaGame {
         true
     }
 
+    #[no_panic]
     pub(super) fn apply_pickup(&mut self, action: PickupAction) {
         match action {
             PickupAction::Heart => {
@@ -636,14 +652,17 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn update_smallkey(&mut self, idx: usize, e: &mut Entity) -> bool {
         self.update_pickup(idx, e)
     }
 
+    #[no_panic]
     fn update_bigheart(&mut self, idx: usize, e: &mut Entity) -> bool {
         self.update_pickup(idx, e)
     }
 
+    #[no_panic]
     fn update_ore(&mut self, idx: usize, e: &mut Entity) -> bool {
         self.update_pickup(idx, e)
     }
@@ -652,6 +671,7 @@ impl PicoZeldaGame {
     /// as every other pickup, `local this = pickup(28,28,154)`) — plain
     /// collision-triggers-action, no sprite/anim logic at all (that
     /// belongs to `draw`, see `draw_entity`'s `Triforce` arm).
+    #[no_panic]
     fn update_triforce(&mut self, _idx: usize, e: &mut Entity) -> bool {
         let (l, t, r, b) = PicoZeldaGame::getbbox(e);
         let Some(p) = self.entities.get(0) else {
@@ -687,6 +707,7 @@ impl PicoZeldaGame {
     ///    triggered edge crossings) and don't touch `save.mapnum` at all
     ///    (that's set by specific room scripts in `loaddoorsnpcs`, not
     ///    generically by every door).
+    #[no_panic]
     pub(super) fn update_door(&mut self, _idx: usize, e: &mut Entity) -> bool {
         let (mgo, pgox, pgoy) = match e.kind {
             EntityKind::Door { mgo, pgox, pgoy } => (mgo, pgox, pgoy),
@@ -728,6 +749,7 @@ impl PicoZeldaGame {
 
     // ── NoEnemies trigger ─────────────────────────────────────────────────
 
+    #[no_panic]
     fn update_noenemies(&mut self, _idx: usize, e: &mut Entity) -> bool {
         if !self.entities.no_enemies() {
             return true;
@@ -741,6 +763,7 @@ impl PicoZeldaGame {
         false
     }
 
+    #[no_panic]
     fn fire_noenemies(&mut self, action: NoEnemiesAction) {
         match action {
             NoEnemiesAction::Room40BossCleared => {
@@ -793,6 +816,7 @@ impl PicoZeldaGame {
     /// `setat(...,27)` — see its own doc comment), so the entity-scan
     /// version could never actually fire once the block had finished
     /// settling.
+    #[no_panic]
     fn update_blocktrigger(&mut self, _idx: usize, e: &mut Entity) -> bool {
         let (bx, by, action) = if let EntityKind::BlockTrigger { bx, by, action } = e.kind {
             (bx, by, action)
@@ -804,7 +828,9 @@ impl PicoZeldaGame {
         }
         match action {
             BlockTriggerAction::Room46 { save_slot } => {
-                self.save.dungeonsave[save_slot] = 0;
+                if let Some(saved) = self.save.dungeonsave.get_mut(save_slot) {
+                    *saved = 0;
+                }
                 self.setat(8.0, 24.0, 15);
             }
             BlockTriggerAction::Room99 => {
@@ -817,6 +843,7 @@ impl PicoZeldaGame {
 
     // ── NPC ──────────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn update_npc(&mut self, _idx: usize, _e: &mut Entity) -> bool {
         true
     }
@@ -832,6 +859,7 @@ impl PicoZeldaGame {
     /// here closed on *either* button on the very first frame, skipping
     /// the reveal animation entirely and making a dialogue box readable
     /// for at most one frame before vanishing.
+    #[no_panic]
     pub(super) fn update_text(&mut self, _idx: usize, e: &mut Entity) -> bool {
         self.pause = true;
         e.timer += 1.0;
@@ -861,6 +889,7 @@ impl PicoZeldaGame {
     /// state 3. An earlier pass here `return`ed immediately after
     /// `destroy_enemy`, skipping that tail — same divergence class as
     /// `movestate`'s hazard branch (see its own doc comment).
+    #[no_panic]
     fn update_octorock(&mut self, idx: usize, e: &mut Entity) -> bool {
         let dead = e.hp <= 0;
         if dead {
@@ -909,6 +938,7 @@ impl PicoZeldaGame {
     /// `update_octorock` (see its own doc comment) — source's one-line
     /// `if` still runs `checkdamage`/the state dispatch on the death
     /// frame.
+    #[no_panic]
     fn update_keese(&mut self, idx: usize, e: &mut Entity) -> bool {
         let dead = e.hp <= 0;
         if dead {
@@ -933,6 +963,7 @@ impl PicoZeldaGame {
     /// id from `direction` here, but the *draw* side already does that
     /// correctly via `get_4way_spr` — see its own draw arm — so setting
     /// it here just got overwritten/never used).
+    #[no_panic]
     fn update_moblin(&mut self, idx: usize, e: &mut Entity) -> bool {
         let dead = e.hp <= 0;
         if dead {
@@ -973,6 +1004,7 @@ impl PicoZeldaGame {
     /// every other enemy's `timer` moves at) automatically returns
     /// `state` to 0 once it completes — there's no separate hitstun
     /// timer/branch the way octorock/moblin have.
+    #[no_panic]
     fn update_boss1(&mut self, idx: usize, e: &mut Entity) -> bool {
         let _ = idx; // boss1 deals no contact damage itself; laser does.
         e.timer -= 0.5;
@@ -1023,6 +1055,7 @@ impl PicoZeldaGame {
     /// earlier pass here shifted the *other* direction (newest at index
     /// 0), which would have shown the afterimages in the wrong positions
     /// relative to the main sprite.
+    #[no_panic]
     fn update_boss2(&mut self, idx: usize, e: &mut Entity) -> bool {
         if let EntityKind::Boss2 {
             ref mut lastx,
@@ -1082,6 +1115,7 @@ impl PicoZeldaGame {
     /// all (an earlier pass here invented all of that, plus a
     /// homing-toward-the-player velocity that doesn't exist in the
     /// source — the real laser's `x` never moves from 0).
+    #[no_panic]
     fn update_laser(&mut self, idx: usize, e: &mut Entity) -> bool {
         self.checkdamage(idx);
         let EntityKind::Laser { other_idx } = e.kind else {
@@ -1129,6 +1163,7 @@ impl PicoZeldaGame {
     /// triggers (`ckforenemies`/`no_enemies` also only check
     /// `name == "enemy"`) — both intentional, matching a spike trap
     /// being an indestructible environmental hazard, not a foe to clear.
+    #[no_panic]
     fn update_spike(&mut self, idx: usize, e: &mut Entity) -> bool {
         self.checkdamage(idx);
         let (sx, sy) = match e.kind {
@@ -1226,6 +1261,7 @@ impl PicoZeldaGame {
     /// transitions to the "move" state (1) every 12 frames. Unconditional
     /// (no probability gate — the Lua source's `waitran` takes only
     /// `this`, nothing else).
+    #[no_panic]
     fn waitran(&mut self, e: &mut Entity) {
         e.hsp = 0.0;
         e.vsp = 0.0;
@@ -1239,6 +1275,7 @@ impl PicoZeldaGame {
 
     /// `moveenemy(this, sp)` — moves in `this.direction` at speed `sp`
     /// for 12 frames, then reverts to the "wait" state (0).
+    #[no_panic]
     fn move_enemy(&mut self, e: &mut Entity, sp: f32) {
         if e.timer == 0.0 {
             e.state = 0;
@@ -1262,6 +1299,7 @@ impl PicoZeldaGame {
     /// re-picks one of 4 fixed diagonal directions and drifts that way at
     /// half a pixel/frame, ignoring collision entirely (no `applycol`
     /// call in the source) — keese are meant to fly through walls.
+    #[no_panic]
     fn move_keese(&mut self, e: &mut Entity) {
         if e.timer == 0.0 {
             e.direction = libm::floorf(self.rnd(4.0)) as i32;
@@ -1283,6 +1321,7 @@ impl PicoZeldaGame {
     /// transitions to the "move" state (1) — not state 3 (an earlier
     /// pass here used 3, a value that doesn't correspond to anything in
     /// keese's own 2-state `update` dispatch, effectively freezing it).
+    #[no_panic]
     fn get_close(&mut self, e: &mut Entity) {
         let Some(p) = self.entities.get(0) else {
             return;
@@ -1297,6 +1336,7 @@ impl PicoZeldaGame {
     /// `damageenemy(this)` — generic hitstun handler: keeps applying
     /// collision/bounds while counting `timer` down from 12, then reverts
     /// to state 0.
+    #[no_panic]
     fn damage_enemy(&mut self, e: &mut Entity) {
         self.applycol(e, true);
         PicoZeldaGame::keepbounds(e);
@@ -1310,6 +1350,7 @@ impl PicoZeldaGame {
     /// `destroyenemy(this)` — exactly one debris (sprite 177, matching
     /// the source's `newdebris(this.x,this.y,177)`), 20% (not 30%) chance
     /// of a heart drop at the enemy's own position (not offset).
+    #[no_panic]
     fn destroy_enemy(&mut self, ex: f32, ey: f32) {
         self.spawn_debris(ex, ey, 177);
         if self.rnd(100.0) < 20.0 {
@@ -1327,6 +1368,7 @@ impl PicoZeldaGame {
     /// to entities, and since `octodraw` unconditionally recomputes all
     /// three outputs from just `direction`/`anim` every call, nothing is
     /// lost by not persisting them back onto the entity between frames.
+    #[no_panic]
     fn octodraw(&self, e: &Entity) -> (i32, bool, bool) {
         let mut sp = 132;
         let mut hflip = false;
@@ -1349,11 +1391,13 @@ impl PicoZeldaGame {
 
     /// `twospenemy(this)` — 2-frame animation, no flip ever (used by
     /// keese while actively moving).
+    #[no_panic]
     fn twospenemy(e: &Entity, anim: bool, screen: &mut Pico8Screen<'_>) {
         let aon = if anim { 1 } else { 0 };
         PicoZeldaGame::outline_sprite(e.sp + aon, 0, e.x, e.y, false, false, screen);
     }
 
+    #[no_panic]
     fn dir_to_vel(&self, dir: i32) -> (f32, f32) {
         match dir {
             0 => (1.0, 0.0),
@@ -1366,6 +1410,7 @@ impl PicoZeldaGame {
 
     // ── Spawn helpers ────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn spawn_sword(&mut self, px: f32, py: f32, direction: i32) {
         let e = Entity {
             alive: true,
@@ -1400,6 +1445,7 @@ impl PicoZeldaGame {
     /// `player.x, player.y - 8` — an earlier pass here used `+1.0,-6.0`,
     /// a small but real positional offset (every lifted rock/pot render
     /// a few pixels off from directly above the player).
+    #[no_panic]
     pub fn spawn_held(&mut self, sp: i32, px: f32, py: f32) {
         let e = Entity {
             alive: true,
@@ -1439,6 +1485,7 @@ impl PicoZeldaGame {
     /// collision) — that one isn't wired up to any spawn path in this
     /// port yet (the player's carry-and-throw mechanic is a separate,
     /// pre-existing gap, not part of the enemy-AI rework this fixes).
+    #[no_panic]
     pub fn spawn_proj(&mut self, x: f32, y: f32, direction: i32, sp: i32) {
         let (dx, dy) = self.dir_to_vel(direction);
         let e = Entity {
@@ -1470,6 +1517,7 @@ impl PicoZeldaGame {
     /// origin the entity never moves from. An earlier pass here also
     /// gave it a random initial offset/velocity that doesn't exist in
     /// source.
+    #[no_panic]
     pub fn spawn_debris(&mut self, x: f32, y: f32, sp: i32) {
         let e = Entity {
             alive: true,
@@ -1506,6 +1554,7 @@ impl PicoZeldaGame {
     /// *up*). Both conventions genuinely coexist in the source itself —
     /// not a bug to unify, just two different systems that happen to
     /// number directions differently).
+    #[no_panic]
     pub fn spawn_block(&mut self, x: f32, y: f32, direction: i32) {
         let (hsp, vsp) = match direction {
             0 => (1.0, 0.0),
@@ -1538,6 +1587,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_door(&mut self, x: f32, y: f32, mgo: i32, pgox: f32, pgoy: f32) {
         let e = Entity {
             alive: true,
@@ -1571,6 +1621,7 @@ impl PicoZeldaGame {
     /// that use `addnpc` instead of a direct `newnpc(x,y,sp)` call rely
     /// on the room's own marker tile for placement, so without this scan
     /// those NPCs simply never spawned anywhere.
+    #[no_panic]
     pub fn addnpc(&mut self, sp: i32, text: &'static str) {
         for xi in 0..8i32 {
             for yi in 0..8i32 {
@@ -1588,6 +1639,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     pub fn spawn_npc(
         &mut self,
         sp: i32,
@@ -1620,6 +1672,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_text(&mut self, st: &'static str) {
         self.pause = true;
         let e = Entity {
@@ -1646,6 +1699,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_noenemies(&mut self, action: NoEnemiesAction) {
         let e = Entity {
             alive: true,
@@ -1671,6 +1725,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_blocktrigger(&mut self, bx: f32, by: f32, action: BlockTriggerAction) {
         let e = Entity {
             alive: true,
@@ -1702,6 +1757,7 @@ impl PicoZeldaGame {
     /// height (0 for small keys, 4 for most other pickups per each
     /// caller's own `this.z = ...` line — passed in here, not
     /// hardcoded).
+    #[no_panic]
     fn spawn_pickup(&mut self, sp: i32, x: f32, y: f32, z: f32, action: PickupAction, sfx: u8) {
         let e = Entity {
             alive: true,
@@ -1731,6 +1787,7 @@ impl PicoZeldaGame {
     /// `z=0` (no spawn-pop), plus a sprite-177 debris poof — an earlier
     /// pass here had the right sprite id but no debris and (via the
     /// shared `spawn_pickup` bug) a broken `z`.
+    #[no_panic]
     pub fn spawn_smallkey(&mut self, x: f32, y: f32, place: usize) {
         if place < self.save.dungeonsave.len() && self.save.dungeonsave[place] == 0 {
             return;
@@ -1741,6 +1798,7 @@ impl PicoZeldaGame {
 
     /// `bigheart(x,y,place)` (`picozelda.p8:1863-1879`): sprite 176,
     /// `z=4`, plus a sprite-177 debris poof.
+    #[no_panic]
     pub fn spawn_bigheart(&mut self, x: f32, y: f32, place: usize) {
         if place < self.save.dungeonsave.len() && self.save.dungeonsave[place] == 0 {
             return;
@@ -1751,18 +1809,21 @@ impl PicoZeldaGame {
 
     /// `heartpup(x,y)` (`picozelda.p8:1883-1895`): sprite 178 — an
     /// earlier pass here used 175 (wrong).
+    #[no_panic]
     pub fn spawn_heartpup(&mut self, x: f32, y: f32) {
         self.spawn_pickup(178, x, y, 4.0, PickupAction::Heart, 7);
     }
 
     /// `rocpup(x,y)` (`picozelda.p8:1897-1906`): sprite 180 — an earlier
     /// pass here used 158 (wrong).
+    #[no_panic]
     pub fn spawn_rocpup(&mut self, x: f32, y: f32) {
         self.spawn_pickup(180, x, y, 4.0, PickupAction::RocFeather, 14);
     }
 
     /// `powpup(x,y)` (`picozelda.p8:1908-1917`): sprite 181 — an earlier
     /// pass here used 159 (wrong).
+    #[no_panic]
     pub fn spawn_powpup(&mut self, x: f32, y: f32) {
         self.spawn_pickup(181, x, y, 4.0, PickupAction::PowerBracelet, 14);
     }
@@ -1772,6 +1833,7 @@ impl PicoZeldaGame {
     /// return` guard (an earlier pass here was missing it entirely, so
     /// a second flippers pickup would spawn/be collectible even after
     /// already having them).
+    #[no_panic]
     pub fn spawn_flippup(&mut self, x: f32, y: f32) {
         if self.save.has_flips == 1 {
             return;
@@ -1781,6 +1843,7 @@ impl PicoZeldaGame {
 
     /// `orepup(x,y,place)` (`picozelda.p8:1931-1941`): sprite 139 — an
     /// earlier pass here used 173 (wrong).
+    #[no_panic]
     pub fn spawn_orepup(&mut self, x: f32, y: f32, place: usize) {
         if place < self.save.dungeonsave.len() && self.save.dungeonsave[place] == 0 {
             return;
@@ -1796,6 +1859,7 @@ impl PicoZeldaGame {
     /// doesn't exist in the source; the real "shimmer" is the two pulsing
     /// halo circles + sine-bob drawn around the fixed sprite — see
     /// `draw_entity`'s own `Triforce` arm).
+    #[no_panic]
     pub fn spawn_triforce(&mut self) {
         let e = Entity {
             alive: true,
@@ -1821,6 +1885,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_octorock(&mut self, x: f32, y: f32) {
         let e = Entity {
             alive: true,
@@ -1846,6 +1911,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_keese(&mut self, x: f32, y: f32) {
         let e = Entity {
             alive: true,
@@ -1871,6 +1937,7 @@ impl PicoZeldaGame {
         self.entities.add(e);
     }
 
+    #[no_panic]
     pub fn spawn_moblin(&mut self, x: f32, y: f32) {
         let e = Entity {
             alive: true,
@@ -1899,6 +1966,7 @@ impl PicoZeldaGame {
     /// `spike(x,y)` (`picozelda.p8:1425-1479`): `buildenemy(144,50)`,
     /// `name` overridden to `"spike"` (`EntityName::Spike`, not
     /// `Enemy`), origin point `sx,sy` initialized to the spawn position.
+    #[no_panic]
     pub fn spawn_spike(&mut self, x: f32, y: f32) {
         let e = Entity {
             alive: true,
@@ -1927,6 +1995,7 @@ impl PicoZeldaGame {
     /// `boss1(x,y)` (`picozelda.p8:1539-1564`): `buildenemy(141,4)`, then
     /// `laser(enemy)` spawns the companion hazard beam once, immediately
     /// — not periodically re-spawned from `update_boss1`.
+    #[no_panic]
     pub fn spawn_boss1(&mut self, x: f32, y: f32) {
         let e = Entity {
             alive: true,
@@ -1957,6 +2026,7 @@ impl PicoZeldaGame {
     /// `boss2(x,y)` (`picozelda.p8:1487-1536`): `buildenemy(155,5)`,
     /// default bounding box (7,7 — an earlier pass here used 15,15),
     /// random initial direction (`flr(rnd(4))`, not always 0).
+    #[no_panic]
     pub fn spawn_boss2(&mut self, x: f32, y: f32) {
         let direction = libm::floorf(self.rnd(4.0)) as i32;
         let e = Entity {
@@ -1996,6 +2066,7 @@ impl PicoZeldaGame {
     /// so `ckenemydmg` (which only ever targets `name=="enemy"`) can
     /// never register a sword hit against it; `hp=1000` is source-exact
     /// too (effectively unkillable directly).
+    #[no_panic]
     fn spawn_laser(&mut self, boss_idx: usize) {
         let y = libm::floorf(self.rnd(8.0)) + 16.0;
         let vsp = self.rnd(1.0) + 0.5;

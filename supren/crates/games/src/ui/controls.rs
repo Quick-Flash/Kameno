@@ -5,11 +5,13 @@
 //! Shared menu state transitions. Games retain rendering, values and save formats.
 use crate::host::Persisted;
 use crate::input::{ButtonAction, EncoderAction, GameControls};
+use supren_no_panic::no_panic;
 
 /// Edit three A–Z initials; returns true only when confirmation wins input priority.
 /// Score submission remains owned by the game. Back is intentionally ignored.
+#[no_panic]
 pub fn edit_initials(c: &GameControls, initials: &mut [u8; 3], cursor: &mut usize) -> bool {
-    let letter = &mut initials[*cursor];
+    let letter = &mut initials[(*cursor).min(2)];
     if matches!(c.up, ButtonAction::Pressed | ButtonAction::HeldRepeating)
         || c.encoder == EncoderAction::ClockwiseDetent
     {
@@ -30,6 +32,7 @@ pub fn edit_initials(c: &GameControls, initials: &mut [u8; 3], cursor: &mut usiz
 
 /// Options list with Back as its final row. Returns true when leaving list.
 /// Snapshot on entering edit; confirm persists, cancel restores that snapshot.
+#[no_panic]
 pub fn edit_options<T: Copy + Default>(
     c: &GameControls,
     selection: &mut usize,
@@ -86,6 +89,7 @@ pub enum SlotAction {
 }
 
 /// Shared save picker navigation. Empty slots and save/load stay game-owned.
+#[no_panic]
 pub fn select_slot(c: &GameControls, selection: &mut usize, count: usize) -> SlotAction {
     if c.cancel_pressed() {
         return SlotAction::Cancel;

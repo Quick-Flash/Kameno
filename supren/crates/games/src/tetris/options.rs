@@ -7,6 +7,7 @@
 
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use supren_no_panic::no_panic;
 
 /// Highest selectable starting level.
 pub const MAX_START_LEVEL: u8 = 20;
@@ -30,6 +31,7 @@ pub struct TetrisOptions {
 
 impl TetrisOptions {
     /// Clamped copy — guards values loaded from flash.
+    #[no_panic]
     pub fn sanitized(self) -> Self {
         Self {
             start_level: self.start_level.min(MAX_START_LEVEL),
@@ -38,6 +40,7 @@ impl TetrisOptions {
     }
 
     /// Adjusts the option at `item` one step, wrapping at its bounds.
+    #[no_panic]
     pub fn adjust(&mut self, item: usize, up: bool) {
         let (v, max) = match item {
             ITEM_LEVEL => (&mut self.start_level, MAX_START_LEVEL),

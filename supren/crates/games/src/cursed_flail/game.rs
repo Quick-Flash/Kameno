@@ -8,6 +8,7 @@ use crate::input::GameControls;
 use crate::input::RawButtons;
 use crate::pico8::Pico8;
 use crate::pico8::math::{p8_atan2, p8_mid, p8_rnd, p8_sqrt};
+use supren_no_panic::no_panic;
 
 use super::actors::{Actor, MAX_ACTORS, MAX_PARTICLES, Particle};
 use super::data::MapRam;
@@ -199,6 +200,7 @@ pub struct CursedFlailGame {
 
 impl CursedFlailGame {
     #[inline(never)]
+    #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, seed: u64) {
         let mut rng = crate::pico8::math::Pico8Rng::new();
         rng.srand(seed as u32);
@@ -266,6 +268,7 @@ impl CursedFlailGame {
         }
     }
 
+    #[no_panic]
     pub fn new(seed: u64) -> Self {
         let mut rng = crate::pico8::math::Pico8Rng::new();
         rng.srand(seed as u32);
@@ -335,6 +338,7 @@ impl CursedFlailGame {
     }
 
     /// Restart without constructing a full game temporary on task stack.
+    #[no_panic]
     fn restart_preserving_rng(&mut self) {
         let rng = self.rng;
         let destination = self as *mut Self;
@@ -347,6 +351,7 @@ impl CursedFlailGame {
         self.rng = rng;
     }
 
+    #[no_panic]
     pub fn load_room(&mut self, next: bool) {
         if next {
             if self.room.id + 1 >= ROOMS.len() {
@@ -398,10 +403,12 @@ impl CursedFlailGame {
         super::actors::spawn_room_actors(self);
     }
 
+    #[no_panic]
     pub fn distance(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
         p8_sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
     }
 
+    #[no_panic]
     fn any_button(raw: RawButtons) -> bool {
         raw.left
             || raw.right
@@ -415,6 +422,7 @@ impl CursedFlailGame {
             || raw.start
     }
 
+    #[no_panic]
     fn flag(&self, rx: f32, ry: f32, flag: u8) -> bool {
         let tile = self.map.get(
             self.room.mx + (rx as i32).div_euclid(8),
@@ -423,6 +431,7 @@ impl CursedFlailGame {
         MapRam::flags(tile) & (1 << flag) != 0
     }
 
+    #[no_panic]
     fn collide(&self, x: f32, y: f32, w: f32, h: f32, flag: u8, every: bool) -> bool {
         let ww = w / 2.0;
         let hh = h / 2.0;
@@ -448,6 +457,7 @@ impl CursedFlailGame {
         result
     }
 
+    #[no_panic]
     fn check_move(&self, x: f32, y: f32, dx: f32, dy: f32, w: f32, h: f32) -> (f32, f32, bool) {
         let mut enddx = dx;
         let mut enddy = dy;
@@ -465,6 +475,7 @@ impl CursedFlailGame {
         (enddx, enddy, hit)
     }
 
+    #[no_panic]
     pub fn respawn(&mut self, player: bool, death_type: i32) {
         if self.player_death || self.flail_death {
             return;
@@ -487,6 +498,7 @@ impl CursedFlailGame {
         self.player.frame = 0.0;
     }
 
+    #[no_panic]
     pub fn next_room(&mut self) {
         self.advancing = true;
         self.transition = 60;
@@ -495,6 +507,7 @@ impl CursedFlailGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn update_transition(&mut self) {
         if self.death_type == 1 {
             let distance =
@@ -552,6 +565,7 @@ impl CursedFlailGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     pub fn update(&mut self, c: &GameControls) {
         if self.ending {
             if self.logo_wait < 120 {
@@ -787,6 +801,7 @@ impl CursedFlailGame {
         self.update_room_intro();
     }
 
+    #[no_panic]
     fn update_room_intro(&mut self) {
         if self.room.id == 0 && self.player.y < 88.0 {
             self.show_controls = false;
@@ -803,6 +818,7 @@ impl CursedFlailGame {
         }
     }
 
+    #[no_panic]
     fn update_flail(&mut self) {
         if !self.show_flail {
             self.flail.x = self.player.x;
@@ -881,6 +897,7 @@ impl CursedFlailGame {
         }
     }
 
+    #[no_panic]
     pub fn draw_room<S: Pico8>(&self, screen: &mut S) {
         for y in 0..self.room.mh {
             for x in 0..self.room.mw {
@@ -892,6 +909,7 @@ impl CursedFlailGame {
         }
     }
 
+    #[no_panic]
     pub fn prepare_camera(&mut self) {
         let pfdx = self.flail.x - self.player.x;
         let pfdy = self.flail.y - self.player.y;
@@ -909,6 +927,7 @@ impl CursedFlailGame {
         self.camera_y += (target_y - self.camera_y) / 2.0;
     }
 
+    #[no_panic]
     pub fn random_shake(&mut self) -> (i32, i32) {
         (
             p8_rnd(&mut self.rng, self.shake) as i32 - (self.shake / 2.0) as i32,

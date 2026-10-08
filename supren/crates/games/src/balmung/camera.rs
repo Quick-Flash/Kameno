@@ -16,6 +16,7 @@
 //! would silently truncate that.
 
 use super::tic80::Tic80;
+use supren_no_panic::no_panic;
 
 pub struct Camera {
     /// The position actually used for drawing this frame — set equal to
@@ -53,6 +54,7 @@ pub const Y_FOLLOW_NEAR: f32 = 75.0;
 pub const Y_FOLLOW_FAR: f32 = 101.0;
 
 impl Camera {
+    #[no_panic]
     pub fn new(player_x: f32, player_y: f32) -> Self {
         // balmung.lua:544-545 — seeded from the player's spawn position,
         // offset so the player isn't glued to the corner of the view.
@@ -71,6 +73,7 @@ impl Camera {
     }
 
     /// balmung.lua:182-186 LockCamera
+    #[no_panic]
     pub fn lock_to(&mut self, x: f32, y: f32) {
         self.lock = true;
         self.lock_x = x;
@@ -78,12 +81,14 @@ impl Camera {
     }
 
     /// balmung.lua:187-189 UnlockCamera
+    #[no_panic]
     pub fn unlock(&mut self) {
         self.lock = false;
     }
 
     /// balmung.lua:191-193 ShakeCamera — only ever *increases* the shake
     /// counter, never shortens an already-longer shake in progress.
+    #[no_panic]
     pub fn shake_by(&mut self, amt: i32) {
         if amt > self.shake {
             self.shake = amt;
@@ -94,10 +99,12 @@ impl Camera {
     /// division matching Lua's `//` (which floors toward negative
     /// infinity, unlike Rust's `as i32` truncation-toward-zero; matters
     /// once the camera can go negative, e.g. near the map's edges).
+    #[no_panic]
     pub fn tile_x(&self) -> i32 {
         libm::floorf(self.real_x / 8.0) as i32
     }
 
+    #[no_panic]
     pub fn tile_y(&self) -> i32 {
         libm::floorf(self.real_y / 8.0) as i32
     }
@@ -108,6 +115,7 @@ impl Camera {
     /// `tic80.rs`'s module doc for why that's plain game-side math here
     /// rather than a platform-level `camera()` primitive).
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn sprc(
         &self,
         tic: &mut impl Tic80,
@@ -140,6 +148,7 @@ impl Camera {
     /// (`r//2` quarter-turns), then camera-offsets like `sprc`. `r` is
     /// the full 8-direction facing (0-7); `w`/`h` as in `spr`.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn spr45c(
         &self,
         tic: &mut impl Tic80,

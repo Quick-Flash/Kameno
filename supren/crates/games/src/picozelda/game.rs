@@ -10,6 +10,7 @@
 use super::data;
 use crate::pico8::Pico8;
 use crate::pico8::renderer::Pico8Screen;
+use supren_no_panic::no_panic;
 
 /// Serde helper for `[u8; 33]` — serde's const-generic array impl requires
 /// the `alloc` feature which this `no_std` crate does not enable, so arrays
@@ -25,7 +26,9 @@ mod serde_u8_33 {
         de::{SeqAccess, Visitor},
         ser::SerializeTuple,
     };
+    use supren_no_panic::no_panic;
 
+    #[no_panic]
     pub fn serialize<S: Serializer>(arr: &[u8; 33], s: S) -> Result<S::Ok, S::Error> {
         let mut tup = s.serialize_tuple(33)?;
         for &b in arr.iter() {
@@ -34,13 +37,16 @@ mod serde_u8_33 {
         tup.end()
     }
 
+    #[no_panic]
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 33], D::Error> {
         struct V;
         impl<'de> Visitor<'de> for V {
             type Value = [u8; 33];
+            #[no_panic]
             fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
                 f.write_str("array of 33 bytes")
             }
+            #[no_panic]
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut arr = [0u8; 33];
                 for (i, slot) in arr.iter_mut().enumerate() {
@@ -175,6 +181,7 @@ pub struct PlayerData {
 }
 
 impl PlayerData {
+    #[no_panic]
     pub const fn new(x: f32, y: f32) -> Self {
         Self {
             safex: x,
@@ -302,6 +309,7 @@ pub struct Entity {
 
 impl Entity {
     #[allow(dead_code)]
+    #[no_panic]
     const fn default_enemy(sp: i32, hp: i32) -> Self {
         Self {
             alive: true,
@@ -345,12 +353,14 @@ pub struct EntityPool {
 }
 
 impl Default for EntityPool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl EntityPool {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             slots: [const { None }; MAX_ENTITIES],
@@ -360,6 +370,7 @@ impl EntityPool {
     }
 
     /// Add an entity and return its index, or `None` if the pool is full.
+    #[no_panic]
     pub fn add(&mut self, e: Entity) -> Option<usize> {
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.is_none() {
@@ -372,34 +383,40 @@ impl EntityPool {
     }
 
     /// Remove entity at `idx`.
+    #[no_panic]
     pub fn remove(&mut self, idx: usize) {
-        if idx < MAX_ENTITIES {
-            self.slots[idx] = None;
-            while self.count > 0 && self.slots[self.count - 1].is_none() {
+        if let Some(slot) = self.slots.get_mut(idx) {
+            *slot = None;
+            while self.count > 0 && self.slots.get(self.count - 1).is_none_or(Option::is_none) {
                 self.count -= 1;
             }
         }
     }
 
     /// Get a reference to entity at `idx`.
+    #[no_panic]
     pub fn get(&self, idx: usize) -> Option<&Entity> {
         self.slots.get(idx)?.as_ref()
     }
 
     /// Get a mutable reference to entity at `idx`.
+    #[no_panic]
     pub fn get_mut(&mut self, idx: usize) -> Option<&mut Entity> {
         self.slots.get_mut(idx)?.as_mut()
     }
 
     /// Iterate over all live entities: `(idx, &Entity)`.
+    #[no_panic]
     pub fn iter(&self) -> impl Iterator<Item = (usize, &Entity)> {
-        self.slots[..self.count]
+        self.slots
             .iter()
+            .take(self.count)
             .enumerate()
             .filter_map(|(i, s)| s.as_ref().map(|e| (i, e)))
     }
 
     /// Collect indices of entities matching `pred`, for deferred removal.
+    #[no_panic]
     pub fn find_remove<F: Fn(&Entity) -> bool>(&self, pred: F) -> heapless::Vec<usize, 8> {
         let mut out = heapless::Vec::new();
         for (i, e) in self.iter() {
@@ -411,6 +428,7 @@ impl EntityPool {
     }
 
     /// Reset — remove all entities (used when clearing a room).
+    #[no_panic]
     pub fn clear(&mut self) {
         for slot in self.slots.iter_mut() {
             *slot = None;
@@ -419,17 +437,17 @@ impl EntityPool {
     }
 
     /// Remove all except entity 0 (the player).
+    #[no_panic]
     pub fn dumploop(&mut self) {
-        for i in 1..MAX_ENTITIES {
-            self.slots[i] = None;
+        for slot in self.slots.iter_mut().skip(1) {
+            *slot = None;
         }
-        while self.count > 1 && self.slots[self.count - 1].is_none() {
-            self.count -= 1;
-        }
+        self.count = self.count.min(1);
         self.generation = self.generation.wrapping_add(1);
     }
 
     /// Return true if no entity with `name == Enemy` is alive.
+    #[no_panic]
     pub fn no_enemies(&self) -> bool {
         self.iter().all(|(_, e)| e.name != EntityName::Enemy)
     }
@@ -470,12 +488,14 @@ pub struct PicoZeldaSaveData {
 }
 
 impl Default for PicoZeldaSaveData {
+    #[no_panic]
     fn default() -> Self {
         Self::no_save()
     }
 }
 
 impl PicoZeldaSaveData {
+    #[no_panic]
     pub const fn new_game() -> Self {
         Self {
             has_save: 1,
@@ -490,6 +510,7 @@ impl PicoZeldaSaveData {
         }
     }
 
+    #[no_panic]
     pub const fn no_save() -> Self {
         Self {
             has_save: 0,
@@ -660,6 +681,7 @@ pub enum GameState {
 }
 
 impl PicoZeldaGame {
+    #[no_panic]
     pub fn new() -> Self {
         let mut map = [0u8; MAP_W * MAP_H];
         map.copy_from_slice(data::MAP_DATA);
@@ -704,6 +726,7 @@ impl PicoZeldaGame {
 
     /// Begin a [`Wipe`] instead of applying `action`'s transition
     /// immediately — see [`Wipe`]'s doc comment for why.
+    #[no_panic]
     pub(super) fn start_wipe(&mut self, action: WipeAction) {
         self.pending_sfx = Some(17);
         self.wipe = Some(Wipe { step: 0, action });
@@ -712,6 +735,7 @@ impl PicoZeldaGame {
     // ── Map accessors ────────────────────────────────────────────────────
 
     /// `mget(x, y)` — read tile from the mutable runtime map.
+    #[no_panic]
     pub fn mget(&self, x: i32, y: i32) -> i32 {
         if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
             return 0;
@@ -720,6 +744,7 @@ impl PicoZeldaGame {
     }
 
     /// `mset(x, y, val)` — write a tile to the mutable runtime map.
+    #[no_panic]
     pub fn mset(&mut self, x: i32, y: i32, val: i32) {
         if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
             return;
@@ -728,11 +753,13 @@ impl PicoZeldaGame {
     }
 
     /// `fget(tile, flag)` — read tile flags from static data.
+    #[no_panic]
     pub fn fget(&self, tile: i32, flag: i32) -> bool {
         data::fget(tile, flag)
     }
 
     /// `fget_raw(tile)` — all flags as a byte.
+    #[no_panic]
     pub fn fget_raw(&self, tile: i32) -> u8 {
         data::fget_raw(tile)
     }
@@ -745,6 +772,7 @@ impl PicoZeldaGame {
     /// in integer eighths-of-a-room steps — see `do_scroll`'s doc comment
     /// for why this exact stepping matches the Lua source's own
     /// `mapx += xdif` (xdif = ±0.5 tiles/frame) floored-at-read behavior.
+    #[no_panic]
     pub fn display_mapx(&self) -> i32 {
         if self.tmapx == self.mapx {
             return self.mapx;
@@ -753,6 +781,7 @@ impl PicoZeldaGame {
         self.scroll_from_x + (delta * self.scroll_step) / 16
     }
 
+    #[no_panic]
     pub fn display_mapy(&self) -> i32 {
         if self.tmapy == self.mapy {
             return self.mapy;
@@ -764,11 +793,13 @@ impl PicoZeldaGame {
     // ── Button helpers ───────────────────────────────────────────────────
 
     /// `btn(b)` — is button `b` currently held?
+    #[no_panic]
     pub fn btn(&self, b: u8) -> bool {
         self.btn_held & (1 << b) != 0
     }
 
     /// `btnp(b)` — was button `b` just pressed this frame?
+    #[no_panic]
     pub fn btnp(&self, b: u8) -> bool {
         let bit = 1 << b;
         (self.btn_held & bit != 0) && (self.btn_prev & bit == 0)
@@ -778,6 +809,7 @@ impl PicoZeldaGame {
 
     /// `spcheck(x, y)` — return the tile sprite-id at pixel position `(x,y)`
     /// in the current room.
+    #[no_panic]
     pub fn spcheck(&self, x: f32, y: f32) -> i32 {
         let tx = libm::floorf(x / 8.0) as i32 + self.mapx;
         let ty = libm::floorf(y / 8.0) as i32 + self.mapy;
@@ -785,6 +817,7 @@ impl PicoZeldaGame {
     }
 
     /// `setat(x, y, val)` — overwrite the tile under pixel position `(x,y)`.
+    #[no_panic]
     pub fn setat(&mut self, x: f32, y: f32, val: i32) {
         let tx = libm::floorf(x / 8.0) as i32 + self.mapx;
         let ty = libm::floorf(y / 8.0) as i32 + self.mapy;
@@ -801,6 +834,7 @@ impl PicoZeldaGame {
     /// grass with the sword never showed the debris puff or dropped a
     /// heart, ever. Doing the full job here removes that split contract
     /// instead of relying on every future caller to remember it.
+    #[no_panic]
     pub fn cutat(&mut self, x: f32, y: f32) -> bool {
         if x < 64.0 && x > 0.0 && y < 64.0 && y > 0.0 {
             let sp = self.spcheck(x, y);
@@ -820,6 +854,7 @@ impl PicoZeldaGame {
 
     /// `colcheck(x, y, z, name)` — is the tile at pixel `(x,y)` blocking?
     /// Enemies check solid|hazard, player checks solid (z>0 bypasses hazard).
+    #[no_panic]
     pub fn colcheck(&self, x: f32, y: f32, z: f32, is_enemy: bool) -> bool {
         let colv = self.spcheck(x, y);
         if is_enemy {
@@ -833,6 +868,7 @@ impl PicoZeldaGame {
 
     /// `applycol(entity)` — apply `hsp`/`vsp` with tile collision, modifying
     /// `hsp` and `vsp` to zero on impact. Mutates the entity in-place.
+    #[no_panic]
     pub fn applycol(&self, e: &mut Entity, is_enemy: bool) {
         let bl = e.bl;
         let br = e.br;
@@ -858,16 +894,19 @@ impl PicoZeldaGame {
 
     /// `boxcol(b1, b2)` — AABB overlap test.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn boxcol(l1: f32, t1: f32, r1: f32, b1: f32, l2: f32, t2: f32, r2: f32, b2: f32) -> bool {
         !(l1 > r2 || r1 < l2 || t1 > b2 || b1 < t2)
     }
 
     /// `getbbox(entity)` — world-space bounding box `(left, top, right, bottom)`.
+    #[no_panic]
     pub fn getbbox(e: &Entity) -> (f32, f32, f32, f32) {
         (e.x + e.bl, e.y + e.bt, e.x + e.br, e.y + e.bb)
     }
 
     /// `keepbounds(entity)` — clamp to the 8×8 tile room interior (0..56).
+    #[no_panic]
     pub fn keepbounds(e: &mut Entity) {
         if e.x < 0.0 {
             e.x = 0.0;
@@ -884,6 +923,7 @@ impl PicoZeldaGame {
     }
 
     /// `ckforenemies()` → true if no alive enemy entity remains.
+    #[no_panic]
     pub fn ckforenemies(&self) -> bool {
         self.entities.no_enemies()
     }
@@ -891,6 +931,7 @@ impl PicoZeldaGame {
     // ── Room state helpers ───────────────────────────────────────────────
 
     /// `last_add()` — snapshot the 8×8 tile grid of the current room.
+    #[no_panic]
     pub fn last_add(&mut self) {
         for i in 0..64usize {
             let ix = (i % 8) as i32;
@@ -901,6 +942,7 @@ impl PicoZeldaGame {
     }
 
     /// `last_put()` — restore the snapshot to the last room's tile grid.
+    #[no_panic]
     pub fn last_put(&mut self) {
         if !self.lastmap_valid {
             return;
@@ -918,6 +960,7 @@ impl PicoZeldaGame {
     // ── Random ───────────────────────────────────────────────────────────
 
     /// Cheap deterministic RNG — xorshift32 using `stamp` as seed state.
+    #[no_panic]
     pub fn rnd(&mut self, max: f32) -> f32 {
         self.rng_state = self
             .rng_state
@@ -927,12 +970,14 @@ impl PicoZeldaGame {
         frac * max
     }
 
+    #[no_panic]
     pub fn rnd100(&mut self) -> f32 {
         self.rnd(100.0)
     }
 
     // ── Animation toggle ─────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick_anim(&mut self) {
         self.anim_time += 1;
         if self.anim_time.is_multiple_of(8) {
@@ -945,6 +990,7 @@ impl PicoZeldaGame {
 
     /// `getsco(sp)` — sprite sheet pixel coords for sprite id `sp`.
     /// Returns `(sx, sy)`.
+    #[no_panic]
     pub fn getsco(sp: i32) -> (i32, i32) {
         let sx = (sp % 16) * 8;
         let sy = (sp / 16) * 8;
@@ -964,6 +1010,7 @@ impl PicoZeldaGame {
     /// fit the physical screen, same as every other PICO-8 game here) —
     /// dropping this zoom (as an earlier pass here did) leaves 3/4 of the
     /// canvas permanently black.
+    #[no_panic]
     pub fn draw_map(&self, x: i32, y: i32, screen: &mut Pico8Screen<'_>) {
         for i in 0..8i32 {
             for j in 0..8i32 {
@@ -1002,6 +1049,7 @@ impl PicoZeldaGame {
     /// shifts that mapping by exactly `-xx` source columns, so the 3
     /// candidate columns visited by `xx∈{-1,0,1}` are exactly
     /// `floor(px/2)-1, floor(px/2), floor(px/2)+1`.
+    #[no_panic]
     pub fn outline_sprite(
         n: i32,
         col_outline: i32,
@@ -1080,6 +1128,7 @@ impl PicoZeldaGame {
 
     /// `hurtpal(entity, screen)` — draw entity using sprite 169 (hurt
     /// overlay), at 2× zoom (see `draw_map`'s doc comment).
+    #[no_panic]
     pub fn hurtpal(e: &Entity, screen: &mut Pico8Screen<'_>) {
         let (sx, sy) = Self::getsco(169);
         screen.sspr(
@@ -1120,6 +1169,7 @@ impl PicoZeldaGame {
     /// in the renderer could reach an RGB value outside the standard 16),
     /// which needed 5 of the 15 colors to collapse to a neighbor that
     /// wasn't really "darker," and looked visibly wrong.
+    #[no_panic]
     pub fn apply_darken_palette(screen: &mut Pico8Screen<'_>) {
         for c in 1..16i32 {
             screen.pal(c, c + 16);
@@ -1132,6 +1182,7 @@ impl PicoZeldaGame {
     /// the enemy's bounding box overlaps, player is not already in damage
     /// state, and player is not jumping (z>0). Returns true if damage was
     /// dealt.
+    #[no_panic]
     pub fn checkdamage(&mut self, enemy_idx: usize) -> bool {
         let p_z = self.entities.get(0).map_or(0.0, |p| p.z);
         if p_z > 0.0 {
@@ -1190,6 +1241,7 @@ impl PicoZeldaGame {
     /// entities *during the search*, so in that same scenario it would
     /// go on to damage the second (fresh) enemy instead of hitting
     /// nothing — a real, if narrow, divergence in multi-enemy overlaps.
+    #[no_panic]
     pub fn ckenemydmg(&mut self, sword_idx: usize, dam: i32) -> Option<usize> {
         let s = self.entities.get(sword_idx)?;
         let (sl, st, sr, sb) = Self::getbbox(s);
@@ -1242,6 +1294,7 @@ impl PicoZeldaGame {
 
     /// `checkcolent(entity, name)` — return the index of the first entity
     /// with the given `name` that overlaps `e`.
+    #[no_panic]
     pub fn checkcolent(&self, e: &Entity, name: EntityName) -> Option<usize> {
         let (l1, t1, r1, b1) = Self::getbbox(e);
         for (i, other) in self.entities.iter() {
@@ -1258,6 +1311,7 @@ impl PicoZeldaGame {
 }
 
 impl Default for PicoZeldaGame {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -1285,11 +1339,10 @@ mod tests {
         use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         fn checksum(n: i32, col_outline: i32, x: f32, y: f32, flip_x: bool, flip_y: bool) -> u64 {
-            let mut buf = [0u8; 128 * 128 * 2];
+            let mut buf = [[[0u8; 2]; 240]; 128];
             let mut state = Pico8State::new();
             let target = ScreenTarget {
                 buf: &mut buf,
-                stride_px: 128,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -1298,7 +1351,8 @@ mod tests {
             };
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
             PicoZeldaGame::outline_sprite(n, col_outline, x, y, flip_x, flip_y, &mut screen);
-            buf.iter().enumerate().fold(0u64, |acc, (i, &b)| {
+            let bytes = crate::plugin::test_rows::native_bytes(&buf, 128);
+            bytes.iter().enumerate().fold(0u64, |acc, (i, &b)| {
                 acc.wrapping_add((b as u64).wrapping_mul(i as u64 + 1))
             })
         }

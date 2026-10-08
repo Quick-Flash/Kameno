@@ -14,7 +14,9 @@
 //! grows. It runs single-buffered, so the persistent framebuffer makes the
 //! delta valid.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::UncleWorm;
@@ -66,12 +68,14 @@ const CLEAR_MAX_COMMANDS: usize = 10;
 const GAME_OVER_MAX_COMMANDS: usize = 600;
 
 #[inline]
+#[no_panic]
 fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
     target
         .window_rows()
         .is_none_or(|(window_y0, height)| y0 < window_y0 + height && y1 > window_y0)
 }
 
+#[no_panic]
 pub fn point_row_band(a: (i16, i16), b: (i16, i16)) -> (i32, i32) {
     const PAD: i32 = 8;
     let ay = BOARD.top_left.y + a.1 as i32;
@@ -83,6 +87,7 @@ pub fn point_row_band(a: (i16, i16), b: (i16, i16)) -> (i32, i32) {
 }
 
 /// Board-space pixel point → screen point.
+#[no_panic]
 fn at(org: Point, p: (i16, i16)) -> Point {
     org + Point::new(p.0 as i32, p.1 as i32)
 }
@@ -90,6 +95,7 @@ fn at(org: Point, p: (i16, i16)) -> Point {
 /// A single flat filled disc. Successive trail discs are ~3px apart but ~9px
 /// wide, so they overlap into one continuous, smooth tube — and being one flat
 /// color the overlaps are invisible (no "stacked circles" seams).
+#[no_panic]
 fn draw_disc<D>(target: &mut D, c: Point, dia: u32, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -101,6 +107,7 @@ where
 }
 
 /// A body segment at trail point `p`.
+#[no_panic]
 fn draw_body<D>(target: &mut D, org: Point, p: (i16, i16))
 where
     D: DrawTarget<Color = Rgb565>,
@@ -109,6 +116,7 @@ where
 }
 
 /// The head at `p`, with two eyes oriented along `heading` (dx,dy ×256).
+#[no_panic]
 fn draw_head<D>(target: &mut D, org: Point, p: (i16, i16), heading: (i32, i32))
 where
     D: DrawTarget<Color = Rgb565>,
@@ -140,6 +148,7 @@ where
 
 /// Whether the apple lies close enough to `p` that a disc-clear at `p` would
 /// nick it (and it must be repainted).
+#[no_panic]
 fn near_apple(p: (i16, i16), a: Apple) -> bool {
     let dx = (p.0 - a.cx) as i32;
     let dy = (p.1 - a.cy) as i32;
@@ -148,6 +157,7 @@ fn near_apple(p: (i16, i16), a: Apple) -> bool {
 }
 
 /// Clears the box a vacated disc occupied back to the field color.
+#[no_panic]
 fn clear_dot<D>(target: &mut D, org: Point, p: (i16, i16))
 where
     D: RawPixelBytes,
@@ -168,6 +178,7 @@ where
 /// Erases the box the apple (body + stem + leaf) occupies back to the field,
 /// clamped to the interior so it can never nick a wall (which wouldn't be
 /// repainted in the incremental path).
+#[no_panic]
 fn clear_apple<D>(target: &mut D, org: Point, a: Apple, w: i32)
 where
     D: RawPixelBytes,
@@ -196,6 +207,7 @@ where
 }
 
 /// The HUD line: SCORE left, LEVEL center, BEST right.
+#[no_panic]
 fn draw_hud<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
     D: RawPixelBytes,
@@ -205,14 +217,14 @@ where
         let y = HUD.top_left.y + 13;
         let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
         let mut txt: String<20> = String::new();
-        let _ = write!(txt, "SCORE {}", g.score);
+        txt.put("SCORE ").field(g.score);
         draw_text(sink, &txt, Point::new(6, y), bright, Alignment::Left);
     });
     render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
         let y = HUD.top_left.y + 13;
         let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
         let mut txt: String<16> = String::new();
-        let _ = write!(txt, "LEVEL {}", g.level);
+        txt.put("LEVEL ").field(g.level);
         draw_text(
             sink,
             &txt,
@@ -221,7 +233,7 @@ where
             Alignment::Center,
         );
         let mut txt: String<16> = String::new();
-        let _ = write!(txt, "BEST {}", best.max(g.score));
+        txt.put("BEST ").field(best.max(g.score));
         draw_text(
             sink,
             &txt,
@@ -234,6 +246,7 @@ where
 
 /// Draws the top gate opening (field-colored gap through the top wall) when
 /// the level is cleared.
+#[no_panic]
 fn draw_gate<D>(target: &mut D, g: &UncleWorm, org: Point)
 where
     D: RawPixelBytes,
@@ -254,6 +267,7 @@ where
     });
 }
 
+#[no_panic]
 fn draw_apple_at<D>(target: &mut D, org: Point, a: Apple)
 where
     D: RawPixelBytes,
@@ -267,6 +281,7 @@ where
 /// disc or head+eyes) — not one call for the whole worm, which could grow
 /// to fill much of the board — matching this file's own per-item
 /// discipline (see the `*_MAX_COMMANDS` doc comment above).
+#[no_panic]
 fn draw_worm<D>(target: &mut D, g: &UncleWorm, org: Point)
 where
     D: RawPixelBytes,
@@ -305,6 +320,7 @@ where
     }
 }
 
+#[no_panic]
 fn draw_game_over_header<D: DrawTarget<Color = Rgb565>>(target: &mut D) {
     let (pw, ph): (u32, u32) = (150, 78);
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
@@ -329,12 +345,13 @@ fn draw_game_over_header<D: DrawTarget<Color = Rgb565>>(target: &mut D) {
     );
 }
 
+#[no_panic]
 fn draw_game_over_score<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm) {
     let (pw, ph): (u32, u32) = (150, 78);
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
     let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
     let mut sc: String<24> = String::new();
-    let _ = write!(sc, "SCORE {}  LVL {}", g.score, g.level);
+    sc.put("SCORE ").field(g.score).put("  LVL ").field(g.level);
     draw_text(
         target,
         &sc,
@@ -344,6 +361,7 @@ fn draw_game_over_score<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &Uncle
     );
 }
 
+#[no_panic]
 fn draw_game_over<D: RawPixelBytes>(target: &mut D, g: &UncleWorm) {
     render_via_commands::<_, GAME_OVER_MAX_COMMANDS>(
         target,
@@ -365,6 +383,7 @@ fn draw_game_over<D: RawPixelBytes>(target: &mut D, g: &UncleWorm) {
 
 /// Full page draw — HUD, walls, field, gate, apple, and the whole worm. Used
 /// on page entry, a new game, and level changes.
+#[no_panic]
 pub fn render<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
@@ -418,6 +437,7 @@ where
 
 /// Applies a single step's delta to the persistent framebuffer.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn render_step<D>(
     target: &mut D,
     g: &UncleWorm,
@@ -509,6 +529,7 @@ pub fn render_step<D>(
 #[cfg(test)]
 mod uncleworm_command_pipeline_tests {
     use core::convert::Infallible;
+    use core::fmt::Write;
 
     use embedded_graphics::Pixel;
     use embedded_graphics::geometry::OriginDimensions;

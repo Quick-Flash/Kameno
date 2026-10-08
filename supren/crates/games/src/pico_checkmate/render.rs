@@ -5,6 +5,7 @@
 //! PICO-8 `draw_game`, `draw_menu`, and `draw_logo` primitives.
 
 use crate::pico8::Pico8;
+use supren_no_panic::no_panic;
 
 use super::data;
 use super::engine::{T_BISHOP, T_EMPTY, T_KING, T_KNIGHT, T_PAWN, T_QUEEN, T_ROOK, T_WHITE};
@@ -16,16 +17,19 @@ const PREVIOUS_ARROW_ALPHA: f32 = 0.6;
 // PICO-8 palette table is 1-based: dpal[1]..dpal[15].
 const DPAL: [i32; 16] = [0, 0, 1, 1, 2, 1, 13, 6, 4, 4, 9, 3, 13, 1, 13, 14];
 
+#[no_panic]
 fn palt_red<P: Pico8>(p: &mut P) {
     p.palt(0, false);
     p.palt(8, true);
 }
 
+#[no_panic]
 fn pal_gb<P: Pico8>(p: &mut P) {
     p.pal(0, 2);
     p.pal(5, 13);
 }
 
+#[no_panic]
 fn pal_blk2<P: Pico8>(p: &mut P) {
     p.pal(7, 2);
     p.pal(6, 13);
@@ -33,6 +37,7 @@ fn pal_blk2<P: Pico8>(p: &mut P) {
     p.pal(0, 7);
 }
 
+#[no_panic]
 pub fn draw<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     p.pal_reset();
     match game.phase {
@@ -51,23 +56,26 @@ pub fn draw<P: Pico8>(game: &CheckmateGame, p: &mut P) {
 }
 
 /// Cart `dofade()` palette reduction.
+#[no_panic]
 fn dofade<P: Pico8>(p: &mut P, fade_perc: f32) {
     let percent = (fade_perc.clamp(0.0, 1.0) * 100.0) as i32;
     for color in 1..=15 {
         let steps = ((percent as f32 + color as f32 * 1.46) / 22.0) as i32;
         let mut mapped = color;
         for _ in 0..steps {
-            mapped = DPAL[mapped as usize];
+            mapped = DPAL.get(mapped as usize).copied().unwrap_or(mapped);
         }
         p.pal(color, mapped);
     }
 }
 
+#[no_panic]
 pub fn draw_logo<P: Pico8>(p: &mut P) {
     p.rectfill(0, 0, 127, 127, 12);
     p.sspr(78, 85, 50, 43, 39, 39, 50, 43, false, false);
 }
 
+#[no_panic]
 pub fn draw_menu<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     p.rectfill(0, 0, 127, 127, 6);
     for x in -3..=4 {
@@ -102,6 +110,7 @@ pub fn draw_menu<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     p.print("v6", 2, 122, 2);
 }
 
+#[no_panic]
 fn draw_menu_panel<P: Pico8>(game: &CheckmateGame, p: &mut P, x: i32, y: i32) {
     let row_count = 3 + game.white_cpu as i32 + game.black_cpu as i32;
     let panel_bottom = y + row_count * 16 + 3;
@@ -196,10 +205,12 @@ fn draw_menu_panel<P: Pico8>(game: &CheckmateGame, p: &mut P, x: i32, y: i32) {
     p.pal_reset();
 }
 
+#[no_panic]
 fn print_centered_outlined<P: Pico8>(p: &mut P, text: &str, center_x: i32, y: i32) {
     p.print_outlined(text, center_x - text.len() as i32 * 2, y, 7, 2);
 }
 
+#[no_panic]
 pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     p.rectfill(0, 0, 127, 127, 2);
     p.rectfill(0, BOARD_OFFSET, 127, 127, 13);
@@ -214,10 +225,10 @@ pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     }
     if game.ui_mode != UiMode::Animation {
         if let Some(mov) = game.last_move {
-            let sx = game.mailbox.mailbox120x[mov.from()] as i32 * 16 + 8;
-            let sy = BOARD_OFFSET + game.mailbox.mailbox120y[mov.from()] as i32 * 14 + 7;
-            let dx = game.mailbox.mailbox120x[mov.to()] as i32 * 16 + 8;
-            let dy = BOARD_OFFSET + game.mailbox.mailbox120y[mov.to()] as i32 * 14 + 7;
+            let sx = game.mailbox.x120(mov.from()) as i32 * 16 + 8;
+            let sy = BOARD_OFFSET + game.mailbox.y120(mov.from()) as i32 * 14 + 7;
+            let dx = game.mailbox.x120(mov.to()) as i32 * 16 + 8;
+            let dy = BOARD_OFFSET + game.mailbox.y120(mov.to()) as i32 * 14 + 7;
             draw_arrow(p, sx, sy, dx, dy, 5, true);
         }
     }
@@ -225,19 +236,20 @@ pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
         for y in 0..8 {
             let tx = x * 16;
             let ty = BOARD_OFFSET + y * 14;
-            let loc = game.mailbox.mailbox64[x as usize + y as usize * 8];
-            if game.movedots[loc] == 1 || game.movedots[loc] == 3 {
+            let loc = game.mailbox.sq64(x as usize + y as usize * 8);
+            if game.movedot(loc) == 1 || game.movedot(loc) == 3 {
                 palt_red(p);
-                if game.board.color120[game.mailbox.mailbox64
-                    [game.selected_x as usize + game.selected_y as usize * 8]]
-                    == T_WHITE
+                if game.board.color(
+                    game.mailbox
+                        .sq64(game.selected_x as usize + game.selected_y as usize * 8),
+                ) == T_WHITE
                 {
                     pal_gb(p);
                 } else {
                     pal_blk2(p);
                 }
                 p.spr(
-                    if game.movedots[loc] == 1 { 32 } else { 34 },
+                    if game.movedot(loc) == 1 { 32 } else { 34 },
                     tx,
                     ty,
                     2,
@@ -250,8 +262,10 @@ pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
         }
     }
     if matches!(game.ui_mode, UiMode::Move | UiMode::Promo) {
-        let target = game.mailbox.mailbox64[game.cursor_x as usize + game.cursor_y as usize * 8];
-        if game.movedots[target] > 0 && game.movedots[target] <= 3 {
+        let target = game
+            .mailbox
+            .sq64(game.cursor_x as usize + game.cursor_y as usize * 8);
+        if game.movedot(target) > 0 && game.movedot(target) <= 3 {
             let sx = game.selected_x as i32 * 16 + 8;
             let sy = BOARD_OFFSET + game.selected_y as i32 * 14 + 7;
             let dx = game.cursor_x as i32 * 16 + 8;
@@ -262,26 +276,27 @@ pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     }
     for x in 0..8 {
         for y in 0..8 {
-            let loc = game.mailbox.mailbox64[x as usize + y as usize * 8];
-            let piece = game.board.piece120[loc];
+            let loc = game.mailbox.sq64(x as usize + y as usize * 8);
+            let piece = game.board.piece(loc);
             if piece == T_EMPTY {
                 continue;
             }
             let hover = x == game.selected_x as i32 && y == game.selected_y as i32;
             let selected = matches!(game.ui_mode, UiMode::Move | UiMode::Promo) && hover;
-            let selected_loc =
-                game.mailbox.mailbox64[game.selected_x as usize + game.selected_y as usize * 8];
-            let capture_outline = (game.movedots[loc] == 2 || game.movedots[loc] == 4)
-                && game.board.color120[loc] != game.board.color120[selected_loc];
+            let selected_loc = game
+                .mailbox
+                .sq64(game.selected_x as usize + game.selected_y as usize * 8);
+            let capture_outline = (game.movedot(loc) == 2 || game.movedot(loc) == 4)
+                && game.board.color(loc) != game.board.color(selected_loc);
             let outline = capture_outline
-                || (game.check && piece == T_KING && game.board.side == game.board.color120[loc]);
+                || (game.check && piece == T_KING && game.board.side == game.board.color(loc));
             let y_offset = if hover { 4 } else { 3 };
             drawpiece(
                 p,
                 tx(x),
                 BOARD_OFFSET + y * 14 - y_offset,
                 piece,
-                game.board.color120[loc],
+                game.board.color(loc),
                 outline,
                 selected,
             );
@@ -347,6 +362,7 @@ pub fn draw_game<P: Pico8>(game: &CheckmateGame, p: &mut P) {
     }
 }
 
+#[no_panic]
 fn draw_big_text<P: Pico8>(p: &mut P, kind: BigTextKind, inverse: bool, x: i32, y: i32) {
     palt_red(p);
     let (sx, sy, sw, sh) = match kind {
@@ -363,6 +379,7 @@ fn draw_big_text<P: Pico8>(p: &mut P, kind: BigTextKind, inverse: bool, x: i32, 
     p.pal_reset();
 }
 
+#[no_panic]
 fn draw_arrow<P: Pico8>(
     p: &mut P,
     x0: i32,
@@ -380,7 +397,7 @@ fn draw_arrow<P: Pico8>(
     const FP: i64 = 1 << 16;
     let dx = (geometry_x1 - geometry_x0) as i64;
     let dy = (y1 - y0) as i64;
-    let distance = isqrt((dx * dx + dy * dy) as u64) as i64;
+    let distance = (isqrt((dx * dx + dy * dy) as u64) as i64).max(1);
     let ux = dx * FP / distance;
     let uy = dy * FP / distance;
     let stem_x = geometry_x1 as i64 * FP - ux * 7;
@@ -434,6 +451,7 @@ fn draw_arrow<P: Pico8>(
     }
 }
 
+#[no_panic]
 fn draw_blended_sprite64<P: Pico8>(p: &mut P, x: i32, y: i32, color: i32) {
     // Sprite 64 occupies source pixels (0..15, 32..47). PICO-8's source
     // sprite uses color 0 as transparency and color 8 for the marker.
@@ -461,6 +479,7 @@ fn draw_blended_sprite64<P: Pico8>(p: &mut P, x: i32, y: i32, color: i32) {
     }
 }
 
+#[no_panic]
 fn isqrt(value: u64) -> u64 {
     let mut result = 0;
     while (result + 1) * (result + 1) <= value {
@@ -469,6 +488,7 @@ fn isqrt(value: u64) -> u64 {
     result
 }
 
+#[no_panic]
 fn fill_polygon_fixed<P: Pico8>(p: &mut P, points: [i64; 8], color: i32, blend_background: bool) {
     const FP: i64 = 1 << 16;
     let mut quantized = [0i32; 8];
@@ -478,6 +498,7 @@ fn fill_polygon_fixed<P: Pico8>(p: &mut P, points: [i64; 8], color: i32, blend_b
     fill_polygon_quantized(p, quantized, color, blend_background);
 }
 
+#[no_panic]
 fn fill_polygon<P: Pico8>(p: &mut P, points: [f32; 8], color: i32, blend_background: bool) {
     let mut quantized = [0i32; 8];
     for (index, point) in points.iter().enumerate() {
@@ -486,6 +507,7 @@ fn fill_polygon<P: Pico8>(p: &mut P, points: [f32; 8], color: i32, blend_backgro
     fill_polygon_quantized(p, quantized, color, blend_background);
 }
 
+#[no_panic]
 fn fill_polygon_quantized<P: Pico8>(
     p: &mut P,
     quantized: [i32; 8],
@@ -507,28 +529,37 @@ fn fill_polygon_quantized<P: Pico8>(
         if y0 == y1 || y1 < 0 || y0 > 127 {
             continue;
         }
+        // `y0 < y1` here; `checked_div` just keeps the divisions panic-free.
+        let step = |num: i32, den: i32| num.checked_div(den).unwrap_or(0);
         if y0 < 0 {
-            x0 += (0 - y0) * (x1 - x0) / (y1 - y0);
+            x0 += step((0 - y0) * (x1 - x0), y1 - y0);
             y0 = 0;
         }
         if y1 > 127 {
-            x1 = x0 + (127 - y0) * (x1 - x0) / (y1 - y0);
+            x1 = x0 + step((127 - y0) * (x1 - x0), y1 - y0);
             y1 = 127;
         }
         if y0 == y1 {
             continue;
         }
         for y in y0..=y1 {
-            let x = x0 + (y - y0) * (x1 - x0) / (y1 - y0);
+            let x = x0 + step((y - y0) * (x1 - x0), y1 - y0);
             min_y = min_y.min(y);
             max_y = max_y.max(y);
-            left[y as usize] = left[y as usize].min(x);
-            right[y as usize] = right[y as usize].max(x);
+            if let Some(l) = left.get_mut(y as usize) {
+                *l = (*l).min(x);
+            }
+            if let Some(r) = right.get_mut(y as usize) {
+                *r = (*r).max(x);
+            }
         }
     }
     for y in min_y..=max_y {
-        let x0 = left[y as usize].max(0);
-        let x1 = right[y as usize].min(127);
+        let (Some(&l), Some(&r)) = (left.get(y as usize), right.get(y as usize)) else {
+            continue;
+        };
+        let x0 = l.max(0);
+        let x1 = r.min(127);
         if x0 > x1 {
             continue;
         }
@@ -548,6 +579,7 @@ fn fill_polygon_quantized<P: Pico8>(
     }
 }
 
+#[no_panic]
 fn arrow_background_color(x: i32, y: i32) -> i32 {
     if y >= BOARD_OFFSET {
         let board_x = (x / 16).clamp(0, 7);
@@ -558,6 +590,7 @@ fn arrow_background_color(x: i32, y: i32) -> i32 {
     }
 }
 
+#[no_panic]
 fn draw_promotion<P: Pico8>(game: &CheckmateGame, p: &mut P, height: i32) {
     if height <= 0 {
         return;
@@ -593,10 +626,9 @@ mod tests {
 
     fn draw_frame(game: &CheckmateGame) {
         let mut state = Pico8State::new();
-        let mut pixels = [0u8; 128 * 128 * 2];
+        let mut pixels = [[[0u8; 2]; 240]; 128];
         let target = ScreenTarget {
             buf: &mut pixels,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -623,6 +655,7 @@ mod tests {
     }
 }
 
+#[no_panic]
 fn draw_game_menu<P: Pico8>(game: &CheckmateGame, p: &mut P, height: i32) {
     if height <= 0 {
         return;
@@ -650,10 +683,12 @@ fn draw_game_menu<P: Pico8>(game: &CheckmateGame, p: &mut P, height: i32) {
     p.clip_reset();
 }
 
+#[no_panic]
 const fn tx(x: i32) -> i32 {
     x * 16
 }
 
+#[no_panic]
 fn drawpiece<P: Pico8>(
     p: &mut P,
     x: i32,
@@ -663,6 +698,10 @@ fn drawpiece<P: Pico8>(
     outline: bool,
     selected: bool,
 ) {
+    let Some(&sprite) = SPRITELIST.get(piece as usize) else {
+        debug_assert!(false, "drawpiece: no sprite for piece {piece}");
+        return;
+    };
     if selected {
         palt_red(p);
         p.pal(0, 8);
@@ -670,15 +709,7 @@ fn drawpiece<P: Pico8>(
         p.pal(6, 8);
         p.pal(7, 8);
         for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-            p.spr(
-                SPRITELIST[piece as usize],
-                x + dx,
-                y + dy,
-                2,
-                2,
-                false,
-                false,
-            );
+            p.spr(sprite, x + dx, y + dy, 2, 2, false, false);
         }
         p.pal_reset();
     }
@@ -698,10 +729,11 @@ fn drawpiece<P: Pico8>(
         p.pal(7, 8);
         p.pal(0, 8);
     }
-    p.spr(SPRITELIST[piece as usize], x, y, 2, 2, false, false);
+    p.spr(sprite, x, y, 2, 2, false, false);
     p.pal_reset();
 }
 
+#[no_panic]
 fn draw_cursor<P: Pico8>(p: &mut P, x: i32, y: i32, side: i8) {
     palt_red(p);
     pal_gb(p);

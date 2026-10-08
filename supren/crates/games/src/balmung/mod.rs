@@ -25,6 +25,7 @@ use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::input::GameControls;
 use save::BalmungSaveData;
+use supren_no_panic::no_panic;
 
 pub mod bosses;
 pub mod camera;
@@ -119,6 +120,7 @@ struct PreparedDraw {
 }
 
 impl BalmungLive {
+    #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, save: &BalmungSaveData, seed: u64) {
         unsafe {
             renderer::Tic80State::init_in_place(core::ptr::addr_of_mut!((*destination).tic_state));
@@ -163,6 +165,7 @@ impl BalmungLive {
     /// Balmung(BalmungLive::new(..))` assignment already landed) — never
     /// on a local returned from `new` and then moved again. See
     /// `GamesHost::enter_game`'s `Balmung` arm for the real usage.
+    #[no_panic]
     pub fn new(save: &BalmungSaveData, seed: u64) -> Self {
         Self {
             tic_state: renderer::Tic80State::new(),
@@ -183,6 +186,7 @@ impl BalmungLive {
     /// reference into the value's already-final location — see `new`'s
     /// own doc comment for why this is a separate step instead of being
     /// folded into construction.
+    #[no_panic]
     pub fn start(&mut self) {
         let mut tic = renderer::Tic80Screen::state_only(&mut self.tic_state);
         self.session.start(&mut tic);
@@ -197,10 +201,12 @@ impl BalmungLive {
         &self.session
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         if self.session.state == game::GameState::Map {
             return (1u64 << 63) | self.session.state_timer.min(136);
@@ -210,6 +216,7 @@ impl BalmungLive {
 
     /// Per-phase render timing — see `game::DrawPhaseTimings`'s own
     /// doc comment.
+    #[no_panic]
     pub fn last_draw_timings(&self) -> game::DrawPhaseTimings {
         self.session.last_draw_timings
     }
@@ -217,6 +224,7 @@ impl BalmungLive {
     /// Drains the pending save (if `session.save` changed since the
     /// last drain). Returns the current save data for the host to
     /// persist to flash — same shape as `ArdyniaLive::take_pending_save`.
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<BalmungSaveData> {
         if self.session.save != self.last_saved {
             self.last_saved = self.session.save;
@@ -226,6 +234,7 @@ impl BalmungLive {
         }
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if c.cancel_pressed() {
             return UpdateOutput {
@@ -255,6 +264,7 @@ impl BalmungLive {
     /// Celeste's 30 Hz), including the catch-up cap so a brief stall
     /// doesn't produce slow motion, and a resync (instead of a bursting
     /// backlog) if it falls further behind than that.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 17; // ~58.8 Hz, closest integer-ms cadence to 60 Hz.
 
@@ -273,10 +283,12 @@ impl BalmungLive {
     }
 
     /// Monotonic frame counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.tick_stamp
     }
 
+    #[no_panic]
     pub fn strip_dirty_regions(&mut self, display_h: i32) -> [Option<(i32, i32)>; 3] {
         let origin_y = (display_h - renderer::VISIBLE_H) / 2;
         if self.session.state != game::GameState::Map {
@@ -308,6 +320,7 @@ impl BalmungLive {
 mod render_impl {
     use super::renderer::{ScreenTarget, Tic80Screen, VISIBLE_H};
     use super::{BalmungLive, DirtyState, PreparedDraw};
+    use supren_no_panic::no_panic;
 
     impl BalmungLive {
         /// Compute and cache `bg_rows` once per frame, before strip
@@ -316,6 +329,7 @@ mod render_impl {
         /// read its own just-written `dirty_state` and incorrectly
         /// narrow `bg_rows`. Call once before the first [`draw`] of a
         /// frame; replaced by next frame's `prepare_draw` call.
+        #[no_panic]
         pub fn prepare_draw(&mut self, back_idx: usize) {
             if self.prepared_pending {
                 return;
@@ -334,7 +348,7 @@ mod render_impl {
             let map_revision = self.tic_state.map_revision();
             let content_now = self.session.content_dirty_rows();
 
-            let prev = self.dirty_state[back_idx];
+            let prev = self.dirty_state[back_idx & 1];
             let bg_rows = match prev {
                 Some(p)
                     if (!any_anim_now || p.animation_phase == animation_phase)
@@ -376,6 +390,7 @@ mod render_impl {
         /// first strip call.
         /// When called directly (legacy full-frame path), computes
         /// `bg_rows` inline as before.
+        #[no_panic]
         pub fn draw(&mut self, target: ScreenTarget<'_>, back_idx: usize) -> (i32, i32) {
             let prepared = self.prepared_draw;
             let (
@@ -403,7 +418,7 @@ mod render_impl {
                 let cam_ty = libm::floorf(self.session.camera.y / 8.0) as i32;
                 let tic = Tic80Screen::state_only(&mut self.tic_state);
                 let any_anim_now = self.session.any_animated_tile_visible(&tic, cam_tx, cam_ty);
-                let prev = self.dirty_state[back_idx];
+                let prev = self.dirty_state[back_idx & 1];
                 let bg_rows = match prev {
                     Some(p)
                         if !any_anim_now
@@ -456,7 +471,7 @@ mod render_impl {
                     return cached_dirty;
                 }
                 frame.dirty_rows = Some(dirty);
-                self.dirty_state[frame.back_idx] = Some(DirtyState {
+                self.dirty_state[frame.back_idx & 1] = Some(DirtyState {
                     camera: frame.camera,
                     palette_signature: frame.palette_signature,
                     animation_phase: frame.animation_phase,
@@ -464,7 +479,7 @@ mod render_impl {
                     content_rows: (content_lo, content_hi),
                 });
             } else {
-                self.dirty_state[back_idx] = Some(DirtyState {
+                self.dirty_state[back_idx & 1] = Some(DirtyState {
                     camera: camera_now,
                     palette_signature,
                     animation_phase: self.session.frame / 15,
@@ -479,16 +494,13 @@ mod render_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::balmung::renderer::{NATIVE_W, Tic80Screen};
+        use crate::balmung::renderer::Tic80Screen;
         use crate::balmung::save::BalmungSaveData;
         use crate::balmung::tic80::Tic80;
 
-        const BUF_LEN: usize = NATIVE_W as usize * VISIBLE_H as usize * 2;
-
-        fn target(buf: &mut [u8]) -> ScreenTarget<'_> {
+        fn target(buf: &mut [supren_render::PixelRow]) -> ScreenTarget<'_> {
             ScreenTarget {
                 buf,
-                stride_px: NATIVE_W as usize,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -521,8 +533,8 @@ mod render_impl {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save, 1);
             live.start();
-            let mut buf0 = [0u8; BUF_LEN];
-            let mut buf1 = [0u8; BUF_LEN];
+            let mut buf0 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf1 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             assert_eq!(live.draw(target(&mut buf0), 0), (0, VISIBLE_H));
             assert_eq!(
                 live.draw(target(&mut buf1), 1),
@@ -537,7 +549,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
 
             live.prepare_draw(0);
             let first_dirty = live.draw(target(&mut buf), 0);
@@ -570,7 +582,7 @@ mod render_impl {
                 [Some((origin_y, origin_y + VISIBLE_H)), None, None]
             );
 
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.prepare_draw(0);
             live.draw(target(&mut buf), 0);
             assert_eq!(live.strip_dirty_regions(320), [None, None, None]);
@@ -588,7 +600,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             let (r0, r1) = live.draw(target(&mut buf), 0); // same frame, nothing advanced
             assert!(
@@ -604,7 +616,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             live.session.camera.x += 20.0;
             let (r0, r1) = live.draw(target(&mut buf), 0);
@@ -621,7 +633,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             {
                 let mut tic = Tic80Screen::state_only(&mut live.tic_state);
@@ -641,7 +653,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             {
                 let mut tic = Tic80Screen::state_only(&mut live.tic_state);
@@ -665,7 +677,7 @@ mod render_impl {
                 let mut tic = Tic80Screen::state_only(&mut live.tic_state);
                 tic.mset(125, 125, 14);
             }
-            let mut buf = [0u8; BUF_LEN];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.strip_dirty_regions(320);
             live.prepare_draw(0);
             live.draw(target(&mut buf), 0);
@@ -681,8 +693,8 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf0 = [0u8; BUF_LEN];
-            let mut buf1 = [0u8; BUF_LEN];
+            let mut buf0 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf1 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             live.draw(target(&mut buf0), 0);
             live.draw(target(&mut buf1), 1);
 
@@ -846,6 +858,7 @@ impl crate::plugin::GamePlugin for BalmungLive {
     type Scores = ();
     type Save = BalmungSaveData;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -853,6 +866,7 @@ impl crate::plugin::GamePlugin for BalmungLive {
         BalmungLive::new(&data.save, ctx.now_ms)
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         ctx: crate::plugin::SessionContext,
@@ -861,10 +875,12 @@ impl crate::plugin::GamePlugin for BalmungLive {
         unsafe { BalmungLive::init_session(destination, &data.save, ctx.now_ms) };
     }
 
+    #[no_panic]
     fn post_start(&mut self) {
         BalmungLive::start(self);
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -882,6 +898,7 @@ impl crate::plugin::GamePlugin for BalmungLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -898,18 +915,22 @@ impl crate::plugin::GamePlugin for BalmungLive {
         }
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         BalmungLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         BalmungLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         BalmungLive::stamp(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = renderer::fit_geometry(display_w, display_h);
         Some((
@@ -918,6 +939,7 @@ impl crate::plugin::GamePlugin for BalmungLive {
         ))
     }
 
+    #[no_panic]
     fn dirty_regions(&mut self, display_h: i32) -> crate::plugin::DirtyRegions {
         BalmungLive::strip_dirty_regions(self, display_h)
     }
@@ -925,12 +947,14 @@ impl crate::plugin::GamePlugin for BalmungLive {
     /// Computes and caches `bg_rows` from `dirty_state` once per frame —
     /// see [`BalmungLive::prepare_draw`] for why the per-strip `draw`
     /// cannot do this itself.
+    #[no_panic]
     fn prepare_draw(&mut self) {
         BalmungLive::prepare_draw(self, 0);
     }
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         mut buf: crate::plugin::StripBuf<'_>,
@@ -944,8 +968,7 @@ impl crate::plugin::GamePlugin for BalmungLive {
             renderer::VISIBLE_H,
         );
         let target = renderer::ScreenTarget {
-            buf: buf.dst,
-            stride_px: buf.stride_px,
+            buf: buf.rows,
             origin_x: geo.origin_x,
             origin_y: geo.origin_y - buf.window_y0,
             scale: geo.scale,

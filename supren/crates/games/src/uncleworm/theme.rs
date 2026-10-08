@@ -12,6 +12,7 @@ use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRe
 use embedded_graphics::text::Alignment;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use crate::ui::display::{TITLE_FONT, rgb565};
@@ -46,6 +47,7 @@ pub const DECOR_H: i32 = 3 * DECOR_BLOCK;
 /// Draws a ripe, glossy apple of `radius` px centered at `c`: a shaded round
 /// body (dark rim → lighter middle), a bright specular dot, a stem and a leaf.
 /// Replaces the original's boxy notched apple — nicer and never invisible.
+#[no_panic]
 pub fn draw_apple<D>(target: &mut D, c: Point, radius: i16)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -86,6 +88,7 @@ where
 
 /// One centered title line in the big font: a drop shadow, the bright word,
 /// with `baseline_y` the text baseline.
+#[no_panic]
 fn title_line<D>(target: &mut D, text: &str, center_x: i32, baseline_y: i32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -109,6 +112,7 @@ where
 /// The "UNCLE WORM" logo: two clean lines of the big font (all letters, no
 /// tetris blocks) with a drop shadow and a worm-green accent bar under it.
 /// `baseline_y` is the baseline of the first line.
+#[no_panic]
 pub fn draw_uncle_title<D>(target: &mut D, center_x: i32, baseline_y: i32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -151,6 +155,7 @@ const BODY: &[(i8, i8)] = &[
 ];
 const DECOR_APPLE: (i8, i8) = (15, 1);
 
+#[no_panic]
 pub fn draw_worm_decor<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,

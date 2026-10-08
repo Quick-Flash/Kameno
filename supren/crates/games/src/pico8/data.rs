@@ -14,6 +14,7 @@
 /// value. This is the fixed *system* font every cart's `print()` uses —
 /// not any one game's own asset — extracted from the ccleste source
 /// assets (font.bmp) since that's where this port first needed it.
+use supren_no_panic::no_panic;
 pub static FONT_DATA: &[u8; 1360] = include_bytes!("data/font.bin");
 
 pub const FONT_W: usize = 128;
@@ -90,6 +91,7 @@ pub const PALETTE_RGB565_DARK: [u16; 16] = [
 /// Read a single pixel from the font bitmap. Returns `true` if the pixel
 /// is foreground (should be drawn). `x` must be in 0..128, `y` in 0..85.
 #[inline]
+#[no_panic]
 pub fn font_pixel(x: usize, y: usize) -> bool {
     let byte = FONT_DATA[y * FONT_ROW_BYTES + x / 8];
     (byte >> (7 - (x & 7))) & 1 != 0
@@ -98,6 +100,7 @@ pub fn font_pixel(x: usize, y: usize) -> bool {
 /// Read one glyph row as a destination bit mask. Bit `x` represents glyph
 /// column `x`, matching `font_pixel` without repeating eight bit tests.
 #[inline]
+#[no_panic]
 pub fn font_row(ch: u8, row: usize) -> u8 {
     let font_y = (ch / 16) as usize * 8 + row;
     if font_y >= FONT_H {

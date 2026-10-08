@@ -9,6 +9,7 @@ use super::{
     level::{Level, MAX_SPAWN_POINTS},
     player::ONE,
 };
+use supren_no_panic::no_panic;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpawnAttempt {
@@ -27,12 +28,14 @@ pub struct SpawnState {
 }
 
 impl Default for SpawnState {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl SpawnState {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             counts: [0; MAX_SPAWN_POINTS],
@@ -41,6 +44,7 @@ impl SpawnState {
 
     /// New map requires fresh state. Each group is attempted once, even when
     /// actor creation later rejects members (quest/frob/level gates).
+    #[no_panic]
     pub fn step(
         &mut self,
         level: &Level,
@@ -51,29 +55,32 @@ impl SpawnState {
         for (index, point) in level.spawn_points.iter().enumerate() {
             let x = i32::from(point.x) * ONE;
             let y = i32::from(point.y) * ONE;
-            if self.counts[index] != 0
+            if self.counts.get(index).is_none_or(|&count| count != 0)
                 || !(point.pattern == 9 && x >= camera || x >= camera + 128 * ONE)
                 || x >= camera + range
             {
                 continue;
             }
-            let pattern = data::SPAWN_PATTERNS[usize::from(point.pattern - 1)]
-                .as_ref()
-                .unwrap();
+            let Some(Some(pattern)) = data::SPAWN_PATTERNS.get(usize::from(point.pattern - 1))
+            else {
+                continue;
+            };
             for (group_index, &(dx, dy)) in pattern.offsets.iter().enumerate() {
-                attempts
-                    .push(SpawnAttempt {
-                        entity: pattern.entity,
-                        x: x + i32::from(dx) * ONE,
-                        y: y + i32::from(dy) * ONE,
-                        center_x: x + 4 * ONE,
-                        center_y: y + 4 * ONE,
-                        xv: point.xv,
-                        yv: point.yv,
-                        group_index: group_index as u8,
-                    })
-                    .unwrap();
-                self.counts[index] += 1;
+                let pushed = attempts.push(SpawnAttempt {
+                    entity: pattern.entity,
+                    x: x + i32::from(dx) * ONE,
+                    y: y + i32::from(dy) * ONE,
+                    center_x: x + 4 * ONE,
+                    center_y: y + 4 * ONE,
+                    xv: point.xv,
+                    yv: point.yv,
+                    group_index: group_index as u8,
+                });
+                if pushed.is_ok()
+                    && let Some(count) = self.counts.get_mut(index)
+                {
+                    *count += 1;
+                }
             }
         }
         attempts

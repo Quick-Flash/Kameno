@@ -7,12 +7,14 @@
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::{Game, RoomType};
+use supren_no_panic::no_panic;
 
 /// Unlit torches (`health == 0`) flicker between two frames; lit ones
 /// (`health == 1`, the room-load default) sit static. `player` is
 /// unused in the original — dropped here.
 ///
 /// ardynia:src/entities/torch.cpp:8 Torch::update
+#[no_panic]
 pub fn update(me: &mut Entity, frame: u8) -> EntityType {
     if me.health == 0 {
         me.current_frame = frame & 1;
@@ -27,6 +29,7 @@ pub fn update(me: &mut Entity, frame: u8) -> EntityType {
 /// are also solid to the player (blocks walking through).
 ///
 /// ardynia:src/entities/torch.cpp:16 Torch::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &mut Entity,

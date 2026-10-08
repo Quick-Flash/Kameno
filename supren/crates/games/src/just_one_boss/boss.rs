@@ -9,10 +9,12 @@
 
 use super::JustOneBossGame;
 use super::entity::{BossData, Entity, EntityIdx, EntityKind};
+use supren_no_panic::no_panic;
 
 // ── Boss data helpers ───────────────────────────────────────────────────
 
 /// Get an immutable reference to BossData from a boss entity.
+#[no_panic]
 pub fn bd_ref(entity: &Entity) -> Option<&BossData> {
     match &entity.kind {
         EntityKind::MagicMirror(bd) | EntityKind::MagicMirrorReflection(bd) => Some(bd),
@@ -21,6 +23,7 @@ pub fn bd_ref(entity: &Entity) -> Option<&BossData> {
 }
 
 /// Get a mutable reference to BossData from a boss entity.
+#[no_panic]
 pub fn bd_mut(entity: &mut Entity) -> Option<&mut BossData> {
     match &mut entity.kind {
         EntityKind::MagicMirror(bd) | EntityKind::MagicMirrorReflection(bd) => Some(bd),
@@ -33,6 +36,7 @@ pub fn bd_mut(entity: &mut Entity) -> Option<&mut BossData> {
 /// Set the boss expression.
 /// Matches PICO-8 `self:set_expression(expression)`.
 /// Default expression is 5 (neutral).
+#[no_panic]
 pub fn boss_set_expression(entity: &mut Entity, expression: Option<i32>) {
     if let Some(bd) = bd_mut(entity) {
         bd.expression = expression.unwrap_or(5);
@@ -42,6 +46,7 @@ pub fn boss_set_expression(entity: &mut Entity, expression: Option<i32>) {
 /// Set a hand's pose.
 /// Matches PICO-8 `self:set_pose(pose)`.
 /// Default pose is 3 (open hand).
+#[no_panic]
 pub fn hand_set_pose(entity: &mut Entity, pose: Option<i32>) {
     if let EntityKind::MagicMirrorHand { pose: p, .. } = &mut entity.kind {
         *p = pose.unwrap_or(3);
@@ -50,6 +55,7 @@ pub fn hand_set_pose(entity: &mut Entity, pose: Option<i32>) {
 
 /// Set idle state for the boss + both hands.
 /// Matches PICO-8 `self:set_all_idle(idle)`.
+#[no_panic]
 pub fn boss_set_all_idle(game: &mut JustOneBossGame, boss_idx: u8, idle: bool) {
     // Set idle on boss
     if let Some(e) = game.entities.get_mut(boss_idx)
@@ -73,6 +79,7 @@ pub fn boss_set_all_idle(game: &mut JustOneBossGame, boss_idx: u8, idle: bool) {
 /// Matches PICO-8 `self:apply_colors()`.
 /// This is a rendering function — returns (is_cracked, is_reflection, dark_color, light_color)
 /// for the caller to apply palette swaps.
+#[no_panic]
 pub fn boss_apply_colors(entity: &Entity) -> BossColorInfo {
     if let Some(bd) = bd_ref(entity) {
         BossColorInfo {
@@ -99,6 +106,7 @@ pub struct BossColorInfo {
 
 /// Make the boss and both hands visible (with poof).
 /// Matches PICO-8 `self:appear()`.
+#[no_panic]
 pub fn boss_appear(game: &mut JustOneBossGame, boss_idx: u8) {
     if let Some(e) = game.entities.get_mut(boss_idx)
         && let Some(bd) = bd_mut(e)
@@ -117,6 +125,7 @@ pub fn boss_appear(game: &mut JustOneBossGame, boss_idx: u8) {
 
 /// Make the boss and both hands invisible (with poof).
 /// Matches PICO-8 `self:disappear()`.
+#[no_panic]
 pub fn boss_disappear(game: &mut JustOneBossGame, boss_idx: u8) {
     if let Some(e) = game.entities.get_mut(boss_idx)
         && let Some(bd) = bd_mut(e)
@@ -139,6 +148,7 @@ pub fn boss_disappear(game: &mut JustOneBossGame, boss_idx: u8) {
 // sites); without a real call boundary both inlined copies' locals can end
 // up provisioned for simultaneously in the caller. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 pub fn hand_appear(game: &mut JustOneBossGame, hand_idx: u8) -> i32 {
     if let Some(e) = game.entities.get_mut(hand_idx)
         && let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind
@@ -154,6 +164,7 @@ pub fn hand_appear(game: &mut JustOneBossGame, hand_idx: u8) -> i32 {
 
 /// Make a hand invisible (with poof).
 /// Matches PICO-8 `hand:disappear()`.
+#[no_panic]
 pub fn hand_disappear(game: &mut JustOneBossGame, hand_idx: u8) {
     if let Some(e) = game.entities.get_mut(hand_idx)
         && let EntityKind::MagicMirrorHand { visible, .. } = &mut e.kind
@@ -170,6 +181,7 @@ pub fn hand_disappear(game: &mut JustOneBossGame, hand_idx: u8) {
 
 /// Cancel all boss promises, cancel moves, despawn boss-generated entities.
 /// Matches PICO-8 `self:cancel_everything()`.
+#[no_panic]
 pub fn boss_cancel_everything(game: &mut JustOneBossGame, boss_idx: u8) {
     // Cancel promises and moves on boss + both hands
     let (lh, rh) = boss_hand_indices(game, boss_idx);
@@ -221,6 +233,7 @@ pub fn boss_cancel_everything(game: &mut JustOneBossGame, boss_idx: u8) {
 /// This sets up the movement promises. The actual animation plays out
 /// over subsequent frames via the promise system.
 /// Returns the duration for callers to chain on.
+#[no_panic]
 pub fn boss_return_to_ready_position(
     game: &mut JustOneBossGame,
     boss_idx: u8,
@@ -314,6 +327,7 @@ pub fn boss_return_to_ready_position(
 /// Kill all spawned coins and clear the coin buffer.
 /// Matches PICO-8 `self:despawn_coins()`.
 /// Returns 10 (wait frames).
+#[no_panic]
 pub fn boss_despawn_coins(game: &mut JustOneBossGame, boss_idx: u8) -> i32 {
     // Read coin indices
     let coins = {
@@ -332,8 +346,8 @@ pub fn boss_despawn_coins(game: &mut JustOneBossGame, boss_idx: u8) -> i32 {
     };
 
     // Die each coin
-    for i in 0..coins.1 {
-        if let Some(coin_idx) = coins.0[i]
+    for &coin_idx in coins.0.iter().take(coins.1) {
+        if let Some(coin_idx) = coin_idx
             && let Some(ce) = game.entities.get_mut(coin_idx)
         {
             ce.finished = true;
@@ -354,6 +368,7 @@ pub fn boss_despawn_coins(game: &mut JustOneBossGame, boss_idx: u8) -> i32 {
 // ── for_each helper ─────────────────────────────────────────────────────
 
 /// Get the hand entity indices for a boss.
+#[no_panic]
 pub fn boss_hand_indices(game: &JustOneBossGame, boss_idx: u8) -> (EntityIdx, EntityIdx) {
     match game.entities.get(boss_idx) {
         Some(e) => match bd_ref(e) {
@@ -367,6 +382,7 @@ pub fn boss_hand_indices(game: &JustOneBossGame, boss_idx: u8) -> (EntityIdx, En
 /// Apply a function to left_hand, right_hand, and optionally the boss itself.
 /// Matches PICO-8 `self:for_each(fn, skip_self)`.
 /// Returns indices in order: [left_hand, right_hand, boss(optional)].
+#[no_panic]
 pub fn boss_for_each_indices(
     game: &JustOneBossGame,
     boss_idx: u8,
@@ -381,6 +397,7 @@ pub fn boss_for_each_indices(
 impl JustOneBossGame {
     /// Spawn the magic mirror boss.
     /// Matches PICO-8 `spawn_entity(22)` with init().
+    #[no_panic]
     pub fn spawn_boss(&mut self) -> EntityIdx {
         let bd = BossData::default();
         let mut e = Entity::new(22, 40.0, -28.0, EntityKind::MagicMirror(bd));
@@ -395,6 +412,7 @@ impl JustOneBossGame {
 
     /// Spawn a boss reflection.
     /// Matches PICO-8 `spawn_entity(23)` with init().
+    #[no_panic]
     pub fn spawn_boss_reflection(&mut self) -> EntityIdx {
         let color_index = if self.hard_mode {
             let ci = self.next_reflection_color;
@@ -481,6 +499,7 @@ impl JustOneBossGame {
 
     /// Spawn the boss health bar.
     /// Matches PICO-8 `spawn_entity(13)`.
+    #[no_panic]
     pub fn spawn_boss_health(&mut self) -> EntityIdx {
         let e = Entity::new(
             13,
@@ -500,6 +519,7 @@ impl JustOneBossGame {
 
 /// Boss init — spawn left and right hands.
 /// Matches PICO-8 `boss.init(self)`.
+#[no_panic]
 fn boss_init(game: &mut JustOneBossGame, boss_idx: u8) {
     let (bx, by, is_refl, is_boss_gen, dark_c, light_c) = {
         let e = match game.entities.get(boss_idx) {
@@ -578,6 +598,7 @@ fn boss_init(game: &mut JustOneBossGame, boss_idx: u8) {
 // ── Boss add/remove coin ────────────────────────────────────────────────
 
 /// Add a coin to the boss's coin buffer.
+#[no_panic]
 pub fn boss_add_coin(entity: &mut Entity, coin_idx: u8) {
     if let Some(bd) = bd_mut(entity) {
         let c = bd.coin_count as usize;

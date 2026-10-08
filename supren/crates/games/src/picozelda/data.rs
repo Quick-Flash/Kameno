@@ -60,6 +60,7 @@
 /// identical to `picotool`'s independently-parsed output (before the
 /// nibble-swap step above, which is a pure repacking of already-correct
 /// byte values, not a re-decode).
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 
 /// 128×64 tilemap, one byte per tile, row-major. Rows 0-31 are cart
@@ -97,14 +98,19 @@ pub const MAP_H: usize = 64;
 /// convention (high nibble = left/even-x) — see `GFX_DATA`'s own doc
 /// comment for why this is the opposite of the raw cart's packing.
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
-    let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
+    let byte = GFX_DATA
+        .get(y * GFX_ROW_BYTES + x / 2)
+        .copied()
+        .unwrap_or(0);
     if x & 1 == 0 { byte >> 4 } else { byte & 0x0F }
 }
 
 /// `mget(x, y)` — return the tile sprite index at map cell `(x, y)`.
 /// Out-of-bounds reads return 0 (PICO-8's own `mget` behavior).
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> i32 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -115,6 +121,7 @@ pub fn mget(x: i32, y: i32) -> i32 {
 /// `fget(tile, flag)` — return whether bit `flag` is set in the tile's flags.
 /// Out-of-range tile indices return `false`.
 #[inline]
+#[no_panic]
 pub fn fget(tile: i32, flag: i32) -> bool {
     if tile < 0 || tile >= TILE_FLAGS.len() as i32 {
         return false;
@@ -125,6 +132,7 @@ pub fn fget(tile: i32, flag: i32) -> bool {
 /// `fget_raw(tile)` — return all 8 flag bits for a tile as a raw byte.
 /// Out-of-range tile indices return 0.
 #[inline]
+#[no_panic]
 pub fn fget_raw(tile: i32) -> u8 {
     if tile < 0 || tile >= TILE_FLAGS.len() as i32 {
         return 0;

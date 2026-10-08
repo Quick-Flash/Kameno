@@ -15,7 +15,9 @@
 //! `data::mget`/`data::fget` + `screen.spr()` directly instead, the same
 //! way PicoZelda's own `draw_map` bypasses it.
 
-use core::fmt::Write as _;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 use crate::pico8::Pico8;
 use crate::pico8::renderer::Pico8Screen;
@@ -35,6 +37,7 @@ use super::world;
 /// see `PALETTE_RGB565_DARK`'s doc comment, already relied on by
 /// PicoZelda's `apply_darken_palette`) — so `v>=128` here translates to
 /// `(v-128)+16`.
+#[no_panic]
 fn screen_pal_value(raw: i32) -> i32 {
     if raw >= 128 { raw - 112 } else { raw }
 }
@@ -48,6 +51,7 @@ fn screen_pal_value(raw: i32) -> i32 {
 /// directly: entry 0 always stays identity (`npal`'s own loop starts at
 /// `ii=1`, never touches 0), every other entry gets `base_palette_
 /// target`'s ambient remap.
+#[no_panic]
 fn screen_pal_of(v: i32) -> i32 {
     if v == 0 {
         0
@@ -57,6 +61,7 @@ fn screen_pal_of(v: i32) -> i32 {
 }
 
 /// `npal()` (`blood_moon.p8:2-7`).
+#[no_panic]
 fn npal(screen: &mut Pico8Screen<'_>) {
     screen.pal_reset();
     for i in 1..16i32 {
@@ -78,6 +83,7 @@ fn npal(screen: &mut Pico8Screen<'_>) {
 /// (`draw_palette(n,i) != i`) showed the raw, undarkened accent color
 /// for indices 0-3 while every other color on screen correctly showed
 /// the ambient dark tone — a visibly inconsistent, "off" palette.
+#[no_panic]
 fn set_pal(screen: &mut Pico8Screen<'_>, n: i32) {
     npal(screen);
     for i in 0..4i32 {
@@ -88,6 +94,7 @@ fn set_pal(screen: &mut Pico8Screen<'_>, n: i32) {
 
 /// `cls()` — the trait has no dedicated call; PicoZelda's own draw path
 /// uses the same `rectfill` substitute.
+#[no_panic]
 fn cls(screen: &mut Pico8Screen<'_>) {
     screen.rectfill(0, 0, 127, 127, 0);
 }
@@ -95,6 +102,7 @@ fn cls(screen: &mut Pico8Screen<'_>) {
 /// A static-cart-map tile region draw (`map(mx,my,tx,ty,mw,mh)` against
 /// this game's *own* `data::mget`/`fget`, not the trait's Celeste-only
 /// `map()` — see this module's own doc comment for why).
+#[no_panic]
 fn draw_static_map_region(
     screen: &mut Pico8Screen<'_>,
     mx: i32,
@@ -122,6 +130,7 @@ fn draw_static_map_region(
 /// bosses). A 3×3-offset black silhouette (`pal(i,0)` for `i=1..15`,
 /// then 9 shifted copies) gives the sprite its outline, then the real
 /// sprite draws on top with the entity's own palette.
+#[no_panic]
 fn draw_object_generic(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, e: &Entity) {
     let [s1, fh1, fv1, s2, fh2, fv2] = data::anim_lookup(e.af, e.dir);
     let (s, fh, fv) = if e.a_time > e.a_spd / 2 {
@@ -167,6 +176,7 @@ fn draw_object_generic(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, e: &E
 /// `a_obj`'s own `draw` (`blood_moon.p8:909-911`) — also `explosion`'s,
 /// which builds on `a_obj` without overriding `.draw`
 /// (`blood_moon.p8:834-845`).
+#[no_panic]
 fn draw_a_obj(screen: &mut Pico8Screen<'_>, e: &Entity, spawn_x: f32, spawn_y: f32) {
     let frame = (e.s_time as i32).rem_euclid(3);
     // `spr(this.sp+this.s_time%3,x,y)` — `x,y` are `a_obj`'s own
@@ -192,6 +202,7 @@ fn draw_a_obj(screen: &mut Pico8Screen<'_>, e: &Entity, spawn_x: f32, spawn_y: f
 /// ported instead as [`world::advance_text_reveal`], run once up front
 /// by [`draw`] before this immutable pass (see that function's own doc
 /// comment for why).
+#[no_panic]
 fn draw_txt(screen: &mut Pico8Screen<'_>, sts: &str, a_t: i32) {
     const XX: i32 = 8;
     const YY: i32 = 8;
@@ -213,6 +224,7 @@ fn draw_txt(screen: &mut Pico8Screen<'_>, sts: &str, a_t: i32) {
 /// ever reads a boss_1's `sp`, so this computes the same value as a
 /// local instead of writing it back (no gameplay-logic consequence
 /// either way, avoids a pointless entity mutation during draw).
+#[no_panic]
 fn draw_boss1(screen: &mut Pico8Screen<'_>, e: &Entity) {
     let sp = if e.s_time < 20.0 || e.s_time > 220.0 {
         178
@@ -228,6 +240,7 @@ fn draw_boss1(screen: &mut Pico8Screen<'_>, e: &Entity) {
 
 /// `boss_3`'s own `draw` (`blood_moon.p8:1761-1765`) — same "compute
 /// `sp` locally, don't mutate" reasoning as [`draw_boss1`].
+#[no_panic]
 fn draw_boss3(screen: &mut Pico8Screen<'_>, e: &Entity) {
     let sp = if (e.a_time % 20) < 5 { 183 } else { 185 };
     set_pal(screen, e.pl);
@@ -243,6 +256,7 @@ fn draw_boss3(screen: &mut Pico8Screen<'_>, e: &Entity) {
 /// Everything else — player, enemies, shield, sword, bomb, projectiles,
 /// `sec` gates, pickups, `boss_2`, `boss_4` — falls through to the base
 /// `object.draw`.
+#[no_panic]
 fn draw_entity(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, e: &Entity) {
     match &e.kind {
         EntityKind::Anim { spawn_x, spawn_y } | EntityKind::Explosion { spawn_x, spawn_y } => {
@@ -261,6 +275,7 @@ fn draw_entity(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, e: &Entity) {
 /// tiles use (`fget(sp,3)`, only once `an>10` — a simple 2-phase
 /// per-room-load animation toggle, distinct from `load_map`'s own
 /// substitution-table animation).
+#[no_panic]
 fn d_map(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, x: i32, y: i32, sx: i32, sy: i32) {
     // Strip mode calls this once per real-display strip (up to 4x/frame,
     // `host.rs`'s `draw_raw_strip` — see [`d_loop`]'s own doc comment for
@@ -304,6 +319,7 @@ fn d_map(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, x: i32, y: i32, sx:
 /// floor(e.y - e.z) <= floor(e.y)), so the bottom bound is the same
 /// fixed worst case (`e.z == 0`) regardless of how high this entity
 /// happens to be jumping.
+#[no_panic]
 fn entity_row_slack(e: &Entity) -> (i32, i32) {
     match e.kind {
         EntityKind::Boss3 => (6, 14), // 16x16 blit at a -4px offset
@@ -356,11 +372,15 @@ fn entity_row_slack(e: &Entity) -> (i32, i32) {
 /// guessing a slack for them, the scan range is widened to explicitly
 /// include their own bucket row whenever one is alive — falls back to
 /// scanning as wide as needed, never silently drops one.
+#[no_panic]
 fn d_loop(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     let mut rows = [0i32; MAX_ENTITIES];
     for (idx, e) in game.entities.iter() {
-        rows[idx] = libm::floorf(e.y) as i32;
+        if let Some(row) = rows.get_mut(idx) {
+            *row = libm::floorf(e.y) as i32;
+        }
     }
+    let row_of = |idx: usize| rows.get(idx).copied().unwrap_or(0);
 
     let (vis_min, vis_max) = screen.visible_y_range();
     let mut row_lo = vis_min;
@@ -368,13 +388,13 @@ fn d_loop(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     for (idx, e) in game.entities.iter() {
         match &e.kind {
             EntityKind::Anim { .. } | EntityKind::Explosion { .. } | EntityKind::Text { .. } => {
-                row_lo = row_lo.min(rows[idx]);
-                row_hi = row_hi.max(rows[idx]);
+                row_lo = row_lo.min(row_of(idx));
+                row_hi = row_hi.max(row_of(idx));
             }
             _ => {
                 let (top, bottom) = entity_row_slack(e);
-                row_lo = row_lo.min(rows[idx] - top);
-                row_hi = row_hi.max(rows[idx] + bottom);
+                row_lo = row_lo.min(row_of(idx) - top);
+                row_hi = row_hi.max(row_of(idx) + bottom);
             }
         }
     }
@@ -383,7 +403,7 @@ fn d_loop(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 
     for row in row_lo..=row_hi {
         for (idx, e) in game.entities.iter() {
-            if rows[idx] == row {
+            if row_of(idx) == row {
                 draw_entity(screen, game, e);
             }
         }
@@ -393,6 +413,7 @@ fn d_loop(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 }
 
 /// `draw_life(m,h,xx,yy)` (`blood_moon.p8:784-791`).
+#[no_panic]
 fn draw_life(screen: &mut Pico8Screen<'_>, m: i32, h: i32, xx: i32, yy: i32) {
     for i in 0..m {
         screen.spr(
@@ -418,13 +439,15 @@ fn draw_life(screen: &mut Pico8Screen<'_>, m: i32, h: i32, xx: i32, yy: i32) {
     }
 }
 
+#[no_panic]
 fn print_num(screen: &mut Pico8Screen<'_>, n: i32, x: i32, y: i32, col: i32) {
     let mut s: heapless::String<12> = heapless::String::new();
-    let _ = write!(s, "{n}");
+    s.field(n);
     screen.print(&s, x, y, col);
 }
 
 /// `hud()` (`blood_moon.p8:742-757`).
+#[no_panic]
 fn hud(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     screen.palt(0, false);
     screen.rectfill(0, 112, 128, 128, 0);
@@ -443,7 +466,11 @@ fn hud(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     if game.items[0] > 0 {
         screen.spr(82, 96, 112, 1, 1, false, false);
     }
-    if game.items[game.i_ch as usize] != 0 {
+    if game
+        .items
+        .get(game.i_ch as usize)
+        .is_some_and(|&item| item != 0)
+    {
         screen.spr(82 + game.i_ch, 96, 120, 1, 1, false, false);
     }
 }
@@ -454,6 +481,7 @@ fn hud(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 /// directly by `Playing`/`BossCut` (`boss_cut()` calls `_draw()` every
 /// pan step) and as `TransitionIn`'s redrawn backdrop.
 #[inline(never)]
+#[no_panic]
 fn draw_playing_view(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     cls(screen);
     set_pal(screen, game.p1);
@@ -463,6 +491,7 @@ fn draw_playing_view(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 
 /// `scroll(ox,oy)`'s own per-frame draw (`blood_moon.p8:713-719`).
 #[inline(never)]
+#[no_panic]
 fn draw_scrolling(
     screen: &mut Pico8Screen<'_>,
     game: &BloodMoonGame,
@@ -481,6 +510,7 @@ fn draw_scrolling(
 }
 
 /// `city_back()` (`blood_moon.p8:9-13`).
+#[no_panic]
 fn city_back(screen: &mut Pico8Screen<'_>) {
     cls(screen);
     draw_static_map_region(screen, 24, 18, 0, 32, 16, 8);
@@ -500,6 +530,7 @@ fn city_back(screen: &mut Pico8Screen<'_>) {
 /// instead: `npal()` needs to run here explicitly, every call, to
 /// reproduce that one-time boot-time effect the source gets for free.
 #[inline(never)]
+#[no_panic]
 fn draw_title(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, aty: i32, x_hold: i32) {
     npal(screen);
     city_back(screen);
@@ -512,7 +543,7 @@ fn draw_title(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, aty: i32, x_ho
         screen.rect(24, 65 + ii, 104, 79 + ii, 11);
         if hh != 0 {
             let mut s: heapless::String<12> = heapless::String::new();
-            let _ = write!(s, "bram {i}");
+            s.put("bram ").field(i);
             screen.print(&s, 26, 70 + ii, 6);
             draw_life(screen, hh, h, 60, 67 + ii);
         } else {
@@ -550,6 +581,7 @@ fn draw_title(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, aty: i32, x_ho
 /// whatever was already on screen; since nothing updates while paused,
 /// redrawing the room fresh each call is visually identical).
 #[inline(never)]
+#[no_panic]
 fn draw_pause(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
     draw_playing_view(screen, game);
     screen.palt(0, false);
@@ -582,6 +614,7 @@ fn draw_pause(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame) {
 
 /// `game_over()`'s own draw (`blood_moon.p8:1206-1212`).
 #[inline(never)]
+#[no_panic]
 fn draw_game_over(screen: &mut Pico8Screen<'_>) {
     cls(screen);
     // `print("press...",30,72)` (`blood_moon.p8:1211`) has no explicit
@@ -647,6 +680,7 @@ fn draw_game_over(screen: &mut Pico8Screen<'_>) {
 /// that case — matches what the old per-pixel `line()` walk did
 /// naturally (every off-screen pixel is simply never plotted).
 #[inline(never)]
+#[no_panic]
 fn draw_transition_out(screen: &mut Pico8Screen<'_>, step: i32) {
     cls(screen);
     let (vis_min, vis_max) = screen.visible_y_range();
@@ -676,6 +710,7 @@ fn draw_transition_out(screen: &mut Pico8Screen<'_>, step: i32) {
 /// [`transition_in_direct`] is the verbatim per-line original, kept only
 /// as this function's own correctness baseline.
 #[inline(never)]
+#[no_panic]
 fn draw_transition_in(screen: &mut Pico8Screen<'_>, game: &BloodMoonGame, step: i32) {
     draw_playing_view(screen, game);
     let i = 15 - step;
@@ -727,6 +762,7 @@ mod direct {
 
 /// `intro()`/`outro()`'s own fixed dialogue strings
 /// (`blood_moon.p8:1886,1892`).
+#[no_panic]
 pub fn cutscene_text(kind: CutsceneKind) -> &'static str {
     match kind {
         CutsceneKind::Intro => {
@@ -762,6 +798,7 @@ pub struct CutsceneLine {
 /// the first is instead seeded by a bare, space-less assignment
 /// (`p_st = b_st[i]`) when the previous line overflows, so lines 2+
 /// never get that same leading space before their own first word.
+#[no_panic]
 pub fn cutscene_layout(
     text: &str,
     word_idx: i32,
@@ -769,14 +806,15 @@ pub fn cutscene_layout(
     heapless::Vec<CutsceneLine, CUTSCENE_MAX_LINES>,
     Option<CutsceneLine>,
 ) {
-    let words: heapless::Vec<&str, 128> = text.split(' ').collect();
+    let mut words: heapless::Vec<&str, 128> = heapless::Vec::new();
+    for word in crate::text_ext::split_byte(text, b' ') {
+        let _ = words.push(word);
+    }
     let mut committed: heapless::Vec<CutsceneLine, CUTSCENE_MAX_LINES> = heapless::Vec::new();
     let mut p_st: heapless::String<CUTSCENE_LINE_CAP> = heapless::String::new();
     let mut yy = 0i32;
-    let limit = word_idx.min(words.len() as i32);
-    let mut i = 0usize;
-    while (i as i32) < limit {
-        let word = words[i];
+    let limit = word_idx.min(words.len() as i32).max(0) as usize;
+    for &word in words.iter().take(limit) {
         if p_st.len() + 1 + word.len() < 32 {
             let _ = p_st.push(' ');
             let _ = p_st.push_str(word);
@@ -789,7 +827,6 @@ pub fn cutscene_layout(
             p_st.clear();
             let _ = p_st.push_str(word);
         }
-        i += 1;
     }
     let pending = if word_idx >= words.len() as i32 {
         Some(CutsceneLine { text: p_st, yy })
@@ -801,6 +838,7 @@ pub fn cutscene_layout(
 
 /// `cutscene()`'s own draw (`blood_moon.p8:1914-1948`).
 #[inline(never)]
+#[no_panic]
 fn draw_cutscene(screen: &mut Pico8Screen<'_>, kind: CutsceneKind, word_idx: i32) {
     city_back(screen);
     npal(screen);
@@ -829,6 +867,7 @@ fn draw_cutscene(screen: &mut Pico8Screen<'_>, kind: CutsceneKind, word_idx: i32
 /// The whole draw path's entry point. Takes `&mut BloodMoonGame` only
 /// for [`world::advance_text_reveal`]'s sake (see [`draw_txt`]'s doc
 /// comment) — every other draw function here is read-only.
+#[no_panic]
 pub fn draw(screen: &mut Pico8Screen<'_>, game: &mut BloodMoonGame) {
     for (_, e) in game.entities.iter_mut() {
         if matches!(e.kind, EntityKind::Text { .. }) {
@@ -863,10 +902,9 @@ mod tests {
     use crate::blood_moon::game::{BloodMoonGame, BloodMoonSaveSlots, EntityTyp};
     use crate::pico8::renderer::{Pico8State, ScreenTarget};
 
-    fn native_target(buf: &mut [u8]) -> ScreenTarget<'_> {
+    fn native_target(buf: &mut [supren_render::PixelRow]) -> ScreenTarget<'_> {
         ScreenTarget {
             buf,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -875,8 +913,11 @@ mod tests {
         }
     }
 
-    fn non_black_pixels(buf: &[u8]) -> usize {
-        buf.chunks_exact(2).filter(|px| px != &[0, 0]).count()
+    fn non_black_pixels(buf: &[supren_render::PixelRow]) -> usize {
+        buf.as_flattened()
+            .iter()
+            .filter(|px| **px != [0, 0])
+            .count()
     }
 
     #[test]
@@ -897,11 +938,10 @@ mod tests {
         assert_eq!(data::base_palette_target(5), 3);
 
         let mut state = Pico8State::new();
-        let mut buf = [0u8; 2];
+        let mut buf = [[[0u8; 2]; 240]; 1];
         {
             let target = ScreenTarget {
                 buf: &mut buf,
-                stride_px: 1,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -912,7 +952,7 @@ mod tests {
             set_pal(&mut screen, 1);
             screen.rectfill(0, 0, 0, 0, 1);
         }
-        let pixel = ((buf[0] as u16) << 8) | buf[1] as u16;
+        let pixel = u16::from_be_bytes(buf[0][0]);
         let composed = crate::pico8::data::PALETTE_RGB565[3];
         let raw_accent = crate::pico8::data::PALETTE_RGB565[5];
         assert_eq!(
@@ -936,7 +976,7 @@ mod tests {
         // used to never call `npal` itself, so the very first screen
         // ever shown rendered in bright, un-tinted colors.
         let mut state = Pico8State::new();
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
@@ -951,8 +991,7 @@ mod tests {
                 0,
             );
         }
-        let idx = (120 * 128 + 10) * 2;
-        let pixel = ((buf[idx] as u16) << 8) | buf[idx + 1] as u16;
+        let pixel = u16::from_be_bytes(buf[120][10]);
         let composed = crate::pico8::data::PALETTE_RGB565[1]; // screen_pal_of(8) == 1
         let raw = crate::pico8::data::PALETTE_RGB565[8];
         assert_eq!(pixel, composed, "must use the ambient-darkened color");
@@ -970,7 +1009,7 @@ mod tests {
         // pixel in `city_back`'s own color-8 strip must still show the
         // ambient tone.
         let mut state = Pico8State::new();
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
@@ -981,13 +1020,11 @@ mod tests {
                 60,
             );
         }
-        let bar_idx = (70 * 128 + 30) * 2;
-        let bar_pixel = ((buf[bar_idx] as u16) << 8) | buf[bar_idx + 1] as u16;
+        let bar_pixel = u16::from_be_bytes(buf[70][30]);
         let red = crate::pico8::data::PALETTE_RGB565[8];
         assert_eq!(bar_pixel, red, "hold-to-reset bar must be real red");
 
-        let strip_idx = (120 * 128 + 10) * 2;
-        let strip_pixel = ((buf[strip_idx] as u16) << 8) | buf[strip_idx + 1] as u16;
+        let strip_pixel = u16::from_be_bytes(buf[120][10]);
         let ambient = crate::pico8::data::PALETTE_RGB565[1];
         assert_eq!(
             strip_pixel, ambient,
@@ -1009,7 +1046,7 @@ mod tests {
         let game = BloodMoonGame::new(BloodMoonSaveSlots::default());
         let mut e = entities::a_obj(10.0, 10.0, 160);
 
-        let mut buf_a = [0u8; 128 * 128 * 2];
+        let mut buf_a = [[[0u8; 2]; 240]; 128];
         {
             let mut state = Pico8State::new();
             let target = native_target(&mut buf_a);
@@ -1019,7 +1056,7 @@ mod tests {
 
         e.x = 90.0;
         e.y = 90.0;
-        let mut buf_b = [0u8; 128 * 128 * 2];
+        let mut buf_b = [[[0u8; 2]; 240]; 128];
         {
             let mut state = Pico8State::new();
             let target = native_target(&mut buf_b);
@@ -1087,7 +1124,7 @@ mod tests {
     fn playing_view_renders_without_panicking_and_draws_something() {
         let mut game = game_for_draw();
         let mut state = Pico8State::new();
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
@@ -1135,9 +1172,7 @@ mod tests {
             .add(entities::enemy(70.0, 31.0, 1, 0))
             .unwrap();
         game.entities.get_mut(jumper).unwrap().z = 18.0;
-
-        const STRIDE: usize = 128;
-        let mut full_buf = [0u8; STRIDE * 128 * 2];
+        let mut full_buf = [[[0u8; 2]; 240]; 128];
         {
             let mut state = Pico8State::new();
             let target = native_target(&mut full_buf);
@@ -1149,18 +1184,15 @@ mod tests {
         // 128 -- an irregular window size (and a real remainder window) is
         // a stronger test of the range math than a tidy one would be.
         const WINDOW_H: i32 = 30;
-        let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+        let mut stitched_buf = [[[0u8; 2]; 240]; 128];
         {
             let mut state = Pico8State::new();
             let mut y0 = 0;
             while y0 < 128 {
                 let h = WINDOW_H.min(128 - y0);
-                let window_bytes = STRIDE * h as usize * 2;
-                let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
                 {
                     let target = ScreenTarget {
-                        buf: &mut window_buf[..window_bytes],
-                        stride_px: STRIDE,
+                        buf: &mut stitched_buf[y0 as usize..(y0 + h) as usize],
                         origin_x: 0,
                         origin_y: -y0,
                         scale: 1,
@@ -1171,9 +1203,6 @@ mod tests {
                         Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
                     draw_playing_view(&mut screen, &game);
                 }
-                let dst_start = y0 as usize * STRIDE * 2;
-                let dst_end = dst_start + window_bytes;
-                stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
                 y0 += h;
             }
         }
@@ -1196,11 +1225,10 @@ mod tests {
     /// anything a real strip render would show" in one comparison.
     #[test]
     fn transition_out_row_rewrite_matches_the_original_line_based_version_when_stitched() {
-        const STRIDE: usize = 128;
         const WINDOW_H: i32 = 30;
 
         for step in [0, 1, 8, 15] {
-            let mut direct_buf = [0u8; STRIDE * 128 * 2];
+            let mut direct_buf = [[[0u8; 2]; 240]; 128];
             {
                 let mut state = Pico8State::new();
                 let target = native_target(&mut direct_buf);
@@ -1209,18 +1237,15 @@ mod tests {
                 direct::transition_out_direct(&mut screen, step);
             }
 
-            let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+            let mut stitched_buf = [[[0u8; 2]; 240]; 128];
             {
                 let mut state = Pico8State::new();
                 let mut y0 = 0;
                 while y0 < 128 {
                     let h = WINDOW_H.min(128 - y0);
-                    let window_bytes = STRIDE * h as usize * 2;
-                    let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
                     {
                         let target = ScreenTarget {
-                            buf: &mut window_buf[..window_bytes],
-                            stride_px: STRIDE,
+                            buf: &mut stitched_buf[y0 as usize..(y0 + h) as usize],
                             origin_x: 0,
                             origin_y: -y0,
                             scale: 1,
@@ -1231,9 +1256,6 @@ mod tests {
                             Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
                         draw_transition_out(&mut screen, step);
                     }
-                    let dst_start = y0 as usize * STRIDE * 2;
-                    let dst_end = dst_start + window_bytes;
-                    stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
                     y0 += h;
                 }
             }
@@ -1250,13 +1272,12 @@ mod tests {
     /// [`draw_transition_in`] (see [`direct::transition_in_direct`]).
     #[test]
     fn transition_in_row_rewrite_matches_the_original_line_based_version_when_stitched() {
-        const STRIDE: usize = 128;
         const WINDOW_H: i32 = 30;
 
         for step in [0, 1, 8, 15] {
             let game = game_for_draw();
 
-            let mut direct_buf = [0u8; STRIDE * 128 * 2];
+            let mut direct_buf = [[[0u8; 2]; 240]; 128];
             {
                 let mut state = Pico8State::new();
                 let target = native_target(&mut direct_buf);
@@ -1265,18 +1286,15 @@ mod tests {
                 direct::transition_in_direct(&mut screen, &game, step);
             }
 
-            let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+            let mut stitched_buf = [[[0u8; 2]; 240]; 128];
             {
                 let mut state = Pico8State::new();
                 let mut y0 = 0;
                 while y0 < 128 {
                     let h = WINDOW_H.min(128 - y0);
-                    let window_bytes = STRIDE * h as usize * 2;
-                    let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
                     {
                         let target = ScreenTarget {
-                            buf: &mut window_buf[..window_bytes],
-                            stride_px: STRIDE,
+                            buf: &mut stitched_buf[y0 as usize..(y0 + h) as usize],
                             origin_x: 0,
                             origin_y: -y0,
                             scale: 1,
@@ -1287,9 +1305,6 @@ mod tests {
                             Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
                         draw_transition_in(&mut screen, &game, step);
                     }
-                    let dst_start = y0 as usize * STRIDE * 2;
-                    let dst_end = dst_start + window_bytes;
-                    stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
                     y0 += h;
                 }
             }
@@ -1347,7 +1362,7 @@ mod tests {
             let mut game = game_for_draw();
             game.game_state = state;
             let mut pico8_state = Pico8State::new();
-            let mut buf = [0u8; 128 * 128 * 2];
+            let mut buf = [[[0u8; 2]; 240]; 128];
             let target = native_target(&mut buf);
             let mut screen =
                 Pico8Screen::with_target(&mut pico8_state, target).with_gfx(data::GFX_DATA);
@@ -1361,7 +1376,7 @@ mod tests {
         game.game_state = GameState::Playing;
         let idx = game.entities.add(world::txt("hi")).unwrap();
         let mut state = Pico8State::new();
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         let target = native_target(&mut buf);
         let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
         draw(&mut screen, &mut game);
@@ -1377,7 +1392,7 @@ mod tests {
         game.mhp = 5;
         game.entities.get_mut(0).unwrap().hp = 2;
         let mut state = Pico8State::new();
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);

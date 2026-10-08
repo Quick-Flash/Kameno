@@ -9,6 +9,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
 use crate::ardynia::map::TileDef;
 use crate::ardynia::state::ArdyniaSaveData;
+use supren_no_panic::no_panic;
 
 /// Only reacts to an explosion: goes invisible (`health = 0`, `tiles =
 /// None`) and permanently clears the underlying tile to `Blank`,
@@ -16,6 +17,7 @@ use crate::ardynia::state::ArdyniaSaveData;
 /// render or collide against in practice.
 ///
 /// ardynia:src/entities/secretWall.cpp:7 SecretWall::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &Entity,

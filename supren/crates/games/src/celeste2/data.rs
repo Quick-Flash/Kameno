@@ -20,6 +20,7 @@ pub const GFX_ROW_BYTES: usize = GFX_W / 2; // 64
 
 pub static GFX_DATA: &[u8; 4096] = include_bytes!("data/gfx.bin");
 
+#[no_panic]
 pub fn audio_bank(bank: u8) -> (&'static [u8; 256], &'static [u8; 4352]) {
     const MUSIC: [&[u8; 256]; 9] = [
         include_bytes!("data/music0.bin"),
@@ -50,6 +51,7 @@ pub fn audio_bank(bank: u8) -> (&'static [u8; 256], &'static [u8; 4352]) {
 /// Read a single pixel from the sprite sheet.
 /// Returns a 4-bit color index (0–15), or 0 if out of range / no data.
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     if x >= GFX_W || y >= GFX_H {
         return 0;
@@ -70,6 +72,7 @@ static TILE_FLAGS: &[u8] = include_bytes!("data/tile_flags.bin");
 
 /// Return whether `flag` bit is set on `tile`.
 #[inline]
+#[no_panic]
 pub fn fget(tile: i32, flag: i32) -> bool {
     let idx = tile as usize;
     if idx >= TILE_FLAGS.len() {
@@ -107,6 +110,7 @@ static LEVEL_DATA: [&[u8]; 8] = [
 
 /// Get the static tile map data for a level (1-indexed).
 #[inline]
+#[no_panic]
 pub fn level_map(level_index: i32) -> &'static [u8] {
     if (1..=8).contains(&level_index) {
         LEVEL_DATA[(level_index - 1) as usize]
@@ -118,6 +122,7 @@ pub fn level_map(level_index: i32) -> &'static [u8] {
 /// Get the tile index at position `(x, y)` in the current level.
 /// Returns 0 if out of bounds or data not yet loaded.
 #[inline]
+#[no_panic]
 pub fn tile_at(x: i32, y: i32, width: i32, height: i32, map: &[u8]) -> i32 {
     if x < 0 || y < 0 || x >= width || y >= height {
         return 0;
@@ -128,5 +133,6 @@ pub fn tile_at(x: i32, y: i32, width: i32, height: i32, map: &[u8]) -> i32 {
 
 // ── Palette ─────────────────────────────────────────────────────────────
 
-/// Re-export the standard PICO-8 16-color palette from the shared platform.
 pub use crate::pico8::data::PALETTE_RGB565;
+/// Re-export the standard PICO-8 16-color palette from the shared platform.
+use supren_no_panic::no_panic;

@@ -8,6 +8,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use crate::Color;
@@ -25,12 +26,14 @@ pub const ITEM_OPTIONS: usize = 1;
 pub const ITEM_SCORES: usize = 2;
 pub const ITEM_BACK: usize = 3;
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 84 + i as i32 * 38), Size::new(200, 30))
 }
 
 /// Snake start menu — same shape as the tetris one, fewer rows. Pure
 /// display; selection and activation are owned by the renderer.
+#[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
     D: DrawTarget<Color = Rgb565>,

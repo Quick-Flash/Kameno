@@ -17,6 +17,7 @@
 //! (see `crates/games/src/storage_size.rs`).
 
 use postcard::experimental::max_size::MaxSize;
+use supren_no_panic::no_panic;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 pub struct FissureBladeSaveData {
@@ -43,6 +44,7 @@ impl FissureBladeSaveData {
     /// `reset_plr_stats()`'s fresh-save defaults (`player.lua`): 25/25 hp,
     /// 4 ammo, 3/3 heals, no bosses beaten, spawn checkpoint at (64, 64)
     /// in room (0, 0).
+    #[no_panic]
     pub const fn new_game() -> Self {
         Self {
             current_hp: 25,
@@ -64,6 +66,7 @@ impl FissureBladeSaveData {
 }
 
 impl Default for FissureBladeSaveData {
+    #[no_panic]
     fn default() -> Self {
         Self::new_game()
     }

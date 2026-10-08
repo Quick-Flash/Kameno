@@ -12,8 +12,10 @@ use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
 use crate::ardynia::state::ArdyniaSaveData;
+use supren_no_panic::no_panic;
 
 /// ardynia:src/entities/commonEnemy.cpp:4 CommonEnemy::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &Entity,

@@ -14,6 +14,7 @@ use crate::ui::pages::common::{
     self, FONT_SMALL, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
 };
 use crate::ui::raster::{blit_mask, fill_rect};
+use supren_render::PixelRow;
 
 const PLOT_Y: i32 = 52;
 const PLOT_SIZE: u32 = 88;
@@ -193,13 +194,7 @@ pub fn render_strip<D>(
     let window_y1 = window_y0 + window_height;
     match ink {
         Some(ink) => {
-            let stride = display.width_px() * 2;
-            ink.render_rows(
-                display.as_mut_rgb565_bytes(),
-                stride,
-                window_y0,
-                window_height,
-            );
+            ink.render_rows(display.pixel_rows(), window_y0, window_height);
         }
         None => common::blit_background_rows_windowed(display, window_y0, window_height),
     }
@@ -318,7 +313,6 @@ fn draw_plot<D: RawPixelBytes>(
     let center_y = y + PLOT_SIZE as i32 / 2;
     let point = |px: i8, py: i8| Point::new(center_x + i32::from(px), center_y - i32::from(py));
 
-    let width = display.width_px() as i32;
     for age in 1..usize::from(trail.len) {
         let older = trail.point(age);
         let elapsed = trail.now.wrapping_sub(older.sequence());
@@ -332,14 +326,7 @@ fn draw_plot<D: RawPixelBytes>(
             continue;
         }
         let alpha = TRAIL_MAX_ALPHA * (TRAIL_MS - elapsed) / TRAIL_MS;
-        blend_line(
-            display.as_mut_rgb565_bytes(),
-            width,
-            window_height,
-            newer,
-            older,
-            alpha,
-        );
+        blend_line(display.pixel_rows(), window_height, newer, older, alpha);
     }
 
     // Center cross: two 17px, 1px-wide lines.
@@ -437,7 +424,7 @@ fn draw_outline<D: RawPixelBytes>(display: &mut D, x: i32, y: i32) {
 /// once per segment, and skipping `end` avoids double-blending polyline
 /// joints.
 #[no_panic]
-fn blend_line(bytes: &mut [u8], width: i32, height: i32, start: Point, end: Point, alpha: u32) {
+fn blend_line(rows: &mut [PixelRow], height: i32, start: Point, end: Point, alpha: u32) {
     let mut x = start.x;
     let mut y = start.y;
     let dx = (end.x - start.x).abs();
@@ -451,8 +438,14 @@ fn blend_line(bytes: &mut [u8], width: i32, height: i32, start: Point, end: Poin
         for offset in -1..=1 {
             let px = x + offset * brush_x;
             let py = y + offset * brush_y;
-            if px >= 0 && py >= 0 && px < width && py < height {
-                blend_pixel(bytes, (py * width + px) as usize * 2, alpha);
+            if px >= 0
+                && py >= 0
+                && py < height
+                && let Some(pixel) = rows
+                    .get_mut(py as usize)
+                    .and_then(|row| row.get_mut(px as usize))
+            {
+                blend_pixel(pixel, alpha);
             }
         }
         let twice_error = 2 * error;
@@ -469,13 +462,7 @@ fn blend_line(bytes: &mut [u8], width: i32, height: i32, start: Point, end: Poin
 
 /// Blends one big-endian Rgb565 pixel toward white by `alpha`/256.
 #[no_panic]
-fn blend_pixel(bytes: &mut [u8], index: usize, alpha: u32) {
-    let Some(pixel) = bytes
-        .get_mut(index..)
-        .and_then(|rest| rest.first_chunk_mut::<2>())
-    else {
-        return;
-    };
+fn blend_pixel(pixel: &mut [u8; 2], alpha: u32) {
     let background = u32::from(u16::from_be_bytes(*pixel));
     let red = background >> 11;
     let green = (background >> 5) & 0x3F;

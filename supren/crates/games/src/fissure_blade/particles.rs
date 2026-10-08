@@ -12,6 +12,7 @@
 use super::entity;
 use crate::pico8::Pico8;
 use crate::pico8::math::{Pico8Rng, p8_cos, p8_rnd, p8_sin};
+use supren_no_panic::no_panic;
 
 pub const PARTICLE_POOL_SIZE: usize = 300;
 pub const TRAIL_POOL_SIZE: usize = 50;
@@ -39,6 +40,7 @@ struct Particle {
 }
 
 impl Default for Particle {
+    #[no_panic]
     fn default() -> Self {
         Self {
             x: 0.0,
@@ -60,6 +62,7 @@ pub struct ParticlePool {
 }
 
 impl ParticlePool {
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             for i in 0..PARTICLE_POOL_SIZE {
@@ -68,12 +71,14 @@ impl ParticlePool {
         }
     }
 
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             pool: [Particle::default(); PARTICLE_POOL_SIZE],
         }
     }
 
+    #[no_panic]
     pub fn reset(&mut self) {
         for particle in &mut self.pool {
             *particle = Particle::default();
@@ -82,18 +87,19 @@ impl ParticlePool {
 
     /// `particle_pool:get_from_pool()` — first inactive slot; falls back
     /// to the last slot if every slot is in use.
+    #[no_panic]
     fn get_slot(&mut self) -> &mut Particle {
-        let mut idx = PARTICLE_POOL_SIZE - 1;
-        for (i, p) in self.pool.iter().enumerate() {
-            if !p.active {
-                idx = i;
-                break;
-            }
-        }
+        let idx = self
+            .pool
+            .iter()
+            .position(|p| !p.active)
+            .unwrap_or(PARTICLE_POOL_SIZE - 1)
+            .min(PARTICLE_POOL_SIZE - 1);
         &mut self.pool[idx]
     }
 
     /// `update_particles()`.
+    #[no_panic]
     pub fn update(&mut self) {
         for p in &mut self.pool {
             if p.active {
@@ -113,6 +119,7 @@ impl ParticlePool {
     /// `draw_particles()` — `circfill(x, y, r, c)` for each active
     /// particle; coordinates are world-space, camera shake is applied
     /// the same way `draw_entity` does (subtract offset).
+    #[no_panic]
     pub fn draw(&self, screen: &mut impl Pico8, cam_x: f32, cam_y: f32) {
         for p in &self.pool {
             if p.active {
@@ -128,12 +135,14 @@ impl ParticlePool {
 
     /// `standard_particle_burst(x, y, c)` —
     /// `particle_burst(x, y, "10,7,12,0.7,3,0.9,8,25", c)`.
+    #[no_panic]
     pub fn burst(&mut self, rng: &mut Pico8Rng, x: f32, y: f32, c: u8) {
         self.burst_ex(rng, x, y, 10, 7.0, 12.0, 0.7, 3.0, 0.9, c, 25);
     }
 
     /// `particle_burst(x, y, args, c2)`.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn burst_ex(
         &mut self,
         rng: &mut Pico8Rng,
@@ -173,6 +182,7 @@ impl ParticlePool {
     /// spawned in a ring at radius `[cr/2, cr]` around `(x, y)`,
     /// velocity aimed inward at `spd`.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn charge_ex(
         &mut self,
         rng: &mut Pico8Rng,
@@ -210,12 +220,14 @@ impl ParticlePool {
 
     /// `standard_particle_charge(x, y, c)` —
     /// `particle_charge(x, y, 10, 16, 2, 3, 0.8, c, 10)`.
+    #[no_panic]
     pub fn charge(&mut self, rng: &mut Pico8Rng, x: f32, y: f32, c: u8) {
         self.charge_ex(rng, x, y, 10, 16.0, 2.0, 3.0, 0.8, c, 10);
     }
 }
 
 impl Default for ParticlePool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -242,6 +254,7 @@ pub struct TrailPool {
 }
 
 impl TrailPool {
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             for i in 0..TRAIL_POOL_SIZE {
@@ -250,18 +263,21 @@ impl TrailPool {
         }
     }
 
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             pool: [Trail::default(); TRAIL_POOL_SIZE],
         }
     }
 
+    #[no_panic]
     pub fn reset(&mut self) {
         for trail in &mut self.pool {
             *trail = Trail::default();
         }
     }
 
+    #[no_panic]
     fn get_slot(&mut self) -> &mut Trail {
         let mut idx = TRAIL_POOL_SIZE - 1;
         for (i, t) in self.pool.iter().enumerate() {
@@ -275,6 +291,7 @@ impl TrailPool {
 
     /// `update_lt()` for each trail — mirrors `new_gameobject`'s
     /// `if gm.lt then gm.lt = gm.lt - 1; if gm.lt < 0 then gm.active = false`.
+    #[no_panic]
     pub fn update(&mut self) {
         for t in &mut self.pool {
             if t.active {
@@ -287,6 +304,7 @@ impl TrailPool {
     }
 
     /// `trail:draw()` — `spr(trail.spr, trail.x-4, trail.y-4, 1, 1, trail.flip, false)`.
+    #[no_panic]
     pub fn draw(&self, screen: &mut impl Pico8, cam_x: f32, cam_y: f32) {
         for t in &self.pool {
             if t.active {
@@ -298,6 +316,7 @@ impl TrailPool {
     }
 
     /// `trail:spawn(obj, x, y, lt)`.
+    #[no_panic]
     fn spawn(&mut self, spr: i32, flip: bool, x: f32, y: f32, lt: f32) {
         let t = self.get_slot();
         *t = Trail {
@@ -314,6 +333,7 @@ impl TrailPool {
     /// when omitted; trails are placed at evenly-spaced positions between
     /// `(x1,y1)` and `(x2,y2)` with lifetimes proportional to their position.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn from_to(
         &mut self,
         spr: i32,
@@ -338,6 +358,7 @@ impl TrailPool {
     /// `trail_on_interval(gm, 0, lt)` — interval=0 spawns every frame;
     /// used for the sword entity's per-frame trail points. Caller passes
     /// the 6 pre-computed arm positions from `tick_sword`.
+    #[no_panic]
     pub fn sword_trail(&mut self, spr: i32, flip: bool, positions: [(f32, f32); 6], lt: i32) {
         for (x, y) in positions {
             self.spawn(spr, flip, x, y, lt as f32);
@@ -346,6 +367,7 @@ impl TrailPool {
 }
 
 impl Default for TrailPool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

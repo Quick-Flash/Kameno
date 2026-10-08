@@ -12,9 +12,11 @@ use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::GameControls;
 use crate::plugin::{CoreGame, SessionContext};
 use crate::scores::{HighScores, ScoreEntry};
+use crate::text_ext::PutField as _;
 use crate::ui::MenuNav;
 use crate::uncleworm::UncleWorm;
 use crate::uncleworm::options::UncleWormOptions;
+use supren_no_panic::no_panic;
 
 use super::menu as worm_menu;
 use super::options::ITEM_COUNT as OPT_COUNT;
@@ -40,12 +42,14 @@ pub struct UncleWormPersisted {
 }
 
 impl Default for UncleWormPersisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl UncleWormPersisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             options: Persisted::new(),
@@ -54,18 +58,22 @@ impl UncleWormPersisted {
         }
     }
 
+    #[no_panic]
     pub fn set_options(&mut self, opts: UncleWormOptions) {
         self.options.val = opts;
     }
 
+    #[no_panic]
     pub fn set_scores(&mut self, scores: HighScores) {
         self.scores = scores;
     }
 
+    #[no_panic]
     pub fn take_pending_options(&mut self) -> Option<UncleWormOptions> {
         self.options.take_pending()
     }
 
+    #[no_panic]
     pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.pending_score.take()
     }
@@ -104,12 +112,14 @@ pub struct UncleWormLive {
 }
 
 impl Default for UncleWormLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl UncleWormLive {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             page: Page::Menu,
@@ -127,10 +137,12 @@ impl UncleWormLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.as_ref().is_some_and(CoreGame::is_frozen)
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match self.page {
             Page::Play => self
@@ -141,10 +153,12 @@ impl UncleWormLive {
         }
     }
 
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
     }
 
+    #[no_panic]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         let Some(g) = self.game.as_ref().filter(|_| self.page == Page::Play) else {
             self.strip_snapshot = None;
@@ -184,6 +198,7 @@ impl UncleWormLive {
 
     // ── Input ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut UncleWormPersisted) -> UpdateOutput {
         let request = match self.page {
             Page::Menu => self.input_menu(c, p),
@@ -199,6 +214,7 @@ impl UncleWormLive {
         }
     }
 
+    #[no_panic]
     fn input_menu(&mut self, c: &GameControls, p: &UncleWormPersisted) -> HostRequest {
         self.menu_nav.step(c, worm_menu::ITEM_COUNT);
         if c.confirm_pressed() {
@@ -225,6 +241,7 @@ impl UncleWormLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_options(&mut self, c: &GameControls, p: &mut UncleWormPersisted) -> HostRequest {
         if crate::ui::controls::edit_options(
             c,
@@ -239,6 +256,7 @@ impl UncleWormLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls) -> HostRequest {
         if self.is_frozen() {
             if c.confirm_pressed() || c.cancel_pressed() {
@@ -264,6 +282,7 @@ impl UncleWormLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls, p: &UncleWormPersisted) -> HostRequest {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
@@ -278,6 +297,7 @@ impl UncleWormLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_scores(&mut self, c: &GameControls) -> HostRequest {
         if c.cancel_pressed() || c.confirm_pressed() {
             self.page = Page::Menu;
@@ -285,6 +305,7 @@ impl UncleWormLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_initials(&mut self, c: &GameControls, p: &mut UncleWormPersisted) -> HostRequest {
         if crate::ui::controls::edit_initials(c, &mut self.initials, &mut self.initials_cursor) {
             if let Some(mut entry) = self.initials_entry.take() {
@@ -299,6 +320,7 @@ impl UncleWormLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64, p: &UncleWormPersisted) {
         if self.page != Page::Play {
             return;
@@ -321,6 +343,11 @@ impl UncleWormLive {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
+    // Building the session and moving it into `self.game` needs two
+    // session-sized temporaries; a call boundary keeps them out of the
+    // host's input dispatcher frame. See docs/stack-budget.md.
+    #[inline(never)]
+    #[no_panic]
     fn start_game(&mut self, now_ms: u64, p: &UncleWormPersisted) {
         let ctx = SessionContext {
             now_ms,
@@ -348,6 +375,7 @@ mod render_impl {
     use embedded_graphics::prelude::Point;
 
     impl UncleWormLive {
+        #[no_panic]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -388,8 +416,7 @@ mod render_impl {
                 Page::Initials => {
                     let mut value: heapless::String<16> = heapless::String::new();
                     if let Some(score) = self.hs_your_score {
-                        use core::fmt::Write;
-                        let _ = write!(value, "{score}");
+                        value.field(score);
                     }
                     initials_widget::render(
                         target,
@@ -403,6 +430,7 @@ mod render_impl {
             }
         }
 
+        #[no_panic]
         fn draw_gameplay<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -451,6 +479,7 @@ impl crate::plugin::GamePlugin for UncleWormLive {
     type Scores = crate::scores::HighScores;
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         _ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -458,6 +487,7 @@ impl crate::plugin::GamePlugin for UncleWormLive {
         UncleWormLive::new()
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -488,6 +518,7 @@ impl crate::plugin::GamePlugin for UncleWormLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -506,22 +537,27 @@ impl crate::plugin::GamePlugin for UncleWormLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         UncleWormLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         UncleWormLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.as_ref().map_or(0, |g| g.stamp())
     }
 
+    #[no_panic]
     fn wants_single_buffer(&self) -> bool {
         UncleWormLive::is_playing(self)
     }
 
+    #[no_panic]
     fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
         UncleWormLive::strip_dirty_regions(self)
     }
@@ -532,6 +568,7 @@ impl crate::plugin::GamePlugin for UncleWormLive {
     // own #[inline(never)] elsewhere in this codebase. See
     // docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn draw<D>(
         &mut self,
         target: &mut D,

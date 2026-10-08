@@ -27,6 +27,7 @@
 //!   effect; safe to land in a later polish pass.
 
 /// The set of TIC-80 platform calls the game logic needs.
+use supren_no_panic::no_panic;
 pub trait Tic80 {
     // ── Rendering ───────────────────────────────────────────────────────
 
@@ -67,6 +68,7 @@ pub trait Tic80 {
     fn set_frame(&mut self, frame: u64);
 
     /// Native screen-space Y rows rendered by current strip target.
+    #[no_panic]
     fn visible_y_range(&self) -> (i32, i32) {
         (0, super::renderer::VISIBLE_H)
     }
@@ -95,6 +97,7 @@ pub trait Tic80 {
     /// Draw a textured triangle. No-op stub — see the module doc
     /// comment for why this is deferred rather than implemented now.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn textri(
         &mut self,
         x1: i32,
@@ -170,10 +173,12 @@ pub trait Tic80 {
 
     // ── Audio (stubs — no backend, see every other game in this project) ──
 
+    #[no_panic]
     fn music(&mut self, track: i32) {
         let _ = track;
     }
 
+    #[no_panic]
     fn sfx(&mut self, id: i32) {
         let _ = id;
     }

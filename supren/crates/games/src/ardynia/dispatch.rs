@@ -45,6 +45,7 @@ use super::entity_types::{self, EntityType};
 use super::game::{Game, MAX_ENTITIES, ROOM_WIDTH_PX};
 use super::player::{MAX_PLAYER_ENTITIES, Player};
 use super::state::ArdyniaSaveData;
+use supren_no_panic::no_panic;
 
 /// ardynia:src/entity.cpp:13 itemDropItems
 const ITEM_DROP_ITEMS: [EntityType; 3] =
@@ -56,6 +57,7 @@ const ITEM_DROP_ITEMS: [EntityType; 3] =
 /// `UNSET` if the dice say "nothing").
 ///
 /// ardynia:src/entity.cpp:159-164
+#[no_panic]
 fn resolve_item_drop(game: &mut Game, save: &ArdyniaSaveData) -> EntityType {
     let max_roll: i32 = if save.num_acquired_items > 1 { 3 } else { 2 };
     let dice_roll = game.rng.range(0, max_roll) as usize;
@@ -69,6 +71,7 @@ fn resolve_item_drop(game: &mut Game, save: &ArdyniaSaveData) -> EntityType {
 /// update function, then returns the `EntityType` to spawn (or `UNSET`).
 ///
 /// ardynia:src/entity.cpp:130 Entity::update
+#[no_panic]
 pub fn update_game_entity(
     game: &mut Game,
     entity_index: usize,
@@ -187,6 +190,7 @@ pub fn update_game_entity(
 ///
 /// ardynia:src/entity.cpp:130 (same generic wrapper)
 /// ardynia:src/game.cpp:557-568 (the updatePlay call-site)
+#[no_panic]
 pub fn update_player_entity(game: &mut Game, pe_index: usize, frame: u8) -> EntityType {
     // death_count and took_damage_count are decremented in the render
     // path (session.rs), matching the original's Entity::render().
@@ -238,13 +242,14 @@ pub fn update_player_entity(game: &mut Game, pe_index: usize, frame: u8) -> Enti
 /// ITEM_DROP dice roll, if applicable) — or `UNSET` for "nothing".
 ///
 /// ardynia:src/entity.cpp:147 Entity::onCollide
+#[no_panic]
 pub fn on_collide_game_entity(
     game: &mut Game,
     me_index: usize,
     other: &mut Entity,
     save: &mut ArdyniaSaveData,
 ) -> EntityType {
-    if game.entities[me_index].kind == entity_types::UNSET {
+    if me_index >= game.entities.len() || game.entities[me_index].kind == entity_types::UNSET {
         return entity_types::UNSET;
     }
 
@@ -331,6 +336,7 @@ pub fn on_collide_game_entity(
 /// the types that can occupy player entity slots.
 ///
 /// ardynia:src/entity.cpp:147 (generic wrapper, applied to player entities)
+#[no_panic]
 pub fn on_collide_player_entity(
     game: &mut Game,
     pe_index: usize,
@@ -366,6 +372,7 @@ pub fn on_collide_player_entity(
 ///
 /// Returns `true` if a teleport was triggered this frame (the session
 /// should push a `TeleportTransition` state).
+#[no_panic]
 pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> bool {
     use super::map::TileDef;
 
@@ -531,6 +538,7 @@ pub fn detect_entity_collisions(game: &mut Game, save: &mut ArdyniaSaveData) -> 
 /// explosion and the Nemesis sword.  These "other" entities don't live
 /// in `game.entities[]`, so we can't use `Player::on_collide`'s
 /// index-based API.
+#[no_panic]
 fn player_take_damage_from(game: &mut Game, other: &Entity) {
     if other.damage != 0 && game.player.entity.took_damage_count == 0 {
         game.player.entity.health = game.player.entity.health.wrapping_sub(1);

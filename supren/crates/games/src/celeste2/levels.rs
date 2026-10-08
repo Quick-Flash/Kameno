@@ -6,6 +6,7 @@
 //! properties for all 8 levels. Direct port of `gamestate.lua`.
 
 /// Static level metadata — everything except the tile map data itself.
+use supren_no_panic::no_panic;
 #[derive(Clone, Copy)]
 pub struct LevelDef {
     pub width: i32,
@@ -36,6 +37,7 @@ pub struct LevelDef {
 }
 
 impl LevelDef {
+    #[no_panic]
     pub const fn default() -> Self {
         Self {
             width: 0,

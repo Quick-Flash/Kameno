@@ -12,6 +12,7 @@
 /// Full 128×128 sprite sheet — 4-bit packed (high nibble = left pixel).
 /// Unlike Celeste's 128×64 upper-half sheet, Just One Boss uses the full
 /// PICO-8 sprite area: 16×16 sprites of 8×8 px each = 256 sprites total.
+use supren_no_panic::no_panic;
 pub static GFX_DATA: &[u8; 8192] = include_bytes!("data/gfx.bin");
 
 /// Per-sprite flags (256 bytes, one per sprite slot).
@@ -57,6 +58,7 @@ pub const CELL_H: i32 = 8;
 /// Read a single pixel from the full sprite sheet. Returns color index 0–15.
 /// Out-of-range coordinates return 0.
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     if x >= GFX_W || y >= GFX_H {
         return 0;
@@ -69,6 +71,7 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
 
 /// Return the full flag byte for a sprite slot.
 #[inline]
+#[no_panic]
 pub fn fget_raw(sprite: usize) -> u8 {
     if sprite >= SPRITE_FLAGS.len() {
         return 0;
@@ -78,6 +81,7 @@ pub fn fget_raw(sprite: usize) -> u8 {
 
 /// Return whether bit `flag` is set on `sprite`'s flags.
 #[inline]
+#[no_panic]
 pub fn fget_bit(sprite: usize, flag: u8) -> bool {
     (fget_raw(sprite) >> flag) & 1 != 0
 }
@@ -86,6 +90,7 @@ pub fn fget_bit(sprite: usize, flag: u8) -> bool {
 
 /// Return the tile index at map cell `(x, y)`. Out-of-bounds returns 0.
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> i32 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -108,6 +113,7 @@ pub struct EntityClassProps {
 
 /// Read entity class properties from the sprite flag data.
 /// `class_id` is 1-indexed (1..=29).
+#[no_panic]
 pub fn entity_class_props(class_id: u8) -> EntityClassProps {
     let sid = 6 * class_id as usize - 6;
     EntityClassProps {

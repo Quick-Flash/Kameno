@@ -5,6 +5,7 @@
 //! PICO-8 `pico checkmate.p8` functions `newpos` through `purgebadmoves`.
 
 use heapless::Vec;
+use supren_no_panic::no_panic;
 
 use crate::pico8::math::Pico8Rng;
 
@@ -30,7 +31,7 @@ const HASH_KEY_COUNT: usize = 12 * 119 + 1;
 // Identical seed for every position; immutable table belongs in flash.
 static PIECE_KEYS: [u32; HASH_KEY_COUNT] = genkeys();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Move {
     pub from: u8,
     pub to: u8,
@@ -48,9 +49,11 @@ pub struct Move {
 }
 
 impl Move {
+    #[no_panic]
     pub fn from(&self) -> usize {
         usize::from(self.from)
     }
+    #[no_panic]
     pub fn to(&self) -> usize {
         usize::from(self.to)
     }
@@ -66,6 +69,7 @@ pub struct Mailbox {
 }
 
 impl Mailbox {
+    #[no_panic]
     pub fn new() -> Self {
         let mut out = Self {
             mailbox64: [0; 64],
@@ -87,9 +91,45 @@ impl Mailbox {
         }
         out
     }
+
+    /// 120-board square of 64-board index `i` (an off-board square outside 0..64).
+    #[inline]
+    #[no_panic]
+    pub fn sq64(&self, i: usize) -> usize {
+        self.mailbox64.get(i).copied().unwrap_or(0)
+    }
+
+    /// 64-board index of 120-board square `loc`, or -1 off the board.
+    #[inline]
+    #[no_panic]
+    pub fn sq120(&self, loc: usize) -> i8 {
+        self.mailbox120.get(loc).copied().unwrap_or(-1)
+    }
+
+    /// File of 120-board square `loc`, or -1 off the board.
+    #[inline]
+    #[no_panic]
+    pub fn x120(&self, loc: usize) -> i8 {
+        self.mailbox120x.get(loc).copied().unwrap_or(-1)
+    }
+
+    /// Rank of 120-board square `loc`, or -1 off the board.
+    #[inline]
+    #[no_panic]
+    pub fn y120(&self, loc: usize) -> i8 {
+        self.mailbox120y.get(loc).copied().unwrap_or(-1)
+    }
+
+    /// `inv64[i]` (0 outside 0..64).
+    #[inline]
+    #[no_panic]
+    pub fn inv(&self, i: usize) -> usize {
+        self.inv64.get(i).copied().unwrap_or(0)
+    }
 }
 
 impl Default for Mailbox {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -112,7 +152,38 @@ pub struct Position {
 }
 
 impl Position {
+    /// Piece on 120-board square `loc` (off-board outside the array).
+    #[inline]
+    #[no_panic]
+    pub fn piece(&self, loc: usize) -> i8 {
+        self.piece120.get(loc).copied().unwrap_or(T_OFFBOARD)
+    }
+
+    /// Color on 120-board square `loc` (off-board outside the array).
+    #[inline]
+    #[no_panic]
+    pub fn color(&self, loc: usize) -> i8 {
+        self.color120.get(loc).copied().unwrap_or(T_OFFBOARD)
+    }
+
+    #[inline]
+    #[no_panic]
+    pub fn set_piece(&mut self, loc: usize, piece: i8) {
+        if let Some(slot) = self.piece120.get_mut(loc) {
+            *slot = piece;
+        }
+    }
+
+    #[inline]
+    #[no_panic]
+    pub fn set_color(&mut self, loc: usize, color: i8) {
+        if let Some(slot) = self.color120.get_mut(loc) {
+            *slot = color;
+        }
+    }
+
     /// Lua `newpos()`.
+    #[no_panic]
     pub fn new() -> Self {
         let mut pos = Self {
             king_w: 0,
@@ -130,12 +201,13 @@ impl Position {
         };
         let mailbox = Mailbox::new();
         for &loc in &mailbox.mailbox64 {
-            pos.piece120[loc] = T_EMPTY;
-            pos.color120[loc] = T_EMPTY;
+            pos.set_piece(loc, T_EMPTY);
+            pos.set_color(loc, T_EMPTY);
         }
         pos
     }
 
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: caller supplies aligned, uninitialized Position storage.
         // Every field is written before return; no field owns Drop resources.
@@ -154,8 +226,8 @@ impl Position {
             core::ptr::addr_of_mut!((*destination).history).write(Vec::new());
             let mailbox = Mailbox::new();
             for &loc in &mailbox.mailbox64 {
-                (*destination).piece120[loc] = T_EMPTY;
-                (*destination).color120[loc] = T_EMPTY;
+                (*destination).set_piece(loc, T_EMPTY);
+                (*destination).set_color(loc, T_EMPTY);
             }
         }
     }
@@ -163,6 +235,7 @@ impl Position {
     /// Reset existing storage without constructing a second full Position on
     /// the caller's stack.
     #[inline(never)]
+    #[no_panic]
     pub fn reset(&mut self) {
         self.king_w = 0;
         self.king_b = 0;
@@ -178,18 +251,20 @@ impl Position {
         self.history.clear();
         let mailbox = Mailbox::new();
         for &loc in &mailbox.mailbox64 {
-            self.piece120[loc] = T_EMPTY;
-            self.color120[loc] = T_EMPTY;
+            self.set_piece(loc, T_EMPTY);
+            self.set_color(loc, T_EMPTY);
         }
     }
 
     /// Lua `clonepos()`.
+    #[no_panic]
     pub fn clone_position(&self) -> Self {
         self.clone()
     }
 }
 
 impl Default for Position {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -197,19 +272,21 @@ impl Default for Position {
 
 /// Lua `startboard_classic()`.
 #[inline(never)]
+#[no_panic]
 pub fn startboard_classic(pos: &mut Position, mailbox: &Mailbox) {
     let backrow = [
         T_ROOK, T_KNIGHT, T_BISHOP, T_QUEEN, T_KING, T_BISHOP, T_KNIGHT, T_ROOK,
     ];
     for (i, &piece) in backrow.iter().enumerate() {
-        restorepiece(pos, mailbox.mailbox64[i + 8], T_PAWN, T_BLACK);
-        restorepiece(pos, mailbox.mailbox64[i + 48], T_PAWN, T_WHITE);
-        restorepiece(pos, mailbox.mailbox64[i], piece, T_BLACK);
-        restorepiece(pos, mailbox.mailbox64[i + 56], piece, T_WHITE);
+        restorepiece(pos, mailbox.sq64(i + 8), T_PAWN, T_BLACK);
+        restorepiece(pos, mailbox.sq64(i + 48), T_PAWN, T_WHITE);
+        restorepiece(pos, mailbox.sq64(i), piece, T_BLACK);
+        restorepiece(pos, mailbox.sq64(i + 56), piece, T_WHITE);
     }
     pos.side = T_WHITE;
 }
 
+#[no_panic]
 const fn genkeys() -> [u32; HASH_KEY_COUNT] {
     let mut keys = [0; HASH_KEY_COUNT];
     let mut rng = Pico8Rng::new();
@@ -222,15 +299,20 @@ const fn genkeys() -> [u32; HASH_KEY_COUNT] {
     keys
 }
 
+#[no_panic]
 fn add_hash(pos: &mut Position, piece: i8, side: i8, loc: usize) {
     let piece_index = if side == T_BLACK { piece + 6 } else { piece };
-    pos.poskey ^= PIECE_KEYS[piece_index as usize * loc];
+    pos.poskey ^= PIECE_KEYS
+        .get(piece_index as usize * loc)
+        .copied()
+        .unwrap_or(0);
 }
 
+#[no_panic]
 fn restorepiece(pos: &mut Position, loc120: usize, piece: i8, side: i8) {
     add_hash(pos, piece, side, loc120);
-    pos.piece120[loc120] = piece;
-    pos.color120[loc120] = side;
+    pos.set_piece(loc120, piece);
+    pos.set_color(loc120, side);
     if piece == T_KING {
         if side == T_WHITE {
             pos.king_w = loc120;
@@ -240,23 +322,25 @@ fn restorepiece(pos: &mut Position, loc120: usize, piece: i8, side: i8) {
     }
 }
 
+#[no_panic]
 fn clearpiece(pos: &mut Position, loc120: usize) {
-    if pos.piece120[loc120] != T_EMPTY {
-        add_hash(pos, pos.piece120[loc120], pos.color120[loc120], loc120);
-        pos.piece120[loc120] = T_EMPTY;
-        pos.color120[loc120] = T_EMPTY;
+    if pos.piece(loc120) != T_EMPTY {
+        add_hash(pos, pos.piece(loc120), pos.color(loc120), loc120);
+        pos.set_piece(loc120, T_EMPTY);
+        pos.set_color(loc120, T_EMPTY);
     }
 }
 
+#[no_panic]
 fn movepiece(pos: &mut Position, from: usize, to: usize) {
-    let piece = pos.piece120[from];
-    let side = pos.color120[from];
+    let piece = pos.piece(from);
+    let side = pos.color(from);
     add_hash(pos, piece, side, from);
     add_hash(pos, piece, side, to);
-    pos.piece120[to] = piece;
-    pos.color120[to] = side;
-    pos.piece120[from] = T_EMPTY;
-    pos.color120[from] = T_EMPTY;
+    pos.set_piece(to, piece);
+    pos.set_color(to, side);
+    pos.set_piece(from, T_EMPTY);
+    pos.set_color(from, T_EMPTY);
     if piece == T_KING {
         if side == T_WHITE {
             pos.king_w = to;
@@ -266,6 +350,7 @@ fn movepiece(pos: &mut Position, from: usize, to: usize) {
     }
 }
 
+#[no_panic]
 fn genmove(
     list: &mut Vec<Move, MAX_MOVES>,
     from: usize,
@@ -274,11 +359,14 @@ fn genmove(
     pos: &Position,
     promo: i8,
 ) {
-    let piece = pos.piece120[from];
-    let side = pos.color120[from];
+    let (Ok(from_byte), Ok(to_byte)) = (u8::try_from(from), u8::try_from(to)) else {
+        return;
+    };
+    let piece = pos.piece(from);
+    let side = pos.color(from);
     let mut mov = Move {
-        from: u8::try_from(from).expect("chess source square outside mailbox"),
-        to: u8::try_from(to).expect("chess target square outside mailbox"),
+        from: from_byte,
+        to: to_byte,
         prevenpas: pos.enpas,
         cap: false,
         enpas: false,
@@ -293,7 +381,7 @@ fn genmove(
     match kind {
         1 => {
             mov.cap = true;
-            mov.cappiece = pos.piece120[to];
+            mov.cappiece = pos.piece(to);
         }
         2 => {
             mov.cap = true;
@@ -316,15 +404,22 @@ fn genmove(
     let _ = list.push(mov);
 }
 
+#[no_panic]
 fn mvvlva(attacker: i8, victim: i8) -> i16 {
     const VALUES: [i16; 6] = [100, 200, 300, 400, 500, 600];
-    VALUES[victim.saturating_sub(1) as usize] + 6
-        - VALUES[attacker.saturating_sub(1) as usize] / 100
+    let value = |piece: i8| {
+        VALUES
+            .get(piece.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or(0)
+    };
+    value(victim) + 6 - value(attacker) / 100
 }
 
 // Only called on a pawn promotion, but without a real call boundary
 // inlines unconditionally into `piecemoves`. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn addpromos(list: &mut Vec<Move, MAX_MOVES>, from: usize, to: usize, kind: i8, pos: &Position) {
     for promo in [T_QUEEN, T_ROOK, T_BISHOP, T_KNIGHT] {
         genmove(list, from, to, kind, pos, promo);
@@ -333,6 +428,7 @@ fn addpromos(list: &mut Vec<Move, MAX_MOVES>, from: usize, to: usize, kind: i8, 
 
 /// Lua `piecemoves()`.
 #[inline(never)]
+#[no_panic]
 pub fn piecemoves(
     pos: &mut Position,
     mailbox: &Mailbox,
@@ -340,8 +436,8 @@ pub fn piecemoves(
     list: &mut Vec<Move, MAX_MOVES>,
     attacks_only: bool,
 ) {
-    let piece = pos.piece120[loc120];
-    let side = pos.color120[loc120];
+    let piece = pos.piece(loc120);
+    let side = pos.color(loc120);
     if piece == T_EMPTY || piece == T_OFFBOARD {
         return;
     }
@@ -359,7 +455,7 @@ pub fn piecemoves(
             loop {
                 next += offset;
                 let n = next as usize;
-                let color = pos.color120[n];
+                let color = pos.color(n);
                 if color == T_EMPTY && !attacks_only {
                     genmove(list, loc120, n, 0, pos, T_EMPTY);
                 } else if color == -side {
@@ -396,33 +492,23 @@ pub fn piecemoves(
 
     let (n, n2, first, promo) = if side == T_WHITE {
         let n = loc120 - 10;
-        (
-            n,
-            n - 10,
-            mailbox.mailbox120y[loc120] == 6,
-            mailbox.mailbox120y[n] == 0,
-        )
+        (n, n - 10, mailbox.y120(loc120) == 6, mailbox.y120(n) == 0)
     } else {
         let n = loc120 + 10;
-        (
-            n,
-            n + 10,
-            mailbox.mailbox120y[loc120] == 1,
-            mailbox.mailbox120y[n] == 7,
-        )
+        (n, n + 10, mailbox.y120(loc120) == 1, mailbox.y120(n) == 7)
     };
-    if pos.color120[n] == T_EMPTY && !attacks_only {
+    if pos.color(n) == T_EMPTY && !attacks_only {
         if promo {
             addpromos(list, loc120, n, 0, pos);
         } else {
             genmove(list, loc120, n, 0, pos, T_EMPTY);
         }
-        if first && pos.color120[n2] == T_EMPTY {
+        if first && pos.color(n2) == T_EMPTY {
             genmove(list, loc120, n2, 0, pos, T_EMPTY);
         }
     }
     for capture in [n - 1, n + 1] {
-        if pos.color120[capture] == -side {
+        if pos.color(capture) == -side {
             if promo {
                 addpromos(list, loc120, capture, 1, pos);
             } else {
@@ -438,6 +524,7 @@ pub fn piecemoves(
 // call boundary inlines unconditionally into `piecemoves`. See
 // docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn checkcastle(pos: &mut Position) {
     let rights = [WKCP, WQCP, BKCP, BQCP];
     let masks = [0b1110, 0b1101, 0b1011, 0b0111];
@@ -445,9 +532,7 @@ fn checkcastle(pos: &mut Position) {
     let attack: [&[usize]; 4] = [&[95, 96, 97], &[95, 93, 94], &[25, 26, 27], &[25, 23, 24]];
     let mut result = pos.castleperm;
     for i in 0..4 {
-        if result & rights[i] == rights[i]
-            && free[i].iter().any(|&loc| pos.piece120[loc] != T_EMPTY)
-        {
+        if result & rights[i] == rights[i] && free[i].iter().any(|&loc| pos.piece(loc) != T_EMPTY) {
             result &= masks[i];
         }
     }
@@ -464,9 +549,10 @@ fn checkcastle(pos: &mut Position) {
     pos.cancastle = result;
 }
 
+#[no_panic]
 pub fn makemove(pos: &mut Position, mov: Move) {
-    let side = pos.color120[mov.from()];
-    let piece = pos.piece120[mov.from()];
+    let side = pos.color(mov.from());
+    let piece = pos.piece(mov.from());
     if piece == T_PAWN && !mov.enpas && !mov.cap {
         let distance = mov.to() as i32 - mov.from() as i32;
         pos.enpas = if side == T_WHITE && distance == -20 {
@@ -523,12 +609,13 @@ pub fn makemove(pos: &mut Position, mov: Move) {
     pos.side = -pos.side;
 }
 
+#[no_panic]
 pub fn takemove(pos: &mut Position) {
     let Some(mov) = pos.history.pop() else {
         return;
     };
     pos.enpas = mov.prevenpas;
-    let side = pos.color120[mov.to()];
+    let side = pos.color(mov.to());
     if mov.promo != T_EMPTY {
         clearpiece(pos, mov.to());
         restorepiece(pos, mov.to(), T_PAWN, side);
@@ -536,13 +623,13 @@ pub fn takemove(pos: &mut Position) {
     movepiece(pos, mov.to(), mov.from());
     if mov.cap {
         if mov.enpas {
-            if pos.color120[mov.from()] == T_WHITE {
+            if pos.color(mov.from()) == T_WHITE {
                 restorepiece(pos, mov.to() + 10, T_PAWN, T_BLACK);
             } else {
                 restorepiece(pos, mov.to() - 10, T_PAWN, T_WHITE);
             }
         } else {
-            restorepiece(pos, mov.to(), mov.cappiece, -pos.color120[mov.from()]);
+            restorepiece(pos, mov.to(), mov.cappiece, -pos.color(mov.from()));
         }
     }
     match mov.castle {
@@ -558,6 +645,7 @@ pub fn takemove(pos: &mut Position) {
     pos.side = -pos.side;
 }
 
+#[no_panic]
 pub fn getallmoves(
     pos: &mut Position,
     mailbox: &Mailbox,
@@ -566,12 +654,13 @@ pub fn getallmoves(
     attacks_only: bool,
 ) {
     for loc in 21..=98 {
-        if pos.piece120[loc] > 0 && pos.color120[loc] == side {
+        if pos.piece(loc) > 0 && pos.color(loc) == side {
             piecemoves(pos, mailbox, loc, moves, attacks_only);
         }
     }
 }
 
+#[no_panic]
 pub fn ischeck(pos: &Position, side: i8) -> bool {
     isattacked(
         pos,
@@ -584,14 +673,15 @@ pub fn ischeck(pos: &Position, side: i8) -> bool {
     )
 }
 
+#[no_panic]
 pub fn isattacked(pos: &Position, loc: usize, side: i8) -> bool {
     let (pawn1, pawn2) = if side == T_WHITE {
         (loc + 11, loc + 9)
     } else {
         (loc - 11, loc - 9)
     };
-    if (pos.color120[pawn1] == side && pos.piece120[pawn1] == T_PAWN)
-        || (pos.color120[pawn2] == side && pos.piece120[pawn2] == T_PAWN)
+    if (pos.color(pawn1) == side && pos.piece(pawn1) == T_PAWN)
+        || (pos.color(pawn2) == side && pos.piece(pawn2) == T_PAWN)
     {
         return true;
     }
@@ -601,6 +691,7 @@ pub fn isattacked(pos: &Position, loc: usize, side: i8) -> bool {
         || find_attacker(pos, loc, side, T_KING)
 }
 
+#[no_panic]
 fn find_attacker(pos: &Position, loc: usize, side: i8, piece: i8) -> bool {
     let offsets: &[i32] = match piece {
         T_KNIGHT => &[-21, -19, -12, -8, 8, 12, 19, 21],
@@ -614,8 +705,8 @@ fn find_attacker(pos: &Position, loc: usize, side: i8, piece: i8) -> bool {
         let mut n = loc as i32;
         loop {
             n += offset;
-            let pce = pos.piece120[n as usize];
-            let col = pos.color120[n as usize];
+            let pce = pos.piece(n as usize);
+            let col = pos.color(n as usize);
             if col == side && (pce == piece || (pce == T_QUEEN && !one_move)) {
                 return true;
             }
@@ -627,6 +718,7 @@ fn find_attacker(pos: &Position, loc: usize, side: i8, piece: i8) -> bool {
     false
 }
 
+#[no_panic]
 pub fn ismate(pos: &mut Position, mailbox: &Mailbox) -> bool {
     let mut moves = Vec::new();
     getallmoves(pos, mailbox, &mut moves, pos.side, false);
@@ -642,16 +734,22 @@ pub fn ismate(pos: &mut Position, mailbox: &Mailbox) -> bool {
 }
 
 #[inline(never)]
+#[no_panic]
 pub fn purgebadmoves(pos: &mut Position, _mailbox: &Mailbox, moves: &mut Vec<Move, MAX_MOVES>) {
     // Stable in-place filter preserves source order without second 4 KiB list.
     let mut kept = 0;
     for index in 0..moves.len() {
-        let mov = moves[index];
+        let Some(&mov) = moves.get(index) else {
+            break;
+        };
         makemove(pos, mov);
         let illegal = ischeck(pos, -pos.side);
         takemove(pos);
         if !illegal {
-            moves[kept] = mov;
+            // `kept <= index`, so this only ever moves entries forward.
+            if let Some(slot) = moves.get_mut(kept) {
+                *slot = mov;
+            }
             kept += 1;
         }
     }
@@ -686,15 +784,15 @@ mod tests {
         getallmoves(&mut pos, &mailbox, &mut moves, T_WHITE, false);
         purgebadmoves(&mut pos, &mailbox, &mut moves);
         assert_eq!(moves.len(), 20);
-        assert_eq!(pos.piece120[pos.king_w], T_KING);
-        assert_eq!(pos.piece120[pos.king_b], T_KING);
+        assert_eq!(pos.piece(pos.king_w), T_KING);
+        assert_eq!(pos.piece(pos.king_b), T_KING);
     }
 
     #[test]
     fn pawn_double_step_sets_en_passant_and_undo_restores_position() {
         let (mut pos, mailbox) = starting_position();
-        let from = mailbox.mailbox64[6 + 6 * 8];
-        let to = mailbox.mailbox64[6 + 4 * 8];
+        let from = mailbox.sq64(6 + 6 * 8);
+        let to = mailbox.sq64(6 + 4 * 8);
         let mov = Move {
             from: from.try_into().unwrap(),
             to: to.try_into().unwrap(),
@@ -712,8 +810,8 @@ mod tests {
         makemove(&mut pos, mov);
         assert_eq!(pos.enpas, (from - 10) as i16);
         takemove(&mut pos);
-        assert_eq!(pos.piece120[from], T_PAWN);
-        assert_eq!(pos.piece120[to], T_EMPTY);
+        assert_eq!(pos.piece(from), T_PAWN);
+        assert_eq!(pos.piece(to), T_EMPTY);
         assert_eq!(pos.side, T_WHITE);
     }
 
@@ -721,16 +819,16 @@ mod tests {
     fn pinned_piece_move_is_removed() {
         let mailbox = Mailbox::new();
         let mut pos = Position::new();
-        restorepiece(&mut pos, mailbox.mailbox64[4], T_KING, T_WHITE);
-        restorepiece(&mut pos, mailbox.mailbox64[12], T_ROOK, T_WHITE);
-        restorepiece(&mut pos, mailbox.mailbox64[0], T_KING, T_BLACK);
-        restorepiece(&mut pos, mailbox.mailbox64[4 + 7 * 8], T_ROOK, T_BLACK);
+        restorepiece(&mut pos, mailbox.sq64(4), T_KING, T_WHITE);
+        restorepiece(&mut pos, mailbox.sq64(12), T_ROOK, T_WHITE);
+        restorepiece(&mut pos, mailbox.sq64(0), T_KING, T_BLACK);
+        restorepiece(&mut pos, mailbox.sq64(4 + 7 * 8), T_ROOK, T_BLACK);
         pos.side = T_WHITE;
         let mut moves = Vec::new();
         getallmoves(&mut pos, &mailbox, &mut moves, T_WHITE, false);
         purgebadmoves(&mut pos, &mailbox, &mut moves);
-        let e2 = mailbox.mailbox64[12];
-        let d2 = mailbox.mailbox64[11];
+        let e2 = mailbox.sq64(12);
+        let d2 = mailbox.sq64(11);
         assert!(!moves.iter().any(|m| m.from() == e2 && m.to() == d2));
     }
 }

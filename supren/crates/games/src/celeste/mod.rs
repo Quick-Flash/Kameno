@@ -43,6 +43,7 @@ pub mod session;
 pub use crate::pico8::Pico8;
 pub use crate::pico8::math::Pico8Rng;
 pub use save::{CelesteCheckpoint, CelesteSaveSlots, SAVE_SLOTS};
+use supren_no_panic::no_panic;
 
 #[cfg(test)]
 use crate::input::ButtonAction;
@@ -105,6 +106,7 @@ pub struct Hitbox {
 }
 
 impl Hitbox {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             x: 0,
@@ -116,6 +118,7 @@ impl Hitbox {
 }
 
 impl Default for Hitbox {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -132,6 +135,7 @@ pub struct Hair {
 }
 
 impl Hair {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             x: 0.0,
@@ -153,6 +157,7 @@ pub struct Cloud {
 }
 
 impl Cloud {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             x: 0.0,
@@ -180,6 +185,7 @@ pub struct Particle {
 }
 
 impl Particle {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             active: false,
@@ -249,6 +255,7 @@ impl ObjType {
     ];
 
     /// The tile index that spawns this object type, or -1 if not tile-spawned.
+    #[no_panic]
     pub const fn tile(self) -> i32 {
         match self {
             Self::Player => -1,
@@ -273,6 +280,7 @@ impl ObjType {
     }
 
     /// Whether this type is skipped when its room's fruit has been collected.
+    #[no_panic]
     pub const fn if_not_fruit(self) -> bool {
         matches!(
             self,
@@ -281,11 +289,13 @@ impl ObjType {
     }
 
     /// Whether this type has an init callback.
+    #[no_panic]
     pub const fn has_init(self) -> bool {
         !matches!(self, Self::FakeWall | Self::Key | Self::Message)
     }
 
     /// Whether this type has an update callback.
+    #[no_panic]
     pub const fn has_update(self) -> bool {
         !matches!(
             self,
@@ -294,6 +304,7 @@ impl ObjType {
     }
 
     /// Whether this type has a draw callback.
+    #[no_panic]
     pub const fn has_draw(self) -> bool {
         !matches!(
             self,
@@ -379,6 +390,7 @@ pub struct Object {
 }
 
 impl Object {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             active: false,
@@ -421,6 +433,7 @@ impl Object {
 }
 
 impl Default for Object {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -451,6 +464,7 @@ pub struct PlayerExtra {
 }
 
 impl PlayerExtra {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             p_jump: false,
@@ -470,6 +484,7 @@ impl PlayerExtra {
 }
 
 impl Default for PlayerExtra {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -571,6 +586,7 @@ pub struct CelesteGame {
 impl CelesteGame {
     /// Create a new game instance and seed the RNG. Call `init()` next.
     #[inline(never)]
+    #[no_panic]
     pub fn new(seed: u32) -> Self {
         let mut rng = Pico8Rng::new();
         rng.srand(seed);
@@ -621,6 +637,7 @@ impl CelesteGame {
     /// Unlike `new()` this writes directly into `&mut self` so the ~10 KB
     /// struct is never returned by value — critical on embedded targets
     /// where the stack temporary would overflow.
+    #[no_panic]
     pub fn reset(&mut self, seed: u32) {
         self.rng = Pico8Rng::new();
         self.rng.srand(seed);
@@ -673,6 +690,7 @@ impl CelesteGame {
     /// Initialize the game — sets up clouds, particles, and loads the title
     /// screen room. Must be called once after `new()`, with a `Pico8`
     /// implementation ready.
+    #[no_panic]
     pub fn init(&mut self, p8: &mut dyn Pico8) {
         self.init_clouds(p8);
         self.init_particles(p8);
@@ -699,6 +717,7 @@ impl CelesteGame {
     /// `Pico8Screen::with_target`). Returns whether at least one simulation
     /// frame ran, i.e. whether there's anything new to draw; `stamp()` not
     /// changing signals the same thing.
+    #[no_panic]
     pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
         const FRAME_MS: u64 = 33; // 1000/30 Hz, matching PICO-8's own rate.
 
@@ -712,12 +731,14 @@ impl CelesteGame {
     }
 
     /// Returns the current level index (0..31).
+    #[no_panic]
     pub fn level_index(&self) -> i32 {
         self.room.x % 8 + self.room.y * 8
     }
 
     /// Captures a checkpoint of current progress — see `save` module docs
     /// for why this isn't a full physics snapshot.
+    #[no_panic]
     pub fn checkpoint(&self) -> CelesteCheckpoint {
         let mut got_fruit = 0u32;
         for (i, &f) in self.got_fruit.iter().enumerate() {
@@ -743,6 +764,7 @@ impl CelesteGame {
     /// Sets `got_fruit`/`deaths`/`max_djump`/elapsed time *before* loading
     /// the room, since `load_room` uses `got_fruit` to skip spawning
     /// already-collected fruit for that room.
+    #[no_panic]
     pub fn load_checkpoint(&mut self, cp: &CelesteCheckpoint, p8: &mut dyn Pico8) {
         self.deaths = cp.deaths;
         self.max_djump = cp.max_djump.max(1);
@@ -756,6 +778,7 @@ impl CelesteGame {
     }
 
     /// Returns whether we're on the title screen.
+    #[no_panic]
     pub fn is_title(&self) -> bool {
         self.level_index() == 31
     }
@@ -768,6 +791,7 @@ impl CelesteGame {
     /// flash-countdown-then-`begin_game()` logic is unchanged; this only
     /// sets the same two fields it already watches. A no-op off the title
     /// screen or once the transition has started.
+    #[no_panic]
     pub fn confirm_start(&mut self, p8: &mut dyn Pico8) {
         if !self.is_title() || self.start_game {
             return;
@@ -785,6 +809,7 @@ impl CelesteGame {
     /// asks the framework to open the save-slot picker in Load mode; QUIT
     /// asks the framework to leave for the games list — the framework owns
     /// both the save-slot storage and the actual page navigation.
+    #[no_panic]
     pub fn title_input(&mut self, c: &GameControls, p8: &mut dyn Pico8) -> (bool, GameRequest) {
         if c.menu_previous() {
             self.title_sel = (self.title_sel + TITLE_ITEM_COUNT - 1) % TITLE_ITEM_COUNT;
@@ -812,6 +837,7 @@ impl CelesteGame {
     /// `menu::render_pause_overlay`). The framework handles the
     /// back-always-resumes shortcut itself before calling this — only
     /// up/CCW, down/CW, center, and B reach here.
+    #[no_panic]
     pub fn pause_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         if c.menu_previous() {
             self.pause_sel = (self.pause_sel + PAUSE_ITEM_COUNT - 1) % PAUSE_ITEM_COUNT;
@@ -834,6 +860,7 @@ impl CelesteGame {
 
     /// Monotonic frame counter — increments every `update()` call.
     /// Used by the UI layer's render gating to detect visual changes.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.total_frames
     }
@@ -849,6 +876,7 @@ impl CelesteGame {
     /// would hold a live borrow of that field while `advance` needs `&mut
     /// self` for everything else, which the borrow checker rejects.
     /// `Pico8State` is `Copy` and ~25 bytes, so this costs nothing.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) {
         self.pico8.set_buttons_raw(self.buttons);
         let mut pico8 = self.pico8;
@@ -864,6 +892,7 @@ impl CelesteGame {
 
     // ── Initialization helpers ──────────────────────────────────────────
 
+    #[no_panic]
     fn init_clouds(&mut self, _p8: &mut dyn Pico8) {
         for cloud in &mut self.clouds {
             *cloud = Cloud {
@@ -875,6 +904,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn init_particles(&mut self, _p8: &mut dyn Pico8) {
         for p in &mut self.particles {
             *p = Particle {
@@ -893,6 +923,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn title_screen(&mut self, p8: &mut dyn Pico8) {
         for f in &mut self.got_fruit {
             *f = false;
@@ -906,6 +937,7 @@ impl CelesteGame {
         self.load_room(7, 3, p8);
     }
 
+    #[no_panic]
     fn begin_game(&mut self, p8: &mut dyn Pico8) {
         self.frames = 0;
         self.seconds = 0;

@@ -21,12 +21,14 @@ use super::{
     shoot_arena_laser, shoot_projectile, warn_and_explode_circle,
 };
 use crate::pico8::math::{Pico8Rng, p8_rnd};
+use supren_no_panic::no_panic;
 
 const MAX_CHAINED_STEPS: u8 = 48;
 
 /// PICO-8's `atan2(dx, dy)` — angle in turns such that `p8_cos(t)` gives
 /// the normalized x-component and `p8_sin(t)` gives the normalized y-component.
 #[inline]
+#[no_panic]
 fn p8_atan2(dx: f32, dy: f32) -> f32 {
     let rad = libm::atan2f(-dy, dx);
     let t = rad / core::f32::consts::TAU;
@@ -53,6 +55,7 @@ enum SwordAnim {
     Float,
 }
 
+#[no_panic]
 fn sword_anim_table(a: SwordAnim) -> (&'static [i32], u8, Option<SwordAnim>) {
     // `add_animation`'s own default `max_tic` (speed) is 3, not 6, when
     // omitted -- every state below explicitly passes 3 in the source
@@ -75,6 +78,7 @@ fn sword_anim_table(a: SwordAnim) -> (&'static [i32], u8, Option<SwordAnim>) {
     }
 }
 
+#[no_panic]
 fn change_anim(state: &mut SwordAnim, frame: &mut u8, tic: &mut u8, new: SwordAnim) {
     *state = new;
     *frame = 0;
@@ -116,6 +120,7 @@ const P2_STATES: [SwordAttack; 12] = [
     SwordAttack::DivingSlams,
 ];
 
+#[no_panic]
 fn attack_from_state(state: u8, true_phase2: bool) -> SwordAttack {
     if true_phase2 {
         P2_STATES[(state as usize).saturating_sub(1).min(11)]
@@ -124,6 +129,7 @@ fn attack_from_state(state: u8, true_phase2: bool) -> SwordAttack {
     }
 }
 
+#[no_panic]
 fn num_states(true_phase2: bool) -> u8 {
     if true_phase2 { 12 } else { 5 }
 }
@@ -159,6 +165,7 @@ struct AttackState {
 }
 
 impl AttackState {
+    #[no_panic]
     fn new(attack: SwordAttack) -> Self {
         Self {
             attack,
@@ -232,6 +239,7 @@ pub struct SwordBossEvents {
 
 // See ape.rs's `create_ape_boss` doc comment.
 #[inline(never)]
+#[no_panic]
 pub fn create_sword_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -308,6 +316,7 @@ pub fn create_sword_boss(
 
 // ── Hit / die ─────────────────────────────────────────────────────────
 
+#[no_panic]
 pub fn sword_die(
     save: &mut FissureBladeSaveData,
     boss_x: f32,
@@ -322,6 +331,7 @@ pub fn sword_die(
     super::boss_death(save, boss_x, boss_y)
 }
 
+#[no_panic]
 pub fn sword_hit(
     pool: &mut EntityPool,
     sb: &SwordBoss,
@@ -360,6 +370,7 @@ pub fn sword_hit(
 /// rather than routing through `show_boss_finish_on_death`.
 // See wizard.rs's `tick_wizard_boss` doc comment.
 #[inline(never)]
+#[no_panic]
 pub fn tick_sword_boss(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -487,6 +498,7 @@ pub fn tick_sword_boss(
     ev
 }
 
+#[no_panic]
 fn start_next_attack(pool: &mut EntityPool, sb: &mut SwordBoss, mut boss_data: BossData) {
     super::advance_boss_state(&mut boss_data.state, num_states(sb.true_phase2));
     if let Some(EntityKind::Boss(bd)) = pool.get_mut(sb.boss_idx).map(|e| &mut e.kind) {
@@ -496,6 +508,7 @@ fn start_next_attack(pool: &mut EntityPool, sb: &mut SwordBoss, mut boss_data: B
 }
 
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn tick_attack_step(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -520,6 +533,7 @@ fn tick_attack_step(
 }
 
 // ── dash_to_position helper ──────────────────────────────────────────
+#[no_panic]
 fn do_dash(
     pool: &mut EntityPool,
     sb: &mut SwordBoss,
@@ -544,6 +558,7 @@ fn do_dash(
 // together into it regardless. See docs/stack-budget.md.
 // ── sword_slash ───────────────────────────────────────────────────────
 #[inline(never)]
+#[no_panic]
 fn tick_sword_slash(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -734,6 +749,7 @@ fn tick_sword_slash(
     }
 }
 
+#[no_panic]
 fn dash_target(bx: f32, by: f32, px: f32, py: f32, sword_t_dir: f32) -> (f32, f32) {
     let (tx, ty) = super::super::entity::clamp_vec_to_length(px - bx, py - by, 16.0);
     let target_x = (px + tx * sword_t_dir).clamp(28.0, 100.0);
@@ -744,6 +760,7 @@ fn dash_target(bx: f32, by: f32, px: f32, py: f32, sword_t_dir: f32) -> (f32, f3
 // ── projectile_volley ─────────────────────────────────────────────────
 // See `tick_sword_slash`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_projectile_volley(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -900,6 +917,7 @@ fn tick_projectile_volley(
 #[allow(clippy::too_many_arguments)]
 // See `tick_sword_slash`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_diving_slams(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -1095,6 +1113,7 @@ fn tick_diving_slams(
 // ── ultimate_lasers ───────────────────────────────────────────────────
 // See `tick_sword_slash`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_ultimate_lasers(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -1192,6 +1211,7 @@ fn tick_ultimate_lasers(
 // ── quick_laser ───────────────────────────────────────────────────────
 // See `tick_sword_slash`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_quick_laser(
     pool: &mut EntityPool,
     pools: &AttackPools,

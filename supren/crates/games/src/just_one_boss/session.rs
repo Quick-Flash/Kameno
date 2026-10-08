@@ -12,6 +12,7 @@ use crate::input::GameControls;
 use crate::plugin::CoreGame;
 use crate::scores::{HighScores, ScoreEntry};
 use crate::ui::MenuNav;
+use supren_no_panic::no_panic;
 
 use super::JustOneBossGame;
 use super::entity::EntityKind;
@@ -24,10 +25,12 @@ pub struct JustOneBossPersisted {
 }
 
 impl JustOneBossPersisted {
+    #[no_panic]
     pub fn set_scores(&mut self, scores: HighScores) {
         self.scores = scores;
     }
 
+    #[no_panic]
     pub fn take_pending_score(&mut self) -> Option<(ScoreEntry, bool)> {
         self.pending_score.take()
     }
@@ -54,6 +57,7 @@ pub struct JustOneBossLive {
 
 impl JustOneBossLive {
     /// Initialize large fixed pools in final host-owned storage.
+    #[no_panic]
     pub unsafe fn init_session(
         destination: *mut Self,
         now_ms: u64,
@@ -83,6 +87,7 @@ impl JustOneBossLive {
         }
     }
 
+    #[no_panic]
     pub fn new(now_ms: u64, persisted: &JustOneBossPersisted) -> Self {
         let mut game = JustOneBossGame::new(now_ms as u32);
         let mut unlocked = false;
@@ -109,14 +114,17 @@ impl JustOneBossLive {
 
     // ── Public queries ───────────────────────────────────────────────
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.game_over
     }
 
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.game.stamp()
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         CoreGame::visual_key(&self.game, now_ms)
     }
@@ -127,6 +135,7 @@ impl JustOneBossLive {
     /// own `is_active`, same signal the source cart's blink prompt used —
     /// distinguishes this from the credit/victory/game-over screens, which
     /// keep their own source-driven "press to continue" flow).
+    #[no_panic]
     fn is_on_title_screen(&self) -> bool {
         let Some(tsi) = self.game.title_screen else {
             return false;
@@ -137,6 +146,7 @@ impl JustOneBossLive {
         )
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         let (redraw, request) = if self.is_on_title_screen() {
             (true, self.input_title_menu(c))
@@ -148,6 +158,7 @@ impl JustOneBossLive {
         UpdateOutput { redraw, request }
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls) -> (bool, HostRequest) {
         if c.pause_pressed() {
             self.paused = true;
@@ -162,6 +173,7 @@ impl JustOneBossLive {
     /// `CoreGame::handle_input`, so the source cart's own btnp(0)/btnp(1)
     /// title-screen handling (see `supporting_entities::on_activated`)
     /// never fires while this is active — no double-handling.
+    #[no_panic]
     fn input_title_menu(&mut self, c: &GameControls) -> HostRequest {
         if c.cancel_pressed() {
             if self.showing_scores {
@@ -184,7 +196,9 @@ impl JustOneBossLive {
             return HostRequest::None;
         }
 
-        let item = items[self.title_nav.sel];
+        let Some(&item) = items.get(self.title_nav.sel) else {
+            return HostRequest::None;
+        };
         let toggled = c.left == ButtonAction::Pressed || c.right == ButtonAction::Pressed;
         match item {
             TitleMenuItem::Intro if toggled => {
@@ -213,6 +227,7 @@ impl JustOneBossLive {
     /// Matches `supporting_entities::on_activated`'s `TitleScreen` arm
     /// (score/timer reset + `start_game`), replacing its `starting_phase`
     /// source (`dget(0)>0`-derived default) with the player's own choice.
+    #[no_panic]
     fn activate_title_start(&mut self) {
         let phase = if self.intro_enabled { 0 } else { 1 };
         self.game.starting_phase = phase;
@@ -230,6 +245,7 @@ impl JustOneBossLive {
         self.game.start_game(phase);
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         if c.cancel_pressed() || c.pause_pressed() {
             self.paused = false;
@@ -245,6 +261,7 @@ impl JustOneBossLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64, persisted: &mut JustOneBossPersisted) -> HostRequest {
         if self.paused {
             return HostRequest::None;
@@ -273,6 +290,7 @@ impl JustOneBossLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.game
             .pending_music
@@ -296,12 +314,14 @@ mod render_impl {
 
     impl JustOneBossLive {
         /// Run once-per-frame draw preparation before strip rendering.
+        #[no_panic]
         pub fn prepare_draw(&mut self) {
             // JOB uses PICO-8 screen — preparation is a no-op for now.
             // Future: advance visual-only state (particles, etc.) here.
         }
 
         /// Render the game to a PICO-8 screen target (128×128 → scaled).
+        #[no_panic]
         pub fn draw(&mut self, target: ScreenTarget<'_>, scores: &HighScores) {
             let mut pico8 = self.game.pico8;
             let mut screen = Pico8Screen::with_target(&mut pico8, target)
@@ -340,6 +360,7 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
     type Scores = HighScores;
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -351,6 +372,7 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
         JustOneBossLive::new(ctx.now_ms, &p)
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         ctx: crate::plugin::SessionContext,
@@ -363,6 +385,7 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
         unsafe { JustOneBossLive::init_session(destination, ctx.now_ms, &p) };
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -377,6 +400,7 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -397,18 +421,22 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         JustOneBossLive::take_audio_event(self)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         JustOneBossLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         JustOneBossLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         JustOneBossLive::stamp(self)
     }
@@ -416,16 +444,19 @@ impl crate::plugin::GamePlugin for JustOneBossLive {
     /// Full screen — unlike the other PICO-8 games, JOB extends its canvas
     /// down into the bottom letterbox (see `draw_raw`'s `native_h`), so it
     /// has no fixed viewport band to restrict redraws to.
+    #[no_panic]
     fn content_rows(&self, _display_w: i32, _display_h: i32) -> Option<(i32, i32)> {
         None
     }
 
+    #[no_panic]
     fn prepare_draw(&mut self) {
         JustOneBossLive::prepare_draw(self);
     }
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

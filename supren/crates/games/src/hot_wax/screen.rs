@@ -15,7 +15,7 @@
 //! like real PICO-8 screen/gfx memory (low nibble = left pixel — see
 //! [`IndexedFb`]'s own doc comment for how that was confirmed). The whole
 //! native frame is rendered into it once per game frame; only the final
-//! [`blit_to_rgb565`] needs to know about display scale, letterboxing, or
+//! [`blit_to_rows`] needs to know about display scale, letterboxing, or
 //! strips. Every drawing primitive here is a plain bounds-checked write
 //! against the fixed 128×128 grid — no strip-clipping, which makes these
 //! closer to the original Lua than the shared renderer's strip-optimized
@@ -29,6 +29,8 @@
 //! since Hot Wax's own hand-ported game code is the only caller.
 
 use crate::pico8::data::{PALETTE_RGB565, PALETTE_RGB565_DARK};
+use supren_no_panic::no_panic;
+use supren_render::PixelRow;
 
 /// Native PICO-8 canvas size — matches `crate::pico8::renderer::{NATIVE_W,
 /// NATIVE_H}`, not re-exported from there since this module intentionally
@@ -56,11 +58,13 @@ pub struct IndexedFb {
 }
 
 impl IndexedFb {
+    #[no_panic]
     pub const fn new() -> Self {
         Self { px: [0; FB_BYTES] }
     }
 
     /// Caller supplies aligned, writable, exclusively owned storage.
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: IndexedFb contains only u8 pixels; all-zero bytes are valid.
         unsafe { destination.write_bytes(0, 1) };
@@ -69,6 +73,7 @@ impl IndexedFb {
     /// `pget(x, y)` — raw index, ignoring camera. 0 out of bounds, matching
     /// real PICO-8.
     #[inline]
+    #[no_panic]
     pub fn get(&self, x: i32, y: i32) -> u8 {
         if x < 0 || y < 0 || x >= W || y >= H {
             return 0;
@@ -80,6 +85,7 @@ impl IndexedFb {
     /// `pset(x, y, v)`-level write — raw index, no palette lookup (callers
     /// apply the draw palette before calling this). No-op out of bounds.
     #[inline]
+    #[no_panic]
     pub fn set(&mut self, x: i32, y: i32, v: u8) {
         if x < 0 || y < 0 || x >= W || y >= H {
             return;
@@ -94,11 +100,13 @@ impl IndexedFb {
     }
 
     /// `peek(0x6000 + addr)`.
+    #[no_panic]
     pub fn peek(&self, addr: usize) -> u8 {
         self.px.get(addr).copied().unwrap_or(0)
     }
 
     /// `poke(0x6000 + addr, val)`.
+    #[no_panic]
     pub fn poke(&mut self, addr: usize, val: u8) {
         if let Some(b) = self.px.get_mut(addr) {
             *b = val;
@@ -110,6 +118,7 @@ impl IndexedFb {
     /// (memmove semantics) rather than assuming non-overlap. Addresses
     /// and length are clamped to the buffer, matching PICO-8's own
     /// silent-clamp-at-memory-edges behavior rather than panicking.
+    #[no_panic]
     pub fn memcpy(&mut self, dest: usize, src: usize, len: usize) {
         let src_end = src.saturating_add(len).min(FB_BYTES);
         let dest_end = dest.saturating_add(len).min(FB_BYTES);
@@ -124,6 +133,7 @@ impl IndexedFb {
 
     /// `cls(c)` — clear the whole canvas to color `c`&0xf, packed into
     /// both nibbles of every byte. Ignores camera/clip, like real PICO-8.
+    #[no_panic]
     pub fn cls(&mut self, c: u8) {
         let c = c & 0x0f;
         self.px.fill(c | (c << 4));
@@ -131,6 +141,7 @@ impl IndexedFb {
 
     /// Overlay non-transparent indexed pixels from another native frame.
     /// Used for cached map layers that sit below current-frame UI drawing.
+    #[no_panic]
     pub fn overlay_transparent(&mut self, src: &Self, transparent: u8) {
         let transparent = transparent & 0x0f;
         for (dst, &src) in self.px.iter_mut().zip(src.px.iter()) {
@@ -149,6 +160,7 @@ impl IndexedFb {
 }
 
 impl Default for IndexedFb {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -157,6 +169,7 @@ impl Default for IndexedFb {
 /// `sget(x, y)` reads the (static, never mutated at runtime) sprite
 /// sheet — same packing as [`IndexedFb`], different backing storage.
 #[inline]
+#[no_panic]
 pub fn sget(gfx: &[u8; 8192], x: i32, y: i32) -> u8 {
     if x < 0 || y < 0 || x >= W || y >= H {
         return 0;
@@ -177,11 +190,13 @@ pub struct MapRam {
 }
 
 impl MapRam {
+    #[no_panic]
     pub fn from_rom(rom: &[u8; 4096]) -> Self {
         Self { cells: *rom }
     }
 
     /// Caller supplies aligned, writable, exclusively owned storage.
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self, rom: &[u8; 4096]) {
         // SAFETY: cells is entire map; copy initializes every byte in place.
         unsafe {
@@ -192,6 +207,7 @@ impl MapRam {
     }
 
     #[inline]
+    #[no_panic]
     pub fn mget(&self, x: i32, y: i32) -> i32 {
         if x < 0 || y < 0 || x >= 128 || y >= 32 {
             return 0;
@@ -200,6 +216,7 @@ impl MapRam {
     }
 
     #[inline]
+    #[no_panic]
     pub fn mset(&mut self, x: i32, y: i32, v: i32) {
         if x < 0 || y < 0 || x >= 128 || y >= 32 {
             return;
@@ -209,12 +226,14 @@ impl MapRam {
 
     /// `bget(x, y) = mget(x, y+12)` — the live board, `hot_wax.p8:1904`.
     #[inline]
+    #[no_panic]
     pub fn bget(&self, x: i32, y: i32) -> i32 {
         self.mget(x, y + 12)
     }
 
     /// `bset(x, y, v) = mset(x, y+12, v)` — `hot_wax.p8:1907`.
     #[inline]
+    #[no_panic]
     pub fn bset(&mut self, x: i32, y: i32, v: i32) {
         self.mset(x, y + 12, v);
     }
@@ -222,12 +241,14 @@ impl MapRam {
     /// `gget(x, y) = mget(x+16, y+12)` — connected-group ids,
     /// `hot_wax.p8:1931`.
     #[inline]
+    #[no_panic]
     pub fn gget(&self, x: i32, y: i32) -> i32 {
         self.mget(x + 16, y + 12)
     }
 
     /// `gset(x, y, v) = mset(x+16, y+12, v)` — `hot_wax.p8:1935`.
     #[inline]
+    #[no_panic]
     pub fn gset(&mut self, x: i32, y: i32, v: i32) {
         self.mset(x + 16, y + 12, v);
     }
@@ -243,19 +264,23 @@ pub struct SpriteFlagsRam {
 }
 
 impl SpriteFlagsRam {
+    #[no_panic]
     pub fn from_rom(rom: &[u8; 256]) -> Self {
         Self { bytes: *rom }
     }
 
     #[inline]
+    #[no_panic]
     pub fn fget_raw(&self, tile: i32) -> u8 {
-        if !(0..256).contains(&tile) {
-            return 0;
-        }
-        self.bytes[tile as usize]
+        usize::try_from(tile)
+            .ok()
+            .and_then(|tile| self.bytes.get(tile))
+            .copied()
+            .unwrap_or(0)
     }
 
     #[inline]
+    #[no_panic]
     pub fn fget(&self, tile: i32, flag: i32) -> bool {
         self.fget_raw(tile) & (1 << flag) != 0
     }
@@ -263,6 +288,7 @@ impl SpriteFlagsRam {
     /// `fset(n, val)` two-argument form — replaces the whole flag byte
     /// (the only form `init_pieces` uses).
     #[inline]
+    #[no_panic]
     pub fn fset(&mut self, tile: i32, val: u8) {
         if (0..256).contains(&tile) {
             self.bytes[tile as usize] = val;
@@ -280,7 +306,7 @@ impl SpriteFlagsRam {
 /// - `draw_palette` remaps a color *as a primitive writes it* into the
 ///   framebuffer (`pal(c, v)`, no third argument).
 /// - `disp_palette` remaps already-written framebuffer indices at
-///   scanout (`pal(c, v, 1)`) — applied once, in `blit_to_rgb565`, not by
+///   scanout (`pal(c, v, 1)`) — applied once, in `blit_to_rows`, not by
 ///   any drawing primitive.
 #[derive(Clone)]
 pub struct HotWaxState {
@@ -311,6 +337,7 @@ pub struct HotWaxState {
 }
 
 impl HotWaxState {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             draw_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
@@ -329,6 +356,7 @@ impl HotWaxState {
     }
 
     /// `pal(a, b)` — draw-palette remap.
+    #[no_panic]
     pub fn pal(&mut self, a: i32, b: i32) {
         if (0..16).contains(&a) && (0..16).contains(&b) {
             self.draw_palette[a as usize] = b as u8;
@@ -345,6 +373,7 @@ impl HotWaxState {
     /// internally to 16–31, the same convention
     /// `crate::pico8::renderer::Pico8Screen::pal` already uses for the
     /// identical hardware feature.
+    #[no_panic]
     pub fn pal_screen(&mut self, a: i32, b: i32) {
         if !(0..16).contains(&a) {
             return;
@@ -354,6 +383,7 @@ impl HotWaxState {
     }
 
     /// `palt(color, transparent)`.
+    #[no_panic]
     pub fn palt(&mut self, color: i32, transparent: bool) {
         if (0..16).contains(&color) {
             self.transparent[color as usize] = transparent;
@@ -361,6 +391,7 @@ impl HotWaxState {
     }
 
     /// Bare `pal()` — resets both remap and transparency to identity.
+    #[no_panic]
     pub fn pal_reset(&mut self) {
         for i in 0..16 {
             self.draw_palette[i] = i as u8;
@@ -374,6 +405,7 @@ impl HotWaxState {
     /// branches call bare `palt()` specifically to undo the MAP BOARD
     /// section's `palt(0,false)`/`palt(14,true)` without touching
     /// whatever `pal()` remaps are active.
+    #[no_panic]
     pub fn palt_reset(&mut self) {
         self.transparent = [
             true, false, false, false, false, false, false, false, false, false, false, false,
@@ -382,24 +414,28 @@ impl HotWaxState {
     }
 
     /// `camera(x, y)`.
+    #[no_panic]
     pub fn camera(&mut self, x: i32, y: i32) {
         self.cam_x = x;
         self.cam_y = y;
     }
 
     /// `fillp(pattern)` — pass `None` for the bare `fillp()` reset.
+    #[no_panic]
     pub fn fillp(&mut self, pattern: Option<u16>, transparent: bool) {
         self.fillp = pattern.unwrap_or(0);
         self.fillp_transparent = pattern.is_some() && transparent;
     }
 
     /// `color(c)`.
+    #[no_panic]
     pub fn color(&mut self, c: i32) {
         self.default_color = c;
     }
 }
 
 impl Default for HotWaxState {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -418,6 +454,7 @@ pub struct HotWaxScreen<'a> {
 }
 
 impl<'a> HotWaxScreen<'a> {
+    #[no_panic]
     pub fn new(
         fb: &'a mut IndexedFb,
         state: &'a mut HotWaxState,
@@ -427,6 +464,7 @@ impl<'a> HotWaxScreen<'a> {
     }
 
     #[inline]
+    #[no_panic]
     fn sheet_pixel(&self, x: i32, y: i32) -> u8 {
         sget(self.gfx, x, y)
     }
@@ -440,6 +478,7 @@ impl<'a> HotWaxScreen<'a> {
     /// PICO-8 (both the primary and secondary color are draw-palette
     /// remapped independently).
     #[inline]
+    #[no_panic]
     fn resolve_color(&self, x: i32, y: i32, col: i32) -> Option<u8> {
         if self.state.fillp == 0 {
             return Some(self.state.draw_palette[col as usize & 0x0f]);
@@ -461,6 +500,7 @@ impl<'a> HotWaxScreen<'a> {
     /// fillp. Used by every primitive below instead of touching `fb`
     /// directly, so dithering/transparency-skip logic lives in one place.
     #[inline]
+    #[no_panic]
     fn set_pixel(&mut self, x: i32, y: i32, col: i32) {
         let x = x - self.state.cam_x;
         let y = y - self.state.cam_y;
@@ -470,6 +510,7 @@ impl<'a> HotWaxScreen<'a> {
     }
 
     #[inline]
+    #[no_panic]
     fn hline(&mut self, x0: i32, x1: i32, y: i32, col: i32) {
         let (x0, x1) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
 
@@ -506,6 +547,7 @@ impl<'a> HotWaxScreen<'a> {
     /// `crate::pico8::Pico8::spr`'s signature (see that trait's own doc
     /// comment for why cols/rows/flip aren't bundled into a struct).
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn spr(
         &mut self,
         sprite: i32,
@@ -529,6 +571,7 @@ impl<'a> HotWaxScreen<'a> {
         }
     }
 
+    #[no_panic]
     fn spr_cell(&mut self, sprite: i32, x: i32, y: i32, flip_x: bool, flip_y: bool) {
         if sprite < 0 {
             return;
@@ -561,6 +604,7 @@ impl<'a> HotWaxScreen<'a> {
 
     /// `sspr(sx, sy, sw, sh, dx, dy, dw, dh, flip_x, flip_y)`.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn sspr(
         &mut self,
         sx: i32,
@@ -594,6 +638,7 @@ impl<'a> HotWaxScreen<'a> {
 
     // ── shapes ───────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         let (x0, x1) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
         let (y0, y1) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
@@ -602,16 +647,19 @@ impl<'a> HotWaxScreen<'a> {
         }
     }
 
+    #[no_panic]
     pub fn pset(&mut self, x: i32, y: i32, col: i32) {
         self.set_pixel(x, y, col);
     }
 
     /// `pget(x, y)` — raw framebuffer index, camera-relative, no palette
     /// applied on read (matches `pset`'s write-time-only remap).
+    #[no_panic]
     pub fn pget(&self, x: i32, y: i32) -> u8 {
         self.fb.get(x - self.state.cam_x, y - self.state.cam_y)
     }
 
+    #[no_panic]
     pub fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
         if r < 0 {
             return;
@@ -650,6 +698,7 @@ impl<'a> HotWaxScreen<'a> {
         }
     }
 
+    #[no_panic]
     pub fn circ(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
         if r < 0 {
             return;
@@ -680,6 +729,7 @@ impl<'a> HotWaxScreen<'a> {
         }
     }
 
+    #[no_panic]
     pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         let mut x0 = x0;
         let mut y0 = y0;
@@ -714,6 +764,7 @@ impl<'a> HotWaxScreen<'a> {
     /// data (`crate::pico8::data`) since that's genuinely
     /// platform/system data, not per-game — see that module's doc
     /// comment.
+    #[no_panic]
     pub fn print(&mut self, text: &str, x: i32, y: i32, col: i32) {
         self.print_bytes(text.as_bytes(), x, y, col);
     }
@@ -729,6 +780,7 @@ impl<'a> HotWaxScreen<'a> {
     /// masking them to `&0x7f` would draw the wrong glyph instead of the
     /// intended icon. `font_row`'s own bounds check already blanks
     /// anything past row 9, so plain ASCII (`<0x80`) is unaffected.
+    #[no_panic]
     pub fn print_bytes(&mut self, bytes: &[u8], x: i32, y: i32, col: i32) {
         let mut cx = x;
         let mut cy = y;
@@ -758,50 +810,63 @@ impl<'a> HotWaxScreen<'a> {
     // rather than `screen.state.pal(..)`), matching every other port's
     // `p.pal(...)`-style call sites in this crate.
 
+    #[no_panic]
     pub fn pal(&mut self, a: i32, b: i32) {
         self.state.pal(a, b);
     }
+    #[no_panic]
     pub fn pal_screen(&mut self, a: i32, b: i32) {
         self.state.pal_screen(a, b);
     }
+    #[no_panic]
     pub fn palt(&mut self, color: i32, transparent: bool) {
         self.state.palt(color, transparent);
     }
+    #[no_panic]
     pub fn pal_reset(&mut self) {
         self.state.pal_reset();
     }
+    #[no_panic]
     pub fn palt_reset(&mut self) {
         self.state.palt_reset();
     }
+    #[no_panic]
     pub fn camera(&mut self, x: i32, y: i32) {
         self.state.camera(x, y);
     }
+    #[no_panic]
     pub fn fillp(&mut self, pattern: Option<u16>, transparent: bool) {
         self.state.fillp(pattern, transparent);
     }
     #[cfg(test)]
+    #[no_panic]
     pub(crate) fn transparent_for_test(&self, color: i32) -> bool {
         self.state.transparent[color as usize & 0x0f]
     }
+    #[no_panic]
     pub fn color(&mut self, c: i32) {
         self.state.color(c);
     }
+    #[no_panic]
     pub fn cls(&mut self, c: i32) {
         self.fb.cls(c as u8);
     }
+    #[no_panic]
     pub fn sget(&self, x: i32, y: i32) -> u8 {
         self.sheet_pixel(x, y)
     }
     /// `NOPAL` — see `HotWaxState::nopal`'s own doc comment.
+    #[no_panic]
     pub fn nopal(&self) -> bool {
         self.state.nopal
     }
+    #[no_panic]
     pub fn set_nopal(&mut self, v: bool) {
         self.state.nopal = v;
     }
 }
 
-// ── blit_to_rgb565 ───────────────────────────────────────────────────
+// ── blit_to_rows ───────────────────────────────────────────────────
 
 /// Blit the finished indexed frame into one display strip, applying the
 /// display palette (`pal(c, v, 1)`) and PICO-8's RGB565 table, scaled and
@@ -819,7 +884,8 @@ impl<'a> HotWaxScreen<'a> {
 /// active play to move the *whole* crop to the left edge instead,
 /// trading a bit more of the (less missed there) left margin for a
 /// fully visible right edge.
-pub fn blit_to_rgb565(
+#[no_panic]
+pub fn blit_to_rows(
     fb: &IndexedFb,
     state: &HotWaxState,
     mut buf: crate::plugin::StripBuf<'_>,
@@ -828,72 +894,54 @@ pub fn blit_to_rgb565(
     let geo = crate::pico8::renderer::fit_geometry(buf.display_w, buf.display_h);
     buf.letterbox(geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h);
 
-    let scale = geo.scale;
+    let scale = geo.scale.max(1);
     let origin_y_local = geo.origin_y - buf.window_y0;
-    let strip_h = buf.strip_height as i32;
-    // Same visible-range derivation as
-    // `crate::pico8::renderer::ScreenTarget::visible_native_y_range`,
-    // reimplemented locally since that method is private to that module.
-    let min_y = if origin_y_local >= 0 {
-        0
-    } else {
-        ((-origin_y_local) / scale).max(0)
-    };
-    let max_y = ((strip_h - origin_y_local + scale - 1) / scale).min(H);
-    if min_y >= max_y {
-        return;
-    }
-
     let (left_crop, right_crop) = if favor_right_edge {
         (2 * geo.crop_x, 0)
     } else {
         (geo.crop_x, geo.crop_x)
     };
-
-    let stride_bytes = buf.stride_px * 2;
-    let display_colors: [u16; 16] = core::array::from_fn(|idx| {
+    let display_colors: [[u8; 2]; 16] = core::array::from_fn(|idx| {
         let disp_idx = state.disp_palette_lookup(idx as u8);
-        if disp_idx < 16 {
-            PALETTE_RGB565[disp_idx as usize]
+        let rgb = if disp_idx < 16 {
+            PALETTE_RGB565[disp_idx as usize & 0xf]
         } else {
             PALETTE_RGB565_DARK[disp_idx as usize & 0xf]
-        }
+        };
+        rgb.to_be_bytes()
     });
-    for y in min_y..max_y {
-        let dst_y0 = origin_y_local + y * scale;
-        if dst_y0 + scale <= 0 || dst_y0 >= strip_h {
+    let dst_x = geo.origin_x.max(0) as usize;
+    // Rows repeated by the upscale copy the row above instead of decoding
+    // the framebuffer again.
+    let mut previous: Option<(i32, &PixelRow)> = None;
+    for (row_y, row) in buf.rows.iter_mut().enumerate() {
+        let native = row_y as i32 - origin_y_local;
+        if native < 0 {
             continue;
         }
-        for x in left_crop..(W - right_crop) {
-            let idx = fb.get(x, y);
-            let rgb = display_colors[idx as usize & 0x0f];
-            let hi = (rgb >> 8) as u8;
-            let lo = (rgb & 0xff) as u8;
-            let dst_x0 = geo.origin_x + (x - left_crop) * scale;
-            for sy in 0..scale {
-                let row = dst_y0 + sy;
-                if row < 0 || row >= strip_h {
-                    continue;
-                }
-                let row_start = row as usize * stride_bytes;
-                for sx in 0..scale {
-                    let px = dst_x0 + sx;
-                    if px < 0 {
-                        continue;
-                    }
-                    let off = row_start + px as usize * 2;
-                    if off + 1 < buf.dst.len() {
-                        buf.dst[off] = hi;
-                        buf.dst[off + 1] = lo;
-                    }
+        let y = native / scale;
+        if y >= H {
+            break;
+        }
+        match previous {
+            Some((previous_y, above)) if previous_y == y => *row = *above,
+            _ => {
+                let dst = row.get_mut(dst_x..).unwrap_or_default();
+                for (span, x) in dst
+                    .chunks_mut(scale as usize)
+                    .zip(left_crop..W - right_crop)
+                {
+                    span.fill(display_colors[fb.get(x, y) as usize & 0x0f]);
                 }
             }
         }
+        previous = Some((y, row));
     }
 }
 
 impl HotWaxState {
     #[inline]
+    #[no_panic]
     fn disp_palette_lookup(&self, idx: u8) -> u8 {
         // `idx` (a raw framebuffer index) is always 0-15 — only the
         // *stored* remap target can reach 16-31 (the dark bank).
@@ -1134,20 +1182,17 @@ mod tests {
             fb.set(127, y, 5);
         }
         let state = HotWaxState::new();
-        let mut dst = [0u8; 240 * 256 * 2];
+        let mut rows = [[[0u8; 2]; 240]; 256];
         let buf = crate::plugin::StripBuf {
-            dst: &mut dst,
-            stride_px: 240,
-            strip_height: 256,
+            rows: &mut rows,
             window_y0: 0,
             display_w: 240,
             display_h: 256,
             back_idx: 0,
         };
-        blit_to_rgb565(&fb, &state, buf, favor_right_edge);
-        let target = PALETTE_RGB565[5];
-        dst.chunks_exact(2)
-            .any(|px| u16::from_be_bytes([px[0], px[1]]) == target)
+        blit_to_rows(&fb, &state, buf, favor_right_edge);
+        let target = PALETTE_RGB565[5].to_be_bytes();
+        rows.as_flattened().contains(&target)
     }
 
     #[test]

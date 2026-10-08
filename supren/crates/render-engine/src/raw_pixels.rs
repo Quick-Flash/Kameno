@@ -32,6 +32,22 @@ pub const STRIP_WIDTH: usize = 240;
 /// One buffer row: exactly [`STRIP_WIDTH`] big-endian RGB565 pixels.
 pub type PixelRow = [[u8; 2]; STRIP_WIDTH];
 
+/// Fills columns `[x0, x1)` of rows `[y0, y1)` with `pixel`, clipped to
+/// `rows`. Coordinates are relative to `rows[0]`.
+#[inline]
+#[no_panic]
+pub fn fill_rect_rows(rows: &mut [PixelRow], x0: i32, x1: i32, y0: i32, y1: i32, pixel: [u8; 2]) {
+    let x0 = x0.max(0) as usize;
+    let x1 = (x1.max(0) as usize).min(STRIP_WIDTH);
+    let first = y0.max(0) as usize;
+    let last = y1.max(0) as usize;
+    for row in rows.iter_mut().take(last).skip(first) {
+        if let Some(span) = row.get_mut(x0..x1) {
+            span.fill(pixel);
+        }
+    }
+}
+
 pub trait RawPixelBytes {
     fn as_mut_rgb565_bytes(&mut self) -> &mut [u8];
     fn width_px(&self) -> usize;

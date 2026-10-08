@@ -52,6 +52,7 @@ use super::piece::get_piece_pt;
 use super::screen::HotWaxScreen;
 use super::screen::IndexedFb;
 use crate::pico8::math::{p8_cos, p8_flr, p8_flr_i, p8_mid, p8_min, p8_modulo, p8_sin};
+use supren_no_panic::no_panic;
 
 /// `draw_board(x,y)` — `hot_wax.p8:1081-1103`. `spr()` truncates its
 /// x/y like PICO-8 does, so the `0.5*cos(t*5)` jitter is resolved with
@@ -65,6 +66,7 @@ use crate::pico8::math::{p8_cos, p8_flr, p8_flr_i, p8_mid, p8_min, p8_modulo, p8
 /// board tile that's off-screen itself can still light up pixels that
 /// are on-screen. "Off-screen" isn't a safe signal to skip a tile on
 /// here, unlike the purely-decorative, no-side-effects `draw_map_board`.
+#[no_panic]
 pub fn draw_board(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -102,6 +104,7 @@ pub fn draw_board(
 }
 
 /// `draw_fpiece(n,x,y,a)` — `hot_wax.p8:1106-1134`.
+#[no_panic]
 pub fn draw_fpiece(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -144,6 +147,7 @@ pub fn draw_fpiece(
 /// for a piece-preview tile it's `(piece_id*4+xx, yy)`, the raw 4×4
 /// definition-block coordinates `get_piece_pt` itself reads.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn draw_stub(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -158,9 +162,11 @@ pub fn draw_stub(
     let msk = game.flags_ram.fget_raw(til);
     // `--if not p then return end` is commented out in the source —
     // reaching here with no TILES entry would index `p.ca` on `nil` and
-    // crash real PICO-8 too. Same "shouldn't happen with valid game
-    // data" class as other `.expect()`s in this port.
-    let p = game.pieces.tiles[til as usize].expect("draw_stub: tile has no TILES entry");
+    // crash real PICO-8 too. Debug builds panic; firmware skips the tile.
+    let Some(p) = game.pieces.tiles.get(til as usize).copied().flatten() else {
+        debug_assert!(false, "draw_stub: tile {til} has no TILES entry");
+        return;
+    };
     let ca = p.ca as i32;
     if !screen.nopal() {
         screen.pal(6, ca);
@@ -311,6 +317,7 @@ pub fn draw_stub(
 /// `sspr` needs them, so both are plain params here rather than always
 /// `false`, for whichever future call site might need them.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn bspr(
     screen: &mut HotWaxScreen,
     dy: f32,
@@ -341,6 +348,7 @@ fn bspr(
 
 /// `sprr(sp,x)` — `draw_ui`'s NEXT FIRE/BOMB local helper
 /// (`hot_wax.p8:1251-1260`).
+#[no_panic]
 fn sprr(screen: &mut HotWaxScreen, sp: i32, x: i32) {
     screen.palt(1, true);
     screen.pal(7, 1);
@@ -367,6 +375,7 @@ fn sprr(screen: &mut HotWaxScreen, sp: i32, x: i32) {
 /// computed once up front instead of 8x8 times per skipped cell —
 /// proven equivalent by `map_board_narrowed_bounds_match_full_range_scan`
 /// rather than assumed from the arithmetic alone.
+#[no_panic]
 fn draw_map_board(game: &HotWaxGame, screen: &mut HotWaxScreen) {
     screen.palt(0, false);
     screen.palt(14, true);
@@ -396,6 +405,7 @@ pub struct MapBoardCache {
 }
 
 impl MapBoardCache {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             fb: IndexedFb::new(),
@@ -404,6 +414,7 @@ impl MapBoardCache {
     }
 
     /// Caller supplies aligned, writable, exclusively owned storage.
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: initialize both fields without a full cached-frame temporary.
         unsafe {
@@ -412,6 +423,7 @@ impl MapBoardCache {
         }
     }
 
+    #[no_panic]
     fn draw(&mut self, game: &HotWaxGame, screen: &mut HotWaxScreen) {
         let camera = game.camera.get();
         if self.camera != Some(camera) {
@@ -430,6 +442,7 @@ impl MapBoardCache {
 }
 
 impl Default for MapBoardCache {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -438,6 +451,7 @@ impl Default for MapBoardCache {
 /// `draw_ui()` — `hot_wax.p8:1236-1523`. See this module's doc comment
 /// for `ui_score`/`high_score_display` (computed by `HotWaxLive::tick`,
 /// not here) and the deferred GAMEOVER portal finale.
+#[no_panic]
 pub fn draw_ui(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -448,6 +462,7 @@ pub fn draw_ui(
     draw_ui_impl(game, screen, flames, ui_score, high_score_display, None);
 }
 
+#[no_panic]
 fn draw_ui_impl(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -465,19 +480,23 @@ fn draw_ui_impl(
     screen.circfill(103, 40, 8, 1);
 
     // NEXT FIRE / NEXT BOMB
-    let nxtfire = game
-        .player
-        .nxtfire
-        .expect("nxtfire always set after init_game");
-    if nxtfire <= 3 {
+    debug_assert!(
+        game.player.nxtfire.is_some(),
+        "nxtfire always set after init_game"
+    );
+    if let Some(nxtfire) = game.player.nxtfire
+        && nxtfire <= 3
+    {
         sprr(screen, 45, 112);
         sprr(screen, 0x20 + nxtfire, 106);
     }
-    let nxtbomb = game
-        .player
-        .nxtbomb
-        .expect("nxtbomb always set after init_game");
-    if nxtbomb <= 3 {
+    debug_assert!(
+        game.player.nxtbomb.is_some(),
+        "nxtbomb always set after init_game"
+    );
+    if let Some(nxtbomb) = game.player.nxtbomb
+        && nxtbomb <= 3
+    {
         sprr(screen, 46, 88);
         sprr(screen, 0x20 + nxtbomb, 95);
     }
@@ -627,9 +646,10 @@ fn draw_ui_impl(
 
         screen.print("<        >", 128, 92, 7);
         const DIFF_NAME: [&str; 3] = ["nORMAL", " hARD", "  wAX"];
-        screen.print(DIFF_NAME[(game.diff - 1) as usize], 136, 92, 7);
+        let diff = (game.diff - 1) as usize;
+        screen.print(DIFF_NAME.get(diff).copied().unwrap_or_default(), 136, 92, 7);
         const DIFF_SUB: [&str; 3] = ["", "", "wHISPERER"];
-        screen.print(DIFF_SUB[(game.diff - 1) as usize], 130, 98, 7);
+        screen.print(DIFF_SUB.get(diff).copied().unwrap_or_default(), 130, 98, 7);
 
         if p8_modulo(game.t, 1.0) >= 0.5 {
             screen.print_bytes(&[0x8E, b'/', b'z'], 96, 80, 7);
@@ -645,8 +665,9 @@ fn draw_ui_impl(
             let vi = p8_flr_i(p8_min(v * 4.0, 4.0)) + 1;
             const LINE1: [&str; 5] = ["yOU CAN DO", "kEEP GOING", "wE ARE", "aLMOST", "mY SLUMBER"];
             const LINE2: [&str; 5] = [" BETTER", "   ...", "  CLOSE...", "  THERE...", "IS ENDED!"];
-            screen.print(LINE1[(vi - 1) as usize], 129, 58, 7);
-            screen.print(LINE2[(vi - 1) as usize], 131, 66, 7);
+            let line = (vi - 1) as usize;
+            screen.print(LINE1.get(line).copied().unwrap_or_default(), 129, 58, 7);
+            screen.print(LINE2.get(line).copied().unwrap_or_default(), 131, 66, 7);
         }
 
         // DEFERRED (see this module's doc comment): always take the
@@ -663,7 +684,8 @@ fn draw_ui_impl(
     } else {
         // NEXT PIECE preview
         screen.palt_reset();
-        let pce = game.player.nxt.expect("nxt always set after init_game");
+        debug_assert!(game.player.nxt.is_some(), "nxt always set after init_game");
+        let pce = game.player.nxt.unwrap_or(0);
         let a = game.player.nxta.unwrap_or(0);
         let (xa, ya, xb, yb) = super::piece::get_piece_bounds(&game.pieces, pce, a);
         let x = 104 - ((xb - xa + 1) % 2) * 4;
@@ -690,6 +712,7 @@ fn draw_ui_impl(
 
 /// `_draw()`'s screen-palette fade-in (`hot_wax.p8:44-48`) plus
 /// `draw_game()` itself (`hot_wax.p8:183-208`).
+#[no_panic]
 pub fn draw_game(
     game: &mut HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -700,6 +723,7 @@ pub fn draw_game(
     draw_game_impl(game, screen, flames, ui_score, high_score_display, None);
 }
 
+#[no_panic]
 pub fn draw_game_cached(
     game: &mut HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -718,6 +742,7 @@ pub fn draw_game_cached(
     );
 }
 
+#[no_panic]
 fn draw_game_impl(
     game: &mut HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -726,10 +751,10 @@ fn draw_game_impl(
     high_score_display: f32,
     map_cache: Option<&mut MapBoardCache>,
 ) {
-    let n = p8_flr_i(game.t / 0.12).min(3);
-    let idx = (3 - n) as usize;
-    for j in 0..16i32 {
-        screen.pal_screen(j, game::PLT[game.colors.ddrk[idx][j as usize] as usize]);
+    let n = p8_flr_i(game.t / 0.12).clamp(0, 3);
+    let row = &game.colors.ddrk[(3 - n) as usize];
+    for (j, &c) in (0..16i32).zip(row) {
+        screen.pal_screen(j, game::PLT.get(c as usize).copied().unwrap_or_default());
     }
 
     screen.cls(0);

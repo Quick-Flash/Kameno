@@ -34,6 +34,7 @@ pub mod save;
 pub mod session;
 
 pub use save::{Celeste2Checkpoint, Celeste2SaveSlots, SAVE_SLOTS};
+use supren_no_panic::no_panic;
 
 use crate::celeste::{
     PAUSE_ITEM_COUNT, PAUSE_ITEM_RESUME, PAUSE_ITEM_SAVE, TITLE_ITEM_COUNT, TITLE_ITEM_QUIT,
@@ -110,6 +111,7 @@ pub struct Hitbox {
 }
 
 impl Hitbox {
+    #[no_panic]
     pub const fn default_8x8() -> Self {
         Self {
             x: 0,
@@ -121,6 +123,7 @@ impl Hitbox {
 }
 
 impl Default for Hitbox {
+    #[no_panic]
     fn default() -> Self {
         Self::default_8x8()
     }
@@ -135,6 +138,7 @@ pub struct Snow {
 }
 
 impl Snow {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self { x: 0.0, y: 0.0 }
     }
@@ -148,6 +152,7 @@ pub struct Cloud {
 }
 
 impl Cloud {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             x: 0.0,
@@ -179,6 +184,7 @@ pub enum ObjType {
 
 impl ObjType {
     /// Map a tile index to the object type it spawns, if any.
+    #[no_panic]
     pub const fn from_tile(tile: i32) -> Option<ObjType> {
         match tile {
             2 => Some(Self::Player),
@@ -199,6 +205,7 @@ impl ObjType {
     }
 
     /// Default sprite index for this type.
+    #[no_panic]
     pub const fn default_spr(self) -> i32 {
         match self {
             Self::Player => 2,
@@ -217,6 +224,7 @@ impl ObjType {
     }
 
     /// Default grapple mode for this type.
+    #[no_panic]
     pub const fn default_grapple_mode(self) -> u8 {
         match self {
             Self::Snowball | Self::Springboard => 3,
@@ -227,6 +235,7 @@ impl ObjType {
     }
 
     /// Whether this type is a solid object.
+    #[no_panic]
     pub const fn is_solid(self) -> bool {
         matches!(self, Self::Crumble)
     }
@@ -311,6 +320,7 @@ pub struct Object {
 }
 
 impl Object {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             active: false,
@@ -352,6 +362,7 @@ impl Object {
 }
 
 impl Default for Object {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -396,6 +407,7 @@ pub struct PlayerExtra {
 }
 
 impl PlayerExtra {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             state: 0,
@@ -427,6 +439,7 @@ impl PlayerExtra {
 }
 
 impl Default for PlayerExtra {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -529,6 +542,7 @@ impl Celeste2Game {
     /// element-by-element so constructor startup does not reserve a full
     /// game-sized stack temporary.
     #[inline(never)]
+    #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, seed: u32) {
         let mut rng = Pico8Rng::new();
         rng.srand(seed);
@@ -591,6 +605,7 @@ impl Celeste2Game {
 
     /// Create a new game instance. Call `init()` next.
     #[inline(never)]
+    #[no_panic]
     pub fn new(seed: u32) -> Self {
         let mut rng = Pico8Rng::new();
         rng.srand(seed);
@@ -641,6 +656,7 @@ impl Celeste2Game {
     }
 
     /// Reset all state in-place.
+    #[no_panic]
     pub fn reset(&mut self, seed: u32) {
         self.rng = Pico8Rng::new();
         self.rng.srand(seed);
@@ -691,12 +707,14 @@ impl Celeste2Game {
     }
 
     /// Initialize the game — sets up particles and starts the title screen.
+    #[no_panic]
     pub fn init(&mut self, p8: &mut dyn Pico8) {
         self.game_start(p8);
     }
 
     /// Tick physics at 30 Hz, independent of caller poll rate.
     /// Same pattern as Celeste 1 — see its docs for details.
+    #[no_panic]
     pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
         const FRAME_MS: u64 = 33;
 
@@ -711,6 +729,7 @@ impl Celeste2Game {
     }
 
     /// Monotonic frame counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.total_frames
     }
@@ -719,6 +738,7 @@ impl Celeste2Game {
     /// owned `pico8` platform state first. See `celeste::CelesteGame::tick`
     /// for why `pico8` is copied out and back in around `advance()` rather
     /// than borrowed directly.
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) {
         self.pico8.set_buttons_raw(self.buttons);
         let mut pico8 = self.pico8;
@@ -729,11 +749,13 @@ impl Celeste2Game {
     }
 
     /// PICO-8 `time()` — seconds since game start at 30 fps.
+    #[no_panic]
     pub fn time(&self) -> f32 {
         self.total_frames as f32 / 30.0
     }
 
     /// Whether we're on the title screen.
+    #[no_panic]
     pub fn is_title(&self) -> bool {
         self.level_index == 0
     }
@@ -741,6 +763,7 @@ impl Celeste2Game {
     /// Cursor nav + selection for the title screen's START/LOAD/QUIT menu
     /// (see `menu::render_title_menu_c2`). Same semantics as Celeste 1's
     /// `CelesteGame::title_input`.
+    #[no_panic]
     pub fn title_input(&mut self, c: &GameControls, p8: &mut dyn Pico8) -> (bool, GameRequest) {
         if c.menu_previous() {
             self.title_sel = (self.title_sel + TITLE_ITEM_COUNT - 1) % TITLE_ITEM_COUNT;
@@ -767,6 +790,7 @@ impl Celeste2Game {
     /// Cursor nav + selection for the pause menu's RESUME/SAVE/QUIT (see
     /// `celeste::menu::render_pause_overlay`, shared verbatim with
     /// Celeste 1). Same semantics as Celeste 1's `CelesteGame::pause_input`.
+    #[no_panic]
     pub fn pause_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         if c.menu_previous() {
             self.pause_sel = (self.pause_sel + PAUSE_ITEM_COUNT - 1) % PAUSE_ITEM_COUNT;
@@ -788,6 +812,7 @@ impl Celeste2Game {
     }
 
     /// Captures a checkpoint of current progress — see `save` module docs.
+    #[no_panic]
     pub fn checkpoint(&self) -> Celeste2Checkpoint {
         Celeste2Checkpoint {
             level_index: self.level_index,
@@ -805,6 +830,7 @@ impl Celeste2Game {
     /// Restores progress from a checkpoint and (re)loads its level — call
     /// after `reset()`/`init()`, in place of the player advancing past
     /// the title screen. Mirrors Celeste 1's `load_checkpoint`.
+    #[no_panic]
     pub fn load_checkpoint(&mut self, cp: &Celeste2Checkpoint, p8: &mut dyn Pico8) {
         self.death_count = cp.death_count;
         self.berry_count = cp.berry_count;
@@ -821,24 +847,33 @@ impl Celeste2Game {
     }
 
     /// Check if a berry ID has been collected.
+    #[no_panic]
     pub fn is_collected(&self, berry_id: i32) -> bool {
-        self.collected[..self.collected_count].contains(&berry_id)
+        self.collected
+            .iter()
+            .take(self.collected_count)
+            .any(|&id| id == berry_id)
     }
 
     /// Mark a berry ID as collected.
+    #[no_panic]
     pub fn mark_collected(&mut self, berry_id: i32) {
-        if !self.is_collected(berry_id) && self.collected_count < MAX_BERRIES {
-            self.collected[self.collected_count] = berry_id;
+        if !self.is_collected(berry_id)
+            && let Some(slot) = self.collected.get_mut(self.collected_count)
+        {
+            *slot = berry_id;
             self.collected_count += 1;
         }
     }
 
     /// Compute a unique object ID from tile coordinates (matches PICO-8).
+    #[no_panic]
     pub fn obj_id(&self, tx: i32, ty: i32) -> i32 {
         self.level_index * 100 + p8_flr_i(tx as f32) + p8_flr_i(ty as f32) * 128
     }
 
     /// Current level definition, or `None` on title screen.
+    #[no_panic]
     pub fn level(&self) -> Option<&'static levels::LevelDef> {
         if self.level_index >= 1 && self.level_index <= 8 {
             Some(&levels::LEVELS[(self.level_index - 1) as usize])
@@ -848,6 +883,7 @@ impl Celeste2Game {
     }
 
     /// Play a sound effect, gated by sfx_timer.
+    #[no_panic]
     pub(crate) fn psfx(&mut self, id: i32, p8: &mut dyn Pico8) {
         if self.sfx_timer <= 0 {
             p8.sfx(id);
@@ -856,6 +892,7 @@ impl Celeste2Game {
 
     /// Play a sound effect with an sfx_timer lock to prevent overlapping.
     #[allow(dead_code)]
+    #[no_panic]
     pub(crate) fn psfx_lock(&mut self, id: i32, lock: i32, p8: &mut dyn Pico8) {
         if self.sfx_timer <= 0 || lock > 0 {
             p8.sfx(id);
@@ -866,6 +903,7 @@ impl Celeste2Game {
     }
 
     /// Get tile at (x, y) in the current level.
+    #[no_panic]
     pub(crate) fn tile_at(&self, x: i32, y: i32) -> i32 {
         if let Some(lev) = self.level() {
             data::tile_at(
@@ -873,7 +911,7 @@ impl Celeste2Game {
                 y,
                 lev.width,
                 lev.height,
-                &self.level_map[..self.level_map_len],
+                self.level_map.get(..self.level_map_len).unwrap_or_default(),
             )
         } else {
             0
@@ -881,6 +919,7 @@ impl Celeste2Game {
     }
 
     /// Clamp a Y pixel coordinate to valid tile range for this level.
+    #[no_panic]
     pub(crate) fn tile_y(&self, py: f32) -> i32 {
         if let Some(lev) = self.level() {
             p8_flr_i(py / 8.0).max(0).min(lev.height - 1)
@@ -1002,13 +1041,11 @@ mod save_tests {
         game.goto_level(2, &mut screen);
         game.player.wipe_timer = 10; // mid-wipe (>5, well under the >20 clear)
 
-        const STRIDE: usize = 128;
-        let mut full_buf = [0u8; STRIDE * 128 * 2];
+        let mut full_buf = [[[0u8; 2]; 240]; 128];
         {
             let mut state = Pico8State::new();
             let target = ScreenTarget {
                 buf: &mut full_buf,
-                stride_px: STRIDE,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -1022,31 +1059,23 @@ mod save_tests {
         // Deliberately irregular, non-`STRIP_HEIGHT`-aligned window size,
         // same discipline as BloodMoon's own stitching test.
         const WINDOW_H: i32 = 30;
-        let mut stitched_buf = [0u8; STRIDE * 128 * 2];
+        let mut stitched_buf = [[[0u8; 2]; 240]; 128];
         {
             let mut state = Pico8State::new();
             let mut y0 = 0;
             while y0 < 128 {
                 let h = WINDOW_H.min(128 - y0);
-                let window_bytes = STRIDE * h as usize * 2;
-                let mut window_buf = [0u8; STRIDE * WINDOW_H as usize * 2];
-                {
-                    let target = ScreenTarget {
-                        buf: &mut window_buf[..window_bytes],
-                        stride_px: STRIDE,
-                        origin_x: 0,
-                        origin_y: -y0,
-                        scale: 1,
-                        crop_x: 0,
-                        native_h: 128,
-                    };
-                    let mut screen =
-                        Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
-                    game.draw(&mut screen);
-                }
-                let dst_start = y0 as usize * STRIDE * 2;
-                let dst_end = dst_start + window_bytes;
-                stitched_buf[dst_start..dst_end].copy_from_slice(&window_buf[..window_bytes]);
+                let target = ScreenTarget {
+                    buf: &mut stitched_buf[y0 as usize..(y0 + h) as usize],
+                    origin_x: 0,
+                    origin_y: -y0,
+                    scale: 1,
+                    crop_x: 0,
+                    native_h: 128,
+                };
+                let mut screen =
+                    Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
+                game.draw(&mut screen);
                 y0 += h;
             }
         }

@@ -9,6 +9,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::Game;
 use crate::ardynia::state::ArdyniaSaveData;
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 /// Bats fly all over the screen: pick a random direction and go that
 /// way for a while, then pick another. `GiantBat` (the boss) reuses
@@ -17,6 +18,7 @@ use crate::rng::XorShift64;
 /// original's own comment.
 ///
 /// ardynia:src/entities/bat.cpp:15 Bat::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64) -> EntityType {
     if me.duration == 0
         || util::is_off_screen(me.x, me.y, 8)
@@ -51,6 +53,7 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, rng: &mut XorShift64)
 }
 
 /// ardynia:src/entities/bat.cpp:49 Bat::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &mut Entity,

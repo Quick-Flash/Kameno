@@ -6,8 +6,9 @@
 
 use heapless::Vec;
 use libm::{cosf, sinf};
+use supren_no_panic::no_panic;
 
-use super::{LEVEL_COUNT, LEVELS, data};
+use super::{LEVEL_COUNT, LEVELS, LevelDescriptor, data};
 
 pub const GRID_W: usize = 14;
 pub const GRID_H: usize = 14;
@@ -208,7 +209,44 @@ pub enum ObjectState {
 }
 
 impl CryomancerGame {
+    /// The current level's descriptor (level 1 if `level` is out of range).
+    #[no_panic]
+    fn descriptor(&self) -> LevelDescriptor {
+        LEVELS
+            .get(self.level.wrapping_sub(1))
+            .copied()
+            .unwrap_or(LEVELS[0])
+    }
+
+    /// Whether 1-based `level` has been completed.
+    #[no_panic]
+    fn level_completed(&self, level: usize) -> bool {
+        self.completed
+            .get(level.wrapping_sub(1))
+            .is_some_and(|&done| done)
+    }
+
+    /// Best action count for 1-based `level` (0 when none recorded).
+    #[no_panic]
+    fn best(&self, level: usize) -> u16 {
+        self.best_actions
+            .get(level.wrapping_sub(1))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    #[no_panic]
+    fn live_enemies(&self) -> &[Enemy] {
+        self.enemies.get(..self.enemy_count).unwrap_or_default()
+    }
+
+    #[no_panic]
+    fn live_enemies_mut(&mut self) -> &mut [Enemy] {
+        self.enemies.get_mut(..self.enemy_count).unwrap_or_default()
+    }
+
     #[inline(never)]
+    #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, save: &super::CryomancerSaveData) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).mode).write(GameMode::Title);
@@ -312,6 +350,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     pub fn new(save: &super::CryomancerSaveData) -> Self {
         let mut game = Self {
             mode: GameMode::Title,
@@ -391,18 +430,22 @@ impl CryomancerGame {
         game
     }
 
+    #[no_panic]
     pub fn set_buttons(&mut self, buttons: u8) {
         self.buttons = buttons;
     }
 
+    #[no_panic]
     pub fn button(&self, bit: u8) -> bool {
         self.buttons & (1 << bit) != 0
     }
 
+    #[no_panic]
     pub fn button_pressed(&self, bit: u8) -> bool {
         self.button(bit) && self.prev_buttons & (1 << bit) == 0
     }
 
+    #[no_panic]
     pub fn select_start(&mut self, save: &super::CryomancerSaveData) {
         if self.boss_life == 0 {
             self.mode = GameMode::Achievements;
@@ -416,6 +459,7 @@ impl CryomancerGame {
         self.queue_music(5, 0, 0);
     }
 
+    #[no_panic]
     fn first_incomplete(&self, save: &super::CryomancerSaveData) -> usize {
         if save.completed_levels() == LEVEL_COUNT {
             return 1;
@@ -425,8 +469,12 @@ impl CryomancerGame {
             .unwrap_or(1)
     }
 
+    #[no_panic]
     pub fn level_start(&mut self, start_flag: bool) {
-        if start_flag && is_boss(self.level) && self.level != 31 && !self.completed[self.level - 1]
+        if start_flag
+            && is_boss(self.level)
+            && self.level != 31
+            && !self.level_completed(self.level)
         {
             self.mode = GameMode::Event;
             self.player_wait = 80;
@@ -435,7 +483,7 @@ impl CryomancerGame {
             return;
         }
 
-        let descriptor = LEVELS[self.level - 1];
+        let descriptor = self.descriptor();
         self.map = [0; GRID_LEN];
         self.initial_map = [0; GRID_LEN];
         self.enemy_count = 0;
@@ -448,7 +496,9 @@ impl CryomancerGame {
                     descriptor.map_x as i32 + x as i32,
                     descriptor.map_y as i32 + y as i32,
                 );
-                self.initial_map[y * GRID_W + x] = tile;
+                if let Some(initial) = self.initial_map.get_mut(y * GRID_W + x) {
+                    *initial = tile;
+                }
                 self.add_enemy(x, y, tile);
                 self.set_tile(x, y, if matches!(tile, 7..=10) { 2 } else { tile });
             }
@@ -511,6 +561,7 @@ impl CryomancerGame {
         self.bump_stamp();
     }
 
+    #[no_panic]
     fn add_enemy(&mut self, x: usize, y: usize, tile: u8) {
         let (kind, dx, dy) = match tile {
             3 => (EnemyType::Bon, 0, 0),
@@ -521,7 +572,7 @@ impl CryomancerGame {
             14 => (EnemyType::Boss, 0, 0),
             _ => return,
         };
-        if self.enemy_count == self.enemies.len() {
+        if self.enemy_count >= self.enemies.len() {
             return;
         }
         self.enemies[self.enemy_count] = Enemy {
@@ -545,6 +596,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     pub fn tick(&mut self, save: &mut super::CryomancerSaveData) {
         self.frame = self.frame.wrapping_add(1);
         if self.frame > 32_000 {
@@ -577,6 +629,7 @@ impl CryomancerGame {
         self.prev_buttons = self.buttons;
     }
 
+    #[no_panic]
     fn tick_select(&mut self, save: &mut super::CryomancerSaveData) {
         if self.button_pressed(5) {
             self.level_start(true);
@@ -595,7 +648,7 @@ impl CryomancerGame {
                     // level_max == 9), the loop above can bottom out at
                     // exactly 0 instead of landing back in 1..=level_max.
                     // An unguarded self.level == 0 here indexes
-                    // LEVELS[self.level - 1] / self.completed[self.level - 1]
+                    // self.descriptor() / self.level_completed(self.level)
                     // with usize wraparound on the very next level_start(),
                     // panicking under panic = "immediate-abort".
                     while self.level < 1 {
@@ -637,6 +690,7 @@ impl CryomancerGame {
     // this on its own frame, freed on return, instead of permanently
     // provisioned for in the caller. See docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn tick_playing(&mut self, save: &mut super::CryomancerSaveData) {
         let mut death_recovery = false;
         if self.player_wait > 0 {
@@ -685,7 +739,7 @@ impl CryomancerGame {
         if !death_recovery {
             self.check_player_hazards();
         }
-        let descriptor = LEVELS[self.level - 1];
+        let descriptor = self.descriptor();
         self.repair_ice(descriptor.width as usize, descriptor.height as usize);
         if !death_recovery
             && self.player_state == PlayerState::Idle
@@ -742,6 +796,7 @@ impl CryomancerGame {
         self.update_achievements(save);
     }
 
+    #[no_panic]
     fn update_enemies(&mut self) {
         let move_ok = !self.player_down
             && !matches!(
@@ -749,7 +804,7 @@ impl CryomancerGame {
                 PlayerState::Falling | PlayerState::Miss | PlayerState::Clear
             )
             && self.boss_life != 0;
-        for index in 0..self.enemy_count {
+        for index in 0..self.enemy_count.min(self.enemies.len()) {
             let enemy = self.enemies[index];
             if enemy.wait > 0 {
                 self.enemies[index].wait = enemy.wait - 1;
@@ -840,7 +895,8 @@ impl CryomancerGame {
         }
         if self.level == 31
             && (move_ok || self.boss_timer < 8)
-            && self.enemies[..self.enemy_count]
+            && self
+                .live_enemies()
                 .iter()
                 .any(|enemy| enemy.kind == EnemyType::Boss && enemy.state != EnemyState::Dead)
         {
@@ -867,7 +923,7 @@ impl CryomancerGame {
                 let y = self.boss_attack_y;
                 if !self.outside(x, y) && is_ice_tile(self.tile(x as usize, y as usize)) {
                     self.set_tile(x as usize, y as usize, self.ice_source_tile(x, y));
-                    let descriptor = LEVELS[self.level - 1];
+                    let descriptor = self.descriptor();
                     self.repair_ice(descriptor.width as usize, descriptor.height as usize);
                     self.queue_sfx(1);
                 }
@@ -875,6 +931,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn update_achievements(&mut self, save: &mut super::CryomancerSaveData) {
         let previous = self.achievement_flags;
         let ice_count = self.map[..GRID_LEN]
@@ -920,6 +977,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn sync_achievements(&mut self, save: &super::CryomancerSaveData) {
         self.achievement_flags = core::array::from_fn(|index| save.best_actions[32 + index] > 0);
         self.total_actions = save.best_actions[1..=LEVEL_COUNT].iter().copied().sum();
@@ -929,6 +987,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn direction(&self) -> Option<u8> {
         if self.button(0) {
             Some(4)
@@ -943,6 +1002,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn move_player(&mut self, direction: u8) {
         let (dx, dy) = dir_delta(direction);
         let nx = self.player_x + dx;
@@ -995,6 +1055,7 @@ impl CryomancerGame {
         self.level_actions = self.level_actions.saturating_add(1);
     }
 
+    #[no_panic]
     fn update_player_visual(&mut self) {
         // Cart walks at 1.3 px/frame (`player_dx += 1.3`), crossing an 8px
         // cell in ~7 frames. Tracking the 0.3 in tenths keeps that pace; a
@@ -1017,6 +1078,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn use_magic(&mut self, _save: &mut super::CryomancerSaveData) {
         let (dx, dy) = dir_delta(self.facing);
         let x = self.player_x + dx;
@@ -1053,13 +1115,14 @@ impl CryomancerGame {
             self.generate_ice(x, y);
         }
         self.repair_ice(
-            LEVELS[self.level - 1].width as usize,
-            LEVELS[self.level - 1].height as usize,
+            self.descriptor().width as usize,
+            self.descriptor().height as usize,
         );
         self.level_actions = self.level_actions.saturating_add(1);
         self.queue_sfx(if removing { 1 } else { 0 });
     }
 
+    #[no_panic]
     fn check_player_hazards(&mut self) {
         if self.player_down
             || matches!(
@@ -1093,8 +1156,9 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn update_stage_tiles(&mut self) {
-        let descriptor = LEVELS[self.level - 1];
+        let descriptor = self.descriptor();
         for y in 0..descriptor.height as usize {
             for x in 0..descriptor.width as usize {
                 let tile = self.tile(x, y);
@@ -1120,15 +1184,17 @@ impl CryomancerGame {
 
     // See `update_object`'s doc comment above.
     #[inline(never)]
+    #[no_panic]
     fn stone_can_kick(&self, x: i8, y: i8) -> bool {
-        let width = LEVELS[self.level - 1].width as i8;
-        let height = LEVELS[self.level - 1].height as i8;
+        let width = self.descriptor().width as i8;
+        let height = self.descriptor().height as i8;
         (y <= 0 || !data::fget(self.tile_or_cart(x, y - 1), 3))
             && (x >= width || !data::fget(self.tile_or_cart(x + 1, y), 4))
             && (y >= height || !data::fget(self.tile_or_cart(x, y + 1), 1))
             && (x <= 0 || !data::fget(self.tile_or_cart(x - 1, y), 2))
     }
 
+    #[no_panic]
     fn launch_object(&mut self, x: i8, y: i8, dx: i8, dy: i8, ice: bool) {
         self.set_tile(x as usize, y as usize, self.object_source_tile(x, y));
         self.object_x = x;
@@ -1144,6 +1210,7 @@ impl CryomancerGame {
         self.object_timer = 0;
     }
 
+    #[no_panic]
     fn object_source_tile(&self, x: i8, y: i8) -> u8 {
         let tile = self.initial_tile(x, y);
         if matches!(tile, 1 | 3 | 7 | 8 | 32) || data::fget(tile, 6) {
@@ -1153,6 +1220,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn ice_source_tile(&self, x: i8, y: i8) -> u8 {
         let tile = self.initial_tile(x, y);
         if matches!(tile, 1 | 3 | 7 | 8 | 9 | 10 | 32) || data::fget(tile, 6) {
@@ -1162,6 +1230,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn start_kick_object(&mut self) {
         let (dx, dy) = dir_delta(self.facing);
         let x = self.player_x + dx;
@@ -1185,6 +1254,7 @@ impl CryomancerGame {
     // call boundary it inlines into that function regardless. See
     // docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn update_object(&mut self) {
         self.object_px += self.object_dx as i16 * 2;
         self.object_py += self.object_dy as i16 * 2;
@@ -1228,7 +1298,11 @@ impl CryomancerGame {
         }
 
         if let Some(index) = self.enemy_at(x, y) {
-            if self.enemies[index].kind == EnemyType::Bili {
+            if self
+                .enemies
+                .get(index)
+                .is_some_and(|enemy| enemy.kind == EnemyType::Bili)
+            {
                 self.queue_sfx(12);
                 self.init_steam_particles();
                 self.player_wait = 0;
@@ -1236,8 +1310,11 @@ impl CryomancerGame {
                 self.object_timer = 0;
                 return;
             }
-            let was_fixed = self.enemies[index].state == EnemyState::Fixed;
-            self.enemies[index].state = EnemyState::Dead;
+            let Some(enemy) = self.enemies.get_mut(index) else {
+                return;
+            };
+            let was_fixed = enemy.state == EnemyState::Fixed;
+            enemy.state = EnemyState::Dead;
             self.enemy_alive = self.enemy_alive.saturating_sub(1);
             if (x - self.player_x).abs() >= 10 || (y - self.player_y).abs() >= 10 {
                 self.long_shot = true;
@@ -1277,6 +1354,7 @@ impl CryomancerGame {
 
     /// Cart stone rule: `(dlr*x - dlr*src_x) >= 8 or (dud*y - dud*src_y) >= 8`.
     /// Stones travel exactly one cell; ice keeps going until it hits something.
+    #[no_panic]
     fn object_slid_a_full_cell(&self) -> bool {
         if self.object_is_ice {
             return false;
@@ -1285,6 +1363,7 @@ impl CryomancerGame {
             || self.object_dy as i16 * (self.object_py - self.object_src_py) >= 8
     }
 
+    #[no_panic]
     fn finish_object(&mut self, x: i8, y: i8) {
         self.set_tile(
             x as usize,
@@ -1298,18 +1377,20 @@ impl CryomancerGame {
 
     /// Cart `game_enemycount`, recounted in `devil_draw` every frame: living
     /// non-bili enemies, forced to zero once the level 31 boss is down.
+    #[no_panic]
     fn enemies_remaining(&self) -> usize {
         if self.boss_life == 0 {
             return 0;
         }
-        self.enemies[..self.enemy_count]
+        self.live_enemies()
             .iter()
             .filter(|e| e.state != EnemyState::Dead && e.kind != EnemyType::Bili)
             .count()
     }
 
+    #[no_panic]
     fn enter_clear(&mut self) {
-        let best = self.best_actions[self.level - 1];
+        let best = self.best(self.level);
         self.player_state = PlayerState::Clear;
         self.player_wait = 70;
         self.level_complete = best == 0;
@@ -1323,6 +1404,7 @@ impl CryomancerGame {
     /// Cart `undostack:push()`: snapshots the state *before* an action's map
     /// edits. Edits made from here until the next push belong to this entry,
     /// however many frames later they land.
+    #[no_panic]
     fn push_undo(&mut self) {
         if !self.level_undoable || self.undo_cells.is_full() {
             return;
@@ -1335,6 +1417,7 @@ impl CryomancerGame {
         });
     }
 
+    #[no_panic]
     fn undo_pop(&mut self) {
         if let Some(entry) = self.undo.pop() {
             // Restore newest-first: a cell edited more than once inside this
@@ -1342,8 +1425,10 @@ impl CryomancerGame {
             // reverse is still the safe order.
             let start = entry.cell_start as usize;
             while self.undo_cells.len() > start {
-                if let Some(cell) = self.undo_cells.pop() {
-                    self.map[cell.index as usize] = cell.tile;
+                if let Some(cell) = self.undo_cells.pop()
+                    && let Some(tile) = self.map.get_mut(cell.index as usize)
+                {
+                    *tile = cell.tile;
                 }
             }
             self.player_x = entry.player_x;
@@ -1365,6 +1450,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn repair_ice(&mut self, width: usize, height: usize) {
         self.without_undo_recording(|game| {
             game.repair_ice_edges(width, height);
@@ -1372,6 +1458,7 @@ impl CryomancerGame {
         });
     }
 
+    #[no_panic]
     fn repair_ice_edges(&mut self, width: usize, height: usize) {
         for y in 0..height {
             for x in 0..width {
@@ -1406,6 +1493,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn repair_ice_shadows(&mut self, width: usize, height: usize) {
         for y in 0..height {
             for x in 0..width {
@@ -1436,12 +1524,17 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn initial_tile(&self, x: i8, y: i8) -> u8 {
-        self.initial_map[y as usize * GRID_W + x as usize]
+        self.initial_map
+            .get(y as usize * GRID_W + x as usize)
+            .copied()
+            .unwrap_or(0)
     }
 
+    #[no_panic]
     fn tile_or_cart(&self, x: i8, y: i8) -> u8 {
-        let descriptor = LEVELS[self.level - 1];
+        let descriptor = self.descriptor();
         if x >= 0 && y >= 0 && x < descriptor.width as i8 && y < descriptor.height as i8 {
             self.tile(x as usize, y as usize)
         } else {
@@ -1451,6 +1544,7 @@ impl CryomancerGame {
             )
         }
     }
+    #[no_panic]
     fn generate_ice(&mut self, x: i8, y: i8) {
         let above = self.tile_or_cart(x, y - 1);
         let right = self.tile_or_cart(x + 1, y);
@@ -1478,7 +1572,7 @@ impl CryomancerGame {
                 ),
             );
         }
-        if x + 1 < LEVELS[self.level - 1].width as i8 && data::fget(right, 6) {
+        if x + 1 < self.descriptor().width as i8 && data::fget(right, 6) {
             self.set_tile(
                 (x + 1) as usize,
                 y as usize,
@@ -1490,7 +1584,7 @@ impl CryomancerGame {
                 ),
             );
         }
-        if y + 1 < LEVELS[self.level - 1].height as i8 && data::fget(below, 6) {
+        if y + 1 < self.descriptor().height as i8 && data::fget(below, 6) {
             self.set_tile(
                 x as usize,
                 (y + 1) as usize,
@@ -1515,12 +1609,16 @@ impl CryomancerGame {
             );
         }
     }
+    #[no_panic]
     fn tile(&self, x: usize, y: usize) -> u8 {
-        self.map[y * GRID_W + x]
+        self.map.get(y * GRID_W + x).copied().unwrap_or(0)
     }
+    #[no_panic]
     fn set_tile(&mut self, x: usize, y: usize, tile: u8) {
         let index = y * GRID_W + x;
-        let previous = self.map[index];
+        let Some(&previous) = self.map.get(index) else {
+            return;
+        };
         if previous != tile {
             self.log_undo_cell(index, previous);
         }
@@ -1533,6 +1631,7 @@ impl CryomancerGame {
     // real call boundary this inlines into every one of them. See
     // docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn log_undo_cell(&mut self, index: usize, previous: u8) {
         if !self.undo_recording {
             return;
@@ -1541,8 +1640,10 @@ impl CryomancerGame {
             return;
         };
         let start = entry.cell_start as usize;
-        if self.undo_cells[start..]
+        if self
+            .undo_cells
             .iter()
+            .skip(start)
             .any(|cell| cell.index as usize == index)
         {
             return;
@@ -1558,6 +1659,7 @@ impl CryomancerGame {
     /// grid, so logging them would flood the undo log with cosmetic churn and
     /// crowd out the real edits; the passes re-derive the same values after a
     /// pop anyway.
+    #[no_panic]
     fn without_undo_recording(&mut self, f: impl FnOnce(&mut Self)) {
         let previous = self.undo_recording;
         self.undo_recording = false;
@@ -1565,34 +1667,41 @@ impl CryomancerGame {
         self.undo_recording = previous;
     }
 
+    #[no_panic]
     fn outside(&self, x: i8, y: i8) -> bool {
         x < 0
             || y < 0
-            || x as usize >= LEVELS[self.level - 1].width as usize
-            || y as usize >= LEVELS[self.level - 1].height as usize
+            || x as usize >= self.descriptor().width as usize
+            || y as usize >= self.descriptor().height as usize
     }
+    #[no_panic]
     fn is_wall(&self, x: i8, y: i8) -> bool {
         self.outside(x, y) || data::fget(self.tile(x as usize, y as usize), 0)
     }
+    #[no_panic]
     fn is_hole(&self, x: i8, y: i8) -> bool {
         !self.outside(x, y) && matches!(self.tile(x as usize, y as usize), 11 | 12)
     }
+    #[no_panic]
     fn enemy_blocked(&self, x: i8, y: i8) -> bool {
         let tile = self.tile_or_cart(x, y);
         data::fget(tile, 0)
     }
     /// Bili wall-following also treats the boss floor (tile 14) as solid:
     /// cart pairs every `collition0(..,0)` with `collition0_spr(..,14)`.
+    #[no_panic]
     fn bili_blocked(&self, x: i8, y: i8) -> bool {
         let tile = self.tile_or_cart(x, y);
         data::fget(tile, 0) || tile == 14
     }
+    #[no_panic]
     fn enemy_at(&self, x: i8, y: i8) -> Option<usize> {
-        self.enemies[..self.enemy_count]
+        self.live_enemies()
             .iter()
             .position(|e| e.state != EnemyState::Dead && self.enemy_cell(e) == (x, y))
     }
 
+    #[no_panic]
     fn player_cell(&self) -> (i8, i8) {
         if !self.player_move_active {
             return (self.player_x, self.player_y);
@@ -1620,12 +1729,14 @@ impl CryomancerGame {
         (x, y)
     }
 
+    #[no_panic]
     fn enemy_kind_at(&self, x: i8, y: i8, kind: EnemyType) -> bool {
-        self.enemies[..self.enemy_count]
+        self.live_enemies()
             .iter()
             .any(|e| e.state != EnemyState::Dead && e.kind == kind && self.enemy_cell(e) == (x, y))
     }
 
+    #[no_panic]
     fn enemy_cell(&self, enemy: &Enemy) -> (i8, i8) {
         let pixel_x = enemy.px.div_euclid(10) as i8;
         let pixel_y = enemy.py.div_euclid(10) as i8;
@@ -1645,10 +1756,12 @@ impl CryomancerGame {
         };
         (x, y)
     }
+    #[no_panic]
     fn bump_stamp(&mut self) {
         self.stamp = self.stamp.wrapping_add(1);
     }
 
+    #[no_panic]
     pub fn draw<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         p.pal_reset();
         // Cart _init: pal(14, 131, 1). Renderer encodes secret palette
@@ -1678,6 +1791,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_title<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         p.rectfill(0, 0, 127, 127, 0);
         p.map(96, 48, 0, 0, 32, 32, 0);
@@ -1697,6 +1811,7 @@ impl CryomancerGame {
         p.print_outlined(" to start", prompt_x + 44, 80, prompt_color, 0);
     }
 
+    #[no_panic]
     fn draw_select<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         p.rectfill(0, 0, 127, 127, 0);
         p.map(96, 48, 0, 0, 32, 32, 0);
@@ -1749,7 +1864,11 @@ impl CryomancerGame {
             let number_x = button_x + 9 - 2 * digit_count(level);
             print_num(p, level, number_x, button_y + 2, text);
             p.spr(
-                if self.completed[level - 1] { 111 } else { 110 },
+                if self.level_completed(level) {
+                    111
+                } else {
+                    110
+                },
                 button_x - 4,
                 button_y,
                 1,
@@ -1797,7 +1916,7 @@ impl CryomancerGame {
         } else {
             31
         };
-        let angle = self.frame as f32 % 60.0 / 60.0 * core::f32::consts::TAU;
+        let angle = (self.frame % 60) as f32 / 60.0 * core::f32::consts::TAU;
         p.circfill(
             117 + (sinf(angle) * 5.0) as i32,
             120 - boss_level * 17 / 10 + (cosf(angle) * 2.0) as i32,
@@ -1806,6 +1925,7 @@ impl CryomancerGame {
         );
     }
 
+    #[no_panic]
     fn draw_achievements<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         p.rectfill(0, 0, 127, 127, 0);
         p.map(96, 48, 0, 0, 32, 32, 0);
@@ -1901,7 +2021,7 @@ impl CryomancerGame {
                 if index == 30 && self.level_max < 31 {
                     break;
                 }
-                let best = self.best_actions[index];
+                let best = self.best_actions.get(index).copied().unwrap_or(0);
                 let done = best != 0;
                 let x = 4 + column as i32 * 12;
                 let y = 92 + row as i32 * 8;
@@ -1921,6 +2041,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_event<P: crate::pico8::Pico8>(&self, p: &mut P) {
         p.rectfill(0, 0, 127, 127, 0);
         // Cart pokes 0x5f2c=3 on entering the event, which puts PICO-8 into
@@ -1966,6 +2087,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_event_wave<P: crate::pico8::Pico8>(&self, p: &mut P, count: i32, bili: bool) {
         for index in 1..=count {
             let elapsed = 40 - self.player_wait as i32;
@@ -1997,6 +2119,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_playing<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         p.rectfill(
             0,
@@ -2011,7 +2134,7 @@ impl CryomancerGame {
                 12
             },
         );
-        let descriptor = LEVELS[self.level - 1];
+        let descriptor = self.descriptor();
         let scene_y = if self.level <= 3 {
             96
         } else if self.level <= 7 {
@@ -2072,7 +2195,7 @@ impl CryomancerGame {
             first_tile_y,
             last_tile_y,
         );
-        for enemy in &self.enemies[..self.enemy_count] {
+        for enemy in self.live_enemies() {
             if enemy.state == EnemyState::Dead {
                 continue;
             }
@@ -2125,17 +2248,18 @@ impl CryomancerGame {
         }
         if self.level == 31 {
             if self.animate_this_draw && self.boss_life == 0 {
-                for enemy in &mut self.enemies[..self.enemy_count] {
+                for enemy in self.live_enemies_mut() {
                     if enemy.kind == EnemyType::Boss {
                         enemy.px += 8;
                     }
                 }
             }
-            if let Some(boss) = self.enemies[..self.enemy_count]
+            if let Some(boss) = self
+                .live_enemies()
                 .iter()
                 .find(|enemy| enemy.kind == EnemyType::Boss && enemy.state != EnemyState::Dead)
             {
-                let angle = self.frame as f32 % 60.0 / 60.0 * core::f32::consts::TAU;
+                let angle = (self.frame % 60) as f32 / 60.0 * core::f32::consts::TAU;
                 let wobble_x = (sinf(angle) * 0.5) as i32;
                 let wobble_y = (cosf(angle) * 2.0) as i32;
                 let boss_x = self.level_offset_x() + boss.px as i32 / 10 + wobble_x;
@@ -2339,7 +2463,7 @@ impl CryomancerGame {
             } else {
                 p.print_outlined("hold X >", 1, 122, 6, 0);
             }
-            if !is_boss(self.level) || self.completed[self.level - 1] {
+            if !is_boss(self.level) || self.level_completed(self.level) {
                 let color = if self.level_actions == 0 || !self.level_undoable {
                     5
                 } else if self.button(4) && !self.button(5) {
@@ -2347,7 +2471,7 @@ impl CryomancerGame {
                 } else {
                     6
                 };
-                if self.completed[self.level - 1] {
+                if self.level_completed(self.level) {
                     let count = self.level_actions as usize;
                     let width = 10 + digit_count(count);
                     let x = 128 - (width + 1) * 4;
@@ -2385,6 +2509,7 @@ impl CryomancerGame {
     /// Cart `bestcount_draw`: a `\^:` crown glyph at x=87 (8px advance), four
     /// spaces, then "ACTS" at x=111. Both strings pass `c2=0`, so they are
     /// black-outlined. The best count is right-aligned ending at x=103.
+    #[no_panic]
     fn draw_bestcount<P: crate::pico8::Pico8>(&self, p: &mut P) {
         let (visible_y0, visible_y1) = p.visible_y_range();
         if visible_y0 >= 9 || visible_y1 <= 3 {
@@ -2399,7 +2524,7 @@ impl CryomancerGame {
             }
         }
         p.print_outlined("ACTS", 111, 3, 6, 0);
-        let best = self.best_actions[self.level - 1];
+        let best = self.best(self.level);
         if best <= 1 {
             print_centered_outlined(p, "---", 39, 3, 6, 0, 0);
         } else {
@@ -2408,6 +2533,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_object<P: crate::pico8::Pico8>(&self, p: &mut P) {
         if self.object_state == ObjectState::Hidden {
             return;
@@ -2452,6 +2578,7 @@ impl CryomancerGame {
         p.spr(sprite, x, y, 1, 1, false, false);
     }
 
+    #[no_panic]
     fn draw_tile_effects<P: crate::pico8::Pico8>(
         &self,
         p: &mut P,
@@ -2506,6 +2633,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn tile_effect_flags(&self, x: usize, y: usize, width: usize, height: usize) -> u8 {
         let mut flags = 0;
         if y > 0 && data::fget(self.tile_or_cart(x as i8, y as i8 - 1), 3) {
@@ -2523,6 +2651,7 @@ impl CryomancerGame {
         flags
     }
 
+    #[no_panic]
     pub fn take_sfx(&mut self) -> Option<u8> {
         if self.pending_sfx.is_empty() {
             None
@@ -2531,6 +2660,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     pub fn take_music(&mut self) -> Option<(i16, i16, i16)> {
         if self.pending_music.is_empty() {
             None
@@ -2539,14 +2669,17 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn queue_sfx(&mut self, id: u8) {
         let _ = self.pending_sfx.push(id);
     }
 
+    #[no_panic]
     fn queue_music(&mut self, track: i16, fade: i16, mask: i16) {
         let _ = self.pending_music.push((track, fade, mask));
     }
 
+    #[no_panic]
     fn rand(&mut self, max: i16) -> i16 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 17;
@@ -2554,11 +2687,13 @@ impl CryomancerGame {
         (self.rng % max as u32) as i16
     }
 
+    #[no_panic]
     fn init_particles(&mut self) {
         self.miss_particles = [Particle::EMPTY; 16];
         self.steam_particles = [Particle::EMPTY; 8];
     }
 
+    #[no_panic]
     fn init_snow(&mut self, level: usize) {
         // Cart: blizzard_scale = level == 0 ? .4 : .4 + level / 40.
         // Store positions in quarter-pixels.
@@ -2587,6 +2722,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn init_miss_particles(&mut self) {
         let x = self.level_offset_x() as i16 + self.player_x as i16 * 8 + 4;
         let y = self.level_offset_y() as i16 + self.player_y as i16 * 8 + 4;
@@ -2608,16 +2744,19 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn init_steam_particles(&mut self) {
         self.init_steam_particles_at(self.object_x, self.object_y, self.object_dx, self.object_dy);
     }
 
+    #[no_panic]
     fn init_steam_particles_at(&mut self, cell_x: i8, cell_y: i8, dx: i8, dy: i8) {
         let x = self.level_offset_x() as i16 + cell_x as i16 * 8 + 4;
         let y = self.level_offset_y() as i16 + cell_y as i16 * 8 + 4;
         self.init_steam_particles_screen(x, y, dx, dy);
     }
 
+    #[no_panic]
     fn init_steam_particles_screen(&mut self, x: i16, y: i16, dx: i8, dy: i8) {
         for index in 0..self.steam_particles.len() {
             let spawn_x = x + 2 + self.rand(4);
@@ -2636,6 +2775,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_snow<P: crate::pico8::Pico8>(&mut self, p: &mut P) {
         let advance = self.animate_this_draw;
         let (visible_y0, visible_y1) = p.visible_y_range();
@@ -2687,6 +2827,7 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn draw_effect_particles<P: crate::pico8::Pico8>(&mut self, p: &mut P, scale: i32) {
         let advance = self.animate_this_draw;
         for particle in &mut self.miss_particles {
@@ -2744,15 +2885,17 @@ impl CryomancerGame {
         }
     }
 
+    #[no_panic]
     fn level_offset_x(&self) -> i32 {
-        64 - LEVELS[self.level - 1].width as i32 * 4 + (LEVELS[self.level - 1].width as i32 % 2) * 4
+        64 - self.descriptor().width as i32 * 4 + (self.descriptor().width as i32 % 2) * 4
     }
+    #[no_panic]
     fn level_offset_y(&self) -> i32 {
-        64 - LEVELS[self.level - 1].height as i32 * 4
-            + (LEVELS[self.level - 1].height as i32 % 2) * 4
+        64 - self.descriptor().height as i32 * 4 + (self.descriptor().height as i32 % 2) * 4
     }
 }
 
+#[no_panic]
 fn digit_count(value: usize) -> i32 {
     if value < 10 {
         1
@@ -2767,6 +2910,7 @@ fn digit_count(value: usize) -> i32 {
     }
 }
 
+#[no_panic]
 fn draw_x_button<P: crate::pico8::Pico8>(p: &mut P, x: i32, y: i32, color: i32) {
     p.rectfill(x, y + 1, x + 7, y + 6, 0);
     p.rectfill(x + 1, y, x + 6, y + 7, 0);
@@ -2775,6 +2919,7 @@ fn draw_x_button<P: crate::pico8::Pico8>(p: &mut P, x: i32, y: i32, color: i32) 
     p.line(x + 5, y + 2, x + 2, y + 5, 0);
 }
 
+#[no_panic]
 fn draw_o_button<P: crate::pico8::Pico8>(p: &mut P, x: i32, y: i32, color: i32) {
     p.circfill(x + 4, y + 4, 4, 0);
     p.circfill(x + 4, y + 4, 3, color);
@@ -2783,6 +2928,7 @@ fn draw_o_button<P: crate::pico8::Pico8>(p: &mut P, x: i32, y: i32, color: i32) 
 
 /// Cart `printc` with `align == 1`: centre on `x + 64`, minus half the string
 /// width. `outline` is the cart's `c2` argument, which is not always 1.
+#[no_panic]
 fn print_centered_outlined<P: crate::pico8::Pico8>(
     p: &mut P,
     text: &str,
@@ -2799,6 +2945,7 @@ fn print_centered_outlined<P: crate::pico8::Pico8>(
 /// Cart `printc(s, 126+max((timer-50)*4, 0), y, 7, 1, 2, 0, bgc, icon)`:
 /// right-aligned, slides in from the right edge, with a bordered background
 /// box and a leading icon sprite.
+#[no_panic]
 fn draw_banner<P: crate::pico8::Pico8>(
     p: &mut P,
     text: &str,
@@ -2818,6 +2965,7 @@ fn draw_banner<P: crate::pico8::Pico8>(
     p.print_outlined(text, x, y, 7, 1);
 }
 
+#[no_panic]
 fn print_num_outlined<P: crate::pico8::Pico8>(
     p: &mut P,
     value: usize,
@@ -2829,6 +2977,7 @@ fn print_num_outlined<P: crate::pico8::Pico8>(
     with_num_str(value, |text| p.print_outlined(text, x, y, color, outline));
 }
 
+#[no_panic]
 fn with_num_str(value: usize, mut f: impl FnMut(&str)) {
     let mut buf = [0u8; 10];
     let mut n = value;
@@ -2846,6 +2995,7 @@ fn with_num_str(value: usize, mut f: impl FnMut(&str)) {
     }
 }
 
+#[no_panic]
 fn print_num<P: crate::pico8::Pico8>(p: &mut P, value: usize, x: i32, y: i32, color: i32) {
     let mut buf = [0u8; 10];
     let mut n = value;
@@ -2865,6 +3015,7 @@ fn print_num<P: crate::pico8::Pico8>(p: &mut P, value: usize, x: i32, y: i32, co
 
 /// Draw sprite `n` at double size, emulating PICO-8's 64x64 screen mode for
 /// the pre-boss cutscene. `dx`/`dy` are already in doubled screen space.
+#[no_panic]
 fn blit2x<P: crate::pico8::Pico8>(p: &mut P, n: i32, dx: i32, dy: i32, flip_x: bool) {
     p.sspr(
         (n % 16) * 8,
@@ -2882,6 +3033,7 @@ fn blit2x<P: crate::pico8::Pico8>(p: &mut P, n: i32, dx: i32, dy: i32, flip_x: b
 
 /// Cart `px2int` ("kirisute"): the cell the object has settled into. PICO-8's
 /// `sgn(0)` is 1, so a zero component rounds the same way as a positive one.
+#[no_panic]
 fn settle_cell(local: i16, d: i8) -> i16 {
     if d < 0 {
         ceil_div8(local)
@@ -2891,6 +3043,7 @@ fn settle_cell(local: i16, d: i8) -> i16 {
 }
 
 /// Cart `px2intf` ("kiriage"): the cell the object's leading edge has reached.
+#[no_panic]
 fn lead_cell(local: i16, d: i8) -> i16 {
     if d < 0 {
         local.div_euclid(8)
@@ -2899,10 +3052,12 @@ fn lead_cell(local: i16, d: i8) -> i16 {
     }
 }
 
+#[no_panic]
 fn ceil_div8(value: i16) -> i16 {
     -((-value).div_euclid(8))
 }
 
+#[no_panic]
 fn dir_delta(direction: u8) -> (i8, i8) {
     match direction {
         1 => (0, -1),
@@ -2913,6 +3068,7 @@ fn dir_delta(direction: u8) -> (i8, i8) {
     }
 }
 
+#[no_panic]
 fn approach(value: i16, target: i16, step: i16) -> i16 {
     if value < target {
         (value + step).min(target)
@@ -2921,6 +3077,7 @@ fn approach(value: i16, target: i16, step: i16) -> i16 {
     }
 }
 
+#[no_panic]
 pub fn is_boss(level: usize) -> bool {
     level.is_multiple_of(10) || level == 31
 }
@@ -2929,10 +3086,12 @@ pub fn is_boss(level: usize) -> bool {
 /// 48..=63. The first four are produced by the shadow pass in `iceblock_reset`
 /// (50->34, 51->35, 58->42, 59->43); treating them as non-ice makes those
 /// blocks permanently unmeltable.
+#[no_panic]
 fn is_ice_tile(tile: u8) -> bool {
     data::fget(tile, 6)
 }
 
+#[no_panic]
 fn flag_to_iceblock(up: bool, right: bool, down: bool, left: bool) -> u8 {
     48 | u8::from(up) | (u8::from(right) << 1) | (u8::from(down) << 2) | (u8::from(left) << 3)
 }

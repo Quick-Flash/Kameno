@@ -7,6 +7,7 @@
 use crate::ardynia::entity::MIRROR_HORIZONTAL;
 use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::{Game, RoomType};
+use supren_no_panic::no_panic;
 
 /// A sword/boomerang/projectile hit flips the switch to "pressed"
 /// (reusing `mirror` as a boolean flag, matching `Game::setAllSwitches`/
@@ -24,6 +25,7 @@ use crate::ardynia::game::{Game, RoomType};
 /// single-array aliasing safely.
 ///
 /// ardynia:src/entities/switch.cpp:8 Switch::onCollide
+#[no_panic]
 pub fn on_collide(game: &mut Game, me_index: usize, other_kind: EntityType) -> EntityType {
     if game.entities[me_index].mirror == MIRROR_HORIZONTAL {
         return entity_types::UNSET;

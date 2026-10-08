@@ -10,6 +10,7 @@
 //! new room load would (not resuming mid-air) — see `CelesteGame::load_checkpoint`.
 
 use postcard::experimental::max_size::MaxSize;
+use supren_no_panic::no_panic;
 
 use super::FRUIT_COUNT;
 
@@ -33,11 +34,13 @@ pub struct CelesteCheckpoint {
 
 impl CelesteCheckpoint {
     /// Number of fruit collected — `got_fruit`'s popcount, for display.
+    #[no_panic]
     pub fn fruit_count(&self) -> u32 {
         self.got_fruit.count_ones()
     }
 
     /// 0-indexed room number (`0..30`), for display (rooms are shown 1-indexed).
+    #[no_panic]
     pub fn room_number(&self) -> i32 {
         self.room_x % 8 + self.room_y * 8
     }
@@ -52,18 +55,21 @@ pub struct CelesteSaveSlots {
 }
 
 impl CelesteSaveSlots {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             slots: [None; SAVE_SLOTS],
         }
     }
 
+    #[no_panic]
     pub fn any_saved(&self) -> bool {
         self.slots.iter().any(Option::is_some)
     }
 }
 
 impl Default for CelesteSaveSlots {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }

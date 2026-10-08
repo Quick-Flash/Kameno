@@ -12,12 +12,16 @@
 //! cells) so per-frame work stays O(1) as the snake grows. Snake runs
 //! single-buffered, so the persistent framebuffer makes the delta valid.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::text::{Alignment, Baseline, Text, renderer::TextRenderer};
+use embedded_graphics::text::Alignment;
+#[cfg(test)]
+use embedded_graphics::text::Text;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
@@ -74,6 +78,7 @@ const GAME_OVER_PANEL_MAX_COMMANDS: usize = 600;
 const GAME_OVER_LETTER_MAX_COMMANDS: usize = 110;
 
 #[inline]
+#[no_panic]
 fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
     target
         .window_rows()
@@ -81,10 +86,12 @@ fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
 }
 
 /// Board geometry for the current grid size.
+#[no_panic]
 fn geo(s: &Snake) -> (BoardGeometry, Rectangle) {
     BoardGeometry::framed(BOARD, s.width() as i32, s.height() as i32, BORDER)
 }
 
+#[no_panic]
 pub fn cell_row_band(s: &Snake, a: (i8, i8), b: (i8, i8)) -> (i32, i32) {
     let (g, _) = geo(s);
     let ay = g.cell_point(0, a.1 as i32).y;
@@ -93,6 +100,7 @@ pub fn cell_row_band(s: &Snake, a: (i8, i8), b: (i8, i8)) -> (i32, i32) {
 }
 
 /// The compact HUD line: SCORE left, LENGTH center, BEST right.
+#[no_panic]
 fn draw_hud<D>(target: &mut D, s: &Snake, best_score: u32)
 where
     D: RawPixelBytes,
@@ -103,10 +111,10 @@ where
         let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
         let y = HUD.top_left.y + 14;
         let mut txt: String<20> = String::new();
-        let _ = write!(txt, "SCORE {}", s.score);
+        txt.put("SCORE ").field(s.score);
         draw_text(sink, &txt, Point::new(6, y), bright, Alignment::Left);
         let mut txt: String<16> = String::new();
-        let _ = write!(txt, "LENGTH {}", s.len);
+        txt.put("LENGTH ").field(s.len);
         draw_text(
             sink,
             &txt,
@@ -115,7 +123,7 @@ where
             Alignment::Center,
         );
         let mut txt: String<20> = String::new();
-        let _ = write!(txt, "BEST {}", best_score.max(s.score));
+        txt.put("BEST ").field(best_score.max(s.score));
         draw_text(
             sink,
             &txt,
@@ -129,6 +137,7 @@ where
 /// Clears one grid cell back to the field background. Cells are drawn one
 /// pixel smaller than the pitch, so the 1px grid lines live in the gap and are
 /// left untouched — no grid restore needed.
+#[no_panic]
 fn clear_cell<D>(target: &mut D, g: &BoardGeometry, cell: (i8, i8))
 where
     D: RawPixelBytes,
@@ -153,6 +162,7 @@ where
 /// of "GAME"/"OVER" is its own call (see
 /// `theme::draw_snake_glyph`'s doc comment — a whole 4-letter word in
 /// rounded cells would be tens of KB batched together).
+#[no_panic]
 fn draw_game_over<D>(target: &mut D, s: &Snake, accent: Rgb565)
 where
     D: RawPixelBytes,
@@ -180,22 +190,30 @@ where
         },
     );
     let mut sc: String<20> = String::new();
-    let _ = write!(sc, "SCORE {}", s.score);
+    sc.put("SCORE ").field(s.score);
     let style = MultiMonoTextStyle::new(TITLE_FONT, TOKYO_FG);
     // Same center offset as embedded-graphics Text; drawing label returns
     // exact start of digits. Neither batch needs whole-line command storage.
-    let advance = style
-        .measure_string(&sc, Point::zero(), Baseline::Alphabetic)
-        .next_position;
+    let font = TITLE_FONT[0];
+    let advance = Point::new(
+        sc.len() as i32
+            * (i32::from(font.character_size.width) + i32::from(font.character_spacing)),
+        0,
+    );
     let origin = Point::new(px + panel_w as i32 / 2, py + 98) - (advance - Point::new(1, 0)) / 2;
-    let (label, digits) = sc.split_at(6);
+    let (label, digits) = sc.split_at_checked(6).unwrap_or((&sc, ""));
     let mut next = origin;
     render_via_commands::<_, GAME_OVER_PANEL_MAX_COMMANDS>(
         target,
         DISPLAY_WIDTH,
         DISPLAY_HEIGHT,
         |sink| {
-            next = Text::new(label, origin, style).draw(sink).unwrap();
+            draw_text(sink, label, origin, style, Alignment::Left);
+            next = origin
+                + Point::new(
+                    6 * (i32::from(font.character_size.width) + i32::from(font.character_spacing)),
+                    0,
+                );
         },
     );
     render_via_commands::<_, GAME_OVER_PANEL_MAX_COMMANDS>(
@@ -203,7 +221,7 @@ where
         DISPLAY_WIDTH,
         DISPLAY_HEIGHT,
         |sink| {
-            Text::new(digits, next, style).draw(sink).ok();
+            draw_text(sink, digits, next, style, Alignment::Left);
         },
     );
 
@@ -227,6 +245,7 @@ where
 
 /// Full page draw — the whole board and every segment. Used on page entry and
 /// on a fresh game (see [`render_step`] for the per-frame delta path).
+#[no_panic]
 pub fn render<D>(target: &mut D, s: &Snake, best_score: u32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
@@ -303,6 +322,7 @@ where
 /// vacated tail (if the snake didn't grow), redraw the previous head as a
 /// plain body cell (dropping its eyes), draw the new head, refresh the apple,
 /// and the HUD. O(1) regardless of length.
+#[no_panic]
 pub fn render_step<D>(target: &mut D, s: &Snake, cleared: Option<(i8, i8)>, best: u32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
@@ -352,6 +372,7 @@ where
 #[cfg(test)]
 mod snake_command_pipeline_tests {
     use core::convert::Infallible;
+    use core::fmt::Write;
 
     use embedded_graphics::Pixel;
     use embedded_graphics::geometry::OriginDimensions;

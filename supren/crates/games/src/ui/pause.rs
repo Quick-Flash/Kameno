@@ -11,6 +11,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use crate::Color;
@@ -30,6 +31,7 @@ const ITEMS: [(&str, Color); ITEM_COUNT] = [
     ("QUIT", Color::Red),
 ];
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 92 + i as i32 * 40), Size::new(200, 30))
 }
@@ -44,6 +46,7 @@ pub enum PauseAction {
 
 /// Navigate first, then activate selected row. Confirm wins over simultaneous
 /// Back, matching existing sessions; Back alone resumes from any row.
+#[no_panic]
 pub fn handle_input(c: &GameControls, nav: &mut MenuNav) -> Option<PauseAction> {
     nav.step(c, ITEM_COUNT);
     if c.confirm_pressed() {
@@ -55,6 +58,7 @@ pub fn handle_input(c: &GameControls, nav: &mut MenuNav) -> Option<PauseAction> 
     }
 }
 
+#[no_panic]
 fn selected_action(selected: usize) -> PauseAction {
     match selected {
         0 => PauseAction::Resume,
@@ -69,6 +73,7 @@ fn selected_action(selected: usize) -> PauseAction {
 ///
 /// If `activate` is true, the currently-selected item is returned as a
 /// `PauseAction`.
+#[no_panic]
 pub fn render<D>(
     target: &mut D,
     title_color: Rgb565,

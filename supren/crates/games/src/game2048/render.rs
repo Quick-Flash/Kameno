@@ -5,7 +5,9 @@
 //! 2048 gameplay — a 4×4 board of rounded numbered tiles under a compact HUD.
 //! Its own look: warm value-graded tiles, no tetris blocks or snake cells.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Game2048;
@@ -54,6 +56,7 @@ const BOARD_BG_MAX_COMMANDS: usize = 10;
 const TILE_MAX_COMMANDS: usize = 260;
 const GAME_OVER_MAX_COMMANDS: usize = 600;
 
+#[no_panic]
 pub fn render<D>(target: &mut D, g: &Game2048, best_score: u32)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,
@@ -63,7 +66,7 @@ where
         HUD.into_styled(fill(TOKYO_BG)).draw(sink).ok();
         let y = HUD.top_left.y + 14;
         let mut txt: String<20> = String::new();
-        let _ = write!(txt, "SCORE {}", g.score);
+        txt.put("SCORE ").field(g.score);
         draw_text(
             sink,
             &txt,
@@ -72,7 +75,7 @@ where
             Alignment::Left,
         );
         let mut txt: String<20> = String::new();
-        let _ = write!(txt, "BEST {}", best_score.max(g.score));
+        txt.put("BEST ").field(best_score.max(g.score));
         draw_text(
             sink,
             &txt,
@@ -146,7 +149,7 @@ where
             DISPLAY_HEIGHT,
             |sink| {
                 let mut sc: String<20> = String::new();
-                let _ = write!(sc, "SCORE {}", g.score);
+                sc.put("SCORE ").field(g.score);
                 draw_text(
                     sink,
                     &sc,
@@ -167,6 +170,7 @@ where
 /// Same digit tiles as `theme::draw_2048_title`, one `render_via_commands`
 /// call per tile instead of drawing the whole 4-digit logo directly —
 /// see this module's own `TILE_MAX_COMMANDS` doc comment.
+#[no_panic]
 fn draw_2048_title_via_commands<D>(target: &mut D, center_x: i32, top_y: i32, tile: i32)
 where
     D: RawPixelBytes,
@@ -188,6 +192,7 @@ where
 #[cfg(test)]
 mod game2048_command_pipeline_tests {
     use core::convert::Infallible;
+    use core::fmt::Write;
 
     use embedded_graphics::Pixel;
     use embedded_graphics::geometry::OriginDimensions;

@@ -9,6 +9,7 @@ use crate::input::GameControls;
 use crate::input::{ButtonAction, EncoderAction};
 use crate::plugin::{CoreGame, GameRequest, SessionContext};
 use crate::scores::ScoreEntry;
+use supren_no_panic::no_panic;
 
 use super::{Action, BlockDude};
 
@@ -22,10 +23,12 @@ impl CoreGame for BlockDude {
     const ID: GameId = GameId::BlockDude;
     type Options = BlockDudeOptions;
 
+    #[no_panic]
     fn new_session(_ctx: SessionContext, opts: &BlockDudeOptions) -> Self {
         BlockDude::new(opts.level)
     }
 
+    #[no_panic]
     fn handle_input(&mut self, c: &GameControls) -> (bool, GameRequest) {
         // Won-state: any button advances to the next level, or (none left)
         // asks the framework to return to this game's start menu. Progress
@@ -73,18 +76,22 @@ impl CoreGame for BlockDude {
         (self.input(action), GameRequest::None)
     }
 
+    #[no_panic]
     fn tick(&mut self, _now_ms: u64) -> (bool, GameRequest) {
         (false, GameRequest::None)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     fn visual_key(&self, _now_ms: u64) -> u64 {
         self.stamp() as u64 | (1 << 59)
     }
 
+    #[no_panic]
     fn take_game_over_score(&mut self) -> Option<ScoreEntry> {
         None
     }

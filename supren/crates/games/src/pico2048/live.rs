@@ -10,6 +10,7 @@ use crate::input::GameControls;
 use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 use crate::plugin::GameAudioEvent;
 use crate::scores::{HighScores, ScoreEntry};
+use supren_no_panic::no_panic;
 
 use super::game::Pico2048Game;
 use super::settings::Pico2048Settings;
@@ -33,6 +34,7 @@ pub struct Pico2048Live {
 }
 
 impl Pico2048Live {
+    #[no_panic]
     pub fn new(high_score: u32, seed: u64, settings: Pico2048Settings) -> Self {
         Self {
             game: Pico2048Game::new(seed, high_score),
@@ -53,10 +55,12 @@ impl Pico2048Live {
         }
     }
 
+    #[no_panic]
     fn controls_to_bits(c: &GameControls) -> u8 {
         c.raw.pico8_bits() & !(1 << 4)
     }
 
+    #[no_panic]
     pub fn handle_input(
         &mut self,
         c: &GameControls,
@@ -117,6 +121,7 @@ impl Pico2048Live {
         }
     }
 
+    #[no_panic]
     fn handle_initials(
         &mut self,
         c: &GameControls,
@@ -132,6 +137,7 @@ impl Pico2048Live {
         }
     }
 
+    #[no_panic]
     pub fn tick(
         &mut self,
         now_ms: u64,
@@ -176,14 +182,17 @@ impl Pico2048Live {
         HostRequest::None
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         self.game.game_over
     }
 
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         true
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         if let Some(track) = self.pending_music.take() {
             return Some(GameAudioEvent::Pico2048Music(track));
@@ -196,6 +205,7 @@ impl Pico2048Live {
         None
     }
 
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         self.game.clock as u64
             | ((self.game.state as u64) << 32)
@@ -205,6 +215,7 @@ impl Pico2048Live {
             | ((self.initials_entry.is_some() as u64) << 36)
     }
 
+    #[no_panic]
     pub fn draw(&mut self, target: ScreenTarget<'_>, scores: &HighScores) {
         let mut screen =
             Pico8Screen::with_target(&mut self.pico8, target).with_gfx(super::data::GFX_DATA);
@@ -250,6 +261,7 @@ impl crate::plugin::GamePlugin for Pico2048Live {
     type Scores = crate::scores::HighScores;
     type Save = ();
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -258,6 +270,7 @@ impl crate::plugin::GamePlugin for Pico2048Live {
         Pico2048Live::new(high_score, ctx.seed, data.options.val)
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -285,6 +298,7 @@ impl crate::plugin::GamePlugin for Pico2048Live {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -307,22 +321,27 @@ impl crate::plugin::GamePlugin for Pico2048Live {
         }
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         Pico2048Live::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         Pico2048Live::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.clock
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         Pico2048Live::take_audio_event(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -333,6 +352,7 @@ impl crate::plugin::GamePlugin for Pico2048Live {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

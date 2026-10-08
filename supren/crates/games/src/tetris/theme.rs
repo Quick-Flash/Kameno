@@ -10,12 +10,14 @@
 use crate::Color;
 use embedded_graphics::prelude::*;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use supren_no_panic::no_panic;
 
 use crate::ui::game_theme::{COLOR_CYCLE, DECOR_BLOCK, draw_block};
 
 /// Recolors a piece for the current level: the whole palette rotates one step
 /// per level (NES-style), so every level looks distinct while the seven
 /// pieces stay distinguishable from each other.
+#[no_panic]
 pub fn level_variant(c: Color, level: u32) -> Color {
     let idx = COLOR_CYCLE.iter().position(|&p| p == c).unwrap_or(0);
     COLOR_CYCLE[(idx + level as usize) % COLOR_CYCLE.len()]
@@ -67,6 +69,7 @@ const STACK: &[(i8, i8, Color)] = &[
 ];
 
 /// Draws the decorative tetromino stack with its top-left at `top_left`.
+#[no_panic]
 pub fn draw_stack<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,

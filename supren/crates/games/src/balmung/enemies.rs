@@ -20,6 +20,7 @@
 //! branches on it there — see `sentinel_update`).
 
 use core::f32::consts::PI;
+use supren_no_panic::no_panic;
 
 use crate::rng::XorShift64;
 
@@ -34,6 +35,7 @@ use super::util;
 
 /// balmung.lua:1316-1328 `Imp(x,y)`'s own-field setup (base `Mob(x,y)`
 /// itself is `Mob::new`).
+#[no_panic]
 pub fn imp_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     let mut m = Mob::new(MobKind::Imp, x, y);
     m.health = 24;
@@ -48,6 +50,7 @@ pub fn imp_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
 }
 
 /// balmung.lua:1407-1416 `DireImp(x,y)` — `Imp(x,y)` with tougher stats.
+#[no_panic]
 pub fn dire_imp_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     let mut m = imp_new(x, y, rng);
     m.kind = MobKind::DireImp;
@@ -64,6 +67,7 @@ pub fn dire_imp_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
 /// melee `Projectile` the caller should add to the projectile list, if
 /// this update fired one.
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 pub fn imp_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -118,7 +122,7 @@ pub fn imp_update(
                 m.state = STATE_WALK;
                 m.state_timer = rng.range_inclusive(60, 120);
                 m.stun = 20;
-                let dir = m.dir as usize;
+                let dir = m.dir as usize & 7;
                 let mut attack = projectile_dir(
                     m.x + 2.0 * util::COS[dir],
                     m.y + 2.0 * util::SIN[dir],
@@ -138,10 +142,11 @@ pub fn imp_update(
 
 /// balmung.lua:1388-1403 `Imp.Draw` (shared by `DireImp` — only `sp`
 /// differs, already baked into the constructor).
+#[no_panic]
 pub fn imp_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     cam.sprc(tic, 321, m.x - 4.0, m.y - 3.0, 0, 1, 0, 0, 1, 1); // ground shadow
     if m.health > 0 {
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -162,6 +167,7 @@ pub fn imp_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
 // ── Mino / DireMino ──────────────────────────────────────────────────
 
 /// balmung.lua:1418-1430 `Mino(x,y)`'s own-field setup.
+#[no_panic]
 pub fn mino_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     let mut m = Mob::new(MobKind::Mino, x, y);
     m.health = 40;
@@ -176,6 +182,7 @@ pub fn mino_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
 }
 
 /// balmung.lua:1506-1514 `DireMino(x,y)` — `Mino(x,y)` with tougher stats.
+#[no_panic]
 pub fn dire_mino_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     let mut m = mino_new(x, y, rng);
     m.kind = MobKind::DireMino;
@@ -189,6 +196,7 @@ pub fn dire_mino_new(x: f32, y: f32, rng: &mut XorShift64) -> Mob {
 }
 
 /// balmung.lua:1431-1485 `Mino.Update` (shared by `DireMino`).
+#[no_panic]
 pub fn mino_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -256,10 +264,11 @@ pub fn mino_update(
 }
 
 /// balmung.lua:1486-1502 `Mino.Draw` (shared by `DireMino`).
+#[no_panic]
 pub fn mino_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     cam.sprc(tic, 321, m.x - 4.0, m.y - 3.0, 0, 1, 0, 0, 1, 1); // ground shadow
     if m.health > 0 {
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0
@@ -282,6 +291,7 @@ pub fn mino_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
 
 /// balmung.lua:1516-1526 `Blast(x,y)` — a stationary, unblockable
 /// impact `Projectile` `LineBlast`/`LineBlast2` spawn along their line.
+#[no_panic]
 pub fn blast_new(x: f32, y: f32) -> Projectile {
     let mut p = Projectile::new(x, y, 0.0, 0.0);
     p.kind = ProjectileKind::Blast;
@@ -293,12 +303,14 @@ pub fn blast_new(x: f32, y: f32) -> Projectile {
 }
 
 /// balmung.lua:1522-1524 `Blast.Draw`.
+#[no_panic]
 pub fn blast_draw(p: &Projectile, tic: &mut impl Tic80, cam: &Camera) {
     let sprite = 296 - p.life / 6;
     cam.sprc(tic, sprite, p.x - 4.0, p.y - 12.0, 0, 1, 0, 0, 1, 2);
 }
 
 /// balmung.lua:1528-1547 `LineBlast(x1,y1,dx,dy,dmg,freq)`.
+#[no_panic]
 pub fn line_blast_new(x1: f32, y1: f32, dx: f32, dy: f32, dmg: i32, freq: i32) -> Effect {
     let mut e = Effect::new(EffectKind::LineBlast, x1, y1, 80);
     e.dx = dx;
@@ -312,6 +324,7 @@ pub fn line_blast_new(x1: f32, y1: f32, dx: f32, dy: f32, dmg: i32, freq: i32) -
 /// warning line. The `Blast`-spawning half is [`line_blast_update`],
 /// called once per frame from `GameSession::update_effects`. See
 /// `curse_draw`'s doc comment (`effect.rs`) for why this split exists.
+#[no_panic]
 pub fn line_blast_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     let d = util::clamp(1.0 - e.life as f32 / 50.0, 0.0, 1.0);
     let d2 = util::clamp(4.0 - e.life as f32 / 20.0, 0.0, 1.0);
@@ -331,6 +344,7 @@ pub fn line_blast_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
 /// hoisted out so it only ever fires once per frame. `tic` is only for
 /// `sfx` (a no-op in this project, kept for structural fidelity — see
 /// `line_blast_draw`'s own former body).
+#[no_panic]
 pub fn line_blast_update(e: &Effect, tic: &mut impl Tic80) -> Option<Projectile> {
     let d = util::clamp(1.0 - e.life as f32 / 50.0, 0.0, 1.0);
     if e.life < 50 && e.freq > 0 && e.life % e.freq == 1 {
@@ -345,6 +359,7 @@ pub fn line_blast_update(e: &Effect, tic: &mut impl Tic80) -> Option<Projectile>
 /// balmung.lua:1549-1569 `LineBlast2(x1,y1,dx,dy,dmg)` — `Sentinel`'s
 /// `dire` variant: no repeated ticking, one straight volley of `Blast`s
 /// along the whole line the instant the warning ends.
+#[no_panic]
 pub fn line_blast2_new(x1: f32, y1: f32, dx: f32, dy: f32, dmg: i32) -> Effect {
     let mut e = Effect::new(EffectKind::LineBlast2, x1, y1, 55);
     e.dx = dx;
@@ -357,6 +372,7 @@ pub fn line_blast2_new(x1: f32, y1: f32, dx: f32, dy: f32, dmg: i32) -> Effect {
 /// warning line. The spawn half is [`line_blast2_update`], called once
 /// per frame from `GameSession::update_effects`. See `curse_draw`'s doc
 /// comment (`effect.rs`) for why this split exists.
+#[no_panic]
 pub fn line_blast2_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
     if (e.life / 2) % 2 == 1 {
         tic.line(
@@ -375,6 +391,7 @@ pub fn line_blast2_draw(e: &Effect, tic: &mut impl Tic80, cam: &Camera) {
 /// at most one `Option`), a single `dire` Sentinel volley can spawn
 /// several at once, so this needs a callback instead. Hoisted out so
 /// it only ever fires once per frame.
+#[no_panic]
 pub fn line_blast2_update(e: &Effect, tic: &mut impl Tic80, mut spawn: impl FnMut(Projectile)) {
     if e.life == 1 {
         tic.sfx(10);
@@ -395,6 +412,7 @@ pub fn line_blast2_update(e: &Effect, tic: &mut impl Tic80, mut spawn: impl FnMu
 // ── Sentinel / DireSentinel ──────────────────────────────────────────
 
 /// balmung.lua:1571-1581 `Sentinel(x,y)`'s own-field setup.
+#[no_panic]
 pub fn sentinel_new(x: f32, y: f32) -> Mob {
     let mut m = Mob::new(MobKind::Sentinel, x, y);
     m.health = 80;
@@ -411,6 +429,7 @@ pub fn sentinel_new(x: f32, y: f32) -> Mob {
 /// balmung.lua:1658-1664 `DireSentinel(x,y)` — `Sentinel(x,y)` with
 /// tougher stats, and `dire=true` (which `sentinel_update` itself
 /// branches on to fire `LineBlast2` instead of `LineBlast`).
+#[no_panic]
 pub fn dire_sentinel_new(x: f32, y: f32) -> Mob {
     let mut m = sentinel_new(x, y);
     m.kind = MobKind::DireSentinel;
@@ -423,6 +442,7 @@ pub fn dire_sentinel_new(x: f32, y: f32) -> Mob {
 /// balmung.lua:1582-1628 `Sentinel.Update` (shared by `DireSentinel`).
 /// Returns the `LineBlast`/`LineBlast2` effect to add to the effect
 /// list, if this update started an attack windup.
+#[no_panic]
 pub fn sentinel_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -479,11 +499,12 @@ pub fn sentinel_update(
 }
 
 /// balmung.lua:1629-1654 `Sentinel.Draw` (shared by `DireSentinel`).
+#[no_panic]
 pub fn sentinel_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64) {
     let sp = if m.dire { 416 } else { 368 };
     cam.sprc(tic, 321, m.x - 4.0, m.y - 3.0, 0, 1, 0, 0, 1, 1); // ground shadow
     if m.health > 0 {
-        let flip = if util::COS[m.dir as usize] < 0.0 {
+        let flip = if util::COS[m.dir as usize & 7] < 0.0 {
             1
         } else {
             0

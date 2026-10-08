@@ -7,7 +7,8 @@
 //! regular menu widgets — Celeste Classic and Celeste Classic 2 both use
 //! this verbatim (same layout, same three items).
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
 
 use heapless::String;
 
@@ -18,6 +19,7 @@ use super::renderer::Pico8Screen;
 /// PICO-8 font/palette. The caller draws the current game frame first and
 /// this only paints the box on top — no full-canvas clear — so the room
 /// stays visible around it.
+#[no_panic]
 pub fn render_pause_overlay(screen: &mut Pico8Screen<'_>, selected: usize) {
     const ITEMS: [&str; 3] = ["RESUME", "SAVE", "QUIT"];
     const X0: i32 = 20;
@@ -40,7 +42,7 @@ pub fn render_pause_overlay(screen: &mut Pico8Screen<'_>, selected: usize) {
         let color = if i == selected { 7 } else { 6 };
         let prefix = if i == selected { "> " } else { "  " };
         let mut line: String<12> = String::new();
-        let _ = write!(line, "{prefix}{label}");
+        line.field(prefix).field(label);
         screen.print(&line, 64 - (line.len() as i32) * 2, y, color);
     }
 }

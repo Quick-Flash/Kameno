@@ -28,6 +28,7 @@ use super::state::ArdyniaSaveData;
 use crate::host::{HostRequest, UpdateOutput};
 use crate::input::ButtonAction;
 use crate::input::GameControls;
+use supren_no_panic::no_panic;
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -111,6 +112,7 @@ pub struct ArdyniaLive {
 }
 
 impl ArdyniaLive {
+    #[no_panic]
     pub fn new(save: &ArdyniaSaveData, seed: u64) -> Self {
         let game = Game {
             rng: crate::rng::XorShift64::new(seed),
@@ -144,6 +146,7 @@ impl ArdyniaLive {
     /// Drains the pending save (if the save data was mutated since the
     /// last drain). Returns the current save data for the host to
     /// persist to flash.
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<ArdyniaSaveData> {
         if self.save_dirty {
             self.save_dirty = false;
@@ -153,14 +156,17 @@ impl ArdyniaLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         self.tick_count
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         if c.cancel_pressed() {
             return UpdateOutput {
@@ -179,10 +185,12 @@ impl ArdyniaLive {
     }
 
     /// Monotonic frame counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.tick_count as u32
     }
 
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         // Fixed 60 Hz simulation rate, independent of display refresh.
         const FRAME_MS: u64 = 16; // ~60 Hz
@@ -198,6 +206,7 @@ impl ArdyniaLive {
     }
 
     /// Runs exactly one simulation frame.
+    #[no_panic]
     fn advance_one_frame(&mut self) {
         // Apply deferred room swap from the previous frame's state
         // transition — deferred so both double-buffer draws see the
@@ -253,24 +262,28 @@ impl ArdyniaLive {
     // ── Push / pop ───────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:79 Game::push
+    #[no_panic]
     fn push(&mut self, new_state: SessionState) {
         self.pending_state = Some(new_state);
     }
 
     /// ardynia:src/game.cpp:87 Game::pop
+    #[no_panic]
     fn pop(&mut self) {
         self.pending_state = Some(self.prev_state);
     }
 
     // ── Map helpers ──────────────────────────────────────────────────
 
+    #[no_panic]
     fn entity_def_for_room(&self, rx: u8, ry: u8) -> &'static [u8] {
         match self.map_kind {
-            MapKind::Overworld => overworld_data::OVERWORLD_ENTITY_DEFS[ry as usize][rx as usize],
-            MapKind::Dungeons => dungeons_data::DUNGEONS_ENTITY_DEFS[ry as usize][rx as usize],
+            MapKind::Overworld => room_defs(&overworld_data::OVERWORLD_ENTITY_DEFS, rx, ry),
+            MapKind::Dungeons => room_defs(&dungeons_data::DUNGEONS_ENTITY_DEFS, rx, ry),
         }
     }
 
+    #[no_panic]
     fn door_defs(&self) -> &'static [u8] {
         match self.map_kind {
             MapKind::Overworld => &overworld_data::OVERWORLD_TELEPORTERS,
@@ -281,6 +294,7 @@ impl ArdyniaLive {
     // ── loadSave ─────────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:39 Game::loadSave
+    #[no_panic]
     fn load_save(&mut self, straight_to_play: bool) {
         // State::load() — in the original, this reads from EEPROM.
         // In this port, save data is loaded externally and passed in.
@@ -330,6 +344,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/game.cpp:479 Game::updateTitle
     #[inline(never)]
+    #[no_panic]
     fn update_title(&mut self, c: &GameControls) {
         if c.a == ButtonAction::Pressed {
             if self.title_row == PLAY_GAME {
@@ -358,6 +373,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/game.cpp:520 Game::updatePlay
     #[inline(never)]
+    #[no_panic]
     fn update_play(&mut self, c: &GameControls) {
         // Final-boss congratulation toast — set every frame so the
         // toast never disappears once the boss is defeated.
@@ -458,6 +474,7 @@ impl ArdyniaLive {
     /// in rooms with clear conditions (SLAM_SHUT, LAST_ENEMY_HAS_*).
     ///
     /// ardynia:src/game.cpp:589-610
+    #[no_panic]
     fn check_room_clear_conditions(&mut self) {
         if self.game.room_type <= RoomType::Normal
             || self.game.room_type >= RoomType::ThreeSwitchesOneBoomerang
@@ -495,9 +512,10 @@ impl ArdyniaLive {
     // ── goToNextRoom ─────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:283 Game::goToNextRoom
+    #[no_panic]
     fn go_to_next_room(&mut self, px: i16, py: i8) {
-        let map_width = self.game.tile_room.map[2];
-        let map_height = self.game.tile_room.map[3];
+        let map_width = self.game.tile_room.map_byte(2);
+        let map_height = self.game.tile_room.map_byte(3);
 
         if px < 0 {
             if self.game.tile_room.x == 0 {
@@ -554,6 +572,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/game.cpp:689 Game::updateRoomTransition
     #[inline(never)]
+    #[no_panic]
     fn update_room_transition(&mut self) {
         self.game.room_transition_count -= ROOM_TRANSITION_VELOCITY;
 
@@ -625,6 +644,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/game.cpp:112 Game::updateTeleportTransition
     #[inline(never)]
+    #[no_panic]
     fn update_teleport_transition(&mut self) {
         self.game.teleport_transition_count -= 1;
 
@@ -699,6 +719,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/game.cpp:668 Game::updateMenu
     #[inline(never)]
+    #[no_panic]
     fn update_menu(&mut self, c: &GameControls) {
         // InGameMenu::update — navigate rows.
         let max_rows = self.save.num_acquired_items.max(0) as u8;
@@ -720,6 +741,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/game.cpp:92 Game::updateGameOver
     #[inline(never)]
+    #[no_panic]
     fn update_game_over(&mut self, c: &GameControls) {
         if c.menu_previous() {
             self.title_row = 0;
@@ -735,6 +757,7 @@ impl ArdyniaLive {
     // ── Room lighting ────────────────────────────────────────────────
 
     /// ardynia:src/game.cpp:613 Game::roomIsLit
+    #[no_panic]
     pub fn room_is_lit(&self) -> bool {
         if self.save.current_dungeon != 3 {
             return true;
@@ -757,6 +780,7 @@ impl ArdyniaLive {
     /// state's renderer, then reset translate.
     ///
     /// ardynia:src/game.cpp:787 Game::render
+    #[no_panic]
     pub fn draw(&mut self) {
         self.renderer.clear();
 
@@ -781,6 +805,7 @@ impl ArdyniaLive {
     /// Decrement `death_count` and `took_damage_count` exactly as the
     /// original's `Entity::render()` does — called once per entity per
     /// rendered frame, right before the draw logic reads them.
+    #[no_panic]
     fn tick_render_counters(e: &mut super::entity::Entity) {
         if e.death_count > 0 {
             e.death_count -= 1;
@@ -792,6 +817,7 @@ impl ArdyniaLive {
 
     /// ardynia:src/entity.cpp:93 Entity::render
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn render_entity(
         &mut self,
         kind: EntityType,
@@ -857,6 +883,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/entities/player.cpp:87 Player::render
+    #[no_panic]
     fn render_player(&mut self) {
         use super::entity::{Direction, MIRROR_HORIZONTAL};
         use super::render::DrawMode;
@@ -873,7 +900,10 @@ impl ArdyniaLive {
 
         if p.receive_item_count > 0 {
             sprite_index = 2;
-            let item_bmp = SECONDARY_ITEM_SPRITES[p.received_item as usize];
+            let item_bmp = SECONDARY_ITEM_SPRITES
+                .get(p.received_item as usize)
+                .copied()
+                .unwrap_or_default();
             let dm: DrawMode = if self.save.is_in_dungeon() {
                 DrawMode::Invert
             } else {
@@ -935,6 +965,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/tileRoom.cpp:69 TileRoom::renderRoom
+    #[no_panic]
     fn render_room(&mut self, offset: usize) {
         use super::map::{
             TILE_SIZE, TILES_PER_ROOM, TILES_PER_ROW, TileRenderOp, resolve_tile_render,
@@ -948,7 +979,13 @@ impl ArdyniaLive {
         for ti in 0..TILES_PER_ROOM {
             let tx = (ti % TILES_PER_ROW as usize) as u8;
             let ty = (ti / TILES_PER_ROW as usize) as u8;
-            let tile_id = self.game.tile_room.rooms[offset + ti];
+            let tile_id = self
+                .game
+                .tile_room
+                .rooms
+                .get(offset + ti)
+                .copied()
+                .unwrap_or(super::map::TileDef::Blank);
             seed = seed.wrapping_add(tile_id as u8 + 1);
 
             match resolve_tile_render(tile_id, seed, is_in_dungeon) {
@@ -986,6 +1023,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/hud.cpp:37 Hud::render
+    #[no_panic]
     fn render_hud(&mut self) {
         use super::render::DrawMode;
         use super::sprites::*;
@@ -1053,6 +1091,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/hud.cpp:25 Hud::drawItemCount
+    #[no_panic]
     fn draw_item_count(r: &mut Renderer, bmp: &[u8], mut x: i16, mut y: i16, count: u8) {
         use super::render::DrawMode;
         for i in 0..count {
@@ -1066,6 +1105,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:905 Game::drawToast
+    #[no_panic]
     fn draw_toast(&mut self) {
         let w = super::entity::WIDTH as u8 - 16;
         self.renderer.fill_rect(0, 0, w, 6, 0);
@@ -1073,6 +1113,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/map.cpp:11 Map::render — minimap for the menu screen.
+    #[no_panic]
     fn render_minimap(&mut self) {
         use super::render::DrawMode;
         use super::sprites::SQUARE_ICON_TILES;
@@ -1084,7 +1125,7 @@ impl ArdyniaLive {
 
         self.renderer.draw_string(0, 2, &super::strings::MAP_STRING);
 
-        let mw = self.game.map_width_in_rooms;
+        let mw = self.game.map_width_in_rooms.max(1);
         for room_index in 0..64u8 {
             let ry = room_index / mw;
             let rx = room_index % mw;
@@ -1120,6 +1161,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:634 Game::renderPlay
+    #[no_panic]
     fn render_play(&mut self) {
         let lit = self.room_is_lit();
         let frame = self.frame;
@@ -1216,6 +1258,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:504 Game::renderTitle
+    #[no_panic]
     fn render_title(&mut self) {
         use super::render::DrawMode;
         use super::sprites::*;
@@ -1258,6 +1301,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:102 Game::renderGameOver
+    #[no_panic]
     fn render_game_over(&mut self) {
         use super::entity::{HEIGHT, WIDTH};
         use super::render::DrawMode;
@@ -1280,6 +1324,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:680 Game::renderMenu — in-game equip menu.
+    #[no_panic]
     fn render_menu(&mut self) {
         use super::entity::WIDTH;
         use super::render::DrawMode;
@@ -1341,6 +1386,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:727 Game::renderRoomTransition
+    #[no_panic]
     fn render_room_transition(&mut self) {
         use super::entity::WIDTH;
 
@@ -1426,6 +1472,7 @@ impl ArdyniaLive {
     }
 
     /// ardynia:src/game.cpp:157 Game::renderTeleportTransition
+    #[no_panic]
     fn render_teleport_transition(&mut self) {
         self.render_play();
 
@@ -1446,6 +1493,19 @@ impl ArdyniaLive {
         self.renderer
             .fill_rect(rect_x as i16, rect_y as i16, rect_w, rect_h, 0);
     }
+}
+
+/// `defs[ry][rx]`, or no entities outside the table.
+#[no_panic]
+fn room_defs<const W: usize, const H: usize>(
+    defs: &[[&'static [u8]; W]; H],
+    rx: u8,
+    ry: u8,
+) -> &'static [u8] {
+    defs.get(ry as usize)
+        .and_then(|row| row.get(rx as usize))
+        .copied()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1710,6 +1770,7 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
     type Scores = ();
     type Save = ArdyniaSaveData;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -1717,6 +1778,7 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
         ArdyniaLive::new(&data.save, ctx.now_ms)
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -1734,6 +1796,7 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -1750,22 +1813,27 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<crate::plugin::GameAudioEvent> {
         self.game.player.audio.take_event()
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         ArdyniaLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         ArdyniaLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         ArdyniaLive::stamp(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = super::render::fit_geometry(display_w, display_h);
         Some((
@@ -1776,12 +1844,14 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
 
     /// Renders the scene into the internal mono framebuffer once per frame;
     /// the per-strip `draw_raw` only blits out of it.
+    #[no_panic]
     fn prepare_draw(&mut self) {
         ArdyniaLive::draw(self);
     }
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         mut buf: crate::plugin::StripBuf<'_>,
@@ -1789,9 +1859,8 @@ impl crate::plugin::GamePlugin for ArdyniaLive {
     ) -> bool {
         let geo = super::render::fit_geometry(buf.display_w, buf.display_h);
         buf.letterbox(geo.origin_x, geo.origin_y, geo.scaled_w, geo.scaled_h);
-        self.renderer.blit_to_rgb565(
-            buf.dst,
-            buf.stride_px,
+        self.renderer.blit_to_rows(
+            buf.rows,
             geo.blit_origin_x,
             geo.origin_y - buf.window_y0,
             geo.scale,

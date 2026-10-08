@@ -27,11 +27,13 @@
 use super::camera::Camera;
 use super::mob::{Mob, MobKind};
 use super::tic80::Tic80;
+use supren_no_panic::no_panic;
 
 /// balmung.lua:2398-2408's own-field setup shared by every NPC.
 /// `sprite<160` NPCs (portraits/gravestones/journals) start
 /// `over=true` (no "!" indicator, since they only ever show one static
 /// inspection, not evolving dialog) — matches `s.over=sp<160`.
+#[no_panic]
 fn npc_new(
     tile_id: u8,
     sprite: i32,
@@ -57,10 +59,11 @@ fn npc_new(
 /// s.name)`'s two content arguments (the color argument, always `15`,
 /// isn't part of the return value — every dialog call site in this
 /// project uses the same fixed color).
+#[no_panic]
 pub fn npc_on_interact(m: &mut Mob) -> (&'static [&'static str], &'static str) {
     let pages = m.npc_dialog.unwrap_or(&[]);
     let len = pages.len() as i32;
-    if len == 0 {
+    if len <= 0 {
         return (&[], m.name);
     }
     if m.loop_dialog {
@@ -71,10 +74,14 @@ pub fn npc_on_interact(m: &mut Mob) -> (&'static [&'static str], &'static str) {
     if m.dpos == len {
         m.over = true;
     }
-    (pages[(m.dpos - 1) as usize], m.name)
+    (
+        pages.get((m.dpos - 1) as usize).copied().unwrap_or(&[]),
+        m.name,
+    )
 }
 
 /// balmung.lua:2420-2430 `NPC.Draw`.
+#[no_panic]
 pub fn npc_draw(m: &mut Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64, player_x: f32) {
     if frame % 30 == 1 && m.sp >= 160 {
         m.npc_flip = if player_x < m.x { 1 } else { 0 };
@@ -102,6 +109,7 @@ pub fn npc_draw(m: &mut Mob, tic: &mut impl Tic80, cam: &Camera, frame: u64, pla
 /// (checking 157 alone, without 159 and 158 already true, has no
 /// effect) — preserved here as genuine nested `if`s, not flattened,
 /// since flattening would change which combination wins.
+#[no_panic]
 pub fn andrea_161_new(
     has_key_157: bool,
     has_key_158: bool,
@@ -171,6 +179,7 @@ const ANDREA_163_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2465-2475 `spawntiles[163]`.
+#[no_panic]
 pub fn andrea_163_new(x: f32, y: f32) -> Mob {
     npc_new(163, 161, ANDREA_163_DIALOG, true, "Andrea", x, y)
 }
@@ -189,6 +198,7 @@ const JOSIAH_165_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2477-2484 `spawntiles[165]`.
+#[no_panic]
 pub fn josiah_165_new(x: f32, y: f32) -> Mob {
     npc_new(165, 162, JOSIAH_165_DIALOG, false, "Josiah", x, y)
 }
@@ -199,6 +209,7 @@ const ERIL_166_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2486-2490 `spawntiles[166]`.
+#[no_panic]
 pub fn eril_166_new(x: f32, y: f32) -> Mob {
     npc_new(166, 166, ERIL_166_DIALOG, true, "Eril", x, y)
 }
@@ -217,6 +228,7 @@ const ERIL_167_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2492-2499 `spawntiles[167]`.
+#[no_panic]
 pub fn eril_167_new(x: f32, y: f32) -> Mob {
     npc_new(167, 166, ERIL_167_DIALOG, true, "Eril", x, y)
 }
@@ -235,6 +247,7 @@ const RODERICK_168_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2501-2508 `spawntiles[168]`.
+#[no_panic]
 pub fn roderick_168_new(x: f32, y: f32) -> Mob {
     npc_new(168, 168, RODERICK_168_DIALOG, true, "Roderick", x, y)
 }
@@ -253,6 +266,7 @@ const RODERICK_169_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2510-2517 `spawntiles[169]`.
+#[no_panic]
 pub fn roderick_169_new(x: f32, y: f32) -> Mob {
     npc_new(169, 168, RODERICK_169_DIALOG, true, "Roderick", x, y)
 }
@@ -263,30 +277,35 @@ pub fn roderick_169_new(x: f32, y: f32) -> Mob {
 /// than a shared helper.
 ///
 /// balmung.lua:2520-2521 `spawntiles[146]`.
+#[no_panic]
 pub fn portrait_146_new(x: f32, y: f32) -> Mob {
     const DIALOG: &[&[&str]] = &[&["\"Eris, Master Huntress.\""]];
     npc_new(146, 146, DIALOG, true, "", x, y)
 }
 
 /// balmung.lua:2522-2523 `spawntiles[147]`.
+#[no_panic]
 pub fn portrait_147_new(x: f32, y: f32) -> Mob {
     const DIALOG: &[&[&str]] = &[&["\"Melchior, Scholar and Vizier.\""]];
     npc_new(147, 147, DIALOG, true, "", x, y)
 }
 
 /// balmung.lua:2524-2525 `spawntiles[148]`.
+#[no_panic]
 pub fn portrait_148_new(x: f32, y: f32) -> Mob {
     const DIALOG: &[&[&str]] = &[&["\"Siegfried, Protector of the King.\""]];
     npc_new(148, 148, DIALOG, true, "", x, y)
 }
 
 /// balmung.lua:2526-2527 `spawntiles[149]`.
+#[no_panic]
 pub fn portrait_149_new(x: f32, y: f32) -> Mob {
     const DIALOG: &[&[&str]] = &[&["The inscription was smashed."]];
     npc_new(149, 149, DIALOG, true, "", x, y)
 }
 
 /// balmung.lua:2528-2529 `spawntiles[151]`.
+#[no_panic]
 pub fn portrait_151_new(x: f32, y: f32) -> Mob {
     const DIALOG: &[&[&str]] = &[&["\"Ben, the Just.\"."]];
     npc_new(151, 151, DIALOG, true, "", x, y)
@@ -311,6 +330,7 @@ const JOURNAL_150_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2531-2540 `spawntiles[150]`.
+#[no_panic]
 pub fn journal_150_new(x: f32, y: f32) -> Mob {
     npc_new(150, 150, JOURNAL_150_DIALOG, true, "", x, y)
 }
@@ -334,6 +354,7 @@ const JOURNAL_152_DIALOG: &[&[&str]] = &[
 ];
 
 /// balmung.lua:2542-2551 `spawntiles[152]`.
+#[no_panic]
 pub fn journal_152_new(x: f32, y: f32) -> Mob {
     npc_new(152, 152, JOURNAL_152_DIALOG, true, "", x, y)
 }

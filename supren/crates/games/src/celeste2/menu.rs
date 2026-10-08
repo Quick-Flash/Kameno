@@ -6,7 +6,9 @@
 //! verbatim with Celeste 1 (`crate::pico8::menu::render_pause_overlay`) —
 //! same layout, same three items.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 use heapless::String;
 
@@ -29,6 +31,7 @@ use crate::plugin::SaveUiMode;
 /// brightness while everything else dims. Outside a flash, `draw()`
 /// already reset the palette to identity at the top of the frame, so
 /// this is a no-op then and colors draw as specified below either way.
+#[no_panic]
 pub fn render_title_menu_c2(screen: &mut Pico8Screen<'_>, selected: usize) {
     screen.camera(0, 0);
     const ITEMS: [&str; TITLE_ITEM_COUNT] = ["START", "LOAD", "QUIT"];
@@ -37,13 +40,14 @@ pub fn render_title_menu_c2(screen: &mut Pico8Screen<'_>, selected: usize) {
         let color = if i == selected { 7 } else { 6 };
         let prefix = if i == selected { "> " } else { "  " };
         let mut line: String<12> = String::new();
-        let _ = write!(line, "{prefix}{label}");
+        line.field(prefix).field(label);
         screen.print(&line, 64 - (line.len() as i32) * 2, y, color);
     }
 }
 
 /// Save/load slot picker for Celeste 2 — same layout as Celeste 1's but
 /// shows level number and berry count instead of room/fruit.
+#[no_panic]
 pub fn render_save_slots_c2(
     screen: &mut Pico8Screen<'_>,
     mode: SaveUiMode,
@@ -68,23 +72,22 @@ pub fn render_save_slots_c2(
         let mut line: String<28> = String::new();
         match saves.slots[i] {
             Some(cp) => {
-                let _ = write!(
-                    line,
-                    "LV {} - {} BERRY",
-                    cp.level_number(),
-                    cp.berry_count()
-                );
+                line.put("LV ")
+                    .field(cp.level_number())
+                    .put(" - ")
+                    .field(cp.berry_count())
+                    .put(" BERRY");
                 screen.print(&line, 6, y, text_color);
                 line.clear();
-                let _ = write!(
-                    line,
-                    "{} DEATHS - {}:{:02}",
-                    cp.death_count, cp.minutes, cp.seconds
-                );
+                line.field(cp.death_count)
+                    .put(" DEATHS - ")
+                    .field(cp.minutes)
+                    .put(":")
+                    .put_u32_zero_padded((cp.seconds) as u32, 2);
                 screen.print(&line, 6, y + 9, text_color);
             }
             None => {
-                let _ = write!(line, "SLOT {} - EMPTY", i + 1);
+                line.put("SLOT ").field(i + 1).put(" - EMPTY");
                 screen.print(&line, 6, y, text_color);
             }
         }

@@ -9,6 +9,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use super::theme::draw_stack;
@@ -29,12 +30,14 @@ const LOGO_WORD: &[u8] = b"TETRIS";
 const LOGO_BLOCK: i32 = 8;
 const LOGO_Y: i32 = 16;
 
+#[no_panic]
 fn item_rect(i: usize) -> Rectangle {
     Rectangle::new(Point::new(20, 68 + i as i32 * 36), Size::new(200, 30))
 }
 
 /// Tetris start menu — Start, options, high scores, back. Pure display;
 /// selection and activation are owned by the renderer.
+#[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
     D: DrawTarget<Color = Rgb565>,

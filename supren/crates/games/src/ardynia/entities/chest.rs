@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// Pops open 20 frames after being triggered (`duration` counts down
 /// from 20 to 0 elsewhere — this fires exactly once, the frame it hits
@@ -13,6 +14,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 /// it at that moment.
 ///
 /// ardynia:src/entities/chest.cpp:3 Chest::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity) -> EntityType {
     if me.duration == 20 {
         me.duration = 0;

@@ -11,6 +11,7 @@ use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use supren_no_panic::no_panic;
 
 use crate::Color;
 use crate::snake::Direction;
@@ -23,6 +24,7 @@ const WORD_START: Rgb565 = rgb565(0x1FB25A); // deep green
 const WORD_END: Rgb565 = rgb565(0xCDEE3C); // lime-yellow
 
 /// Linear RGB565 interpolation, `num/den` of the way from `a` to `b`.
+#[no_panic]
 fn lerp565(a: Rgb565, b: Rgb565, num: i32, den: i32) -> Rgb565 {
     let ra = RawU16::from(a).into_inner();
     let rb = RawU16::from(b).into_inner();
@@ -36,6 +38,7 @@ fn lerp565(a: Rgb565, b: Rgb565, num: i32, den: i32) -> Rgb565 {
 
 /// Fills a rounded cell with a raw color (the palette-enum `draw_round_cell`
 /// can't express the gradient shades).
+#[no_panic]
 fn draw_round_fill<D>(target: &mut D, top_left: Point, size: u32, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -53,6 +56,7 @@ where
 /// Spells `word` in Snake's own title style: full-size rounded cells (so
 /// adjacent cells merge into smooth, connected strokes rather than a tetris
 /// grid of gapped blocks) shaded by a green→lime gradient along the word.
+#[no_panic]
 pub fn draw_snake_word<D>(target: &mut D, word: &[u8], origin: Point, block: i32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -76,6 +80,7 @@ where
 /// `fill_solid` path the way `game_theme::draw_block`'s plain rects do —
 /// can batch per letter instead of per word. See
 /// `snake::render::draw_game_over`.
+#[no_panic]
 pub fn draw_snake_glyph<D>(
     target: &mut D,
     ch: u8,
@@ -105,6 +110,7 @@ pub fn draw_snake_glyph<D>(
 }
 
 /// Pixel width of a Snake block-word (delegates to the shared metric).
+#[no_panic]
 pub fn snake_word_width(word: &[u8], block: i32) -> i32 {
     word_width(word, block)
 }
@@ -114,6 +120,7 @@ pub fn snake_word_width(word: &[u8], block: i32) -> i32 {
 /// letter and reaches toward a little apple. Horizontally centered on
 /// `center_x`; the whole composition (letters + head + apple) is fit and
 /// centered together.
+#[no_panic]
 pub fn draw_snake_logo<D>(target: &mut D, center_x: i32, top_y: i32, block: i32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -206,6 +213,7 @@ pub const SNAKE_BG: Rgb565 = rgb565(0x0C140C);
 /// A flat rounded cell — the snake's signature look (a proper rounded
 /// rectangle on all four corners, no tetromino bevel). `bg` is unused now
 /// that rounding is a real primitive, kept for call-site symmetry.
+#[no_panic]
 pub fn draw_round_cell<D>(target: &mut D, top_left: Point, size: u32, color: Color, _bg: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -223,6 +231,7 @@ where
 
 /// The snake head: a rounded cell plus two eye pixels near the leading edge,
 /// oriented by `dir`.
+#[no_panic]
 pub fn draw_head<D>(target: &mut D, top_left: Point, size: u32, dir: Direction, bg: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -249,6 +258,7 @@ where
 }
 
 /// Food as an apple: a filled red circle with a light highlight dot.
+#[no_panic]
 pub fn draw_food<D>(target: &mut D, top_left: Point, size: u32, _bg: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -307,6 +317,7 @@ const FOOD: (i8, i8) = (21, 2);
 
 /// Draws the decorative block-snake with its top-left at `top_left`, in
 /// Snake's rounded-cell style.
+#[no_panic]
 pub fn draw_snake<D>(target: &mut D, top_left: Point)
 where
     D: DrawTarget<Color = Rgb565>,

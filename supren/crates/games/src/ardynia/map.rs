@@ -30,6 +30,7 @@
 
 use super::entity::{HEIGHT, MirrorMode, WIDTH};
 use super::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 pub const TILE_SIZE: u8 = 16;
 pub const TILES_PER_ROW: u8 = (WIDTH as u8 - 16) / TILE_SIZE;
@@ -63,6 +64,7 @@ impl TileDef {
     /// range is a declared variant (13/14 are reserved but still
     /// round-trip through `from_nibble`/`as u8`, matching the original,
     /// which never validates this either).
+    #[no_panic]
     pub fn from_nibble(n: u8) -> TileDef {
         // SAFETY: `TileDef` is `#[repr(u8)]` and every value 0-15 that
         // isn't an explicit variant (13, 14) is never constructed by
@@ -124,6 +126,7 @@ pub enum TileRenderOp {
 }
 
 /// ardynia:src/tileRoom.cpp:37 TileRoom::renderTile (decision logic only)
+#[no_panic]
 pub fn resolve_tile_render(tile_id: TileDef, seed: u8, is_in_dungeon: bool) -> TileRenderOp {
     // Algorithmically draws "flavor" in blank spots — flowers in the
     // overworld — without spending a dedicated tile. Skipped in
@@ -136,7 +139,10 @@ pub fn resolve_tile_render(tile_id: TileDef, seed: u8, is_in_dungeon: bool) -> T
     let (tile, mirror) = if raw < 8 {
         (tile_id, 0)
     } else {
-        MIRRORED_TILES[(raw - TileDef::LowerLeftCorner as u8) as usize]
+        MIRRORED_TILES
+            .get((raw - TileDef::LowerLeftCorner as u8) as usize)
+            .copied()
+            .unwrap_or((tile_id, 0))
     };
     let dont_invert = !is_in_dungeon || (5..=7).contains(&raw);
 
@@ -171,11 +177,12 @@ pub struct DecodedEntityDef {
 /// the per-type special handling (teleporter dest lookup,
 /// already-triggered removal, room-type resolution) isn't ported here,
 /// see the module doc.
+#[no_panic]
 pub fn decode_room_entities(room: &[u8]) -> impl Iterator<Item = DecodedEntityDef> + '_ {
     let count = room.first().copied().unwrap_or(0) as usize;
     (0..count).map(move |i| {
-        let raw = room[1 + i * 2];
-        let xy_byte = room[1 + i * 2 + 1];
+        let raw = room.get(1 + i * 2).copied().unwrap_or(0);
+        let xy_byte = room.get(1 + i * 2 + 1).copied().unwrap_or(0);
         DecodedEntityDef {
             entity_type: raw & entity_types::ENTITY_MASK,
             misc: (raw >> 5) & entity_types::ENTITY_MISC_MASK,
@@ -206,6 +213,7 @@ pub struct TileRoom {
 }
 
 impl Default for TileRoom {
+    #[no_panic]
     fn default() -> Self {
         TileRoom {
             map: &super::overworld_data::OVERWORLD_MAP,
@@ -219,13 +227,21 @@ impl Default for TileRoom {
 }
 
 impl TileRoom {
+    /// `map[index]`, or 0 past its end.
+    #[no_panic]
+    pub fn map_byte(&self, index: usize) -> u8 {
+        self.map.get(index).copied().unwrap_or(0)
+    }
+
     /// ardynia:src/tileRoom.cpp:53 TileRoom::getRoomIndex
+    #[no_panic]
     pub fn get_room_index(&self, rx: u8, ry: u8) -> u8 {
-        let map_width = self.map[2];
+        let map_width = self.map_byte(2);
         map_width * ry + rx
     }
 
     /// ardynia:src/tileRoom.cpp:59 TileRoom::getTileAt
+    #[no_panic]
     pub fn get_tile_at(&self, px: u8, py: u8) -> TileDef {
         let col = (px / TILE_SIZE) as usize;
         let row = (py / TILE_SIZE) as usize;
@@ -233,10 +249,14 @@ impl TileRoom {
             return TileDef::Stone;
         }
         let target = row * TILES_PER_ROW as usize + col;
-        self.rooms[self.current_room_offset + target]
+        self.rooms
+            .get(self.current_room_offset + target)
+            .copied()
+            .unwrap_or(TileDef::Stone)
     }
 
     /// ardynia:src/tileRoom.cpp:64 TileRoom::setTileAt
+    #[no_panic]
     pub fn set_tile_at(&mut self, px: u8, py: u8, offset: usize, tile: TileDef) {
         let col = (px / TILE_SIZE) as usize;
         let row = (py / TILE_SIZE) as usize;
@@ -244,7 +264,9 @@ impl TileRoom {
             return;
         }
         let target = row * TILES_PER_ROW as usize + col;
-        self.rooms[offset + target] = tile;
+        if let Some(slot) = self.rooms.get_mut(offset + target) {
+            *slot = tile;
+        }
     }
 
     /// Load a compressed room from `self.map` into `self.rooms` starting
@@ -267,18 +289,20 @@ impl TileRoom {
     /// 3-nibble run `[0xF][count][tile]` expanding to `count+4` repeats.
     ///
     /// ardynia:src/tileRoom.cpp:108 TileRoom::loadRoom
+    #[no_panic]
     pub fn load_room(&mut self, room_x: u8, room_y: u8, offset: usize) {
         let map = self.map;
-        let length_of_map = u16::from_le_bytes([map[0], map[1]]);
-        let map_width = map[2];
-        let map_height = map[3];
+        let byte = |i: usize| map.get(i).copied().unwrap_or(0);
+        let length_of_map = u16::from_le_bytes([byte(0), byte(1)]);
+        let map_width = byte(2);
+        let map_height = byte(3);
         let num_rooms = map_width as u16 * map_height as u16;
 
         let room_number = self.get_room_index(room_x, room_y) as u16;
 
         let read_u16_at = |i: u16| -> u16 {
             let base = i as usize;
-            u16::from_le_bytes([map[base], map[base + 1]])
+            u16::from_le_bytes([byte(base), byte(base + 1)])
         };
 
         let room_index =
@@ -295,7 +319,7 @@ impl TileRoom {
         let max_offset = offset + TILES_PER_ROOM;
 
         let nibble_at = |n: u16| -> u8 {
-            let raw = map[room_index as usize + (n >> 1) as usize];
+            let raw = byte(room_index as usize + (n >> 1) as usize);
             if n & 1 != 0 { raw & 0xF } else { raw >> 4 }
         };
 
@@ -313,8 +337,10 @@ impl TileRoom {
                     // entirely — a device-crashing panic under
                     // panic = "immediate-abort" over a single malformed
                     // asset byte).
-                    if offset < max_offset {
-                        self.rooms[offset] = tile_id;
+                    if offset < max_offset
+                        && let Some(slot) = self.rooms.get_mut(offset)
+                    {
+                        *slot = tile_id;
                         offset += 1;
                     }
                 }
@@ -323,8 +349,10 @@ impl TileRoom {
                 // A compression run can leave a dead nibble at the end
                 // of the room's data — don't let it clobber the next
                 // room's slot.
-                if offset < max_offset {
-                    self.rooms[offset] = TileDef::from_nibble(nibble);
+                if offset < max_offset
+                    && let Some(slot) = self.rooms.get_mut(offset)
+                {
+                    *slot = TileDef::from_nibble(nibble);
                     offset += 1;
                 }
                 cur_nibble_index += 1;
@@ -333,6 +361,7 @@ impl TileRoom {
     }
 
     /// ardynia:src/tileRoom.cpp:165 TileRoom::swapRooms
+    #[no_panic]
     pub fn swap_rooms(&mut self) {
         core::mem::swap(&mut self.current_room_offset, &mut self.next_room_offset);
     }

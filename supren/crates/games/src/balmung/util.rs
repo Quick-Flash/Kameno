@@ -7,6 +7,7 @@
 //! (balmung.lua:52-95).
 
 use libm::{atan2f, ceilf, cosf, floorf, sinf};
+use supren_no_panic::no_panic;
 
 /// 8-direction unit-vector components, indexed by the same `dir: u8`
 /// (0-7) every `Mob`/`Projectile` uses. *Not* true trigonometric
@@ -28,16 +29,19 @@ pub const SIN: [f32; 8] = [0.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0, -1.0];
 /// (verified symbolically, not just spot-checked, before dropping it).
 /// `i32::rem_euclid` alone reproduces Lua's `%` (which floors toward
 /// negative infinity, unlike Rust's default `%`) for every case.
+#[no_panic]
 pub fn add_angles(a1: i32, a2: i32) -> i32 {
     (a1 + a2).rem_euclid(8)
 }
 
 /// balmung.lua:65-67 `round` — round-half-up (not round-half-to-even).
+#[no_panic]
 pub fn round(x: f32) -> f32 {
     floorf(x + 0.5)
 }
 
 /// balmung.lua:69-71 `sign`.
+#[no_panic]
 pub fn sign(x: f32) -> i32 {
     if x > 0.0 {
         1
@@ -49,17 +53,20 @@ pub fn sign(x: f32) -> i32 {
 }
 
 /// balmung.lua:77-79 `clamp`.
+#[no_panic]
 pub fn clamp(x: f32, min: f32, max: f32) -> f32 {
     x.max(min).min(max)
 }
 
 /// balmung.lua:81-83 `dist1` — Chebyshev distance (max of the two axis
 /// deltas), used for vision/aggro-range checks throughout.
+#[no_panic]
 pub fn dist1(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     (x2 - x1).abs().max((y2 - y1).abs())
 }
 
 /// balmung.lua:85-89 `dist2` — squared Euclidean distance.
+#[no_panic]
 pub fn dist2(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     let dx = x2 - x1;
     let dy = y2 - y1;
@@ -70,6 +77,7 @@ pub fn dist2(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 /// of the 8 `COS`/`SIN` directions. Not real `atan2`; a cheap
 /// octant-comparison approximation, ported exactly (including reusing
 /// `round`/`sign` the same way the source does).
+#[no_panic]
 pub fn atan(x: f32, y: f32) -> u8 {
     let dir = if x > (y / 2.0).abs() {
         (8 + sign(round(y * 2.0 / x))).rem_euclid(8)
@@ -93,6 +101,7 @@ pub struct RayHit {
     pub cell: u8,
 }
 
+#[no_panic]
 pub fn cast_ray(mget: impl Fn(i32, i32) -> u8, x: f32, y: f32, dx: f32, dy: f32) -> Option<RayHit> {
     let mut x = x;
     let mut y = y;
@@ -141,14 +150,17 @@ pub fn cast_ray(mget: impl Fn(i32, i32) -> u8, x: f32, y: f32, dx: f32, dy: f32)
 /// roll, balmung.lua:1601-1603, `math.cos`/`math.sin` on a *continuous*
 /// angle rather than the 8-direction table above) don't need their own
 /// `libm` import for a one-off call.
+#[no_panic]
 pub fn cos(radians: f32) -> f32 {
     cosf(radians)
 }
 
+#[no_panic]
 pub fn sin(radians: f32) -> f32 {
     sinf(radians)
 }
 
+#[no_panic]
 pub fn sqrt(x: f32) -> f32 {
     supren_math::sqrt(x)
 }
@@ -159,6 +171,7 @@ pub fn sqrt(x: f32) -> f32 {
 /// `COS`/`SIN` directions). Used by `ArcaneBoss`'s precise projectile-
 /// aim math (balmung.lua:2096,2165), which needs the real angle, not an
 /// 8-way snap.
+#[no_panic]
 pub fn atan2(y: f32, x: f32) -> f32 {
     atan2f(y, x)
 }

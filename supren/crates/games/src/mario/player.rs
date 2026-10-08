@@ -12,6 +12,7 @@ use super::{
     data,
     level::Level,
 };
+use supren_no_panic::no_panic;
 
 pub(super) const ONE: i32 = 1 << 16;
 // Decimal literals rounded to nearest 16.16 value, as PICO-8 parses them.
@@ -22,15 +23,18 @@ const RUN_SPEED: i32 = ONE + 0x5000;
 const EDGE: i32 = decimal(1, 100);
 const HALF_WIDTH: i32 = 3 * ONE;
 
+#[no_panic]
 pub(super) const fn decimal(numerator: i32, denominator: i32) -> i32 {
     (numerator * ONE + denominator / 2) / denominator
 }
 
+#[no_panic]
 pub(super) fn multiply(left: i32, right: i32) -> i32 {
     ((i64::from(left) * i64::from(right)) >> 16) as i32
 }
 
 // PICO-8's zero sign is positive, including stationary collision probes.
+#[no_panic]
 fn sign(value: i32) -> i32 {
     if value < 0 { -1 } else { 1 }
 }
@@ -64,6 +68,7 @@ pub struct Player {
 }
 
 impl Player {
+    #[no_panic]
     pub const fn new(x: u8, y: u8) -> Self {
         Self {
             x: x as i32 * ONE,
@@ -112,6 +117,7 @@ impl Player {
         Ok(())
     }
 
+    #[no_panic]
     pub(super) fn prepare_step(
         &mut self,
         level: &mut Level,
@@ -233,7 +239,10 @@ impl Player {
                 self.animation = 5;
             }
         }
-        self.dx = (self.dx + direction * acceleration).clamp(-self.max_speed, self.max_speed);
+        // `max`/`min`: `clamp` would panic on a negative `max_speed`.
+        self.dx = (self.dx + direction * acceleration)
+            .max(-self.max_speed)
+            .min(self.max_speed);
         self.jump_timer = (self.jump_timer + 1).min(36);
         if self.grounded {
             if self.dx != 0 && self.wall_timer < 20 {
@@ -276,14 +285,20 @@ impl Player {
         if level.tile(self.x.div_euclid(8 * ONE), self.y.div_euclid(8 * ONE))
             == super::level::Tile::new(207, 0)
         {
-            let maze = data::CASTLE_MAZES[usize::from(blocks.selected_level / 10 - 1)];
-            let shift = i32::from(maze[self.x.div_euclid(128 * ONE) as usize]) * 128 * ONE;
+            let maze = crate::vec_ext::entry(
+                &data::CASTLE_MAZES,
+                usize::from(blocks.selected_level / 10 - 1),
+            );
+            let room = self.x.div_euclid(128 * ONE) as usize;
+            let shift = i32::from(maze.get(room).copied().unwrap_or(0)) * 128 * ONE;
             self.x += shift;
             blocks.camera_shift += shift;
         }
         if self.x > (i32::from(level.width_tiles) * 8 - 64) * ONE && blocks.warp_zone.is_none() {
             let zone = b"01000000000002000000000000000000000300"
-                [usize::from(blocks.map_number - 1)]
+                .get(usize::from(blocks.map_number - 1))
+                .copied()
+                .unwrap_or(b'0')
                 - b'0';
             blocks.warp_zone = Some(zone); // Lua zero is truthy.
             if zone > 0 {
@@ -346,14 +361,23 @@ impl Player {
                     (122, 66),
                 ]
             };
-            let (bottom, top) =
-                sprites[usize::from(if self.crouch { 6 } else { self.animation - 1 })];
+            let (bottom, top) = sprites
+                .get(usize::from(if self.crouch {
+                    6
+                } else {
+                    self.animation - 1
+                }))
+                .copied()
+                .unwrap_or(sprites[0]);
             self.sprite = bottom;
             self.top_sprite = Some(top);
         } else {
             self.sprite = [
                 96, 97, 98, 99, 100, 101, 96, 102, 118, 112, 113, 114, 115, 116, 116,
-            ][usize::from(self.animation - 1)];
+            ]
+            .get(usize::from(self.animation - 1))
+            .copied()
+            .unwrap_or(96);
         }
         if (blocks.transition_timer == 0 && time == 0) || (self.y > 150 * ONE && level.kind != 9) {
             blocks.pit = true;
@@ -372,6 +396,7 @@ impl Player {
         Ok(())
     }
 
+    #[no_panic]
     pub(super) fn flag_transition(
         &mut self,
         level: &mut Level,
@@ -464,7 +489,7 @@ impl Player {
             if remaining < 270 + blocks.fireworks_time && remaining >= 270 && remaining % 40 == 0 {
                 let positions = [(64, 18), (48, 42), (96, 34), (96, 58), (72, 26), (48, 42)];
                 let index = usize::from((270 + blocks.fireworks_time - remaining) / 40);
-                let (x, y) = positions[index];
+                let (x, y) = positions.get(index).copied().unwrap_or(positions[0]);
                 blocks.spawn(42, camera + x * ONE, y * ONE)?;
                 blocks.sound(13, 0)?;
                 blocks.score_points(5)?;
@@ -503,11 +528,13 @@ impl Player {
         Ok(())
     }
 
+    #[no_panic]
     pub(super) fn leave_pipe(&mut self) {
         self.animation = 2;
         self.grounded = false;
     }
 
+    #[no_panic]
     pub(super) fn move_and_tick(&mut self) {
         self.age = self.age.wrapping_add(1);
         if self.y < 128 * ONE {
@@ -518,6 +545,7 @@ impl Player {
         self.fall_timer = self.fall_timer.saturating_sub(1);
     }
 
+    #[no_panic]
     pub(super) fn kill(&mut self, blocks: &mut Blocks) -> Result<(), BlockError> {
         self.hp = 0;
         self.dx = 0;
@@ -536,6 +564,7 @@ impl Player {
 
     /// `nl` resets movement timers, but retains ground, hit timer, gravity,
     /// animation, and sprite. Death sprite remains on reload frame.
+    #[no_panic]
     pub(super) fn reload(&mut self, x: i32, y: i32) {
         self.hp = self.hp.max(1);
         self.x = x;
@@ -551,6 +580,7 @@ impl Player {
         self.crouch = false;
     }
 
+    #[no_panic]
     fn collide(&mut self, level: &mut Level, blocks: &mut Blocks) -> Result<(), BlockError> {
         let edge_x = HALF_WIDTH - EDGE;
         let half_height = i32::from(self.height) * ONE / 2;
@@ -593,11 +623,13 @@ impl Player {
         Ok(())
     }
 
+    #[no_panic]
     pub(super) fn pause(&mut self) {
         // Global ty countdown runs even when tg skips player during growth.
         self.fall_timer = self.fall_timer.saturating_sub(1);
     }
 
+    #[no_panic]
     pub(super) fn growth_sprite(&mut self, timer: u8) {
         let elapsed = if self.hp > 1 { 60 - timer } else { timer };
         (self.sprite, self.top_sprite) = [
@@ -611,23 +643,25 @@ impl Player {
         ][usize::from(elapsed / 9 % 7)];
     }
 
+    #[no_panic]
     pub(super) fn scroll(&mut self, level: &Level, camera: &mut i32, hit_pole: bool) {
         if self.y < 120 * ONE {
             let offset =
                 (self.x - *camera).clamp(48 * ONE, if hit_pole { 73 * ONE } else { 60 * ONE });
             let right = (i32::from(level.width_tiles) * 8 - 128).max(0) * ONE;
-            *camera = (*camera).max((self.x - offset).clamp(0, right));
-            self.x = self.x.clamp(
-                *camera + 4 * ONE,
-                (i32::from(level.width_tiles) * 8 - 4) * ONE,
-            );
+            *camera = (*camera).max((self.x - offset).max(0).min(right));
+            self.x = self
+                .x
+                .max(*camera + 4 * ONE)
+                .min((i32::from(level.width_tiles) * 8 - 4) * ONE);
         }
     }
 }
 
+#[no_panic]
 fn flags_at(level: &Level, x: i32, y: i32) -> u8 {
     let tile = level.tile(x.div_euclid(8 * ONE), y.div_euclid(8 * ONE));
-    data::SPRITE_FLAGS[usize::from(tile.sprite())]
+    crate::vec_ext::entry(data::SPRITE_FLAGS, usize::from(tile.sprite()))
 }
 
 #[cfg(test)]

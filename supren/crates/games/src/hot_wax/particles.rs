@@ -36,10 +36,12 @@
 use super::game::{HotWaxGame, PLT};
 use super::screen::HotWaxScreen;
 use crate::pico8::math::{p8_cos, p8_flr_i, p8_rnd, p8_sin};
+use supren_no_panic::no_panic;
 
 const MAX_PARTICLES: usize = 128;
 const MAX_SMOKE_DRAW: usize = 12;
 
+#[no_panic]
 fn lerp(a: f32, b: f32, i: f32) -> f32 {
     (1.0 - i) * a + i * b
 }
@@ -86,6 +88,7 @@ pub enum Particle {
 }
 
 impl Particle {
+    #[no_panic]
     fn dep(&self) -> i32 {
         match self {
             Particle::Smoke { .. } => 0,
@@ -107,6 +110,7 @@ pub struct Particles {
 }
 
 impl Particles {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             items: [None; MAX_PARTICLES],
@@ -114,6 +118,7 @@ impl Particles {
     }
 
     /// Caller supplies aligned, writable, exclusively owned storage.
+    #[no_panic]
     pub(super) unsafe fn init(destination: *mut Self) {
         // SAFETY: initialize each Option without constructing full particle array.
         unsafe {
@@ -125,12 +130,14 @@ impl Particles {
     }
 
     /// `clear_particles()` — `hot_wax.p8:1550-1552`.
+    #[no_panic]
     pub fn clear(&mut self) {
         self.items = [None; MAX_PARTICLES];
     }
 
     /// `add_part(s)` — `hot_wax.p8:1554-1561`, minus the sort-on-insert
     /// (see this module's doc comment).
+    #[no_panic]
     fn add(&mut self, p: Particle) {
         for slot in self.items.iter_mut() {
             if slot.is_none() {
@@ -142,6 +149,7 @@ impl Particles {
 }
 
 impl Default for Particles {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -150,6 +158,7 @@ impl Default for Particles {
 /// `update_particles()` — `hot_wax.p8:1528-1533`. Each variant's own
 /// removal condition mirrors its `upd`'s own `del_part(cond and s)` call
 /// exactly; see each arm's cited source line.
+#[no_panic]
 pub fn update_particles(game: &mut HotWaxGame) {
     let t = game.t;
     let dt = game.dt;
@@ -210,6 +219,7 @@ pub fn update_particles(game: &mut HotWaxGame) {
 // draw_smoke/draw_boom per particle, but without a real call boundary they
 // all inline together into this loop's single call site regardless — each
 // is marked `#[inline(never)]` at its definition. See docs/stack-budget.md.
+#[no_panic]
 pub fn draw_particles(game: &HotWaxGame, screen: &mut HotWaxScreen, dpa: i32, dpb: i32) {
     let mut smoke_drawn = 0;
     for i in 0..MAX_PARTICLES {
@@ -244,6 +254,7 @@ pub fn draw_particles(game: &HotWaxGame, screen: &mut HotWaxScreen, dpa: i32, dp
 }
 
 /// `dust_clouds(x,y,dx,dy,n)` — `hot_wax.p8:1569-1601`.
+#[no_panic]
 pub fn dust_clouds(game: &mut HotWaxGame, x: f32, y: f32, dx: f32, dy: f32, n: i32) {
     for i in 0..n {
         let xx = (i as f32) / n as f32 * dx + p8_rnd(&mut game.rng, dx / n as f32);
@@ -269,6 +280,7 @@ pub fn dust_clouds(game: &mut HotWaxGame, x: f32, y: f32, dx: f32, dy: f32, n: i
 
 /// `dust_clouds`' `drw` — `hot_wax.p8:1592-1596`.
 #[inline(never)]
+#[no_panic]
 fn draw_dust_cloud(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -294,6 +306,7 @@ fn draw_dust_cloud(
 /// `None` — see `super::particles`... actually see this crate's own
 /// note: real PICO-8's version has no explicit `return` either, so this
 /// isn't a simplification of anything control-flow-relevant.
+#[no_panic]
 pub fn score_txt(
     game: &mut HotWaxGame,
     num: f32,
@@ -356,12 +369,14 @@ pub fn score_txt(
     None
 }
 
+#[no_panic]
 fn mid_f(a: f32, b: f32, c: f32) -> f32 {
     a.max(b.min(c)).min(b.max(c))
 }
 
 /// `score_txt`'s `drw` — `hot_wax.p8:1638-1665`.
 #[inline(never)]
+#[no_panic]
 fn draw_score_txt(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
@@ -424,6 +439,7 @@ fn draw_score_txt(
 }
 
 /// `smoke(x,y,a,spd,r)` — `hot_wax.p8:1668-1685`.
+#[no_panic]
 pub fn smoke(
     game: &mut HotWaxGame,
     x: f32,
@@ -442,6 +458,7 @@ pub fn smoke(
 
 /// `smoke`'s `drw` — `hot_wax.p8:1702-1706`.
 #[inline(never)]
+#[no_panic]
 fn draw_smoke(screen: &mut HotWaxScreen, x: f32, y: f32, r: f32) {
     let _ = r;
     screen.circfill(p8_flr_i(x), p8_flr_i(y), 1, 1);
@@ -449,6 +466,7 @@ fn draw_smoke(screen: &mut HotWaxScreen, x: f32, y: f32, r: f32) {
 
 /// `boom_fx(x,y)` — `hot_wax.p8:1787-1818`, minus the trailing
 /// synchronous `_draw()`/`flip()` burst — see this module's doc comment.
+#[no_panic]
 pub fn boom_fx(game: &mut HotWaxGame, x: f32, y: f32) {
     game.camera.add_shake(12.0, &mut game.rng);
     game.slow = true;
@@ -471,6 +489,7 @@ pub fn boom_fx(game: &mut HotWaxGame, x: f32, y: f32) {
 /// does — see `HotWaxState::pal_screen`'s doc comment for the hardware
 /// dark-palette translation both rely on.
 #[inline(never)]
+#[no_panic]
 fn draw_boom(game: &HotWaxGame, screen: &mut HotWaxScreen, x: f32, y: f32, stt: f32) {
     let ti = (game.t - stt) * 6.0;
     let r = 21i32;
@@ -501,10 +520,14 @@ fn draw_boom(game: &HotWaxGame, screen: &mut HotWaxScreen, x: f32, y: f32, stt: 
                 let dist2 = nx * nx + (yy * yy) as f32;
                 if dist2 < (rb * rb) as f32 {
                     let cur = screen.fb.peek(addr);
-                    screen.fb.poke(addr, light_pow[cur as usize]);
+                    screen
+                        .fb
+                        .poke(addr, light_pow.get(cur as usize).copied().unwrap_or(cur));
                 } else if dist2 < (r * r) as f32 {
                     let cur = screen.fb.peek(addr);
-                    screen.fb.poke(addr, lightb_pow[cur as usize]);
+                    screen
+                        .fb
+                        .poke(addr, lightb_pow.get(cur as usize).copied().unwrap_or(cur));
                 }
             }
             xx += 2;
@@ -524,8 +547,8 @@ fn draw_boom(game: &HotWaxGame, screen: &mut HotWaxScreen, x: f32, y: f32, stt: 
     } else {
         &game.colors.ddrk[2]
     };
-    for i in 1..=15usize {
-        screen.pal_screen(i as i32, PLT[tbl[i] as usize]);
+    for (i, &c) in (1..=15i32).zip(tbl.iter().skip(1)) {
+        screen.pal_screen(i, PLT.get(c as usize).copied().unwrap_or_default());
     }
 }
 

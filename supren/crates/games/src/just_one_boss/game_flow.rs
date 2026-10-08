@@ -12,12 +12,14 @@ use super::JustOneBossGame;
 use super::entity::{CurtainAnim, Easing, Entity, EntityIdx, EntityKind, ScreenData};
 use super::promise::Action;
 use super::supporting_entities::slide;
+use supren_no_panic::no_panic;
 
 // ── Init ────────────────────────────────────────────────────────────────
 
 impl JustOneBossGame {
     /// Spawn the curtains entity.
     /// Matches PICO-8 `spawn_entity(4)`.
+    #[no_panic]
     pub fn spawn_curtains(&mut self) -> EntityIdx {
         let e = Entity::new(
             4,
@@ -35,6 +37,7 @@ impl JustOneBossGame {
 
     /// Spawn the title screen entity.
     /// Matches PICO-8 `spawn_entity(6)`, inheriting screen x=63.
+    #[no_panic]
     pub fn spawn_title_screen(&mut self) -> EntityIdx {
         let e = Entity::new(
             6,
@@ -52,6 +55,7 @@ impl JustOneBossGame {
 
     /// Game initialization — equivalent to PICO-8 `_init()`.
     /// Spawns curtains and title screen, starts menu music.
+    #[no_panic]
     pub fn game_init(&mut self) {
         self.pending_music = Some(37);
 
@@ -70,6 +74,7 @@ impl JustOneBossGame {
 
     /// Start the game at the given boss phase.
     /// Matches PICO-8 `start_game(phase)`.
+    #[no_panic]
     pub fn start_game(&mut self, phase: i32) {
         self.game_over = false;
         self.game_over_score_taken = false;
@@ -109,6 +114,7 @@ impl JustOneBossGame {
         self.entity_promise_sequence(curtain_idx, &actions);
     }
 
+    #[no_panic]
     pub(crate) fn spawn_game_entities(&mut self, phase: i32) {
         self.score_mult = 0;
         self.boss_phase = (phase - 1).max(0);
@@ -170,6 +176,7 @@ impl JustOneBossGame {
 
     /// Show the title screen (slide in from offscreen).
     /// Matches PICO-8 `show_title_screen(dir)`.
+    #[no_panic]
     pub fn show_title_screen(&mut self, dir: i32) {
         if let Some(tsi) = self.title_screen {
             // Position offscreen based on direction
@@ -189,10 +196,12 @@ impl JustOneBossGame {
     /// Spawn a boss reflection that slides into position.
     /// Matches PICO-8 `spawn_reflection(dx, ...)`.
     /// Returns the reflection entity index.
+    #[no_panic]
     pub fn spawn_reflection_at(&mut self, dx: Option<f32>) -> EntityIdx {
         self.spawn_reflection_sequence(dx, &[])
     }
 
+    #[no_panic]
     pub(crate) fn spawn_reflection_sequence(
         &mut self,
         dx: Option<f32>,
@@ -260,6 +269,7 @@ impl JustOneBossGame {
 
     /// Dispatch all pending promise actions for this frame.
     /// Called from the update loop after promises.tick().
+    #[no_panic]
     pub fn dispatch_pending_actions(&mut self) {
         // PICO-8 promise.finish() starts immediate children synchronously.
         // Continue dispatching until chain reaches real wait/move/child block.
@@ -286,6 +296,7 @@ impl JustOneBossGame {
 
 /// Handle title screen activation (player pressed start).
 /// Matches PICO-8 `title_screen:on_activated()`.
+#[no_panic]
 pub fn on_activated_title_screen(game: &mut JustOneBossGame) {
     game.pending_music = Some(0);
     game.pending_sfx = Some(9);
@@ -300,6 +311,7 @@ pub fn on_activated_title_screen(game: &mut JustOneBossGame) {
 
 /// Handle game over screen activation (player pressed retry).
 /// Matches PICO-8 `game_over_screen:on_activated()`.
+#[no_panic]
 pub fn on_activated_game_over(game: &mut JustOneBossGame) {
     // slide(player_health), slide(player_figment)
     if let Some(phi) = game.player_health {
@@ -333,6 +345,7 @@ pub fn on_activated_game_over(game: &mut JustOneBossGame) {
 
 /// Handle victory screen activation (player pressed continue).
 /// Matches PICO-8 `victory_screen:on_activated()`.
+#[no_panic]
 pub fn on_activated_victory(game: &mut JustOneBossGame) {
     // Spawn credit screen and slide it in
     let e = Entity::new(
@@ -352,12 +365,14 @@ pub fn on_activated_victory(game: &mut JustOneBossGame) {
 
 /// Handle credit screen activation (player pressed continue).
 /// Matches PICO-8 `credit_screen:on_activated()`.
+#[no_panic]
 pub fn on_activated_credit(game: &mut JustOneBossGame) {
     game.show_title_screen(1);
 }
 
 /// Handle game over "give up" (player pressed left on game over screen).
 /// Matches PICO-8 game_over_screen left button handler.
+#[no_panic]
 pub fn on_game_over_give_up(game: &mut JustOneBossGame) {
     game.pending_music = Some(37);
 
@@ -377,6 +392,7 @@ pub fn on_game_over_give_up(game: &mut JustOneBossGame) {
 }
 
 /// Find game over screen entity index.
+#[no_panic]
 fn find_game_over_screen(game: &JustOneBossGame) -> EntityIdx {
     for i in 0..super::MAX_ENTITIES as u8 {
         if let Some(e) = game.entities.get(i)
@@ -392,6 +408,7 @@ fn find_game_over_screen(game: &JustOneBossGame) -> EntityIdx {
 
 /// Set curtain animation.
 /// Matches PICO-8 `curtains:set_anim(anim)`.
+#[no_panic]
 pub fn curtain_set_anim(game: &mut JustOneBossGame, anim: CurtainAnim) {
     if let Some(ci) = game.curtains
         && let Some(e) = game.entities.get_mut(ci)

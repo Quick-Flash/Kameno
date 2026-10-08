@@ -11,6 +11,7 @@ use super::{
     level::{Level, Tile},
     player::{ONE, Player, decimal, multiply},
 };
+use supren_no_panic::no_panic;
 
 // One upward block hit per frame: collision sets dy=0 before next probe.
 // Lifetimes bound bumps (9), coins (24), and coin numbers (48). Each item
@@ -57,6 +58,7 @@ pub enum BlockError {
     TooManyAudioCommands,
     InvalidFlagScore,
     MissingScoreTarget,
+    MissingActor,
     MissingScalePartner,
     InvalidHammerJump,
     UnsupportedActor(u8),
@@ -104,6 +106,24 @@ pub struct Actor {
     metadata: u32,
 }
 
+impl Actor {
+    /// All-zero actor: what a stale pool index reads as.
+    pub(super) const BLANK: Self = Self {
+        id: 0,
+        aux: [0; 3],
+        second: 0,
+        x: 0,
+        attributes: 0,
+        y: 0,
+        dx: 0,
+        dy: 0,
+        sprite: 0,
+        state: 0,
+        age: 0,
+        metadata: 0,
+    };
+}
+
 /// Draw-only snapshot retains every attribute except movement velocity.
 /// Source snapshot is rendered once after logical state resets; never updated.
 #[derive(Clone, Copy)]
@@ -121,6 +141,7 @@ pub(super) struct DrawActor {
 }
 
 impl DrawActor {
+    #[no_panic]
     pub(super) fn expand(self) -> Actor {
         Actor {
             x: self.x,
@@ -140,6 +161,7 @@ impl DrawActor {
 }
 
 impl Actor {
+    #[no_panic]
     pub(super) fn draw_snapshot(self) -> DrawActor {
         DrawActor {
             x: self.x,
@@ -155,6 +177,7 @@ impl Actor {
         }
     }
 
+    #[no_panic]
     pub(super) fn from_definition(
         definition: &data::BlockActorDefinition,
         x: i32,
@@ -183,63 +206,82 @@ impl Actor {
             metadata: Actor::initial_metadata(definition),
         }
     }
+    #[no_panic]
     fn initial_metadata(definition: &data::BlockActorDefinition) -> u32 {
         let flags = definition.flags >> 13;
-        assert!(flags <= 0x7ff && (-2..=1021).contains(&definition.countdown));
-        assert!(definition.width <= 31 && (-1..=1).contains(&definition.layer));
-        flags
-            | (((definition.countdown + 2) as u32) << 11)
-            | (u32::from(definition.width) << 21)
-            | (((definition.layer + 1) as u32) << 26)
+        debug_assert!(flags <= 0x7ff && (-2..=1021).contains(&definition.countdown));
+        debug_assert!(definition.width <= 31 && (-1..=1).contains(&definition.layer));
+        // Masks keep an out-of-range field (a debug assert above) out of
+        // its neighbours.
+        (flags & 0x7ff)
+            | ((((definition.countdown + 2) as u32) & 0x3ff) << 11)
+            | ((u32::from(definition.width) & 31) << 21)
+            | ((((definition.layer + 1) as u32) & 3) << 26)
     }
+    #[no_panic]
     pub(super) fn flags(&self) -> u16 {
         (self.metadata & 0x7ff) as u16
     }
+    #[no_panic]
     pub(super) fn set_flags(&mut self, value: u16) {
-        assert!(value <= 0x7ff);
-        self.metadata = (self.metadata & !0x7ff) | u32::from(value);
+        debug_assert!(value <= 0x7ff);
+        self.metadata = (self.metadata & !0x7ff) | u32::from(value & 0x7ff);
     }
+    #[no_panic]
     pub(super) fn countdown(&self) -> i16 {
         ((self.metadata >> 11) & 0x3ff) as i16 - 2
     }
+    #[no_panic]
     pub(super) fn set_countdown(&mut self, value: i16) {
-        assert!((-2..=1021).contains(&value));
-        self.metadata = (self.metadata & !(0x3ff << 11)) | (((value + 2) as u32) << 11);
+        debug_assert!((-2..=1021).contains(&value));
+        self.metadata = (self.metadata & !(0x3ff << 11)) | ((((value + 2) as u32) & 0x3ff) << 11);
     }
+    #[no_panic]
     pub(super) fn width(&self) -> u8 {
         ((self.metadata >> 21) & 31) as u8
     }
+    #[no_panic]
     pub(super) fn set_width(&mut self, value: u8) {
-        assert!(value <= 31);
-        self.metadata = (self.metadata & !(31 << 21)) | (u32::from(value) << 21);
+        debug_assert!(value <= 31);
+        self.metadata = (self.metadata & !(31 << 21)) | (u32::from(value & 31) << 21);
     }
+    #[no_panic]
     pub(super) fn layer(&self) -> i8 {
         ((self.metadata >> 26) & 3) as i8 - 1
     }
+    #[no_panic]
     pub(super) fn set_layer(&mut self, value: i8) {
-        assert!((-1..=1).contains(&value));
-        self.metadata = (self.metadata & !(3 << 26)) | (((value + 1) as u32) << 26);
+        debug_assert!((-1..=1).contains(&value));
+        self.metadata = (self.metadata & !(3 << 26)) | ((((value + 1) as u32) & 3) << 26);
     }
+    #[no_panic]
     pub(super) fn xv(&self) -> u16 {
         self.attributes & 15
     }
+    #[no_panic]
     pub(super) fn yv(&self) -> u16 {
         (self.attributes >> 4) & 15
     }
+    #[no_panic]
     pub(super) fn group_index(&self) -> u8 {
         ((self.attributes >> 8) & 15) as u8
     }
+    #[no_panic]
     pub(super) fn hp(&self) -> u8 {
         (self.attributes >> 12) as u8
     }
+    #[no_panic]
     fn set_spawn_params(&mut self, group_index: u8, xv: u16, yv: u16) {
-        assert!(group_index <= 15 && xv <= 15 && yv <= 15);
-        self.attributes =
-            (self.attributes & 0xf000) | (u16::from(group_index) << 8) | (yv << 4) | xv;
+        debug_assert!(group_index <= 15 && xv <= 15 && yv <= 15);
+        self.attributes = (self.attributes & 0xf000)
+            | (u16::from(group_index & 15) << 8)
+            | ((yv & 15) << 4)
+            | (xv & 15);
     }
+    #[no_panic]
     pub(super) fn set_hp(&mut self, value: u8) {
-        assert!(value <= 15);
-        self.attributes = (self.attributes & 0x0fff) | (u16::from(value) << 12);
+        debug_assert!(value <= 15);
+        self.attributes = (self.attributes & 0x0fff) | (u16::from(value & 15) << 12);
     }
     #[cfg(test)]
     pub(super) fn set_xv(&mut self, value: u16) {
@@ -253,13 +295,16 @@ impl Actor {
     pub(super) fn set_group_index(&mut self, value: u8) {
         self.set_spawn_params(value, self.xv(), self.yv());
     }
+    #[no_panic]
     fn gravity_bits(value: i32) -> u8 {
-        (GRAVITIES
-            .iter()
-            .position(|&gravity| gravity == value)
-            .expect("Mario gravity missing from exact value table") as u8)
-            << 5
+        let index = GRAVITIES.iter().position(|&gravity| gravity == value);
+        debug_assert!(
+            index.is_some(),
+            "Mario gravity missing from exact value table"
+        );
+        (index.unwrap_or(0) as u8) << 5
     }
+    #[no_panic]
     fn initial_aux(definition: &data::BlockActorDefinition, x: i32, y: i32) -> [i32; 3] {
         let mut aux = [0; 3];
         match definition.id {
@@ -282,36 +327,45 @@ impl Actor {
         aux
     }
 
+    #[no_panic]
     pub(super) fn center_x(&self) -> i32 {
         self.aux[0]
     }
+    #[no_panic]
     pub(super) fn set_center_x(&mut self, value: i32) {
         if matches!(self.id, 28 | 34..=38 | 40) {
             self.aux[0] = value;
         }
     }
+    #[no_panic]
     pub(super) fn origin_y(&self) -> i32 {
         self.aux[1]
     }
+    #[no_panic]
     pub(super) fn set_origin_y(&mut self, value: i32) {
         if matches!(self.id, 12 | 22 | 28 | 34..=38) {
             self.aux[1] = value;
         }
     }
+    #[no_panic]
     pub(super) fn rope_y(&self) -> i32 {
         self.aux[2]
     }
+    #[no_panic]
     fn set_rope_y(&mut self, value: i32) {
         debug_assert_eq!(self.id, 28);
         self.aux[2] = value;
     }
+    #[no_panic]
     fn drift(&self) -> i32 {
         self.aux[1]
     }
+    #[no_panic]
     fn set_drift(&mut self, value: i32) {
         debug_assert!(matches!(self.id, 10 | 40 | 50 | 51));
         self.aux[1] = value;
     }
+    #[no_panic]
     pub(super) fn bounce(&self) -> i32 {
         match self.id {
             3..=8 | 20 | 33 => self.aux[0],
@@ -319,6 +373,7 @@ impl Actor {
             _ => NO_BOUNCE,
         }
     }
+    #[no_panic]
     pub(super) fn set_bounce(&mut self, value: i32) {
         match self.id {
             3..=8 | 20 | 33 => self.aux[0] = value,
@@ -329,20 +384,25 @@ impl Actor {
             _ => debug_assert_eq!(value, NO_BOUNCE),
         }
     }
+    #[no_panic]
     pub(super) fn timer2(&self) -> i16 {
         self.aux[2] as i16
     }
+    #[no_panic]
     fn set_timer2(&mut self, value: i16) {
         debug_assert!(matches!(self.id, 11 | 40));
         self.aux[2] = ((self.aux[2] as u32 & 0xffff0000) | u32::from(value as u16)) as i32;
     }
+    #[no_panic]
     pub(super) fn timer3(&self) -> i16 {
         (self.aux[2] >> 16) as i16
     }
+    #[no_panic]
     fn set_timer3(&mut self, value: i16) {
         debug_assert!(matches!(self.id, 11 | 40));
         self.aux[2] = ((self.aux[2] as u32 & 0xffff) | (u32::from(value as u16) << 16)) as i32;
     }
+    #[no_panic]
     pub fn chain(&self) -> u16 {
         if matches!(self.id, 3..=8) {
             self.aux[2] as u16
@@ -350,62 +410,77 @@ impl Actor {
             0
         }
     }
+    #[no_panic]
     fn set_chain(&mut self, value: u16) {
         debug_assert!(matches!(self.id, 3..=8));
         self.aux[2] = ((self.aux[2] as u32 & 0xffff0000) | u32::from(value)) as i32;
     }
+    #[no_panic]
     pub fn wings(&self) -> Option<u8> {
         let value = (self.aux[2] >> 16) as u8;
         (matches!(self.id, 3..=8) && value != 0).then_some(value)
     }
+    #[no_panic]
     fn set_wings(&mut self, value: Option<u8>) {
         debug_assert!(matches!(self.id, 3..=8));
         self.aux[2] =
             ((self.aux[2] as u32 & 0xffff) | (u32::from(value.unwrap_or(0)) << 16)) as i32;
     }
+    #[no_panic]
     fn bump_sprite(&self) -> u8 {
         self.aux[2] as u8
     }
+    #[no_panic]
     fn set_bump_sprite(&mut self, value: u8) {
         debug_assert_eq!(self.id, 16);
         self.aux[2] = (self.aux[2] & !255) | i32::from(value);
     }
+    #[no_panic]
     fn restore(&self) -> u8 {
         (self.aux[2] >> 8) as u8
     }
+    #[no_panic]
     fn set_restore(&mut self, value: u8) {
         debug_assert_eq!(self.id, 16);
         self.aux[2] = (self.aux[2] & !0xff00) | (i32::from(value) << 8);
     }
+    #[no_panic]
     fn palette_index(&self) -> u8 {
         self.aux[2] as u8
     }
+    #[no_panic]
     fn set_palette_index(&mut self, value: u8) {
         debug_assert!(matches!(self.id, 12 | 19 | 20));
         self.aux[2] = i32::from(value);
     }
+    #[no_panic]
     pub fn segments(&self) -> u8 {
         if self.id == 22 { self.aux[2] as u8 } else { 0 }
     }
+    #[no_panic]
     fn set_segments(&mut self, value: u8) {
         debug_assert_eq!(self.id, 22);
         self.aux[2] = i32::from(value);
     }
+    #[no_panic]
     pub fn second_sprite(&self) -> Option<u8> {
         (self.second != 255).then_some(self.second)
     }
+    #[no_panic]
     pub(super) fn set_second_sprite(&mut self, value: Option<u8>) {
         debug_assert_ne!(value, Some(255));
         self.second = value.unwrap_or(255);
     }
+    #[no_panic]
     pub fn upper_sprites(&self) -> Option<[u8; 2]> {
         match (self.metadata >> 28) & 3 {
             0 => None,
             1 => Some([160, 161]),
             2 => Some([162, 161]),
-            _ => unreachable!(),
+            _ => None,
         }
     }
+    #[no_panic]
     pub(super) fn set_upper_sprites(&mut self, value: Option<[u8; 2]>) {
         let code = match value {
             None => 0,
@@ -415,6 +490,7 @@ impl Actor {
         };
         self.metadata = (self.metadata & !(3 << 28)) | (code << 28);
     }
+    #[no_panic]
     fn set_state(&mut self, bit: u8, value: bool) {
         if value {
             self.state |= bit;
@@ -422,45 +498,57 @@ impl Actor {
             self.state &= !bit;
         }
     }
+    #[no_panic]
     pub fn loaded(&self) -> bool {
         self.state & 1 != 0
     }
+    #[no_panic]
     pub(super) fn set_loaded(&mut self, value: bool) {
         self.set_state(1, value);
     }
+    #[no_panic]
     pub fn flip_x(&self) -> bool {
         self.state & 2 != 0
     }
+    #[no_panic]
     pub(super) fn set_flip_x(&mut self, value: bool) {
         self.set_state(2, value);
     }
+    #[no_panic]
     pub fn flip_y(&self) -> bool {
         self.state & 4 != 0
     }
+    #[no_panic]
     pub(super) fn set_flip_y(&mut self, value: bool) {
         self.set_state(4, value);
     }
+    #[no_panic]
     pub fn grounded(&self) -> bool {
         self.state & 8 != 0
     }
+    #[no_panic]
     pub(super) fn set_grounded(&mut self, value: bool) {
         self.set_state(8, value);
     }
+    #[no_panic]
     pub(super) fn gravity(&self) -> i32 {
         GRAVITIES[usize::from(self.state >> 5)]
     }
 
+    #[no_panic]
     pub(super) fn set_gravity(&mut self, value: i32) {
         self.state = (self.state & 31) | Self::gravity_bits(value);
     }
 
+    #[no_panic]
     pub fn definition(&self) -> &'static data::BlockActorDefinition {
         data::BLOCK_ACTORS
             .iter()
             .find(|definition| definition.id == self.id)
-            .unwrap()
+            .unwrap_or(&data::BLOCK_ACTORS[0])
     }
 
+    #[no_panic]
     pub fn colors(&self, kind: u8) -> &'static str {
         if self.id == 40 && self.hp() == 0 && self.width() == 8 {
             "e677"
@@ -502,12 +590,16 @@ impl Actor {
                 .copied()
                 .unwrap_or("a")
         } else if (self.id == 19 || self.id == 20) && self.age != 0 {
-            ["ica", "ida", "daa"][usize::from(self.palette_index())]
+            ["ica", "ida", "daa"]
+                .get(usize::from(self.palette_index()))
+                .copied()
+                .unwrap_or("ica")
         } else {
             self.definition().colors
         }
     }
 
+    #[no_panic]
     fn collide(&mut self, level: &Level, player_x: i32) -> (heapless::Vec<(i32, i32), 3>, u8) {
         let mut explosions = heapless::Vec::new();
         let mut shell_bumps = 0;
@@ -565,7 +657,7 @@ impl Actor {
                     self.dx = 0;
                     self.set_countdown(0);
                     // At most one event per probe; preserve positions/order.
-                    explosions.push((self.x, self.y)).unwrap();
+                    let _ = explosions.push((self.x, self.y));
                 } else {
                     self.dx = -self.dx;
                     if (3..=8).contains(&self.id) && self.dx.abs() == 2 * ONE {
@@ -589,13 +681,14 @@ pub(super) struct Debris {
 }
 
 impl Debris {
+    #[no_panic]
     pub(super) fn pack(actor: Actor) -> Self {
         let mut expected = Actor::from_definition(&data::BLOCK_ACTORS[43], actor.x, actor.y, false);
         expected.dx = actor.dx;
         expected.dy = actor.dy;
         expected.age = actor.age;
         expected.attributes = actor.attributes;
-        assert!(actor == expected, "unsupported mutable debris state");
+        debug_assert!(actor == expected, "unsupported mutable debris state");
         Self {
             x: actor.x,
             y: actor.y,
@@ -606,6 +699,7 @@ impl Debris {
         }
     }
 
+    #[no_panic]
     pub(super) fn expand(self) -> Actor {
         let mut actor = Actor::from_definition(&data::BLOCK_ACTORS[43], self.x, self.y, false);
         actor.dx = self.dx;
@@ -631,6 +725,7 @@ pub(super) struct Explosion {
 }
 
 impl Explosion {
+    #[no_panic]
     pub(super) fn pack(actor: Actor) -> Self {
         let value = Self {
             x: actor.x,
@@ -643,13 +738,14 @@ impl Explosion {
             sprite: actor.sprite,
             state: actor.state,
         };
-        assert!(
+        debug_assert!(
             actor == value.expand(),
             "unsupported mutable explosion state"
         );
         value
     }
 
+    #[no_panic]
     pub(super) fn expand(self) -> Actor {
         let mut actor = Actor::from_definition(&data::BLOCK_ACTORS[39], self.x, self.y, false);
         actor.dx = self.dx;
@@ -663,12 +759,16 @@ impl Explosion {
     }
 }
 
+#[no_panic]
 fn tile_flags(level: &Level, x: i32, y: i32) -> u8 {
-    data::SPRITE_FLAGS[usize::from(
-        level
-            .tile(x.div_euclid(8 * ONE), y.div_euclid(8 * ONE))
-            .sprite(),
-    )]
+    crate::vec_ext::entry(
+        data::SPRITE_FLAGS,
+        usize::from(
+            level
+                .tile(x.div_euclid(8 * ONE), y.div_euclid(8 * ONE))
+                .sprite(),
+        ),
+    )
 }
 
 pub const MAX_AUDIO_COMMANDS: usize = 16
@@ -737,6 +837,7 @@ pub struct Blocks {
 }
 
 impl Default for Blocks {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -747,6 +848,7 @@ impl Blocks {
     ///
     /// # Safety
     /// Destination must be aligned, writable, and exclusively owned.
+    #[no_panic]
     pub(super) unsafe fn init_in_place(destination: *mut Self) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).audio_commands).write(heapless::Vec::new());
@@ -794,6 +896,7 @@ impl Blocks {
         }
     }
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             audio_commands: heapless::Vec::new(),
@@ -841,6 +944,7 @@ impl Blocks {
         }
     }
 
+    #[no_panic]
     pub fn begin_frame(&mut self) -> usize {
         self.audio_commands.clear();
         #[cfg(test)]
@@ -853,6 +957,7 @@ impl Blocks {
         self.actors.len()
     }
 
+    #[no_panic]
     pub(super) fn sound(&mut self, id: u8, channel: u8) -> Result<(), BlockError> {
         if self.title {
             return Ok(());
@@ -866,6 +971,7 @@ impl Blocks {
             .map_err(|_| BlockError::TooManyAudioCommands)
     }
 
+    #[no_panic]
     pub(super) fn track(&mut self, id: u8) -> Result<(), BlockError> {
         if self.title {
             return Ok(());
@@ -882,6 +988,7 @@ impl Blocks {
             .map_err(|_| BlockError::TooManyAudioCommands)
     }
 
+    #[no_panic]
     pub(super) fn stop_music(&mut self) -> Result<(), BlockError> {
         #[cfg(test)]
         {
@@ -892,6 +999,7 @@ impl Blocks {
             .map_err(|_| BlockError::TooManyAudioCommands)
     }
 
+    #[no_panic]
     pub(super) fn spawn(&mut self, id: u8, x: i32, y: i32) -> Result<(), BlockError> {
         let definition = data::BLOCK_ACTORS
             .iter()
@@ -902,6 +1010,7 @@ impl Blocks {
             .map_err(|_| BlockError::TooManyActors)
     }
 
+    #[no_panic]
     pub(super) fn spawn_live(
         &mut self,
         attempt: super::spawn::SpawnAttempt,
@@ -931,10 +1040,11 @@ impl Blocks {
         Ok(())
     }
 
+    #[no_panic]
     pub(super) fn fire(&mut self, x: i32, y: i32, flip_x: bool) -> Result<(), BlockError> {
         let direction = if flip_x { -2 } else { 2 };
         self.spawn(33, x + direction * 2 * ONE, y - 3 * ONE)?;
-        let actor = self.actors.last_mut().unwrap();
+        let actor = self.actors.newest_mut().ok_or(BlockError::MissingActor)?;
         actor.dx = direction * ONE;
         actor.dy = 2 * ONE;
         self.sound(3, 0)?;
@@ -943,35 +1053,41 @@ impl Blocks {
     }
 
     /// `p`: default points from collided actor, then floaty, life, score.
+    #[no_panic]
     fn add_score(&mut self, actor: Actor) -> Result<(), BlockError> {
         let points = actor.definition().points;
         self.add_score_points(actor, points)
     }
 
+    #[no_panic]
     fn add_score_points(&mut self, actor: Actor, points: u8) -> Result<(), BlockError> {
         self.spawn(
             43,
             actor.x + 3 * ONE,
             actor.y - i32::from(actor.definition().height) * ONE,
         )?;
-        let floaty = self.actors.last_mut().unwrap();
-        let (sprite, second) = data::NUMBER_SPRITES[usize::from(points - 1)];
+        let floaty = self.actors.newest_mut().ok_or(BlockError::MissingActor)?;
+        let (sprite, second) =
+            crate::vec_ext::entry(&data::NUMBER_SPRITES, usize::from(points - 1));
         floaty.sprite = sprite;
         floaty.set_second_sprite(second);
         self.score_points(points)
     }
 
+    #[no_panic]
     pub(super) fn score_points(&mut self, points: u8) -> Result<(), BlockError> {
         if points == 12 {
             self.lives = self.lives.wrapping_add(1);
             self.sound(10, 0)?;
         }
-        self.score = self
-            .score
-            .wrapping_add(data::SCORE_VALUES[usize::from(points - 1)]);
+        self.score = self.score.wrapping_add(crate::vec_ext::entry(
+            &data::SCORE_VALUES,
+            usize::from(points - 1),
+        ));
         Ok(())
     }
 
+    #[no_panic]
     pub(super) fn time_bonus(&mut self) -> Result<(), BlockError> {
         let actor = self
             .time_bonus_target
@@ -981,8 +1097,11 @@ impl Blocks {
 
     /// `_defeat_enemy`: collision flags clear immediately, function
     /// keeps running (palette and X flip) while falling upside down.
+    #[no_panic]
     fn defeat_enemy(&mut self, index: usize, kind: u8, attacker_id: u8) {
-        let actor = self.actors.regular_mut(index);
+        let Some(actor) = self.actors.regular_mut(index) else {
+            return;
+        };
         actor.dx = 0;
         actor.dy = if kind >= 10 { -ONE / 4 } else { -ONE };
         actor.set_gravity(if kind >= 10 { decimal(2, 10) } else { ONE });
@@ -1008,6 +1127,7 @@ impl Blocks {
         }
     }
 
+    #[no_panic]
     pub(super) fn collide_player(
         &mut self,
         player: &mut Player,
@@ -1032,21 +1152,33 @@ impl Blocks {
             {
                 player.dy = if actor.id == 27 { ONE } else { actor.dy };
                 player.grounded = true;
-                self.actors.regular_mut(index).set_loaded(true);
+                self.actors
+                    .regular_mut(index)
+                    .ok_or(BlockError::MissingActor)?
+                    .set_loaded(true);
                 player.y = actor.y
                     - i32::from(definition.height) * ONE / 2
                     - i32::from(player.height) * ONE / 2;
                 if actor.id == 28 {
                     player.dy += decimal(1, 100);
-                    self.actors.regular_mut(index).dy += decimal(1, 100);
+                    self.actors
+                        .regular_mut(index)
+                        .ok_or(BlockError::MissingActor)?
+                        .dy += decimal(1, 100);
                 }
                 if actor.id == 29 {
-                    self.actors.regular_mut(index).dx = ONE / 2;
+                    self.actors
+                        .regular_mut(index)
+                        .ok_or(BlockError::MissingActor)?
+                        .dx = ONE / 2;
                 }
                 player.carry = self.actors.at(index).dx;
             }
             if actor.id == 30 {
-                self.actors.regular_mut(index).set_loaded(true);
+                self.actors
+                    .regular_mut(index)
+                    .ok_or(BlockError::MissingActor)?
+                    .set_loaded(true);
                 continue;
             }
             if matches!(actor.id, 23..=29) {
@@ -1068,7 +1200,10 @@ impl Blocks {
                     {
                         player.dy = -3 * ONE / 2;
                         if actor.id == 2 {
-                            let enemy = self.actors.regular_mut(index);
+                            let enemy = self
+                                .actors
+                                .regular_mut(index)
+                                .ok_or(BlockError::MissingActor)?;
                             enemy.set_gravity(ONE);
                             enemy.set_flags(128 << 3);
                             enemy.set_countdown(48);
@@ -1079,13 +1214,19 @@ impl Blocks {
                             self.add_score_points(enemy, (self.stomp_chain + 2).min(12) as u8)?;
                             self.stomp_chain += 1;
                         } else if (3..=8).contains(&actor.id) {
-                            self.actors.regular_mut(index).set_gravity(ONE);
+                            self.actors
+                                .regular_mut(index)
+                                .ok_or(BlockError::MissingActor)?
+                                .set_gravity(ONE);
                             if actor.bounce() != NO_BOUNCE || actor.dx != 0 && actor.dx.abs() < ONE
                             {
                                 self.add_score_points(actor, (self.stomp_chain + 2).min(12) as u8)?;
                             }
                             if actor.bounce() != NO_BOUNCE {
-                                let enemy = self.actors.regular_mut(index);
+                                let enemy = self
+                                    .actors
+                                    .regular_mut(index)
+                                    .ok_or(BlockError::MissingActor)?;
                                 enemy.dy = 0;
                                 enemy.set_bounce(NO_BOUNCE);
                                 enemy.dx = if actor.dx < decimal(1, 10) {
@@ -1094,13 +1235,19 @@ impl Blocks {
                                     ONE / 4
                                 };
                             } else if actor.dx != 0 && actor.dx.abs() < ONE {
-                                let enemy = self.actors.regular_mut(index);
+                                let enemy = self
+                                    .actors
+                                    .regular_mut(index)
+                                    .ok_or(BlockError::MissingActor)?;
                                 enemy.dx = 0;
                                 enemy.age = 0;
                                 enemy.x = enemy.x.div_euclid(ONE) * ONE;
                             } else {
                                 self.add_score_points(actor, 5)?;
-                                self.actors.regular_mut(index).dx = if actor.x < player.x {
+                                self.actors
+                                    .regular_mut(index)
+                                    .ok_or(BlockError::MissingActor)?
+                                    .dx = if actor.x < player.x {
                                     -2 * ONE
                                 } else {
                                     2 * ONE
@@ -1118,7 +1265,10 @@ impl Blocks {
                         && actor.bounce() == NO_BOUNCE
                     {
                         self.add_score_points(actor, 4)?;
-                        let enemy = self.actors.regular_mut(index);
+                        let enemy = self
+                            .actors
+                            .regular_mut(index)
+                            .ok_or(BlockError::MissingActor)?;
                         enemy.dx = if actor.x < player.x {
                             -2 * ONE
                         } else {
@@ -1159,11 +1309,15 @@ impl Blocks {
                 self.track(5)?;
             }
             self.add_score(actor)?;
-            self.actors.regular_mut(index).set_countdown(0);
+            self.actors
+                .regular_mut(index)
+                .ok_or(BlockError::MissingActor)?
+                .set_countdown(0);
         }
         Ok(())
     }
 
+    #[no_panic]
     pub fn get_coin(&mut self) -> Result<(), BlockError> {
         self.coins += 1;
         self.score = self.score.wrapping_add(200);
@@ -1176,6 +1330,7 @@ impl Blocks {
         Ok(())
     }
 
+    #[no_panic]
     pub fn collect_at(&mut self, level: &mut Level, x: i32, y: i32) -> Result<(), BlockError> {
         let column = x.div_euclid(8 * ONE);
         let row = y.div_euclid(8 * ONE);
@@ -1186,6 +1341,7 @@ impl Blocks {
         Ok(())
     }
 
+    #[no_panic]
     pub fn hit(
         &mut self,
         level: &mut Level,
@@ -1197,7 +1353,7 @@ impl Blocks {
         let row = y.div_euclid(8 * ONE);
         let tile = level.tile(column, row);
         self.sound(7, 0)?;
-        if data::SPRITE_FLAGS[usize::from(tile.sprite())] & 2 == 0 {
+        if crate::vec_ext::entry(data::SPRITE_FLAGS, usize::from(tile.sprite())) & 2 == 0 {
             return Ok(());
         }
         let kind = tile.block_kind();
@@ -1211,7 +1367,7 @@ impl Blocks {
         }
         self.spawn(16, (column * 8 + 4) * ONE, (row * 8 + 4) * ONE)?;
         if kind != 0 {
-            let block = self.actors.last_mut().unwrap();
+            let block = self.actors.newest_mut().ok_or(BlockError::MissingActor)?;
             block.set_bump_sprite(if kind == 4 || kind == 11 { 6 } else { 3 });
             block.set_restore(3);
             level.set_tile(column, row, Tile::new(0, kind));
@@ -1239,7 +1395,7 @@ impl Blocks {
                 self.sound(7, 1)?;
                 self.sound(18, 0)?;
             } else {
-                let block = self.actors.last_mut().unwrap();
+                let block = self.actors.newest_mut().ok_or(BlockError::MissingActor)?;
                 block.set_bump_sprite(6);
                 block.set_restore(6);
                 self.sound(7, 0)?;
@@ -1249,6 +1405,7 @@ impl Blocks {
     }
 
     /// `tg` captures entity count before player runs. New actors wait one frame.
+    #[no_panic]
     pub fn update(
         &mut self,
         level: &mut Level,
@@ -1288,7 +1445,7 @@ impl Blocks {
                 for _ in 0..shell_bumps {
                     self.sound(7, 0)?;
                 }
-                for (x, y) in explosions {
+                for &(x, y) in explosions.iter() {
                     self.spawn(41, x, y)?;
                     self.sound(7, 0)?;
                 }
@@ -1308,15 +1465,24 @@ impl Blocks {
                     {
                         if matches!(other.id, 2..=13 | 40 | 50..=54) {
                             if other.id == 9 {
-                                self.actors.regular_mut(other_index).dy = -2 * ONE;
+                                self.actors
+                                    .regular_mut(other_index)
+                                    .ok_or(BlockError::MissingActor)?
+                                    .dy = -2 * ONE;
                             } else if other.flags() & (64 << 3) != 0 {
                                 self.defeat_enemy(other_index, level.kind, actor.id);
                                 self.add_score(self.actors.at(other_index))?;
                             }
                         } else {
-                            self.actors.regular_mut(other_index).dy = -2 * ONE;
+                            self.actors
+                                .regular_mut(other_index)
+                                .ok_or(BlockError::MissingActor)?
+                                .dy = -2 * ONE;
                             if (actor.x - other.x < 0) == (other.dx < 0) {
-                                self.actors.regular_mut(other_index).dx = -other.dx;
+                                self.actors
+                                    .regular_mut(other_index)
+                                    .ok_or(BlockError::MissingActor)?
+                                    .dx = -other.dx;
                             }
                         }
                     }
@@ -1340,9 +1506,15 @@ impl Blocks {
                         actor.set_countdown(0);
                         if other.id == 40 && other.flags() & (4 << 3) != 0 {
                             let hp = self.actors.at(other_index).hp() - 1;
-                            self.actors.regular_mut(other_index).set_hp(hp);
+                            self.actors
+                                .regular_mut(other_index)
+                                .ok_or(BlockError::MissingActor)?
+                                .set_hp(hp);
                             if self.actors.at(other_index).hp() == 0 {
-                                self.actors.regular_mut(other_index).x += 4 * ONE;
+                                self.actors
+                                    .regular_mut(other_index)
+                                    .ok_or(BlockError::MissingActor)?
+                                    .x += 4 * ONE;
                                 self.defeat_enemy(other_index, level.kind, actor.id);
                                 self.add_score(self.actors.at(other_index))?;
                                 self.boss_dead = true;
@@ -1524,11 +1696,12 @@ impl Blocks {
                             actor.set_second_sprite(Some(131));
                         } else if actor.timer2() == 30 {
                             self.spawn(31, actor.x, actor.y - 10 * ONE)?;
-                            self.actors.last_mut().unwrap().dx = if player.x < actor.x {
-                                -decimal(6, 10)
-                            } else {
-                                decimal(6, 10)
-                            };
+                            self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx =
+                                if player.x < actor.x {
+                                    -decimal(6, 10)
+                                } else {
+                                    decimal(6, 10)
+                                };
                         }
                         if actor.grounded()
                             && actor.timer3() > 200
@@ -1568,11 +1741,12 @@ impl Blocks {
                     if actor.age > 150 && self.rng.random(ONE as u32) < ONE as u32 / 100 {
                         actor.age = 0;
                         self.spawn(13, actor.x, actor.y + ONE)?;
-                        self.actors.last_mut().unwrap().dx = if player.x < actor.x {
-                            -decimal(8, 10)
-                        } else {
-                            decimal(8, 10)
-                        };
+                        self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx =
+                            if player.x < actor.x {
+                                -decimal(8, 10)
+                            } else {
+                                decimal(8, 10)
+                            };
                     }
                 }
                 15 if self.frenzy => {
@@ -1582,7 +1756,8 @@ impl Blocks {
                     if actor.age > 150 && self.rng.random(ONE as u32) < ONE as u32 / 100 {
                         actor.age = 0;
                         self.spawn(13, camera + 144 * ONE, height * ONE)?;
-                        self.actors.last_mut().unwrap().dx = -decimal(8, 10);
+                        self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx =
+                            -decimal(8, 10);
                     }
                 }
                 32 => {
@@ -1602,7 +1777,7 @@ impl Blocks {
                         let dx =
                             if player.x < x { -1 } else { 1 } * self.rng.random(ONE as u32) as i32;
                         self.spawn(54, x, 100 * ONE)?;
-                        self.actors.last_mut().unwrap().dx = dx;
+                        self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx = dx;
                     }
                 }
                 12 if level_number > 1 => {
@@ -1610,10 +1785,10 @@ impl Blocks {
                     let bottom = actor.origin_y() + 16 * ONE;
                     actor.sprite = 144;
                     actor.set_second_sprite(Some(if frame / 12 % 2 == 0 { 128 } else { 206 }));
-                    actor.y = actor.y.clamp(actor.origin_y(), bottom);
-                    actor.age = actor
-                        .age
-                        .saturating_sub((actor.y.div_euclid(bottom) * 2) as u16);
+                    actor.y = actor.y.max(actor.origin_y()).min(bottom);
+                    actor.age = actor.age.saturating_sub(
+                        (actor.y.checked_div_euclid(bottom).unwrap_or(0) * 2) as u16,
+                    );
                     if actor.age == 0 && (actor.x - player.x).abs() > 13 * ONE {
                         actor.dy = -ONE / 2;
                     } else if actor.age == 120 {
@@ -1745,7 +1920,8 @@ impl Blocks {
                                 && actor.timer3() % 5 == 0
                             {
                                 self.spawn(31, actor.x, actor.y - 4 * ONE)?;
-                                self.actors.last_mut().unwrap().dx = -3 * ONE / 4;
+                                self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx =
+                                    -3 * ONE / 4;
                             }
                             if actor.timer3() > 90 && self.rng.random(ONE as u32) < ONE as u32 / 120
                             {
@@ -1764,7 +1940,8 @@ impl Blocks {
                                         },
                                     actor.y - 2 * ONE,
                                 )?;
-                                let fire = self.actors.last_mut().unwrap();
+                                let fire =
+                                    self.actors.newest_mut().ok_or(BlockError::MissingActor)?;
                                 fire.dx = -3 * ONE / 4;
                                 fire.dy = (player.y - actor.y).signum() * ONE / 2;
                                 self.sound(17, 0)?;
@@ -1865,7 +2042,8 @@ impl Blocks {
                                     player.x + 3 * ONE,
                                     player.y - i32::from(player.height) * ONE,
                                 )?;
-                                let floaty = self.actors.last_mut().unwrap();
+                                let floaty =
+                                    self.actors.newest_mut().ok_or(BlockError::MissingActor)?;
                                 floaty.sprite = 196;
                                 floaty.set_second_sprite(Some(201));
                             }
@@ -1940,7 +2118,10 @@ impl Blocks {
                     actor.y = (actor.y - ONE / 2).max(52 * ONE);
                 }
                 48 => {
-                    let (sprite, second) = data::NUMBER_SPRITES[usize::from(self.flag_score - 1)];
+                    let (sprite, second) = crate::vec_ext::entry(
+                        &data::NUMBER_SPRITES,
+                        usize::from(self.flag_score - 1),
+                    );
                     actor.sprite = sprite;
                     actor.set_second_sprite(second);
                     actor.y = (actor.y - ONE).max(21 * ONE);
@@ -2038,7 +2219,7 @@ mod tests {
         assert!(core::mem::size_of::<Actor>() <= 40);
         let mut blocks = Blocks::new();
         blocks.spawn(40, 40 * ONE, 64 * ONE).unwrap();
-        let actor = blocks.actors.regular_mut(0);
+        let actor = blocks.actors.regular_mut(0).unwrap();
         let gravity = actor.gravity();
         for countdown in -2_i16..=1021 {
             let flags = countdown.rem_euclid(2048) as u16;
@@ -2073,7 +2254,7 @@ mod tests {
     fn packed_actor_attributes_preserve_neighbors_and_exact_gravity() {
         let mut blocks = Blocks::new();
         blocks.spawn(40, 40 * ONE, 64 * ONE).unwrap();
-        let actor = blocks.actors.regular_mut(0);
+        let actor = blocks.actors.regular_mut(0).unwrap();
         for value in 0..=15 {
             actor.set_spawn_params(value, 15 - u16::from(value), u16::from(value));
             actor.set_hp(15 - value);
@@ -2197,10 +2378,10 @@ mod tests {
                 )
                 .unwrap();
             if case == 6 || case == 7 {
-                blocks.actors.regular_mut(0).dx = -3 * ONE / 4;
+                blocks.actors.regular_mut(0).unwrap().dx = -3 * ONE / 4;
             }
             if case == 6 {
-                blocks.actors.regular_mut(0).dy = ONE / 2;
+                blocks.actors.regular_mut(0).unwrap().dy = ONE / 2;
             }
             for frame in 0..900 {
                 if case == 4 && frame == 20 {
@@ -2208,12 +2389,12 @@ mod tests {
                     blocks.transition_timer = 900;
                 }
                 if case == 5 && frame == 20 {
-                    blocks.actors.regular_mut(0).set_hp(0);
+                    blocks.actors.regular_mut(0).unwrap().set_hp(0);
                 }
                 if case == 8 && (10..=50).contains(&frame) && frame % 10 == 0 {
                     let boss = blocks.actors.at(0);
                     blocks.spawn(33, boss.x, boss.y).unwrap();
-                    let fire = blocks.actors.last_mut().unwrap();
+                    let fire = blocks.actors.newest_mut().unwrap();
                     fire.dx = 0;
                     fire.dy = 0;
                     fire.set_gravity(0);
@@ -2321,8 +2502,12 @@ mod tests {
             level.kind = 4;
             let mut blocks = Blocks::new();
             blocks.spawn(id, 40 * ONE, 64 * ONE).unwrap();
-            blocks.actors.regular_mut(0).set_group_index(radius);
-            blocks.actors.regular_mut(0).set_yv(direction);
+            blocks
+                .actors
+                .regular_mut(0)
+                .unwrap()
+                .set_group_index(radius);
+            blocks.actors.regular_mut(0).unwrap().set_yv(direction);
             for frame in 0..450 {
                 let count = blocks.begin_frame();
                 blocks
@@ -2478,16 +2663,16 @@ mod tests {
                     )
                     .unwrap();
                 if case == 3 || case == 4 {
-                    let actor = blocks.actors.last_mut().unwrap();
+                    let actor = blocks.actors.newest_mut().unwrap();
                     actor.x = 76 * ONE;
                     actor.y = 80 * ONE;
                     actor.dx = if case == 3 { 2 * ONE } else { -2 * ONE };
                 } else if case == 5 || case == 7 {
-                    let actor = blocks.actors.last_mut().unwrap();
+                    let actor = blocks.actors.newest_mut().unwrap();
                     actor.dx = 0;
                     actor.set_bounce(NO_BOUNCE);
                 } else if case == 6 {
-                    blocks.actors.last_mut().unwrap().dx = ONE / 4;
+                    blocks.actors.newest_mut().unwrap().dx = ONE / 4;
                     blocks.spawn(2, 78 * ONE, 185 * ONE / 2).unwrap();
                 }
                 for frame in 0..450 {
@@ -2594,9 +2779,13 @@ mod tests {
                 );
                 player.height = if case == 3 { 15 } else { 7 };
                 blocks.spawn(id, 72 * ONE, 60 * ONE).unwrap();
-                blocks.actors.regular_mut(0).set_yv(u16::from(case % 4));
+                blocks
+                    .actors
+                    .regular_mut(0)
+                    .unwrap()
+                    .set_yv(u16::from(case % 4));
                 if case == 4 {
-                    blocks.actors.regular_mut(0).dx = decimal(4, 10);
+                    blocks.actors.regular_mut(0).unwrap().dx = decimal(4, 10);
                 }
                 for frame in 0..450 {
                     if case == 5 {
@@ -2609,7 +2798,7 @@ mod tests {
                     if case == 7 && frame == 90 && !blocks.actors.is_empty() {
                         let target = blocks.actors.at(0);
                         blocks.spawn(33, target.x, target.y).unwrap();
-                        let fire = blocks.actors.last_mut().unwrap();
+                        let fire = blocks.actors.newest_mut().unwrap();
                         fire.dx = 0;
                         fire.dy = 0;
                         fire.set_gravity(0);
@@ -3044,8 +3233,8 @@ mod tests {
         level.kind = 1;
         let mut blocks = Blocks::new();
         blocks.spawn(33, 72 * ONE, 88 * ONE).unwrap();
-        blocks.actors.regular_mut(0).dx = 0;
-        blocks.actors.regular_mut(0).dy = 0;
+        blocks.actors.regular_mut(0).unwrap().dx = 0;
+        blocks.actors.regular_mut(0).unwrap().dy = 0;
         for _ in 0..data::MAX_SPAWN_ATTEMPTS {
             blocks.spawn(2, 72 * ONE, 185 * ONE / 2).unwrap();
         }
@@ -3074,7 +3263,7 @@ mod tests {
         player.y = 185 * ONE / 2;
         for _ in 0..data::MAX_SPAWN_ATTEMPTS {
             blocks.spawn(2, player.x, player.y).unwrap();
-            blocks.actors.last_mut().unwrap().age = 3;
+            blocks.actors.newest_mut().unwrap().age = 3;
         }
         let count = blocks.begin_frame();
         player
@@ -3259,13 +3448,13 @@ mod tests {
             let mut blocks = Blocks::new();
             if case == 20 {
                 blocks.spawn(33, 72 * ONE, 88 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.dx = 0;
                 actor.dy = 0;
             }
             if case == 21 || case == 22 {
                 blocks.spawn(16, 72 * ONE, 100 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.set_bump_sprite(6);
                 actor.set_restore(6);
             }
@@ -3280,12 +3469,13 @@ mod tests {
                 for row in 0..12 {
                     level.set_tile(if case == 12 { 10 } else { 8 }, row, Tile::new(2, 0));
                 }
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.x = 76 * ONE;
                 actor.y = 80 * ONE;
                 actor.dx = if case == 12 { ONE / 4 } else { -ONE / 4 };
             } else if (15..=18).contains(&case) {
-                blocks.actors.last_mut().unwrap().dx = if case == 16 { -ONE / 4 } else { ONE / 4 };
+                blocks.actors.newest_mut().unwrap().dx =
+                    if case == 16 { -ONE / 4 } else { ONE / 4 };
                 blocks
                     .spawn(
                         2,
@@ -3297,16 +3487,17 @@ mod tests {
                         185 * ONE / 2,
                     )
                     .unwrap();
-                blocks.actors.last_mut().unwrap().dx = if case == 16 { ONE / 4 } else { -ONE / 4 };
+                blocks.actors.newest_mut().unwrap().dx =
+                    if case == 16 { ONE / 4 } else { -ONE / 4 };
             } else if case == 23 {
-                blocks.actors.last_mut().unwrap().dx = -decimal(4, 10);
+                blocks.actors.newest_mut().unwrap().dx = -decimal(4, 10);
             } else if case == 24 {
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.x = 224 * ONE;
                 actor.y = 40 * ONE;
             } else if case == 25 {
                 blocks.spawn(33, 72 * ONE, 88 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.dx = 0;
                 actor.dy = 0;
             }
@@ -3413,7 +3604,7 @@ mod tests {
             let mut blocks = Blocks::new();
             if case == 18 || case == 19 {
                 blocks.spawn(33, 72 * ONE, 80 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.dx = 0;
                 actor.dy = 0;
             }
@@ -3422,10 +3613,10 @@ mod tests {
             }
             blocks.spawn(12, 72 * ONE, 80 * ONE).unwrap();
             if case == 15 {
-                blocks.actors.last_mut().unwrap().y = 110 * ONE;
+                blocks.actors.newest_mut().unwrap().y = 110 * ONE;
             }
             if case == 16 {
-                blocks.actors.last_mut().unwrap().y = 70 * ONE;
+                blocks.actors.newest_mut().unwrap().y = 70 * ONE;
             }
             for frame in 0..500 {
                 let count = blocks.begin_frame();
@@ -3546,13 +3737,13 @@ mod tests {
             blocks.quest = case == 17;
             if case == 22 {
                 blocks.spawn(33, 72 * ONE, 88 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.dx = 0;
                 actor.dy = 0;
             }
             if case == 23 || case == 24 {
                 blocks.spawn(16, 72 * ONE, 100 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.set_bump_sprite(6);
                 actor.set_restore(6);
             }
@@ -3571,7 +3762,7 @@ mod tests {
                         Tile::new(2, 0),
                     );
                 }
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.x = 76 * ONE;
                 actor.y = 80 * ONE;
                 actor.dx = match case {
@@ -3581,22 +3772,22 @@ mod tests {
                     _ => -2 * ONE,
                 };
             } else if (15..=17).contains(&case) {
-                blocks.actors.last_mut().unwrap().dx = 0;
+                blocks.actors.newest_mut().unwrap().dx = 0;
             } else if case == 18 || case == 19 {
-                blocks.actors.last_mut().unwrap().dx = 2 * ONE;
+                blocks.actors.newest_mut().unwrap().dx = 2 * ONE;
                 blocks
                     .spawn(if case == 18 { 2 } else { 3 }, 80 * ONE, 185 * ONE / 2)
                     .unwrap();
             } else if case == 20 {
-                blocks.actors.last_mut().unwrap().dx = ONE / 4;
+                blocks.actors.newest_mut().unwrap().dx = ONE / 4;
                 blocks.spawn(2, 78 * ONE, 185 * ONE / 2).unwrap();
             } else if case == 21 {
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.x = 224 * ONE;
                 actor.y = 40 * ONE;
             } else if case == 25 {
                 blocks.spawn(33, 72 * ONE, 88 * ONE).unwrap();
-                let actor = blocks.actors.last_mut().unwrap();
+                let actor = blocks.actors.newest_mut().unwrap();
                 actor.dx = 0;
                 actor.dy = 0;
             }

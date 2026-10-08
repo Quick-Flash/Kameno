@@ -44,6 +44,7 @@
 use super::data;
 use super::entity::{self, Entity, EntityIdx, EntityPool, LiveMap};
 use super::player;
+use supren_no_panic::no_panic;
 
 /// `maps.lua`'s `map_map` dict keys — trigger tiles whose spawner isn't
 /// built yet (bosses/NPCs/cutscenes land in later phases). Checkpoints
@@ -70,6 +71,7 @@ pub struct RoomTriggerEvent {
     pub y: f32,
 }
 
+#[no_panic]
 fn trigger_kind(tile: u8) -> Option<TriggerKind> {
     Some(match tile {
         data::TILE_APE_BOSS => TriggerKind::ApeBoss,
@@ -83,6 +85,7 @@ fn trigger_kind(tile: u8) -> Option<TriggerKind> {
 }
 
 // Immutable special-tile snapshot comes from original ROM, never live map.
+#[no_panic]
 fn is_special_sprite(spr: u8) -> bool {
     trigger_kind(spr).is_some()
         || spr == data::TILE_CHECKPOINT
@@ -123,6 +126,7 @@ pub struct World {
 impl World {
     /// Initialize world directly in caller-owned storage. This avoids a
     /// temporary whole `World` while starting a game session.
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).live_map).write(*data::TILEMAP_DATA);
@@ -133,6 +137,7 @@ impl World {
         }
     }
 
+    #[no_panic]
     pub fn new() -> Self {
         let mut w = Self {
             live_map: *data::TILEMAP_DATA,
@@ -146,11 +151,13 @@ impl World {
     }
 
     #[inline]
+    #[no_panic]
     fn idx(x: usize, y: usize) -> usize {
         y * data::MAP_W + x
     }
 
     /// `pre_read_map()` — run once, at game start.
+    #[no_panic]
     fn precompute_special_tiles(&mut self) {
         for y in 0..data::MAP_H {
             for x in 0..data::MAP_W {
@@ -165,6 +172,7 @@ impl World {
 
     /// `get_from_cache(x, y)`. `-1` (as `i32`) for uncached/out-of-bounds
     /// positions, matching the source's own sentinel.
+    #[no_panic]
     fn get_from_cache(&self, x: i32, y: i32) -> i32 {
         if x < 0 || y < 0 || x as usize >= data::MAP_W || y as usize >= data::MAP_H {
             return -1;
@@ -180,6 +188,7 @@ impl World {
 
     /// Live-map `mget` — what gameplay collision/rendering actually
     /// reads (post `precompute_special_tiles`), not `data::mget`.
+    #[no_panic]
     pub fn mget(&self, x: i32, y: i32) -> u8 {
         if x < 0 || y < 0 || x as usize >= data::MAP_W || y as usize >= data::MAP_H {
             return 0;
@@ -187,6 +196,7 @@ impl World {
         self.live_map[Self::idx(x as usize, y as usize)]
     }
 
+    #[no_panic]
     pub fn live_map(&self) -> &LiveMap {
         &self.live_map
     }
@@ -198,6 +208,7 @@ impl World {
     /// comment for why the `is_top_layer` condition is the *called* form,
     /// not a literal port of the source's apparent bug. Boss/NPC/cutscene
     /// triggers are returned as events for a later phase to spawn.
+    #[no_panic]
     pub fn load_room(
         &mut self,
         pool: &mut EntityPool,
@@ -263,6 +274,7 @@ impl World {
 }
 
 impl Default for World {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -270,12 +282,14 @@ impl Default for World {
 
 /// `local gm = new_gameobject(gx, gy, map_spr)` — a plain, inert
 /// decorative gameobject (no collider, no custom update).
+#[no_panic]
 fn spawn_decoration(pool: &mut EntityPool, x: f32, y: f32, spr: i32) -> Option<EntityIdx> {
     pool.spawn(Entity::new(x, y, spr))
 }
 
 /// `map_entry_exit`'s room-shift application: advances `room_tile_x/y`
 /// by the transition's `dx, dy` and reloads at the new origin.
+#[no_panic]
 pub fn apply_room_transition(
     world: &mut World,
     pool: &mut EntityPool,
@@ -292,6 +306,7 @@ pub fn apply_room_transition(
 
 /// A checkpoint-triggered respawn, or the death sequence's respawn
 /// target: both name an absolute room origin (not a shift).
+#[no_panic]
 pub fn apply_respawn(
     world: &mut World,
     pool: &mut EntityPool,

@@ -7,6 +7,7 @@
 
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
+use supren_no_panic::no_panic;
 
 /// Uncle Worm speed presets (the original's Slow/Medium/Fast), mapped to the
 /// worm's forward-step interval in milliseconds — smaller is faster.
@@ -22,6 +23,7 @@ impl WormSpeed {
     pub const COUNT: u8 = 3;
 
     /// Forward-step interval (ms) for this speed.
+    #[no_panic]
     pub fn step_ms(self) -> u64 {
         match self {
             Self::Slow => 55,
@@ -30,6 +32,7 @@ impl WormSpeed {
         }
     }
 
+    #[no_panic]
     pub fn label(self) -> &'static str {
         match self {
             Self::Slow => "SLOW",
@@ -38,6 +41,7 @@ impl WormSpeed {
         }
     }
 
+    #[no_panic]
     fn from_index(i: u8) -> Self {
         match i % Self::COUNT {
             0 => Self::Slow,
@@ -46,6 +50,7 @@ impl WormSpeed {
         }
     }
 
+    #[no_panic]
     fn index(self) -> u8 {
         match self {
             Self::Slow => 0,
@@ -55,11 +60,13 @@ impl WormSpeed {
     }
 
     /// Next preset, wrapping — for the options page's cycle-on-edit.
+    #[no_panic]
     pub fn next(self) -> Self {
         Self::from_index(self.index() + 1)
     }
 
     /// Previous preset, wrapping.
+    #[no_panic]
     pub fn prev(self) -> Self {
         Self::from_index(self.index() + Self::COUNT - 1)
     }
@@ -77,6 +84,7 @@ pub struct UncleWormOptions {
 
 impl UncleWormOptions {
     /// Adjusts the option at `item` one step.
+    #[no_panic]
     pub fn adjust(&mut self, item: usize, up: bool) {
         if item == ITEM_SPEED {
             self.speed = if up {

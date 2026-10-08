@@ -10,8 +10,10 @@
 
 use super::data;
 use super::game::{BloodMoonGame, Entity, EntityTyp};
+use supren_no_panic::no_panic;
 
 /// `clamp(l,r,i)` (`blood_moon.p8:260-264`).
+#[no_panic]
 pub fn clamp(l: f32, r: f32, i: f32) -> f32 {
     if i < l {
         l
@@ -23,6 +25,7 @@ pub fn clamp(l: f32, r: f32, i: f32) -> f32 {
 }
 
 /// `anim(this)` (`blood_moon.p8:279-282`).
+#[no_panic]
 pub fn anim(e: &mut Entity) {
     e.a_time += 1;
     if e.a_time > e.a_spd {
@@ -34,6 +37,7 @@ pub fn anim(e: &mut Entity) {
 /// facing-direction offset (where an item spawns "in front of" this
 /// entity), keyed the same way as the verified direction LUTs
 /// (0=right,1=down,2=left,3=up).
+#[no_panic]
 pub fn calc_off_e(dir: i32) -> (f32, f32) {
     const OXT: [f32; 4] = [8.0, 0.0, -8.0, 0.0];
     const OYT: [f32; 4] = [0.0, 8.0, 0.0, -8.0];
@@ -42,6 +46,7 @@ pub fn calc_off_e(dir: i32) -> (f32, f32) {
 }
 
 /// `apply_move(this)` (`blood_moon.p8:226-229`).
+#[no_panic]
 pub fn apply_move(e: &mut Entity, spd: f32) {
     e.x += e.hsp * spd;
     e.y += e.vsp * spd;
@@ -53,6 +58,7 @@ pub fn apply_move(e: &mut Entity, spd: f32) {
 /// usable bounds. `spd` is the caller's already-computed `this.spd`
 /// (`this.bspd` refreshed once per `update()`, per the base
 /// `object.update`, not recomputed here).
+#[no_panic]
 pub fn apply_col(game: &BloodMoonGame, e: &mut Entity, spd: f32) {
     if e.hsp != 0.0 || e.vsp != 0.0 {
         anim(e);
@@ -99,6 +105,7 @@ pub fn apply_col(game: &BloodMoonGame, e: &mut Entity, spd: f32) {
 /// `move(this)` (`blood_moon.p8:549-569`) — reads raw dpad state into
 /// `hsp`/`vsp` and flags a room-edge crossing via `mx2`/`my2`. Matches
 /// the source's own button bit layout (0=left,1=right,2=up,3=down).
+#[no_panic]
 pub fn move_from_input(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
     e.hsp = 0.0;
     e.vsp = 0.0;
@@ -129,6 +136,7 @@ pub fn move_from_input(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
 }
 
 /// `set_d(this)` (`blood_moon.p8:533-548`).
+#[no_panic]
 pub fn set_d(e: &mut Entity) {
     if e.hsp != 0.0 {
         e.dir = if e.hsp > 0.0 { 0 } else { 2 };
@@ -139,6 +147,7 @@ pub fn set_d(e: &mut Entity) {
 }
 
 /// `e_bbox(obj)` (`blood_moon.p8:889-894`) — `(left, right, top, bottom)`.
+#[no_panic]
 pub fn e_bbox(e: &Entity) -> (f32, f32, f32, f32) {
     (
         e.x + e.b_lef as f32,
@@ -149,6 +158,7 @@ pub fn e_bbox(e: &Entity) -> (f32, f32, f32, f32) {
 }
 
 /// `box_col(this,hit)` (`blood_moon.p8:915-919`).
+#[no_panic]
 pub fn box_col(a: &Entity, b: &Entity) -> bool {
     let (al, ar, at, ab) = e_bbox(a);
     let (bl, br, bt, bb) = e_bbox(b);
@@ -162,6 +172,7 @@ pub fn box_col(a: &Entity, b: &Entity) -> bool {
 /// hit = pl() end` in the source; the caller is expected to have already
 /// resolved that substitution, since it needs pool access this free
 /// function doesn't have).
+#[no_panic]
 pub fn damage(this: &mut Entity, hit_x: f32, hit_y: f32, hit_lv: i32) {
     if this.x > hit_x {
         this.hsp = 1.0;
@@ -180,12 +191,14 @@ pub fn damage(this: &mut Entity, hit_x: f32, hit_y: f32, hit_lv: i32) {
 }
 
 /// `dist(x1,y1,x2,y2)` (`blood_moon.p8:290-294`).
+#[no_panic]
 pub fn dist(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     supren_math::sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
 }
 
 /// `EntityTyp` values that can be damage sources — used by callers
 /// resolving `damage()`'s sword→player substitution.
+#[no_panic]
 pub fn is_sword(typ: EntityTyp) -> bool {
     typ == EntityTyp::Sword
 }
@@ -195,6 +208,7 @@ pub fn is_sword(typ: EntityTyp) -> bool {
 /// `mget` with no explicit `flr()`; PICO-8's `mget` floors its
 /// coordinates internally, so this ports that flooring explicitly
 /// (same convention already established for PicoZelda's `spcheck`).
+#[no_panic]
 pub fn st_tile(game: &BloodMoonGame, e: &Entity) -> i32 {
     let tx = libm::floorf(e.x / 8.0 + 0.5) as i32;
     let ty = libm::floorf(e.y / 8.0 + 0.5) as i32;
@@ -228,6 +242,7 @@ pub enum TileEffect {
 /// no-op rather than a panic regardless, since Rust doesn't get to rely
 /// on "this line never runs" the way Lua's nil-table-index crash would
 /// only matter if it were ever actually reached.
+#[no_panic]
 pub fn flag_effect(m: i32) -> TileEffect {
     if data::fget(m, 1) {
         return TileEffect::DoorTeleport;
@@ -243,6 +258,7 @@ pub fn flag_effect(m: i32) -> TileEffect {
 /// button press should change it. `item`/`i_ch` are the source's global
 /// inventory state (`item[]`, 1-based in Lua — indexed here 0-based, so
 /// `item[i]` in a doc comment means `item[i-1]` in this slice).
+#[no_panic]
 pub fn ch_act_item_select(
     is_jump: bool,
     btnp_x: bool,
@@ -256,7 +272,7 @@ pub fn ch_act_item_select(
     if btnp_x && item[0] > 0 {
         return Some(2);
     }
-    if btnp_o && i_ch != 0 && item[i_ch as usize] != 0 {
+    if btnp_o && i_ch != 0 && item.get(i_ch as usize).is_some_and(|&held| held != 0) {
         return Some(3 + i_ch);
     }
     None
@@ -278,6 +294,7 @@ use super::game::EntityKind;
 /// `r_to_id(this)` (`blood_moon.p8:528-531`) — every "doing an item"
 /// state (sword/bomb/arrow/candle/fireball/dash) just counts down and
 /// reverts to normal movement (state 1) once its timer expires.
+#[no_panic]
 pub fn r_to_id(e: &mut Entity) {
     if e.s_time <= 0.0 {
         e.state = 1;
@@ -290,6 +307,7 @@ pub fn r_to_id(e: &mut Entity) {
 /// facing offset the source stashes in the globals `offx,offy` (ported
 /// as a return value instead of globals, since nothing else needs them
 /// after the same `ch_tab` call reads them back).
+#[no_panic]
 fn base_it_st(e: &mut Entity) -> (f32, f32) {
     e.sp = 132;
     e.a_time = 0;
@@ -301,6 +319,7 @@ fn base_it_st(e: &mut Entity) -> (f32, f32) {
 /// Factored out of [`ps_update`] because [`d_st`] (state 3) also calls
 /// it directly once hitstun's forced-knockback window ends
 /// (`this.s_table[1](this)`).
+#[no_panic]
 fn ps_state1(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
     e.typ = EntityTyp::Player;
     move_from_input(game, e, btn_held);
@@ -312,6 +331,7 @@ fn ps_state1(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
 /// once per frame by [`update_player`]. States 2,4-7,9 (sword/bomb/
 /// arrow/candle/fireball/dash) all just call `r_to_id`; only states 1
 /// (normal), 3 (hitstun), and 8 (jump) do anything else.
+#[no_panic]
 fn ps_update(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
     match e.state {
         1 => ps_state1(game, e, btn_held),
@@ -337,6 +357,7 @@ fn ps_update(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
 /// forced to 1, no input read); once it drops to 45 or below, movement
 /// control returns (runs the *full* state-1 body) while still counting
 /// down to state 1.
+#[no_panic]
 fn d_st(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
     e.bpl = 4 + (e.s_time as i32).rem_euclid(2);
     if e.s_time > 45.0 {
@@ -350,6 +371,7 @@ fn d_st(game: &mut BloodMoonGame, e: &mut Entity, btn_held: u8) {
 }
 
 /// `d_ch()` (`blood_moon.p8:371-375`) — entering hitstun (state 3).
+#[no_panic]
 fn d_ch(e: &mut Entity) {
     e.s_time = 60.0;
 }
@@ -358,6 +380,7 @@ fn d_ch(e: &mut Entity) {
 /// when `this.state != ms` (the base `object.update`'s own change
 /// check — see [`update_player`]). Spawns whatever item/effect entity
 /// the newly-entered state represents into `game.entities`.
+#[no_panic]
 fn ch_tab(game: &mut BloodMoonGame, e: &mut Entity, new_state: i32) {
     match new_state {
         1 => {
@@ -473,6 +496,7 @@ fn ch_tab(game: &mut BloodMoonGame, e: &mut Entity, new_state: i32) {
 /// `ch_tab` entry action. Also runs [`ch_act`]'s tile-flag reaction and
 /// item-select (the source's own `ps_tab[1]`/`ps_tab[8]` both end by
 /// calling `ch_act(this)`).
+#[no_panic]
 pub fn update_player(
     game: &mut BloodMoonGame,
     btn_held: u8,
@@ -550,10 +574,12 @@ impl Entity {
     /// dispatch runs; exposed as a method since `Entity` doesn't store
     /// a separate transient `spd` field (nothing reads it across
     /// frames, only within the same `update_player` call).
+    #[no_panic]
     pub fn spd(&self) -> f32 {
         self.bspd
     }
 
+    #[no_panic]
     fn jsp(&self) -> f32 {
         match &self.kind {
             EntityKind::Player(p) => p.jsp,
@@ -561,6 +587,7 @@ impl Entity {
         }
     }
 
+    #[no_panic]
     fn set_jsp(&mut self, v: f32) {
         if let EntityKind::Player(p) = &mut self.kind {
             p.jsp = v;

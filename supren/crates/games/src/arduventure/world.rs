@@ -15,6 +15,7 @@
 
 use super::data;
 use super::{Facing, Player, Region, TOTAL_DOORS, TOTAL_REGIONS};
+use supren_no_panic::no_panic;
 
 // Tile constants matching the original defines.
 pub const TILE_FLOOR: u8 = 8;
@@ -37,6 +38,7 @@ pub const TILE_OPENED_CHEST: u8 = 58;
 /// out-of-range `idx`. Found via `draw_game_map`'s camera panned to its
 /// max in both axes simultaneously (pre-existing, not introduced by the
 /// taller viewport that prompted this fix — see the caller).
+#[no_panic]
 pub fn get_map_fog(fog_x: u8, fog_y: u8, map_fog: &[u8; 2]) -> bool {
     let x = fog_x / 8;
     let y = (fog_y / 8) * 4;
@@ -50,6 +52,7 @@ pub fn get_map_fog(fog_x: u8, fog_y: u8, map_fog: &[u8; 2]) -> bool {
 /// Which region a chunk belongs to. Iterates all 20 region rects and returns
 /// the first one that contains `(chunk_x, chunk_y)`, or `REGION_FOREST` (11)
 /// as default.
+#[no_panic]
 pub fn get_region(chunk_x: u8, chunk_y: u8) -> u8 {
     for i in 0..TOTAL_REGIONS {
         let r = &data::REGIONS[i as usize];
@@ -71,6 +74,7 @@ pub fn get_region(chunk_x: u8, chunk_y: u8) -> u8 {
 }
 
 /// Reads one bit from the solid_map bitfield for the given chunk coordinate.
+#[no_panic]
 pub fn get_chunk_bit(chunk_x: u8, chunk_y: u8) -> bool {
     let x = chunk_x / 8; // byte index within row
     let y = chunk_y as usize * 4; // row offset (4 bytes per row)
@@ -85,6 +89,7 @@ pub fn get_chunk_bit(chunk_x: u8, chunk_y: u8) -> bool {
 /// Get the logical chunk index for a grid position. Returns a value ≥ 128 if
 /// the chunk is specifically placed (bit 7 set); the actual chunk number is
 /// `result & 0x7F`. Otherwise returns the region-based chunk index (< 128).
+#[no_panic]
 pub fn get_chunk(chunk_x: u8, chunk_y: u8) -> u8 {
     let flat = chunk_x as u16 + chunk_y as u16 * 32;
 
@@ -233,6 +238,7 @@ pub fn get_chunk(chunk_x: u8, chunk_y: u8) -> u8 {
 /// - Position 15: chunk 15 (CA1111 filler, read as low nibble in code path)
 /// - Positions 16-23: chunks 16-23 (low nibble) / 24-31 (high nibble)
 /// - Positions 24-40: chunks 32-48 (full bytes, offset by -8)
+#[no_panic]
 fn read_chunk_tile(chunk_number: u8, tile_x: u8, tile_y: u8) -> u8 {
     let pos = tile_x as usize + tile_y as usize * 6;
 
@@ -259,7 +265,7 @@ fn read_chunk_tile(chunk_number: u8, tile_x: u8, tile_y: u8) -> u8 {
     } else {
         // Specific chunks (32+): offset by -8
         let offset = (chunk_number as usize - 8) * 36 + pos;
-        data::CHUNKS[offset]
+        data::CHUNKS.get(offset).copied().unwrap_or(0)
     }
 }
 
@@ -267,6 +273,7 @@ fn read_chunk_tile(chunk_number: u8, tile_x: u8, tile_y: u8) -> u8 {
 /// (signs, chests) and region-dependent tile remapping.
 ///
 /// `frame_boolean`: toggles animated water/swamp tiles each half-second.
+#[no_panic]
 pub fn get_tile_id(world_x: u16, world_y: u16, player: &Player, frame_boolean: bool) -> u8 {
     // Bounds check
     if world_x > 3056 || world_y > 3136 {
@@ -331,7 +338,8 @@ pub fn get_tile_id(world_x: u16, world_y: u16, player: &Player, frame_boolean: b
         36140 => {
             // Cave chest (per last_door)
             let door = player.last_door;
-            return if player.game_triggers[(door / 8) as usize] & (1 << (door % 8)) != 0 {
+            let triggers = player.game_triggers.get((door / 8) as usize).copied();
+            return if triggers.is_some_and(|bits| bits & (1 << (door % 8)) != 0) {
                 TILE_OPENED_CHEST
             } else {
                 TILE_CLOSED_CHEST
@@ -393,12 +401,14 @@ pub fn get_tile_id(world_x: u16, world_y: u16, player: &Player, frame_boolean: b
 
 /// Whether a tile at the given world position is solid (impassable).
 /// Tiles with ID ≥ 14 are solid.
+#[no_panic]
 pub fn get_solid(world_x: u16, world_y: u16, player: &Player, frame_boolean: bool) -> bool {
     get_tile_id(world_x, world_y, player, frame_boolean) >= 14
 }
 
 /// Check if the player is standing on a door. Returns `Some(door_index)` if
 /// the player collides with a door while walking north or south.
+#[no_panic]
 pub fn check_doors(player_x: i16, player_y: i16, direction: Facing) -> Option<u8> {
     // Only check doors when walking north or south (bit 0 clear)
     if (direction as u8) & 1 != 0 {

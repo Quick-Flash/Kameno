@@ -10,6 +10,7 @@
 //! logic (Phases 4+) fills this in.
 
 use super::data;
+use supren_no_panic::no_panic;
 
 /// `load_bin(slot)`/`save(slot)` (`blood_moon.p8:1125-1200`)'s exact
 /// 64-byte-per-slot layout, verified against the real cart in
@@ -72,7 +73,9 @@ mod serde_u8_32 {
         de::{SeqAccess, Visitor},
         ser::SerializeTuple,
     };
+    use supren_no_panic::no_panic;
 
+    #[no_panic]
     pub fn serialize<S: Serializer>(arr: &[u8; 32], s: S) -> Result<S::Ok, S::Error> {
         let mut tup = s.serialize_tuple(32)?;
         for &b in arr.iter() {
@@ -81,13 +84,16 @@ mod serde_u8_32 {
         tup.end()
     }
 
+    #[no_panic]
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
         struct V;
         impl<'de> Visitor<'de> for V {
             type Value = [u8; 32];
+            #[no_panic]
             fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
                 f.write_str("array of 32 bytes")
             }
+            #[no_panic]
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut arr = [0u8; 32];
                 for (i, slot) in arr.iter_mut().enumerate() {
@@ -103,6 +109,7 @@ mod serde_u8_32 {
 }
 
 impl BloodMoonSaveData {
+    #[no_panic]
     pub const fn empty() -> Self {
         Self {
             sv_dat: [0u8; 32],
@@ -122,11 +129,13 @@ impl BloodMoonSaveData {
     /// — no explicit "has save" flag exists in the source; a fresh slot
     /// simply has every field zeroed, and `mhp == 0` is what the source
     /// itself checks to decide "new game" vs "bram N".
+    #[no_panic]
     pub fn has_save(&self) -> bool {
         self.mhp != 0
     }
 
     /// `new_game(slot)` (`blood_moon.p8:1159-1170`).
+    #[no_panic]
     pub fn new_game() -> Self {
         Self {
             sv_dat: [0u8; 32],
@@ -146,6 +155,7 @@ impl BloodMoonSaveData {
 }
 
 impl Default for BloodMoonSaveData {
+    #[no_panic]
     fn default() -> Self {
         Self::empty()
     }
@@ -174,6 +184,7 @@ pub struct BloodMoonSaveSlots {
 }
 
 impl BloodMoonSaveSlots {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             slots: [None; BLOOD_MOON_SAVE_SLOTS],
@@ -182,6 +193,7 @@ impl BloodMoonSaveSlots {
 }
 
 impl Default for BloodMoonSaveSlots {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
@@ -478,6 +490,7 @@ pub struct BloodMoonGame {
 }
 
 impl BloodMoonGame {
+    #[no_panic]
     pub const fn new(slots: BloodMoonSaveSlots) -> Self {
         Self {
             slots,
@@ -517,6 +530,7 @@ impl BloodMoonGame {
     }
 
     /// `get_music()` (`blood_moon.p8:691-696`).
+    #[no_panic]
     pub fn room_music(&self) -> i16 {
         if self.my > 7 {
             16
@@ -528,11 +542,13 @@ impl BloodMoonGame {
     }
 
     /// `btn(b)` — is button `b` currently held?
+    #[no_panic]
     pub fn btn(&self, b: u8) -> bool {
         self.btn_held & (1 << b) != 0
     }
 
     /// `btnp(b)` — was button `b` just pressed this frame?
+    #[no_panic]
     pub fn btnp(&self, b: u8) -> bool {
         let bit = 1 << b;
         (self.btn_held & bit != 0) && (self.btn_prev & bit == 0)
@@ -540,6 +556,7 @@ impl BloodMoonGame {
 
     /// The active slot's save data, or an empty one if none is active yet
     /// (title screen) or the active slot has never been played.
+    #[no_panic]
     pub fn active_save(&self) -> BloodMoonSaveData {
         self.active_slot
             .and_then(|i| self.slots.slots[i])
@@ -549,6 +566,7 @@ impl BloodMoonGame {
     /// `mget(x, y)` against the *live* room buffer (not the static cart
     /// map — see `LIVE_MAP_W`'s doc comment). Out-of-bounds reads return
     /// 0, matching PICO-8's own `mget`.
+    #[no_panic]
     pub fn mget(&self, x: i32, y: i32) -> i32 {
         if x < 0 || y < 0 || x >= LIVE_MAP_W as i32 || y >= LIVE_MAP_H as i32 {
             return 0;
@@ -556,6 +574,7 @@ impl BloodMoonGame {
         self.live_map[y as usize * LIVE_MAP_W + x as usize] as i32
     }
 
+    #[no_panic]
     pub fn mset(&mut self, x: i32, y: i32, v: i32) {
         if x < 0 || y < 0 || x >= LIVE_MAP_W as i32 || y >= LIVE_MAP_H as i32 {
             return;
@@ -566,16 +585,19 @@ impl BloodMoonGame {
     /// `fget(mget(x,y), flag)` shorthand, reading tile flags from the
     /// *static* cart's verified `TILE_FLAGS` table (flags are a property
     /// of the sprite id, not the live room state).
+    #[no_panic]
     pub fn fget_at(&self, x: i32, y: i32, flag: i32) -> bool {
         data::fget(self.mget(x, y), flag)
     }
 
     /// `pl()` (`blood_moon.p8:330-332`) — the player always lives at
     /// entity-pool slot 0.
+    #[no_panic]
     pub fn pl(&self) -> Option<&Entity> {
         self.entities.get(0)
     }
 
+    #[no_panic]
     pub fn pl_mut(&mut self) -> Option<&mut Entity> {
         self.entities.get_mut(0)
     }
@@ -585,6 +607,7 @@ impl BloodMoonGame {
     /// `mx,my,safe_x,safe_y` from the slot; ported as
     /// [`Self::apply_save_location`] since it needs the live map/entity
     /// pool, not just these plain fields).
+    #[no_panic]
     pub fn load_save_fields(&mut self, save: &BloodMoonSaveData) {
         self.sv_dat = save.sv_dat;
         self.mhp = save.mhp as i32;
@@ -605,6 +628,7 @@ impl BloodMoonGame {
     /// captures the live session fields into a [`BloodMoonSaveData`].
     /// `hp`/player position are read from the player entity itself
     /// (source's own `hp = mhp; pl().hp = hp` / `x1 = flr(pl().x/8)`).
+    #[no_panic]
     pub fn to_save_data(&self) -> BloodMoonSaveData {
         let (hp, x1, y1) = self
             .pl()
@@ -637,27 +661,35 @@ impl BloodMoonGame {
     /// significant bit, not the least (`to_bin(n,8)` builds its string
     /// MSB-first, and `sv_dat[i*8+j] = sub(bin,j,j)` reads it
     /// left-to-right).
+    #[no_panic]
     pub fn sv_dat_get(&self, flag_1based: i32) -> bool {
         let idx = flag_1based - 1;
         let byte = (idx / 8) as usize;
         let bit = 7 - (idx % 8);
-        self.sv_dat[byte] & (1 << bit) != 0
+        self.sv_dat
+            .get(byte)
+            .is_some_and(|&bits| bits & (1 << bit) != 0)
     }
 
+    #[no_panic]
     pub fn sv_dat_set(&mut self, flag_1based: i32, val: bool) {
         let idx = flag_1based - 1;
         let byte = (idx / 8) as usize;
         let bit = 7 - (idx % 8);
+        let Some(bits) = self.sv_dat.get_mut(byte) else {
+            return;
+        };
         if val {
-            self.sv_dat[byte] |= 1 << bit;
+            *bits |= 1 << bit;
         } else {
-            self.sv_dat[byte] &= !(1 << bit);
+            *bits &= !(1 << bit);
         }
     }
 
     /// `sv_loc()` (`blood_moon.p8:1511-1513`) — marks the current room
     /// as having its "collected" flag set (used by dungeon-name banners,
     /// pickups, and secrets alike to remember "already seen/taken").
+    #[no_panic]
     pub fn sv_loc(&mut self) {
         let flag = self.mx + self.my * 16 + 1;
         self.sv_dat_set(flag, true);
@@ -748,6 +780,7 @@ pub struct Entity {
 
 impl Entity {
     /// `object(x,y)`'s field defaults (`blood_moon.p8:149-174`).
+    #[no_panic]
     pub fn base(x: f32, y: f32, kind: EntityKind) -> Self {
         Self {
             x,
@@ -913,6 +946,7 @@ pub struct EntityPool {
 }
 
 impl EntityPool {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             slots: [const { None }; MAX_ENTITIES],
@@ -922,6 +956,7 @@ impl EntityPool {
     }
 
     /// Add an entity and return its index, or `None` if the pool is full.
+    #[no_panic]
     pub fn add(&mut self, e: Entity) -> Option<usize> {
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.is_none() {
@@ -933,38 +968,46 @@ impl EntityPool {
         None
     }
 
+    #[no_panic]
     pub fn remove(&mut self, idx: usize) {
-        if idx < MAX_ENTITIES {
-            self.slots[idx] = None;
-            while self.count > 0 && self.slots[self.count - 1].is_none() {
+        if let Some(slot) = self.slots.get_mut(idx) {
+            *slot = None;
+            while self.count > 0 && self.slots.get(self.count - 1).is_none_or(Option::is_none) {
                 self.count -= 1;
             }
         }
     }
 
+    #[no_panic]
     pub fn get(&self, idx: usize) -> Option<&Entity> {
         self.slots.get(idx)?.as_ref()
     }
 
+    #[no_panic]
     pub fn get_mut(&mut self, idx: usize) -> Option<&mut Entity> {
         self.slots.get_mut(idx)?.as_mut()
     }
 
+    #[no_panic]
     pub fn iter(&self) -> impl Iterator<Item = (usize, &Entity)> {
-        self.slots[..self.count]
+        self.slots
             .iter()
+            .take(self.count)
             .enumerate()
             .filter_map(|(i, s)| s.as_ref().map(|e| (i, e)))
     }
 
+    #[no_panic]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut Entity)> {
-        self.slots[..self.count]
+        self.slots
             .iter_mut()
+            .take(self.count)
             .enumerate()
             .filter_map(|(i, s)| s.as_mut().map(|e| (i, e)))
     }
 
     /// Reset — remove all entities.
+    #[no_panic]
     pub fn clear(&mut self) {
         for slot in self.slots.iter_mut() {
             *slot = None;
@@ -974,18 +1017,18 @@ impl EntityPool {
 
     /// `dump()` (`blood_moon.p8:79-82`: `e = pl(); earr = {e}`) — remove
     /// all except entity 0 (the player).
+    #[no_panic]
     pub fn dumploop(&mut self) {
-        for i in 1..MAX_ENTITIES {
-            self.slots[i] = None;
+        for slot in self.slots.iter_mut().skip(1) {
+            *slot = None;
         }
-        while self.count > 1 && self.slots[self.count - 1].is_none() {
-            self.count -= 1;
-        }
+        self.count = self.count.min(1);
         self.generation = self.generation.wrapping_add(1);
     }
 
     /// `sec_tb[2]`'s enemy-gate check (`blood_moon.p8:1396-1404`): true
     /// once no `enemy`/`shield`-typed entity remains alive.
+    #[no_panic]
     pub fn no_enemies_or_shields(&self) -> bool {
         self.iter()
             .all(|(_, e)| !matches!(e.typ, EntityTyp::Enemy | EntityTyp::Shield))
@@ -993,6 +1036,7 @@ impl EntityPool {
 }
 
 impl Default for EntityPool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

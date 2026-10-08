@@ -11,6 +11,8 @@
 //! of [`EMPTY`]/[`WALL`]/[`BLOCK`]/[`DOOR`] tiles. Levels, movement, gravity,
 //! pickup/drop and undo mirror the original `game.c`.
 
+use crate::vec_ext::remove_at;
+use supren_no_panic::no_panic;
 pub mod plugin;
 
 pub mod art;
@@ -57,6 +59,7 @@ pub struct BlockDudeProgress {
 }
 
 impl Default for BlockDudeProgress {
+    #[no_panic]
     fn default() -> Self {
         Self {
             best_moves: [0; NUM_LEVELS],
@@ -67,6 +70,7 @@ impl Default for BlockDudeProgress {
 impl BlockDudeProgress {
     /// Records `moves` as the new best for `level` if it beats the stored
     /// one (or there was none). Returns whether it improved.
+    #[no_panic]
     pub fn record_best(&mut self, level: usize, moves: u16) -> bool {
         if let Some(best) = self.best_moves.get_mut(level)
             && (*best == 0 || moves < *best)
@@ -149,6 +153,7 @@ pub struct BlockDude {
 
 impl BlockDude {
     /// Starts a fresh game at `level` (clamped to the built-in range).
+    #[no_panic]
     pub fn new(level: usize) -> Self {
         let mut g = Self::empty();
         g.load_level(level.min(NUM_LEVELS - 1));
@@ -156,6 +161,7 @@ impl BlockDude {
     }
 
     // Constant blank state can be written directly into live Option storage.
+    #[no_panic]
     const fn empty() -> Self {
         Self {
             grid: [EMPTY; MAX_CELLS],
@@ -176,6 +182,7 @@ impl BlockDude {
     }
 
     /// Loads a level into the live grid and resets the player.
+    #[no_panic]
     pub fn load_level(&mut self, level: usize) {
         let level = level.min(NUM_LEVELS - 1);
         let def = &LEVELS[level];
@@ -198,28 +205,34 @@ impl BlockDude {
 
     /// Whether the player has taken any action on this level yet (used to show
     /// the controls hint until the first move).
+    #[no_panic]
     pub fn started(&self) -> bool {
         !self.hist.is_empty()
     }
 
     /// Number of actions that can still be undone / redone.
+    #[no_panic]
     pub fn undo_depth(&self) -> usize {
         self.hist_cur
     }
+    #[no_panic]
     pub fn redo_depth(&self) -> usize {
         self.hist.len() - self.hist_cur
     }
 
+    #[no_panic]
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            x: i8::try_from(self.x).expect("BlockDude snapshot X outside board range"),
-            y: i8::try_from(self.y).expect("BlockDude snapshot Y outside board range"),
+            // Positions stay on the board, well inside `i8`.
+            x: self.x as i8,
+            y: self.y as i8,
             facing_right: self.facing_right,
             holding: self.holding,
             moves: self.moves,
         }
     }
 
+    #[no_panic]
     fn restore(&mut self, s: Snapshot) {
         self.x = i16::from(s.x);
         self.y = i16::from(s.y);
@@ -229,28 +242,35 @@ impl BlockDude {
     }
 
     /// Records a step, dropping any redo tail (and the oldest step if full).
+    #[no_panic]
     fn push_step(&mut self, step: Step) {
         if self.hist_cur >= UNDO_CAP {
-            self.hist.copy_within(1..UNDO_CAP, 0);
+            remove_at(&mut self.hist, 0);
             self.hist_cur = UNDO_CAP - 1;
         }
         // Discard redo entries before appending; unused capacity needs no
         // initialized Step values, eliminating 9 KiB startup array temporary.
         self.hist.truncate(self.hist_cur);
-        assert!(self.hist.push(step).is_ok());
-        self.hist_cur += 1;
+        if self.hist.push(step).is_ok() {
+            self.hist_cur += 1;
+        }
     }
 
     /// Reverts the most recent applied action. Returns whether anything changed.
+    #[no_panic]
     fn undo(&mut self) -> bool {
         if self.hist_cur == 0 {
             return false;
         }
         self.hist_cur -= 1;
-        let s = self.hist[self.hist_cur];
+        let Some(&s) = self.hist.get(self.hist_cur) else {
+            return false;
+        };
         self.restore(s.before);
         if let Some((idx, before, after)) = s.cell {
-            self.grid[idx as usize] = before;
+            if let Some(cell) = self.grid.get_mut(idx as usize) {
+                *cell = before;
+            }
             self.cell_change = Some((idx, after, before));
         }
         self.stamp = self.stamp.wrapping_add(1);
@@ -258,14 +278,19 @@ impl BlockDude {
     }
 
     /// Re-applies the next undone action. Returns whether anything changed.
+    #[no_panic]
     fn redo(&mut self) -> bool {
         if self.hist_cur >= self.hist.len() {
             return false;
         }
-        let s = self.hist[self.hist_cur];
+        let Some(&s) = self.hist.get(self.hist_cur) else {
+            return false;
+        };
         self.restore(s.after);
         if let Some((idx, before, after)) = s.cell {
-            self.grid[idx as usize] = after;
+            if let Some(cell) = self.grid.get_mut(idx as usize) {
+                *cell = after;
+            }
             self.cell_change = Some((idx, before, after));
         }
         self.hist_cur += 1;
@@ -275,6 +300,7 @@ impl BlockDude {
 
     /// Advances to the next level; returns `false` if this was the last one
     /// (the campaign is complete).
+    #[no_panic]
     pub fn advance_level(&mut self) -> bool {
         if self.level + 1 >= NUM_LEVELS {
             return false;
@@ -283,49 +309,63 @@ impl BlockDude {
         true
     }
 
+    #[no_panic]
     pub fn width(&self) -> i16 {
         self.w
     }
+    #[no_panic]
     pub fn height(&self) -> i16 {
         self.h
     }
 
     /// Monotonic change counter for render gating.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.stamp
     }
 
+    #[no_panic]
     pub fn changed_cell(&self) -> Option<(i16, i16)> {
         self.cell_change
-            .map(|(idx, _, _)| (idx as i16 % self.w, idx as i16 / self.w))
+            .map(|(idx, _, _)| (idx as i16 % self.w.max(1), idx as i16 / self.w.max(1)))
     }
 
     /// Tile at `(x, y)`; out-of-bounds reads as [`WALL`] so the player and
     /// gravity treat the level edges as solid.
+    #[no_panic]
     pub fn tile(&self, x: i16, y: i16) -> u8 {
         if x < 0 || x >= self.w || y < 0 || y >= self.h {
             WALL
         } else {
-            self.grid[(y * self.w + x) as usize]
+            self.grid
+                .get((y * self.w + x) as usize)
+                .copied()
+                .unwrap_or(WALL)
         }
     }
 
+    #[no_panic]
     fn set(&mut self, x: i16, y: i16, t: u8) {
         if x >= 0 && x < self.w && y >= 0 && y < self.h {
-            self.grid[(y * self.w + x) as usize] = t;
+            if let Some(cell) = self.grid.get_mut((y * self.w + x) as usize) {
+                *cell = t;
+            }
         }
     }
 
     /// A cell that blocks movement (a wall or a block, or out of bounds).
+    #[no_panic]
     fn solid(&self, x: i16, y: i16) -> bool {
         matches!(self.tile(x, y), WALL | BLOCK)
     }
 
+    #[no_panic]
     fn dir(&self) -> i16 {
         if self.facing_right { 1 } else { -1 }
     }
 
     /// Applies one input. Returns whether anything visible changed.
+    #[no_panic]
     pub fn input(&mut self, a: Action) -> bool {
         if self.won {
             return false;
@@ -416,6 +456,7 @@ impl BlockDude {
 
     /// Pick up the block directly ahead, or drop the carried block ahead (it
     /// then falls until it lands).
+    #[no_panic]
     fn grab(&mut self, d: i16) {
         if self.holding {
             // Place on the tile ahead-and-up if it's clear, then let it fall.
@@ -444,6 +485,7 @@ impl BlockDude {
     }
 
     /// Falls while the tile below is passable (empty or the door).
+    #[no_panic]
     fn apply_gravity(&mut self) {
         while self.y + 1 < self.h && matches!(self.tile(self.x, self.y + 1), EMPTY | DOOR) {
             self.y += 1;

@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::{Direction, Entity, MIRROR_HORIZONTAL, MIRROR_VERTICAL};
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// Pure "attached prop": snaps to one of 4 fixed offsets/frames around
 /// the player based on facing direction, and self-destructs after
@@ -18,6 +19,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 /// screen edges.
 ///
 /// ardynia:src/entities/sword.cpp:4 Sword::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity) -> EntityType {
     match player.dir {
         Direction::Left => {

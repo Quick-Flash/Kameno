@@ -26,6 +26,7 @@ use super::{
     shoot_arena_laser, shoot_projectile, warn_and_explode_circle,
 };
 use crate::pico8::math::{Pico8Rng, p8_flr_i, p8_rnd};
+use supren_no_panic::no_panic;
 
 const MAX_CHAINED_STEPS: u8 = 32;
 
@@ -41,6 +42,7 @@ enum WizAnim {
 /// Returns `(frames, speed, next_state)` for each animation state.
 /// `speed` = frames per sprite tick; `next_state` = `Some` if this
 /// animation auto-transitions to another on completion.
+#[no_panic]
 fn wiz_anim_table(a: WizAnim) -> (&'static [i32], u8, Option<WizAnim>) {
     // `add_animation`'s own default `max_tic` (speed) is 3, not 6, when
     // omitted -- only "tp" passes an explicit speed in the source.
@@ -51,6 +53,7 @@ fn wiz_anim_table(a: WizAnim) -> (&'static [i32], u8, Option<WizAnim>) {
     }
 }
 
+#[no_panic]
 fn change_anim(state: &mut WizAnim, frame: &mut u8, tic: &mut u8, new: WizAnim, reset: bool) {
     *state = new;
     if reset {
@@ -76,6 +79,7 @@ enum WizAttack {
 
 const NUM_WIZ_STATES: u8 = 8;
 
+#[no_panic]
 fn attack_from_state(state: u8) -> WizAttack {
     match state {
         1 => WizAttack::TeleportToEdge,
@@ -129,6 +133,7 @@ struct AttackState {
 }
 
 impl AttackState {
+    #[no_panic]
     fn new(attack: WizAttack) -> Self {
         Self {
             attack,
@@ -183,6 +188,7 @@ pub struct WizardBossEvents {
 /// and returns `Some((WizardBoss, BossSpawnEvents))`.
 // See ape.rs's `create_ape_boss` doc comment.
 #[inline(never)]
+#[no_panic]
 pub fn create_wizard_boss(
     pool: &mut EntityPool,
     save: &mut FissureBladeSaveData,
@@ -224,11 +230,13 @@ pub fn create_wizard_boss(
 // ── Hit / die ─────────────────────────────────────────────────────────
 
 /// `boss:die()`: `beat_boss_2 = true; boss_death(boss)`.
+#[no_panic]
 pub fn wizard_die(save: &mut FissureBladeSaveData, boss_x: f32, boss_y: f32) -> BossDeathEvents {
     save.beat_boss_2 = true;
     super::boss_death(save, boss_x, boss_y)
 }
 
+#[no_panic]
 pub fn wizard_hit(
     pool: &mut EntityPool,
     wiz: &WizardBoss,
@@ -252,6 +260,7 @@ pub fn wizard_hit(
 }
 
 /// Forward to `show_boss_finish_on_death` with the wizard's boss idx.
+#[no_panic]
 pub fn wizard_finish(
     pool: &mut EntityPool,
     wiz: &WizardBoss,
@@ -267,6 +276,7 @@ pub fn wizard_finish(
 // call boundary they all inline together into it regardless. See
 // docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 pub fn tick_wizard_boss(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -359,6 +369,7 @@ pub fn tick_wizard_boss(
     ev
 }
 
+#[no_panic]
 fn start_next_attack(pool: &mut EntityPool, wiz: &mut WizardBoss, mut boss_data: BossData) {
     super::advance_boss_state(&mut boss_data.state, NUM_WIZ_STATES);
     if let Some(EntityKind::Boss(bd)) = pool.get_mut(wiz.boss_idx).map(|e| &mut e.kind) {
@@ -368,6 +379,7 @@ fn start_next_attack(pool: &mut EntityPool, wiz: &mut WizardBoss, mut boss_data:
 }
 
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn tick_attack_step(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -410,6 +422,7 @@ fn tick_attack_step(
 //   step 2: trail_from_to; boss.x=tx; boss.y=ty; wait 15; step 3
 //   step 3: shake(0.3); sfx 52; particle_burst; change_anim(idle); wait 10; done
 
+#[no_panic]
 fn run_teleport_seq(
     pool: &mut EntityPool,
     wiz: &mut WizardBoss,
@@ -488,6 +501,7 @@ fn run_teleport_seq(
 // handlers per call, but without a real call boundary they all inline
 // together into it regardless. See docs/stack-budget.md.
 #[inline(never)]
+#[no_panic]
 fn tick_teleport_to_edge(
     pool: &mut EntityPool,
     wiz: &mut WizardBoss,
@@ -519,6 +533,7 @@ fn tick_teleport_to_edge(
 
 // See `tick_teleport_to_edge`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_teleport_to_center(
     pool: &mut EntityPool,
     wiz: &mut WizardBoss,
@@ -547,6 +562,7 @@ fn tick_teleport_to_center(
 
 // See `tick_teleport_to_edge`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_projectile_volley(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -641,6 +657,7 @@ fn tick_projectile_volley(
 #[allow(clippy::too_many_arguments)]
 // See `tick_teleport_to_edge`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_explosion_volley(
     pool: &mut EntityPool,
     pools: &AttackPools,
@@ -682,8 +699,8 @@ fn tick_explosion_volley(
             }
             let num = wiz.attack.ev_num as usize;
             wiz.attack.ev_inds[0] = best_ind;
-            for k in 1..num {
-                wiz.attack.ev_inds[k] = (p8_flr_i(p8_rnd(rng, 9.0)) as u8).min(8);
+            for ind in wiz.attack.ev_inds.iter_mut().take(num).skip(1) {
+                *ind = (p8_flr_i(p8_rnd(rng, 9.0)) as u8).min(8);
             }
             wiz.attack.ev_num_inds = num as u8;
             wiz.attack.ev_fired = 0;
@@ -693,9 +710,11 @@ fn tick_explosion_volley(
         }
         2 => {
             // Fire all explosions for this round
-            for k in 0..wiz.attack.ev_num_inds {
-                let loc_idx = wiz.attack.ev_inds[k as usize] as usize;
-                let (ex, ey) = EXPLOSION_LOCATIONS[loc_idx];
+            let inds = wiz.attack.ev_inds;
+            for &loc_idx in inds.iter().take(wiz.attack.ev_num_inds as usize) {
+                let Some(&(ex, ey)) = EXPLOSION_LOCATIONS.get(loc_idx as usize) else {
+                    continue;
+                };
                 warn_and_explode_circle(
                     pool,
                     pools,
@@ -742,6 +761,7 @@ fn tick_explosion_volley(
 
 // See `tick_teleport_to_edge`'s doc comment.
 #[inline(never)]
+#[no_panic]
 fn tick_radial_projectiles(
     pool: &mut EntityPool,
     pools: &AttackPools,

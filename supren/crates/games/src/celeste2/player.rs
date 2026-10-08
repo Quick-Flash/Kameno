@@ -17,12 +17,13 @@
 //!   100 = Level finished
 
 use super::*;
+use supren_no_panic::no_panic;
 
 impl Celeste2Game {
     // ── Init ────────────────────────────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     pub(crate) fn player_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         // Lua: self.x += 4; self.y += 8
@@ -75,7 +76,7 @@ impl Celeste2Game {
     // ── Update ──────────────────────────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     pub(crate) fn player_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let on_ground = self.check_solid(idx, 0.0, 1.0);
 
@@ -237,6 +238,7 @@ impl Celeste2Game {
 
     // ── State 0: Normal ─────────────────────────────────────────────
 
+    #[no_panic]
     fn player_state_normal(&mut self, idx: usize, on_ground: bool, p8: &mut dyn Pico8) {
         let input_x = self.input.input_x;
 
@@ -319,6 +321,7 @@ impl Celeste2Game {
 
     // ── State 1: Lift ───────────────────────────────────────────────
 
+    #[no_panic]
     fn player_state_lift(&mut self, idx: usize) {
         let grapple_hit = self.player.grapple_hit;
         if grapple_hit < 0 {
@@ -344,6 +347,7 @@ impl Celeste2Game {
 
     // ── State 2: Springboard bounce ─────────────────────────────────
 
+    #[no_panic]
     fn player_state_springboard(&mut self, idx: usize) {
         let sb_idx = self.player.springboard;
         if sb_idx < 0 {
@@ -377,6 +381,7 @@ impl Celeste2Game {
 
     // ── State 10: Grapple throw ─────────────────────────────────────
 
+    #[no_panic]
     fn player_state_grapple_throw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let gdir = self.player.grapple_dir;
         let px = self.objects[idx].x;
@@ -457,6 +462,7 @@ impl Celeste2Game {
 
     // ── State 11: Grapple attached ──────────────────────────────────
 
+    #[no_panic]
     fn player_state_grapple_attached(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let gdir = self.player.grapple_dir;
 
@@ -534,6 +540,7 @@ impl Celeste2Game {
 
     // ── State 12: Grapple pull ──────────────────────────────────────
 
+    #[no_panic]
     fn player_state_grapple_pull(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let gdir = self.player.grapple_dir;
         let gh = self.player.grapple_hit;
@@ -592,6 +599,7 @@ impl Celeste2Game {
 
     // ── State 50: Grapple pickup ────────────────────────────────────
 
+    #[no_panic]
     fn player_state_grapple_pickup(&mut self, idx: usize, on_ground: bool, p8: &mut dyn Pico8) {
         self.objects[idx].speed_y = p8_min(self.objects[idx].speed_y + 0.8, 4.5);
         self.objects[idx].speed_x = appr(self.objects[idx].speed_x, 0.0, 0.2);
@@ -616,6 +624,7 @@ impl Celeste2Game {
 
     // ── States 99/100: Dead / Finished ──────────────────────────────
 
+    #[no_panic]
     fn player_state_dead_or_finished(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let state = self.player.state;
 
@@ -638,6 +647,7 @@ impl Celeste2Game {
 
     // ── Helper: start grapple ───────────────────────────────────────
 
+    #[no_panic]
     fn start_grapple(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let input_x = self.input.input_x;
         self.player.state = 10;
@@ -664,6 +674,7 @@ impl Celeste2Game {
     // ── Helper: grapple check ───────────────────────────────────────
     // Returns 0=nothing, 1=hit, 2=fail (ice tile)
 
+    #[no_panic]
     fn grapple_check(&mut self, idx: usize, gx: f32, gy: f32) -> i32 {
         let tx = p8_flr_i(gx / 8.0);
         let ty = self.tile_y(gy);
@@ -691,6 +702,7 @@ impl Celeste2Game {
 
     // ── Helper: jump ────────────────────────────────────────────────
 
+    #[no_panic]
     fn player_jump(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.input.consume_jump_press();
         self.player.state = 0;
@@ -708,6 +720,7 @@ impl Celeste2Game {
 
     // ── Helper: wall jump ───────────────────────────────────────────
 
+    #[no_panic]
     fn player_wall_jump(&mut self, idx: usize, dir: i32, p8: &mut dyn Pico8) {
         self.input.consume_jump_press();
         self.player.state = 0;
@@ -726,6 +739,7 @@ impl Celeste2Game {
 
     // ── Helper: grapple jump ────────────────────────────────────────
 
+    #[no_panic]
     fn player_grapple_jump(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.input.consume_jump_press();
         self.psfx(17, p8);
@@ -746,6 +760,7 @@ impl Celeste2Game {
     // ── Helper: bounce (off snowball) ───────────────────────────────
 
     #[allow(dead_code)]
+    #[no_panic]
     fn player_bounce(&mut self, idx: usize, obj_x: f32, obj_y: f32) {
         self.player.state = 0;
         self.objects[idx].speed_y = -4.0;
@@ -760,6 +775,7 @@ impl Celeste2Game {
 
     // ── Helper: spring (from springboard) ───────────────────────────
 
+    #[no_panic]
     fn player_spring(&mut self, idx: usize, sb_idx: usize, _y: f32) {
         self.input.consume_jump_press();
         self.player.state = 0;
@@ -787,6 +803,7 @@ impl Celeste2Game {
     // ── Helper: bounce check ────────────────────────────────────────
 
     #[allow(dead_code)]
+    #[no_panic]
     fn bounce_check(&self, player_idx: usize, obj_idx: usize) -> bool {
         self.objects[player_idx].speed_y >= 0.0
             && self.objects[player_idx].y - self.objects[player_idx].speed_y
@@ -795,6 +812,7 @@ impl Celeste2Game {
 
     // ── Kill ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn kill_player(&mut self, p8: &mut dyn Pico8) {
         if self.player.state == 99 {
             return;
@@ -809,6 +827,7 @@ impl Celeste2Game {
 
     // ── Helper: release holding ─────────────────────────────────────
 
+    #[no_panic]
     fn player_release_holding(
         &mut self,
         speed_x: f32,
@@ -824,6 +843,7 @@ impl Celeste2Game {
         self.player_release_holding_obj(hi, speed_x, speed_y, thrown, p8);
     }
 
+    #[no_panic]
     fn player_release_holding_obj(
         &mut self,
         hi: usize,
@@ -843,6 +863,7 @@ impl Celeste2Game {
 
     // ── Move X with pull collision ──────────────────────────────────
 
+    #[no_panic]
     fn move_x_pull(&mut self, idx: usize, dx: f32, _gdir: i32) -> bool {
         self.objects[idx].remainder_x += dx;
         let mx = p8_flr_i(self.objects[idx].remainder_x + 0.5);
@@ -869,6 +890,7 @@ impl Celeste2Game {
 
     // ── Object interactions ─────────────────────────────────────────
 
+    #[no_panic]
     fn player_object_interactions(&mut self, idx: usize, _on_ground: bool, p8: &mut dyn Pico8) {
         let state = self.player.state;
 
@@ -969,7 +991,7 @@ impl Celeste2Game {
     // ── Draw ────────────────────────────────────────────────────────
 
     #[inline(never)]
-
+    #[no_panic]
     pub(crate) fn player_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         let pl = &self.player;
@@ -1061,6 +1083,7 @@ impl Celeste2Game {
 
     // ── Scarf ───────────────────────────────────────────────────────
 
+    #[no_panic]
     fn update_scarf(&mut self, idx: usize) {
         let o = &self.objects[idx];
         let facing = o.facing as f32;
@@ -1095,6 +1118,7 @@ impl Celeste2Game {
         }
     }
 
+    #[no_panic]
     fn draw_scarf(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         let facing = o.facing as f32;
@@ -1117,6 +1141,7 @@ impl Celeste2Game {
     // ── Grapple line rendering ──────────────────────────────────────
 
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn draw_sine_h(
         &self,
         x0: f32,

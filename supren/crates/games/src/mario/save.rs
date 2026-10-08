@@ -4,6 +4,7 @@
 
 use super::game::Character;
 use postcard::experimental::max_size::MaxSize;
+use supren_no_panic::no_panic;
 
 pub(super) const SAVE_SLOTS: usize = 3;
 
@@ -21,6 +22,7 @@ pub struct MarioCheckpoint {
 }
 
 impl MarioCheckpoint {
+    #[no_panic]
     pub(super) fn is_valid(self) -> bool {
         (1..=32).contains(&self.level)
             && (1..=3).contains(&self.power)

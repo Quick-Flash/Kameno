@@ -38,8 +38,10 @@ pub mod scores;
 pub mod snake;
 pub mod storage_size;
 pub mod tetris;
+pub mod text_ext;
 pub mod ui;
 pub mod uncleworm;
+pub mod vec_ext;
 
 pub use arduventure::{ArduventureGame, ArduventureSaveData, ArduventureSaveSlots};
 pub use blockdude::{BlockDude, BlockDudeProgress};

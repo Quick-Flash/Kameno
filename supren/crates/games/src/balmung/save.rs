@@ -16,6 +16,7 @@
 //! applied to bit-index assignment).
 
 use postcard::experimental::max_size::MaxSize;
+use supren_no_panic::no_panic;
 
 use super::data;
 
@@ -56,11 +57,13 @@ pub struct BalmungSaveData {
 impl BalmungSaveData {
     /// `key` is the keystone id (157/158/159), matching `SaveKey`'s own
     /// parameter (balmung.lua:2854).
+    #[no_panic]
     pub fn has_key(&self, key: u8) -> bool {
         let bit = key.wrapping_sub(157);
         bit < 3 && self.keys & (1 << bit) != 0
     }
 
+    #[no_panic]
     pub fn set_key(&mut self, key: u8) {
         let bit = key.wrapping_sub(157);
         if bit < 3 {
@@ -72,10 +75,12 @@ impl BalmungSaveData {
     /// `SaveDespawn`'s linear search over `savelocs` matches against —
     /// balmung.lua:2832-2841 — just precomputed here instead of scanned
     /// at runtime; see `data.rs`'s `SAVELOCS` doc comment).
+    #[no_panic]
     pub fn is_saveloc_set(&self, index: usize) -> bool {
         index < data::NUM_SAVELOCS && self.savelocs[index / 8] & (1 << (index % 8)) != 0
     }
 
+    #[no_panic]
     pub fn set_saveloc(&mut self, index: usize) {
         if index < data::NUM_SAVELOCS {
             self.savelocs[index / 8] |= 1 << (index % 8);
@@ -89,6 +94,7 @@ impl Default for BalmungSaveData {
     /// its search for a tile-160 "default spawn" marker never matches
     /// anything on this map (verified by scanning `data::MAP_DATA`), so
     /// the fallback is the only value a fresh save ever gets.
+    #[no_panic]
     fn default() -> Self {
         Self {
             spawn_x: 37,

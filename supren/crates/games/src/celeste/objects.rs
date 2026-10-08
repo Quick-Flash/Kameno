@@ -8,10 +8,13 @@
 use super::game::spikes_at;
 use super::*;
 use core::f32::consts::FRAC_1_SQRT_2;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 
 impl CelesteGame {
     // ── Dispatch ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub(crate) fn obj_type_init(&mut self, idx: usize, p8: &mut dyn Pico8) {
         match self.objects[idx].obj_type {
             ObjType::Player => self.player_init(idx),
@@ -33,6 +36,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     pub(crate) fn obj_type_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         match self.objects[idx].obj_type {
             ObjType::Player => self.player_update(idx, p8),
@@ -56,6 +60,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     pub(crate) fn draw_object(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let obj = &self.objects[idx];
         let has_custom = match obj.obj_type {
@@ -131,6 +136,7 @@ impl CelesteGame {
 
     // ── Player ──────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn player_init(&mut self, idx: usize) {
         self.player.p_jump = false;
         self.player.p_dash = false;
@@ -152,6 +158,7 @@ impl CelesteGame {
         self.create_hair(idx);
     }
 
+    #[no_panic]
     fn player_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.pause_player {
             return;
@@ -380,6 +387,7 @@ impl CelesteGame {
         self.player.was_on_ground = on_ground;
     }
 
+    #[no_panic]
     fn player_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let o = &mut self.objects[idx];
         if o.x < -1.0 || o.x > 121.0 {
@@ -404,6 +412,7 @@ impl CelesteGame {
 
     // ── Hair helpers ────────────────────────────────────────────────────
 
+    #[no_panic]
     fn create_hair(&mut self, idx: usize) {
         let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
         for i in 0..5 {
@@ -416,6 +425,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn set_hair_color(&self, djump: i32, p8: &mut dyn Pico8) {
         let c = if djump == 1 {
             8
@@ -427,6 +437,7 @@ impl CelesteGame {
         p8.pal(8, c);
     }
 
+    #[no_panic]
     fn draw_hair(&self, idx: usize, _facing: i32, p8: &mut dyn Pico8) {
         // Hair positions are advanced once per frame in prepare_draw();
         // this method only renders them (safe to call per strip).
@@ -440,12 +451,14 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn unset_hair_color(p8: &mut dyn Pico8) {
         p8.pal(8, 8);
     }
 
     // ── PlayerSpawn ─────────────────────────────────────────────────────
 
+    #[no_panic]
     fn player_spawn_init(&mut self, idx: usize, p8: &mut dyn Pico8) {
         p8.sfx(4);
         let o = &mut self.objects[idx];
@@ -460,6 +473,7 @@ impl CelesteGame {
         self.create_hair(idx);
     }
 
+    #[no_panic]
     fn player_spawn_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let o = &mut self.objects[idx];
         if o.state == 0 {
@@ -495,6 +509,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn player_spawn_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.set_hair_color(self.max_djump, p8);
         self.draw_hair(idx, 1, p8);
@@ -513,12 +528,14 @@ impl CelesteGame {
 
     // ── Spring ──────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn spring_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.hide_in = 0;
         o.hide_for = 0;
     }
 
+    #[no_panic]
     fn spring_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         // PICO-8: a single if/elseif/elseif/elseif chain, checked in this
         // exact priority order (hide_in, then hide_for, then the active
@@ -570,12 +587,14 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn break_spring(&mut self, idx: usize) {
         self.objects[idx].hide_in = 15;
     }
 
     // ── Balloon ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn balloon_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.offset = p8_rnd(&mut self.rng, 1.0);
@@ -589,6 +608,7 @@ impl CelesteGame {
         };
     }
 
+    #[no_panic]
     fn balloon_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].spr as i32 == 22 {
             self.objects[idx].offset += 0.01;
@@ -615,6 +635,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn balloon_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         if o.spr as i32 == 22 {
@@ -626,6 +647,7 @@ impl CelesteGame {
 
     // ── Smoke ───────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn smoke_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.spr = 29.0;
@@ -638,6 +660,7 @@ impl CelesteGame {
         o.solids = false;
     }
 
+    #[no_panic]
     fn smoke_update(&mut self, idx: usize) {
         self.objects[idx].spr += 0.2;
         if self.objects[idx].spr >= 32.0 {
@@ -647,10 +670,12 @@ impl CelesteGame {
 
     // ── FallFloor ───────────────────────────────────────────────────────
 
+    #[no_panic]
     fn fall_floor_init(&mut self, idx: usize) {
         self.objects[idx].state = 0;
     }
 
+    #[no_panic]
     fn fall_floor_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].state == 0 {
             if self.obj_check(idx, ObjType::Player, 0.0, -1.0)
@@ -682,6 +707,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn fall_floor_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         if o.state != 2 {
@@ -694,6 +720,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn break_fall_floor(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.objects[idx].state == 0 {
             self.psfx(15, p8);
@@ -709,19 +736,23 @@ impl CelesteGame {
 
     // ── Fruit ───────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn fruit_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.start = o.y;
         o.off = 0.0;
     }
 
+    #[no_panic]
     fn fruit_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if let Some(_hit) = self.obj_collide(idx, ObjType::Player, 0.0, 0.0) {
             self.player.djump = self.max_djump;
             self.sfx_timer = 20;
             p8.sfx(13);
             let li = self.level_index() as usize;
-            self.got_fruit[li] = true;
+            if let Some(got) = self.got_fruit.get_mut(li) {
+                *got = true;
+            }
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
             self.init_object(ObjType::Lifeup, ox, oy, p8);
             self.destroy_object(idx);
@@ -735,6 +766,7 @@ impl CelesteGame {
 
     // ── FlyFruit ────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn fly_fruit_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.start = o.y;
@@ -744,6 +776,7 @@ impl CelesteGame {
         o.sfx_delay = 8;
     }
 
+    #[no_panic]
     fn fly_fruit_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let mut do_destroy = false;
         if self.objects[idx].fly {
@@ -771,7 +804,9 @@ impl CelesteGame {
             self.sfx_timer = 20;
             p8.sfx(13);
             let li = self.level_index() as usize;
-            self.got_fruit[li] = true;
+            if let Some(got) = self.got_fruit.get_mut(li) {
+                *got = true;
+            }
             let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
             self.init_object(ObjType::Lifeup, ox, oy, p8);
             do_destroy = true;
@@ -781,6 +816,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn fly_fruit_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         let mut off = 0.0_f32;
@@ -815,6 +851,7 @@ impl CelesteGame {
 
     // ── FakeWall ────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn fake_wall_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.objects[idx].hitbox = Hitbox {
             x: -1,
@@ -847,6 +884,7 @@ impl CelesteGame {
         };
     }
 
+    #[no_panic]
     fn fake_wall_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         p8.spr(64, o.x as i32, o.y as i32, 1, 1, false, false);
@@ -857,6 +895,7 @@ impl CelesteGame {
 
     // ── Key ─────────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn key_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let was = p8_flr_i(self.objects[idx].spr);
         self.objects[idx].spr = 9.0 + (p8_sin(self.frames as f32 / 30.0) + 0.5) * 1.0;
@@ -874,6 +913,7 @@ impl CelesteGame {
 
     // ── Chest ───────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn chest_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.x -= 4.0;
@@ -881,6 +921,7 @@ impl CelesteGame {
         o.timer = 20;
     }
 
+    #[no_panic]
     fn chest_update(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if self.has_key {
             self.objects[idx].timer -= 1;
@@ -898,6 +939,7 @@ impl CelesteGame {
 
     // ── Lifeup ──────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn lifeup_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.spd.y = -0.25;
@@ -908,6 +950,7 @@ impl CelesteGame {
         o.solids = false;
     }
 
+    #[no_panic]
     fn lifeup_update(&mut self, idx: usize) {
         self.objects[idx].duration -= 1;
         if self.objects[idx].duration <= 0 {
@@ -915,6 +958,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn lifeup_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if !self.draw_side_effects_done {
             self.objects[idx].flash += 0.5;
@@ -925,6 +969,7 @@ impl CelesteGame {
 
     // ── Platform ────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn platform_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.x -= 4.0;
@@ -933,6 +978,7 @@ impl CelesteGame {
         o.last = o.x;
     }
 
+    #[no_panic]
     fn platform_update(&mut self, idx: usize) {
         self.objects[idx].spd.x = self.objects[idx].dir * 0.65;
         if self.objects[idx].x < -16.0 {
@@ -949,6 +995,7 @@ impl CelesteGame {
         self.objects[idx].last = self.objects[idx].x;
     }
 
+    #[no_panic]
     fn platform_draw(&self, idx: usize, p8: &mut dyn Pico8) {
         let o = &self.objects[idx];
         p8.spr(11, o.x as i32, o.y as i32 - 1, 1, 1, false, false);
@@ -957,6 +1004,7 @@ impl CelesteGame {
 
     // ── Message ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn message_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.objects[idx].text =
             "-- celeste mountain --#this memorial to those# perished on the climb";
@@ -973,8 +1021,7 @@ impl CelesteGame {
             self.objects[idx].off2.y = 96;
             let index = self.objects[idx].index as usize;
             let text = self.objects[idx].text;
-            for i in 0..index {
-                let ch = text.as_bytes()[i];
+            for &ch in text.as_bytes().iter().take(index) {
                 if ch != b'#' {
                     let ox = self.objects[idx].off2.x;
                     let oy = self.objects[idx].off2.y;
@@ -998,11 +1045,13 @@ impl CelesteGame {
 
     // ── BigChest ────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn big_chest_init(&mut self, idx: usize) {
         self.objects[idx].state = 0;
         self.objects[idx].hitbox.w = 16;
     }
 
+    #[no_panic]
     fn big_chest_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let do_effects = !self.draw_side_effects_done;
         if self.objects[idx].state == 0 {
@@ -1032,13 +1081,16 @@ impl CelesteGame {
                 self.flash_bg = true;
                 if self.objects[idx].timer <= 45 && self.objects[idx].particle_count < 50 {
                     let pc = self.objects[idx].particle_count as usize;
-                    self.chest_particles[pc] = Particle {
+                    let particle = Particle {
                         x: 1.0 + p8_rnd(&mut self.rng, 14.0),
                         y: 0.0,
                         spd: 8.0 + p8_rnd(&mut self.rng, 8.0),
                         h: 32.0 + p8_rnd(&mut self.rng, 32.0),
                         ..Particle::default()
                     };
+                    if let Some(slot) = self.chest_particles.get_mut(pc) {
+                        *slot = particle;
+                    }
                     self.objects[idx].particle_count += 1;
                 }
                 if self.objects[idx].timer < 0 {
@@ -1052,13 +1104,11 @@ impl CelesteGame {
                 }
             }
             let pc = self.objects[idx].particle_count as usize;
-            for i in 0..pc {
+            let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
+            for cp in self.chest_particles.iter_mut().take(pc) {
                 if do_effects {
-                    self.chest_particles[i].y += self.chest_particles[i].spd;
+                    cp.y += cp.spd;
                 }
-                let cp = &self.chest_particles[i];
-                let ox = self.objects[idx].x;
-                let oy = self.objects[idx].y;
                 p8.line(
                     ox as i32 + cp.x as i32,
                     oy as i32 + 8 - cp.y as i32,
@@ -1075,6 +1125,7 @@ impl CelesteGame {
 
     // ── Orb ─────────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn orb_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.spd.y = -4.0;
@@ -1082,6 +1133,7 @@ impl CelesteGame {
         o.particle_count = 0;
     }
 
+    #[no_panic]
     fn orb_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         let do_effects = !self.draw_side_effects_done;
         if do_effects {
@@ -1119,6 +1171,7 @@ impl CelesteGame {
 
     // ── Flag ────────────────────────────────────────────────────────────
 
+    #[no_panic]
     fn flag_init(&mut self, idx: usize) {
         let o = &mut self.objects[idx];
         o.x += 5.0;
@@ -1131,6 +1184,7 @@ impl CelesteGame {
         }
     }
 
+    #[no_panic]
     fn flag_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         self.objects[idx].spr = 118.0 + p8_modulo(self.frames as f32 / 5.0, 3.0);
         let o = &self.objects[idx];
@@ -1138,13 +1192,12 @@ impl CelesteGame {
         if o.show {
             p8.rectfill(32, 2, 96, 31, 0);
             p8.spr(26, 55, 6, 1, 1, false, false);
-            let mut buf = [0u8; 16];
-            let s = fmt_int("x", o.score as i32, &mut buf);
-            p8.print(s, 64, 9, 7);
+            let s = fmt_int("x", o.score as i32);
+            p8.print(&s, 64, 9, 7);
             self.draw_time(49.0, 16.0, p8);
             let deaths = self.deaths;
-            let s = fmt_int("deaths:", deaths, &mut buf);
-            p8.print(s, 48, 24, 7);
+            let s = fmt_int("deaths:", deaths);
+            p8.print(&s, 48, 24, 7);
         } else if self.obj_check(idx, ObjType::Player, 0.0, 0.0) {
             p8.sfx(55);
             self.sfx_timer = 30;
@@ -1154,10 +1207,12 @@ impl CelesteGame {
 
     // ── RoomTitle ───────────────────────────────────────────────────────
 
+    #[no_panic]
     fn room_title_init(&mut self, idx: usize) {
         self.objects[idx].delay = 5;
     }
 
+    #[no_panic]
     fn room_title_draw(&mut self, idx: usize, p8: &mut dyn Pico8) {
         if !self.draw_side_effects_done {
             self.objects[idx].delay -= 1;
@@ -1172,10 +1227,9 @@ impl CelesteGame {
                 p8.print("summit", 52, 62, 7);
             } else {
                 let level = (1 + self.level_index()) * 100;
-                let mut buf = [0u8; 16];
-                let s = fmt_int_suffix(level, " m", &mut buf);
+                let s = fmt_int_suffix(level, " m");
                 let xoff = if level < 1000 { 2 } else { 0 };
-                p8.print(s, 52 + xoff, 62, 7);
+                p8.print(&s, 52 + xoff, 62, 7);
             }
             self.draw_time(4.0, 4.0, p8);
         }
@@ -1184,74 +1238,25 @@ impl CelesteGame {
 
 // ── Formatting helpers (no alloc) ───────────────────────────────────────
 
-fn fmt_int<'a>(prefix: &str, val: i32, buf: &'a mut [u8; 16]) -> &'a str {
-    let mut pos = 0;
-    for b in prefix.bytes() {
-        if pos < 16 {
-            buf[pos] = b;
-            pos += 1;
-        }
+/// `prefix` then `val` (negative values print nothing, like the original
+/// digit loop).
+#[no_panic]
+fn fmt_int(prefix: &str, val: i32) -> heapless::String<16> {
+    let mut out = heapless::String::new();
+    out.put(prefix);
+    if val >= 0 {
+        out.put_i32(val);
     }
-    let mut tmp = [0u8; 10];
-    let mut v = val;
-    if v == 0 {
-        if pos < 16 {
-            buf[pos] = b'0';
-            pos += 1;
-        }
-    } else {
-        let neg = v < 0;
-        if neg {
-            v = -v;
-            if pos < 16 {
-                buf[pos] = b'-';
-                pos += 1;
-            }
-        }
-        let mut n = 0;
-        while v > 0 {
-            tmp[n] = b'0' + (v % 10) as u8;
-            n += 1;
-            v /= 10;
-        }
-        for i in (0..n).rev() {
-            if pos < 16 {
-                buf[pos] = tmp[i];
-                pos += 1;
-            }
-        }
-    }
-    core::str::from_utf8(&buf[..pos]).unwrap_or("")
+    out
 }
 
-fn fmt_int_suffix<'a>(val: i32, suffix: &str, buf: &'a mut [u8; 16]) -> &'a str {
-    let mut pos = 0;
-    let mut tmp = [0u8; 10];
-    let mut v = val;
-    if v == 0 {
-        if pos < 16 {
-            buf[pos] = b'0';
-            pos += 1;
-        }
-    } else {
-        let mut n = 0;
-        while v > 0 {
-            tmp[n] = b'0' + (v % 10) as u8;
-            n += 1;
-            v /= 10;
-        }
-        for i in (0..n).rev() {
-            if pos < 16 {
-                buf[pos] = tmp[i];
-                pos += 1;
-            }
-        }
+/// `val` then `suffix` (negative values print nothing for `val`).
+#[no_panic]
+fn fmt_int_suffix(val: i32, suffix: &str) -> heapless::String<16> {
+    let mut out = heapless::String::new();
+    if val >= 0 {
+        out.put_i32(val);
     }
-    for b in suffix.bytes() {
-        if pos < 16 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    core::str::from_utf8(&buf[..pos]).unwrap_or("")
+    out.put(suffix);
+    out
 }

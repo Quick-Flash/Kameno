@@ -9,6 +9,7 @@
 
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_no_panic::no_panic;
+use supren_render::PixelRow;
 
 /// Grid cell size in screen pixels. Must divide both display dimensions.
 pub const CELL: usize = 10;
@@ -237,6 +238,9 @@ impl Ink {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     #[no_panic]
     fn inject(&mut self, ink: usize, dt: f32, from: (f32, f32), to: (f32, f32)) {
+        let Some(dye) = self.dye.get_mut(ink) else {
+            return;
+        };
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let dist = supren_math::sqrt(dx * dx + dy * dy);
         let speed = dist / dt;
@@ -269,10 +273,15 @@ impl Ink {
                         continue;
                     }
                     let k = idx(i, j);
+                    let (Some(u), Some(v), Some(dye)) =
+                        (self.u.get_mut(k), self.v.get_mut(k), dye.get_mut(k))
+                    else {
+                        continue;
+                    };
                     let grip = w * JET_GRIP;
-                    self.u[k] += (tx - self.u[k]) * grip;
-                    self.v[k] += (ty - self.v[k]) * grip;
-                    self.dye[ink][k] += rate * w;
+                    *u += (tx - *u) * grip;
+                    *v += (ty - *v) * grip;
+                    *dye += rate * w;
                 }
             }
         }
@@ -455,13 +464,13 @@ impl Ink {
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     #[no_panic]
-    pub fn render_rows(&self, buf: &mut [u8], stride: usize, window_y0: i32, rows: i32) {
+    pub fn render_rows(&self, pixel_rows: &mut [PixelRow], window_y0: i32, rows: i32) {
         // SAFETY: new initializes black RGB; reset/step regenerate all colors.
         // &self prevents simulation from overwriting scratch during rendering.
         let rgb = unsafe { &self.scratch.rgb };
         const HALF: usize = CELL / 2;
         let mut row = [[0i32; 3]; GW];
-        for local_y in 0..rows as usize {
+        for (local_y, line) in pixel_rows.iter_mut().take(rows as usize).enumerate() {
             let y = window_y0 as usize + local_y;
             // Vertical lerp between the two node rows around this pixel row.
             // Multiply before shifting so the result never undershoots.
@@ -483,21 +492,12 @@ impl Ink {
                 BAYER4[b + 2] << 12,
                 BAYER4[b + 3] << 12,
             ];
-            let start = local_y * stride;
-            let Some(line) = buf.get_mut(start..start + DISPLAY_WIDTH as usize * 2) else {
-                return;
-            };
 
             // Flat half-cells at both edges; linear steps between node centers.
-            let (left, rest) = line.split_at_mut(HALF * 2);
+            let (left, rest) = line.split_at_mut(HALF);
             fill_span(left, 0, row[0], [0; 3], &dither);
-            let (middle, right) = rest.split_at_mut((GW - 1) * CELL * 2);
-            for (i, span) in middle
-                .as_chunks_mut::<{ CELL * 2 }>()
-                .0
-                .iter_mut()
-                .enumerate()
-            {
+            let (middle, right) = rest.split_at_mut((GW - 1) * CELL);
+            for (i, span) in middle.as_chunks_mut::<CELL>().0.iter_mut().enumerate() {
                 let step = core::array::from_fn(|c| (row[i + 1][c] - row[i][c]) / CELL as i32);
                 fill_span(span, HALF + i * CELL, row[i], step, &dither);
             }
@@ -517,8 +517,8 @@ impl Ink {
 /// `update_colors`); dither adds under one LSB, so no clamping is needed.
 #[inline(always)]
 #[no_panic]
-fn fill_span(out: &mut [u8], x0: usize, mut c: [i32; 3], step: [i32; 3], dither: &[i32; 4]) {
-    for (n, px) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+fn fill_span(out: &mut [[u8; 2]], x0: usize, mut c: [i32; 3], step: [i32; 3], dither: &[i32; 4]) {
+    for (n, px) in out.iter_mut().enumerate() {
         let d = dither[(x0 + n) & 3];
         let pixel =
             (((c[0] + d) >> 5) & 0xF800) | (((c[1] + d) >> 11) & 0x07E0) | ((c[2] + d) >> 16);
@@ -558,11 +558,10 @@ mod tests {
             }
         }
         const ROWS: usize = 16;
-        let stride = DISPLAY_WIDTH as usize * 2;
-        let mut pixels = [0; DISPLAY_WIDTH as usize * ROWS * 2];
+        let mut pixels = [[[0; 2]; DISPLAY_WIDTH as usize]; ROWS];
         for y in (0..DISPLAY_HEIGHT).step_by(ROWS) {
-            ink.render_rows(&mut pixels, stride, y as i32, ROWS as i32);
-            feed(&pixels);
+            ink.render_rows(&mut pixels, y as i32, ROWS as i32);
+            feed(pixels.as_flattened().as_flattened());
         }
         hash
     }

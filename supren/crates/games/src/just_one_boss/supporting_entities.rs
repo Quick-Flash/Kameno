@@ -14,6 +14,7 @@ use super::entity::{CurtainAnim, Easing, Entity, EntityKind, PlayerHealthAnim, S
 use super::movement::get_tile_occupant;
 use super::{JustOneBossGame, decrement_counter_prop, ease_out_in};
 use crate::pico8::math::{p8_cos, p8_sin};
+use supren_no_panic::no_panic;
 
 // ── Entity update dispatch ──────────────────────────────────────────────
 
@@ -27,6 +28,7 @@ pub struct UpdateResult {
 /// Dispatch per-kind update logic for entity at index `idx`.
 /// Returns whether to skip apply_velocity.
 /// `counter_reached_zero` is true if `default_counter` just hit 0 this frame.
+#[no_panic]
 pub fn update_entity(
     game: &mut JustOneBossGame,
     idx: u8,
@@ -42,7 +44,9 @@ pub fn update_entity(
     match kind {
         // ── Entity 1: TopHat ──────────────────────────────────────────
         EntityKind::TopHat { .. } => {
-            let e = game.entities.get(idx).unwrap();
+            let Some(e) = game.entities.get(idx) else {
+                return result;
+            };
             let frames_alive = e.frames_alive;
             let x = e.x;
             let y = e.y;
@@ -54,13 +58,8 @@ pub fn update_entity(
                 let mut bunny = Entity::new(3, x, y, EntityKind::Bunny);
                 bunny.vx = vx;
                 bunny.vy = vy;
-                if let Some(bi) = game.entities.spawn(bunny) {
-                    game.spawn_poof(
-                        game.entities.get(bi).unwrap().x,
-                        game.entities.get(bi).unwrap().y,
-                        0.0,
-                        0.0,
-                    );
+                if game.entities.spawn(bunny).is_some() {
+                    game.spawn_poof(x, y, 0.0, 0.0);
                 }
                 game.pending_sfx = Some(25);
             }
@@ -68,20 +67,26 @@ pub fn update_entity(
 
         // ── Entity 2: SpinningTopHat ──────────────────────────────────
         EntityKind::SpinningTopHat { .. } => {
-            let e = game.entities.get_mut(idx).unwrap();
+            let Some(e) = game.entities.get_mut(idx) else {
+                return result;
+            };
             let frames_alive = e.frames_alive;
             e.x += 2.0 * p8_cos(frames_alive as f32 / 50.0);
         }
 
         // ── Entity 3: Bunny ───────────────────────────────────────────
         EntityKind::Bunny => {
-            let e = game.entities.get_mut(idx).unwrap();
+            let Some(e) = game.entities.get_mut(idx) else {
+                return result;
+            };
             e.vy += 0.1;
         }
 
         // ── Entity 4: Curtains ────────────────────────────────────────
         EntityKind::Curtains { anim, .. } => {
-            let e = game.entities.get_mut(idx).unwrap();
+            let Some(e) = game.entities.get_mut(idx) else {
+                return result;
+            };
             let dc = e.default_counter;
             let mut amt = 62.0 * ease_out_in(dc as f32 / 100.0);
             if anim != CurtainAnim::Open {
@@ -193,7 +198,9 @@ pub fn update_entity(
         // ── Entity 12: PlayerHealth ──────────────────────────────────
         EntityKind::PlayerHealth { .. } => {
             if counter_reached_zero {
-                let e = game.entities.get_mut(idx).unwrap();
+                let Some(e) = game.entities.get_mut(idx) else {
+                    return result;
+                };
                 if let EntityKind::PlayerHealth { ref mut anim, .. } = e.kind {
                     *anim = PlayerHealthAnim::None;
                 }
@@ -202,7 +209,9 @@ pub fn update_entity(
 
         // ── Entity 13: BossHealth ────────────────────────────────────
         EntityKind::BossHealth { .. } => {
-            let e = game.entities.get_mut(idx).unwrap();
+            let Some(e) = game.entities.get_mut(idx) else {
+                return result;
+            };
             let dc = e.default_counter;
             if let EntityKind::BossHealth {
                 ref mut health,
@@ -234,13 +243,17 @@ pub fn update_entity(
             let tile_col;
             let tile_row;
             {
-                let e = game.entities.get(idx).unwrap();
+                let Some(e) = game.entities.get(idx) else {
+                    return result;
+                };
                 tile_col = e.col();
                 tile_row = e.row();
             }
             let occupant = get_tile_occupant(&game.entities, tile_col, tile_row);
             if occupant.is_some() && occupant != Some(idx) {
-                let e = game.entities.get_mut(idx).unwrap();
+                let Some(e) = game.entities.get_mut(idx) else {
+                    return result;
+                };
                 e.die();
                 game.spawn_magic_tile(10);
             }
@@ -261,7 +274,9 @@ pub fn update_entity(
         // ── Entity 18: FlowerPatch ───────────────────────────────────
         EntityKind::FlowerPatch { .. } => {
             if counter_reached_zero {
-                let e = game.entities.get_mut(idx).unwrap();
+                let Some(e) = game.entities.get_mut(idx) else {
+                    return result;
+                };
                 if let EntityKind::FlowerPatch { .. } = e.kind {
                     e.hitbox_channel = 0;
                 }
@@ -275,16 +290,22 @@ pub fn update_entity(
 
         // ── Entity 20: CoinSlam ──────────────────────────────────────
         EntityKind::CoinSlam { .. } => {
-            let e = game.entities.get(idx).unwrap();
+            let Some(e) = game.entities.get(idx) else {
+                return result;
+            };
             if e.frames_alive > 1 {
-                let e = game.entities.get_mut(idx).unwrap();
+                let Some(e) = game.entities.get_mut(idx) else {
+                    return result;
+                };
                 e.hitbox_channel = 0;
             }
         }
 
         // ── Entity 21: Particle ──────────────────────────────────────
         EntityKind::Particle { .. } => {
-            let e = game.entities.get_mut(idx).unwrap();
+            let Some(e) = game.entities.get_mut(idx) else {
+                return result;
+            };
             if let EntityKind::Particle {
                 ref mut prev_x,
                 ref mut prev_y,
@@ -321,7 +342,9 @@ pub fn update_entity(
             // Track parent x position (PICO-8: self.x = self.parent.x)
             if let Some(pi) = parent {
                 let parent_x = game.entities.get(pi).map_or(40.0, |e| e.x);
-                let e = game.entities.get_mut(idx).unwrap();
+                let Some(e) = game.entities.get_mut(idx) else {
+                    return result;
+                };
                 e.x = parent_x;
             }
             // Laser hitbox comes from entity class flags at spawn. Source
@@ -357,8 +380,11 @@ pub fn update_entity(
 /// Check and handle screen activation (shared by Screen, TitleScreen,
 /// CreditScreen, VictoryScreen, GameOverScreen).
 /// Matches PICO-8 `screen:check_for_activation()`.
+#[no_panic]
 fn update_screen(game: &mut JustOneBossGame, idx: u8) {
-    let e = game.entities.get_mut(idx).unwrap();
+    let Some(e) = game.entities.get_mut(idx) else {
+        return;
+    };
 
     // Decrement frames_until_active
     let is_active = match &mut e.kind {
@@ -405,6 +431,7 @@ fn update_screen(game: &mut JustOneBossGame, idx: u8) {
 }
 
 /// Dispatch on_activated for a screen entity.
+#[no_panic]
 fn on_activated(game: &mut JustOneBossGame, _idx: u8, kind: EntityKind) {
     match kind {
         // TitleScreen: start the game
@@ -455,6 +482,7 @@ fn on_activated(game: &mut JustOneBossGame, _idx: u8, kind: EntityKind) {
 
 /// Update player reflection by copying player position mirrored.
 /// Matches PICO-8 `player_reflection:copy_player()`.
+#[no_panic]
 fn update_player_reflection(game: &mut JustOneBossGame, idx: u8) {
     let player_idx = match game.player {
         Some(pi) => pi,
@@ -542,7 +570,9 @@ fn update_player_reflection(game: &mut JustOneBossGame, idx: u8) {
     let new_col;
     let new_row;
     {
-        let re = game.entities.get(idx).unwrap();
+        let Some(re) = game.entities.get(idx) else {
+            return;
+        };
         new_col = re.col();
         new_row = re.row();
     }
@@ -551,7 +581,9 @@ fn update_player_reflection(game: &mut JustOneBossGame, idx: u8) {
         let refl_col;
         let refl_row;
         {
-            let re = game.entities.get(idx).unwrap();
+            let Some(re) = game.entities.get(idx) else {
+                return;
+            };
             refl_col = re.col();
             refl_row = re.row();
         }
@@ -594,8 +626,11 @@ fn update_player_reflection(game: &mut JustOneBossGame, idx: u8) {
 
 /// Per-frame update for boss entities (MagicMirror / MagicMirrorReflection).
 /// Matches PICO-8 `magic_mirror:update()`.
+#[no_panic]
 fn update_boss(game: &mut JustOneBossGame, idx: u8) {
-    let e = game.entities.get_mut(idx).unwrap();
+    let Some(e) = game.entities.get_mut(idx) else {
+        return;
+    };
     let frames_alive = e.frames_alive;
 
     // Idle bobbing multiplier
@@ -608,15 +643,20 @@ fn update_boss(game: &mut JustOneBossGame, idx: u8) {
         && *rainbow_frames > 12
     {
         let sf = game.scene_frame;
-        let e = game.entities.get_mut(idx).unwrap();
+        let Some(e) = game.entities.get_mut(idx) else {
+            return;
+        };
         e.draw_offset_x += (sf % 2 * 2 - 1) as f32;
     }
 }
 
 /// Per-frame update for hand entities.
 /// Matches PICO-8 `magic_mirror_hand:update()`.
+#[no_panic]
 fn update_hand(game: &mut JustOneBossGame, idx: u8) {
-    let e = game.entities.get_mut(idx).unwrap();
+    let Some(e) = game.entities.get_mut(idx) else {
+        return;
+    };
     let frames_alive = e.frames_alive;
 
     // Idle bobbing
@@ -628,6 +668,7 @@ fn update_hand(game: &mut JustOneBossGame, idx: u8) {
 ///   `idle_mult = mid(0, idle_mult + ternary(is_idle, 0.05, -0.05), 1)`
 ///   `draw_offset_x = idle_mult * 3 * sin(f/64)`
 ///   `draw_offset_y = idle_mult * n * sin(f/32)`
+#[no_panic]
 fn calc_idle_mult(e: &mut Entity, f: i32, n: i32) {
     let delta = if e.is_idle { 0.05 } else { -0.05 };
     e.idle_mult = (e.idle_mult + delta).clamp(0.0, 1.0);
@@ -640,6 +681,7 @@ fn calc_idle_mult(e: &mut Entity, f: i32, n: i32) {
 
 /// Dispatch on_hurt for the victim entity.
 /// `attacker` is the entity that hit the victim.
+#[no_panic]
 pub fn on_hurt(game: &mut JustOneBossGame, victim: u8, _attacker: u8) {
     let kind = match game.entities.get(victim) {
         Some(e) => e.kind,
@@ -697,6 +739,7 @@ pub fn on_hurt(game: &mut JustOneBossGame, victim: u8, _attacker: u8) {
 /// Dispatch get_bumped for the entity at `idx`.
 /// Called when the player (or reflection) steps onto the entity's tile.
 /// Only coins have a get_bumped handler — they lose 1 health and die at 0.
+#[no_panic]
 pub fn get_bumped(game: &mut JustOneBossGame, idx: u8) {
     let kind = match game.entities.get(idx) {
         Some(e) => e.kind,
@@ -725,6 +768,7 @@ pub fn get_bumped(game: &mut JustOneBossGame, idx: u8) {
 
 /// Dispatch on_death for entity at index `idx`.
 /// Called when frames_to_death reaches 0 or entity.die() is called.
+#[no_panic]
 pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
     let kind = match game.entities.get(idx) {
         Some(e) => e.kind,
@@ -734,7 +778,9 @@ pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
     match kind {
         // MagicTileSpawn → spawn actual MagicTile + particles
         EntityKind::MagicTileSpawn => {
-            let e = game.entities.get(idx).unwrap();
+            let Some(e) = game.entities.get(idx) else {
+                return;
+            };
             let x = e.x;
             let y = e.y;
             game.freeze_and_shake_screen(0, 1);
@@ -775,7 +821,9 @@ pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
 
         // Coin → particles + sfx
         EntityKind::Coin { .. } => {
-            let e = game.entities.get(idx).unwrap();
+            let Some(e) = game.entities.get(idx) else {
+                return;
+            };
             let x = e.x;
             let y = e.y;
             game.spawn_particle_burst(x, y, 0.0, 6, 6, 4.0);
@@ -790,6 +838,7 @@ pub fn on_death(game: &mut JustOneBossGame, idx: u8) {
 
 /// Handle entity being bumped by player stepping onto its tile.
 /// Matches PICO-8 `entity:get_bumped()`.
+#[no_panic]
 pub fn entity_get_bumped(game: &mut JustOneBossGame, idx: u8) {
     let kind = match game.entities.get(idx) {
         Some(e) => e.kind,
@@ -799,7 +848,9 @@ pub fn entity_get_bumped(game: &mut JustOneBossGame, idx: u8) {
     // Coin loses health when bumped
     if let EntityKind::Coin { .. } = kind {
         let mut died = false;
-        let e = game.entities.get_mut(idx).unwrap();
+        let Some(e) = game.entities.get_mut(idx) else {
+            return;
+        };
         if let EntityKind::Coin { ref mut health, .. } = e.kind {
             *health -= 1;
             if *health <= 0 {
@@ -817,11 +868,14 @@ pub fn entity_get_bumped(game: &mut JustOneBossGame, idx: u8) {
 
 /// Handle magic tile collection.
 /// Matches PICO-8 magic_tile `on_hurt`.
+#[no_panic]
 fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
     game.freeze_and_shake_screen(2, 2);
 
     let (x, y, frames_alive) = {
-        let e = game.entities.get_mut(idx).unwrap();
+        let Some(e) = game.entities.get_mut(idx) else {
+            return;
+        };
         e.hurtbox_channel = 0;
         e.frames_to_death = 6;
         let x = e.x;
@@ -893,6 +947,7 @@ fn on_hurt_magic_tile(game: &mut JustOneBossGame, idx: u8) {
 
 /// Handle heart pickup.
 /// Matches PICO-8 heart `on_hurt` (player heals).
+#[no_panic]
 fn on_hurt_heart(game: &mut JustOneBossGame, idx: u8) {
     game.pending_sfx = Some(18);
     // PICO-8: spawn_particle_burst(self, 0, 6, 8, 4), then self:die().
@@ -921,6 +976,7 @@ fn on_hurt_heart(game: &mut JustOneBossGame, idx: u8) {
 
 /// Bloom a flower patch entity.
 /// Matches PICO-8 `flower_patch:bloom()`.
+#[no_panic]
 pub fn flower_bloom(game: &mut JustOneBossGame, idx: u8) {
     let (x, y, parent_is_reflection, _dark_color, light_color) = match game.entities.get_mut(idx) {
         Some(e) => {
@@ -982,6 +1038,7 @@ pub fn flower_bloom(game: &mut JustOneBossGame, idx: u8) {
 /// Matches PICO-8 `slide(entity, dir)`:
 ///   `entity:move(-dir*129, 0, 100, linear, {dir*70, 0, 0, 0}, true)`
 /// `dir` defaults to 1 if not specified.
+#[no_panic]
 pub fn slide(game: &mut JustOneBossGame, idx: u8, dir: i32) {
     let d = if dir == 0 { 1 } else { dir };
     let e = match game.entities.get_mut(idx) {
@@ -997,6 +1054,7 @@ pub fn slide(game: &mut JustOneBossGame, idx: u8, dir: i32) {
 
 /// Get boss health value.
 impl JustOneBossGame {
+    #[no_panic]
     pub fn get_boss_health(&self) -> i32 {
         if let Some(bh_idx) = self.boss_health
             && let Some(bh) = self.entities.get(bh_idx)

@@ -11,6 +11,7 @@ pub mod session;
 
 pub use game::CryomancerGame;
 pub use session::CryomancerLive;
+use supren_no_panic::no_panic;
 
 pub const LEVEL_COUNT: usize = 31;
 
@@ -228,16 +229,19 @@ pub struct CryomancerSaveData {
 }
 
 impl CryomancerSaveData {
+    #[no_panic]
     pub const fn new_game() -> Self {
         Self {
             best_actions: [0; 37],
         }
     }
 
+    #[no_panic]
     pub fn has_save(&self) -> bool {
         self.best_actions[0] != 0
     }
 
+    #[no_panic]
     pub fn completed_levels(&self) -> usize {
         self.best_actions[1..=LEVEL_COUNT]
             .iter()
@@ -246,6 +250,7 @@ impl CryomancerSaveData {
     }
 
     /// Mirrors `select_start()` unlock rules. Level 31 unlocks after level 30.
+    #[no_panic]
     pub fn level_max(&self) -> usize {
         if self.best_actions[10] == 0 {
             return if self.completed_levels() < 8 { 9 } else { 10 };
@@ -259,9 +264,12 @@ impl CryomancerSaveData {
         31
     }
 
+    #[no_panic]
     pub fn record_level(&mut self, level: usize, actions: u16) {
-        assert!((1..=LEVEL_COUNT).contains(&level));
-        let slot = &mut self.best_actions[level];
+        debug_assert!((1..=LEVEL_COUNT).contains(&level));
+        let Some(slot) = self.best_actions.get_mut(level) else {
+            return;
+        };
         if *slot == 0 || actions < *slot {
             *slot = actions;
         }
@@ -270,6 +278,7 @@ impl CryomancerSaveData {
 }
 
 impl Default for CryomancerSaveData {
+    #[no_panic]
     fn default() -> Self {
         Self::new_game()
     }
@@ -281,7 +290,9 @@ mod serde_u16_37 {
         de::{SeqAccess, Visitor},
         ser::SerializeTuple,
     };
+    use supren_no_panic::no_panic;
 
+    #[no_panic]
     pub fn serialize<S: Serializer>(value: &[u16; 37], serializer: S) -> Result<S::Ok, S::Error> {
         let mut tuple = serializer.serialize_tuple(37)?;
         for item in value {
@@ -290,13 +301,16 @@ mod serde_u16_37 {
         tuple.end()
     }
 
+    #[no_panic]
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u16; 37], D::Error> {
         struct ArrayVisitor;
         impl<'de> Visitor<'de> for ArrayVisitor {
             type Value = [u16; 37];
+            #[no_panic]
             fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
                 f.write_str("37-element u16 tuple")
             }
+            #[no_panic]
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut value = [0; 37];
                 for (index, item) in value.iter_mut().enumerate() {

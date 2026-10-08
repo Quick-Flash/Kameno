@@ -122,6 +122,7 @@ use super::world_objects::{
     u32_to_str,
 };
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 pub const MAX_MOBS: usize = 64;
 pub const MAX_PROJECTILES: usize = 24;
@@ -153,6 +154,7 @@ pub struct DialogState {
 }
 
 impl DialogState {
+    #[no_panic]
     pub fn new(lines: &'static [&'static str], speaker: &'static str, color: i32) -> Self {
         Self {
             lines,
@@ -187,6 +189,7 @@ pub struct HudBar {
 }
 
 impl HudBar {
+    #[no_panic]
     pub fn new(x: i32, y: i32, col: i32) -> Self {
         Self {
             x,
@@ -207,12 +210,14 @@ impl HudBar {
     /// `col`. Used for health/boss bars (user-requested: the default
     /// muted red made it hard to read at a glance how much health
     /// remained), not stamina.
+    #[no_panic]
     pub fn with_bright_fill(mut self, r: u8, g: u8, b: u8) -> Self {
         self.bright_fill = Some((r, g, b));
         self
     }
 
     /// balmung.lua:2769-2783 `HudBar.Draw`.
+    #[no_panic]
     pub fn draw(&mut self, tic: &mut impl Tic80, val: f32, max: f32) {
         if val < self.prev {
             self.delayval = self.prev;
@@ -315,6 +320,7 @@ pub struct GameSession {
 }
 
 impl GameSession {
+    #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, save: BalmungSaveData, seed: u64) {
         let mut player = player_new(0.0, 0.0);
         player.spawnx = save.spawn_x as i32;
@@ -379,6 +385,7 @@ impl GameSession {
     /// `RespawnPlayer`'s reset — matching what the caller (`mod.rs`)
     /// does once at session construction. Doesn't call `SpawnMobs`
     /// itself (needs a `Tic80` — see `start`).
+    #[no_panic]
     pub fn new(save: BalmungSaveData, seed: u64) -> Self {
         let mut player = player_new(0.0, 0.0);
         player.spawnx = save.spawn_x as i32;
@@ -431,6 +438,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     pub(crate) fn prepare_draw_order(&mut self) {
         if self.draw_order_frame == self.frame {
             return;
@@ -442,16 +450,24 @@ impl GameSession {
                 continue;
             }
             let mut pos = len;
-            while pos > 0
-                && depth_before(
-                    &self.mobs[idx],
-                    &self.mobs[self.draw_order[pos - 1] as usize],
-                )
-            {
-                self.draw_order[pos] = self.draw_order[pos - 1];
+            while pos > 0 {
+                let Some(&prev) = self.draw_order.get(pos - 1) else {
+                    break;
+                };
+                let Some(other) = self.mobs.get(prev as usize) else {
+                    break;
+                };
+                if !depth_before(&self.mobs[idx], other) {
+                    break;
+                }
+                if let Some(slot) = self.draw_order.get_mut(pos) {
+                    *slot = prev;
+                }
                 pos -= 1;
             }
-            self.draw_order[pos] = idx as u8;
+            if let Some(slot) = self.draw_order.get_mut(pos) {
+                *slot = idx as u8;
+            }
             len += 1;
         }
         self.draw_order_len = len as u8;
@@ -473,6 +489,7 @@ impl GameSession {
     /// defeat/pickup, confirmed directly by a user report ("I have
     /// beaten this boss before, but it is still respawning when I
     /// reload the game").
+    #[no_panic]
     pub fn start(&mut self, tic: &mut impl Tic80) {
         for (idx, &(x, y)) in data::SAVELOCS.iter().enumerate() {
             if self.save.is_saveloc_set(idx) {
@@ -484,12 +501,14 @@ impl GameSession {
 
     // ── Spawning ─────────────────────────────────────────────────────
 
+    #[no_panic]
     fn spawn_mob(&mut self, m: Mob) -> Option<usize> {
         let slot = self.mobs.iter_mut().position(|s| s.delete)?;
         self.mobs[slot] = m;
         Some(slot)
     }
 
+    #[no_panic]
     fn spawn_projectile_slot(
         projectiles: &mut [Option<Projectile>; MAX_PROJECTILES],
         p: Projectile,
@@ -499,6 +518,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn spawn_effect_slot(effects: &mut [Option<Effect>; MAX_EFFECTS], e: Effect) {
         if let Some(slot) = effects.iter_mut().find(|s| s.is_none()) {
             *slot = Some(e);
@@ -515,6 +535,7 @@ impl GameSession {
     /// margin's own `-5`. Column margin (`-5..+35`) is unchanged
     /// (`renderer::NATIVE_W` didn't change). Re-derive if `VISIBLE_H`
     /// changes again.
+    #[no_panic]
     fn spawn_mobs(&mut self, tic: &mut impl Tic80) {
         let cx = libm::floorf(self.camera.real_x / 8.0) as i32;
         let cy = libm::floorf(self.camera.real_y / 8.0) as i32;
@@ -555,6 +576,7 @@ impl GameSession {
 
     /// balmung.lua:2623-2654 `RespawnPlayer` (minus `GrowGrass`/`music`
     /// — see the module doc's deferred-gaps list).
+    #[no_panic]
     pub fn respawn_player(&mut self, tic: &mut impl Tic80) {
         let px = self.player.spawnx as f32 * 8.0 + 4.0;
         let py = self.player.spawny as f32 * 8.0 + 4.0;
@@ -575,6 +597,7 @@ impl GameSession {
 
     /// balmung.lua:2843-2852 `SavePlayerStatus` (in-memory only — see
     /// the module doc's flash-persistence deferral).
+    #[no_panic]
     fn save_player_status(&mut self) {
         self.save.spawn_x = self.player.spawnx as u8;
         self.save.spawn_y = self.player.spawny as u8;
@@ -590,6 +613,7 @@ impl GameSession {
 
     /// balmung.lua:3233-3282 `TIC()`'s per-state dispatch, logic half.
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn tick(&mut self, tic: &mut impl Tic80) {
         tic.set_frame(self.frame);
         match self.state {
@@ -620,6 +644,7 @@ impl GameSession {
         self.frame += 1;
     }
 
+    #[no_panic]
     fn tick_menu(&mut self, tic: &mut impl Tic80) {
         if self.menu_title {
             if tic.btnp(5) {
@@ -659,6 +684,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn tick_game(&mut self, tic: &mut impl Tic80) {
         // balmung.lua:3236 `mj=0` — reset every single frame while in
         // `STATE_GAME` (not just once), so `state_timer` (reused for
@@ -738,6 +764,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn update_camera(&mut self) {
         if self.camera.lock {
             self.camera.real_x = if self.camera.real_x < self.camera.lock_x {
@@ -766,13 +793,14 @@ impl GameSession {
         self.camera.y = self.camera.real_y;
     }
 
+    #[no_panic]
     fn update_projectiles(&mut self, tic: &mut impl Tic80) {
         let cutscene_active = self.cutscene > 0;
         let mut hits: [Option<ProjectileHitEvent>; MAX_PROJECTILES] =
             core::array::from_fn(|_| None);
-        for (i, slot) in self.projectiles.iter_mut().enumerate() {
+        for (slot, hit) in self.projectiles.iter_mut().zip(hits.iter_mut()) {
             let Some(p) = slot else { continue };
-            hits[i] = projectile_update(p, tic, &mut self.player, cutscene_active);
+            *hit = projectile_update(p, tic, &mut self.player, cutscene_active);
             if p.life == 0 {
                 *slot = None;
             }
@@ -805,6 +833,7 @@ impl GameSession {
     /// over strict fidelity here, not a bug fix. Only the player's own
     /// input is gated; mobs/projectiles keep updating, matching the
     /// scope of what was actually reported ("I keep moving").
+    #[no_panic]
     fn update_player(&mut self, tic: &mut impl Tic80) {
         let cutscene_active = self.cutscene > 0 || self.dialog.is_some();
         let frame = self.frame;
@@ -870,6 +899,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn dispatch_interact(&mut self, idx: usize, tic: &mut impl Tic80) {
         if idx >= self.mobs.len() || self.mobs[idx].delete {
             return;
@@ -931,6 +961,7 @@ impl GameSession {
     /// The big per-`MobKind` update dispatch — balmung.lua's `Update`
     /// override for each kind, funneled through this port's already-
     /// established `*_update`/`*Transition` functions.
+    #[no_panic]
     fn update_mobs(&mut self, tic: &mut impl Tic80) {
         let frame = self.frame;
         let player_x = self.player.x;
@@ -1196,6 +1227,7 @@ impl GameSession {
         let _ = player_attack_power;
     }
 
+    #[no_panic]
     fn apply_checkpoint_resets(&mut self, tic: &mut impl Tic80) {
         for idx in 0..MAX_MOBS {
             if self.mobs[idx].delete || self.mobs[idx].kind != MobKind::Checkpoint {
@@ -1219,13 +1251,17 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn update_dialog(&mut self, tic: &mut impl Tic80) {
         let Some(mut d) = self.dialog else { return };
         if (d.pos as usize) > d.lines.len() {
             self.dialog = None;
             return;
         }
-        let line = d.lines[(d.pos - 1) as usize];
+        let Some(&line) = d.lines.get((d.pos - 1) as usize) else {
+            self.dialog = None;
+            return;
+        };
         let len = line.chars().count() as i32;
         if tic.btnp(5) && d.text_pos >= 2 {
             if d.text_pos < len {
@@ -1235,9 +1271,8 @@ impl GameSession {
                 d.pos += 1;
             }
         }
-        if (d.pos as usize) <= d.lines.len() {
+        if let Some(&line) = d.lines.get((d.pos - 1) as usize) {
             self.global_hitpause = 1;
-            let line = d.lines[(d.pos - 1) as usize];
             let len = line.chars().count() as i32;
             if d.text_pos < len && self.frame.is_multiple_of(4) {
                 d.text_pos += 1;
@@ -1260,6 +1295,7 @@ impl GameSession {
     /// movement — another unconditional "background might have
     /// changed" signal a caller needs, alongside camera movement and
     /// the day/night palette.
+    #[no_panic]
     pub(crate) fn any_animated_tile_visible(
         &self,
         tic: &impl Tic80,
@@ -1286,6 +1322,7 @@ impl GameSession {
     /// audit per-kind; deliberately generous since under-counting here
     /// would be a silent visual bug (stale pixels left on screen), not
     /// just a missed optimization.
+    #[no_panic]
     pub(crate) fn content_dirty_rows(&self) -> (i32, i32) {
         const MARGIN: f32 = 16.0;
         let mut lo = i32::MAX;
@@ -1347,6 +1384,7 @@ impl GameSession {
     /// project memory). Every non-`Game` state always draws in full
     /// regardless of `bg_rows` (not worth narrowing) and reports
     /// `(0, VISIBLE_H)`.
+    #[no_panic]
     pub fn draw(&mut self, tic: &mut impl Tic80, bg_rows: (i32, i32)) -> (i32, i32) {
         match self.state {
             GameState::Game => self.draw_game(tic, bg_rows),
@@ -1361,10 +1399,12 @@ impl GameSession {
             GameState::Map => {
                 let t0 = embassy_time::Instant::now();
                 self.draw_map(tic);
-                self.last_draw_timings.map_blit_us = self
-                    .last_draw_timings
-                    .map_blit_us
-                    .saturating_add(t0.elapsed().as_micros() as u32);
+                self.last_draw_timings.map_blit_us =
+                    self.last_draw_timings.map_blit_us.saturating_add(
+                        embassy_time::Instant::now()
+                            .saturating_duration_since(t0)
+                            .as_micros() as u32,
+                    );
                 (0, VISIBLE_H)
             }
             GameState::End => {
@@ -1374,6 +1414,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn draw_game(&mut self, tic: &mut impl Tic80, bg_rows: (i32, i32)) -> (i32, i32) {
         let tile_clear_t0 = embassy_time::Instant::now();
 
@@ -1455,10 +1496,11 @@ impl GameSession {
             }
         }
 
-        self.last_draw_timings.tile_clear_us = self
-            .last_draw_timings
-            .tile_clear_us
-            .saturating_add(tile_clear_t0.elapsed().as_micros() as u32);
+        self.last_draw_timings.tile_clear_us = self.last_draw_timings.tile_clear_us.saturating_add(
+            embassy_time::Instant::now()
+                .saturating_duration_since(tile_clear_t0)
+                .as_micros() as u32,
+        );
         let map_blit_t0 = embassy_time::Instant::now();
 
         // Tile counts: `ceil(NATIVE_W/8)+1` / `ceil(VISIBLE_H/8)+1` — the
@@ -1480,16 +1522,23 @@ impl GameSession {
             );
         }
 
-        self.last_draw_timings.map_blit_us = self
-            .last_draw_timings
-            .map_blit_us
-            .saturating_add(map_blit_t0.elapsed().as_micros() as u32);
+        self.last_draw_timings.map_blit_us = self.last_draw_timings.map_blit_us.saturating_add(
+            embassy_time::Instant::now()
+                .saturating_duration_since(map_blit_t0)
+                .as_micros() as u32,
+        );
         let entities_t0 = embassy_time::Instant::now();
 
         self.prepare_draw_order();
-        for pos in 0..self.draw_order_len as usize {
-            let idx = self.draw_order[pos] as usize;
-            if self.mobs[idx].y < world_y0 || self.mobs[idx].y >= world_y1 {
+        for position in 0..usize::from(self.draw_order_len) {
+            let Some(&idx) = self.draw_order.get(position) else {
+                break;
+            };
+            let idx = idx as usize;
+            let Some(mob) = self.mobs.get(idx) else {
+                continue;
+            };
+            if mob.y < world_y0 || mob.y >= world_y1 {
                 continue;
             }
             self.draw_one_mob(idx, tic);
@@ -1530,10 +1579,11 @@ impl GameSession {
 
         self.draw_effects(tic);
 
-        self.last_draw_timings.entities_us = self
-            .last_draw_timings
-            .entities_us
-            .saturating_add(entities_t0.elapsed().as_micros() as u32);
+        self.last_draw_timings.entities_us = self.last_draw_timings.entities_us.saturating_add(
+            embassy_time::Instant::now()
+                .saturating_duration_since(entities_t0)
+                .as_micros() as u32,
+        );
         let hud_t0 = embassy_time::Instant::now();
         let (hud_y0, hud_y1) = tic.visible_y_range();
         let top_visible = hud_y0 < 27 && hud_y1 > 0;
@@ -1557,10 +1607,10 @@ impl GameSession {
         }
 
         if lower_visible
-            && let Some(idx) = self.boss
-            && !self.mobs[idx].delete
+            && let Some(boss) = self.boss.and_then(|idx| self.mobs.get(idx))
+            && !boss.delete
             && matches!(
-                self.mobs[idx].kind,
+                boss.kind,
                 MobKind::Golem
                     | MobKind::GolemBoss
                     | MobKind::ArcherBoss
@@ -1581,13 +1631,12 @@ impl GameSession {
             // bar is always drawn against a fixed reference width, so
             // `health` ever exceeding `maxhealth` (however that could
             // happen) must not be allowed to overflow past it.
-            let ratio = (self.mobs[idx].health as f32 * 230.0
-                / self.mobs[idx].maxhealth.max(1) as f32)
-                .clamp(0.0, 230.0);
+            let ratio =
+                (boss.health as f32 * 230.0 / boss.maxhealth.max(1) as f32).clamp(0.0, 230.0);
             self.bossbar.draw(tic, ratio, 230.0);
             // balmung.lua:3080 `print(boss.name,10,110)` — the boss
             // name label next to the bar, previously missing entirely.
-            tic.print(self.mobs[idx].name, 10, 110, 15, false, 1, false);
+            tic.print(boss.name, 10, 110, 15, false, 1, false);
         }
 
         if self.cutscene_bars > 0.0 {
@@ -1613,19 +1662,21 @@ impl GameSession {
                 // balmung.lua:3112 `string.sub(str,1,text_pos)` — dialog
                 // text is ASCII-only, so a byte slice matches Lua's
                 // 1-based character substring here.
-                let shown = &line[..(d.text_pos.max(0) as usize).min(line.len())];
+                let shown = line.get(..d.text_pos.max(0) as usize).unwrap_or(line);
                 tic.print(shown, 10, 110, d.color, false, 1, true);
             }
         }
 
-        self.last_draw_timings.hud_us = self
-            .last_draw_timings
-            .hud_us
-            .saturating_add(hud_t0.elapsed().as_micros() as u32);
+        self.last_draw_timings.hud_us = self.last_draw_timings.hud_us.saturating_add(
+            embassy_time::Instant::now()
+                .saturating_duration_since(hud_t0)
+                .as_micros() as u32,
+        );
 
         self.content_dirty_rows()
     }
 
+    #[no_panic]
     fn draw_one_mob(&mut self, idx: usize, tic: &mut impl Tic80) {
         let frame = self.frame;
         let player_x = self.player.x;
@@ -1686,6 +1737,7 @@ impl GameSession {
     /// (draw called several times per frame). Called once per frame
     /// from `tick_game`, not from `draw`. [`Self::draw_effects`] is now
     /// pixel-only and safe to call any number of times.
+    #[no_panic]
     fn update_effects(&mut self, tic: &mut impl Tic80) {
         let player_x = self.player.x;
         let player_y = self.player.y;
@@ -1763,6 +1815,7 @@ impl GameSession {
     /// [`Self::update_effects`], called once per frame elsewhere). Safe
     /// to call any number of times per frame — required for eventual
     /// strip rendering, see [`Self::update_effects`]'s own doc comment.
+    #[no_panic]
     fn draw_effects(&self, tic: &mut impl Tic80) {
         let frame = self.frame;
         let player_x = self.player.x;
@@ -1800,6 +1853,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn draw_menu(&mut self, tic: &mut impl Tic80) {
         self.camera.real_x = 0.0;
         self.camera.real_y = 0.0;
@@ -1821,6 +1875,7 @@ impl GameSession {
         self.state_timer += 1;
     }
 
+    #[no_panic]
     fn draw_splash(&mut self, tic: &mut impl Tic80) {
         tic.cls(0);
         tic.spr(460, 104, 48, 0, 1, 0, 0, 4, 4);
@@ -1847,6 +1902,7 @@ impl GameSession {
     /// state. Costs more per call than the source's single-row
     /// version, but this is a rare, ~2-second screen, not the main
     /// gameplay loop.
+    #[no_panic]
     fn draw_map(&mut self, tic: &mut impl Tic80) {
         tic.cls(0);
         let revealed_rows = (self.state_timer as i32 + 1).min(136);
@@ -1880,6 +1936,7 @@ impl GameSession {
         }
     }
 
+    #[no_panic]
     fn draw_end(&mut self, tic: &mut impl Tic80) {
         if self.state_timer == 100 {
             tic.music(6);
@@ -1901,6 +1958,7 @@ impl GameSession {
     }
 }
 
+#[no_panic]
 fn save_despawn_fields(save: &mut BalmungSaveData, x: i32, y: i32) {
     if let Some(idx) = data::SAVELOCS
         .iter()
@@ -1912,6 +1970,7 @@ fn save_despawn_fields(save: &mut BalmungSaveData, x: i32, y: i32) {
 
 /// balmung.lua:2887-2896 `Completion` — fraction (`0.0..=1.0`) of
 /// `data::SAVELOCS` entries collected/defeated so far.
+#[no_panic]
 fn completion_pct(save: &BalmungSaveData) -> f32 {
     let count = (0..data::NUM_SAVELOCS)
         .filter(|&i| save.is_saveloc_set(i))
@@ -1919,6 +1978,7 @@ fn completion_pct(save: &BalmungSaveData) -> f32 {
     count as f32 / data::NUM_SAVELOCS as f32
 }
 
+#[no_panic]
 fn apply_boss_transition(
     idx: usize,
     ev: BossTransition,
@@ -1953,6 +2013,7 @@ fn apply_boss_transition(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[no_panic]
 fn spawn_for_tile(
     tile: u8,
     x: f32,
@@ -2018,6 +2079,7 @@ fn spawn_for_tile(
     })
 }
 
+#[no_panic]
 fn is_spawn_tile(id: u8) -> bool {
     matches!(
         id,
@@ -2072,11 +2134,13 @@ fn is_spawn_tile(id: u8) -> bool {
     )
 }
 
+#[no_panic]
 fn tile_empty(tic: &impl Tic80, i: i32, j: i32) -> bool {
     let id = tic.mget(i, j) as u8;
     !(data::is_solid(id) || data::is_climb(id) || is_spawn_tile(id))
 }
 
+#[no_panic]
 fn empty_adjacent(tic: &impl Tic80, i: i32, j: i32) -> u8 {
     if tile_empty(tic, i - 1, j) {
         tic.mget(i - 1, j) as u8
@@ -2091,12 +2155,14 @@ fn empty_adjacent(tic: &impl Tic80, i: i32, j: i32) -> u8 {
     }
 }
 
+#[no_panic]
 fn make_empty(tic: &mut impl Tic80, i: i32, j: i32) {
     let e = empty_adjacent(tic, i, j);
     tic.mset(i, j, e);
 }
 
 /// balmung.lua:2328-2336 `LockRoom`.
+#[no_panic]
 fn lock_room(tic: &mut impl Tic80, room: RoomRect) {
     let (l, u, r, d) = room;
     for i in l..=r {
@@ -2109,6 +2175,7 @@ fn lock_room(tic: &mut impl Tic80, room: RoomRect) {
 }
 
 /// balmung.lua:2338-2345 `UnlockRoom`.
+#[no_panic]
 fn unlock_room(tic: &mut impl Tic80, room: RoomRect) {
     let (l, u, r, d) = room;
     for i in l..=r {
@@ -2125,6 +2192,7 @@ fn unlock_room(tic: &mut impl Tic80, room: RoomRect) {
 /// off-screen first (`y=-99`); `Tic80::print` returning that width
 /// regardless of whether the draw itself is visible makes this the
 /// same trick, not a novel one.
+#[no_panic]
 fn draw_money_hud(tic: &mut impl Tic80, money: u32) {
     let mut money_buf = [0u8; 10];
     let money_str = u32_to_str(&mut money_buf, money);
@@ -2136,11 +2204,13 @@ fn draw_money_hud(tic: &mut impl Tic80, money: u32) {
 /// balmung.lua:364-373 `Interact`, narrowed to a read-only "does
 /// anything exist within range" scan — see `PlayerTransition`'s doc
 /// comment.
+#[no_panic]
 fn find_interactable(mobs: &[Mob; MAX_MOBS], x: f32, y: f32) -> Option<usize> {
     mobs.iter()
         .position(|m| !m.delete && has_on_interact(m.kind) && util::dist1(x, y, m.x, m.y) < 6.0)
 }
 
+#[no_panic]
 fn has_on_interact(kind: MobKind) -> bool {
     matches!(
         kind,
@@ -2156,8 +2226,10 @@ fn has_on_interact(kind: MobKind) -> bool {
 /// balmung.lua:2746-2765 `TimeOfDayColors`, approximated with plain
 /// (not floor) division throughout — a cosmetic day-night tint, not
 /// worth the extra complexity of exact floor-division fidelity.
+#[no_panic]
 fn time_of_day_colors(frame: u64) -> (f32, f32, f32) {
-    let s = (frame as f32 / 60.0 + 300.0) % 360.0;
+    // Reduce integer ticks before conversion: keep phase precise at long uptimes.
+    let s = (((frame % 21_600) as u32 + 18_000) % 21_600) as f32 / 60.0;
     if s < 30.0 {
         (10.0 - s / 3.0, -20.0 + (2.0 * s) / 3.0, -30.0 + s)
     } else if s < 180.0 {
@@ -2187,6 +2259,7 @@ fn time_of_day_colors(frame: u64) -> (f32, f32, f32) {
 /// compound). `rm`/`gm`/`bm` aren't parameters here since every real
 /// call site in the source only ever passes `ra`/`ga`/`ba` and leaves
 /// the multipliers at their default of `1`.
+#[no_panic]
 fn palette_adjust(tic: &mut impl Tic80, ra: f32, ga: f32, ba: f32) {
     for i in 1..16usize {
         let (r0, g0, b0) = data::PALETTE_RGB888[i];
@@ -2201,6 +2274,7 @@ fn palette_adjust(tic: &mut impl Tic80, ra: f32, ga: f32, ba: f32) {
 
 /// balmung.lua:113-115 `Grayscale`.
 #[allow(dead_code)]
+#[no_panic]
 fn grayscale(tic: &mut impl Tic80, amt: f32) {
     palette_adjust(tic, amt, amt, amt);
 }
@@ -2210,6 +2284,7 @@ fn grayscale(tic: &mut impl Tic80, amt: f32) {
 /// `x` (`b.x<a.x`).
 /// `a` should sort before `b` — deleted (inactive) slots always sort
 /// last, then by `depthsort`'s own rule (balmung.lua:2348-2351).
+#[no_panic]
 fn depth_before(a: &Mob, b: &Mob) -> bool {
     if a.delete != b.delete {
         return !a.delete;
@@ -2255,9 +2330,17 @@ fn depth_sorted_indices(mobs: &[Mob; MAX_MOBS]) -> [usize; MAX_MOBS] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::balmung::renderer::{
-        NATIVE_W, ScreenTarget, Tic80Screen, Tic80State, rgb565_from_bytes,
-    };
+    use crate::balmung::renderer::{ScreenTarget, Tic80Screen, Tic80State, rgb565_from_bytes};
+
+    #[test]
+    fn day_night_phase_repeats_even_at_long_uptimes() {
+        for frame in [0, 1, 3599, 3600, 7199, 21_599, 1 << 40, u64::MAX - 21_600] {
+            assert_eq!(
+                time_of_day_colors(frame),
+                time_of_day_colors(frame + 21_600)
+            );
+        }
+    }
 
     fn clear_tiles(state: &mut Tic80State, x0: i32, y0: i32, x1: i32, y1: i32) {
         let mut w = Tic80Screen::state_only(state);
@@ -2335,8 +2418,7 @@ mod tests {
         // afterward, so anything else drawn later that also uses
         // color 6 (background tiles, mob sprites) isn't affected.
         let mut state = Tic80State::new();
-        const STRIDE: usize = 16;
-        let mut buf = [0u8; STRIDE * 16 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 16];
         let addr = 0x3fc0 + 6 * 3;
         let (orig_r, orig_g, orig_b);
         {
@@ -2344,7 +2426,6 @@ mod tests {
                 &mut state,
                 ScreenTarget {
                     buf: &mut buf,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -2366,8 +2447,7 @@ mod tests {
         // normal palette-6 color. Row 2 (not row 0) — `rectb`'s
         // top/bottom border rows span the bar's full width, so row 0
         // would read the border color (15), not the fill.
-        let off = (2 * STRIDE + 1) * 2;
-        let drawn = u16::from_be_bytes([buf[off], buf[off + 1]]);
+        let drawn = u16::from_be_bytes(buf[2][1]);
         let expected = rgb565_from_bytes(255, 25, 25);
         assert_eq!(
             drawn, expected,
@@ -2541,14 +2621,12 @@ mod tests {
         // pixel is unambiguously from `draw_money_hud` itself, not
         // background noise.
         let mut state = Tic80State::new();
-        const STRIDE: usize = NATIVE_W as usize;
-        let mut buf = [0u8; STRIDE * VISIBLE_H as usize * 2];
+        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state,
                 ScreenTarget {
                     buf: &mut buf,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -2556,12 +2634,7 @@ mod tests {
             );
             draw_money_hud(&mut tic, 42);
         }
-        let any_drawn = (0..15).any(|y: usize| {
-            (190..240).any(|x: usize| {
-                let off = (y * STRIDE + x) * 2;
-                buf[off] != 0 || buf[off + 1] != 0
-            })
-        });
+        let any_drawn = (0..15).any(|y: usize| (190..240).any(|x: usize| buf[y][x] != [0, 0]));
         assert!(
             any_drawn,
             "expected the money counter/coin icon to draw something in the top-right HUD area"
@@ -2581,14 +2654,12 @@ mod tests {
         // exactly where that overlap falls.
         fn leftmost_drawn_x(money: u32) -> usize {
             let mut state = Tic80State::new();
-            const STRIDE: usize = NATIVE_W as usize;
-            let mut buf = [0u8; STRIDE * VISIBLE_H as usize * 2];
+            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
             {
                 let mut tic = Tic80Screen::with_target(
                     &mut state,
                     ScreenTarget {
                         buf: &mut buf,
-                        stride_px: STRIDE,
                         origin_x: 0,
                         origin_y: 0,
                         scale: 1,
@@ -2598,8 +2669,7 @@ mod tests {
             }
             for x in 190..240 {
                 for y in 0..15 {
-                    let off = (y * STRIDE + x) * 2;
-                    if buf[off] != 0 || buf[off + 1] != 0 {
+                    if buf[y][x] != [0, 0] {
                         return x;
                     }
                 }
@@ -2628,14 +2698,12 @@ mod tests {
         session.boss = Some(0);
 
         let mut state = Tic80State::new();
-        const STRIDE: usize = NATIVE_W as usize;
-        let mut buf = [0u8; STRIDE * VISIBLE_H as usize * 2];
+        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state,
                 ScreenTarget {
                     buf: &mut buf,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -2823,8 +2891,7 @@ mod tests {
         });
 
         let mut state = Tic80State::new();
-        const STRIDE: usize = NATIVE_W as usize;
-        let mut buf = [0u8; STRIDE * VISIBLE_H as usize * 2];
+        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
 
         for _ in 0..20 {
             for &idx in &other_idxs {
@@ -2835,7 +2902,6 @@ mod tests {
                 &mut state,
                 ScreenTarget {
                     buf: &mut buf,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -2907,18 +2973,14 @@ mod tests {
         session.camera.x = 500.0;
         session.camera.y = 500.0;
 
-        const STRIDE: usize = NATIVE_W as usize;
-        const BUF_LEN: usize = STRIDE * VISIBLE_H as usize * 2;
-
         // New path: the actual `draw_game`.
         let mut state_new = Tic80State::new();
-        let mut buf_new = [0u8; BUF_LEN];
+        let mut buf_new = [[[0u8; 2]; 240]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state_new,
                 ScreenTarget {
                     buf: &mut buf_new,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -2931,13 +2993,12 @@ mod tests {
         // inline here (not calling `draw_game`, which no longer does
         // this) with the identical camera-derived offsets.
         let mut state_old = Tic80State::new();
-        let mut buf_old = [0u8; BUF_LEN];
+        let mut buf_old = [[[0u8; 2]; 240]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state_old,
                 ScreenTarget {
                     buf: &mut buf_old,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -2968,10 +3029,9 @@ mod tests {
         // visible canvas at all — nothing else in a freshly-`new`'d
         // session (no mobs spawned, no dialog, no cutscene, no boss)
         // draws anything below row 30 either.
-        let row_bytes = STRIDE * 2;
         assert_eq!(
-            buf_new[30 * row_bytes..],
-            buf_old[30 * row_bytes..],
+            buf_new[30..],
+            buf_old[30..],
             "selective clear must produce byte-identical background pixels to the old cls-first approach"
         );
     }
@@ -2992,19 +3052,15 @@ mod tests {
         session.state = GameState::Game;
         session.camera.x = 500.0;
         session.camera.y = 500.0;
-
-        const STRIDE: usize = NATIVE_W as usize;
-        const BUF_LEN: usize = STRIDE * VISIBLE_H as usize * 2;
         const SENTINEL: u8 = 0x5A;
 
         let mut state = Tic80State::new();
-        let mut buf = [SENTINEL; BUF_LEN];
+        let mut buf = [[[SENTINEL; 2]; 240]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state,
                 ScreenTarget {
                     buf: &mut buf,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -3024,21 +3080,17 @@ mod tests {
         // camera position that rounds `(80, 90)` out to screen rows
         // `76..92`, so bands checked for "untouched" start/end 8+ px
         // clear of that on both sides.
-        let row_bytes = STRIDE * 2;
+        let bytes = |rows: &[supren_render::PixelRow]| rows.as_flattened().as_flattened().to_vec();
         assert!(
-            buf[40 * row_bytes..70 * row_bytes]
-                .iter()
-                .all(|&b| b == SENTINEL),
+            bytes(&buf[40..70]).iter().all(|&b| b == SENTINEL),
             "rows above the requested range must be left untouched"
         );
         assert!(
-            buf[110 * row_bytes..].iter().all(|&b| b == SENTINEL),
+            bytes(&buf[110..]).iter().all(|&b| b == SENTINEL),
             "rows below the requested range must be left untouched"
         );
         assert!(
-            buf[80 * row_bytes..90 * row_bytes]
-                .iter()
-                .any(|&b| b != SENTINEL),
+            bytes(&buf[80..90]).iter().any(|&b| b != SENTINEL),
             "rows inside the requested range must actually be redrawn"
         );
     }
@@ -3058,16 +3110,15 @@ mod tests {
         session.state = GameState::Map;
         session.state_timer = 0;
         let mut state = Tic80State::new();
-        const STRIDE: usize = NATIVE_W as usize;
-        let mut buf_a = [0u8; STRIDE * VISIBLE_H as usize * 2];
-        let mut buf_b = [0u8; STRIDE * VISIBLE_H as usize * 2];
+        let mut buf_a = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf_b = [[[0u8; 2]; 240]; VISIBLE_H as usize];
 
         for frame in 0..10 {
             {
                 let mut tic = Tic80Screen::state_only(&mut state);
                 session.tick(&mut tic);
             }
-            let buf: &mut [u8] = if frame % 2 == 0 {
+            let buf: &mut [supren_render::PixelRow] = if frame % 2 == 0 {
                 &mut buf_a
             } else {
                 &mut buf_b
@@ -3076,7 +3127,6 @@ mod tests {
                 &mut state,
                 ScreenTarget {
                     buf,
-                    stride_px: STRIDE,
                     origin_x: 0,
                     origin_y: 0,
                     scale: 1,
@@ -3103,13 +3153,9 @@ mod tests {
         // `state_timer`'s current progress) rather than just checking
         // for non-zero bytes.
         for (name, buf) in [("A", &buf_a), ("B", &buf_b)] {
-            let bg_off = (137 * STRIDE) * 2;
-            let bg = [buf[bg_off], buf[bg_off + 1]];
+            let bg = buf[137][0];
             for row in 0..9usize {
-                let any_revealed = (0..240).any(|x| {
-                    let off = (row * STRIDE + x) * 2;
-                    [buf[off], buf[off + 1]] != bg
-                });
+                let any_revealed = (0..240).any(|x| buf[row][x] != bg);
                 assert!(any_revealed, "buffer {name} missing row {row}");
             }
         }
@@ -3125,13 +3171,11 @@ mod tests {
         let mut session = GameSession::new(save, 1);
         session.state = GameState::Game;
         let mut state = Tic80State::new();
-        const STRIDE: usize = NATIVE_W as usize;
-        let mut buf = [0u8; STRIDE * VISIBLE_H as usize * 2];
+        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
         let mut tic = Tic80Screen::with_target(
             &mut state,
             ScreenTarget {
                 buf: &mut buf,
-                stride_px: STRIDE,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,

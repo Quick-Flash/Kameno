@@ -10,6 +10,7 @@
 //! child/parent promises for chaining.
 
 use crate::just_one_boss::entity::{Easing, EntityIdx};
+use supren_no_panic::no_panic;
 
 // ── Promise index ───────────────────────────────────────────────────────
 
@@ -247,6 +248,7 @@ pub struct Promise {
 }
 
 impl Promise {
+    #[no_panic]
     pub const fn new(ctx: EntityIdx, action: Action) -> Self {
         Self {
             ctx,
@@ -277,12 +279,14 @@ pub struct PromisePool {
 }
 
 impl Default for PromisePool {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl PromisePool {
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
             for i in 0..POOL_SIZE {
@@ -293,6 +297,7 @@ impl PromisePool {
         }
     }
 
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             slots: [None; POOL_SIZE],
@@ -302,6 +307,7 @@ impl PromisePool {
     }
 
     /// Reset slots in place; replacing pool by value copies roughly 9 KiB.
+    #[no_panic]
     pub fn clear(&mut self) {
         for slot in &mut self.slots {
             *slot = None;
@@ -311,6 +317,7 @@ impl PromisePool {
     }
 
     /// Allocate a new promise. Returns its pool index, or `None` if full.
+    #[no_panic]
     pub fn alloc(&mut self, promise: Promise) -> PromiseIdx {
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.is_none() {
@@ -321,10 +328,12 @@ impl PromisePool {
         None
     }
 
+    #[no_panic]
     pub fn get(&self, idx: u8) -> Option<&Promise> {
         self.slots.get(idx as usize).and_then(|s| s.as_ref())
     }
 
+    #[no_panic]
     pub fn get_mut(&mut self, idx: u8) -> Option<&mut Promise> {
         self.slots.get_mut(idx as usize).and_then(|s| s.as_mut())
     }
@@ -336,6 +345,7 @@ impl PromisePool {
     /// not executed here — they return `ActionResult` for the caller to
     /// dispatch. This method only handles `Wait` and `Noop` actions.
     /// Complex actions should be started via `start_with_result`.
+    #[no_panic]
     pub fn start(&mut self, idx: u8) -> PromiseIdx {
         let p = match self.get_mut(idx) {
             Some(p) if !p.started && !p.canceled => p,
@@ -365,6 +375,7 @@ impl PromisePool {
     }
 
     /// Start a promise and set its result (for actions executed externally).
+    #[no_panic]
     pub fn set_result(&mut self, idx: u8, result: ActionResult) {
         match result {
             ActionResult::Done => self.finish(idx),
@@ -399,6 +410,7 @@ impl PromisePool {
     }
 
     /// Finish a promise: mark finished, start all and_then children.
+    #[no_panic]
     pub fn finish(&mut self, idx: u8) {
         let (children, completion_target) = {
             let p = match self.get_mut(idx) {
@@ -408,13 +420,13 @@ impl PromisePool {
             p.finished = true;
             let mut children = [None; MAX_AND_THENS];
             let count = p.and_then_count as usize;
-            children[..count].copy_from_slice(&p.and_thens[..count]);
+            for (child, &link) in children.iter_mut().zip(p.and_thens.iter()).take(count) {
+                *child = link;
+            }
             ((children, count), p.completion_target)
         };
-        for i in 0..children.1 {
-            if let Some(child_idx) = children.0[i] {
-                self.start(child_idx);
-            }
+        for &child_idx in children.0.iter().take(children.1).flatten() {
+            self.start(child_idx);
         }
         if let Some(target) = completion_target {
             self.finish(target);
@@ -423,6 +435,7 @@ impl PromisePool {
 
     /// Cancel reachable promises without recursion. Cancellation only changes
     /// flags; visiting links in slot order preserves final state.
+    #[no_panic]
     pub fn cancel(&mut self, idx: u8) {
         let mut pending = [0u32; super::MAX_PROMISES.div_ceil(32)];
         if idx as usize >= super::MAX_PROMISES {
@@ -441,7 +454,7 @@ impl PromisePool {
             p.finished = true;
             for link in [p.parent, p.waiting_child, p.completion_target]
                 .into_iter()
-                .chain(p.and_thens[..p.and_then_count as usize].iter().copied())
+                .chain(p.and_thens.iter().take(p.and_then_count as usize).copied())
                 .flatten()
             {
                 if (link as usize) < super::MAX_PROMISES {
@@ -454,6 +467,7 @@ impl PromisePool {
     /// Add a child promise to a parent's and_then list.
     /// If parent is already finished, start child immediately.
     /// If parent is canceled, cancel child.
+    #[no_panic]
     pub fn and_then(&mut self, parent_idx: u8, ctx: EntityIdx, action: Action) -> PromiseIdx {
         let mut child = Promise::new(ctx, action);
         child.parent = Some(parent_idx);
@@ -477,6 +491,7 @@ impl PromisePool {
 
     /// Chain a sequence: create promises for each action, linked via and_then.
     /// Returns the index of the *last* promise in the chain.
+    #[no_panic]
     pub fn and_then_sequence(
         &mut self,
         parent_idx: u8,
@@ -497,6 +512,7 @@ impl PromisePool {
     // Loops below index several parallel arrays (self.waiting, to_remove,
     // to_finish) by the same counter — not a single-collection iteration.
     #[allow(clippy::needless_range_loop)]
+    #[no_panic]
     pub fn tick(&mut self) {
         // Snapshot: only process promises that were waiting at start of tick
         let snapshot_count = self.waiting_count;
@@ -506,9 +522,8 @@ impl PromisePool {
         let mut to_remove = [false; POOL_SIZE];
 
         for i in 0..snapshot_count {
-            let idx = match self.waiting[i] {
-                Some(idx) => idx,
-                None => continue,
+            let Some(Some(idx)) = self.waiting.get(i).copied() else {
+                continue;
             };
             let should_remove = if let Some(p) = self.get_mut(idx) {
                 if p.finished || p.canceled {
@@ -516,8 +531,10 @@ impl PromisePool {
                 } else if p.frames_to_finish > 0 {
                     p.frames_to_finish -= 1;
                     if p.frames_to_finish <= 0 {
-                        to_finish[finish_count] = idx;
-                        finish_count += 1;
+                        if let Some(slot) = to_finish.get_mut(finish_count) {
+                            *slot = idx;
+                            finish_count += 1;
+                        }
                         true
                     } else {
                         false
@@ -528,28 +545,31 @@ impl PromisePool {
             } else {
                 true
             };
-            if should_remove {
-                to_remove[i] = true;
+            if should_remove && let Some(remove) = to_remove.get_mut(i) {
+                *remove = true;
             }
         }
 
         // Remove finished/dead entries from waiting list (compact in place)
         let mut write = 0;
-        for read in 0..self.waiting_count {
-            if read < snapshot_count && to_remove[read] {
+        let waiting_count = self.waiting_count.min(self.waiting.len());
+        for read in 0..waiting_count {
+            if read < snapshot_count && to_remove.get(read).is_some_and(|&remove| remove) {
                 continue;
             }
-            self.waiting[write] = self.waiting[read];
+            let entry = self.waiting[read];
+            if let Some(slot) = self.waiting.get_mut(write) {
+                *slot = entry;
+            }
             write += 1;
         }
-        for j in write..self.waiting_count {
-            self.waiting[j] = None;
+        for slot in self.waiting.iter_mut().take(waiting_count).skip(write) {
+            *slot = None;
         }
         self.waiting_count = write;
 
         // Now finish the promises (may add new entries to waiting list)
-        for i in 0..finish_count {
-            let idx = to_finish[i];
+        for &idx in to_finish.iter().take(finish_count) {
             if let Some(p) = self.get(idx)
                 && !p.finished
                 && !p.canceled
@@ -560,6 +580,7 @@ impl PromisePool {
     }
 
     /// Remove finished/canceled promises from the pool.
+    #[no_panic]
     pub fn cleanup(&mut self) {
         for slot in self.slots.iter_mut() {
             if let Some(p) = slot
@@ -571,6 +592,7 @@ impl PromisePool {
     }
 
     /// Cancel all promises belonging to a given entity.
+    #[no_panic]
     pub fn cancel_for_entity(&mut self, entity_idx: u8) {
         // Collect indices first to avoid borrow issues
         let mut to_cancel = [0u8; POOL_SIZE];
@@ -580,16 +602,19 @@ impl PromisePool {
                 && p.ctx == Some(entity_idx)
                 && !p.canceled
             {
-                to_cancel[count] = i as u8;
-                count += 1;
+                if let Some(slot) = to_cancel.get_mut(count) {
+                    *slot = i as u8;
+                    count += 1;
+                }
             }
         }
-        for &idx in &to_cancel[..count] {
+        for &idx in to_cancel.iter().take(count) {
             self.cancel(idx);
         }
     }
 
     /// Cancel all promises.
+    #[no_panic]
     pub fn cancel_all(&mut self) {
         for slot in self.slots.iter_mut() {
             *slot = None;
@@ -598,6 +623,7 @@ impl PromisePool {
     }
 
     /// Create and immediately start a promise (entity.promise() equivalent).
+    #[no_panic]
     pub fn start_promise(&mut self, ctx: EntityIdx, action: Action) -> PromiseIdx {
         let p = Promise::new(ctx, action);
         match self.alloc(p) {
@@ -609,6 +635,7 @@ impl PromisePool {
         }
     }
 
+    #[no_panic]
     fn add_to_waiting(&mut self, idx: u8) {
         if self.waiting_count < POOL_SIZE {
             self.waiting[self.waiting_count] = Some(idx);
@@ -616,6 +643,7 @@ impl PromisePool {
         }
     }
 
+    #[no_panic]
     fn add_and_then(&mut self, parent_idx: u8, child_idx: u8) {
         if let Some(p) = self.get_mut(parent_idx) {
             let c = p.and_then_count as usize;
@@ -627,12 +655,14 @@ impl PromisePool {
     }
 
     /// Number of active (non-None) promises.
+    #[no_panic]
     pub fn count(&self) -> usize {
         self.slots.iter().filter(|s| s.is_some()).count()
     }
 
     /// Collect promises whose action needs external dispatch (not Noop/Wait).
     /// Returns indices of promises that are started but need their action executed.
+    #[no_panic]
     pub fn pending_actions(&self) -> PendingActions {
         let mut buf = PendingActions::new();
         for (i, slot) in self.slots.iter().enumerate() {
@@ -659,6 +689,7 @@ pub struct PendingActions {
 }
 
 impl PendingActions {
+    #[no_panic]
     const fn new() -> Self {
         Self {
             indices: [0; POOL_SIZE],
@@ -666,6 +697,7 @@ impl PendingActions {
         }
     }
 
+    #[no_panic]
     fn push(&mut self, idx: u8) {
         if self.len < POOL_SIZE {
             self.indices[self.len] = idx;
@@ -673,8 +705,9 @@ impl PendingActions {
         }
     }
 
+    #[no_panic]
     pub fn iter(&self) -> impl Iterator<Item = &u8> {
-        self.indices[..self.len].iter()
+        self.indices.iter().take(self.len)
     }
 }
 

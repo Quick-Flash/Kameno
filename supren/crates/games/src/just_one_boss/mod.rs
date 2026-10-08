@@ -31,6 +31,7 @@ pub mod title_menu;
 use crate::pico8::Pico8;
 use crate::pico8::math::Pico8Rng;
 use crate::pico8::renderer::Pico8State;
+use supren_no_panic::no_panic;
 
 use entity::{EntityIdx, EntityPool};
 use promise::{PromiseIdx, PromisePool};
@@ -134,6 +135,7 @@ impl JustOneBossGame {
     /// Runtime construction must not materialize this large fixed-pool game
     /// as a stack temporary.
     #[inline(never)]
+    #[no_panic]
     pub unsafe fn init_base(destination: *mut Self, seed: u32) {
         let mut rng = Pico8Rng::new();
         rng.srand(seed);
@@ -182,6 +184,7 @@ impl JustOneBossGame {
     }
 
     /// Create a new game with the given RNG seed.
+    #[no_panic]
     pub fn new(seed: u32) -> Self {
         let mut rng = Pico8Rng::new();
         rng.srand(seed);
@@ -231,12 +234,14 @@ impl JustOneBossGame {
 
     /// Monotonic frame counter — increments every `update()` call.
     /// Used by the UI layer's render gating to detect visual changes.
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.total_frames as u32
     }
 
     /// PICO-8 `btnp(n)` — button n was just pressed this frame.
     #[inline]
+    #[no_panic]
     pub fn btnp(&self, n: u8) -> bool {
         let mask = 1u8 << n;
         (self.buttons & mask) != 0 && (self.prev_buttons & mask) == 0
@@ -244,17 +249,20 @@ impl JustOneBossGame {
 
     /// PICO-8 `btn(n)` — button n is currently held.
     #[inline]
+    #[no_panic]
     pub fn btn(&self, n: u8) -> bool {
         (self.buttons & (1u8 << n)) != 0
     }
 
     /// Initialize the game (equivalent to PICO-8 `_init()`).
+    #[no_panic]
     pub fn init(&mut self, _p8: &mut dyn Pico8) {
         self.game_init();
     }
 
     /// Advance game state by one frame if enough time has passed.
     /// Returns `true` if a tick was consumed.
+    #[no_panic]
     pub fn advance(&mut self, p8: &mut dyn Pico8, now_ms: u64) -> bool {
         let (frames, deadline) =
             crate::frame_clock::due_frames(self.next_frame_ms, now_ms, FRAME_MS);
@@ -267,6 +275,7 @@ impl JustOneBossGame {
     }
 
     /// One frame of game logic (equivalent to PICO-8 `_update()`).
+    #[no_panic]
     fn update(&mut self, _p8: &mut dyn Pico8) {
         // Build player input from button state
         let player_input = player::PlayerInput {
@@ -354,6 +363,7 @@ impl JustOneBossGame {
     /// Per-frame entity update loop.
     /// Mirrors PICO-8: for each entity, call update, apply_velocity,
     /// decrement counters, check frames_to_death.
+    #[no_panic]
     fn update_entities(&mut self, frame_entities: &[bool; MAX_ENTITIES]) {
         for i in 0..MAX_ENTITIES as u8 {
             if !frame_entities[i as usize] {
@@ -396,6 +406,7 @@ impl JustOneBossGame {
     }
 
     /// Run each entity's `on_death` callback once before removing it.
+    #[no_panic]
     fn dispatch_entity_deaths(&mut self) {
         loop {
             let mut death = None;
@@ -418,6 +429,7 @@ impl JustOneBossGame {
     }
 
     /// Freeze and shake screen (max of current and new values).
+    #[no_panic]
     pub fn freeze_and_shake_screen(&mut self, freeze: i32, shake: i32) {
         self.freeze_frames = self.freeze_frames.max(freeze);
         self.screen_shake_frames = self.screen_shake_frames.max(shake);
@@ -427,12 +439,14 @@ impl JustOneBossGame {
 
     /// Equivalent to PICO-8 `entity:promise(fn, args)`.
     /// Creates and starts a promise with the given entity as context.
+    #[no_panic]
     pub fn entity_promise(&mut self, entity_idx: u8, action: promise::Action) -> PromiseIdx {
         self.promises.start_promise(Some(entity_idx), action)
     }
 
     /// Equivalent to PICO-8 `entity:promise_sequence(a, b, c, ...)`.
     /// Creates a no-op promise (finishes immediately) then chains actions.
+    #[no_panic]
     pub fn entity_promise_sequence(
         &mut self,
         entity_idx: u8,
@@ -448,12 +462,14 @@ impl JustOneBossGame {
     /// Equivalent to PICO-8 `entity:cancel_promises()`.
     /// Cancels all promises belonging to the given entity. Returns `false`
     /// (matching the Lua return used to clear `is_holding_wand`).
+    #[no_panic]
     pub fn cancel_entity_promises(&mut self, entity_idx: u8) -> bool {
         self.promises.cancel_for_entity(entity_idx);
         false
     }
 
     /// Draw the current frame (equivalent to PICO-8 `_draw()`).
+    #[no_panic]
     pub fn draw(&self, p8: &mut dyn Pico8) {
         self.draw_frame(p8);
     }
@@ -463,6 +479,7 @@ impl JustOneBossGame {
 
 /// Decrement a counter but not below 0.
 #[inline]
+#[no_panic]
 pub fn decrement_counter(n: i32) -> i32 {
     (n - 1).max(0)
 }
@@ -470,6 +487,7 @@ pub fn decrement_counter(n: i32) -> i32 {
 /// Decrement a counter property in-place. Returns `true` when it reaches 0.
 /// Equivalent to PICO-8's `decrement_counter_prop(obj, k)`.
 #[inline]
+#[no_panic]
 pub fn decrement_counter_prop(val: &mut i32) -> bool {
     if *val > 0 {
         *val = decrement_counter(*val);
@@ -481,12 +499,14 @@ pub fn decrement_counter_prop(val: &mut i32) -> bool {
 
 /// Increment a counter, wrapping to 20000 if it risks overflowing.
 #[inline]
+#[no_panic]
 pub fn increment_counter(n: i32) -> i32 {
     if n > 32000 { n - 12000 + 1 } else { n + 1 }
 }
 
 /// Format a timer value as "M:SS" into a fixed buffer.
 /// Returns the number of bytes written (always ≤ 8).
+#[no_panic]
 pub fn format_timer(seconds: i32, buf: &mut [u8; 8]) -> usize {
     let mins = seconds / 60;
     let secs = seconds % 60;
@@ -515,21 +535,25 @@ pub fn format_timer(seconds: i32, buf: &mut [u8; 8]) -> usize {
 // ── Easing functions ────────────────────────────────────────────────────
 
 #[inline]
+#[no_panic]
 pub fn linear(t: f32) -> f32 {
     t
 }
 
 #[inline]
+#[no_panic]
 pub fn ease_in(t: f32) -> f32 {
     1.0 - ease_out(1.0 - t)
 }
 
 #[inline]
+#[no_panic]
 pub fn ease_out(t: f32) -> f32 {
     t * t
 }
 
 #[inline]
+#[no_panic]
 pub fn ease_out_in(t: f32) -> f32 {
     if t < 0.5 {
         ease_out(2.0 * t) / 2.0

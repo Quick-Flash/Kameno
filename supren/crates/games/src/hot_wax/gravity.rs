@@ -29,6 +29,7 @@
 use super::game::{BOARD_CELLS, BOARD_H, BOARD_W, DIRS, HotWaxGame, irnd};
 use super::screen::MapRam;
 use super::{fire, particles};
+use supren_no_panic::no_panic;
 
 /// Board rows the flood fills need to represent, one wider than
 /// `BOARD_H` (20) so `count_group`'s `y>=20` off-board check has a real
@@ -51,6 +52,7 @@ pub struct GravityScratch {
 }
 
 impl GravityScratch {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             queued: [false; GRAV_CELLS],
@@ -62,6 +64,7 @@ impl GravityScratch {
 }
 
 #[inline]
+#[no_panic]
 fn grav_idx(x: i32, y: i32) -> Option<usize> {
     if (0..BOARD_W).contains(&x) && (0..GRAV_ROWS).contains(&y) {
         Some((y * BOARD_W + x) as usize)
@@ -73,6 +76,7 @@ fn grav_idx(x: i32, y: i32) -> Option<usize> {
 /// `count(x,y,g)` — `hot_wax.p8:815-841`. Flood-fills group `g` from
 /// `(x0,y0)`, returning how many cells actually belong to it and which
 /// ones (as a per-board-index membership map — `hot_wax.p8:817`'s `lst`).
+#[no_panic]
 fn count_group(
     map: &MapRam,
     scratch: &mut GravityScratch,
@@ -93,7 +97,10 @@ fn count_group(
     let mut n = 0i32;
     while sp > 0 {
         sp -= 1;
-        let cell = scratch.stack[sp] as usize;
+        let Some(&cell) = scratch.stack.get(sp) else {
+            break;
+        };
+        let cell = cell as usize;
         let x = (cell % BOARD_W as usize) as i32;
         let y = (cell / BOARD_W as usize) as i32;
         if map.gget(x, y) != g {
@@ -110,8 +117,10 @@ fn count_group(
                 && !scratch.queued[ni]
             {
                 scratch.queued[ni] = true;
-                scratch.stack[sp] = ni as u8;
-                sp += 1;
+                if let Some(slot) = scratch.stack.get_mut(sp) {
+                    *slot = ni as u8;
+                    sp += 1;
+                }
             }
         }
     }
@@ -121,6 +130,7 @@ fn count_group(
 /// `check(x,y,g)` — `hot_wax.p8:868-895`. Is any cell of group `g`
 /// reachable from `(x0,y0)` resting on the floor (`y>=19`) or on top of
 /// a different, occupied group?
+#[no_panic]
 fn check_group(map: &MapRam, scratch: &mut GravityScratch, x0: i32, y0: i32, g: i32) -> bool {
     scratch.queued.fill(false);
     let mut sp = 0usize;
@@ -133,7 +143,10 @@ fn check_group(map: &MapRam, scratch: &mut GravityScratch, x0: i32, y0: i32, g: 
 
     while sp > 0 {
         sp -= 1;
-        let cell = scratch.stack[sp] as usize;
+        let Some(&cell) = scratch.stack.get(sp) else {
+            break;
+        };
+        let cell = cell as usize;
         let x = (cell % BOARD_W as usize) as i32;
         let y = (cell / BOARD_W as usize) as i32;
         if map.gget(x, y) != g {
@@ -151,8 +164,10 @@ fn check_group(map: &MapRam, scratch: &mut GravityScratch, x0: i32, y0: i32, g: 
                 && !scratch.queued[ni]
             {
                 scratch.queued[ni] = true;
-                scratch.stack[sp] = ni as u8;
-                sp += 1;
+                if let Some(slot) = scratch.stack.get_mut(sp) {
+                    *slot = ni as u8;
+                    sp += 1;
+                }
             }
         }
     }
@@ -165,6 +180,7 @@ fn check_group(map: &MapRam, scratch: &mut GravityScratch, x0: i32, y0: i32, g: 
 /// at row 19 (row 19 alone is always "safe"), so the shifted rows never
 /// exceed row 19 — the `grav_idx` bounds checks below are a defensive
 /// net for that invariant, not something expected to ever trigger.
+#[no_panic]
 fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
     game.gravity.queued.fill(false);
     game.gravity.drop_edge.fill(false);
@@ -181,24 +197,33 @@ fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
 
     while sp > 0 {
         sp -= 1;
-        let cell = game.gravity.stack[sp] as usize;
+        let Some(&cell) = game.gravity.stack.get(sp) else {
+            break;
+        };
+        let cell = cell as usize;
         let x = (cell % BOARD_W as usize) as i32;
         let y = (cell / BOARD_W as usize) as i32;
         if game.map_ram.gget(x, y) != g {
             continue;
         }
         let idx = (y * BOARD_W + x) as usize;
-        game.gravdrop[idx] = Some(game.map_ram.bget(x, y));
-        if game.map_ram.gget(x, y + 1) == 0 {
-            game.gravity.drop_edge[idx] = true;
+        if let Some(drop) = game.gravdrop.get_mut(idx) {
+            *drop = Some(game.map_ram.bget(x, y));
+        }
+        if game.map_ram.gget(x, y + 1) == 0
+            && let Some(edge) = game.gravity.drop_edge.get_mut(idx)
+        {
+            *edge = true;
         }
         for &(dx, dy) in &DIRS {
             if let Some(ni) = grav_idx(x - dx, y - dy)
                 && !game.gravity.queued[ni]
             {
                 game.gravity.queued[ni] = true;
-                game.gravity.stack[sp] = ni as u8;
-                sp += 1;
+                if let Some(slot) = game.gravity.stack.get_mut(sp) {
+                    *slot = ni as u8;
+                    sp += 1;
+                }
             }
         }
     }
@@ -285,6 +310,7 @@ fn drop_group(game: &mut HotWaxGame, x0: i32, y0: i32, g: i32) {
 /// scans bottom-to-top for the first group resting on nothing, drops it
 /// one row, and returns `true` — or returns `false` once nothing needs
 /// to move.
+#[no_panic]
 pub fn update_gravity(game: &mut HotWaxGame) -> bool {
     // "verify g integrity" (hot_wax.p8:806-864). `verify_done` is
     // indexed by *group id*, not board position — `done[0]=true` so
@@ -295,14 +321,18 @@ pub fn update_gravity(game: &mut HotWaxGame) -> bool {
     for y in (0..BOARD_H).rev() {
         for x in 0..BOARD_W {
             let mut g = game.map_ram.gget(x, y);
-            if verify_done[g as usize] {
+            if verify_done.get(g as usize).is_none_or(|&done| done) {
                 continue;
             }
             let (n, visited) = count_group(&game.map_ram, &mut game.gravity, x, y, g);
-            if n < game.gpn[g as usize] {
+            if game.gpn.get(g as usize).is_some_and(|&count| n < count) {
                 let ng = game.get_gn();
-                game.gpn[ng as usize] = n;
-                game.gpn[g as usize] -= n;
+                if let Some(count) = game.gpn.get_mut(ng as usize) {
+                    *count = n;
+                }
+                if let Some(count) = game.gpn.get_mut(g as usize) {
+                    *count -= n;
+                }
                 for (i, &was_visited) in visited.iter().enumerate() {
                     if was_visited {
                         let vx = (i % BOARD_W as usize) as i32;
@@ -312,7 +342,9 @@ pub fn update_gravity(game: &mut HotWaxGame) -> bool {
                 }
                 g = ng;
             }
-            verify_done[g as usize] = true;
+            if let Some(done) = verify_done.get_mut(g as usize) {
+                *done = true;
+            }
         }
     }
 
@@ -321,15 +353,17 @@ pub fn update_gravity(game: &mut HotWaxGame) -> bool {
     done[0] = true;
     for x in 0..BOARD_W {
         let tl = game.map_ram.gget(x, BOARD_H - 1);
-        if tl != 0 {
-            done[tl as usize] = true;
+        if tl != 0
+            && let Some(done) = done.get_mut(tl as usize)
+        {
+            *done = true;
         }
     }
 
     for y in (0..BOARD_H - 1).rev() {
         for x in 0..BOARD_W {
             let tl = game.map_ram.gget(x, y);
-            if done[tl as usize] {
+            if done.get(tl as usize).is_none_or(|&done| done) {
                 continue;
             }
             if game.map_ram.gget(x, y + 1) == 0 {

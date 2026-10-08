@@ -161,10 +161,12 @@ where
 /// with identical machine code and deletes the duplicates' debug info, so a
 /// `#[no_panic]` function identical to a panicking one would vanish from the
 /// analysis instead of failing it. `--config` appends to the target rustflags
-/// from `.cargo/config.toml`, keeping the linker arguments.
+/// from `.cargo/config.toml`, keeping the linker arguments. Spell the key
+/// unquoted, as in `.cargo/config.toml`: cargo treats `target."triple"` as a
+/// different table and drops one of the two sets of flags.
 const NO_MERGE_ARGS: &[&str] = &[
     "--config",
-    r#"target."thumbv8m.main-none-eabihf".rustflags=["-Zmerge-functions=disabled"]"#,
+    r#"target.thumbv8m.main-none-eabihf.rustflags=["-Zmerge-functions=disabled"]"#,
 ];
 
 const DEFMT_ENV: &[(&str, &str)] = &[("DEFMT_LOG", "info"), ("DEFMT_RTT_BUFFER_SIZE", "8192")];

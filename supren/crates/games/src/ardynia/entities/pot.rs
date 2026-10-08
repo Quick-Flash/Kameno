@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// Blocks the player (bounces them back via `undo_move`); breaks on
 /// sword/projectile/explosion, dropping its contained item (`health`,
@@ -15,6 +16,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 /// The original's declared `player` parameter is unused — dropped here.
 ///
 /// ardynia:src/entities/pot.cpp:3 Pot::onCollide
+#[no_panic]
 pub fn on_collide(me: &mut Entity, other: &mut Entity) -> EntityType {
     if other.kind == entity_types::PLAYER {
         other.undo_move();

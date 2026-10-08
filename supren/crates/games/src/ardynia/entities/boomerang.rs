@@ -9,6 +9,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 use crate::ardynia::game::{Game, RoomType};
 use crate::ardynia::player::Player;
 use crate::ardynia::state::ArdyniaSaveData;
+use supren_no_panic::no_panic;
 
 const V: i16 = 3;
 
@@ -17,6 +18,7 @@ const V: i16 = 3;
 /// self-destructing once it's within 3px of the player again.
 ///
 /// ardynia:src/entities/boomerang.cpp:10 Boomerang::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity, frame: u8, game: &mut Game) -> EntityType {
     let px = player.x;
     let py = player.y as i16;
@@ -81,6 +83,7 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8, game: &mut Game) -> E
 /// mutably for the pickup delegation anyway.
 ///
 /// ardynia:src/entities/boomerang.cpp:72 Boomerang::onCollide
+#[no_panic]
 pub fn on_collide(
     game: &mut Game,
     me_slot: usize,

@@ -7,7 +7,9 @@
 //! screen). Turn-based, so the whole board is redrawn each move (cheap at
 //! that cadence), double-buffered like 2048.
 
-use core::fmt::Write;
+use crate::text_ext::PutField as _;
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use embedded_graphics::prelude::*;
@@ -68,6 +70,7 @@ const CONTROLS_ROWS: [(&str, &str); 5] = [
 ];
 
 #[inline]
+#[no_panic]
 fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
     target
         .window_rows()
@@ -78,12 +81,14 @@ fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
 /// start. If the level is smaller than the view it's pinned to the end (so
 /// short levels sit on the floor); otherwise the camera follows the player,
 /// clamped to the level bounds.
+#[no_panic]
 fn cam(follow: i32, level_px: i32, view_px: i32) -> i32 {
     let max = level_px - view_px;
     if max <= 0 { max } else { follow.clamp(0, max) }
 }
 
 /// Camera `(x, y)` in world pixels for the current player position.
+#[no_panic]
 fn camera(g: &BlockDude) -> (i32, i32) {
     let px = g.x as i32 * TILE + TILE / 2;
     let py = g.y as i32 * TILE + TILE / 2;
@@ -93,6 +98,7 @@ fn camera(g: &BlockDude) -> (i32, i32) {
 }
 
 #[inline(never)]
+#[no_panic]
 fn draw_hud_stats<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -105,10 +111,10 @@ where
     let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
     let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
     let mut t: String<16> = String::new();
-    let _ = write!(t, "LEVEL {}", g.level + 1);
+    t.put("LEVEL ").field(g.level + 1);
     draw_text(target, &t, Point::new(6, y), bright, Alignment::Left);
     let mut t: String<16> = String::new();
-    let _ = write!(t, "MOVES {}", g.moves);
+    t.put("MOVES ").field(g.moves);
     draw_text(
         target,
         &t,
@@ -118,7 +124,7 @@ where
     );
     if best > 0 {
         let mut t: String<16> = String::new();
-        let _ = write!(t, "BEST {best}");
+        t.put("BEST ").field(best);
         draw_text(
             target,
             &t,
@@ -130,6 +136,7 @@ where
 }
 
 #[inline(never)]
+#[no_panic]
 fn draw_hud_hint<D>(target: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -151,6 +158,7 @@ fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &BlockDude, best: 
 }
 
 #[inline(never)]
+#[no_panic]
 fn draw_solved<D>(target: &mut D, g: &BlockDude)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -177,7 +185,7 @@ where
         Alignment::Center,
     );
     let mut t: String<24> = String::new();
-    let _ = write!(t, "{} moves  -  press any", g.moves);
+    t.field(g.moves).put(" moves  -  press any");
     draw_text(
         target,
         &t,
@@ -202,6 +210,7 @@ where
 }
 
 #[inline(never)]
+#[no_panic]
 fn draw_controls_header<D>(target: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -230,6 +239,7 @@ where
 }
 
 #[inline(never)]
+#[no_panic]
 fn draw_controls_row<D>(target: &mut D, row: usize)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -253,6 +263,7 @@ where
 
 /// Full page draw — HUD, the visible slice of the tile map, and the dude.
 #[inline(never)]
+#[no_panic]
 pub fn render<D>(target: &mut D, g: &BlockDude, best: u16)
 where
     D: DrawTarget<Color = Rgb565> + RawPixelBytes,

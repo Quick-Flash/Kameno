@@ -24,6 +24,7 @@
 //! why those two are deliberately kept separate in this port.
 
 use crate::pico8::Pico8;
+use supren_no_panic::no_panic;
 
 pub const MAX_SPEAKERS: usize = 2;
 /// The largest real call site (`bosses.lua`'s `final_boss_transition_cutscene`,
@@ -45,6 +46,7 @@ pub struct CutsceneLine {
 }
 
 impl CutsceneLine {
+    #[no_panic]
     pub const fn new(text: &'static str) -> Self {
         Self {
             text,
@@ -53,16 +55,19 @@ impl CutsceneLine {
         }
     }
 
+    #[no_panic]
     pub const fn with_padding(mut self, padding_len: usize) -> Self {
         self.padding_len = padding_len;
         self
     }
 
+    #[no_panic]
     pub const fn with_speaker(mut self, speaker: u8) -> Self {
         self.speaker = Some(speaker);
         self
     }
 
+    #[no_panic]
     fn full_len(&self) -> usize {
         self.text.len() + self.padding_len
     }
@@ -126,6 +131,7 @@ impl CutsceneState {
     /// Starts already one tick advanced, matching `start_coroutine`'s
     /// own synchronous first `coresume` (the first 2 characters of line
     /// 1 are revealed the same frame the cutscene starts, not the next).
+    #[no_panic]
     pub fn new(
         locations: [(f32, f32); MAX_SPEAKERS],
         colors: [u8; MAX_SPEAKERS],
@@ -157,6 +163,7 @@ impl CutsceneState {
         s
     }
 
+    #[no_panic]
     fn begin_line(&mut self, idx: usize) {
         let Some(line) = self.lines.get(idx).copied() else {
             self.phase = Phase::Done;
@@ -184,18 +191,21 @@ impl CutsceneState {
 
     /// The text to draw this frame (already truncated to the revealed
     /// prefix — padding is never part of this, it's always blank).
+    #[no_panic]
     pub fn current_text(&self) -> &str {
         self.lines
             .get(self.line_idx)
-            .map(|l| &l.text[..self.txt_end.min(l.text.len())])
+            .map(|l| l.text.get(..self.txt_end).unwrap_or(l.text))
             .unwrap_or("")
     }
 
+    #[no_panic]
     pub fn is_done(&self) -> bool {
         self.phase == Phase::Done
     }
 
     /// One frame of `cutscene.run`'s coroutine body.
+    #[no_panic]
     pub fn tick(&mut self) -> CutsceneEvents {
         let mut ev = CutsceneEvents::default();
         if self.phase == Phase::Done {
@@ -255,6 +265,7 @@ impl CutsceneState {
 /// directly: the text once per neighbor offset in `outline_col`, then once
 /// more centered in `col`. PICO-8 advances newline rows by 6 pixels; calling
 /// `print` once per line preserves that spacing on this renderer.
+#[no_panic]
 pub fn print_outlined(
     screen: &mut impl Pico8,
     text: &str,
@@ -263,7 +274,7 @@ pub fn print_outlined(
     col: i32,
     outline_col: i32,
 ) {
-    for (line, line_y) in text.split('\n').zip((0..).map(|n| y + n * 6)) {
+    for (line, line_y) in crate::text_ext::split_byte(text, b'\n').zip((0..).map(|n| y + n * 6)) {
         screen.print_outlined(line, x, line_y, col, outline_col);
     }
 }

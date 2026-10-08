@@ -8,9 +8,12 @@
 //! decoration (Tetris's locked-piece stack, Snake's block-snake) lives in
 //! each game's own `*_theme` module, not here.
 
+use crate::text_ext::PutField as _;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use supren_no_panic::no_panic;
+use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Color;
@@ -20,6 +23,7 @@ use super::display::{DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG, rgb565};
 /// (light, base, dark) shades per palette color — saturated, well-separated
 /// hues with strong highlight/shadow contrast so block bevels (and therefore
 /// cell edges) stay readable on the dark theme.
+#[no_panic]
 pub fn cell_shades(c: Color) -> (Rgb565, Rgb565, Rgb565) {
     match c {
         Color::Cyan => (rgb565(0x8FF4FF), rgb565(0x00C2E0), rgb565(0x006074)),
@@ -44,12 +48,14 @@ pub const COLOR_CYCLE: [Color; 7] = [
     Color::Red,
 ];
 
+#[no_panic]
 pub fn fill(color: Rgb565) -> PrimitiveStyle<Rgb565> {
     PrimitiveStyleBuilder::new().fill_color(color).build()
 }
 
 /// Draws one beveled block: base fill, light top/left edge, dark
 /// bottom/right edge — the classic 3D tetromino look.
+#[no_panic]
 pub fn draw_block<D>(target: &mut D, top_left: Point, size: u32, color: Color)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -84,6 +90,7 @@ where
 /// the game's screens spell out: TETRIS, PAUSED, GAME OVER. Exposed so a game
 /// can render the same letterforms in its own cell style (e.g. Snake's
 /// rounded green cells).
+#[no_panic]
 pub fn glyph(c: u8) -> [u8; 5] {
     match c {
         b'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
@@ -109,17 +116,22 @@ pub fn glyph(c: u8) -> [u8; 5] {
 }
 
 /// Formats a sprint time as `m:ss.d` into `out` (e.g. `1:23.4`).
+#[no_panic]
 pub fn fmt_time(ms: u32, out: &mut heapless::String<16>) {
-    use core::fmt::Write;
     let total_ds = ms / 100;
     let minutes = total_ds / 600;
     let seconds = (total_ds / 10) % 60;
     let tenths = total_ds % 10;
-    let _ = write!(out, "{minutes}:{seconds:02}.{tenths}");
+    out.field(minutes)
+        .put(":")
+        .put_u32_zero_padded((seconds) as u32, 2)
+        .put(".")
+        .field(tenths);
 }
 
 /// A stable palette color for an index — cycles through the palette so each
 /// slot (score rank, level, etc.) gets its own accent.
+#[no_panic]
 pub fn palette_color(i: u32) -> Color {
     COLOR_CYCLE[i as usize % COLOR_CYCLE.len()]
 }
@@ -127,6 +139,7 @@ pub fn palette_color(i: u32) -> Color {
 /// A plain (non-block-letter) centered title, `TITLE_FONT` in `color`, with
 /// its baseline at `baseline_y`. The block-letter word rendering is Tetris's
 /// signature; other games use this for their headers.
+#[no_panic]
 pub fn draw_title_text<D>(target: &mut D, text: &str, baseline_y: i32, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -144,11 +157,13 @@ where
 }
 
 /// Width in pixels of a block-letter word (letters are 3 columns + 1 gap).
+#[no_panic]
 pub fn word_width(word: &[u8], block: i32) -> i32 {
     (word.len() as i32 * 4 - 1) * block
 }
 
 /// Spells `word` in beveled block letters, one piece color per letter.
+#[no_panic]
 pub fn draw_block_word<D>(target: &mut D, word: &[u8], origin: Point, block: i32)
 where
     D: DrawTarget<Color = Rgb565>,
@@ -171,6 +186,7 @@ where
 /// Draws one themed menu button: a beveled tetromino-style bar. The focused
 /// button fills solid in its piece color with dark text; unfocused buttons
 /// are dark panels with the color's shadow shade as a border.
+#[no_panic]
 pub fn draw_menu_button<D>(
     target: &mut D,
     rect: Rectangle,
@@ -230,6 +246,7 @@ pub fn draw_menu_button<D>(
 
 /// A themed adjustable-option row: same bar visuals as `draw_menu_button`,
 /// but with the label left-aligned and the current value right-aligned.
+#[no_panic]
 pub fn draw_option_row<D>(
     target: &mut D,
     rect: Rectangle,

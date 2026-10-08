@@ -23,6 +23,7 @@ use super::map::{TileDef, TileRoom};
 use super::player::Player;
 use super::state::ArdyniaSaveData;
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 /// ardynia:src/game.h:12 MAX_ENTITIES
 pub const MAX_ENTITIES: usize = 8;
@@ -51,6 +52,7 @@ pub enum RoomType {
 }
 
 impl RoomType {
+    #[no_panic]
     pub fn from_raw(raw: u8) -> RoomType {
         use RoomType::*;
         match raw {
@@ -130,6 +132,7 @@ pub struct Game {
 }
 
 impl Default for Game {
+    #[no_panic]
     fn default() -> Self {
         Game {
             player: Player::new(
@@ -165,6 +168,7 @@ impl Game {
     /// equivalent of `loadEntity()` (`src/loadEntity.cpp`), now that
     /// `ENTITY_TEMPLATES` exists. `UNSET` leaves the entity untouched,
     /// matching the original's early return.
+    #[no_panic]
     pub fn load_entity(entity: &mut Entity, kind: EntityType) {
         if kind == entity_types::UNSET {
             return;
@@ -208,6 +212,7 @@ impl Game {
     /// original returns `-1` for both).
     ///
     /// ardynia:src/game.cpp:316 Game::spawnNewEntity
+    #[no_panic]
     pub fn spawn_new_entity(&mut self, entity_type: EntityType, spawner: &Entity) -> Option<usize> {
         if entity_type == entity_types::UNSET {
             return None;
@@ -218,6 +223,9 @@ impl Game {
             .iter()
             .position(|e| e.kind == entity_types::UNSET)?;
 
+        if slot >= self.entities.len() {
+            return None;
+        }
         Self::load_entity(&mut self.entities[slot], entity_type);
         self.entities[slot].x = spawner.x;
         self.entities[slot].y = spawner.y;
@@ -230,6 +238,7 @@ impl Game {
     /// common call site entity behaviors reach for.
     ///
     /// ardynia:src/state.cpp:42 State::setCurrentRoomTriggered
+    #[no_panic]
     pub fn set_current_room_triggered(&self, save: &mut ArdyniaSaveData) {
         let room_index = self
             .tile_room
@@ -238,6 +247,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:449 Game::removeAllTriggerDoors
+    #[no_panic]
     pub fn remove_all_trigger_doors(&mut self) {
         for e in &mut self.entities {
             if e.kind == entity_types::TRIGGER_DOOR {
@@ -250,6 +260,7 @@ impl Game {
     /// original's sentinel `255`).
     ///
     /// ardynia:src/game.cpp:457 Game::emergeAllBridges
+    #[no_panic]
     pub fn emerge_all_bridges(&mut self, tile_room_offset: Option<usize>) {
         let offset = tile_room_offset.unwrap_or(self.tile_room.current_room_offset);
 
@@ -262,6 +273,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:818 Game::chestOpeningOrderState
+    #[no_panic]
     pub fn chest_opening_order_state(&self) -> ChestState {
         let mut found_closed_chest = false;
         let mut chest_count = 0u8;
@@ -289,6 +301,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:844 Game::closeAllChests
+    #[no_panic]
     pub fn close_all_chests(&mut self) {
         for e in &mut self.entities {
             if e.kind == entity_types::CHEST {
@@ -298,6 +311,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:852 Game::setAllSwitches
+    #[no_panic]
     pub fn set_all_switches(&mut self, triggered: super::entity::MirrorMode) {
         for e in &mut self.entities {
             if e.kind == entity_types::SWITCH {
@@ -307,6 +321,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:860 Game::areAllSwitchesTriggered
+    #[no_panic]
     pub fn are_all_switches_triggered(&self) -> bool {
         !self
             .entities
@@ -315,6 +330,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:870 Game::areAllTorchesLit
+    #[no_panic]
     pub fn are_all_torches_lit(&self) -> bool {
         !self
             .entities
@@ -323,6 +339,7 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:880 Game::spawnChest
+    #[no_panic]
     pub fn spawn_chest(&mut self, contained_item: EntityType) {
         let player_entity = self.player.entity;
         let Some(slot) = self.spawn_new_entity(entity_types::CHEST, &player_entity) else {
@@ -334,12 +351,14 @@ impl Game {
     }
 
     /// ardynia:src/game.cpp:899 Game::toast
+    #[no_panic]
     pub fn toast(&mut self, str: &'static [u8]) {
         self.toast_string = str;
         self.toast_count = 130;
     }
 
     /// ardynia:src/game.cpp:887 Game::countEntities
+    #[no_panic]
     pub fn count_entities(&self, entity_type: EntityType) -> u8 {
         self.entities
             .iter()
@@ -355,6 +374,7 @@ impl Game {
     ///
     /// ardynia:src/game.cpp:340 Game::loadEntitiesInRoom
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn load_entities_in_room(
         &mut self,
         room_def: &[u8],
@@ -372,7 +392,9 @@ impl Game {
         let num_entities_in_room = room_def.first().copied().unwrap_or(0) as usize;
 
         for (i, def) in super::map::decode_room_entities(room_def).enumerate() {
-            let current = &mut self.entities[i];
+            let Some(current) = self.entities.get_mut(i) else {
+                break;
+            };
             Self::load_entity(current, def.entity_type);
             current.x = def.x as i16;
             current.y = def.y as i8;

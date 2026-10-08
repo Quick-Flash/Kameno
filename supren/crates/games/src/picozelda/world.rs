@@ -11,6 +11,7 @@ use super::game::{
 };
 use crate::pico8::Pico8;
 use crate::pico8::renderer::Pico8Screen;
+use supren_no_panic::no_panic;
 
 /// Title screen vector logo data — verbatim from
 /// `readvectorst`'s call site (`picozelda.p8:107`). See
@@ -27,6 +28,7 @@ impl PicoZeldaGame {
     /// used by `PicoZeldaLive::new` is [`Self::start_at_title`], which
     /// does the same save-state prep but shows the title screen first —
     /// see its doc comment.
+    #[no_panic]
     pub fn startgame(&mut self, has_existing_save: bool) {
         self.pending_sfx = Some(16);
         if has_existing_save {
@@ -45,6 +47,7 @@ impl PicoZeldaGame {
     /// `Playing` — `GameState::StartTitle` existed as an enum value but
     /// nothing ever entered it, so the title screen simply never
     /// rendered ("there is no intro screen").
+    #[no_panic]
     pub fn start_at_title(&mut self, has_existing_save: bool) {
         self.pending_sfx = Some(16);
         if has_existing_save {
@@ -60,6 +63,7 @@ impl PicoZeldaGame {
     /// the prepared start position and enter actual gameplay. Called
     /// directly by [`Self::startgame`], and by the title/intro sequence
     /// once the player has made their continue-or-new-game choice.
+    #[no_panic]
     fn enter_playing(&mut self) {
         let (px, py) = (self.start_px, self.start_py);
         self.add_player(px, py);
@@ -83,6 +87,7 @@ impl PicoZeldaGame {
     /// then plays the intro cutscene before gameplay begins — matching
     /// `if (timer==2) then newcut(); newgame() end`.
     #[inline(never)]
+    #[no_panic]
     fn update_title(&mut self) {
         if self.btnp(5) {
             self.start_wipe(WipeAction::TitleContinue);
@@ -98,6 +103,7 @@ impl PicoZeldaGame {
     /// (typewriter reveal, O-to-close) rather than a bespoke timer, so
     /// the cutscene's dialogue behaves identically to in-game NPC text.
     #[inline(never)]
+    #[no_panic]
     fn update_intro(&mut self) {
         let text_idx = self
             .entities
@@ -148,6 +154,7 @@ impl PicoZeldaGame {
 
     /// Apply the transition a completed [`Wipe`] was deferring — see its
     /// doc comment.
+    #[no_panic]
     pub(super) fn resolve_wipe(&mut self, action: WipeAction) {
         match action {
             WipeAction::TitleContinue => self.enter_playing(),
@@ -182,6 +189,7 @@ impl PicoZeldaGame {
         }
     }
 
+    #[no_panic]
     fn new_game_state(&mut self) {
         self.save = PicoZeldaSaveData::new_game();
         self.mapx = 0;
@@ -196,6 +204,7 @@ impl PicoZeldaGame {
 
     /// Matches `loadgame()`'s `if mapnum == ... then mapx/mapy/px/py = ...`
     /// table (`picozelda.p8:73-95`) exactly.
+    #[no_panic]
     fn load_game_state(&mut self) {
         let mapnum = self.save.mapnum;
         let (mx, my, px, py) = match mapnum {
@@ -224,6 +233,7 @@ impl PicoZeldaGame {
     /// tile, or wherever the last room transition happened to leave
     /// them), immediately re-triggering `fall_state` forever: exactly
     /// "pits damage you, then the game stops."
+    #[no_panic]
     pub fn loadin(&mut self) {
         if let Some(p) = self.entities.get(0) {
             let (px, py) = (p.x, p.y);
@@ -242,6 +252,7 @@ impl PicoZeldaGame {
         self.dark = self.save.mapnum != 0;
     }
 
+    #[no_panic]
     fn room_index(&self) -> i32 {
         let rx = self.mapx / 8;
         let ry = self.mapy / 8;
@@ -250,6 +261,7 @@ impl PicoZeldaGame {
 
     // ── _update ───────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn game_update(&mut self) {
         // `fancycls()` in progress: matches the source's total block
         // (nothing else runs, no matter what `game_state` is) — see
@@ -409,6 +421,7 @@ impl PicoZeldaGame {
     /// immediately while the player was still visually "in" the old
     /// room's screen position, which is part of what made room
     /// transitions feel broken.
+    #[no_panic]
     fn do_scroll(&mut self) {
         // `delta_tiles` is in map *tile* units (e.g. 8 for one room); the
         // player position compensation is in *pixels* (1 tile = 8px), so
@@ -431,6 +444,7 @@ impl PicoZeldaGame {
 
     // ── _draw ─────────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn game_draw(&self, screen: &mut Pico8Screen<'_>) {
         match self.game_state {
             GameState::StartTitle => self.draw_title(screen),
@@ -475,6 +489,7 @@ impl PicoZeldaGame {
     /// marginal bar, since the source's stripes accumulate (it never
     /// calls `cls()` between `flip()`s) but this port redraws the whole
     /// backdrop fresh each frame.
+    #[no_panic]
     fn draw_wipe(wipe: Wipe, screen: &mut Pico8Screen<'_>) {
         for step in 0..wipe.step {
             let x = (step % 17) as i32;
@@ -487,6 +502,7 @@ impl PicoZeldaGame {
     /// `gameover()` (`picozelda.p8:265-273`, its drawing half): plain
     /// text over the black-wiped screen, no box/backdrop.
     #[inline(never)]
+    #[no_panic]
     fn draw_gameover(screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         screen.print("game over", 49, 56, 7);
@@ -497,6 +513,7 @@ impl PicoZeldaGame {
     /// decorative room at `mapdrawex(64,0)` as a backdrop, not the live
     /// gameplay scene.
     #[inline(never)]
+    #[no_panic]
     fn draw_win(&self, screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         self.draw_map(64, 0, screen);
@@ -514,6 +531,7 @@ impl PicoZeldaGame {
     /// substitution already used for in-game button-prompt text
     /// elsewhere in this port.
     #[inline(never)]
+    #[no_panic]
     fn draw_title(&self, screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         self.draw_map(16, 48, screen);
@@ -524,7 +542,7 @@ impl PicoZeldaGame {
     }
 
     #[inline(never)]
-
+    #[no_panic]
     fn draw_intro(&self, screen: &mut Pico8Screen<'_>) {
         screen.rectfill(0, 0, 127, 127, 0);
         for (_, e) in self.entities.iter() {
@@ -551,6 +569,7 @@ impl PicoZeldaGame {
     /// is a non-negative integer, `floor(n±0.5)` is always exactly `n` or
     /// `n-1`, so this is ported as 4 integer-offset line draws rather
     /// than needing float coordinates on `line()`.
+    #[no_panic]
     fn draw_vector_logo(screen: &mut Pico8Screen<'_>, col: i32) {
         let s = LOGO_VECTORS.as_bytes();
         let digit = |i: usize| (s[i] - b'0') as i32;
@@ -570,6 +589,7 @@ impl PicoZeldaGame {
     /// Scan the 8×8 room grid for enemy/spawn markers (146-152) and replace
     /// each with the decorative tile from the adjacent column. Spawn the
     /// corresponding enemy entity.
+    #[no_panic]
     pub fn enemyloc(&mut self) {
         if self.save.dungeonsave[4] == 0 {
             self.mset(66, 16, 188);
@@ -624,6 +644,7 @@ impl PicoZeldaGame {
     /// permanent 8px upward shift — nothing in the source ever resets
     /// it back) instantly instead of animating it; music stop/resume is
     /// skipped (audio is a no-op stub throughout this codebase).
+    #[no_panic]
     fn movepboss(&mut self) {
         if let Some(p) = self.entities.get_mut(0) {
             p.y -= 8.0;
@@ -642,6 +663,7 @@ impl PicoZeldaGame {
     /// `PICOZELDA_PORT_PLAN.md`'s bug-fix log for the full
     /// investigation. `mloc` is the room index (`flr(mapx/8) +
     /// 16*flr(mapy/8)`, matching `room_index()`).
+    #[no_panic]
     pub fn loaddoorsnpcs(&mut self, mloc: i32) {
         // ── Dungeon 1 ────────────────────────────────────────────────
         if mloc == 40 && self.save.dungeonsave[4] == 1 {
@@ -881,6 +903,7 @@ impl PicoZeldaGame {
     /// **last** matching position found (the source's `bx,by` are only
     /// used once, after both loops complete, not applied on
     /// first-match).
+    #[no_panic]
     pub fn keyblock(&mut self, place: usize) {
         self.mapeffect = place;
         let (mut bx, mut by) = (0i32, 0i32);
@@ -1038,16 +1061,15 @@ mod tests {
     fn dungeon_rooms_render_visibly_darker_than_the_overworld() {
         use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
-        fn render(dark: bool) -> [u8; 128 * 128 * 2] {
+        fn render(dark: bool) -> [supren_render::PixelRow; 128] {
             let mut g = PicoZeldaGame::new();
             g.startgame(false);
             g.spawn_octorock(40.0, 40.0);
             g.dark = dark;
-            let mut buf = [0u8; 128 * 128 * 2];
+            let mut buf = [[[0u8; 2]; 240]; 128];
             let mut state = Pico8State::new();
             let target = ScreenTarget {
                 buf: &mut buf,
-                stride_px: 128,
                 origin_x: 0,
                 origin_y: 0,
                 scale: 1,
@@ -1075,11 +1097,10 @@ mod tests {
         g.startgame(false);
         g.spawn_octorock(40.0, 40.0);
         g.dark = true;
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
             buf: &mut buf,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -1103,11 +1124,10 @@ mod tests {
     #[test]
     fn title_and_intro_draw_without_panicking() {
         use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
             buf: &mut buf,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -1535,11 +1555,10 @@ mod tests {
         );
         assert_eq!(g.mapx, 0, "map must not move until the wipe resolves");
 
-        let mut buf = [0u8; 128 * 128 * 2];
+        let mut buf = [[[0u8; 2]; 240]; 128];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
             buf: &mut buf,
-            stride_px: 128,
             origin_x: 0,
             origin_y: 0,
             scale: 1,
@@ -1555,8 +1574,9 @@ mod tests {
         }
         g.game_draw(&mut screen);
         let black_pixels = buf
-            .chunks_exact(2)
-            .filter(|px| px[0] == 0 && px[1] == 0)
+            .iter()
+            .flat_map(|row| &row[..128])
+            .filter(|px| **px == [0, 0])
             .count();
         assert!(
             black_pixels > 0,

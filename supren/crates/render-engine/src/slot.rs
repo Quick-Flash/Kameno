@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 
 /// Owns value initialized directly at final address, without large stack copy.
 pub struct InPlaceSlot<T> {
@@ -29,7 +29,7 @@ impl<T> InPlaceSlot<T> {
     /// # Safety
     /// Initializer must fully initialize destination before returning. It must
     /// not retain pointer or read/drop old uninitialized storage.
-    #[panic_unproven(reason = "runs a caller-supplied initializer (a whole game session)")]
+    #[no_panic]
     pub unsafe fn initialize(&mut self, init: impl FnOnce(*mut T)) {
         debug_assert!(!self.initialized);
         init(self.value.as_mut_ptr());

@@ -13,6 +13,7 @@
 /// 128×64 tilemap — one byte per tile. Row-major, 128 tiles wide.
 /// Rooms are 16×16 tiles; room (rx, ry) starts at tile (rx*16, ry*16).
 /// Layout: 8 rooms wide × 4 rooms tall = 32 slots (31 levels + title).
+use supren_no_panic::no_panic;
 pub static TILEMAP_DATA: &[u8; 8192] = include_bytes!("data/tilemap.bin");
 
 /// Per-tile flags, indexed by tile sprite index (0..127).
@@ -60,6 +61,7 @@ pub const PALETTE_RGB888: [(u8, u8, u8); 16] = [
 /// Read a single pixel from the sprite sheet. Returns a color index 0–15.
 /// `x` must be in 0..128, `y` in 0..64.
 #[inline]
+#[no_panic]
 pub fn gfx_pixel(x: usize, y: usize) -> u8 {
     let byte = GFX_DATA[y * GFX_ROW_BYTES + x / 2];
     if x & 1 == 0 { byte >> 4 } else { byte & 0x0F }
@@ -70,6 +72,7 @@ pub fn gfx_pixel(x: usize, y: usize) -> u8 {
 /// `mget(x, y)` — return the tile sprite index at map cell `(x, y)`.
 /// Out-of-bounds reads return 0.
 #[inline]
+#[no_panic]
 pub fn mget(x: i32, y: i32) -> i32 {
     if x < 0 || y < 0 || x >= MAP_W as i32 || y >= MAP_H as i32 {
         return 0;
@@ -80,6 +83,7 @@ pub fn mget(x: i32, y: i32) -> i32 {
 /// `fget(tile, flag)` — return whether bit `flag` is set in the tile's flags.
 /// Out-of-range tile indices return `false`.
 #[inline]
+#[no_panic]
 pub fn fget(tile: i32, flag: i32) -> bool {
     if tile < 0 || tile >= TILE_FLAGS.len() as i32 {
         return false;
@@ -90,6 +94,7 @@ pub fn fget(tile: i32, flag: i32) -> bool {
 /// `fget_raw(tile)` — return all 8 flag bits for a tile as a raw byte.
 /// Out-of-range tile indices return 0.
 #[inline]
+#[no_panic]
 pub fn fget_raw(tile: i32) -> u8 {
     if tile < 0 || tile >= TILE_FLAGS.len() as i32 {
         return 0;

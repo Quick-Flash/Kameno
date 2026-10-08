@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::Entity;
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// Grows its hitbox once at `duration == 20`, flickers frame/mirror by
 /// `frame % 4` (cheap animation, reusing `tookDamageCount` as a
@@ -16,6 +17,7 @@ use crate::ardynia::entity_types::{self, EntityType};
 /// reads — dropped here, not just unused.
 ///
 /// ardynia:src/entities/explosion.cpp:3 Explosion::update
+#[no_panic]
 pub fn update(me: &mut Entity, frame: u8) -> EntityType {
     if me.duration == 20 {
         me.height += 5;

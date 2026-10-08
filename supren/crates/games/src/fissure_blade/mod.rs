@@ -59,6 +59,7 @@ use entity::{
 use particles::{ParticlePool, TrailPool};
 use player::{PlayerData, PlayerFrameEvents};
 use save::FissureBladeSaveData;
+use supren_no_panic::no_panic;
 use world::World;
 
 use crate::host::{HostRequest, UpdateOutput};
@@ -85,6 +86,7 @@ struct EndingMontage {
 }
 
 impl ActiveBoss {
+    #[no_panic]
     fn boss_idx(&self) -> Option<EntityIdx> {
         match self {
             Self::None => None,
@@ -224,6 +226,7 @@ impl FissureBladeGame {
     /// Initialize directly in host-owned session storage. Keep large arrays
     /// out of the constructor stack; only this storage boundary is unsafe.
     #[inline(never)]
+    #[no_panic]
     pub unsafe fn init(destination: *mut Self, _save: FissureBladeSaveData) {
         let save = FissureBladeSaveData::new_game();
         unsafe {
@@ -264,6 +267,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     pub fn new(_save: FissureBladeSaveData) -> Self {
         // `main.lua` calls `reset_plr_stats()` from `_init()` every launch.
         // Ignore host persistence: this cart has no persistent save system.
@@ -312,8 +316,9 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn process_room_events(&mut self, events: world::RoomLoadEvents) {
-        for trigger in events.triggers {
+        for trigger in events.triggers.iter() {
             self.spawn_boss_from_trigger(trigger.kind, trigger.x, trigger.y);
         }
         if let Some(track) = events.play_track {
@@ -324,14 +329,17 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn take_sfx(&mut self) -> Option<u8> {
         self.pending_sfx.take()
     }
 
+    #[no_panic]
     fn take_music(&mut self) -> Option<i16> {
         self.pending_music.take()
     }
 
+    #[no_panic]
     fn spawn_boss_from_trigger(&mut self, kind: world::TriggerKind, x: f32, y: f32) {
         use world::TriggerKind;
         match kind {
@@ -435,6 +443,7 @@ impl FissureBladeGame {
 
     /// Source `ending_cutscene`'s independent `cool_cutscene` coroutine.
     #[inline(never)]
+    #[no_panic]
     fn tick_ending_montage(&mut self) {
         let Some(mut montage) = self.ending_montage else {
             return;
@@ -477,6 +486,7 @@ impl FissureBladeGame {
         self.ending_montage = Some(montage);
     }
 
+    #[no_panic]
     fn start_cutscene(
         &mut self,
         locations: [(f32, f32); cutscenes::MAX_SPEAKERS],
@@ -489,6 +499,7 @@ impl FissureBladeGame {
         self.cutscene_action = action;
     }
 
+    #[no_panic]
     fn apply_boss_spawn_events(&mut self, ev: bosses::BossSpawnEvents) {
         if let Some(track) = ev.play_track {
             self.pending_music = Some(track as i16);
@@ -504,6 +515,7 @@ impl FissureBladeGame {
     // ── Per-frame tick ──────────────────────────────────────────────
 
     #[inline(never)]
+    #[no_panic]
     pub fn tick_frame(&mut self) {
         if self.pause_menu != PauseMenu::Closed {
             return;
@@ -656,6 +668,7 @@ impl FissureBladeGame {
     }
 
     /// Source `_draw()` calls `camera_fx()` after all visible content.
+    #[no_panic]
     fn tick_camera_fx_after_draw(&mut self) {
         let mut rng = self.rng;
         self.camera.tick_frame_end(&mut rng);
@@ -663,6 +676,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_player(&mut self, buttons: Buttons) -> PlayerFrameEvents {
         let Some(player_idx) = self.player_idx else {
             return PlayerFrameEvents::default();
@@ -691,6 +705,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn apply_player_events(&mut self, ev: PlayerFrameEvents) {
         if let Some(sfx) = ev.sfx {
             self.pending_sfx = Some(sfx);
@@ -755,6 +770,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_attack_entities(&mut self) {
         let count = self.pool.next_index();
         for idx in 0..count {
@@ -774,6 +790,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_dynamic_attack_entities(&mut self) {
         let count = self.pool.next_index();
         for idx in 0..count {
@@ -809,6 +826,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_boss_update(&mut self) {
         let mut boss = core::mem::replace(&mut self.boss, ActiveBoss::None);
         match &mut boss {
@@ -844,6 +862,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_boss_attacks(&mut self) {
         let player_pos = self.player_pos().unwrap_or((64.0, 64.0));
         let Some(pools) = self.world.attack_pools else {
@@ -898,6 +917,7 @@ impl FissureBladeGame {
         self.sync_current_boss_pos();
     }
 
+    #[no_panic]
     fn sync_current_boss_pos(&mut self) {
         if let Some(idx) = self.boss.boss_idx()
             && let Some(e) = self.pool.get(idx)
@@ -906,6 +926,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn apply_ape_events(&mut self, ev: bosses::ape::ApeBossEvents) {
         if let Some((mag, zx, zy)) = ev.camera_shake {
             self.camera.shake(mag, zx, zy);
@@ -919,6 +940,7 @@ impl FissureBladeGame {
         );
     }
 
+    #[no_panic]
     fn apply_wizard_events(&mut self, ev: bosses::wizard::WizardBossEvents) {
         if let Some(spec) = ev.particle_burst_ex {
             self.emit_particle_burst(spec);
@@ -932,6 +954,7 @@ impl FissureBladeGame {
         );
     }
 
+    #[no_panic]
     fn apply_sword_events(&mut self, ev: bosses::sword::SwordBossEvents) {
         if let Some(spec) = ev.particle_burst_ex {
             self.emit_particle_burst(spec);
@@ -959,6 +982,7 @@ impl FissureBladeGame {
         );
     }
 
+    #[no_panic]
     fn emit_particle_burst(&mut self, spec: bosses::ParticleBurstSpec) {
         let mut rng = self.rng;
         self.particle_pool.burst_ex(
@@ -978,6 +1002,7 @@ impl FissureBladeGame {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     fn apply_common_boss_events(
         &mut self,
         particle_burst: Option<(f32, f32, u8)>,
@@ -1011,6 +1036,7 @@ impl FissureBladeGame {
         self.rng = rng;
     }
 
+    #[no_panic]
     fn apply_boss_finish_events(&mut self, ev: bosses::BossFinishEvents) {
         if ev.stop_music {
             self.pending_music = Some(-1);
@@ -1026,6 +1052,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn apply_boss_hit_and_death(
         &mut self,
         hit_ev: bosses::BossHitEvents,
@@ -1067,6 +1094,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_body_blocks(&mut self) {
         let count = self.pool.next_index();
         for idx in 0..count {
@@ -1081,6 +1109,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn tick_physics(&mut self) {
         let live_map = self.world.live_map();
         let rtx = self.world.room_tile_x;
@@ -1096,6 +1125,7 @@ impl FissureBladeGame {
     }
 
     #[inline(never)]
+    #[no_panic]
     fn process_collisions(
         &mut self,
         events: &heapless::Vec<CollisionEvent, { entity::MAX_COLLISION_EVENTS }>,
@@ -1142,6 +1172,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn handle_boss_hit(&mut self, boss_pool_idx: EntityIdx, other_idx: EntityIdx) {
         // Copy the "other" entity to avoid holding pool borrow during hit fn
         let mut other = match self.pool.get(other_idx).copied() {
@@ -1195,6 +1226,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn handle_player_hit(&mut self, _player_idx: EntityIdx, _other_idx: EntityIdx) {
         let ev = {
             let Some(ref mut pd) = self.player_data else {
@@ -1208,6 +1240,7 @@ impl FissureBladeGame {
         self.apply_player_events(ev);
     }
 
+    #[no_panic]
     fn handle_body_block_push(&mut self, player_idx: EntityIdx, block_idx: EntityIdx) {
         let block_info = self.pool.get(block_idx).map(|e| {
             let r = e.collider.map(|c| c.radius).unwrap_or(4.0);
@@ -1227,6 +1260,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn handle_slash_layer_enter(&mut self, tester_idx: EntityIdx, _player_idx: EntityIdx) {
         let kind = self.pool.get(tester_idx).map(|e| e.kind);
         match kind {
@@ -1261,6 +1295,7 @@ impl FissureBladeGame {
 
     // ── Helpers ─────────────────────────────────────────────────────
 
+    #[no_panic]
     fn player_pos(&self) -> Option<(f32, f32)> {
         let idx = self.player_idx?;
         self.pool.get(idx).map(|e| (e.x, e.y))
@@ -1272,12 +1307,14 @@ impl FissureBladeGame {
     /// always starts exactly at the boss's current HP with no fill-up
     /// animation. Must be called right after `self.boss` is assigned a
     /// freshly spawned boss.
+    #[no_panic]
     fn reset_boss_lag_hp(&mut self) {
         if let Some((hp, _, _)) = self.boss_hp_fraction() {
             self.boss_lag_hp = hp;
         }
     }
 
+    #[no_panic]
     fn boss_hp_fraction(&self) -> Option<(f32, f32, &'static str)> {
         let idx = self.boss.boss_idx()?;
         let e = self.pool.get(idx)?;
@@ -1289,6 +1326,7 @@ impl FissureBladeGame {
 
     // ── Draw ────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn draw_game(&self, screen: &mut impl Pico8) {
         // `main.lua`'s top-level `palt(15, true); palt(0, false)` --
         // color 15 (the tan/peach every sprite in this cart is drawn
@@ -1416,6 +1454,7 @@ impl FissureBladeGame {
         self.draw_pause_menu(screen);
     }
 
+    #[no_panic]
     fn draw_pause_menu(&self, screen: &mut impl Pico8) {
         if self.pause_menu == PauseMenu::Closed {
             return;
@@ -1444,6 +1483,7 @@ impl FissureBladeGame {
         cutscenes::print_outlined(screen, "start/back: close", 24, 92, 6, 0);
     }
 
+    #[no_panic]
     fn draw_boss_healthbar(&self, screen: &mut impl Pico8, hp: f32, max_hp: f32, name: &str) {
         // `healthbar(boss, 4, 120, 120, 4, name)` — matches source exactly.
         const X: i32 = 4; // left edge of bar (source x=4)
@@ -1469,6 +1509,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn draw_all_shadows(&self, screen: &mut impl Pico8, cam_shake_x: f32, cam_shake_y: f32) {
         use crate::pico8::math::p8_flr_i;
         // Player shadow: `create_shadow(plr, 5, 2, 0, 4)` →
@@ -1545,6 +1586,7 @@ impl FissureBladeGame {
         }
     }
 
+    #[no_panic]
     fn draw_player_healthbar(&self, screen: &mut impl Pico8) {
         let Some(player_idx) = self.player_idx else {
             return;
@@ -1616,6 +1658,7 @@ pub struct FissureBladeLive {
 
 impl FissureBladeLive {
     /// Initialize in host-owned storage, avoiding a full game temporary.
+    #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, save: &FissureBladeSaveData) {
         unsafe {
             core::ptr::addr_of_mut!((*destination).pico8).write(Pico8State::new());
@@ -1626,6 +1669,7 @@ impl FissureBladeLive {
         }
     }
 
+    #[no_panic]
     pub fn new(save: &FissureBladeSaveData) -> Self {
         let game = FissureBladeGame::new(*save);
         Self {
@@ -1640,6 +1684,7 @@ impl FissureBladeLive {
     }
 
     /// Drains the save if it's changed since the last drain.
+    #[no_panic]
     pub fn take_pending_save(&mut self) -> Option<FissureBladeSaveData> {
         if self.game.save != self.last_saved {
             self.last_saved = self.game.save;
@@ -1649,10 +1694,12 @@ impl FissureBladeLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false
     }
 
+    #[no_panic]
     pub fn visual_key(&self, _now_ms: u64) -> u64 {
         // Title screen has no animation. Keep render gate closed while it
         // waits for input; input handler still forces repaint on dismissal.
@@ -1668,6 +1715,7 @@ impl FissureBladeLive {
         }
     }
 
+    #[no_panic]
     pub fn stamp(&self) -> u32 {
         self.game.stamp
     }
@@ -1676,10 +1724,12 @@ impl FissureBladeLive {
     /// 5=🅾️/"X" (slash/shoot) — matches the in-game tutorial text
     /// ("tap x-slash", "tap z-dash") and `player.lua`'s own
     /// `get_btn_pressed(4)`/`get_btn_pressed(5)` usage exactly.
+    #[no_panic]
     fn controls_to_bits(c: &GameControls) -> u8 {
         c.raw.pico8_bits()
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls) -> UpdateOutput {
         let mut mapped = *c;
         mapped.raw = c.raw_for_menu(self.game.title_screen);
@@ -1750,6 +1800,7 @@ impl FissureBladeLive {
     /// `FRAME_MS`, not Blood Moon's 60 Hz (that cart explicitly overrides
     /// the rate; this one doesn't).
     #[inline(never)]
+    #[no_panic]
     pub fn tick(&mut self, now_ms: u64) -> HostRequest {
         const FRAME_MS: u64 = 33;
 
@@ -1762,6 +1813,7 @@ impl FissureBladeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         self.game
             .take_music()
@@ -1769,6 +1821,7 @@ impl FissureBladeLive {
             .or_else(|| self.game.take_sfx().map(GameAudioEvent::FissureBladeSfx))
     }
 
+    #[no_panic]
     pub fn draw(&mut self, target: ScreenTarget<'_>) {
         {
             let mut screen = Pico8Screen::with_target(&mut self.pico8, target)
@@ -1787,6 +1840,7 @@ impl FissureBladeLive {
 }
 
 impl Default for FissureBladeLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new(&FissureBladeSaveData::default())
     }
@@ -1993,6 +2047,7 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
     type Scores = ();
     type Save = FissureBladeSaveData;
 
+    #[no_panic]
     fn new_session(
         ctx: crate::plugin::SessionContext,
         data: &crate::plugin::GameData<Self>,
@@ -2001,6 +2056,7 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
         FissureBladeLive::new(&data.save)
     }
 
+    #[no_panic]
     unsafe fn init_session(
         destination: *mut Self,
         _ctx: crate::plugin::SessionContext,
@@ -2009,6 +2065,7 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
         unsafe { FissureBladeLive::init_session(destination, &data.save) };
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -2026,6 +2083,7 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -2042,22 +2100,27 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
         }
     }
 
+    #[no_panic]
     fn take_audio_event(&mut self) -> Option<GameAudioEvent> {
         FissureBladeLive::take_audio_event(self)
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         FissureBladeLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         FissureBladeLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         FissureBladeLive::stamp(self)
     }
 
+    #[no_panic]
     fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
         let geo = crate::pico8::renderer::fit_geometry(display_w, display_h);
         Some((
@@ -2068,6 +2131,7 @@ impl crate::plugin::GamePlugin for FissureBladeLive {
 
     // See arduventure/session.rs's `draw_raw` doc comment.
     #[inline(never)]
+    #[no_panic]
     fn draw_raw(
         &mut self,
         buf: crate::plugin::StripBuf<'_>,

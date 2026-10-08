@@ -11,6 +11,7 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
+use supren_no_panic::no_panic;
 
 use super::game_theme::fill;
 
@@ -29,12 +30,14 @@ impl BoardGeometry {
     /// frame stroke + 1px padding, then centering. (For the canonical tetris
     /// region and 10×20 this yields cell=13, origin=(10,46) — pixel-identical
     /// to the pre-refactor hardcoded geometry.)
+    #[no_panic]
     pub fn inside(region: Rectangle, cols: i32, rows: i32) -> Self {
         Self::fit(region, cols, rows, 2)
     }
 
     /// Like `inside`, but with a custom `inset` (frame width + padding) — a
     /// game with a thicker, more visible border passes a larger value.
+    #[no_panic]
     pub fn fit(region: Rectangle, cols: i32, rows: i32, inset: i32) -> Self {
         let area_w = region.size.width as i32 - 2 * inset;
         let area_h = region.size.height as i32 - 2 * inset;
@@ -56,10 +59,11 @@ impl BoardGeometry {
     /// the drawn edge lines up with the cells — no centering gap between the
     /// border and the outermost cells). The grid + border box is centered in
     /// `region`.
+    #[no_panic]
     pub fn framed(region: Rectangle, cols: i32, rows: i32, border: i32) -> (Self, Rectangle) {
         let avail_w = region.size.width as i32 - 2 * border;
         let avail_h = region.size.height as i32 - 2 * border;
-        let cell = (avail_w / cols).min(avail_h / rows).max(1);
+        let cell = (avail_w / cols.max(1)).min(avail_h / rows.max(1)).max(1);
         let content_w = cols * cell;
         let content_h = rows * cell;
         let box_w = content_w + 2 * border;
@@ -80,6 +84,7 @@ impl BoardGeometry {
     }
 
     /// The exact grid content rectangle (no border).
+    #[no_panic]
     pub fn content_rect(&self) -> Rectangle {
         Rectangle::new(
             self.origin,
@@ -91,11 +96,13 @@ impl BoardGeometry {
     }
 
     /// Beveled-block size for a cell — 1px smaller than the pitch, for the grid gap.
+    #[no_panic]
     pub fn block(&self) -> u32 {
         (self.cell - 1).max(1) as u32
     }
 
     /// Top-left pixel of a grid cell.
+    #[no_panic]
     pub fn cell_point(&self, col: i32, row: i32) -> Point {
         self.origin + Point::new(col * self.cell, row * self.cell)
     }
@@ -103,6 +110,7 @@ impl BoardGeometry {
 
 /// Faint cell grid inside a board, drawn under the blocks — makes cell
 /// positions easier to judge. Shared by every grid game.
+#[no_panic]
 pub fn draw_grid<D>(target: &mut D, geo: &BoardGeometry, color: Rgb565)
 where
     D: DrawTarget<Color = Rgb565>,

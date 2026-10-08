@@ -6,6 +6,7 @@
 
 use crate::ardynia::entity::{Entity, HEIGHT};
 use crate::ardynia::entity_types::{self, EntityType};
+use supren_no_panic::no_panic;
 
 /// `health` reused as a 3-state mode flag (file-scope `enum SpikeMode`
 /// in the original, not a real health value — spikes have `health: 0`
@@ -23,6 +24,7 @@ const RETREAT_VELOCITY: i8 = 1;
 /// this codebase (Snake uses the same convention).
 ///
 /// ardynia:src/entities/spike.cpp:13 Spike::update
+#[no_panic]
 pub fn update(me: &mut Entity, player: &Entity, frame: u8) -> EntityType {
     if frame.is_multiple_of(2) {
         return entity_types::UNSET;
@@ -73,6 +75,7 @@ pub fn update(me: &mut Entity, player: &Entity, frame: u8) -> EntityType {
 /// out — only while actively poking out (`Pursue`).
 ///
 /// ardynia:src/entities/spike.cpp:58 Spike::onCollide
+#[no_panic]
 pub fn on_collide(
     me: &mut Entity,
     other: &Entity,

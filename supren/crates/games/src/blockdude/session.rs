@@ -14,6 +14,7 @@ use crate::host::{HostRequest, Persisted, UpdateOutput};
 use crate::input::GameControls;
 use crate::plugin::{CoreGame, GameRequest};
 use crate::ui::MenuNav;
+use supren_no_panic::no_panic;
 
 use super::menu as bd_menu;
 
@@ -34,22 +35,26 @@ pub struct BlockDudePersisted {
 }
 
 impl Default for BlockDudePersisted {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl BlockDudePersisted {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             progress: Persisted::new(),
         }
     }
 
+    #[no_panic]
     pub fn set_progress(&mut self, p: BlockDudeProgress) {
         self.progress.val = p;
     }
 
+    #[no_panic]
     pub fn take_pending_progress(&mut self) -> Option<BlockDudeProgress> {
         self.progress.take_pending()
     }
@@ -75,12 +80,14 @@ pub struct BlockDudeLive {
 }
 
 impl Default for BlockDudeLive {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl BlockDudeLive {
+    #[no_panic]
     pub fn new() -> Self {
         Self {
             page: Page::Menu,
@@ -94,10 +101,12 @@ impl BlockDudeLive {
         }
     }
 
+    #[no_panic]
     pub fn is_frozen(&self) -> bool {
         false // Block Dude never freezes — won state is handled inline.
     }
 
+    #[no_panic]
     pub fn visual_key(&self, now_ms: u64) -> u64 {
         match self.page {
             Page::Play => self
@@ -108,10 +117,12 @@ impl BlockDudeLive {
         }
     }
 
+    #[no_panic]
     pub fn is_playing(&self) -> bool {
         self.page == Page::Play
     }
 
+    #[no_panic]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         const TILE: i32 = 16;
         const BOARD_Y: i32 = 28;
@@ -158,6 +169,7 @@ impl BlockDudeLive {
         // ── Input ────────────────────────────────────────────────────────
     }
 
+    #[no_panic]
     pub fn handle_input(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> UpdateOutput {
         let request = match self.page {
             Page::Menu => self.input_menu(c),
@@ -171,6 +183,7 @@ impl BlockDudeLive {
         }
     }
 
+    #[no_panic]
     fn input_menu(&mut self, c: &GameControls) -> HostRequest {
         self.menu_nav.step(c, bd_menu::ITEM_COUNT);
         if c.confirm_pressed() {
@@ -193,6 +206,7 @@ impl BlockDudeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_levels(&mut self, c: &GameControls) -> HostRequest {
         let last = NUM_LEVELS.saturating_sub(1);
         if c.menu_previous() {
@@ -208,6 +222,7 @@ impl BlockDudeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_play(&mut self, c: &GameControls, p: &mut BlockDudePersisted) -> HostRequest {
         if c.pause_pressed() {
             self.pause_nav.reset();
@@ -234,6 +249,7 @@ impl BlockDudeLive {
         HostRequest::None
     }
 
+    #[no_panic]
     fn input_pause(&mut self, c: &GameControls) -> HostRequest {
         use crate::ui::pause::{PauseAction, handle_input};
         match handle_input(c, &mut self.pause_nav) {
@@ -250,12 +266,14 @@ impl BlockDudeLive {
 
     // ── Tick ─────────────────────────────────────────────────────────
 
+    #[no_panic]
     pub fn tick(&mut self, _now_ms: u64) {
         // Block Dude is turn-based; nothing to advance on tick.
     }
 
     // ── Helpers ──────────────────────────────────────────────────────
 
+    #[no_panic]
     fn start_game(&mut self) {
         // Write constant blank state before loading level in place. Building
         // loaded game by value spills its 512-entry history onto caller stack.
@@ -264,6 +282,7 @@ impl BlockDudeLive {
         self.page = Page::Play;
     }
 
+    #[no_panic]
     fn record_best(&mut self, level: usize, moves: u16, p: &mut BlockDudePersisted) {
         if p.progress.val.record_best(level, moves) {
             p.progress.persist();
@@ -287,6 +306,7 @@ mod render_impl {
 
     impl BlockDudeLive {
         #[inline(never)]
+        #[no_panic]
         pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
@@ -338,6 +358,7 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
     type Scores = ();
     type Save = crate::blockdude::BlockDudeProgress;
 
+    #[no_panic]
     fn new_session(
         _ctx: crate::plugin::SessionContext,
         _data: &crate::plugin::GameData<Self>,
@@ -345,6 +366,7 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
         BlockDudeLive::new()
     }
 
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &crate::input::GameControls,
@@ -369,6 +391,7 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
         (out.redraw, req)
     }
 
+    #[no_panic]
     fn tick(
         &mut self,
         now_ms: u64,
@@ -378,18 +401,22 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
         crate::plugin::GameRequest::None
     }
 
+    #[no_panic]
     fn is_frozen(&self) -> bool {
         BlockDudeLive::is_frozen(self)
     }
 
+    #[no_panic]
     fn visual_key(&self, now_ms: u64) -> u64 {
         BlockDudeLive::visual_key(self, now_ms)
     }
 
+    #[no_panic]
     fn stamp(&self) -> u32 {
         self.game.as_ref().map_or(0, |g| g.stamp())
     }
 
+    #[no_panic]
     fn dirty_regions(&mut self, _display_h: i32) -> crate::plugin::DirtyRegions {
         BlockDudeLive::strip_dirty_regions(self)
     }
@@ -400,6 +427,7 @@ impl crate::plugin::GamePlugin for BlockDudeLive {
     // own #[inline(never)] elsewhere in this codebase. See
     // docs/stack-budget.md.
     #[inline(never)]
+    #[no_panic]
     fn draw<D>(
         &mut self,
         target: &mut D,

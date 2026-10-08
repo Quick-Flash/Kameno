@@ -46,6 +46,7 @@
 
 /// Glyph bitmap height in pixels — tall enough for descenders
 /// (`g,j,p,q,y`) and the comma/semicolon tail.
+use supren_no_panic::no_panic;
 pub const FONT_H: usize = 6;
 pub const FONT_FIRST: u8 = 32;
 pub const FONT_LAST: u8 = 126;
@@ -282,6 +283,7 @@ pub const FONT_SMALL_WIDTH: [u8; 95] = [
 
 /// Glyph bitmap + trimmed ink width for `code`, or `None` for
 /// non-printable codes (caller should skip advancing/drawing).
+#[no_panic]
 pub fn glyph(code: u8, small_font: bool) -> Option<(&'static [u8; FONT_H], u8)> {
     if !(FONT_FIRST..=FONT_LAST).contains(&code) {
         return None;
@@ -297,6 +299,7 @@ pub fn glyph(code: u8, small_font: bool) -> Option<(&'static [u8; FONT_H], u8)> 
 /// How far `print`'s cursor advances after drawing `code` — see the
 /// module doc for the `width+1` rule and why space/`fixed` are special
 /// cases.
+#[no_panic]
 pub fn advance(code: u8, small_font: bool, fixed: bool) -> i32 {
     if fixed {
         return if small_font {

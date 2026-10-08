@@ -5,6 +5,7 @@
 //! Input handling — grapple button buffering, axis turn detection.
 
 use crate::pico8::Pico8;
+use supren_no_panic::no_panic;
 
 /// Persistent input state across frames — tracks buffered presses and
 /// axis turn detection exactly as the PICO-8 original does.
@@ -20,6 +21,7 @@ pub struct InputState {
 }
 
 impl InputState {
+    #[no_panic]
     pub const fn new() -> Self {
         Self {
             input_x: 0,
@@ -33,6 +35,7 @@ impl InputState {
     }
 
     /// Update input state from current button state — call once per frame.
+    #[no_panic]
     pub fn update(&mut self, p8: &dyn Pico8) {
         let prev_x = self.axis_x_value;
         if p8.btn(0) {
@@ -87,12 +90,14 @@ impl InputState {
         self.input_grapple = grapple;
     }
 
+    #[no_panic]
     pub fn consume_jump_press(&mut self) -> bool {
         let val = self.input_jump_pressed > 0;
         self.input_jump_pressed = 0;
         val
     }
 
+    #[no_panic]
     pub fn consume_grapple_press(&mut self) -> bool {
         let val = self.input_grapple_pressed > 0;
         self.input_grapple_pressed = 0;
@@ -101,6 +106,7 @@ impl InputState {
 }
 
 impl Default for InputState {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }

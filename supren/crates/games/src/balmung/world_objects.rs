@@ -51,10 +51,12 @@ use super::player::heart_new;
 use super::tic80::Tic80;
 use super::util;
 use crate::rng::XorShift64;
+use supren_no_panic::no_panic;
 
 // ── Powerup (Key/HealthFlower/HealthShard/HealthGem/StaminaShard/
 // StaminaGem/AttackGem) ──────────────────────────────────────────────
 
+#[no_panic]
 fn powerup_base(kind: MobKind, x: f32, y: f32) -> Mob {
     let mut m = Mob::new(kind, x, y);
     m.enemy = false;
@@ -64,6 +66,7 @@ fn powerup_base(kind: MobKind, x: f32, y: f32) -> Mob {
 }
 
 /// balmung.lua:1102-1116 `Key(keyid)`.
+#[no_panic]
 pub fn key_new(keyid: u8, x: f32, y: f32) -> Mob {
     powerup_base(MobKind::Key(keyid), x, y)
 }
@@ -71,31 +74,37 @@ pub fn key_new(keyid: u8, x: f32, y: f32) -> Mob {
 /// balmung.lua:1170-1181 `HealthFlower`. The only `Powerup` with
 /// `respawn=true` (see `respawns`) — it doesn't call
 /// `Mob::prevent_spawning`/report `PickupTransition::save`.
+#[no_panic]
 pub fn health_flower_new(x: f32, y: f32) -> Mob {
     powerup_base(MobKind::HealthFlower, x, y)
 }
 
 /// balmung.lua:1183-1193 `HealthShard`.
+#[no_panic]
 pub fn health_shard_new(x: f32, y: f32) -> Mob {
     powerup_base(MobKind::HealthShard, x, y)
 }
 
 /// balmung.lua:1195-1204 `HealthGem`.
+#[no_panic]
 pub fn health_gem_new(x: f32, y: f32) -> Mob {
     powerup_base(MobKind::HealthGem, x, y)
 }
 
 /// balmung.lua:1206-1215 `StaminaShard`.
+#[no_panic]
 pub fn stamina_shard_new(x: f32, y: f32) -> Mob {
     powerup_base(MobKind::StaminaShard, x, y)
 }
 
 /// balmung.lua:1217-1226 `StaminaGem`.
+#[no_panic]
 pub fn stamina_gem_new(x: f32, y: f32) -> Mob {
     powerup_base(MobKind::StaminaGem, x, y)
 }
 
 /// balmung.lua:1228-1237 `AttackGem`.
+#[no_panic]
 pub fn attack_gem_new(x: f32, y: f32) -> Mob {
     powerup_base(MobKind::AttackGem, x, y)
 }
@@ -111,6 +120,7 @@ pub struct PickupTransition {
     pub save: bool,
 }
 
+#[no_panic]
 fn pickup_sprite(kind: MobKind) -> i32 {
     match kind {
         MobKind::Key(id) => id as i32,
@@ -126,10 +136,12 @@ fn pickup_sprite(kind: MobKind) -> i32 {
 
 /// balmung.lua:1173 `HealthFlower`'s `s.respawn=true` — every other
 /// `Powerup` kind defaults to `false` (balmung.lua:1073).
+#[no_panic]
 fn respawns(kind: MobKind) -> bool {
     matches!(kind, MobKind::HealthFlower)
 }
 
+#[no_panic]
 fn powerup_on_pickup(
     m: &Mob,
     player: &mut Mob,
@@ -185,6 +197,7 @@ fn powerup_on_pickup(
 /// directly for the fields that live on it (`maxhealth`/`health`/
 /// `maxstamina`/`attackpower`) — see the module doc's "Deferred to
 /// phase 7" for what isn't handled here.
+#[no_panic]
 pub fn powerup_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -209,6 +222,7 @@ pub fn powerup_update(
 }
 
 /// balmung.lua:1092-1096 `Powerup.Draw`.
+#[no_panic]
 pub fn powerup_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     if !m.pickedup {
         cam.sprc(
@@ -229,6 +243,7 @@ pub fn powerup_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
 // ── Gate / OpenGate ──────────────────────────────────────────────────
 
 /// balmung.lua:1118-1157 `Gate(keyid)`'s own-field setup (closed).
+#[no_panic]
 pub fn gate_new(keyid: u8, x: f32, y: f32) -> Mob {
     let mut m = Mob::new(MobKind::Gate(keyid), x, y);
     m.enemy = false;
@@ -242,6 +257,7 @@ pub fn gate_new(keyid: u8, x: f32, y: f32) -> Mob {
 /// enum was already shaped — `gate_update`/`gate_draw` handle both
 /// identically (the source's own `OpenGate` literally reuses `Gate`'s
 /// closures unchanged).
+#[no_panic]
 pub fn open_gate_new(keyid: u8, x: f32, y: f32) -> Mob {
     let mut m = gate_new(keyid, x, y);
     m.kind = MobKind::OpenGate(keyid);
@@ -250,6 +266,7 @@ pub fn open_gate_new(keyid: u8, x: f32, y: f32) -> Mob {
     m
 }
 
+#[no_panic]
 fn gate_keyid(kind: MobKind) -> u8 {
     match kind {
         MobKind::Gate(id) | MobKind::OpenGate(id) => id,
@@ -261,6 +278,7 @@ fn gate_keyid(kind: MobKind) -> u8 {
 /// wants the session `cutscene` counter set to `2` (balmung.lua:1130,
 /// a direct assignment every such frame, not a increase-only clamp —
 /// ported exactly, not "fixed" to use a max).
+#[no_panic]
 pub fn gate_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -294,6 +312,7 @@ pub fn gate_update(
 }
 
 /// balmung.lua:1149-1153 `Gate.Draw`.
+#[no_panic]
 pub fn gate_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     let keyspr = gate_keyid(m.kind) as i32;
     cam.sprc(tic, 344, m.x - 12.0 - m.anim, m.y - 14.0, 0, 1, 0, 0, 2, 2);
@@ -315,6 +334,7 @@ pub fn gate_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
 // ── Checkpoint ───────────────────────────────────────────────────────
 
 /// balmung.lua:1239-1286 `Checkpoint`'s own-field setup.
+#[no_panic]
 pub fn checkpoint_new(x: f32, y: f32) -> Mob {
     let mut m = Mob::new(MobKind::Checkpoint, x, y);
     m.enemy = false;
@@ -338,6 +358,7 @@ pub struct CheckpointTransition {
 /// comment). `player`'s `spawnx`/`spawny`/`health` are mutated
 /// directly here since those live on the player `Mob` this module can
 /// already reach.
+#[no_panic]
 pub fn checkpoint_update(
     m: &mut Mob,
     tic: &mut impl Tic80,
@@ -360,6 +381,7 @@ pub fn checkpoint_update(
 }
 
 /// balmung.lua:1279-1284 `Checkpoint.Draw`.
+#[no_panic]
 pub fn checkpoint_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     cam.sprc(tic, 342, m.x - 4.0, m.y - 12.0, 0, 1, 0, 0, 2, 2);
     if m.activated {
@@ -376,6 +398,7 @@ pub fn checkpoint_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
 /// `Update` override in the source (breakables only react to being
 /// hit, handled entirely by `player_attack`), so there's no
 /// `breakable_update` here either.
+#[no_panic]
 pub fn breakable_new(sp: u8, x: f32, y: f32, rng: &mut XorShift64) -> Mob {
     let mut m = Mob::new(
         MobKind::Breakable(sp),
@@ -401,6 +424,7 @@ pub fn breakable_new(sp: u8, x: f32, y: f32, rng: &mut XorShift64) -> Mob {
 /// fn's own doc comment) since it's an ungated per-frame mutation,
 /// unsafe to leave in a function strip rendering will call several
 /// times per frame.
+#[no_panic]
 pub fn breakable_update(m: &mut Mob) {
     if m.health < 0 {
         m.anim += 1.0;
@@ -413,6 +437,7 @@ pub fn breakable_update(m: &mut Mob) {
 /// `anim` counter's own advance is now [`breakable_update`], called
 /// once per frame — see `curse_draw`'s doc comment (`effect.rs`) for
 /// why this split exists project-wide.
+#[no_panic]
 pub fn breakable_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     if m.anim < 60.0
         && (m.anim / 3.0) as i32 % 2 == 0
@@ -427,12 +452,14 @@ pub fn breakable_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
 /// balmung.lua:985-1064. `shop_new` covers all four kinds — they only
 /// differ in sprite/price/`Buy` behavior, all handled by `kind`-keyed
 /// dispatch below.
+#[no_panic]
 pub fn shop_new(kind: MobKind, x: f32, y: f32) -> Mob {
     let mut m = Mob::new(kind, x, y);
     m.enemy = false;
     m
 }
 
+#[no_panic]
 fn shop_sprite(kind: MobKind) -> i32 {
     match kind {
         MobKind::HealthShop => 171,
@@ -448,6 +475,7 @@ fn shop_sprite(kind: MobKind) -> i32 {
 /// `escalating_price` is the *current* value of that save-data field
 /// (`BalmungSaveData::health_buy_price`/`stamina_buy_price`);
 /// `HRegenShop`/`SRegenShop` never escalate (`s.mem=-1`).
+#[no_panic]
 pub fn shop_price(kind: MobKind, escalating_price: u32) -> u32 {
     match kind {
         MobKind::HealthShop | MobKind::StaminaShop => escalating_price,
@@ -472,6 +500,7 @@ pub struct ShopTransition {
 /// balmung.lua:991-1003 `Shop.OnInteract` + each kind's own `Buy`.
 /// `player` is mutated directly for `HealthShop`/`StaminaShop` (same
 /// pattern as `powerup_on_pickup`).
+#[no_panic]
 pub fn shop_on_interact(
     kind: MobKind,
     money: u32,
@@ -529,24 +558,25 @@ pub fn shop_on_interact(
 /// Formats `n` into `buf` (base 10, no allocation) — `no_std` stand-in
 /// for `tostring`, used by `shop_draw`'s price label and `game.rs`'s
 /// money HUD counter.
+#[no_panic]
 pub(crate) fn u32_to_str(buf: &mut [u8; 10], n: u32) -> &str {
-    if n == 0 {
-        let last = buf.len() - 1;
-        buf[last] = b'0';
-        return core::str::from_utf8(&buf[last..]).unwrap();
-    }
+    // Digits fill `buf` from the end; a u32 has at most 10.
     let mut i = buf.len();
     let mut n = n;
-    while n > 0 {
+    while let Some(slot) = i.checked_sub(1).and_then(|last| buf.get_mut(last)) {
+        *slot = b'0' + (n % 10) as u8;
         i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
         n /= 10;
+        if n == 0 {
+            break;
+        }
     }
-    core::str::from_utf8(&buf[i..]).unwrap()
+    core::str::from_utf8(buf.get(i..).unwrap_or_default()).unwrap_or_default()
 }
 
 /// balmung.lua:1004-1013 `Shop.Draw` (minus the dead `Shine` call —
 /// see the module doc comment).
+#[no_panic]
 pub fn shop_draw(kind: MobKind, price: u32, m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     cam.sprc(
         tic,
@@ -577,6 +607,7 @@ pub fn shop_draw(kind: MobKind, price: u32, m: &Mob, tic: &mut impl Tic80, cam: 
 // ── Tree ─────────────────────────────────────────────────────────────
 
 /// balmung.lua:2557-2564 `Tree(x,y)`.
+#[no_panic]
 pub fn tree_new(x: f32, y: f32) -> Mob {
     let mut m = Mob::new(MobKind::Tree, x, y);
     m.collide = false;
@@ -584,6 +615,7 @@ pub fn tree_new(x: f32, y: f32) -> Mob {
 }
 
 /// balmung.lua:2560-2562 `Tree.Draw`.
+#[no_panic]
 pub fn tree_draw(m: &Mob, tic: &mut impl Tic80, cam: &Camera) {
     cam.sprc(tic, 224, m.x - 8.0, m.y - 12.0, 0, 1, 0, 0, 2, 2);
 }

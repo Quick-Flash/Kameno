@@ -6,7 +6,8 @@
 //! ccleste's float-mode path. These must match the original's behaviour
 //! exactly (modulo, sin, rng) to keep gameplay 1:1.
 
-use libm::{atan2f, fabsf, floorf, fmaxf, fminf, fmodf, sinf};
+use libm::{atan2f, fabsf, floorf, fmaxf, fminf, sinf};
+use supren_no_panic::no_panic;
 
 // ── PICO-8 RNG (decomp'd) ──────────────────────────────────────────────
 
@@ -18,12 +19,14 @@ pub struct Pico8Rng {
 }
 
 impl Pico8Rng {
+    #[no_panic]
     pub const fn new() -> Self {
         // Non-zero defaults; `srand` should be called before use.
         Self { lo: 0, hi: 1 }
     }
 
     /// Seed the RNG (decomp'd pico8_srand).
+    #[no_panic]
     pub const fn srand(&mut self, mut seed: u32) {
         if seed == 0 {
             self.hi = 0x6000_9755;
@@ -41,6 +44,7 @@ impl Pico8Rng {
     }
 
     /// Return a random integer in `[0, max)`. Returns 0 when `max == 0`.
+    #[no_panic]
     pub const fn random(&mut self, max: u32) -> u32 {
         if max == 0 {
             return 0;
@@ -52,6 +56,7 @@ impl Pico8Rng {
 }
 
 impl Default for Pico8Rng {
+    #[no_panic]
     fn default() -> Self {
         Self::new()
     }
@@ -61,6 +66,7 @@ impl Default for Pico8Rng {
 
 /// `pico8 rnd(max)` — random float in `[0, max)`.
 #[inline]
+#[no_panic]
 pub fn p8_rnd(rng: &mut Pico8Rng, max: f32) -> f32 {
     let n = rng.random((max * 65536.0) as u32);
     n as f32 / 65536.0
@@ -79,12 +85,14 @@ pub fn p8_rnd(rng: &mut Pico8Rng, max: f32) -> f32 {
 // docs/smp-adc-validation.md, not a logic change. Not worth it for a
 // stack-frame win that didn't move the aggregate "frames over goal" count.
 #[inline]
+#[no_panic]
 pub fn p8_sin(x: f32) -> f32 {
     -sinf(x * core::f32::consts::TAU)
 }
 
 /// `pico8 cos(x)` — `cos(x) = -sin(x + 0.25)`.
 #[inline]
+#[no_panic]
 pub fn p8_cos(x: f32) -> f32 {
     -p8_sin(x + 0.25)
 }
@@ -92,12 +100,14 @@ pub fn p8_cos(x: f32) -> f32 {
 /// `pico8 flr(x)` — floor, returning f32 (like the original C uses int casts
 /// in places, but the float version returns float for arithmetic compat).
 #[inline]
+#[no_panic]
 pub fn p8_flr(x: f32) -> f32 {
     floorf(x)
 }
 
 /// `pico8 flr(x)` as `i32`.
 #[inline]
+#[no_panic]
 pub fn p8_flr_i(x: f32) -> i32 {
     floorf(x) as i32
 }
@@ -105,36 +115,52 @@ pub fn p8_flr_i(x: f32) -> i32 {
 /// `pico8 mid(a, b, c)` — median of the three, order-independent (unlike
 /// [`clamp`], which assumes `a <= b`).
 #[inline]
+#[no_panic]
 pub fn p8_mid(a: f32, b: f32, c: f32) -> f32 {
     p8_max(p8_min(a, b), p8_min(p8_max(a, b), c))
 }
 
 /// Clamped pico8 `max(a, b)`.
 #[inline]
+#[no_panic]
 pub fn p8_max(a: f32, b: f32) -> f32 {
     fmaxf(a, b)
 }
 
 /// Clamped pico8 `min(a, b)`.
 #[inline]
+#[no_panic]
 pub fn p8_min(a: f32, b: f32) -> f32 {
     fminf(a, b)
 }
 
 /// Pico8 `abs(x)`.
 #[inline]
+#[no_panic]
 pub fn p8_abs(x: f32) -> f32 {
     fabsf(x)
 }
 
-/// Pico8-style modulo: `((a % b) + b) % b` (always non-negative).
+/// Wrap bounded game coordinates/phases into `[0, b)` for positive `b`.
+/// Callers use fixed tile/animation periods, not arbitrary IEEE operands.
+/// Power-of-two periods make division/multiplication exact scaling; other
+/// periods may round, which is acceptable for their visual animation uses.
 #[inline]
+#[no_panic]
 pub fn p8_modulo(a: f32, b: f32) -> f32 {
-    fmodf(fmodf(a, b) + b, b)
+    let remainder = a - supren_math::floor(a / b) * b;
+    if remainder < 0.0 {
+        remainder + b
+    } else if remainder >= b {
+        0.0
+    } else {
+        remainder
+    }
 }
 
 /// `pico8 sqrt(x)` — 0 for negative input, matching real PICO-8 (no NaN).
 #[inline]
+#[no_panic]
 pub fn p8_sqrt(x: f32) -> f32 {
     if x < 0.0 { 0.0 } else { supren_math::sqrt(x) }
 }
@@ -148,6 +174,7 @@ pub fn p8_sqrt(x: f32) -> f32 {
 /// spring pulling toward the origin along the `(camx, camy)` direction)
 /// actually depend on. `(0, 0)` returns `0`, matching real PICO-8.
 #[inline]
+#[no_panic]
 pub fn p8_atan2(dx: f32, dy: f32) -> f32 {
     if dx == 0.0 && dy == 0.0 {
         return 0.0;
@@ -160,12 +187,14 @@ pub fn p8_atan2(dx: f32, dy: f32) -> f32 {
 
 /// Clamp `val` to `[a, b]`.
 #[inline]
+#[no_panic]
 pub fn clamp(val: f32, a: f32, b: f32) -> f32 {
     p8_max(a, p8_min(b, val))
 }
 
 /// Approach `target` from `val` by at most `amount`.
 #[inline]
+#[no_panic]
 pub fn appr(val: f32, target: f32, amount: f32) -> f32 {
     if val > target {
         p8_max(val - amount, target)
@@ -176,6 +205,7 @@ pub fn appr(val: f32, target: f32, amount: f32) -> f32 {
 
 /// Sign of a value: -1, 0, or 1.
 #[inline]
+#[no_panic]
 pub fn sign(v: f32) -> f32 {
     if v > 0.0 {
         1.0
@@ -188,6 +218,7 @@ pub fn sign(v: f32) -> f32 {
 
 /// 50/50 coin flip.
 #[inline]
+#[no_panic]
 pub fn maybe(rng: &mut Pico8Rng) -> bool {
     p8_rnd(rng, 1.0) < 0.5
 }
@@ -260,6 +291,24 @@ mod tests {
     fn test_p8_modulo() {
         assert!((p8_modulo(5.5, 3.0) - 2.5).abs() < 1e-6);
         assert!((p8_modulo(-1.0, 3.0) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tile_wrap_preserves_fixed_point_collision_edges() {
+        const UNIT: i32 = 65_536;
+        for tile in -16..=16 {
+            for edge in [0, 2, 6, 8] {
+                for delta in [-1, 0, 1] {
+                    let units = (tile * 8 + edge) * UNIT + delta;
+                    let coordinate = units as f32 / UNIT as f32;
+                    let expected = units.rem_euclid(8 * UNIT) as f32 / UNIT as f32;
+                    let wrapped = p8_modulo(coordinate, 8.0);
+                    assert_eq!(wrapped, expected, "coordinate={coordinate}");
+                    assert_eq!(wrapped <= 2.0, expected <= 2.0);
+                    assert_eq!(wrapped >= 6.0, expected >= 6.0);
+                }
+            }
+        }
     }
 
     #[test]

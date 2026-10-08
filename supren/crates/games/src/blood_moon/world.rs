@@ -9,6 +9,7 @@
 use super::data;
 use super::game::{BloodMoonGame, Entity, EntityKind, EntityTyp};
 use super::player::box_col;
+use supren_no_panic::no_panic;
 
 /// `in_map_table(y,input)` (`blood_moon.p8:646-651`) — membership test
 /// against an 11-entry set stored at map columns 64-74, row `2+y`.
@@ -18,12 +19,14 @@ use super::player::box_col;
 /// `for i=0,10` scans all 11 unconditionally, so duplicate trailing
 /// values are harmless, not a bug to "clean up"), y=3
 /// `{107,123,122}`.
+#[no_panic]
 fn in_map_table(y: i32, input: i32) -> bool {
     (0..11).any(|i| data::mget(64 + i, 2 + y) == input)
 }
 
 /// `set_border(ii,kk,dx,dy)` (`blood_moon.p8:653-665`) — used by the
 /// "close buildings" pass below.
+#[no_panic]
 fn set_border(game: &mut BloodMoonGame, ii: i32, kk: i32, dx: i32, dy: i32) -> bool {
     let ll = game.mget(ii + dx, kk + dy);
     if in_map_table(1, ll) {
@@ -45,6 +48,7 @@ fn set_border(game: &mut BloodMoonGame, ii: i32, kk: i32, dx: i32, dy: i32) -> b
 /// substitution, then the two cosmetic post-passes ("flavor tiles",
 /// "close buildings"). Returns the room's draw-palette id
 /// (`data::room_palette_id`), stored by the caller as `p1`/`p2`.
+#[no_panic]
 pub fn load_map(game: &mut BloodMoonGame, memx: i32, memy: i32, dx: i32, dy: i32) -> i32 {
     for i in 0..16i32 {
         let pattern_id = data::room_pattern_id(memx, memy, i);
@@ -137,6 +141,7 @@ pub fn load_map(game: &mut BloodMoonGame, memx: i32, memy: i32, dx: i32, dy: i32
 /// coordinates `2..=12` x, `2..=10` y (the source's own `flr(rnd(11)+2)`/
 /// `flr(rnd(9)+2)` ranges). Returns pixel coordinates (`x*8,y*8`), same
 /// as the source.
+#[no_panic]
 pub(super) fn f_clr_spot(game: &mut BloodMoonGame) -> (f32, f32) {
     let Some(p) = game.pl() else {
         return (0.0, 0.0);
@@ -156,6 +161,7 @@ pub(super) fn f_clr_spot(game: &mut BloodMoonGame) -> (f32, f32) {
 /// `spawn()` (`blood_moon.p8:1074-1084`) — the current room's up-to-2
 /// enemy types (`data::spawn_pair`), each attempted 4 times at a random
 /// clear spot (`f_clr_spot`).
+#[no_panic]
 pub fn spawn(game: &mut BloodMoonGame) {
     let n = game.mx + game.my * 16;
     let (e1, e2) = data::spawn_pair(n);
@@ -178,6 +184,7 @@ pub fn spawn(game: &mut BloodMoonGame) {
 
 /// `int(x,y)` (`blood_moon.p8:1862-1881`) — an invisible save-trigger,
 /// tile coordinates in, pixel position out (`object(x*8,y*8)`).
+#[no_panic]
 pub fn int(x: i32, y: i32) -> Entity {
     let mut e = Entity::base(
         (x * 8) as f32,
@@ -192,6 +199,7 @@ pub fn int(x: i32, y: i32) -> Entity {
 
 /// `load_objs()` (`blood_moon.p8:667-675`) — scans the just-loaded room
 /// for save-trigger tiles (sprite id 124) and spawns an [`int`] at each.
+#[no_panic]
 pub fn load_objs(game: &mut BloodMoonGame) {
     for xx in 0..16i32 {
         for yy in 0..14i32 {
@@ -207,6 +215,7 @@ pub fn load_objs(game: &mut BloodMoonGame) {
 /// should happen this call (the caller owns actually persisting it,
 /// same "report, don't perform" shape as
 /// [`super::player::update_player`]'s tile-effect return).
+#[no_panic]
 pub fn update_interactable(game: &mut BloodMoonGame, idx: usize) -> bool {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return false;
@@ -232,6 +241,7 @@ pub fn update_interactable(game: &mut BloodMoonGame, idx: usize) -> bool {
 
 /// `door_trig` (`blood_moon.p8:1386`) — the door gate behavior's trigger
 /// type, indexed by `this.sec` (1-based, matching `door_trig[this.sec]`).
+#[no_panic]
 fn door_trig(sec: i32) -> Option<EntityTyp> {
     match sec {
         1 => Some(EntityTyp::Explos),
@@ -243,6 +253,7 @@ fn door_trig(sec: i32) -> Option<EntityTyp> {
 /// `sec(x,y,be,sec)` (`blood_moon.p8:1433-1452`). `active` is seeded
 /// from the *current room's* `sv_dat` flag (`sv_dat[mx+my*16+1]`) —
 /// already-cleared secrets stay cleared across a room reload.
+#[no_panic]
 pub fn sec(game: &BloodMoonGame, x: f32, y: f32, be: i32, sub: i32) -> Entity {
     let mut e = Entity::base(
         x,
@@ -262,6 +273,7 @@ pub fn sec(game: &BloodMoonGame, x: f32, y: f32, be: i32, sub: i32) -> Entity {
 /// once a gate becomes active: clear any locked-door tiles in the room,
 /// and (switch gate, `sp==48`) flip its sprite to the "activated" frame,
 /// or (door gate, `be_k==1`) open the specific door tile it guards.
+#[no_panic]
 fn run_secret(game: &mut BloodMoonGame, e: &mut Entity, be: i32) {
     game.pending_sfx = Some(14);
     clr_door(game);
@@ -275,6 +287,7 @@ fn run_secret(game: &mut BloodMoonGame, e: &mut Entity, be: i32) {
 
 /// `clr_door()` (`blood_moon.p8:1377-1384`) — opens every locked-door
 /// tile (sprite 73) in the current room back to its unlocked form (18).
+#[no_panic]
 fn clr_door(game: &mut BloodMoonGame) {
     for xx in 0..16i32 {
         for yy in 0..14i32 {
@@ -289,6 +302,7 @@ fn clr_door(game: &mut BloodMoonGame) {
 /// by `be` (1-based). Sets `Entity.active`; the caller
 /// ([`update_secret`]) handles the shared "activated -> run once" latch
 /// every gate type shares.
+#[no_panic]
 fn sec_behavior(game: &mut BloodMoonGame, e: &mut Entity, be: i32, sub: i32, active: &mut bool) {
     match be {
         1 => {
@@ -348,6 +362,7 @@ fn sec_behavior(game: &mut BloodMoonGame, e: &mut Entity, be: i32, sub: i32, act
 /// never change `this.state` (no `c_table` is even defined in the
 /// source), so there's no state-change dispatch to run here, only the
 /// gate behavior and its one-time `run_secret` latch.
+#[no_panic]
 pub fn update_secret(game: &mut BloodMoonGame, idx: usize) {
     let Some(mut e) = game.entities.get(idx).cloned() else {
         return;
@@ -420,6 +435,7 @@ const NPC_HINTS: [&str; 8] = [
 
 /// The 4 dungeon-name banners (`sec_table[10]`, `blood_moon.p8:1292-
 /// 1295`), keyed by `mx`.
+#[no_panic]
 fn dungeon_name(mx: i32) -> Option<&'static str> {
     match mx {
         1 => Some("wHAT lIES bENEATH"),
@@ -433,6 +449,7 @@ fn dungeon_name(mx: i32) -> Option<&'static str> {
 /// `txt(xx,yy,sts)` (`blood_moon.p8:1338-1355`) — position is fixed
 /// (`8,8`) at every real call site in the source, so it's not
 /// parameterized here.
+#[no_panic]
 pub fn txt(sts: &'static str) -> Entity {
     Entity::base(0.0, 0.0, EntityKind::Text { sts, a_t: 1 })
 }
@@ -442,6 +459,7 @@ pub fn txt(sts: &'static str) -> Entity {
 /// from any per-tick update path (see `EntityKind::Text`'s own doc
 /// comment for why) — the caller (Phase 9's draw path) is responsible
 /// for calling this once per actual rendered frame.
+#[no_panic]
 pub fn advance_text_reveal(e: &mut Entity) {
     if let EntityKind::Text { sts, a_t } = &mut e.kind {
         *a_t = super::player::clamp(1.0, sts.len() as f32, *a_t as f32 + 1.0) as i32;
@@ -486,6 +504,7 @@ pub enum SecretEffect {
 
 /// `sec_table`'s 15 handlers, dispatched by `n1` (1-based, matching the
 /// source's own `sec_table[n1](n2,spx,spy)`).
+#[no_panic]
 fn sec_table_dispatch(
     game: &mut BloodMoonGame,
     n1: i32,
@@ -590,6 +609,7 @@ fn sec_table_dispatch(
 /// door-gate secret keyed to `door_trig[2]` ("fire") — two independently
 /// decoded secrets whose *content* corroborates each other, which the
 /// decimal-string version did not produce.
+#[no_panic]
 pub fn load_secret(game: &mut BloodMoonGame, loc: i32) -> SecretEffect {
     let (b0, b1) = data::secret_bytes(loc);
     let spx = (b0 as i32) % 16;

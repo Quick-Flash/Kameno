@@ -21,6 +21,7 @@ pub struct Persisted<T: Copy> {
 }
 
 impl<T: Copy + Default> Default for Persisted<T> {
+    #[no_panic]
     fn default() -> Self {
         Self {
             val: T::default(),
@@ -31,21 +32,26 @@ impl<T: Copy + Default> Default for Persisted<T> {
 }
 
 impl<T: Copy + Default> Persisted<T> {
+    #[no_panic]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
 impl<T: Copy> Persisted<T> {
+    #[no_panic]
     pub fn snapshot(&mut self) {
         self.backup = self.val;
     }
+    #[no_panic]
     pub fn restore(&mut self) {
         self.val = self.backup;
     }
+    #[no_panic]
     pub fn persist(&mut self) {
         self.pending = Some(self.val);
     }
+    #[no_panic]
     pub fn take_pending(&mut self) -> Option<T> {
         self.pending.take()
     }
@@ -78,6 +84,7 @@ pub enum HostRequest {
 // storage-size consts.  See supren-games-macros/src/define_games.rs.
 
 use supren_games_macros::define_games;
+use supren_no_panic::no_panic;
 
 define_games! {
     base_key: 0x4000,
@@ -107,6 +114,7 @@ define_games! {
 //
 impl GamesHost {
     /// Per-phase Balmung render timings — `None` unless Balmung is active.
+    #[no_panic]
     pub fn balmung_draw_timings(&self) -> Option<crate::balmung::game::DrawPhaseTimings> {
         match &self.active {
             ActiveGame::Balmung(live) => Some(live.last_draw_timings()),
@@ -121,6 +129,7 @@ impl GamesHost {
     /// from the raw byte slice and delegates to the macro-generated
     /// `draw<D>()`. Returns `true` if the game handled the draw,
     /// `false` if the raw-bytes path should be used instead.
+    #[no_panic]
     pub fn draw_strip(
         &mut self,
         fb: &mut [u8],
@@ -137,16 +146,14 @@ impl GamesHost {
         self.draw(&mut target, true, back_idx, data)
     }
 
-    /// Render one strip of the active game via the raw-bytes path.
+    /// Render one strip of the active game via the raw-pixel path.
     /// Packs the strip geometry into a [`crate::plugin::StripBuf`] and calls
     /// the macro-generated `draw_raw()` dispatch. Returns `true` if the
     /// active game handled the draw.
-    #[allow(clippy::too_many_arguments)]
+    #[no_panic]
     pub fn draw_raw_strip(
         &mut self,
-        fb: &mut [u8],
-        w: usize,
-        h: usize,
+        rows: &mut [supren_render::PixelRow],
         window_y0: i32,
         display_w: i32,
         display_h: i32,
@@ -155,9 +162,7 @@ impl GamesHost {
     ) -> bool {
         self.draw_raw(
             crate::plugin::StripBuf {
-                dst: fb,
-                stride_px: w,
-                strip_height: h,
+                rows,
                 window_y0,
                 display_w,
                 display_h,
@@ -317,17 +322,24 @@ mod tests {
             // buffer — anything the game leaves untouched keeps this value.
             let mut painted = false;
             for strip in 0..(H as usize / STRIP_H) {
-                let mut fb = [0xA5u8; W * STRIP_H * 2];
+                let mut fb = [[[0xA5u8; 2]; W]; STRIP_H];
                 let window_y0 = (strip * STRIP_H) as i32;
-                let handled = host
-                    .draw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0, &data)
-                    || host.draw_raw_strip(&mut fb, W, STRIP_H, window_y0, W as i32, H, 0, &data);
+                let handled = host.draw_strip(
+                    fb.as_flattened_mut().as_flattened_mut(),
+                    W,
+                    STRIP_H,
+                    window_y0,
+                    W as i32,
+                    H,
+                    0,
+                    &data,
+                ) || host.draw_raw_strip(&mut fb, window_y0, W as i32, H, 0, &data);
                 assert!(
                     handled,
                     "{game:?} handled neither the DrawTarget nor the raw draw path — \
                      it needs a GamePlugin::draw or GamePlugin::draw_raw impl"
                 );
-                painted |= fb.iter().any(|&b| b != 0xA5);
+                painted |= fb.as_flattened().as_flattened().iter().any(|&b| b != 0xA5);
             }
             assert!(
                 painted,

@@ -9,6 +9,7 @@
 //! exactly as a restart would — see `Celeste2Game::load_checkpoint`.
 
 use postcard::experimental::max_size::MaxSize;
+use supren_no_panic::no_panic;
 
 use super::MAX_BERRIES;
 
@@ -34,11 +35,13 @@ pub struct Celeste2Checkpoint {
 
 impl Celeste2Checkpoint {
     /// Number of berries collected, for display.
+    #[no_panic]
     pub fn berry_count(&self) -> i32 {
         self.berry_count
     }
 
     /// Level number (1-8), for display.
+    #[no_panic]
     pub fn level_number(&self) -> i32 {
         self.level_index
     }
@@ -52,18 +55,21 @@ pub struct Celeste2SaveSlots {
 }
 
 impl Celeste2SaveSlots {
+    #[no_panic]
     pub const fn const_default() -> Self {
         Self {
             slots: [None; SAVE_SLOTS],
         }
     }
 
+    #[no_panic]
     pub fn any_saved(&self) -> bool {
         self.slots.iter().any(Option::is_some)
     }
 }
 
 impl Default for Celeste2SaveSlots {
+    #[no_panic]
     fn default() -> Self {
         Self::const_default()
     }
