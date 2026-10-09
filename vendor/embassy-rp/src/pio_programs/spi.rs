@@ -366,6 +366,33 @@ impl<'d, PIO: Instance, const SM: usize> Spi<'d, PIO, SM, Async> {
         self.transfer_inner(words, words).await
     }
 
+    /// SUPREN PATCH: [`Self::transfer_in_place`] that also returns the
+    /// CRC-16-CCITT of the bytes received, computed by the DMA sniffer at no
+    /// CPU cost.
+    pub async fn transfer_in_place_crc16(&mut self, words: &mut [u8]) -> Result<u16, Error> {
+        let rx = self.rx_dma.as_mut().unwrap();
+        rx.set_sniff(true);
+        dma::sniff_crc16_start(rx);
+        let r = self.transfer_in_place(words).await;
+        let crc = dma::sniff_crc16_result();
+        dma::sniff_stop();
+        self.rx_dma.as_mut().unwrap().set_sniff(false);
+        r.map(|()| crc)
+    }
+
+    /// SUPREN PATCH: [`Self::write`] that also returns the CRC-16-CCITT of the
+    /// bytes sent, computed by the DMA sniffer at no CPU cost.
+    pub async fn write_crc16(&mut self, buffer: &[u8]) -> Result<u16, Error> {
+        let tx = self.tx_dma.as_mut().unwrap();
+        tx.set_sniff(true);
+        dma::sniff_crc16_start(tx);
+        let r = self.write(buffer).await;
+        let crc = dma::sniff_crc16_result();
+        dma::sniff_stop();
+        self.tx_dma.as_mut().unwrap().set_sniff(false);
+        r.map(|()| crc)
+    }
+
     async fn transfer_inner(&mut self, rx_buffer: *mut [u8], tx_buffer: *const [u8]) -> Result<(), Error> {
         let (rx, tx) = self.sm.rx_tx();
 

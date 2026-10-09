@@ -43,6 +43,8 @@ pub(crate) unsafe fn init() {
 /// DMA channel driver.
 pub struct Channel<'d> {
     number: u8,
+    // SUPREN PATCH: make this channel's transfers visible to the DMA sniffer.
+    sniff: bool,
     phantom: PhantomData<&'d ()>,
 }
 
@@ -60,8 +62,16 @@ impl<'d> Channel<'d> {
 
         Self {
             number,
+            sniff: false,
             phantom: PhantomData,
         }
+    }
+
+    /// SUPREN PATCH: feed this channel's later transfers to the DMA sniffer
+    /// (`CTRL.SNIFF_EN`). The sniffer only observes the channel selected by
+    /// [`sniff_crc16_start`], so the flag is harmless on any other channel.
+    pub fn set_sniff(&mut self, on: bool) {
+        self.sniff = on;
     }
 
     /// Get the channel number.
@@ -104,6 +114,7 @@ impl<'d> Channel<'d> {
     pub fn reborrow(&mut self) -> Channel<'_> {
         Channel {
             number: self.number,
+            sniff: self.sniff,
             phantom: PhantomData,
         }
     }
@@ -142,6 +153,7 @@ impl<'d> Channel<'d> {
             w.set_incr_write(incr_write);
             w.set_chain_to(self.number());
             w.set_bswap(bswap);
+            w.set_sniff_en(self.sniff);
             w.set_en(true);
         });
 
@@ -263,6 +275,28 @@ impl<'d> Channel<'d> {
         );
         Transfer::new(self.reborrow())
     }
+}
+
+/// SUPREN PATCH: point the sniffer at `ch` and start a CRC-16-CCITT (poly
+/// 0x1021, seed 0, bytes fed MSB first) over the data its flagged transfers
+/// move. Only one channel can be sniffed at a time.
+pub fn sniff_crc16_start(ch: &Channel<'_>) {
+    pac::DMA.sniff_data().write_value(0);
+    pac::DMA.sniff_ctrl().write(|w| {
+        w.set_dmach(ch.number());
+        w.set_calc(vals::Calc::CRC16);
+        w.set_en(true);
+    });
+}
+
+/// SUPREN PATCH: the sniffer's running CRC-16.
+pub fn sniff_crc16_result() -> u16 {
+    pac::DMA.sniff_data().read() as u16
+}
+
+/// SUPREN PATCH: disable the sniffer.
+pub fn sniff_stop() {
+    pac::DMA.sniff_ctrl().write(|w| w.set_en(false));
 }
 
 /// DMA transfer driver.

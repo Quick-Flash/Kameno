@@ -14,7 +14,49 @@
 use supren_no_panic::{no_panic, panic_unproven};
 
 use super::sd_init::{SD_SPI_FREQUENCY, SdBus};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use embedded_hal_async::spi::{ErrorType, SpiBus};
+
+/// Size of the data blocks whose CRC-16 the DMA sniffer computes.
+const BLOCK_BYTES: usize = 512;
+/// Blocks whose sniffer CRC is compared with the software CRC before it is
+/// trusted. A sniffer setup that disagrees (bit order, channel security
+/// visibility) is switched off for good and the software CRC takes over.
+const SNIFFER_CHECKS: u8 = 4;
+/// `BLOCK_CRC` holds nothing.
+const NO_CRC: u32 = u32::MAX;
+
+/// CRC-16 the sniffer computed for the block moved by the last sniffed
+/// transfer, or `NO_CRC`. Consumed by `block_crc16`. One SD card, one task.
+static BLOCK_CRC: AtomicU32 = AtomicU32::new(NO_CRC);
+static SNIFFER_CHECKS_LEFT: AtomicU8 = AtomicU8::new(SNIFFER_CHECKS);
+static SNIFFER_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Data-block CRC-16 for `sdspi`: the sniffer's result when the block just
+/// moved by DMA, else the software CRC. Replaces a ~9 instruction/byte loop
+/// over every 512-byte block.
+#[no_panic]
+pub fn block_crc16(data: &[u8]) -> u16 {
+    let hw = BLOCK_CRC.swap(NO_CRC, Ordering::Relaxed);
+    if hw == NO_CRC || data.len() != BLOCK_BYTES {
+        return sdspi::crc16(data);
+    }
+    let left = SNIFFER_CHECKS_LEFT.load(Ordering::Relaxed);
+    if left > 0 {
+        let software = sdspi::crc16(data);
+        if software != hw as u16 {
+            SNIFFER_FAILED.store(true, Ordering::Relaxed);
+            return software;
+        }
+        SNIFFER_CHECKS_LEFT.store(left - 1, Ordering::Relaxed);
+    }
+    hw as u16
+}
+
+#[no_panic]
+fn sniff_block(len: usize) -> bool {
+    len == BLOCK_BYTES && !SNIFFER_FAILED.load(Ordering::Relaxed)
+}
 
 /// Consecutive small transfers since the last command or DMA block before
 /// polling backs off. Command responses arrive within 8 bytes; longer runs
@@ -24,6 +66,12 @@ const POLL_BACKOFF_AFTER: u8 = 8;
 /// fatfs/sdspi future stack, so polling a card that is still preparing a
 /// block mostly burns CPU; a block becomes available at most this much later.
 const POLL_BACKOFF_US: u64 = 50;
+
+enum Plan {
+    Dma,
+    Fifo,
+    FifoAfterBackoff,
+}
 
 pub struct SdSpiBus {
     inner: SdBus,
@@ -47,21 +95,36 @@ impl SdSpiBus {
         self.fast = frequency >= SD_SPI_FREQUENCY;
     }
 
-    #[panic_unproven(
-        reason = "async state machine; awaits hardware or timer futures outside driver proof"
-    )]
-    async fn use_fifo(&mut self, bytes: usize) -> bool {
+    /// Decide how a transfer of `bytes` runs. Synchronous so the counter and
+    /// backoff logic get machine-code proof; only the timer await stays async.
+    #[no_panic]
+    fn plan(&mut self, bytes: usize) -> Plan {
         if !self.fast || bytes > 8 {
             self.small_calls = 0;
-            return false;
+            return Plan::Dma;
         }
         // Busy/token loops must suspend even when every SPI call finishes
         // inline, keeping card timeouts and executor peers live.
         self.small_calls = self.small_calls.saturating_add(1);
         if self.small_calls > POLL_BACKOFF_AFTER {
-            embassy_time::Timer::after_micros(POLL_BACKOFF_US).await;
+            Plan::FifoAfterBackoff
+        } else {
+            Plan::Fifo
         }
-        true
+    }
+
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
+    async fn use_fifo(&mut self, bytes: usize) -> bool {
+        match self.plan(bytes) {
+            Plan::Dma => false,
+            Plan::Fifo => true,
+            Plan::FifoAfterBackoff => {
+                embassy_time::Timer::after_micros(POLL_BACKOFF_US).await;
+                true
+            }
+        }
     }
 }
 
@@ -88,6 +151,10 @@ impl SpiBus for SdSpiBus {
         self.small_calls = 0;
         if self.use_fifo(words.len()).await {
             self.inner.blocking_write(words)
+        } else if sniff_block(words.len()) {
+            let crc = self.inner.write_crc16(words).await?;
+            BLOCK_CRC.store(u32::from(crc), Ordering::Relaxed);
+            Ok(())
         } else {
             self.inner.write(words).await
         }
@@ -108,6 +175,10 @@ impl SpiBus for SdSpiBus {
     async fn transfer_in_place(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
         if self.use_fifo(words.len()).await {
             self.inner.blocking_transfer_in_place(words)
+        } else if sniff_block(words.len()) {
+            let crc = self.inner.transfer_in_place_crc16(words).await?;
+            BLOCK_CRC.store(u32::from(crc), Ordering::Relaxed);
+            Ok(())
         } else {
             self.inner.transfer_in_place(words).await
         }

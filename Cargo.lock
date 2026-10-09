@@ -6406,7 +6406,6 @@ checksum = "b328e2cb950eeccd55b7f55c3a963691455dcd044cfb5354f0c5e68d2c2d6ee2"
 [[package]]
 name = "sdspi"
 version = "0.1.0"
-source = "git+https://github.com/MabezDev/embedded-fatfs#919e569f57f0ace8566d91381e42c7c16bdf054f"
 dependencies = [
  "aligned",
  "block-device-driver",

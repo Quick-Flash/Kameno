@@ -66,6 +66,7 @@ pub async fn init_sd_card(mut spi: SdBus, mut cs: Output<'static>) -> Result<(Sd
         }
     };
     let mut card = SdCard::new(device, Delay);
+    card.set_block_crc16(super::sd_spi::block_crc16);
     defmt::info!("Audio BFF probing SD card");
     if let Err(error) = card.init().await {
         log_sd_error(error);

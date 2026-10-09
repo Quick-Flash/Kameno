@@ -22,6 +22,12 @@ members = [
 ]
 exclude = ["vendor/embassy-executor"]
 
+# sdspi from MabezDev/embedded-fatfs @ 919e569 plus a replaceable data-block
+# CRC-16 source (set_block_crc16), so the DMA sniffer can supply it.
+# See vendor/sdspi/SUPREN_PATCHES.md.
+[patch."https://github.com/MabezDev/embedded-fatfs"]
+sdspi = { path = "vendor/sdspi" }
+
 [patch.crates-io]
 # cyw43 0.7.0: minimum Wi-Fi queue storage for Bluetooth-only RM2 use.
 # See vendor/cyw43/SUPREN_PATCHES.md before enabling Wi-Fi or upgrading.
