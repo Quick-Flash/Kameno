@@ -954,7 +954,10 @@ pub(crate) trait SealedPin: Sized {
         if cfg!(feature = "rp2040") {
             SIO.gpio_out(self._bank() as _)
         } else {
-            SIO.gpio_out((self._pin() / 32) as _)
+            // Sealed pin tokens cover GPIO 0..47 (QSPI pins are 0..5).
+            // Bit 5 selects the SIO word; higher bits cannot occur on valid pins.
+            // Explicit masking lets the PAC prove its two-word bounds check.
+            SIO.gpio_out(((self._pin() >> 5) & 1) as _)
         }
     }
 

@@ -216,10 +216,7 @@ async fn audio_playback_task_impl(
                         // normal half-ring startup threshold. Play them too.
                         if !started && write_position > 0 {
                             unsafe {
-                                i2s.start(
-                                    core::ptr::addr_of!(I2S_RING.0) as *const u32,
-                                    I2S_RING_WORDS,
-                                );
+                                i2s.start(core::ptr::addr_of!(I2S_RING.0));
                             }
                             started = true;
                         }
@@ -294,10 +291,7 @@ async fn audio_playback_task_impl(
                         pending_offset += count;
                         if !started && write_position >= I2S_RING_WORDS / 2 {
                             unsafe {
-                                i2s.start(
-                                    core::ptr::addr_of!(I2S_RING.0) as *const u32,
-                                    I2S_RING_WORDS,
-                                );
+                                i2s.start(core::ptr::addr_of!(I2S_RING.0));
                             }
                             started = true;
                             last_read_position = i2s.read_position(ring_base, I2S_RING_WORDS);

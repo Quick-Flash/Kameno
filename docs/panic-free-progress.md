@@ -515,3 +515,58 @@ Validation of length-error handling: `cargo xtask pre-commit` passes, including
 Static RAM grows by approximately 0.13 KB; added async error paths can change
 future layout. No firmware allocation or second validation scan is added, but
 binary-wide zero-cost or unchanged RP2350 CPU cycles are not claimed.
+
+## Driver audit (2026-10-08)
+
+All of `supren/src/driver` now falls under panic policy: MCP23017, PIO I2S,
+PIO display SPI, SD initialization/SPI adapter, and LED conversion. There are
+22 synchronous `#[no_panic]` annotations. Functions absent from either firmware
+ELF remain unproved for that configuration.
+
+Changes:
+
+- I2S DMA start takes `*const [u32; WORDS]`. Power-of-two size and the DMA
+  15-bit maximum wrap span are checked at compile time. Caller still must
+  guarantee initialized storage, byte-span alignment, exclusive DMA ownership,
+  and lifetime until abort completes. Existing 512-word allocation and alignment
+  stay unchanged; no runtime size validation remains.
+- Sealed Embassy DMA channel tokens cover RP235x channels 0..15. Masking the
+  already-valid channel number to four bits exposes this invariant to PAC
+  bounds checking. RP2040 behavior stays unchanged.
+- Sealed GPIO tokens cover pins 0..47; bit 5 selects one of two SIO words.
+  Explicitly selecting this bit removes redundant PAC bounds checking from
+  output writes. No extra storage, allocations, or unsafe code were introduced.
+- Display SPI frequency is board configuration expressed as a const parameter.
+  Exact integer 24.8 divider arithmetic replaces fixed-point division and
+  conversion. Frequency range checks run at compile time; Embassy still checks
+  hardware divider limits during setup. Every valid old divider bit is preserved.
+- MCP initialization uses a bounded retry counter with a returning loop instead
+  of an `unreachable!()` tail. Ten attempts and nine failure delays remain.
+  Counter updates occur only after failure. Bit helpers use explicit wrapping
+  shifts, matching release behavior and avoiding debug shift panics.
+
+Remaining driver debt is explicit: 24 async functions (resume traps and external
+hardware/timer futures), two Embassy PIO constructors (program allocation,
+pin/configuration assertions), and SD diagnostic logging (external defmt
+encoder/channel internals). These markers document existing unproved paths;
+they do not certify entire drivers panic-free. Setup safety checks were retained.
+
+Validation: all 48 GPIO and 16 DMA register mappings checked against old formulas;
+100,000 clock-divider inputs checked against old fixed-point integer calculation.
+Existing MCP tests cover every partially failed setup step and persistent failure
+with exactly ten attempts and nine delays. ARM disassembly is compared against
+`/tmp/drivers-before.elf`; device cycles have not been measured.
+
+Final validation: `cargo xtask pre-commit` passes (format, clippy, unused
+dependencies, host tests, clean firmware builds, rebuilt panic-detector fixture,
+shipping/diagnostic panic proofs, GUI check, licenses). Shipping proof reports
+3,182 proven / zero failing; diagnostics 3,198 proven / zero failing. Entire
+policy now records 50 unproved functions, including the 27 newly covered
+driver boundaries.
+
+Against baseline shipping panic-check ELF, `.text` shrank 2,256 bytes,
+`.data` shrank 16 bytes, `.bss` and the 2 KiB DMA allocation stayed the same.
+MCP retry poll function shrank from 3,514 to 3,430 bytes; display `send_command`
+from 730 to 728 bytes. Disassembly confirms the GPIO panic branch was removed.
+These are codegen/resource results, not measured RP2350 cycle savings or a
+claim of instruction-for-instruction equivalence across every driver call.

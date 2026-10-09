@@ -4,6 +4,8 @@
 
 //! PIO I2S output with one permanently running DMA ring.
 
+use supren_no_panic::{no_panic, panic_unproven};
+
 use core::marker::PhantomData;
 use core::sync::atomic::{Ordering, compiler_fence};
 
@@ -34,6 +36,9 @@ pub struct PioI2sRing<'d, P: Instance, const S: usize> {
 }
 
 impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
+    #[panic_unproven(
+        reason = "Embassy PIO setup and clock divider assert program, pin and clock invariants"
+    )]
     pub fn new<D: ChannelInstance>(
         common: &mut Common<'d, P>,
         mut sm: StateMachine<'d, P, S>,
@@ -92,8 +97,16 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
 
     /// Start DMA from ring. Caller must keep ring allocated and exclusively
     /// owned by this DMA stream until `try_finish_stop` returns `true`.
-    pub unsafe fn start(&mut self, ring: *const u32, ring_len: usize) {
-        assert!(ring_len.is_power_of_two());
+    ///
+    /// # Safety
+    /// Ring must be initialized, aligned to its byte size, and remain exclusively
+    /// allocated to DMA until abort completes. WORDS must fit DMA ring-size bits.
+    #[no_panic]
+    pub unsafe fn start<const WORDS: usize>(&mut self, ring: *const [u32; WORDS]) {
+        const {
+            assert!(WORDS.is_power_of_two());
+            assert!(WORDS <= (1 << 15) / core::mem::size_of::<u32>());
+        }
         let regs = self.dma.regs();
         regs.read_addr().write_value(ring as u32);
         regs.write_addr().write_value(self.sm.tx_fifo_ptr() as u32);
@@ -107,7 +120,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             // RP2350 datasheet), which glitched the ring badly enough to
             // wedge the system after tens of seconds of playback.
             w.set_mode(pac::dma::vals::TransCountMode::ENDLESS);
-            w.set_count(ring_len as u32);
+            w.set_count(WORDS as u32);
         });
         regs.ctrl_trig().write(|w| {
             w.set_treq_sel(self.sm.tx_treq());
@@ -118,7 +131,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             // channel. Its reset value is zero, which would make DMA_CH5
             // trigger DMA_CH0 if this transfer completes.
             w.set_chain_to(self.dma_number);
-            w.set_ring_size((ring_len * 4).trailing_zeros() as u8);
+            w.set_ring_size((WORDS * 4).trailing_zeros() as u8);
             w.set_ring_sel(false);
             // Nothing awaits this channel's completion (no `Transfer` future),
             // so a per-block IRQ buys nothing but exposure to embassy's shared
@@ -132,6 +145,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         self.sm.set_enable(true);
     }
 
+    #[no_panic]
     pub fn read_position(&self, ring_base: usize, ring_len: usize) -> usize {
         compiler_fence(Ordering::Acquire);
         let address = self.dma.regs().read_addr().read() as usize;
@@ -168,6 +182,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
     ///   mid-instruction with a stale bit-shift counter and leftover FIFO
     ///   contents from the *previous* track. `clear_fifos` + `restart`
     ///   put it back in a clean state instead.
+    #[no_panic]
     pub fn begin_stop(&mut self) {
         self.sm.set_enable(false);
 
@@ -180,6 +195,7 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
     /// Must follow `begin_stop`. False leaves DMA ownership of the ring intact;
     /// yield before retrying. Never restart or clear the ring while waiting.
     #[must_use]
+    #[no_panic]
     pub fn try_finish_stop(&mut self) -> bool {
         if self.dma.regs().ctrl_trig().read().busy() {
             return false;

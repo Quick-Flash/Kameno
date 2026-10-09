@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use supren_no_panic::no_panic;
+
 use smart_leds::RGB8;
 
 #[allow(dead_code)]
@@ -21,6 +23,7 @@ pub enum LedColor {
 }
 
 impl LedColor {
+    #[no_panic]
     pub fn to_rgb8(self, brightness: u8) -> RGB8 {
         let (r, g, b) = match self {
             LedColor::Off => (0, 0, 0),

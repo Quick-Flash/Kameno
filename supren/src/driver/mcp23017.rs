@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+use supren_no_panic::{no_panic, panic_unproven};
+
 use embedded_hal_async::i2c::I2c;
 
 trait BitOps {
@@ -12,16 +14,18 @@ trait BitOps {
 }
 
 impl BitOps for u8 {
+    #[no_panic]
     fn set_bit(&mut self, bit: usize, value: bool) {
         if value {
-            *self |= 1 << bit;
+            *self |= 1u8.wrapping_shl(bit as u32);
         } else {
-            *self &= !(1 << bit);
+            *self &= !(1u8.wrapping_shl(bit as u32));
         }
     }
 
+    #[no_panic]
     fn get_bit(&self, bit: usize) -> bool {
-        (*self >> bit) & 1 == 1
+        self.wrapping_shr(bit as u32) & 1 == 1
     }
 }
 
@@ -61,25 +65,32 @@ where
     I2C: I2c<Error = E> + Unpin,
 {
     /// Creates an expander with specific address.
+    #[no_panic]
     pub fn new(i2c: I2C, address: u8) -> Self {
         Self { i2c, address }
     }
 
     /// Creates an expander with the default address (0x20).
+    #[no_panic]
     pub fn new_default(i2c: I2C) -> Self {
         Mcp23017::new(i2c, 0x20)
     }
 
+    #[no_panic]
     pub fn set_address(&mut self, address: u8) {
         self.address = address;
     }
 
     /// Consume driver and return the underlying I2C bus
+    #[no_panic]
     pub fn free(self) -> I2C {
         self.i2c
     }
 
     /// Write a single register
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn write_register(&mut self, reg: u8, val: u8) -> Result<(), E> {
         let buf = [reg, val];
         self.i2c.write(self.address, &buf).await
@@ -87,20 +98,30 @@ where
 
     /// Configure all pins as pulled-up inputs with change interrupts. Retry
     /// the entire sequence after an I2C failure; never accept partial setup.
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn initialize_inputs(
         &mut self,
         delay: &mut impl embedded_hal_async::delay::DelayNs,
     ) -> Result<(), E> {
-        for attempt in 0..10 {
+        let mut attempts = 10;
+        loop {
             let result = self.configure_inputs().await;
-            if result.is_ok() || attempt == 9 {
+            if result.is_ok() {
+                return result;
+            }
+            attempts -= 1;
+            if attempts == 0 {
                 return result;
             }
             delay.delay_ms(5).await;
         }
-        unreachable!()
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn configure_inputs(&mut self) -> Result<(), E> {
         self.configure_iocon(0x00).await?;
         self.set_direction(0xFFFF).await?;
@@ -115,6 +136,9 @@ where
     }
 
     /// Read a single register
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn read_register(&mut self, reg: u8) -> Result<u8, E> {
         let mut buf = [0u8];
         self.i2c.write_read(self.address, &[reg], &mut buf).await?;
@@ -122,6 +146,9 @@ where
     }
 
     /// Read both GPIOA and GPIOB and return as u16 (GPIOA = low byte, GPIOB = high byte)
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn read_gpio(&mut self) -> Result<u16, E> {
         let mut buf = [0u8; 2];
         // In BANK=0 layout consecutive registers GPIOA (0x12) then GPIOB (0x13)
@@ -132,12 +159,18 @@ where
     }
 
     /// Write both OLATA/OLATB (output latches) from a u16 (low=GPIOA)
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn write_gpio(&mut self, value: u16) -> Result<(), E> {
         let buf = [OLATA, (value & 0xFF) as u8, ((value >> 8) & 0xFF) as u8];
         self.i2c.write(self.address, &buf).await
     }
 
     /// Set direction for both ports (1 = input, 0 = output). supply 16-bit mask.
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn set_direction(&mut self, mask: u16) -> Result<(), E> {
         let a = (mask & 0xFF) as u8;
         let b = ((mask >> 8) & 0xFF) as u8;
@@ -148,6 +181,9 @@ where
     }
 
     /// Set direction for a single pin (pin 0..15). true=input, false=output
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn set_pin_direction(&mut self, pin: u8, input: bool) -> Result<(), E> {
         let (reg, bit) = if pin < 8 {
             (IODIRA, pin)
@@ -161,6 +197,9 @@ where
     }
 
     /// Read single pin level (true = high)
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn read_pin(&mut self, pin: u8) -> Result<bool, E> {
         let (reg, bit) = if pin < 8 {
             (GPIOA, pin)
@@ -172,6 +211,9 @@ where
     }
 
     /// Write a single pin (only affects OLAT register)
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn write_pin(&mut self, pin: u8, high: bool) -> Result<(), E> {
         let (reg, bit) = if pin < 8 {
             (OLATA, pin)
@@ -185,6 +227,9 @@ where
     }
 
     /// Enable/disable pull-ups for all pins using 16-bit mask (1=enable)
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn set_pullups(&mut self, mask: u16) -> Result<(), E> {
         let a = (mask & 0xFF) as u8;
         let b = ((mask >> 8) & 0xFF) as u8;
@@ -194,6 +239,9 @@ where
     }
 
     /// Read the interrupt flags (INTFA, INTFB) as u16 (low = A)
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn read_int_flags(&mut self) -> Result<u16, E> {
         let a = self.read_register(INTFA).await?;
         let b = self.read_register(INTFB).await?;
@@ -202,6 +250,9 @@ where
 
     /// Read the interrupt capture registers (INTCAPA, INTCAPB) as u16 (low = A)
     /// These capture the GPIO state at the time of interrupt
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn read_int_capture(&mut self) -> Result<u16, E> {
         let a = self.read_register(INTCAPA).await?;
         let b = self.read_register(INTCAPB).await?;
@@ -209,6 +260,9 @@ where
     }
 
     /// Convenience: configure IOCON register
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn configure_iocon(&mut self, value: u8) -> Result<(), E> {
         self.write_register(IOCON, value).await
     }

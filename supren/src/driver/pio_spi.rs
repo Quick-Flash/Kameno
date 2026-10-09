@@ -31,6 +31,8 @@
 //! 2. [`PioDisplay::new`] — call after the pool sweep, wrapping the configured SM
 //!    with the GPIO outputs and DMA channel.
 
+use supren_no_panic::{no_panic, panic_unproven};
+
 use embassy_rp::Peri;
 use embassy_rp::clocks::clk_sys_freq;
 use embassy_rp::dma;
@@ -39,7 +41,6 @@ use embassy_rp::pio::{
     Common, Config, Direction, FifoJoin, Instance, PioPin, ShiftDirection, StateMachine,
 };
 use embedded_hal_async::delay::DelayNs;
-use fixed::traits::ToFixed;
 use fixed::types::extra::U8;
 
 use crate::bus::AnyPioSm;
@@ -62,12 +63,14 @@ const CMD_PIXFMT: u8 = 0x3A;
 /// Load the PIO SPI program and configure a state machine for TX-only display
 /// SPI. Call this while `Common` is still alive (inside the PIO match arm that
 /// also builds the NeoPixel). The returned SM is already enabled and clocked.
-pub fn configure_sm<'d, PIO: Instance, const SM: usize>(
+#[panic_unproven(
+    reason = "Embassy PIO program allocation, pin layout and state-machine configuration assert hardware invariants"
+)]
+pub fn configure_sm<'d, PIO: Instance, const SM: usize, const SPI_FREQ: u32>(
     pio: &mut Common<'d, PIO>,
     sm: &mut StateMachine<'d, PIO, SM>,
     clk_pin: Peri<'d, impl PioPin>,
     mosi_pin: Peri<'d, impl PioPin>,
-    spi_freq: u32,
 ) {
     // Two instructions, 2 PIO cycles per bit:
     //   out pins, 1   side 0    ; shift out MSB, SCK low
@@ -94,7 +97,7 @@ pub fn configure_sm<'d, PIO: Instance, const SM: usize>(
     cfg.shift_out.threshold = 8; // autopull after 8 bits (byte-at-a-time)
 
     // clkdiv = sys_freq / (spi_freq * 2)  [2 PIO cycles per SPI bit]
-    cfg.clock_divider = calc_clkdiv(spi_freq);
+    cfg.clock_divider = calc_clkdiv::<SPI_FREQ>();
 
     sm.set_config(&cfg);
     sm.set_pins(Level::Low, &[&clk, &mosi]);
@@ -118,6 +121,7 @@ pub struct PioDisplay {
 impl PioDisplay {
     /// Wrap a pre-configured SM (from [`configure_sm`]) with the GPIO outputs
     /// and DMA channel to form a complete display driver.
+    #[no_panic]
     pub fn new(
         sm: AnyPioSm,
         dma_ch: dma::Channel<'static>,
@@ -140,6 +144,7 @@ impl PioDisplay {
     /// shifted out). Call between DC/CS transitions to ensure the previous
     /// data is fully on the wire.
     #[inline]
+    #[no_panic]
     fn wait_idle(&mut self) {
         while !self.sm.tx_empty() {}
         // Clear any prior stall flag, then wait for a fresh stall.
@@ -149,12 +154,14 @@ impl PioDisplay {
 
     /// Push a single byte into the TX FIFO, blocking if full.
     #[inline]
+    #[no_panic]
     fn push_byte(&mut self, b: u8) {
         let word = (b as u32) << 24;
         while !self.sm.tx_try_push(word) {}
     }
 
     /// Push several bytes into the TX FIFO, blocking per-byte if needed.
+    #[no_panic]
     fn push_bytes(&mut self, data: &[u8]) {
         for &b in data {
             self.push_byte(b);
@@ -164,6 +171,7 @@ impl PioDisplay {
     // ── Command / data protocol ─────────────────────────────────────────
 
     /// Send a DCS command byte + optional parameter bytes.
+    #[no_panic]
     fn send_command(&mut self, cmd: u8, params: &[u8]) {
         self.wait_idle();
         self.dc.set_low();
@@ -182,6 +190,7 @@ impl PioDisplay {
     /// After this call, one or more [`send_pixels`] calls stream pixel data
     /// into this window sequentially — the display auto-increments its write
     /// pointer, so no per-strip CASET/RASET overhead is needed.
+    #[no_panic]
     pub fn begin_window(&mut self, x: u16, y: u16, w: u16, h: u16) {
         let ex = x + w - 1;
         let ey = y + h - 1;
@@ -206,6 +215,9 @@ impl PioDisplay {
 
     /// DMA pixel data into the current RAMWR window. Call [`begin_window`]
     /// first; multiple `send_pixels` calls stream data sequentially.
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn send_pixels(&mut self, data: &[u8]) {
         self.sm.tx_dma_push(&mut self.dma_ch, data).await;
     }
@@ -213,6 +225,9 @@ impl PioDisplay {
     /// Send the CASET + RASET + RAMWR header, then DMA the pixel data.
     /// Convenience wrapper around [`begin_window`] + [`send_pixels`].
     #[allow(dead_code)]
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn show_raw_data(&mut self, x: u16, y: u16, w: u16, h: u16, data: &[u8]) {
         self.begin_window(x, y, w, h);
         self.send_pixels(data).await;
@@ -220,6 +235,7 @@ impl PioDisplay {
 
     /// Set the vertical scroll region (VSCRDEF).
     #[allow(dead_code)]
+    #[no_panic]
     pub fn set_vertical_scroll_region(&mut self, tfa: u16, bfa: u16) {
         let vsa = 320u16.saturating_sub(tfa).saturating_sub(bfa);
         self.send_command(
@@ -237,11 +253,15 @@ impl PioDisplay {
 
     /// Set the vertical scroll offset (VSCSAD).
     #[allow(dead_code)]
+    #[no_panic]
     pub fn set_vertical_scroll_offset(&mut self, offset: u16) {
         self.send_command(CMD_VSCSAD, &[(offset >> 8) as u8, offset as u8]);
     }
 
     /// Run the ST7789 display initialization sequence.
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     pub async fn init_display(&mut self, delay: &mut impl DelayNs) {
         // Hardware reset
         self.reset.set_high();
@@ -280,8 +300,11 @@ impl PioDisplay {
 
 /// Compute PIO clock divider for the desired SPI frequency.
 /// PIO program is 2 cycles per bit, so: spi_freq = sys_clk / (clkdiv × 2).
-fn calc_clkdiv(spi_freq: u32) -> fixed::FixedU32<U8> {
-    let sys: fixed::FixedU64<U8> = clk_sys_freq().to_fixed();
-    let target: fixed::FixedU64<U8> = (spi_freq as u64 * 2).to_fixed();
-    (sys / target).to_fixed()
+#[no_panic]
+fn calc_clkdiv<const SPI_FREQ: u32>() -> fixed::FixedU32<U8> {
+    // For any u32 system clock, this range makes the 24.8 result fit u32.
+    // Frequency is board configuration, so invalid values fail at compile time.
+    const { assert!(SPI_FREQ >= 128 && SPI_FREQ <= u32::MAX / 2) };
+    let bits = ((clk_sys_freq() as u64) << 8) / (SPI_FREQ as u64 * 2);
+    fixed::FixedU32::from_bits(bits as u32)
 }

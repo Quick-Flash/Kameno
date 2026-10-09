@@ -72,13 +72,27 @@ impl<'d> Channel<'d> {
     /// Get the channel register block.
     #[cfg(feature = "unstable-pac")]
     pub fn regs(&self) -> pac::dma::Channel {
-        pac::DMA.ch(self.number as _)
+        // Channel numbers come only from sealed ChannelInstance implementations.
+        // RP235x has channels 0..16; exposing those low bits to the PAC removes
+        // its redundant runtime bounds check without changing valid addresses.
+        #[cfg(feature = "_rp235x")]
+        let number = self.number & 0x0f;
+        #[cfg(feature = "rp2040")]
+        let number = self.number;
+        pac::DMA.ch(number as _)
     }
 
     /// Get the channel register block.
     #[cfg(not(feature = "unstable-pac"))]
     fn regs(&self) -> pac::dma::Channel {
-        pac::DMA.ch(self.number as _)
+        // Channel numbers come only from sealed ChannelInstance implementations.
+        // RP235x has channels 0..16; exposing those low bits to the PAC removes
+        // its redundant runtime bounds check without changing valid addresses.
+        #[cfg(feature = "_rp235x")]
+        let number = self.number & 0x0f;
+        #[cfg(feature = "rp2040")]
+        let number = self.number;
+        pac::DMA.ch(number as _)
     }
 
     /// Get next write address.

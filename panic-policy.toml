@@ -23,3 +23,4 @@
 "supren/src/protocol_handler.rs" = "checked"
 "supren/src/board_settings.rs" = "checked"
 "supren/crates/supren-core/src/settings.rs" = "checked"
+"supren/src/driver" = "checked"

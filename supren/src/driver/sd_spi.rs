@@ -11,6 +11,8 @@
 //! matters: vendor `sdspi` and instrument it; suspects are its per-call
 //! `with_timeout` (a fresh timer armed for every token/response wait) and
 //! per-byte transaction handling.
+use supren_no_panic::{no_panic, panic_unproven};
+
 use super::sd_init::{SD_SPI_FREQUENCY, SdBus};
 use embedded_hal_async::spi::{ErrorType, SpiBus};
 
@@ -30,6 +32,7 @@ pub struct SdSpiBus {
 }
 
 impl SdSpiBus {
+    #[no_panic]
     pub fn new(inner: SdBus) -> Self {
         Self {
             inner,
@@ -38,11 +41,15 @@ impl SdSpiBus {
         }
     }
 
+    #[no_panic]
     pub fn set_frequency(&mut self, frequency: u32) {
         self.inner.set_frequency(frequency);
         self.fast = frequency >= SD_SPI_FREQUENCY;
     }
 
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn use_fifo(&mut self, bytes: usize) -> bool {
         if !self.fast || bytes > 8 {
             self.small_calls = 0;
@@ -63,6 +70,9 @@ impl ErrorType for SdSpiBus {
 }
 
 impl SpiBus for SdSpiBus {
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn read(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
         if self.use_fifo(words.len()).await {
             self.inner.blocking_read(words)
@@ -70,6 +80,9 @@ impl SpiBus for SdSpiBus {
             self.inner.read(words).await
         }
     }
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn write(&mut self, words: &[u8]) -> Result<(), Self::Error> {
         // A write starts a new command; its response polls count from here.
         self.small_calls = 0;
@@ -79,6 +92,9 @@ impl SpiBus for SdSpiBus {
             self.inner.write(words).await
         }
     }
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn transfer(&mut self, read: &mut [u8], write: &[u8]) -> Result<(), Self::Error> {
         if self.use_fifo(read.len().max(write.len())).await {
             self.inner.blocking_transfer(read, write)
@@ -86,6 +102,9 @@ impl SpiBus for SdSpiBus {
             self.inner.transfer(read, write).await
         }
     }
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn transfer_in_place(&mut self, words: &mut [u8]) -> Result<(), Self::Error> {
         if self.use_fifo(words.len()).await {
             self.inner.blocking_transfer_in_place(words)
@@ -93,6 +112,9 @@ impl SpiBus for SdSpiBus {
             self.inner.transfer_in_place(words).await
         }
     }
+    #[panic_unproven(
+        reason = "async state machine; awaits hardware or timer futures outside driver proof"
+    )]
     async fn flush(&mut self) -> Result<(), Self::Error> {
         SpiBus::flush(&mut self.inner).await
     }

@@ -7,6 +7,8 @@
 //! (which uses the raw block device directly). Extracted verbatim from
 //! `audio_task` â€” no behavior change to the existing call site.
 
+use supren_no_panic::panic_unproven;
+
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio_programs::spi::Spi as PioSpi;
@@ -20,6 +22,7 @@ pub type SdCard = sdspi::SdSpi<SdDevice, Delay, aligned::A4>;
 
 pub const SD_SPI_FREQUENCY: u32 = 18_000_000;
 
+#[panic_unproven(reason = "diagnostic defmt logging reaches unproven encoder/channel internals")]
 pub fn log_sd_error(error: sdspi::Error) {
     match error {
         sdspi::Error::ChipSelect => defmt::error!("Audio BFF SD error: chip select"),
@@ -46,6 +49,9 @@ pub fn log_sd_error(error: sdspi::Error) {
 
 /// Negotiate the SD card up to its 18MHz operating clock. Returns the
 /// initialized card plus its reported size in bytes.
+#[panic_unproven(
+    reason = "async state machine; awaits hardware or timer futures outside driver proof"
+)]
 pub async fn init_sd_card(mut spi: SdBus, mut cs: Output<'static>) -> Result<(SdCard, u64), ()> {
     defmt::info!("Audio BFF initializing SD");
     if sdspi::sd_init(&mut spi, &mut cs).await.is_err() {

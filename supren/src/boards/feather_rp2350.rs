@@ -296,16 +296,14 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
     let spi0_mosi = t23.take();
     let rm2_dio = t7.take();
     let rm2_clk = t19.take();
-    let display_spi_freq = 60_000_000;
 
     macro_rules! configure_display_spi {
         ($common:expr, $sm:expr) => {{
-            pio_spi::configure_sm(
+            pio_spi::configure_sm::<_, _, 60_000_000>(
                 $common,
                 $sm,
                 spi0_clk.expect("SPI0 CLK"),
                 spi0_mosi.expect("SPI0 MOSI"),
-                display_spi_freq,
             );
         }};
     }
