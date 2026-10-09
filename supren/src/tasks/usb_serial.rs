@@ -448,7 +448,6 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
 ) -> Result<(), ()> {
     let mut app = SuprenApp;
     let mut subs = Subs::new();
-    let mut last_write_seq: Option<u8> = None;
 
     loop {
         use embassy_futures::select::{Either, select};
@@ -489,7 +488,6 @@ async fn protocol_loop<'d, D: embassy_usb::driver::Driver<'d>>(
                                             req,
                                             seq,
                                             &mut subs,
-                                            &mut last_write_seq,
                                         )
                                         .await
                                     } else {
@@ -643,7 +641,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
     request: supren_protocol::messages::Request,
     seq: u8,
     subs: &mut Subs,
-    last_write_seq: &mut Option<u8>,
 ) -> Result<(), ()> {
     use supren_protocol::messages::Request;
 
@@ -885,25 +882,6 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
 
         // ── Single request/response (generic) ────────────────────────────────
         other => {
-            let is_write = matches!(
-                other,
-                Request::Set { .. } | Request::SetMultiple { .. } | Request::Reset { .. }
-            );
-            if is_write {
-                if *last_write_seq == Some(seq) {
-                    let mut error = [0u8; ERROR_MAX_SIZE];
-                    let n = encode_error(ErrorCode::DuplicateRequest as u8, None, &mut error);
-                    return send_frame(
-                        transport,
-                        MessageType::Error,
-                        seq,
-                        &error[..n],
-                        &mut out_buf,
-                    )
-                    .await;
-                }
-                *last_write_seq = Some(seq);
-            }
             handle_single_request(transport, app, other, seq).await?;
         }
     }

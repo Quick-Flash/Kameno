@@ -2,17 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::io::Write;
 use std::time::{Duration, Instant};
-use supren_protocol::body::{Items, ValueBody};
+use supren_protocol::body::{DoneBody, Items, TaskStatBody, ValueBody, decode_body};
 
-use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, decode_frame, encode_frame};
+use super::protocol_io::{FrameReader, write_request};
+use super::settings::protocol::check_hello;
 use supren_protocol::messages::MessageType;
 
 use super::SERIAL_BAUD_RATE;
-
-const MSG_GET_TASK_STATS_REQ: u8 = 0xC0;
-const MSG_TASK_STAT_FRAME: u8 = 0xC1;
 
 // Must match protocol_handler.rs constants.
 const TELEMETRY_ID_UPTIME_MS: u16 = 0x8001;
@@ -53,147 +50,112 @@ pub fn poll_telemetry_once(port_name: &str) -> Option<DeviceTelemetry> {
         .timeout(Duration::from_millis(200))
         .open()
         .ok()?;
-    request_telemetry(&mut port)
+    let mut reader = FrameReader::new();
+    let mut seq = 0;
+    check_connection(&mut port, &mut reader, &mut seq)?;
+    request_telemetry(&mut port, &mut reader, &mut seq)
 }
 
-/// Send `GetAllTelemetryReq` on an already-open port and wait for the full
-/// response. Used by the telemetry panel background thread which keeps the port
-/// open between polls.
-pub fn request_telemetry(port: &mut Box<dyn serialport::SerialPort>) -> Option<DeviceTelemetry> {
-    let mut out = [0u8; MAX_FRAME_SIZE];
-    let frame = Frame::new(MessageType::GetAllTelemetryReq as u8, 0, &[]);
-    let n = encode_frame(frame, &mut out).ok()?;
-    port.write_all(&out[..n]).ok()?;
-    read_response(port)
+/// Enable the serial connection and validate Hello before polling telemetry.
+pub fn check_connection(
+    port: &mut Box<dyn serialport::SerialPort>,
+    reader: &mut FrameReader,
+    seq: &mut u8,
+) -> Option<()> {
+    port.write_data_terminal_ready(true).ok()?;
+    let request_seq = write_request(port, seq, MessageType::HelloReq, &[]).ok()?;
+    let frame = reader.read_matching(port, request_seq, Duration::from_millis(800), || false)?;
+    if frame.msg_type != MessageType::HelloResp as u8 {
+        return None;
+    }
+    check_hello(&frame.payload).ok()
 }
 
-fn read_response(port: &mut Box<dyn serialport::SerialPort>) -> Option<DeviceTelemetry> {
-    let mut cobs = CobsDecoder::new();
-    let mut buf = [0u8; 512];
+/// Poll one complete telemetry snapshot on an already-open, validated connection.
+pub fn request_telemetry(
+    port: &mut Box<dyn serialport::SerialPort>,
+    reader: &mut FrameReader,
+    seq: &mut u8,
+) -> Option<DeviceTelemetry> {
+    let request_seq = write_request(port, seq, MessageType::GetAllTelemetryReq, &[]).ok()?;
     let deadline = Instant::now() + Duration::from_millis(800);
     let mut data = DeviceTelemetry::default();
-
+    let mut count = 0;
     loop {
-        if Instant::now() > deadline {
-            return None;
-        }
-        match port.read(&mut buf) {
-            Ok(0) => return None,
-            Ok(n) => {
-                for &byte in &buf[..n] {
-                    if cobs.feed(byte).is_some() {
-                        if let Ok(frame) = decode_frame(cobs.buffer_mut()) {
-                            let msg_type = frame.msg_type;
-                            let payload = frame.payload.to_vec();
-                            cobs.clear();
-                            if msg_type == MessageType::GetAllDone as u8 {
-                                return Some(data);
-                            }
-                            if msg_type == MessageType::ValueChunk as u8 {
-                                parse_value_chunk(&payload, &mut data);
-                            }
-                        } else {
-                            cobs.clear();
-                        }
-                    }
-                }
+        let frame = reader.read_matching(
+            port,
+            request_seq,
+            deadline.saturating_duration_since(Instant::now()),
+            || false,
+        )?;
+        match MessageType::from_u8(frame.msg_type)? {
+            MessageType::ValueChunk => count += parse_value_chunk(&frame.payload, &mut data)?,
+            MessageType::GetAllDone => {
+                let done: DoneBody = decode_body(&frame.payload)?;
+                return (usize::from(done.total_count) == count).then_some(data);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return None,
-            Err(_) => return None,
+            _ => return None,
         }
     }
 }
 
-/// Send `GetTaskStatsReq` on an open port and collect per-task stat frames until `GetAllDone`.
-/// Returns an empty Vec on timeout or error (caller keeps last good snapshot).
-pub fn request_task_stats(port: &mut Box<dyn serialport::SerialPort>) -> Vec<TaskStat> {
-    let mut out = [0u8; MAX_FRAME_SIZE];
-    let n = match encode_frame(Frame::new(MSG_GET_TASK_STATS_REQ, 1, &[]), &mut out) {
-        Ok(n) => n,
-        Err(_) => return vec![],
-    };
-    if port.write_all(&out[..n]).is_err() {
-        return vec![];
-    }
-    read_task_stats_response(port)
+/// Collect complete task statistics; an invalid or incomplete stream keeps the previous snapshot.
+pub fn request_task_stats(
+    port: &mut Box<dyn serialport::SerialPort>,
+    reader: &mut FrameReader,
+    seq: &mut u8,
+) -> Vec<TaskStat> {
+    read_task_stats(port, reader, seq).unwrap_or_default()
 }
 
-fn read_task_stats_response(port: &mut Box<dyn serialport::SerialPort>) -> Vec<TaskStat> {
-    let mut cobs = CobsDecoder::new();
-    let mut buf = [0u8; 512];
+fn read_task_stats(
+    port: &mut Box<dyn serialport::SerialPort>,
+    reader: &mut FrameReader,
+    seq: &mut u8,
+) -> Option<Vec<TaskStat>> {
+    let request_seq = write_request(port, seq, MessageType::GetTaskStatsReq, &[]).ok()?;
     let deadline = Instant::now() + Duration::from_millis(800);
     let mut tasks = Vec::new();
-
     loop {
-        if Instant::now() > deadline {
-            return vec![];
-        }
-        match port.read(&mut buf) {
-            Ok(0) => return vec![],
-            Ok(n) => {
-                for &byte in &buf[..n] {
-                    if cobs.feed(byte).is_some() {
-                        if let Ok(frame) = decode_frame(cobs.buffer_mut()) {
-                            let msg_type = frame.msg_type;
-                            let payload = frame.payload.to_vec();
-                            cobs.clear();
-                            if msg_type == MessageType::GetAllDone as u8 {
-                                return tasks;
-                            }
-                            if msg_type == MSG_TASK_STAT_FRAME
-                                && let Some(stat) = parse_task_stat_frame(&payload)
-                            {
-                                tasks.push(stat);
-                            }
-                        } else {
-                            cobs.clear();
-                        }
-                    }
-                }
+        let frame = reader.read_matching(
+            port,
+            request_seq,
+            deadline.saturating_duration_since(Instant::now()),
+            || false,
+        )?;
+        match MessageType::from_u8(frame.msg_type)? {
+            MessageType::TaskStatFrame => tasks.push(parse_task_stat_frame(&frame.payload)?),
+            MessageType::GetAllDone => {
+                let done: DoneBody = decode_body(&frame.payload)?;
+                return (usize::from(done.total_count) == tasks.len()).then_some(tasks);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return vec![],
-            Err(_) => return vec![],
+            _ => return None,
         }
     }
 }
 
-// TaskStatFrame payload:
-// [index:1][core:1][cpu_x10:4LE][run_count:4LE][missed:4LE][max_late:4LE]
-// [max_poll:4LE][name_len:1][name:N]
+// Task CPU aggregates span cores; `core` is only the last-polled core.
 fn parse_task_stat_frame(payload: &[u8]) -> Option<TaskStat> {
-    if payload.len() < 23 {
-        return None;
-    }
-    // payload[0] is the task index; not stored since Vec order is the index.
-    // payload[1] retains last-polled core for wire compatibility. Task CPU
-    // is aggregate across every core, so UI must not present task ownership.
-    let cpu_x10 = u32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]);
-    let run_count = u32::from_le_bytes([payload[6], payload[7], payload[8], payload[9]]);
-    let missed_deadlines = u32::from_le_bytes([payload[10], payload[11], payload[12], payload[13]]);
-    let max_lateness_ticks =
-        u32::from_le_bytes([payload[14], payload[15], payload[16], payload[17]]);
-    let max_poll_ticks = u32::from_le_bytes([payload[18], payload[19], payload[20], payload[21]]);
-    let name_len = payload[22] as usize;
-    if payload.len() < 23 + name_len {
-        return None;
-    }
-    let name = String::from_utf8_lossy(&payload[23..23 + name_len]).into_owned();
+    let body: TaskStatBody = decode_body(payload)?;
     Some(TaskStat {
-        cpu_pct: cpu_x10 as f32 / 10.0,
-        run_count,
-        missed_deadlines,
-        max_lateness_ticks,
-        max_poll_ticks,
-        name,
+        cpu_pct: body.cpu_x10 as f32 / 10.0,
+        run_count: body.run_count,
+        missed_deadlines: body.missed_deadlines,
+        max_lateness_ticks: body.max_lateness_ticks,
+        max_poll_ticks: body.max_poll_ticks,
+        name: String::from_utf8_lossy(body.name).into_owned(),
     })
 }
 
 // ValueChunk payload: `ValueBody` items back to back (see `supren_protocol::body`).
-fn parse_value_chunk(payload: &[u8], data: &mut DeviceTelemetry) {
-    for item in Items::<ValueBody>::new(payload) {
+fn parse_value_chunk(payload: &[u8], data: &mut DeviceTelemetry) -> Option<usize> {
+    let mut items = Items::<ValueBody>::new(payload);
+    let mut count = 0;
+    for item in items.by_ref() {
+        count += 1;
         let id = item.id;
-        let Some(&[a, b, c, d]) = item.value.first_chunk::<4>() else {
-            continue;
+        let &[a, b, c, d] = item.value else {
+            return None;
         };
         let raw = u32::from_le_bytes([a, b, c, d]);
         match id {
@@ -210,4 +172,5 @@ fn parse_value_chunk(payload: &[u8], data: &mut DeviceTelemetry) {
             _ => {}
         }
     }
+    (!items.is_malformed()).then_some(count)
 }

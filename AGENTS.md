@@ -106,7 +106,7 @@ Flash storage uses the `sequential-storage` crate (key-value map in `PERSISTENT_
 
 ### USB Protocol
 
-Custom binary protocol over USB CDC serial: COBS-framed `[msg_type, seq, len, payload, crc16]`, with each payload the postcard encoding of a body struct from `supren-protocol/src/body.rs` that firmware and `supren-gui` share. See `docs/protocol-improvements.md` for the wire format, the message-to-body table, how to add a message, and what is still hand-encoded. `HelloResp` carries `PROTOCOL_VERSION`; bump it when framing or any body changes.
+Custom binary protocol over USB CDC serial: COBS-framed `[msg_type, seq, len, payload, crc16]`, with each payload the postcard encoding of a body struct from `supren-protocol/src/body.rs` that firmware and `supren-gui` share. See `docs/protocol-improvements.md` for the wire format, the message-to-body table, how to add a message, and host transport guarantees. `LogMessage` carries raw defmt bytes. `HelloResp` carries `PROTOCOL_VERSION`, currently kept at 1 by project decision; update firmware and GUI together.
 
 The USB task (`tasks/usb_serial.rs`) feeds bytes into `CobsDecoder`, decodes frames, and dispatches:
 - Single-response messages (Hello, Get, Set, Describe, Read) → `protocol_handler::handle_request`

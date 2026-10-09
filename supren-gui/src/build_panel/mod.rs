@@ -5,6 +5,7 @@
 mod build_options;
 pub mod files_panel;
 mod helpers;
+mod protocol_io;
 pub mod settings;
 mod spawn_task;
 mod task_tab;

@@ -15,3 +15,7 @@ supren-settings-macros = { path = "../supren-settings-macros" }
 
 [features]
 default = []
+alloc = ["serde/alloc"]
+
+[dev-dependencies]
+serde = { workspace = true, features = ["alloc"] }

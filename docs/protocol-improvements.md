@@ -1,9 +1,11 @@
-# Protocol: current design and remaining work
+# Protocol: current design and completed improvements
 
 Crate: `supren/crates/supren-protocol`. Host: `supren-gui`. Firmware dispatch:
 `supren/src/tasks/usb_serial.rs` and `supren/src/protocol_handler.rs`.
 
-Status: mostly migrated to shared postcard message bodies. The wire format may break freely
+Status: response-body migration and host transport fixes complete. Protocol version
+remains **1**, as requested. Structured payloads use shared postcard bodies; firmware encodes without allocation and GUI uses the same definitions.
+The wire format may break freely
 (firmware and `supren-gui` ship together and there are no other consumers), so changes land
 directly with no compatibility layer.
 
@@ -29,10 +31,12 @@ on the wire     = COBS(unencoded frame) 0x00
 
 A payload is the postcard encoding of one struct from `supren-protocol/src/body.rs`; the
 frame's `msg_type` says which. Firmware and host use the same types.
+`LogMessage` is the exception: its payload is raw defmt bytes, forwarded unchanged.
 
 | Message | Body |
 | --- | --- |
-| `HelloReq`, `GetSchemaReq`, `ListSubsReq`, `GetAll*Req`, `ResetAllReq`, `SyncReq`, `GetTaskStatsReq`, `Enter/ExitMassStorageReq` | empty |
+| `HelloReq`, `GetSchemaReq`, `SchemaDone`, `ListSubsReq`, `GetAll*Req`, `ResetAllReq`, `SyncReq`, `GetTaskStatsReq`, `Enter/ExitMassStorageReq` | empty |
+| `LogMessage` | raw defmt bytes (no postcard body) |
 | `HelloResp` | `HelloInfo { protocol_version, device_id, fw_version, schema_hash }` |
 | `DescribeReq`, `GetReq`, `ReadReq`, `UnsubReq`, `ResetReq`, `SetResp`, `ResetResp` | `IdBody { id }` |
 | `SetReq`, `GetResp`, `ReadResp`, `Event` | `ValueBody { id, value: &[u8] }` |
@@ -52,6 +56,12 @@ frame's `msg_type` says which. Firmware and host use the same types.
 | `FileDeleteReq`, `FileMkdirReq` | `PathBody { path }` |
 | `FileRenameReq` | `RenameBody { old_path, new_path }` |
 | `StartCalibrationReq` | `CalibrationBody { target }` |
+| `GroupInfo` | `GroupInfoBody { entity_group, name }` |
+| `EntityInfo`, `DescribeResp` | `EntityInfoBody { id, flags, entity_group, field_offset, constraints, name, variants }` |
+| enum choice in `EntityInfo` | `EnumVariantBody { value, name }` |
+| `FileEntry` | `FileEntryBody { index, is_dir, size, name }` |
+| `FileListDone` | `FileListDoneBody { total_returned, has_more, next_start_index }` |
+| `TaskStatFrame` | `TaskStatBody { index, core, cpu_x10, run_count, missed_deadlines, max_lateness_ticks, max_poll_ticks, name }` |
 
 List messages carry no count: each item is a whole body, one after another. Write them with
 `body::push_item` and read them with `body::Items` (check `is_malformed()` after the loop).
@@ -59,24 +69,28 @@ List messages carry no count: each item is a whole body, one after another. Writ
 copied into fixed arrays on the firmware (over-long ones are rejected) and into `Vec`s on
 the host.
 
-### Still hand-encoded
+### Schema metadata and allocation
 
-These responses still use the old fixed layouts in `codec.rs`, and `supren-gui` decodes them
-by hand (`decode_entity_info`, the group-name parsing in `settings/protocol.rs`,
-`decode_file_entry` and the file-list-done parsing in `files_panel/protocol.rs`,
-`parse_task_stat_frame` in `telemetry.rs`):
+`EntityInfoBody<'a, V>` uses a generic variant collection. Firmware serializes its
+existing `&[EnumVariant]` table directly; each variant uses `EnumVariantBody` with a
+borrowed byte name. GUI deserializes `Vec<EnumVariantBody<'a>>`, then converts the
+borrowed names into UI strings. The protocol crate's `alloc` feature enables serde's
+host collection support; firmware leaves it disabled.
 
-- `GroupInfo`: `[entity_group][name_len][name]`
-- `EntityInfo`: `[id:2][flags][entity_group][field_offset:2][constraints:16][name_len][name]`
-  then `[variant_count]([value][name_len][name])...`
-- `FileEntry`, `FileListDone`
-- `TaskStatFrame`
+Display limits remain 63 bytes for group/entity names, 32 variants, 31 bytes per
+variant name, 64 bytes per task name, and `FILE_NAME_MAX_LEN` per file name. Schema
+and Describe scratch buffers are capped at `MAX_PAYLOAD_SIZE`. A descriptor that
+does not fit returns `Error { code: BufferOverflow, id }`; it is never sent as an
+empty or partial body. The maximum theoretical descriptor encoding is larger than
+one frame, so adding enum variants requires checking that the actual descriptor fits.
 
 ### Version
 
-`HelloResp` carries `PROTOCOL_VERSION` (`messages.rs`). Bump it whenever framing or any
-body changes. Both GUI connect paths call `settings::protocol::check_hello` and refuse a device
-that reports a different version ("Firmware speaks protocol N, this app speaks M").
+`HelloResp` carries `PROTOCOL_VERSION` (`messages.rs`), which remains **1** by
+project decision. Settings, files, and telemetry check Hello before using responses
+and reject a different version. Firmware and GUI must be updated together: the
+version remains unchanged across this body migration, so it does not distinguish
+old and new version-1 layouts.
 
 ## Adding or changing a message
 
@@ -90,7 +104,7 @@ that reports a different version ("Firmware speaks protocol N, this app speaks M
    or `Items`.
 4. Add a round-trip test in `codec.rs` and, for anything the session engine answers, a
    loopback test.
-5. Bump `PROTOCOL_VERSION`.
+5. Keep `PROTOCOL_VERSION` at 1; update firmware and GUI together.
 6. Run `cargo xtask no-panic`: everything in `supren-protocol/src` must stay `#[no_panic]`,
    and every decoder must return `None`/`Err` on malformed input, never index.
 
@@ -103,32 +117,65 @@ that reports a different version ("Firmware speaks protocol N, this app speaks M
   (oversized values and paths, trailing bytes, 9-byte `SetMultiple` values, 17 items),
   worst-case chunk size, torn chunks, `Hello`.
 - `session.rs` `loopback` module: the real `handle_single_request` and `stream_all_settings`
-  against a mock device, with the frames decoded the way the GUI decodes them.
+  against a mock device, including schema/Describe shared bodies, oversized-schema
+  errors, and writes across sequence wrap, with frames decoded the way GUI decodes them.
+- `supren-core/tests/settings_tests.rs`: every core setting descriptor fits one schema frame.
+- `supren-core/tests/protocol_io.rs`: exercises the actual GUI transport source without
+  linking the GUI. Covers multiple frames in one read, byte-by-byte reads, serial
+  timeouts, wrong-sequence replies, logs, corrupt/overlong frames, cancellation,
+  queued-command preservation, failed partial writes, sequence wrap, and torn/oversized chunks.
 - `cargo xtask no-panic` proves the encoders and decoders, including postcard's serializer
   and deserializer as instantiated in the firmware.
 
-## Remaining work
+## Host transport and full values
 
-1. **Convert the hand-encoded responses** (`GroupInfo`, `EntityInfo`, `FileEntry`,
-   `FileListDone`, `TaskStatFrame`) to bodies and move the GUI's matching parsers onto them.
-   `EntityInfo` needs care: the variants list is a sequence of structs, which serde cannot
-   borrow, so give the body a type parameter for it (`&'static [EnumVariant]` to serialize on
-   the firmware, a `Vec` of owned variants to deserialize on the host). Keep the names as
-   `&[u8]`. After that `codec.rs` holds only thin wrappers and can be reduced further.
-2. **Write de-duplication.** `last_write_seq` is a single `Option<u8>`: it only catches an
-   immediate resend of the same sequence number. First decide which writes are not
-   idempotent (`Reset`, anything that toggles or increments) and list them next to
-   `Request` in `messages.rs`. A repeated `Set` to the same value is harmless and needs no
-   check. For the rest, keep a small ring of recent `(seq, response)` pairs so a retry gets
-   the same answer without re-applying, and widen `seq` to `u16` (or add a session nonce in
-   `Hello`) so wrap-around cannot collide. Look at how `supren-gui` retries first.
-3. **Limits.** Scalar values in `SetMultiple`, `ValueChunk` and `Event` are capped at 8
-   bytes; wider values are `Bytes` settings (up to 64) sent one at a time. Raise
-   `MAX_FRAME_SIZE` only when a feature needs it, and measure first: `dispatch_request`
-   already has a 13-16 KB frame (`docs/stack-budget.md`) and the frame buffers live on it.
-4. **The seven `async fn`s in `session.rs`** stay `panic_unproven` until the coroutine
-   resume-trap question in `panic-free-progress.md` is settled. Keep their bodies to awaiting
-   and forwarding.
+`supren-gui/src/build_panel/protocol_io.rs` shares one reader/writer implementation
+between settings, files, and telemetry. The reader retains unconsumed bytes when a
+serial read contains multiple frames, preserves partial frames across read timeouts,
+and only returns frames matching the outstanding request's sequence. Log frames
+are skipped. Telemetry increments its request sequence instead of repeatedly using
+0/1, and uses the same buffered reader for successive polls.
+
+Cancellation checks retain one pending command instead of discarding commands from
+`try_recv`. Write failures are reported and never trigger a mutation retry.
+Settings acknowledgements validate their entity id; malformed schemas, chunks,
+instance contexts, file entries, status replies, and completion bodies are rejected.
+File listings and telemetry check returned counts before accepting completion.
+
+Both active-settings and instance streams send full `Bytes` values as individual
+`GetResp` bodies under the request sequence; scalar values remain batched into
+`ValueChunk`. GUI consumes both kinds directly, so profile names are no longer cut
+to eight bytes and initial settings load no longer re-fetches byte fields.
+
+## Write semantics and sequence numbers
+
+GUI retries only opening the connection and the Hello handshake. Settings, file,
+calibration, and boot-mode mutations are each transmitted once; a timeout reports
+failure instead of automatically resending. Settings writes and resets can queue
+flash writes or select profiles; file operations, calibration and reboot commands
+also have side effects. After a lost response, inspect device state before issuing
+another mutation.
+
+`seq` remains an eight-bit response correlation value, not an idempotency key. It may
+wrap or be reused. Removed `last_write_seq`: comparing one sequence value could
+reject a legitimate write after intervening reads and wrap-around, and did not
+provide at-most-once execution or replay the original response. Each received frame
+now dispatches once. No retry ring, widened sequence, or session nonce is needed by
+the current host. Automatic mutation retries would require a separate design with
+request identity, a bounded replay window, and cached responses.
+
+## Limits and proof boundary
+
+- Scalar values in `SetMultiple`, `ValueChunk` and `Event` remain capped at 8 bytes;
+  wider `Bytes` settings (up to 64) are sent individually. Frame size stays 256 bytes.
+- Postcard varints require up to 3 bytes per `u16` and 5 per `u32`; file/task response
+  buffer constants include those maxima. Tests cover maximum integers, display
+  limits, short output buffers, every truncated prefix, and trailing input bytes.
+- Schema streaming and Describe use 248-byte buffers rather than the old 1,143-byte
+  descriptor scratch buffer. Instance streaming needs only `VALUE_RESP_MAX_SIZE`.
+- Seven `async fn`s in `session.rs` remain `panic_unproven` until the coroutine
+  resume-trap question in `panic-free-progress.md` is settled. Synchronous encoders
+  and decoders remain `#[no_panic]`; async proof debt is explicit.
 
 ## Decisions and open questions
 
@@ -140,3 +187,41 @@ that reports a different version ("Firmware speaks protocol N, this app speaks M
   is enough.
 - Is Bluetooth or UART a real near-term transport? If not, the CRC is insurance rather than
   need.
+
+## Completion audit
+
+| Original improvement | Result |
+| --- | --- |
+| Five remaining manual response bodies | Shared postcard bodies in firmware and GUI; no allocation in firmware |
+| Write sequence de-duplication | Removed invalid filter; current host never retries mutations |
+| Frame/value limits and stack use | Existing limits preserved; byte values streamed in full; schema scratch reduced |
+| Host response handling | Buffered reads, sequence matching, command preservation, and strict body validation |
+| Independent value lengths | Inlined synchronous validation replaces panic-producing slices; invalid request/application lengths return protocol errors |
+| Synchronous panic proof | Shipping and diagnostics ELF checks pass with zero failing proofs |
+| Async panic proof | Seven documented session functions remain deferred to coroutine-aware prover work |
+
+Known implementation gaps above are addressed. Async proof remains explicit debt,
+not a claim that every protocol future is proven. The seven session functions are
+`send_frame`, `Subs::send_events`, `stream_schema`, `stream_all_settings`,
+`flush_value_chunk`, `AppDispatch::set_instance`, and `handle_single_request`.
+They cannot be upgraded merely by changing annotations: compiler-generated
+resume-after-completion traps and panic-capable external futures remain in scope.
+
+`value_bytes` is an inlined `#[no_panic]` helper for lengths returned separately
+from fixed buffers. It replaces existing slicing bounds checks rather than adding
+a second validation pass. Oversized Get/Read/default-value callback lengths report
+`BufferOverflow`; oversized manually constructed Set/SetInstance lengths report
+`OutOfRange`. Invalid streaming lengths send one error and terminate the stream
+without sending a malformed value or success completion. Firmware allocation and
+protocol version are unchanged.
+
+Validation: `cargo xtask pre-commit` passes, including 67 protocol tests, eight GUI
+transport regression tests, full host tests, clean firmware build, both panic-proof
+profiles, GUI compilation, lint, unused-dependency, and license checks.
+
+Validation of length-error handling: `cargo xtask pre-commit` passes, including
+67 protocol tests and both firmware proof profiles. Release build reports
+2.01 MB flash and 260.93 KB RAM versus 2.02 MB / 260.80 KB before this change.
+Static RAM grows by approximately 0.13 KB; added async error paths can change
+future layout. No firmware allocation or second validation scan is added, but
+binary-wide zero-cost or unchanged RP2350 CPU cycles are not claimed.

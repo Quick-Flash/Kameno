@@ -2,13 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::io::Write as _;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use supren_protocol::body::{FileListBody, PathBody, RenameBody};
+use supren_protocol::body::{
+    FileEntryBody, FileListBody, FileListDoneBody, PathBody, RenameBody, decode_body,
+};
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
-use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, encode_frame};
 use supren_protocol::messages::MessageType;
 
 /// `path` as bytes, cut to what the firmware accepts.
@@ -18,8 +18,10 @@ fn clamp_path(path: &str) -> &[u8] {
 }
 
 use super::super::SERIAL_BAUD_RATE;
+use super::super::protocol_io::write_request;
 use super::super::settings::protocol::{
-    OwnedFrame, check_hello, encode_body_vec, error_code, read_next_proto_frame, status_ok,
+    CommandReceiver, FrameReader, OwnedFrame, check_hello, encode_body_vec, error_code,
+    read_next_proto_frame, status_ok,
 };
 use super::{FileEntryUi, FilesCmd, FilesMsg};
 
@@ -33,7 +35,6 @@ fn error_code_name(code: u8) -> &'static str {
         6 => "Not subscribable",
         7 => "Buffer overflow",
         8 => "Storage failed",
-        9 => "Duplicate request",
         10 => "Queue full",
         11 => "File not found",
         12 => "Disk full",
@@ -47,10 +48,10 @@ fn error_code_name(code: u8) -> &'static str {
 }
 
 enum ConnectOutcome {
-    // CobsDecoder is boxed purely to keep this enum small (it's a fixed
-    // ~260-byte inline buffer, dwarfing the other variants) — unboxed again
+    // FrameReader is boxed purely to keep this enum small (it's a fixed
+    // fixed serial buffer, dwarfing the other variants) — unboxed again
     // immediately at every destructuring site below.
-    Connected(Box<dyn serialport::SerialPort>, Box<CobsDecoder>),
+    Connected(Box<dyn serialport::SerialPort>, Box<FrameReader>),
     Failed(String),
     /// `cmd_tx` dropped (panel closed) while retrying — caller should exit
     /// quietly, nobody is listening for a message anymore.
@@ -63,17 +64,12 @@ enum ConnectOutcome {
 /// to reboot and re-enumerate — same retry-connect cycle as
 /// `run_settings_protocol`, kept in sync deliberately rather than shared,
 /// since it's the one piece that's genuinely per-connection-owner state.
-fn connect(
-    port_name: &str,
-    seq: &mut u8,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
-) -> ConnectOutcome {
+fn connect(port_name: &str, seq: &mut u8, rx: &mut CommandReceiver<FilesCmd>) -> ConnectOutcome {
     let mut last_err = "No response from device".to_string();
 
     for attempt in 0..6u8 {
         if attempt > 0 {
-            if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+            if rx.is_disconnected() {
                 return ConnectOutcome::PanelClosed;
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -105,31 +101,26 @@ fn connect(
         std::thread::sleep(Duration::from_millis(200));
         let _ = p.clear(serialport::ClearBuffer::Input);
 
-        {
-            let mut out = [0u8; MAX_FRAME_SIZE];
-            let frame = Frame::new(MessageType::HelloReq as u8, *seq, &[]);
-            if let Ok(n) = encode_frame(frame, &mut out)
-                && p.write_all(&out[..n]).is_err()
-            {
-                last_err = "Write error".to_string();
-                continue;
-            }
-            *seq = seq.wrapping_add(1);
+        if write_request(&mut p, seq, MessageType::HelloReq, &[]).is_err() {
+            last_err = "Write error".to_string();
+            continue;
         }
 
-        let mut cobs = CobsDecoder::new();
-        match read_next_proto_frame(&mut p, &mut cobs, buf, Duration::from_millis(700), rx) {
+        let mut reader = FrameReader::new();
+        match read_next_proto_frame(
+            &mut p,
+            &mut reader,
+            Duration::from_millis(700),
+            rx,
+            seq.wrapping_sub(1),
+        ) {
             Some(f) if f.msg_type == MessageType::HelloResp as u8 => {
                 match check_hello(&f.payload) {
-                    Ok(()) => return ConnectOutcome::Connected(p, Box::new(cobs)),
+                    Ok(()) => return ConnectOutcome::Connected(p, Box::new(reader)),
                     Err(message) => last_err = message,
                 }
             }
-            None => {
-                if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
-                    return ConnectOutcome::PanelClosed;
-                }
-            }
+            None if rx.is_disconnected() => return ConnectOutcome::PanelClosed,
             _ => {}
         }
     }
@@ -143,14 +134,13 @@ fn connect(
 fn reconnect_after_mode_switch(
     port_name: &str,
     seq: &mut u8,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
+    rx: &mut CommandReceiver<FilesCmd>,
 ) -> ConnectOutcome {
     std::thread::sleep(Duration::from_millis(1500));
     for _ in 0..8 {
-        match connect(port_name, seq, buf, rx) {
+        match connect(port_name, seq, rx) {
             ConnectOutcome::Failed(_) => {
-                if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+                if rx.is_disconnected() {
                     return ConnectOutcome::PanelClosed;
                 }
                 std::thread::sleep(Duration::from_millis(500));
@@ -166,10 +156,10 @@ pub fn run_files_protocol(
     tx: mpsc::Sender<FilesMsg>,
     rx: mpsc::Receiver<FilesCmd>,
 ) {
-    let mut buf = [0u8; 1024];
+    let mut rx = CommandReceiver::new(rx);
     let mut seq: u8 = 0;
 
-    let (mut port, mut cobs) = match connect(&port_name, &mut seq, &mut buf, &rx) {
+    let (mut port, mut reader) = match connect(&port_name, &mut seq, &mut rx) {
         ConnectOutcome::Connected(p, c) => (p, *c),
         ConnectOutcome::Failed(err) => {
             let _ = tx.send(FilesMsg::Error(err));
@@ -188,9 +178,8 @@ pub fn run_files_protocol(
             FilesCmd::Refresh => {
                 if let Some(next) = list_directory(
                     &mut port,
-                    &mut cobs,
-                    &mut buf,
-                    &rx,
+                    &mut reader,
+                    &mut rx,
                     &tx,
                     &mut seq,
                     &current_path,
@@ -204,9 +193,8 @@ pub fn run_files_protocol(
                 current_path = path;
                 if let Some(next) = list_directory(
                     &mut port,
-                    &mut cobs,
-                    &mut buf,
-                    &rx,
+                    &mut reader,
+                    &mut rx,
                     &tx,
                     &mut seq,
                     &current_path,
@@ -219,9 +207,8 @@ pub fn run_files_protocol(
             FilesCmd::LoadMore => {
                 if let Some(next) = list_directory(
                     &mut port,
-                    &mut cobs,
-                    &mut buf,
-                    &rx,
+                    &mut reader,
+                    &mut rx,
                     &tx,
                     &mut seq,
                     &current_path,
@@ -232,22 +219,27 @@ pub fn run_files_protocol(
                 }
             }
             FilesCmd::Delete(path) => {
-                delete_path(&mut port, &mut cobs, &mut buf, &rx, &tx, &mut seq, &path);
+                delete_path(&mut port, &mut reader, &mut rx, &tx, &mut seq, &path);
             }
             FilesCmd::Mkdir(path) => {
-                mkdir_path(&mut port, &mut cobs, &mut buf, &rx, &tx, &mut seq, &path);
+                mkdir_path(&mut port, &mut reader, &mut rx, &tx, &mut seq, &path);
             }
             FilesCmd::Rename { old_path, new_path } => {
                 rename_path(
-                    &mut port, &mut cobs, &mut buf, &rx, &tx, &mut seq, &old_path, &new_path,
+                    &mut port,
+                    &mut reader,
+                    &mut rx,
+                    &tx,
+                    &mut seq,
+                    &old_path,
+                    &new_path,
                 );
             }
             FilesCmd::EnterMassStorage => {
                 let sent = send_mass_storage_request(
                     &mut port,
-                    &mut cobs,
-                    &mut buf,
-                    &rx,
+                    &mut reader,
+                    &mut rx,
                     &tx,
                     &mut seq,
                     MessageType::EnterMassStorageReq,
@@ -256,10 +248,10 @@ pub fn run_files_protocol(
                 if !sent {
                     continue;
                 }
-                match reconnect_after_mode_switch(&port_name, &mut seq, &mut buf, &rx) {
+                match reconnect_after_mode_switch(&port_name, &mut seq, &mut rx) {
                     ConnectOutcome::Connected(p, c) => {
                         port = p;
-                        cobs = *c;
+                        reader = *c;
                         let _ = tx.send(FilesMsg::MassStorageEntered);
                     }
                     ConnectOutcome::Failed(err) => {
@@ -275,9 +267,8 @@ pub fn run_files_protocol(
             FilesCmd::ExitMassStorage => {
                 let sent = send_mass_storage_request(
                     &mut port,
-                    &mut cobs,
-                    &mut buf,
-                    &rx,
+                    &mut reader,
+                    &mut rx,
                     &tx,
                     &mut seq,
                     MessageType::ExitMassStorageReq,
@@ -286,10 +277,10 @@ pub fn run_files_protocol(
                 if !sent {
                     continue;
                 }
-                match reconnect_after_mode_switch(&port_name, &mut seq, &mut buf, &rx) {
+                match reconnect_after_mode_switch(&port_name, &mut seq, &mut rx) {
                     ConnectOutcome::Connected(p, c) => {
                         port = p;
-                        cobs = *c;
+                        reader = *c;
                         let _ = tx.send(FilesMsg::MassStorageExited);
                         let _ = tx.send(FilesMsg::Connected);
                     }
@@ -310,9 +301,8 @@ pub fn run_files_protocol(
 #[allow(clippy::too_many_arguments)]
 fn list_directory(
     port: &mut Box<dyn serialport::SerialPort>,
-    cobs: &mut CobsDecoder,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
+    reader: &mut FrameReader,
+    rx: &mut CommandReceiver<FilesCmd>,
     tx: &mpsc::Sender<FilesMsg>,
     seq: &mut u8,
     path: &str,
@@ -324,27 +314,40 @@ fn list_directory(
         start_index,
     })?;
 
-    send_frame(port, seq, MessageType::FileListReq, &payload);
+    if write_request(port, seq, MessageType::FileListReq, &payload).is_err() {
+        let _ = tx.send(FilesMsg::Error("Write error listing directory".to_string()));
+        return None;
+    }
 
     let mut entries: Vec<FileEntryUi> = Vec::new();
     loop {
-        let Some(f): Option<OwnedFrame> =
-            read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx)
-        else {
+        let Some(f): Option<OwnedFrame> = read_next_proto_frame(
+            port,
+            reader,
+            Duration::from_secs(5),
+            rx,
+            seq.wrapping_sub(1),
+        ) else {
             let _ = tx.send(FilesMsg::Error("No response from device".to_string()));
             return None;
         };
         if f.msg_type == MessageType::FileEntry as u8 {
-            if let Some(entry) = decode_file_entry(&f.payload) {
-                entries.push(entry);
-            }
+            let Some(entry) = decode_file_entry(&f.payload) else {
+                let _ = tx.send(FilesMsg::Error("Malformed directory entry".to_string()));
+                return None;
+            };
+            entries.push(entry);
         } else if f.msg_type == MessageType::FileListDone as u8 {
-            if f.payload.len() < 5 {
+            let Some(done) = decode_body::<FileListDoneBody>(&f.payload) else {
                 let _ = tx.send(FilesMsg::Error("Malformed list response".to_string()));
                 return None;
+            };
+            if usize::from(done.total_returned) != entries.len() {
+                let _ = tx.send(FilesMsg::Error("Incomplete directory listing".to_string()));
+                return None;
             }
-            let has_more = f.payload[2] != 0;
-            let next_start_index = u16::from_le_bytes([f.payload[3], f.payload[4]]);
+            let has_more = done.has_more;
+            let next_start_index = done.next_start_index;
             let _ = tx.send(FilesMsg::Entries {
                 entries,
                 has_more,
@@ -368,25 +371,19 @@ fn list_directory(
 }
 
 fn decode_file_entry(payload: &[u8]) -> Option<FileEntryUi> {
-    if payload.len() < 8 {
-        return None;
-    }
-    let is_dir = payload[2] != 0;
-    let size = u32::from_le_bytes([payload[3], payload[4], payload[5], payload[6]]);
-    let name_len = payload[7] as usize;
-    if payload.len() < 8 + name_len {
-        return None;
-    }
-    let name = String::from_utf8_lossy(&payload[8..8 + name_len]).into_owned();
-    Some(FileEntryUi { name, size, is_dir })
+    let body: FileEntryBody = decode_body(payload)?;
+    Some(FileEntryUi {
+        name: String::from_utf8_lossy(body.name).into_owned(),
+        size: body.size,
+        is_dir: body.is_dir,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn delete_path(
     port: &mut Box<dyn serialport::SerialPort>,
-    cobs: &mut CobsDecoder,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
+    reader: &mut FrameReader,
+    rx: &mut CommandReceiver<FilesCmd>,
     tx: &mpsc::Sender<FilesMsg>,
     seq: &mut u8,
     path: &str,
@@ -397,9 +394,18 @@ fn delete_path(
         return;
     };
 
-    send_frame(port, seq, MessageType::FileDeleteReq, &payload);
+    if write_request(port, seq, MessageType::FileDeleteReq, &payload).is_err() {
+        let _ = tx.send(FilesMsg::DeleteError("Write error deleting".to_string()));
+        return;
+    }
 
-    match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
+    match read_next_proto_frame(
+        port,
+        reader,
+        Duration::from_secs(5),
+        rx,
+        seq.wrapping_sub(1),
+    ) {
         Some(f) if f.msg_type == MessageType::FileDeleteResp as u8 && status_ok(&f.payload) => {
             let _ = tx.send(FilesMsg::DeleteDone(path.to_string()));
         }
@@ -416,29 +422,31 @@ fn delete_path(
     }
 }
 
-/// Sends the request and treats anything but an explicit `Error` response as
-/// success — the device self-resets right after acking, so a dropped
-/// connection (no response within the timeout) is the expected outcome, not
-/// a fault.
-/// Sends an Enter/ExitMassStorageReq. The device self-resets right after
-/// acking, so "no response within the timeout" is the *expected* outcome,
-/// not a fault — returns `true` in that case (and on an ack) to tell the
-/// caller to proceed to `reconnect_after_mode_switch`. Only an explicit
-/// `Error` response (already reported via `MassStorageError`) returns
-/// `false`, meaning the device stayed put and there's nothing to reconnect to.
+/// Validate an Enter/ExitMassStorage acknowledgement when received. A lost reply
+/// may mean the device already rebooted, so reconnect without resending the mutation.
 #[allow(clippy::too_many_arguments)]
 fn send_mass_storage_request(
     port: &mut Box<dyn serialport::SerialPort>,
-    cobs: &mut CobsDecoder,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
+    reader: &mut FrameReader,
+    rx: &mut CommandReceiver<FilesCmd>,
     tx: &mpsc::Sender<FilesMsg>,
     seq: &mut u8,
     msg_type: MessageType,
     action: &str,
 ) -> bool {
-    send_frame(port, seq, msg_type, &[]);
-    match read_next_proto_frame(port, cobs, buf, Duration::from_secs(3), rx) {
+    if write_request(port, seq, msg_type, &[]).is_err() {
+        let _ = tx.send(FilesMsg::MassStorageError(format!(
+            "Write error trying to {action}"
+        )));
+        return false;
+    }
+    match read_next_proto_frame(
+        port,
+        reader,
+        Duration::from_secs(3),
+        rx,
+        seq.wrapping_sub(1),
+    ) {
         Some(f) if f.msg_type == MessageType::Error as u8 => {
             let code = error_code(&f.payload);
             let _ = tx.send(FilesMsg::MassStorageError(format!(
@@ -448,16 +456,30 @@ fn send_mass_storage_request(
             )));
             false
         }
-        _ => true,
+        Some(f) => {
+            let expected = if msg_type == MessageType::EnterMassStorageReq {
+                MessageType::EnterMassStorageResp
+            } else {
+                MessageType::ExitMassStorageResp
+            };
+            if f.msg_type == expected as u8 && status_ok(&f.payload) {
+                true
+            } else {
+                let _ = tx.send(FilesMsg::MassStorageError(format!(
+                    "Invalid response trying to {action}"
+                )));
+                false
+            }
+        }
+        None => true,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn mkdir_path(
     port: &mut Box<dyn serialport::SerialPort>,
-    cobs: &mut CobsDecoder,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
+    reader: &mut FrameReader,
+    rx: &mut CommandReceiver<FilesCmd>,
     tx: &mpsc::Sender<FilesMsg>,
     seq: &mut u8,
     path: &str,
@@ -468,9 +490,20 @@ fn mkdir_path(
         return;
     };
 
-    send_frame(port, seq, MessageType::FileMkdirReq, &payload);
+    if write_request(port, seq, MessageType::FileMkdirReq, &payload).is_err() {
+        let _ = tx.send(FilesMsg::MkdirError(
+            "Write error creating folder".to_string(),
+        ));
+        return;
+    }
 
-    match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
+    match read_next_proto_frame(
+        port,
+        reader,
+        Duration::from_secs(5),
+        rx,
+        seq.wrapping_sub(1),
+    ) {
         Some(f) if f.msg_type == MessageType::FileMkdirResp as u8 && status_ok(&f.payload) => {
             let _ = tx.send(FilesMsg::MkdirDone(path.to_string()));
         }
@@ -492,9 +525,8 @@ fn mkdir_path(
 #[allow(clippy::too_many_arguments)]
 fn rename_path(
     port: &mut Box<dyn serialport::SerialPort>,
-    cobs: &mut CobsDecoder,
-    buf: &mut [u8],
-    rx: &mpsc::Receiver<FilesCmd>,
+    reader: &mut FrameReader,
+    rx: &mut CommandReceiver<FilesCmd>,
     tx: &mpsc::Sender<FilesMsg>,
     seq: &mut u8,
     old_path: &str,
@@ -507,9 +539,18 @@ fn rename_path(
         return;
     };
 
-    send_frame(port, seq, MessageType::FileRenameReq, &payload);
+    if write_request(port, seq, MessageType::FileRenameReq, &payload).is_err() {
+        let _ = tx.send(FilesMsg::RenameError("Write error renaming".to_string()));
+        return;
+    }
 
-    match read_next_proto_frame(port, cobs, buf, Duration::from_secs(5), rx) {
+    match read_next_proto_frame(
+        port,
+        reader,
+        Duration::from_secs(5),
+        rx,
+        seq.wrapping_sub(1),
+    ) {
         Some(f) if f.msg_type == MessageType::FileRenameResp as u8 && status_ok(&f.payload) => {
             let _ = tx.send(FilesMsg::RenameDone(new_path.to_string()));
         }
@@ -524,18 +565,4 @@ fn rename_path(
             let _ = tx.send(FilesMsg::RenameError("No response renaming".to_string()));
         }
     }
-}
-
-fn send_frame(
-    port: &mut Box<dyn serialport::SerialPort>,
-    seq: &mut u8,
-    msg_type: MessageType,
-    payload: &[u8],
-) {
-    let mut out = [0u8; MAX_FRAME_SIZE];
-    let frame = Frame::new(msg_type as u8, *seq, payload);
-    if let Ok(n) = encode_frame(frame, &mut out) {
-        let _ = port.write_all(&out[..n]);
-    }
-    *seq = seq.wrapping_add(1);
 }

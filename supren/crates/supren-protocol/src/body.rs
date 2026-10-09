@@ -202,3 +202,76 @@ pub struct InstanceContextBody {
     pub entity_group: u8,
     pub instance_idx: u8,
 }
+
+/// `GroupInfo`: display name for one entity group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupInfoBody<'a> {
+    pub entity_group: u8,
+    #[serde(borrow)]
+    pub name: &'a [u8],
+}
+
+/// One enum choice in an `EntityInfo` body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnumVariantBody<'a> {
+    pub value: u8,
+    #[serde(borrow)]
+    pub name: &'a [u8],
+}
+
+// Serialize static descriptors directly, without building a second variant table.
+impl Serialize for crate::entity::EnumVariant {
+    #[no_panic]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let bytes = self.name.as_bytes();
+        EnumVariantBody {
+            value: self.value,
+            name: bytes.get(..31).unwrap_or(bytes),
+        }
+        .serialize(serializer)
+    }
+}
+
+/// Firmware serializes `V = &[EnumVariant]`; host decodes `Vec<EnumVariantBody>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntityInfoBody<'a, V> {
+    pub id: u16,
+    pub flags: u8,
+    pub entity_group: u8,
+    pub field_offset: u16,
+    pub constraints: [u8; 16],
+    #[serde(borrow)]
+    pub name: &'a [u8],
+    pub variants: V,
+}
+
+/// `FileEntry`: one row of a paginated directory listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntryBody<'a> {
+    pub index: u16,
+    pub is_dir: bool,
+    pub size: u32,
+    #[serde(borrow)]
+    pub name: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileListDoneBody {
+    pub total_returned: u16,
+    pub has_more: bool,
+    pub next_start_index: u16,
+}
+
+/// `TaskStatFrame`: CPU aggregates for one task over the reporting window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStatBody<'a> {
+    pub index: u8,
+    pub core: u8,
+    pub cpu_x10: u32,
+    pub run_count: u32,
+    pub missed_deadlines: u32,
+    pub max_lateness_ticks: u32,
+    pub max_poll_ticks: u32,
+    #[serde(borrow)]
+    pub name: &'a [u8],
+}

@@ -489,3 +489,29 @@ The wire format moved to postcard message bodies (`supren-protocol/src/body.rs`)
   parsed.
 - The number of `panic_unproven` functions is unchanged at 23 (the 16 older async functions
   plus 7 in `session.rs`).
+
+
+### Protocol callback and request lengths (2026-10-08)
+
+Found real bounds-panic paths inside the unproven async session code: public
+`Request` values carry an independently supplied length, as do `AppDispatch::get`
+and `get_default`. An oversized length reached `&buffer[..len]` in Get, Read,
+Set, SetInstance, Reset, and byte-value streaming.
+
+Replaced those slices with the shared inlined `#[no_panic]` `value_bytes` helper.
+The successful path keeps the slice bounds check; failure produces a protocol
+error instead of a trap. Application lengths report `BufferOverflow`, request
+lengths `OutOfRange`. Streaming emits an error before returning failure, without
+a malformed value or a success terminator. No allocation or second scan added.
+
+Tests exercise lengths 65 and `usize::MAX`, manually constructed requests,
+invalid application/default callbacks, stream failure, and empty/full buffers.
+Seven async session markers remain honest debt: generated resume traps and
+external transport/storage futures are still outside the synchronous proof.
+
+Validation of length-error handling: `cargo xtask pre-commit` passes, including
+67 protocol tests and both firmware proof profiles. Release build reports
+2.01 MB flash and 260.93 KB RAM versus 2.02 MB / 260.80 KB before this change.
+Static RAM grows by approximately 0.13 KB; added async error paths can change
+future layout. No firmware allocation or second validation scan is added, but
+binary-wide zero-cost or unchanged RP2350 CPU cycles are not claimed.

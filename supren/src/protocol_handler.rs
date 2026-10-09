@@ -15,8 +15,8 @@ use supren_no_panic::{no_panic, panic_unproven};
 use supren_protocol::{
     SettingDescriptor,
     codec::{
-        TASK_STAT_FRAME_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, encode_get_all_done,
-        encode_instance_context, encode_task_stat_frame, encode_value_chunk,
+        TASK_STAT_FRAME_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, VALUE_RESP_MAX_SIZE, encode_get_all_done,
+        encode_instance_context, encode_task_stat_frame, encode_value_chunk, encode_value_resp,
     },
     entity::{DataType, MAX_BYTES_LEN},
     frame::MAX_FRAME_SIZE,
@@ -174,7 +174,7 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
         })
         .fold(0u32, u32::saturating_add);
 
-    let mut payload_buf = [0u8; 4];
+    let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     for &group in groups {
@@ -199,9 +199,26 @@ pub async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -
                     continue;
                 }
                 if let Some(value) = dispatch_get(desc.id, &temp_cache) {
-                    let mut val_bytes = [0u8; 8];
+                    let mut val_bytes = [0u8; MAX_BYTES_LEN];
                     let val_len = value.to_bytes(&mut val_bytes);
-                    chunk.push(desc.id, val_bytes.get(..val_len).unwrap_or_default());
+                    let bytes = val_bytes.get(..val_len).unwrap_or_default();
+                    if desc.data_type() == DataType::Bytes {
+                        if !chunk.is_empty() {
+                            flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
+                            chunk.clear();
+                        }
+                        let n = encode_value_resp(desc.id, bytes, &mut payload_buf);
+                        send_frame(
+                            transport,
+                            supren_protocol::messages::MessageType::GetResp,
+                            seq,
+                            &payload_buf[..n],
+                            &mut out_buf,
+                        )
+                        .await?;
+                        continue;
+                    }
+                    chunk.push(desc.id, bytes);
                     if chunk.is_full() {
                         flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
                         chunk.clear();

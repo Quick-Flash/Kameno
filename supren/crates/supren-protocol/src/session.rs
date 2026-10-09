@@ -12,13 +12,13 @@
 
 use crate::{
     codec::{
-        ENTITY_INFO_MAX_SIZE, ERROR_MAX_SIZE, EVENT_MAX_SIZE, HELLO_MAX_SIZE,
-        VALUE_CHUNK_MAX_ITEMS, VALUE_CHUNK_MAX_SIZE, VALUE_RESP_MAX_SIZE, encode_entity_info,
-        encode_error, encode_event, encode_get_all_done, encode_group_info, encode_hello_resp,
-        encode_set_multiple_resp, encode_set_resp, encode_value_chunk, encode_value_resp,
+        ERROR_MAX_SIZE, EVENT_MAX_SIZE, HELLO_MAX_SIZE, VALUE_CHUNK_MAX_ITEMS,
+        VALUE_CHUNK_MAX_SIZE, VALUE_RESP_MAX_SIZE, encode_entity_info, encode_error, encode_event,
+        encode_get_all_done, encode_group_info, encode_hello_resp, encode_set_multiple_resp,
+        encode_set_resp, encode_value_chunk, encode_value_resp,
     },
     entity::{DataType, MAX_BYTES_LEN, SettingDescriptor},
-    frame::{Frame, MAX_FRAME_SIZE, encode_frame},
+    frame::{Frame, MAX_FRAME_SIZE, MAX_PAYLOAD_SIZE, encode_frame},
     messages::{ErrorCode, HelloInfo, MessageType, PROTOCOL_VERSION, Request},
 };
 use supren_no_panic::{no_panic, panic_unproven};
@@ -201,7 +201,7 @@ pub async fn stream_schema<T: FrameTransport>(
     descriptors: &[SettingDescriptor],
     seq: u8,
 ) -> Result<(), ()> {
-    let mut payload_buf = [0u8; ENTITY_INFO_MAX_SIZE];
+    let mut payload_buf = [0u8; MAX_PAYLOAD_SIZE];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     for (name, entity_group) in group_names {
@@ -217,6 +217,19 @@ pub async fn stream_schema<T: FrameTransport>(
     }
     for desc in descriptors {
         let n = encode_entity_info(desc, &mut payload_buf);
+        if n == 0 {
+            let mut error = [0u8; ERROR_MAX_SIZE];
+            let n = encode_error(ErrorCode::BufferOverflow as u8, Some(desc.id), &mut error);
+            send_frame(
+                transport,
+                MessageType::Error,
+                seq,
+                &error[..n],
+                &mut out_buf,
+            )
+            .await?;
+            return Err(());
+        }
         send_frame(
             transport,
             MessageType::EntityInfo,
@@ -311,7 +324,7 @@ pub async fn stream_all_settings<T: FrameTransport>(
 ) -> Result<(), ()> {
     let total = descriptors.len() as u16;
     let mut chunk = PendingChunk::new();
-    let mut payload_buf = [0u8; ENTITY_INFO_MAX_SIZE]; // large enough for encode_value_resp too
+    let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
     let mut out_buf = [0u8; MAX_FRAME_SIZE];
 
     for desc in descriptors {
@@ -320,13 +333,27 @@ pub async fn stream_all_settings<T: FrameTransport>(
             continue;
         };
 
+        let Some(bytes) = value_bytes(&val_buf, val_len) else {
+            let mut error = [0u8; ERROR_MAX_SIZE];
+            let n = encode_error(ErrorCode::BufferOverflow as u8, Some(desc.id), &mut error);
+            send_frame(
+                transport,
+                MessageType::Error,
+                seq,
+                &error[..n],
+                &mut out_buf,
+            )
+            .await?;
+            return Err(());
+        };
+
         if desc.data_type() == DataType::Bytes {
             // Bytes values may exceed 8 bytes; send individually in full.
             if !chunk.is_empty() {
                 flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
                 chunk.clear();
             }
-            let n = encode_value_resp(desc.id, &val_buf[..val_len], &mut payload_buf);
+            let n = encode_value_resp(desc.id, bytes, &mut payload_buf);
             send_frame(
                 transport,
                 MessageType::GetResp,
@@ -336,7 +363,7 @@ pub async fn stream_all_settings<T: FrameTransport>(
             )
             .await?;
         } else {
-            chunk.push(desc.id, val_buf.get(..val_len).unwrap_or_default());
+            chunk.push(desc.id, bytes);
             if chunk.is_full() {
                 flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
                 chunk.clear();
@@ -456,6 +483,14 @@ pub trait AppDispatch {
     }
 }
 
+/// Application callbacks and public Requests can supply lengths independently of buffers.
+/// Keep the slice's existing bounds check, returning an error instead of panicking.
+#[inline]
+#[no_panic]
+fn value_bytes(value: &[u8; MAX_BYTES_LEN], len: usize) -> Option<&[u8]> {
+    value.get(..len)
+}
+
 // ── Write validation helpers ──────────────────────────────────────────────────
 
 /// Find a descriptor and verify it is writable (exists + not read-only).
@@ -545,8 +580,11 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
             let Some(desc) = app.descriptors().iter().find(|d| d.id == id) else {
                 err!(ErrorCode::InvalidEntity, Some(id));
             };
-            let mut payload_buf = [0u8; ENTITY_INFO_MAX_SIZE];
+            let mut payload_buf = [0u8; MAX_PAYLOAD_SIZE];
             let n = encode_entity_info(desc, &mut payload_buf);
+            if n == 0 {
+                err!(ErrorCode::BufferOverflow, Some(id));
+            }
             send_frame(
                 transport,
                 MessageType::DescribeResp,
@@ -563,7 +601,10 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
                 err!(ErrorCode::InvalidEntity, Some(id));
             };
             let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
-            let n = encode_value_resp(id, &val_buf[..val_len], &mut payload_buf);
+            let Some(bytes) = value_bytes(&val_buf, val_len) else {
+                err!(ErrorCode::BufferOverflow, Some(id));
+            };
+            let n = encode_value_resp(id, bytes, &mut payload_buf);
             send_frame(
                 transport,
                 MessageType::GetResp,
@@ -580,7 +621,10 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
                 err!(ErrorCode::InvalidEntity, Some(id));
             };
             let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
-            let n = encode_value_resp(id, &val_buf[..val_len], &mut payload_buf);
+            let Some(bytes) = value_bytes(&val_buf, val_len) else {
+                err!(ErrorCode::BufferOverflow, Some(id));
+            };
+            let n = encode_value_resp(id, bytes, &mut payload_buf);
             send_frame(
                 transport,
                 MessageType::ReadResp,
@@ -592,7 +636,9 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::Set { id, value, len } => {
-            let bytes = &value[..len];
+            let Some(bytes) = value_bytes(&value, len) else {
+                err!(ErrorCode::OutOfRange, Some(id));
+            };
             if let Err(code) = validate_write(app.descriptors(), id, bytes) {
                 err!(code, Some(id));
             }
@@ -619,7 +665,9 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
             value,
             len,
         } => {
-            let bytes = &value[..len];
+            let Some(bytes) = value_bytes(&value, len) else {
+                err!(ErrorCode::OutOfRange, Some(id));
+            };
             let desc = match validate_write(app.descriptors(), id, bytes) {
                 Ok(d) => d,
                 Err(code) => err!(code, Some(id)),
@@ -652,7 +700,10 @@ pub async fn handle_single_request<T: FrameTransport, A: AppDispatch>(
             let Some(default_len) = app.get_default(id, &mut val_buf) else {
                 err!(ErrorCode::InvalidEntity, Some(id));
             };
-            match app.set(id, &val_buf[..default_len]).await {
+            let Some(bytes) = value_bytes(&val_buf, default_len) else {
+                err!(ErrorCode::BufferOverflow, Some(id));
+            };
+            match app.set(id, bytes).await {
                 Ok(()) => {
                     let mut payload = [0u8; 4];
                     let n = encode_set_resp(id, &mut payload);
@@ -751,12 +802,17 @@ mod loopback {
                     buf[..2].copy_from_slice(&self.wide.to_le_bytes());
                     Some(2)
                 }
+                777 => Some(usize::MAX),
                 _ => None,
             }
         }
         fn get_default(&self, id: u16, buf: &mut [u8; MAX_BYTES_LEN]) -> Option<usize> {
             buf[0] = 0;
-            (id == 1).then_some(1)
+            match id {
+                1 => Some(1),
+                300 => Some(usize::MAX),
+                _ => None,
+            }
         }
         async fn set(&mut self, id: u16, bytes: &[u8]) -> Result<(), ErrorCode> {
             match (id, bytes) {
@@ -952,6 +1008,143 @@ mod loopback {
     }
 
     #[test]
+    fn streaming_bytes_preserves_full_value_and_scalar_order() {
+        let descriptors = [
+            DESCRIPTORS[0],
+            SettingDescriptor {
+                id: 2,
+                name: "profile_name",
+                entity_group: 0,
+                flags: (DataType::Bytes as u8) << 4,
+                field_offset: 0,
+                constraints: [0; 16],
+                enum_variants: None,
+            },
+            DESCRIPTORS[1],
+        ];
+        let name = [b'x'; MAX_BYTES_LEN];
+        let mut wire = Wire::default();
+        block_on(stream_all_settings(
+            &mut wire,
+            &descriptors,
+            |id, buf| {
+                if id == 2 {
+                    buf.copy_from_slice(&name);
+                    Some(name.len())
+                } else {
+                    buf[0] = 7;
+                    Some(1)
+                }
+            },
+            8,
+        ))
+        .unwrap();
+        assert_eq!(
+            wire.0
+                .iter()
+                .map(|(kind, seq, _)| (*kind, *seq))
+                .collect::<Vec<_>>(),
+            [
+                (MessageType::ValueChunk as u8, 8),
+                (MessageType::GetResp as u8, 8),
+                (MessageType::ValueChunk as u8, 8),
+                (MessageType::GetAllDone as u8, 8),
+            ]
+        );
+        assert_eq!(
+            decode_body::<ValueBody>(&wire.0[1].2),
+            Some(ValueBody {
+                id: 2,
+                value: &name
+            })
+        );
+    }
+
+    #[test]
+    fn invalid_application_lengths_return_errors_without_panicking() {
+        let mut device = Device { small: 7, wide: 8 };
+        for request in [
+            Request::Get { id: 777 },
+            Request::Read { id: 777 },
+            Request::Reset { id: 300 },
+        ] {
+            let mut wire = Wire::default();
+            block_on(handle_single_request(&mut wire, &mut device, request, 6)).unwrap();
+            assert_eq!(wire.0.len(), 1);
+            assert_eq!(wire.0[0].0, MessageType::Error as u8);
+            assert_eq!(
+                decode_body::<ErrorBody>(&wire.0[0].2).unwrap().code,
+                ErrorCode::BufferOverflow as u8
+            );
+        }
+        assert_eq!((device.small, device.wide), (7, 8));
+    }
+
+    #[test]
+    fn manually_constructed_requests_reject_invalid_value_lengths() {
+        let mut device = Device { small: 7, wide: 8 };
+        for len in [MAX_BYTES_LEN + 1, usize::MAX] {
+            for request in [
+                Request::Set {
+                    id: 1,
+                    value: [0; MAX_BYTES_LEN],
+                    len,
+                },
+                Request::SetInstance {
+                    instance_idx: 0,
+                    id: 1,
+                    value: [0; MAX_BYTES_LEN],
+                    len,
+                },
+            ] {
+                let mut wire = Wire::default();
+                block_on(handle_single_request(&mut wire, &mut device, request, 6)).unwrap();
+                assert_eq!(
+                    decode_body::<ErrorBody>(&wire.0[0].2),
+                    Some(ErrorBody {
+                        code: ErrorCode::OutOfRange as u8,
+                        id: Some(1),
+                    })
+                );
+            }
+        }
+        assert_eq!((device.small, device.wide), (7, 8));
+    }
+
+    #[test]
+    fn stream_rejects_oversized_callback_length_before_sending_value() {
+        for len in [MAX_BYTES_LEN + 1, usize::MAX] {
+            let mut wire = Wire::default();
+            assert!(
+                block_on(stream_all_settings(
+                    &mut wire,
+                    &DESCRIPTORS,
+                    |_, _| Some(len),
+                    6
+                ))
+                .is_err()
+            );
+            assert_eq!(wire.0.len(), 1);
+            assert_eq!(wire.0[0].0, MessageType::Error as u8);
+            assert_eq!(
+                decode_body::<ErrorBody>(&wire.0[0].2),
+                Some(ErrorBody {
+                    code: ErrorCode::BufferOverflow as u8,
+                    id: Some(1),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn value_lengths_accept_empty_and_full_buffers() {
+        let value = [7; MAX_BYTES_LEN];
+        assert_eq!(value_bytes(&value, 0), Some(&[][..]));
+        assert_eq!(value_bytes(&value, MAX_BYTES_LEN), Some(&value[..]));
+        assert_eq!(value_bytes(&value, MAX_BYTES_LEN + 1), None);
+    }
+
+    #[test]
     fn hello_reports_the_protocol_version() {
         let mut device = Device { small: 0, wide: 0 };
         let frames = ask(&mut device, MessageType::HelloReq, &[]);
@@ -961,5 +1154,84 @@ mod loopback {
             (info.device_id, info.fw_version, info.schema_hash),
             (7, 8, 9)
         );
+    }
+
+    #[test]
+    fn schema_and_describe_use_the_same_shared_body() {
+        use crate::body::{EntityInfoBody, EnumVariantBody, GroupInfoBody};
+        let mut wire = Wire::default();
+        block_on(stream_schema(
+            &mut wire,
+            [("Settings", 0)].into_iter(),
+            &DESCRIPTORS,
+            19,
+        ))
+        .unwrap();
+        assert!(wire.0.iter().all(|(_, seq, _)| *seq == 19));
+        assert_eq!(wire.0[0].0, MessageType::GroupInfo as u8);
+        assert_eq!(
+            decode_body::<GroupInfoBody>(&wire.0[0].2),
+            Some(GroupInfoBody {
+                entity_group: 0,
+                name: b"Settings",
+            })
+        );
+        for ((kind, _, bytes), desc) in wire.0[1..3].iter().zip(&DESCRIPTORS) {
+            assert_eq!(*kind, MessageType::EntityInfo as u8);
+            let body: EntityInfoBody<Vec<EnumVariantBody>> = decode_body(bytes).unwrap();
+            assert_eq!((body.id, body.name), (desc.id, desc.name.as_bytes()));
+            assert!(body.variants.is_empty());
+        }
+        assert_eq!(wire.0[3].0, MessageType::SchemaDone as u8);
+        let frames = ask(
+            &mut Device { small: 0, wide: 0 },
+            MessageType::DescribeReq,
+            &body(&IdBody { id: 300 }),
+        );
+        assert_eq!(frames[0].0, MessageType::DescribeResp as u8);
+        assert_eq!(frames[0].2, wire.0[2].2);
+    }
+
+    #[test]
+    fn oversized_schema_reports_buffer_overflow_instead_of_sending_a_torn_body() {
+        use crate::entity::EnumVariant;
+        static VARIANTS: [EnumVariant; 32] = [EnumVariant {
+            value: 0,
+            name: "long enum variant display name",
+        }; 32];
+        let mut desc = DESCRIPTORS[0];
+        desc.enum_variants = Some(&VARIANTS);
+        let mut wire = Wire::default();
+        assert!(block_on(stream_schema(&mut wire, core::iter::empty(), &[desc], 23)).is_err());
+        assert_eq!(wire.0.len(), 1);
+        assert_eq!((wire.0[0].0, wire.0[0].1), (MessageType::Error as u8, 23));
+        assert_eq!(
+            decode_body::<ErrorBody>(&wire.0[0].2),
+            Some(ErrorBody {
+                code: ErrorCode::BufferOverflow as u8,
+                id: Some(desc.id),
+            })
+        );
+    }
+
+    #[test]
+    fn request_sequences_can_be_reused_and_wrap_without_suppressing_writes() {
+        let mut device = Device { small: 0, wide: 0 };
+        for step in 0..600u16 {
+            let seq = step as u8;
+            let bytes = step.to_le_bytes();
+            let payload = body(&ValueBody {
+                id: 300,
+                value: &bytes,
+            });
+            let request = decode_request(MessageType::SetReq as u8, &payload).unwrap();
+            let mut wire = Wire::default();
+            block_on(handle_single_request(&mut wire, &mut device, request, seq)).unwrap();
+            assert_eq!(device.wide, step);
+            assert_eq!(
+                (wire.0[0].0, wire.0[0].1),
+                (MessageType::SetResp as u8, seq)
+            );
+        }
     }
 }

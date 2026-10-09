@@ -28,7 +28,7 @@ pub enum MessageType {
     EntityInfo = 0x11,
     SchemaDone = 0x12,
     /// Entity group metadata — name for a group id.
-    /// Payload: [entity_group: u8, name_len: u8, name: N bytes]
+    /// Payload: postcard `GroupInfoBody`.
     /// Sent before EntityInfo frames in the GetSchema response stream.
     GroupInfo = 0x13,
 
@@ -41,7 +41,7 @@ pub enum MessageType {
     SetReq = 0x40,
     SetResp = 0x41,
     /// Write a setting to a specific entity instance without changing the active selection.
-    /// Payload: [instance_idx: u8, setting_id: u16LE, value_len: u8, value...]
+    /// Payload: postcard `SetInstanceBody`.
     /// Response: SetResp (same format as a normal Set).
     SetInstanceReq = 0x42,
 
@@ -67,7 +67,7 @@ pub enum MessageType {
     /// Response: stream of InstanceContext(group, idx) + ValueChunk(s) per instance, then GetAllDone.
     GetAllInstancesReq = 0x76,
     /// Precedes ValueChunk frames for one entity instance.
-    /// Payload: [entity_group: u8, instance_idx: u8]
+    /// Payload: postcard `InstanceContextBody`.
     InstanceContext = 0x77,
 
     ResetReq = 0x80,
@@ -82,33 +82,33 @@ pub enum MessageType {
     LogMessage = 0xA0,
 
     /// Create a directory (or no-op if it already exists) by path.
-    /// Payload: [path_len:u8][path:N]
+    /// Payload: postcard `PathBody`.
     FileMkdirReq = 0xA1,
     /// Payload: [status:u8]
     FileMkdirResp = 0xA2,
 
     /// Rename/move a file or directory in place (same parent directory).
-    /// Payload: [old_path_len:u8][old_path:N][new_path_len:u8][new_path:M]
+    /// Payload: postcard `RenameBody`.
     FileRenameReq = 0xA3,
     /// Payload: [status:u8]
     FileRenameResp = 0xA4,
 
     /// Request per-task CPU statistics. Response: stream of `TaskStatFrame` then `GetAllDone`.
     GetTaskStatsReq = 0xC0,
-    /// Payload: [index:u8][core:u8][cpu_x10:u32LE][run_count:u32LE][name_len:u8][name:N]
+    /// Payload: postcard `TaskStatBody`.
     TaskStatFrame = 0xC1,
 
     // ── File management (SD card) ──────────────────────────────────────
-    /// List a page of a directory. Payload: [path_len:u8][path:N][start_index:u16LE].
+    /// List a page of a directory. Payload: postcard `FileListBody`.
     /// Empty path means the SD card root. Response: stream of FileEntry then FileListDone.
     FileListReq = 0xB0,
     /// One streamed directory entry.
-    /// Payload: [index:u16LE][is_dir:u8][size:u32LE][name_len:u8][name:N]
+    /// Payload: postcard `FileEntryBody`.
     FileEntry = 0xB1,
     /// Terminates a FileListReq stream.
-    /// Payload: [total_returned:u16LE][has_more:u8][next_start_index:u16LE]
+    /// Payload: postcard `FileListDoneBody`.
     FileListDone = 0xB2,
-    /// Delete a file or empty directory by path. Payload: [path_len:u8][path:N]
+    /// Delete a file or empty directory by path. Payload: postcard `PathBody`.
     FileDeleteReq = 0xBB,
     /// Payload: [status:u8]
     FileDeleteResp = 0xBC,
@@ -193,6 +193,11 @@ impl MessageType {
     }
 }
 
+/// Each received frame is a new request. `seq` correlates responses, not retries.
+/// Host retries connection/Hello only; it never automatically resends mutations.
+/// Settings writes/resets can enqueue flash writes or switch the active profile.
+/// File mutations, calibration and boot-mode changes also have side effects;
+/// after a lost reply, inspect device state before issuing another mutation.
 #[derive(Debug)]
 pub enum Request {
     Hello,
@@ -328,7 +333,6 @@ pub enum ErrorCode {
     NotSubscribable = 6,
     BufferOverflow = 7,
     StorageFailed = 8,
-    DuplicateRequest = 9,
     QueueFull = 10,
     FileNotFound = 11,
     DiskFull = 12,

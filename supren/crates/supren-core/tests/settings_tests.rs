@@ -229,3 +229,18 @@ fn test_apply_bytes_trailing_cleared() {
     assert_eq!(&profile.name[..2], b"Hi");
     assert_eq!(&profile.name[2..], &[0u8; 14]);
 }
+
+#[test]
+fn every_setting_descriptor_fits_protocol_frame() {
+    use supren_protocol::{codec::encode_entity_info, frame::MAX_PAYLOAD_SIZE};
+
+    let mut payload = [0; MAX_PAYLOAD_SIZE];
+    for descriptor in supren_core::settings::all_setting_descriptors() {
+        assert_ne!(
+            encode_entity_info(descriptor, &mut payload),
+            0,
+            "setting {} exceeds schema frame capacity",
+            descriptor.id,
+        );
+    }
+}

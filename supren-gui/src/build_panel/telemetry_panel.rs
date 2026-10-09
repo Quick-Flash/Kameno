@@ -8,7 +8,9 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, *};
 
-use super::telemetry::{DeviceTelemetry, TaskStat, request_task_stats, request_telemetry};
+use super::telemetry::{
+    DeviceTelemetry, TaskStat, check_connection, request_task_stats, request_telemetry,
+};
 use super::{BuildPanel, SERIAL_BAUD_RATE};
 
 pub enum TelemetryStatus {
@@ -85,6 +87,13 @@ pub fn open_telemetry_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
             }
         };
 
+        let mut reader = super::protocol_io::FrameReader::new();
+        let mut seq = 0;
+        if check_connection(&mut port, &mut reader, &mut seq).is_none() {
+            let _ = msg_tx.send(TelemetryMsg::Disconnected);
+            return;
+        }
+
         let mut prev_frame_count: Option<u32> = None;
 
         loop {
@@ -92,12 +101,12 @@ pub fn open_telemetry_panel(panel: &mut BuildPanel, cx: &mut Context<BuildPanel>
                 break;
             }
 
-            if let Some(data) = request_telemetry(&mut port) {
+            if let Some(data) = request_telemetry(&mut port, &mut reader, &mut seq) {
                 let fps = prev_frame_count
                     .map(|prev| data.frame_count.wrapping_sub(prev) as f32)
                     .unwrap_or(0.0);
                 prev_frame_count = Some(data.frame_count);
-                let tasks = request_task_stats(&mut port);
+                let tasks = request_task_stats(&mut port, &mut reader, &mut seq);
                 if msg_tx
                     .send(TelemetryMsg::Update { data, fps, tasks })
                     .is_err()

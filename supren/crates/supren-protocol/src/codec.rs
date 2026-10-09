@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::body::{
-    CalibrationBody, DoneBody, ErrorBody, FileListBody, IdBody, InstanceContextBody, Items,
-    PathBody, RenameBody, SET_ITEM_MAX_VALUE, SET_MULTIPLE_MAX_ITEMS, SetInstanceBody, SetItem,
-    SetMultipleRespBody, StatusBody, SubRespBody, SubscribeBody, SyncBody, ValueBody, decode_body,
+    CalibrationBody, DoneBody, EntityInfoBody, ErrorBody, FileEntryBody, FileListBody,
+    FileListDoneBody, GroupInfoBody, IdBody, InstanceContextBody, Items, PathBody, RenameBody,
+    SET_ITEM_MAX_VALUE, SET_MULTIPLE_MAX_ITEMS, SetInstanceBody, SetItem, SetMultipleRespBody,
+    StatusBody, SubRespBody, SubscribeBody, SyncBody, TaskStatBody, ValueBody, decode_body,
     encode_body, push_item,
 };
 use crate::messages::{CalibrationTarget, HelloInfo, MessageType, Request};
@@ -33,6 +34,29 @@ mod tests {
         assert_eq!(buf[0], crate::messages::PROTOCOL_VERSION as u8);
         assert_eq!(decode_hello_resp(&buf[..n - 1]), None);
         assert_eq!(encode_hello_resp(&info, &mut buf[..3]), 0);
+        let mut trailing = [0u8; HELLO_MAX_SIZE + 1];
+        trailing[..n].copy_from_slice(&buf[..n]);
+        assert_eq!(decode_hello_resp(&trailing[..n + 1]), None);
+    }
+
+    #[test]
+    fn empty_requests_reject_unexpected_payload_bytes() {
+        for kind in [
+            MessageType::HelloReq,
+            MessageType::GetSchemaReq,
+            MessageType::ListSubsReq,
+            MessageType::GetAllSettingsReq,
+            MessageType::GetAllTelemetryReq,
+            MessageType::GetAllInstancesReq,
+            MessageType::ResetAllReq,
+            MessageType::SyncReq,
+            MessageType::GetTaskStatsReq,
+            MessageType::EnterMassStorageReq,
+            MessageType::ExitMassStorageReq,
+        ] {
+            assert!(decode_request(kind as u8, &[]).is_some());
+            assert!(decode_request(kind as u8, &[0]).is_none());
+        }
     }
 
     fn chunk_items(payload: &[u8]) -> (alloc::vec::Vec<(u16, alloc::vec::Vec<u8>)>, bool) {
@@ -185,22 +209,197 @@ mod tests {
     fn test_encode_file_entry() {
         let mut buf = [0u8; FILE_ENTRY_MAX_SIZE];
         let len = encode_file_entry(7, true, 4096, "ROCK", &mut buf);
-        assert_eq!(len, 12);
-        assert_eq!(u16::from_le_bytes([buf[0], buf[1]]), 7);
-        assert_eq!(buf[2], 1); // is_dir
-        assert_eq!(u32::from_le_bytes([buf[3], buf[4], buf[5], buf[6]]), 4096);
-        assert_eq!(buf[7], 4); // name_len
-        assert_eq!(&buf[8..12], b"ROCK");
+        assert_eq!(
+            decode_body::<FileEntryBody>(&buf[..len]),
+            Some(FileEntryBody {
+                index: 7,
+                is_dir: true,
+                size: 4096,
+                name: b"ROCK"
+            })
+        );
+        assert_eq!(encode_file_entry(7, true, 4096, "ROCK", &mut buf[..1]), 0);
     }
 
     #[test]
     fn test_encode_file_list_done() {
-        let mut buf = [0u8; 5];
-        let len = encode_file_list_done(32, true, 32, &mut buf);
-        assert_eq!(len, 5);
-        assert_eq!(u16::from_le_bytes([buf[0], buf[1]]), 32);
-        assert_eq!(buf[2], 1);
-        assert_eq!(u16::from_le_bytes([buf[3], buf[4]]), 32);
+        let mut buf = [0u8; FILE_LIST_DONE_MAX_SIZE];
+        let len = encode_file_list_done(u16::MAX, true, u16::MAX, &mut buf);
+        assert_eq!(len, FILE_LIST_DONE_MAX_SIZE);
+        assert_eq!(
+            decode_body::<FileListDoneBody>(&buf[..len]),
+            Some(FileListDoneBody {
+                total_returned: u16::MAX,
+                has_more: true,
+                next_start_index: u16::MAX,
+            })
+        );
+        assert_eq!(
+            encode_file_list_done(u16::MAX, true, u16::MAX, &mut buf[..1]),
+            0
+        );
+    }
+
+    #[test]
+    fn schema_bodies_round_trip_with_borrowed_names_and_variants() {
+        use crate::body::EnumVariantBody;
+        use crate::entity::{EnumVariant, SettingDescriptor};
+        let mut buf = [0u8; ENTITY_INFO_MAX_SIZE];
+        let n = encode_group_info(255, "Radio", &mut buf);
+        assert_eq!(
+            decode_body::<GroupInfoBody>(&buf[..n]),
+            Some(GroupInfoBody {
+                entity_group: 255,
+                name: b"Radio",
+            })
+        );
+        static VARIANTS: [EnumVariant; 2] = [
+            EnumVariant {
+                value: 0,
+                name: "Off",
+            },
+            EnumVariant {
+                value: 255,
+                name: "On",
+            },
+        ];
+        let mut desc = SettingDescriptor {
+            id: u16::MAX,
+            flags: 255,
+            entity_group: 255,
+            field_offset: u16::MAX,
+            constraints: [255; 16],
+            name: "Mode",
+            enum_variants: Some(&VARIANTS),
+        };
+        let n = encode_entity_info(&desc, &mut buf);
+        type HostBody<'a> = EntityInfoBody<'a, alloc::vec::Vec<EnumVariantBody<'a>>>;
+        let decoded: HostBody = decode_body(&buf[..n]).unwrap();
+        assert_eq!(
+            (
+                decoded.id,
+                decoded.flags,
+                decoded.entity_group,
+                decoded.field_offset
+            ),
+            (u16::MAX, 255, 255, u16::MAX)
+        );
+        assert_eq!(decoded.constraints, desc.constraints);
+        assert_eq!(decoded.name, b"Mode");
+        assert_eq!(
+            decoded.variants,
+            [
+                EnumVariantBody {
+                    value: 0,
+                    name: b"Off"
+                },
+                EnumVariantBody {
+                    value: 255,
+                    name: b"On"
+                },
+            ]
+        );
+        for end in 0..n {
+            assert!(decode_body::<HostBody>(&buf[..end]).is_none());
+        }
+        buf[n] = 0;
+        assert!(decode_body::<HostBody>(&buf[..n + 1]).is_none());
+        assert_eq!(encode_entity_info(&desc, &mut buf[..n - 1]), 0);
+        desc.enum_variants = None;
+        let n = encode_entity_info(&desc, &mut buf);
+        assert!(
+            decode_body::<HostBody>(&buf[..n])
+                .unwrap()
+                .variants
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn schema_display_limits_fit_the_declared_buffer() {
+        use crate::body::EnumVariantBody;
+        use crate::entity::{EnumVariant, SettingDescriptor};
+        const LONG: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+        static VARIANTS: [EnumVariant; 33] = [EnumVariant {
+            value: 255,
+            name: LONG,
+        }; 33];
+        let desc = SettingDescriptor {
+            id: u16::MAX,
+            flags: 255,
+            entity_group: 255,
+            field_offset: u16::MAX,
+            constraints: [255; 16],
+            name: LONG,
+            enum_variants: Some(&VARIANTS),
+        };
+        let mut buf = [0u8; ENTITY_INFO_MAX_SIZE];
+        let n = encode_entity_info(&desc, &mut buf);
+        assert_eq!(n, ENTITY_INFO_MAX_SIZE);
+        let body: EntityInfoBody<alloc::vec::Vec<EnumVariantBody>> =
+            decode_body(&buf[..n]).unwrap();
+        assert_eq!(body.name.len(), 63);
+        assert_eq!(body.variants.len(), 32);
+        assert!(body.variants.iter().all(|v| v.name.len() == 31));
+        let n = encode_group_info(0, LONG, &mut buf);
+        assert_eq!(
+            decode_body::<GroupInfoBody>(&buf[..n]).unwrap().name.len(),
+            63
+        );
+        assert_eq!(encode_group_info(0, LONG, &mut buf[..1]), 0);
+    }
+
+    #[test]
+    fn task_stats_and_file_entries_fit_worst_case_varints_and_reject_torn_bodies() {
+        let name = "x".repeat(100);
+        let mut buf = [0u8; TASK_STAT_FRAME_MAX_SIZE + 1];
+        let n = encode_task_stat_frame(
+            255,
+            255,
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            &name,
+            &mut buf,
+        );
+        assert_eq!(n, TASK_STAT_FRAME_MAX_SIZE);
+        let body: TaskStatBody = decode_body(&buf[..n]).unwrap();
+        assert_eq!(
+            (body.index, body.core, body.cpu_x10, body.run_count),
+            (255, 255, u32::MAX, u32::MAX)
+        );
+        assert_eq!(
+            (
+                body.missed_deadlines,
+                body.max_lateness_ticks,
+                body.max_poll_ticks
+            ),
+            (u32::MAX, u32::MAX, u32::MAX)
+        );
+        assert_eq!(body.name.len(), 64);
+        for end in 0..n {
+            assert!(decode_body::<TaskStatBody>(&buf[..end]).is_none());
+        }
+        buf[n] = 0;
+        assert!(decode_body::<TaskStatBody>(&buf[..n + 1]).is_none());
+        assert_eq!(encode_task_stat_frame(0, 0, 0, 0, 0, 0, 0, "x", &mut []), 0);
+
+        let mut buf = [0u8; FILE_ENTRY_MAX_SIZE + 1];
+        let n = encode_file_entry(u16::MAX, true, u32::MAX, &name, &mut buf);
+        assert_eq!(n, FILE_ENTRY_MAX_SIZE);
+        let body: FileEntryBody = decode_body(&buf[..n]).unwrap();
+        assert_eq!(
+            (body.index, body.is_dir, body.size),
+            (u16::MAX, true, u32::MAX)
+        );
+        assert_eq!(body.name.len(), crate::file_ops::FILE_NAME_MAX_LEN);
+        for end in 0..n {
+            assert!(decode_body::<FileEntryBody>(&buf[..end]).is_none());
+        }
+        buf[n] = 0;
+        assert!(decode_body::<FileEntryBody>(&buf[..n + 1]).is_none());
     }
 
     fn body<T: serde::Serialize>(value: &T) -> ([u8; 256], usize) {
@@ -399,12 +598,13 @@ mod tests {
 pub const EVENT_MAX_SIZE: usize = VALUE_ITEM_MAX_SIZE;
 
 /// Upper bound for `encode_entity_info`:
-///   base(22) + name_len(1) + name(63) + variant_count(1) + variants(32 × (value:1 + name_len:1 + name:31))
-pub const ENTITY_INFO_MAX_SIZE: usize = 22 + 1 + 63 + 1 + 32 * (1 + 1 + 31);
+///   id(3) + flags/group(2) + offset(3) + constraints(16) + name(1+63)
+///   + variant_count(1) + variants(32 × (value:1 + name_len:1 + name:31))
+pub const ENTITY_INFO_MAX_SIZE: usize = 3 + 2 + 3 + 16 + 1 + 63 + 1 + 32 * (1 + 1 + 31);
 
 /// Maximum items per `encode_value_chunk` call.
 pub const VALUE_CHUNK_MAX_ITEMS: usize = 16;
-/// Exact buffer size required by `encode_value_chunk`: count(1) + items(N × 11).
+/// Exact worst-case buffer size for `encode_value_chunk`: N × 12 bytes.
 pub const VALUE_CHUNK_MAX_SIZE: usize = VALUE_CHUNK_MAX_ITEMS * VALUE_ITEM_MAX_SIZE;
 
 /// One list item: a 3-byte varint id, a 1-byte length and up to 8 value bytes.
@@ -425,8 +625,8 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
     let msg_type = MessageType::from_u8(msg_type)?;
 
     match msg_type {
-        MessageType::HelloReq => Some(Request::Hello),
-        MessageType::GetSchemaReq => Some(Request::GetSchema),
+        MessageType::HelloReq => payload.is_empty().then_some(Request::Hello),
+        MessageType::GetSchemaReq => payload.is_empty().then_some(Request::GetSchema),
         MessageType::DescribeReq => Some(Request::Describe {
             id: decode_body::<IdBody>(payload)?.id,
         }),
@@ -464,16 +664,16 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         MessageType::UnsubReq => Some(Request::Unsubscribe {
             id: decode_body::<IdBody>(payload)?.id,
         }),
-        MessageType::ListSubsReq => Some(Request::ListSubscriptions),
-        MessageType::GetAllSettingsReq => Some(Request::GetAllSettings),
-        MessageType::GetAllTelemetryReq => Some(Request::GetAllTelemetry),
-        MessageType::GetAllInstancesReq => Some(Request::GetAllInstances),
+        MessageType::ListSubsReq => payload.is_empty().then_some(Request::ListSubscriptions),
+        MessageType::GetAllSettingsReq => payload.is_empty().then_some(Request::GetAllSettings),
+        MessageType::GetAllTelemetryReq => payload.is_empty().then_some(Request::GetAllTelemetry),
+        MessageType::GetAllInstancesReq => payload.is_empty().then_some(Request::GetAllInstances),
         MessageType::ResetReq => Some(Request::Reset {
             id: decode_body::<IdBody>(payload)?.id,
         }),
-        MessageType::SyncReq => Some(Request::Sync),
-        MessageType::ResetAllReq => Some(Request::ResetAll),
-        MessageType::GetTaskStatsReq => Some(Request::GetTaskStats),
+        MessageType::SyncReq => payload.is_empty().then_some(Request::Sync),
+        MessageType::ResetAllReq => payload.is_empty().then_some(Request::ResetAll),
+        MessageType::GetTaskStatsReq => payload.is_empty().then_some(Request::GetTaskStats),
         MessageType::SetMultipleReq => {
             // One or more `SetItem`s back to back.
             let mut items = [(0u16, 0u8, [0u8; SET_ITEM_MAX_VALUE]); SET_MULTIPLE_MAX_ITEMS];
@@ -519,8 +719,8 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
                 new_path_len: new_path.len(),
             })
         }
-        MessageType::EnterMassStorageReq => Some(Request::EnterMassStorage),
-        MessageType::ExitMassStorageReq => Some(Request::ExitMassStorage),
+        MessageType::EnterMassStorageReq => payload.is_empty().then_some(Request::EnterMassStorage),
+        MessageType::ExitMassStorageReq => payload.is_empty().then_some(Request::ExitMassStorage),
         MessageType::StartCalibrationReq => Some(Request::StartCalibration {
             target: CalibrationTarget::from_u8(decode_body::<CalibrationBody>(payload)?.target)?,
         }),
@@ -540,36 +740,19 @@ pub const HELLO_MAX_SIZE: usize = 3 + 3 * 5;
 /// Decode a HELLO_RESP payload.
 #[no_panic]
 pub fn decode_hello_resp(payload: &[u8]) -> Option<HelloInfo> {
-    postcard::from_bytes(payload).ok()
+    decode_body(payload)
 }
 
-/// Encode a group name as a GroupInfo payload.
-///
-/// Wire format: [entity_group: u8, name_len: u8, name: N bytes]
+/// Encode a group name, capped at 63 bytes. Returns 0 if buffer is too small.
 #[no_panic]
 pub fn encode_group_info(entity_group: u8, name: &str, buf: &mut [u8]) -> usize {
-    let name_bytes = name.as_bytes();
-    let name_len = name_bytes.len().min(63);
-    buf[0] = entity_group;
-    buf[1] = name_len as u8;
-    buf[2..2 + name_len].copy_from_slice(&name_bytes[..name_len]);
-    2 + name_len
-}
-
-/// Appends bytes to a buffer, failing instead of panicking when it is full.
-struct Out<'a> {
-    buf: &'a mut [u8],
-    len: usize,
-}
-
-impl Out<'_> {
-    #[no_panic]
-    fn put(&mut self, bytes: &[u8]) -> Option<()> {
-        let end = self.len + bytes.len();
-        self.buf.get_mut(self.len..end)?.copy_from_slice(bytes);
-        self.len = end;
-        Some(())
-    }
+    put(
+        &GroupInfoBody {
+            entity_group,
+            name: prefix(name.as_bytes(), 63),
+        },
+        buf,
+    )
 }
 
 /// At most `max` leading bytes of `bytes`.
@@ -578,45 +761,23 @@ fn prefix(bytes: &[u8], max: usize) -> &[u8] {
     bytes.get(..max).unwrap_or(bytes)
 }
 
-/// Encode a SettingDescriptor as an EntityInfo payload.
-///
-/// Wire format:
-///   [id:2][flags:1][entity_group:1][field_offset:2][constraints:16][name_len:1][name:N]
-///   followed by variant block if Enum:
-///   [variant_count:1]([value:1][name_len:1][name:N])...
-///
-/// Returns bytes written, or 0 if `buf` is too small (`ENTITY_INFO_MAX_SIZE` always fits).
+/// Encode a descriptor with at most 32 variants and bounded display names.
+/// Returns 0 if buffer is too small.
 #[no_panic]
 pub fn encode_entity_info(desc: &crate::entity::SettingDescriptor, buf: &mut [u8]) -> usize {
-    let mut out = Out { buf, len: 0 };
-    write_entity_info(desc, &mut out).map_or(0, |()| out.len)
-}
-
-#[no_panic]
-fn write_entity_info(desc: &crate::entity::SettingDescriptor, out: &mut Out) -> Option<()> {
-    out.put(&desc.id.to_le_bytes())?;
-    out.put(&[desc.flags, desc.entity_group])?;
-    out.put(&desc.field_offset.to_le_bytes())?;
-    out.put(&desc.constraints)?;
-
-    // Name (length-prefixed)
-    let name = prefix(desc.name.as_bytes(), 63);
-    out.put(&[name.len() as u8])?;
-    out.put(name)?;
-
-    // Enum variant block
-    if let Some(variants) = desc.enum_variants {
-        let variants = variants.get(..32).unwrap_or(variants);
-        out.put(&[variants.len() as u8])?;
-        for v in variants {
-            let vname = prefix(v.name.as_bytes(), 31);
-            out.put(&[v.value, vname.len() as u8])?;
-            out.put(vname)?;
-        }
-    } else {
-        out.put(&[0])?; // 0 variants
-    }
-    Some(())
+    let variants = desc.enum_variants.unwrap_or(&[]);
+    put(
+        &EntityInfoBody {
+            id: desc.id,
+            flags: desc.flags,
+            entity_group: desc.entity_group,
+            field_offset: desc.field_offset,
+            constraints: desc.constraints,
+            name: prefix(desc.name.as_bytes(), 63),
+            variants: variants.get(..32).unwrap_or(variants),
+        },
+        buf,
+    )
 }
 
 /// Encodes `body` into `buf`, 0 if it does not fit. Every `encode_*` below is this with a
@@ -763,12 +924,10 @@ pub fn encode_event(id: u16, value: &[u8], buf: &mut [u8; EVENT_MAX_SIZE]) -> us
     )
 }
 
-/// Max payload for a single `TaskStatFrame` (23-byte header + up to 64-byte name).
-pub const TASK_STAT_FRAME_MAX_SIZE: usize = 87;
+/// Two u8 fields, five u32 varints, length prefix and up to 64 name bytes.
+pub const TASK_STAT_FRAME_MAX_SIZE: usize = 2 + 5 * 5 + 1 + 64;
 
-/// Encode TASK_STAT_FRAME:
-/// [index:1][core:1][cpu_x10:4LE][run_count:4LE][missed:4LE][max_late:4LE]
-/// [max_poll:4LE][name_len:1][name:N]
+/// Encode TASK_STAT_FRAME as a shared postcard body.
 #[no_panic]
 #[allow(clippy::too_many_arguments)]
 pub fn encode_task_stat_frame(
@@ -782,37 +941,39 @@ pub fn encode_task_stat_frame(
     name: &str,
     buf: &mut [u8],
 ) -> usize {
-    buf[0] = index;
-    buf[1] = core;
-    buf[2..6].copy_from_slice(&cpu_x10.to_le_bytes());
-    buf[6..10].copy_from_slice(&run_count.to_le_bytes());
-    buf[10..14].copy_from_slice(&missed_deadlines.to_le_bytes());
-    buf[14..18].copy_from_slice(&max_lateness_ticks.to_le_bytes());
-    buf[18..22].copy_from_slice(&max_poll_ticks.to_le_bytes());
-    let name_bytes = name.as_bytes();
-    let name_len = name_bytes.len().min(64) as u8;
-    buf[22] = name_len;
-    buf[23..23 + name_len as usize].copy_from_slice(&name_bytes[..name_len as usize]);
-    23 + name_len as usize
+    put(
+        &TaskStatBody {
+            index,
+            core,
+            cpu_x10,
+            run_count,
+            missed_deadlines,
+            max_lateness_ticks,
+            max_poll_ticks,
+            name: prefix(name.as_bytes(), 64),
+        },
+        buf,
+    )
 }
 
-/// Max payload for a single `FileEntry` frame: index(2)+is_dir(1)+size(4)+name_len(1)+name(N).
-pub const FILE_ENTRY_MAX_SIZE: usize = 2 + 1 + 4 + 1 + crate::file_ops::FILE_NAME_MAX_LEN;
+/// Largest entry: index(3), bool(1), size(5), name length(1), name bytes.
+pub const FILE_ENTRY_MAX_SIZE: usize = 3 + 1 + 5 + 1 + crate::file_ops::FILE_NAME_MAX_LEN;
+/// Two u16 varints and one bool.
+pub const FILE_LIST_DONE_MAX_SIZE: usize = 3 + 1 + 3;
 
-/// Encode FILE_ENTRY: [index:u16LE][is_dir:u8][size:u32LE][name_len:u8][name:N]
 #[no_panic]
 pub fn encode_file_entry(index: u16, is_dir: bool, size: u32, name: &str, buf: &mut [u8]) -> usize {
-    buf[0..2].copy_from_slice(&index.to_le_bytes());
-    buf[2] = is_dir as u8;
-    buf[3..7].copy_from_slice(&size.to_le_bytes());
-    let name_bytes = name.as_bytes();
-    let name_len = name_bytes.len().min(crate::file_ops::FILE_NAME_MAX_LEN);
-    buf[7] = name_len as u8;
-    buf[8..8 + name_len].copy_from_slice(&name_bytes[..name_len]);
-    8 + name_len
+    put(
+        &FileEntryBody {
+            index,
+            is_dir,
+            size,
+            name: prefix(name.as_bytes(), crate::file_ops::FILE_NAME_MAX_LEN),
+        },
+        buf,
+    )
 }
 
-/// Encode FILE_LIST_DONE: [total_returned:u16LE][has_more:u8][next_start_index:u16LE]
 #[no_panic]
 pub fn encode_file_list_done(
     total_returned: u16,
@@ -820,10 +981,14 @@ pub fn encode_file_list_done(
     next_start_index: u16,
     buf: &mut [u8],
 ) -> usize {
-    buf[0..2].copy_from_slice(&total_returned.to_le_bytes());
-    buf[2] = has_more as u8;
-    buf[3..5].copy_from_slice(&next_start_index.to_le_bytes());
-    5
+    put(
+        &FileListDoneBody {
+            total_returned,
+            has_more,
+            next_start_index,
+        },
+        buf,
+    )
 }
 
 /// Encode FILE_DELETE_RESP/FILE_MKDIR_RESP/FILE_RENAME_RESP, all just [status:u8].

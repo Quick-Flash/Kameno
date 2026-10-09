@@ -14,7 +14,7 @@ ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Compone
 
 # Supren libraries
 supren-build = { path = "../supren-build" }
-supren-protocol = { path = "../supren/crates/supren-protocol" }
+supren-protocol = { path = "../supren/crates/supren-protocol", features = ["alloc"] }
 
 # supren-core (via supren-build) → supren-games → embassy-time.
 # On the host there's no embedded time driver; activate the std driver here
