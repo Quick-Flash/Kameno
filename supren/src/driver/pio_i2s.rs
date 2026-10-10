@@ -4,11 +4,12 @@
 
 //! PIO I2S output with one permanently running DMA ring.
 
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 
 use core::marker::PhantomData;
 use core::sync::atomic::{Ordering, compiler_fence};
 
+use super::PioSetupError;
 use embassy_rp::dma;
 use embassy_rp::dma::ChannelInstance;
 use embassy_rp::pac;
@@ -17,10 +18,7 @@ use embassy_rp::pio::{
     Common, Config, Direction, FifoJoin, Instance, PioPin, ShiftConfig, ShiftDirection,
     StateMachine,
 };
-use embassy_rp::pio_programs::clock_divider::calculate_pio_clock_divider;
 use embassy_rp::{Peri, interrupt};
-
-const PIO_I2S_OUT_PROGRAM_CLK_MULTIPLIER: u32 = 2;
 
 pub struct PioI2sRing<'d, P: Instance, const S: usize> {
     dma: dma::Channel<'d>,
@@ -36,10 +34,12 @@ pub struct PioI2sRing<'d, P: Instance, const S: usize> {
 }
 
 impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
-    #[panic_unproven(
-        reason = "Embassy PIO setup and clock divider assert program, pin and clock invariants"
-    )]
-    pub fn new<D: ChannelInstance>(
+    /// Load I2S program at origin zero, required by stop/reset's JMP 0.
+    /// Return setup failures instead of panicking. Failed configuration releases
+    /// program memory before returning; DMA remains unconfigured.
+    #[no_panic]
+    #[inline(never)] // Keep error returns separate from caller's RTT logging path.
+    pub fn new<D: ChannelInstance, const SAMPLE_RATE: u32, const BIT_DEPTH: u32>(
         common: &mut Common<'d, P>,
         mut sm: StateMachine<'d, P, S>,
         dma_peripheral: Peri<'d, D>,
@@ -47,10 +47,14 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
         data_pin: Peri<'d, impl PioPin>,
         bit_clock_pin: Peri<'d, impl PioPin>,
         lr_clock_pin: Peri<'d, impl PioPin>,
-        sample_rate: u32,
-        bit_depth: u32,
-    ) -> Self {
+    ) -> Result<Self, PioSetupError> {
+        const {
+            assert!(BIT_DEPTH >= 2 && BIT_DEPTH <= 32);
+            assert!(SAMPLE_RATE >= 128 && SAMPLE_RATE <= u32::MAX / (BIT_DEPTH * 4));
+        }
         let program = pio_asm!(
+            // Stop/reset executes JMP 0, so relocation is not valid for this driver.
+            ".origin 0",
             ".side_set 2",
             "mov x, y side 0b01",
             "left_data:",
@@ -63,36 +67,47 @@ impl<'d, P: Instance, const S: usize> PioI2sRing<'d, P, S> {
             "jmp x-- right_data side 0b11",
             "out pins, 1 side 0b00",
         );
-        let program = common.load_program(&program.program);
+        let program = common.try_load_program(&program.program)?;
         let data_pin = common.make_pio_pin(data_pin);
         let bit_clock_pin = common.make_pio_pin(bit_clock_pin);
         let lr_clock_pin = common.make_pio_pin(lr_clock_pin);
 
         let mut config = Config::default();
-        config.use_program(&program, &[&bit_clock_pin, &lr_clock_pin]);
+        if let Err(error) = config.try_use_program(&program, &[&bit_clock_pin, &lr_clock_pin]) {
+            // SAFETY: newly allocated program was never installed in a state machine.
+            unsafe { common.free_instr(program.used_memory) };
+            return Err(error.into());
+        }
         config.set_out_pins(&[&data_pin]);
-        config.clock_divider = calculate_pio_clock_divider(
-            sample_rate * bit_depth * 2 * PIO_I2S_OUT_PROGRAM_CLK_MULTIPLIER,
-        );
+        // Two channels, two PIO cycles per bit. Constant denominator eliminates
+        // zero-divisor checks; u64 scaling retains all 24.8 divider bits.
+        let bits = ((embassy_rp::clocks::clk_sys_freq() as u64) << 8)
+            / (SAMPLE_RATE as u64 * BIT_DEPTH as u64 * 4);
+        config.clock_divider = fixed::FixedU32::from_bits(bits as u32);
         config.shift_out = ShiftConfig {
             threshold: 32,
             direction: ShiftDirection::Left,
             auto_fill: true,
         };
         config.fifo_join = FifoJoin::TxOnly;
-        sm.set_config(&config);
+        if let Err(error) = sm.try_set_config(&config) {
+            // SAFETY: validation failure leaves SM registers unchanged, so no SM
+            // can reference this newly allocated program.
+            unsafe { common.free_instr(program.used_memory) };
+            return Err(error.into());
+        }
         sm.set_pin_dirs(Direction::Out, &[&data_pin, &lr_clock_pin, &bit_clock_pin]);
-        unsafe { sm.set_y(bit_depth - 2) };
+        unsafe { sm.set_y(BIT_DEPTH - 2) };
 
         let dma_number = D::number();
         let dma = dma::Channel::new(dma_peripheral, irq);
 
-        Self {
+        Ok(Self {
             dma,
             dma_number,
             sm,
             _pio: PhantomData,
-        }
+        })
     }
 
     /// Start DMA from ring. Caller must keep ring allocated and exclusively

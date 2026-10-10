@@ -570,3 +570,158 @@ MCP retry poll function shrank from 3,514 to 3,430 bytes; display `send_command`
 from 730 to 728 bytes. Disassembly confirms the GPIO panic branch was removed.
 These are codegen/resource results, not measured RP2350 cycle savings or a
 claim of instruction-for-instruction equivalence across every driver call.
+
+## SD CRC validation diagnostics (2026-10-09)
+
+`DIAG sd_crc` now reports `rx_checks_left`, `tx_checks_left`, `failed`,
+`hardware_blocks_total`, `software_fallbacks_total`, and `mismatches_total`.
+Counters are lifetime totals; only diagnostics builds maintain event counters.
+RX and TX each compare their first four 512-byte hardware CRCs with software.
+Either mismatch disables sniffing for both directions until reboot. Register
+payloads shorter than 512 bytes use software normally, so a nonzero fallback
+count alone does not mean sniffing failed. Hardware totals include blocks whose
+hardware CRC matched during validation; validation also computes software CRC.
+
+PIO SPI CRC transfers now keep a drop guard across DMA awaits. Cancellation
+first drops/aborts the nested DMA transfers, then disables the sniffer and clears
+channel sniff flags. Normal completion uses the same cleanup. No additional
+unsafe code was introduced. Sniffer setup and cleanup have fixed CPU costs;
+only the per-byte software CRC loop disappears after validation.
+
+Device check:
+
+1. Build RTT diagnostics with `cargo xtask build-diagnostics`, or USB diagnostics
+   with `cargo xtask build-diagnostics-usb`; deploy through `cargo xtask deploy`.
+2. Play a track. Expect `rx_checks_left=0`, `failed=false`,
+   `mismatches_total=0`, and increasing `hardware_blocks_total`. TX checks can
+   remain 4 until writes occur. Exercise writes, flush, reboot and compare readback
+   hashes to verify write integrity and TX validation separately.
+3. Compare parent of `33c7d8f` (software CRC) against instrumented build with
+   identical track, card, screen, system clock, and diagnostics transport.
+   Capture multiple steady windows after startup. Compare SD_CARD cpu_pm,
+   sd_read_pcm timings, audio underruns, and minimum buffer levels. Do not credit
+   changes caused by different display workload to SD CRC acceleration.
+
+Device measurements and hardware cancellation tests require attached RP2350;
+firmware builds and panic proofs do not substitute for those tests.
+
+Validation: full `cargo xtask pre-commit` passes. Shipping panic proof: 3,185
+proven, zero failing; diagnostics: 3,203 proven, zero failing. Shipping ELF
+contains none of the diagnostic counter/status symbols. No device benchmark
+or hardware cancellation test was run for this patch.
+
+SD CRC A/B result (2026-10-09): DMA CRC restored and retained after device
+comparison. Five steady six-second windows at 276 MHz produced these means:
+
+| Metric | Software CRC | DMA CRC | Observed reduction |
+| --- | --- | --- | --- |
+| SD_CARD CPU, one-core basis | 3.54% | 2.58% | 27.1% |
+| PCM read time | 2.122 ms | 1.907 ms | 10.1% |
+| SD read round trip | 2.231 ms | 2.012 ms | 9.8% |
+
+Both runs processed 4,137 blocks over the 24-second counter interval. Audio
+underruns stayed zero and buffer margins stayed unchanged. Hardware CRC passed
+RX validation; mismatches stayed zero and software fallback count stayed two.
+These are observed SD-task improvements; other task loads differed between
+runs, so whole-firmware CPU savings are not attributed to this change. TX
+validation and write/flush/reboot/readback integrity remain untested.
+
+## Driver follow-up: SD DMA and PIO instructions (2026-10-09)
+
+Removed eight redundant `Option::unwrap` checks from Embassy async PIO SPI
+read/write/transfer and CRC transfer paths. The sole public `Spi<Async>`
+constructor installs both channels as `Some`; private channel fields are never
+cleared or exposed, and no Blocking-to-Async conversion exists. Documented
+`unwrap_unchecked` accesses rely on this invariant. Sniffer drop cleanup uses
+same invariant, removing two conditional channel checks while retaining
+cancellation cleanup. No runtime guard or channel storage was added.
+
+`exec_jmp` directly encodes JMP Always as its five-bit address, replacing the
+assembler operand encoder and its range checks. Opcode, condition, delay and
+side-set bits remain zero; valid addresses 0..31 encode identically. Higher
+address bits are masked to the hardware field width.
+
+Shipping panic-check `.text` shrank 2,288 bytes against the pre-change ELF;
+`.data`, `.bss` and the audio DMA allocation are unchanged. No device cycle
+comparison was performed for this follow-up. Both firmware panic proofs pass;
+async functions retain their honest resume-trap/external-future proof debt.
+
+SD error logger proof was attempted and failed specifically through RTT
+`acquire`/`release` panic paths. Its marker now names that boundary accurately.
+The RTT reentrancy checks and PIO constructor allocation/configuration checks
+were retained; neither was bypassed to make a proof pass. Driver-level debt
+remains 24 async functions, two PIO constructors and one error logger.
+
+Full `cargo xtask pre-commit` passes for this follow-up, including clean builds,
+host tests, rebuilt panic detector fixture and both firmware panic proofs.
+
+## Driver follow-up: fallible PIO program allocation (2026-10-09)
+
+I2S construction and display state-machine setup now use Embassy's existing
+`try_load_program`, returning `LoadError` before pin claiming/configuration
+when instruction memory is unavailable. No allocator checks were added or
+bypassed. Board startup handles these errors by logging and sleeping in WFI
+before radio tasks start. Essential audio/display setup has no degraded-mode
+implementation; allocation failure stops boot rather than panicking or
+continuing with incomplete hardware. RTT logging retains its existing boundary.
+
+I2S program explicitly requires origin zero. Its stop/reset sequence executes
+JMP 0 with side-set bits; allowing relocation previously made that reset jump
+outside the I2S program if earlier PIO1 allocations occupied instruction zero.
+An occupied origin now returns `AddressInUse` instead of silently relocating.
+Existing board loads I2S first, so successful hardware configuration is unchanged.
+
+Shipping panic-check `.text` shrank 4,244 bytes against the preceding driver
+follow-up ELF (1,394,128 to 1,389,884 bytes). `.data`, `.bss`, and audio DMA
+allocation remain unchanged. Streaming/DMA paths gain no checks or state.
+This measures code size, not RP2350 cycle savings. Allocation failure behavior
+has not been injected on hardware.
+
+Both constructors remain `panic_unproven`: Embassy pin-layout/state-machine
+configuration and I2S clock-divider assertions remain. Driver debt stays at
+24 async functions, two constructors, and one RTT-backed error logger.
+
+Full `cargo xtask pre-commit` passes, including clean firmware builds, host
+tests, rebuilt panic detector fixture, Clippy, and both firmware panic proofs.
+
+## Driver follow-up: fallible PIO configuration (2026-10-09)
+
+User A/B of preceding startup changes showed matching windows 11–14 averaging
+SD CPU 3.025% before and 3.050% after, PCM reads 2,012.75 versus 1,989.5 us,
+and SD round trips 2,123.75 versus 2,094.5 us. Neither run had underruns, CRC
+mismatches, DMA-stop delays, or playback violations. User reports hardware
+working. These measurements concern preceding allocation/origin changes,
+not the configuration changes below.
+
+Embassy PIO now exposes `try_use_program` and `try_set_config`, returning
+`ConfigError` for the same side-set layout, clock divider, output-enable,
+shift-threshold, and RP235x pin-bank conditions previously enforced by asserts.
+Original panicking APIs delegate to these fallible APIs. Pin-bank validation
+runs before hardware writes, so rejected state-machine configurations leave
+registers unchanged. No validation was bypassed or added to streaming paths.
+
+Display setup and I2S construction use these APIs and share `PioSetupError`
+for allocation/configuration errors. Failed configuration releases newly
+allocated program memory, which was never installed in a state machine.
+Board startup logs errors and sleeps before task spawning, as before.
+
+I2S rate and bit depth become const parameters (44,100 Hz and 16 bits on
+Feather). Invalid format constants fail compilation. Scaled integer clock
+division replaces runtime frequency multiplication and assert-bearing divider
+calculation. Divider bits match the preceding algorithm for board clock presets,
+u32 endpoints, and 10,000 seeded random clock inputs; 276 MHz yields 25,034.
+
+Both constructors are now `#[no_panic]`. They retain explicit non-inlined
+startup boundaries: otherwise inlined error returns branch into caller's
+panic-capable RTT logging and prevent proof. This introduces explicit startup
+calls; it is not a claim that every startup instruction is zero-cost. Streaming
+and DMA operations gain no checks or state. Driver proof debt is now 24 async
+functions plus the RTT-backed SD error logger; project-wide debt drops 50 to 48.
+
+Final shipping panic-check `.text` shrinks 2,888 bytes versus preceding ELF
+(1,389,884 to 1,386,996); `.data` stays unchanged and `.bss` shrinks eight bytes.
+These are matched proof-build sizes, not measurements of device cycles or peak
+stack usage. Full `cargo xtask pre-commit` passes, including clean builds,
+Clippy, host tests, rebuilt detector fixture, licenses, and both panic proofs
+(shipping 3,187 proven; diagnostics 3,205 proven; zero failing).
+New configuration error paths and startup timing remain untested on hardware.

@@ -14,6 +14,25 @@ use crate::pio::{Common, Direction, Instance, LoadedProgram, Pin, PioPin, ShiftD
 use crate::spi::{Async, Blocking, Config, Mode};
 use crate::{dma, interrupt};
 
+// SUPREN PATCH: owns the SPI borrow while sniffing. The awaited DMA future
+// drops (aborting its channels) before this guard disables the sniffer, even
+// when the caller cancels the SPI operation.
+struct SniffGuard<'a, 'd, PIO: Instance, const SM: usize> {
+    spi: &'a mut Spi<'d, PIO, SM, Async>,
+}
+
+impl<PIO: Instance, const SM: usize> Drop for SniffGuard<'_, '_, PIO, SM> {
+    fn drop(&mut self) {
+        dma::sniff_stop();
+        // SAFETY: this guard owns Spi<Async>; its sole public constructor
+        // installs both channels and no method clears these private fields.
+        unsafe {
+            self.spi.rx_dma.as_mut().unwrap_unchecked().set_sniff(false);
+            self.spi.tx_dma.as_mut().unwrap_unchecked().set_sniff(false);
+        }
+    }
+}
+
 /// This struct represents an SPI program loaded into pio instruction memory.
 struct PioSpiProgram<'d, PIO: Instance> {
     prg: LoadedProgram<'d, PIO>,
@@ -330,10 +349,14 @@ impl<'d, PIO: Instance, const SM: usize> Spi<'d, PIO, SM, Async> {
 
         let len = buffer.len();
 
-        let mut rx_ch = self.rx_dma.as_mut().unwrap().reborrow();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let mut rx_ch = unsafe { self.rx_dma.as_mut().unwrap_unchecked() }.reborrow();
         let rx_transfer = rx.dma_pull(&mut rx_ch, buffer, false);
 
-        let mut tx_ch = self.tx_dma.as_mut().unwrap().reborrow();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let mut tx_ch = unsafe { self.tx_dma.as_mut().unwrap_unchecked() }.reborrow();
         let tx_transfer = tx.dma_push_zeros::<u8>(&mut tx_ch, len);
 
         join(tx_transfer, rx_transfer).await;
@@ -345,10 +368,14 @@ impl<'d, PIO: Instance, const SM: usize> Spi<'d, PIO, SM, Async> {
     pub async fn write(&mut self, buffer: &[u8]) -> Result<(), Error> {
         let (rx, tx) = self.sm.rx_tx();
 
-        let mut rx_ch = self.rx_dma.as_mut().unwrap().reborrow();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let mut rx_ch = unsafe { self.rx_dma.as_mut().unwrap_unchecked() }.reborrow();
         let rx_transfer = rx.dma_pull_discard::<u8>(&mut rx_ch, buffer.len());
 
-        let mut tx_ch = self.tx_dma.as_mut().unwrap().reborrow();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let mut tx_ch = unsafe { self.tx_dma.as_mut().unwrap_unchecked() }.reborrow();
         let tx_transfer = tx.dma_push(&mut tx_ch, buffer, false);
 
         join(tx_transfer, rx_transfer).await;
@@ -367,36 +394,42 @@ impl<'d, PIO: Instance, const SM: usize> Spi<'d, PIO, SM, Async> {
     }
 
     /// SUPREN PATCH: [`Self::transfer_in_place`] that also returns the
-    /// CRC-16-CCITT of the bytes received, computed by the DMA sniffer at no
-    /// CPU cost.
+    /// CRC-16-CCITT of the bytes received, computed by the DMA sniffer
+    /// without a per-byte CPU loop.
     pub async fn transfer_in_place_crc16(&mut self, words: &mut [u8]) -> Result<u16, Error> {
-        let rx = self.rx_dma.as_mut().unwrap();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let rx = unsafe { self.rx_dma.as_mut().unwrap_unchecked() };
         rx.set_sniff(true);
         dma::sniff_crc16_start(rx);
-        let r = self.transfer_in_place(words).await;
+        let guard = SniffGuard { spi: self };
+        let r = guard.spi.transfer_in_place(words).await;
         let crc = dma::sniff_crc16_result();
-        dma::sniff_stop();
-        self.rx_dma.as_mut().unwrap().set_sniff(false);
+        drop(guard);
         r.map(|()| crc)
     }
 
     /// SUPREN PATCH: [`Self::write`] that also returns the CRC-16-CCITT of the
-    /// bytes sent, computed by the DMA sniffer at no CPU cost.
+    /// bytes sent, computed by the DMA sniffer without a per-byte CPU loop.
     pub async fn write_crc16(&mut self, buffer: &[u8]) -> Result<u16, Error> {
-        let tx = self.tx_dma.as_mut().unwrap();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let tx = unsafe { self.tx_dma.as_mut().unwrap_unchecked() };
         tx.set_sniff(true);
         dma::sniff_crc16_start(tx);
-        let r = self.write(buffer).await;
+        let guard = SniffGuard { spi: self };
+        let r = guard.spi.write(buffer).await;
         let crc = dma::sniff_crc16_result();
-        dma::sniff_stop();
-        self.tx_dma.as_mut().unwrap().set_sniff(false);
+        drop(guard);
         r.map(|()| crc)
     }
 
     async fn transfer_inner(&mut self, rx_buffer: *mut [u8], tx_buffer: *const [u8]) -> Result<(), Error> {
         let (rx, tx) = self.sm.rx_tx();
 
-        let mut rx_ch = self.rx_dma.as_mut().unwrap().reborrow();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let mut rx_ch = unsafe { self.rx_dma.as_mut().unwrap_unchecked() }.reborrow();
         let rx_transfer = async {
             rx.dma_pull(&mut rx_ch, unsafe { &mut *rx_buffer }, false).await;
 
@@ -407,7 +440,9 @@ impl<'d, PIO: Instance, const SM: usize> Spi<'d, PIO, SM, Async> {
             }
         };
 
-        let mut tx_ch = self.tx_dma.as_mut().unwrap().reborrow();
+        // SAFETY: Spi<Async>::new installs both DMA channels; private fields
+        // are never cleared or exposed, and Blocking has no conversion to Async.
+        let mut tx_ch = unsafe { self.tx_dma.as_mut().unwrap_unchecked() }.reborrow();
         let tx_transfer = async {
             tx.dma_push(&mut tx_ch, unsafe { &*tx_buffer }, false).await;
 

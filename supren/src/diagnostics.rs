@@ -48,6 +48,19 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
         crate::tasks::adc::adc_handoff_drops(),
         crate::tasks::sd_service::playback_protocol_violations()
     );
+    let (rx_left, tx_left, failed, hardware, software, mismatches) =
+        crate::driver::sd_spi::crc_stats();
+    defmt::info!(
+        "DIAG sd_crc seq={} enabled={} rx_checks_left={} tx_checks_left={} failed={} hardware_blocks_total={} software_fallbacks_total={} mismatches_total={}",
+        seq,
+        crate::driver::sd_spi::DMA_CRC_ENABLED,
+        rx_left,
+        tx_left,
+        failed,
+        hardware,
+        software,
+        mismatches
+    );
     #[cfg(feature = "defmt-over-usb")]
     defmt::info!(
         "DIAG transport seq={} usb_dropped_frames_total={}",

@@ -235,6 +235,15 @@ pub async fn init_and_spawn(spawner: Spawner, p: embassy_rp::Peripherals) {
     run_normal(spawner, build_normal_resources(p).await);
 }
 
+/// Essential PIO hardware failed before any radio tasks started. Retain no
+/// extra async state; leave boot stopped, sleeping between interrupts.
+fn pio_setup_failed(error: crate::driver::PioSetupError) -> ! {
+    defmt::error!("PIO setup failed: {:?}", error);
+    loop {
+        cortex_m::asm::wfi();
+    }
+}
+
 /// Builds Feather's normal-mode hardware resources after settings load.
 async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
     initialize_storage(p.FLASH, p.DMA_CH2).await;
@@ -269,7 +278,7 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
         let Pio {
             mut common, sm0, ..
         } = Pio::new(p.PIO1, Irqs);
-        PioI2sRing::new(
+        match PioI2sRing::new::<_, 44_100, 16>(
             &mut common,
             sm0,
             p.DMA_CH5,
@@ -277,9 +286,10 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
             t18.take().unwrap(),
             t16.take().unwrap(),
             t17.take().unwrap(),
-            44_100,
-            16,
-        )
+        ) {
+            Ok(i2s) => i2s,
+            Err(error) => pio_setup_failed(error),
+        }
     });
 
     // ── Display (ST7789 over PIO SPI) ─────────────────────────────────────
@@ -299,12 +309,14 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
 
     macro_rules! configure_display_spi {
         ($common:expr, $sm:expr) => {{
-            pio_spi::configure_sm::<_, _, 60_000_000>(
+            if let Err(error) = pio_spi::configure_sm::<_, _, 60_000_000>(
                 $common,
                 $sm,
                 spi0_clk.expect("SPI0 CLK"),
                 spi0_mosi.expect("SPI0 MOSI"),
-            );
+            ) {
+                pio_setup_failed(error);
+            }
         }};
     }
 

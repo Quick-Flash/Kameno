@@ -22,7 +22,7 @@ pub type SdCard = sdspi::SdSpi<SdDevice, Delay, aligned::A4>;
 
 pub const SD_SPI_FREQUENCY: u32 = 18_000_000;
 
-#[panic_unproven(reason = "diagnostic defmt logging reaches unproven encoder/channel internals")]
+#[panic_unproven(reason = "RTT logger acquire/release can panic on reentrant or unpaired logging")]
 pub fn log_sd_error(error: sdspi::Error) {
     match error {
         sdspi::Error::ChipSelect => defmt::error!("Audio BFF SD error: chip select"),

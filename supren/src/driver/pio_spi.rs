@@ -43,6 +43,7 @@ use embassy_rp::pio::{
 use embedded_hal_async::delay::DelayNs;
 use fixed::types::extra::U8;
 
+use super::PioSetupError;
 use crate::bus::AnyPioSm;
 
 // ── ST7789 DCS commands used by this driver ─────────────────────────────────
@@ -62,16 +63,17 @@ const CMD_PIXFMT: u8 = 0x3A;
 
 /// Load the PIO SPI program and configure a state machine for TX-only display
 /// SPI. Call this while `Common` is still alive (inside the PIO match arm that
-/// also builds the NeoPixel). The returned SM is already enabled and clocked.
-#[panic_unproven(
-    reason = "Embassy PIO program allocation, pin layout and state-machine configuration assert hardware invariants"
-)]
+/// also builds the NeoPixel). On success, SM is already enabled and clocked.
+/// Return setup failures instead of panicking. Failed configuration releases
+/// program memory before returning and does not enable SM.
+#[no_panic]
+#[inline(never)] // Keep error returns separate from caller's RTT logging path.
 pub fn configure_sm<'d, PIO: Instance, const SM: usize, const SPI_FREQ: u32>(
     pio: &mut Common<'d, PIO>,
     sm: &mut StateMachine<'d, PIO, SM>,
     clk_pin: Peri<'d, impl PioPin>,
     mosi_pin: Peri<'d, impl PioPin>,
-) {
+) -> Result<(), PioSetupError> {
     // Two instructions, 2 PIO cycles per bit:
     //   out pins, 1   side 0    ; shift out MSB, SCK low
     //   nop            side 1    ; SCK high (display captures on rising edge)
@@ -82,13 +84,17 @@ pub fn configure_sm<'d, PIO: Instance, const SM: usize, const SPI_FREQ: u32>(
         "nop         side 1",
         ".wrap",
     );
-    let loaded = pio.load_program(&prg.program);
+    let loaded = pio.try_load_program(&prg.program)?;
 
     let clk = pio.make_pio_pin(clk_pin);
     let mosi = pio.make_pio_pin(mosi_pin);
 
     let mut cfg = Config::default();
-    cfg.use_program(&loaded, &[&clk]);
+    if let Err(error) = cfg.try_use_program(&loaded, &[&clk]) {
+        // SAFETY: newly allocated program was never installed in a state machine.
+        unsafe { pio.free_instr(loaded.used_memory) };
+        return Err(error.into());
+    }
     cfg.set_out_pins(&[&mosi]);
 
     cfg.fifo_join = FifoJoin::TxOnly; // 8-deep TX FIFO, no RX needed
@@ -99,10 +105,16 @@ pub fn configure_sm<'d, PIO: Instance, const SM: usize, const SPI_FREQ: u32>(
     // clkdiv = sys_freq / (spi_freq * 2)  [2 PIO cycles per SPI bit]
     cfg.clock_divider = calc_clkdiv::<SPI_FREQ>();
 
-    sm.set_config(&cfg);
+    if let Err(error) = sm.try_set_config(&cfg) {
+        // SAFETY: validation failure leaves SM registers unchanged, so no SM
+        // can reference this newly allocated program.
+        unsafe { pio.free_instr(loaded.used_memory) };
+        return Err(error.into());
+    }
     sm.set_pins(Level::Low, &[&clk, &mosi]);
     sm.set_pin_dirs(Direction::Out, &[&clk, &mosi]);
     sm.set_enable(true);
+    Ok(())
 }
 
 /// TX-only PIO SPI display driver.

@@ -19,6 +19,8 @@ use embedded_hal_async::spi::{ErrorType, SpiBus};
 
 /// Size of the data blocks whose CRC-16 the DMA sniffer computes.
 const BLOCK_BYTES: usize = 512;
+/// DMA block CRC acceleration is enabled; validation failure selects software.
+pub const DMA_CRC_ENABLED: bool = true;
 /// Blocks whose sniffer CRC is compared with the software CRC before it is
 /// trusted. A sniffer setup that disagrees (bit order, channel security
 /// visibility) is switched off for good and the software CRC takes over.
@@ -29,8 +31,41 @@ const NO_CRC: u32 = u32::MAX;
 /// CRC-16 the sniffer computed for the block moved by the last sniffed
 /// transfer, or `NO_CRC`. Consumed by `block_crc16`. One SD card, one task.
 static BLOCK_CRC: AtomicU32 = AtomicU32::new(NO_CRC);
-static SNIFFER_CHECKS_LEFT: AtomicU8 = AtomicU8::new(SNIFFER_CHECKS);
+static RX_CHECKS_LEFT: AtomicU8 = AtomicU8::new(SNIFFER_CHECKS);
+static TX_CHECKS_LEFT: AtomicU8 = AtomicU8::new(SNIFFER_CHECKS);
 static SNIFFER_FAILED: AtomicBool = AtomicBool::new(false);
+// Bit 16 tags a received block; low 16 bits hold its CRC.
+const RX_CRC: u32 = 1 << 16;
+#[cfg(feature = "diagnostics")]
+static HARDWARE_BLOCKS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "diagnostics")]
+static SOFTWARE_FALLBACKS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "diagnostics")]
+static MISMATCHES: AtomicU32 = AtomicU32::new(0);
+
+// One SD task updates counters. Loads/stores avoid atomic RMW on this hot path.
+#[cfg(feature = "diagnostics")]
+#[no_panic]
+fn count(counter: &AtomicU32) {
+    counter.store(
+        counter.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
+}
+
+/// Lifetime counters and validation state; reads do not reset producers.
+#[cfg(feature = "diagnostics")]
+#[no_panic]
+pub fn crc_stats() -> (u8, u8, bool, u32, u32, u32) {
+    (
+        RX_CHECKS_LEFT.load(Ordering::Relaxed),
+        TX_CHECKS_LEFT.load(Ordering::Relaxed),
+        SNIFFER_FAILED.load(Ordering::Relaxed),
+        HARDWARE_BLOCKS.load(Ordering::Relaxed),
+        SOFTWARE_FALLBACKS.load(Ordering::Relaxed),
+        MISMATCHES.load(Ordering::Relaxed),
+    )
+}
 
 /// Data-block CRC-16 for `sdspi`: the sniffer's result when the block just
 /// moved by DMA, else the software CRC. Replaces a ~9 instruction/byte loop
@@ -39,23 +74,37 @@ static SNIFFER_FAILED: AtomicBool = AtomicBool::new(false);
 pub fn block_crc16(data: &[u8]) -> u16 {
     let hw = BLOCK_CRC.swap(NO_CRC, Ordering::Relaxed);
     if hw == NO_CRC || data.len() != BLOCK_BYTES {
+        #[cfg(feature = "diagnostics")]
+        count(&SOFTWARE_FALLBACKS);
         return sdspi::crc16(data);
     }
-    let left = SNIFFER_CHECKS_LEFT.load(Ordering::Relaxed);
+    let checks = if hw & RX_CRC != 0 {
+        &RX_CHECKS_LEFT
+    } else {
+        &TX_CHECKS_LEFT
+    };
+    let left = checks.load(Ordering::Relaxed);
     if left > 0 {
         let software = sdspi::crc16(data);
         if software != hw as u16 {
             SNIFFER_FAILED.store(true, Ordering::Relaxed);
+            #[cfg(feature = "diagnostics")]
+            {
+                count(&MISMATCHES);
+                count(&SOFTWARE_FALLBACKS);
+            }
             return software;
         }
-        SNIFFER_CHECKS_LEFT.store(left - 1, Ordering::Relaxed);
+        checks.store(left - 1, Ordering::Relaxed);
     }
+    #[cfg(feature = "diagnostics")]
+    count(&HARDWARE_BLOCKS);
     hw as u16
 }
 
 #[no_panic]
 fn sniff_block(len: usize) -> bool {
-    len == BLOCK_BYTES && !SNIFFER_FAILED.load(Ordering::Relaxed)
+    DMA_CRC_ENABLED && len == BLOCK_BYTES && !SNIFFER_FAILED.load(Ordering::Relaxed)
 }
 
 /// Consecutive small transfers since the last command or DMA block before
@@ -177,7 +226,7 @@ impl SpiBus for SdSpiBus {
             self.inner.blocking_transfer_in_place(words)
         } else if sniff_block(words.len()) {
             let crc = self.inner.transfer_in_place_crc16(words).await?;
-            BLOCK_CRC.store(u32::from(crc), Ordering::Relaxed);
+            BLOCK_CRC.store(u32::from(crc) | RX_CRC, Ordering::Relaxed);
             Ok(())
         } else {
             self.inner.transfer_in_place(words).await

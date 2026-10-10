@@ -669,8 +669,22 @@ impl<'d, PIO: Instance> Config<'d, PIO> {
     /// Sideset pins must configured as outputs using [`StateMachine::set_pin_dirs`] to be
     /// effective.
     pub fn use_program(&mut self, prog: &LoadedProgram<'d, PIO>, side_set: &[&Pin<'d, PIO>]) {
-        assert!((prog.side_set.bits() - prog.side_set.optional() as u8) as usize == side_set.len());
-        assert_consecutive(side_set);
+        if let Err(error) = self.try_use_program(prog, side_set) {
+            panic!("Invalid PIO program configuration: {:?}", error);
+        }
+    }
+
+    /// Configure program, returning invalid side-set layouts before changing config.
+    pub fn try_use_program(
+        &mut self,
+        prog: &LoadedProgram<'d, PIO>,
+        side_set: &[&Pin<'d, PIO>],
+    ) -> Result<(), ConfigError> {
+        if (prog.side_set.bits() - prog.side_set.optional() as u8) as usize != side_set.len()
+            || side_set.iter().zip(side_set.iter().skip(1)).any(|(p1, p2)| p1.pin() + 1 != p2.pin())
+        {
+            return Err(ConfigError::SideSetPins);
+        }
         self.exec.side_en = prog.side_set.optional();
         self.exec.side_pindir = prog.side_set.pindirs();
         self.exec.wrap_bottom = prog.wrap.target;
@@ -678,6 +692,7 @@ impl<'d, PIO: Instance> Config<'d, PIO> {
         self.pins.sideset_count = prog.side_set.bits();
         self.pins.sideset_base = side_set.first().map_or(0, |p| p.pin());
         self.origin = Some(prog.origin);
+        Ok(())
     }
 
     /// Set pin used to signal jump.
@@ -714,17 +729,64 @@ impl<'d, PIO: Instance> Config<'d, PIO> {
     }
 }
 
+/// Invalid PIO state-machine configuration.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ConfigError {
+    /// Clock divider must be between 1 and 65536.
+    ClockDivider,
+    /// Output enable pin selector must fit five bits.
+    OutputEnable,
+    /// Shift thresholds must be at most 32.
+    ShiftThreshold,
+    /// Side-set pin count or ordering does not match program.
+    SideSetPins,
+    /// Pins cannot share one RP235x GPIO bank.
+    PinBank,
+}
+
 impl<'d, PIO: Instance + 'd, const SM: usize> StateMachine<'d, PIO, SM> {
     /// Set the config for a given PIO state machine.
     pub fn set_config(&mut self, config: &Config<'d, PIO>) {
-        // sm expects 0 for 65536, truncation makes that happen
-        assert!(config.clock_divider <= 65536, "clkdiv must be <= 65536");
-        assert!(config.clock_divider >= 1, "clkdiv must be >= 1");
-        assert!(config.out_en_sel < 32, "out_en_sel must be < 32");
-        //assert!(config.status_n < 32, "status_n must be < 32");
-        // sm expects 0 for 32, truncation makes that happen
-        assert!(config.shift_in.threshold <= 32, "shift_in.threshold must be <= 32");
-        assert!(config.shift_out.threshold <= 32, "shift_out.threshold must be <= 32");
+        if let Err(error) = self.try_set_config(config) {
+            panic!("Invalid PIO state-machine configuration: {:?}", error);
+        }
+    }
+
+    /// Validate and apply config. Failure leaves hardware registers unchanged.
+    pub fn try_set_config(&mut self, config: &Config<'d, PIO>) -> Result<(), ConfigError> {
+        if config.clock_divider < 1 || config.clock_divider > 65536 {
+            return Err(ConfigError::ClockDivider);
+        }
+        if config.out_en_sel >= 32 {
+            return Err(ConfigError::OutputEnable);
+        }
+        if config.shift_in.threshold > 32 || config.shift_out.threshold > 32 {
+            return Err(ConfigError::ShiftThreshold);
+        }
+        #[cfg(feature = "_rp235x")]
+        let shift = {
+            let mut low_ok = true;
+            let mut high_ok = true;
+
+            let in_pins = config.pins.in_base..config.pins.in_base + config.in_count;
+            let side_pins = config.pins.sideset_base..config.pins.sideset_base + config.pins.sideset_count;
+            let set_pins = config.pins.set_base..config.pins.set_base + config.pins.set_count;
+            let out_pins = config.pins.out_base..config.pins.out_base + config.pins.out_count;
+
+            for pin_range in [in_pins, side_pins, set_pins, out_pins] {
+                for pin in pin_range {
+                    low_ok &= pin < 32;
+                    high_ok &= pin >= 16;
+                }
+            }
+
+            if !low_ok && !high_ok {
+                return Err(ConfigError::PinBank);
+            }
+            if low_ok { 0 } else { 16 }
+        };
+
         let sm = Self::this_sm();
         sm.clkdiv().write(|w| w.0 = config.clock_divider.to_bits() << 8);
         sm.execctrl().write(|w| {
@@ -784,36 +846,6 @@ impl<'d, PIO: Instance + 'd, const SM: usize> StateMachine<'d, PIO, SM> {
 
         #[cfg(feature = "_rp235x")]
         {
-            let mut low_ok = true;
-            let mut high_ok = true;
-
-            let in_pins = config.pins.in_base..config.pins.in_base + config.in_count;
-            let side_pins = config.pins.sideset_base..config.pins.sideset_base + config.pins.sideset_count;
-            let set_pins = config.pins.set_base..config.pins.set_base + config.pins.set_count;
-            let out_pins = config.pins.out_base..config.pins.out_base + config.pins.out_count;
-
-            for pin_range in [in_pins, side_pins, set_pins, out_pins] {
-                for pin in pin_range {
-                    low_ok &= pin < 32;
-                    high_ok &= pin >= 16;
-                }
-            }
-
-            if !low_ok && !high_ok {
-                panic!(
-                    "All pins must either be <32 or >=16, in:{:?}-{:?}, side:{:?}-{:?}, set:{:?}-{:?}, out:{:?}-{:?}",
-                    config.pins.in_base,
-                    config.pins.in_base + config.in_count - 1,
-                    config.pins.sideset_base,
-                    config.pins.sideset_base + config.pins.sideset_count - 1,
-                    config.pins.set_base,
-                    config.pins.set_base + config.pins.set_count - 1,
-                    config.pins.out_base,
-                    config.pins.out_base + config.pins.out_count - 1,
-                )
-            }
-            let shift = if low_ok { 0 } else { 16 };
-
             sm.pinctrl().write(|w| {
                 w.set_sideset_count(config.pins.sideset_count);
                 w.set_set_count(config.pins.set_count);
@@ -830,6 +862,7 @@ impl<'d, PIO: Instance + 'd, const SM: usize> StateMachine<'d, PIO, SM> {
         if let Some(origin) = config.origin {
             unsafe { self.exec_jmp(origin) }
         }
+        Ok(())
     }
 
     /// Get pointer to rx fifo

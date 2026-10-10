@@ -1,5 +1,5 @@
 //! Instructions controlling the PIO.
-use pio::{InSource, InstructionOperands, JmpCondition, OutDestination, SetDestination};
+use pio::{InSource, InstructionOperands, OutDestination, SetDestination};
 
 use crate::pio::{Instance, StateMachine};
 
@@ -109,11 +109,10 @@ impl<'d, PIO: Instance, const SM: usize> StateMachine<'d, PIO, SM> {
 
     /// Jump instruction to address.
     pub unsafe fn exec_jmp(&mut self, to_addr: u8) {
-        let jmp: u16 = InstructionOperands::JMP {
-            address: to_addr,
-            condition: JmpCondition::Always,
-        }
-        .encode();
+        // SUPREN PATCH: JMP Always has opcode/condition zero. Address occupies
+        // five bits; direct encoding avoids the general assembler's range checks.
+        // Valid program addresses (0..31) retain exactly the same instruction.
+        let jmp = u16::from(to_addr & 0x1f);
         self.exec_instr(jmp);
     }
 }
