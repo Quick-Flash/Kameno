@@ -108,6 +108,7 @@ define_games! {
     HotWax:       crate::hot_wax::HotWaxLive,
     Checkmate:    crate::pico_checkmate::PicoCheckmateLive,
     Mario:        crate::mario::session::MarioLive,
+    DroneSim:     crate::drone_sim::DroneSim,
 }
 
 // ── GamesHost bridge methods ──────────────────────────────────────────
@@ -119,6 +120,24 @@ impl GamesHost {
         match &self.active {
             ActiveGame::Balmung(live) => Some(live.last_draw_timings()),
             _ => None,
+        }
+    }
+
+    /// Drone City benchmark frame counters and CPU timings; `None` outside
+    /// the orbit benchmark.
+    #[no_panic]
+    pub fn drone_frame_stats(&self) -> Option<crate::drone_sim::renderer::FrameStats> {
+        match &self.active {
+            ActiveGame::DroneSim(live) => live.stats(),
+            _ => None,
+        }
+    }
+
+    /// Feeds flight sticks, already mapped by the global stick mode.
+    #[no_panic]
+    pub fn set_sticks(&mut self, sticks: crate::input::Sticks) {
+        if let ActiveGame::DroneSim(live) = &mut self.active {
+            live.set_sticks(sticks);
         }
     }
 

@@ -38,7 +38,6 @@ use task_runtime::task_handle::TaskHandle;
 // per frame. Smaller strips reduce cooperative poll latency but measured
 // 29fps versus 42fps, so scheduler work stealing handles latency instead.
 const STRIP_HEIGHT: usize = 32;
-const NUM_STRIPS: usize = DISPLAY_HEIGHT as usize / STRIP_HEIGHT;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },
     STRIP_HEIGHT,
@@ -207,19 +206,37 @@ async fn display_task_impl(
     let mut input_received = false;
     let mut stick_history_cursor = 0u32;
 
-    // Rough tick-vs-render CPU split, `defmt`-logged every
-    // `TICK_RENDER_LOG_EVERY` render passes — a coarse diagnostic to
+    // Rough tick-vs-render CPU split, logged in five-second windows — a
+    // coarse diagnostic to
     // find out whether the game-logic tick (`renderer.update`,
     // dominated by `GamesHost::tick` while a game is active) or the
     // actual pixel-pushing render (`renderer.render`) is the bigger
     // per-frame cost, instead of guessing from static analysis alone.
     // Remove once no longer needed — not meant to be permanent.
-    const TICK_RENDER_LOG_EVERY: u32 = 60;
     let mut tick_us_accum: u64 = 0;
     let mut render_us_accum: u64 = 0;
     let mut strip_cpu_us_accum: u64 = 0;
     let mut tick_render_sample_count: u32 = 0;
     let mut tick_render_window_t0 = embassy_time::Instant::now();
+    let mut drone_run_active = false;
+    // A new run starts only after the previous bench page has ended.
+    let mut drone_run_armed = true;
+    let mut drone_run_t0 = embassy_time::Instant::now();
+    let mut drone_run_frames = 0u32;
+    let mut drone_triangles_total = 0u64;
+    let mut drone_triangles_min = u32::MAX;
+    let mut drone_triangles_max = 0u32;
+    let mut drone_prepare_total = 0u64;
+    let mut drone_prepare_min = u64::MAX;
+    let mut drone_prepare_max = 0u64;
+    let mut drone_raster_total = 0u64;
+    let mut drone_raster_min = u64::MAX;
+    let mut drone_raster_max = 0u64;
+    let mut drone_cpu_total = 0u64;
+    let mut drone_cpu_min = u64::MAX;
+    let mut drone_cpu_max = 0u64;
+    let mut drone_dropped_total = 0u64;
+    let mut drone_run_seq = 0u32;
 
     event_task!(handle = handle, {
         if let Some(target) = CALIBRATION_REQUEST.try_take() {
@@ -442,7 +459,6 @@ async fn display_task_impl(
             let frame_t0 = embassy_time::Instant::now();
             renderer.prepare_strip_frame();
             let mut cpu_render_us: u64 = frame_t0.elapsed().as_micros();
-            let mut strips_rendered = 0usize;
             // A region's final strip stays pending until the next region's
             // window opens, so the frame's very last send can overlap work.
             // Stored as (buffer is A, bytes), not a reference, so the
@@ -459,7 +475,6 @@ async fn display_task_impl(
                     disp.send_pixels(&buf.as_bytes()[..bytes]).await;
                 }
                 let window_count = ((window_y1 - window_y0) as usize).div_ceil(STRIP_HEIGHT);
-                strips_rendered += window_count;
                 disp.begin_window(
                     0,
                     window_y0 as u16,
@@ -527,25 +542,111 @@ async fn display_task_impl(
             renderer.mark_strip_rendered();
             supren_core::telemetry::SYSTEM_TELEMETRY.count_frame();
 
+            // Drone City reports stats only while its 48 s orbit bench runs.
+            let drone_stats = renderer.drone_frame_stats();
+            if drone_stats.is_none() {
+                drone_run_armed = true;
+            }
+            if let Some(t) = drone_stats.filter(|_| drone_run_active || drone_run_armed) {
+                if !drone_run_active {
+                    drone_run_active = true;
+                    drone_run_armed = false;
+                    drone_run_t0 = embassy_time::Instant::now();
+                    drone_run_seq = drone_run_seq.wrapping_add(1);
+                    defmt::info!(
+                        "========== DRONE_BENCH_BEGIN run={} duration_s=48 ==========",
+                        drone_run_seq
+                    );
+                }
+                drone_run_frames += 1;
+                let cpu_us = t.prepare_us + t.raster_us;
+                drone_triangles_total += u64::from(t.triangles);
+                drone_triangles_min = drone_triangles_min.min(t.triangles);
+                drone_triangles_max = drone_triangles_max.max(t.triangles);
+                drone_prepare_total += t.prepare_us;
+                drone_prepare_min = drone_prepare_min.min(t.prepare_us);
+                drone_prepare_max = drone_prepare_max.max(t.prepare_us);
+                drone_raster_total += t.raster_us;
+                drone_raster_min = drone_raster_min.min(t.raster_us);
+                drone_raster_max = drone_raster_max.max(t.raster_us);
+                drone_cpu_total += cpu_us;
+                drone_cpu_min = drone_cpu_min.min(cpu_us);
+                drone_cpu_max = drone_cpu_max.max(cpu_us);
+                drone_dropped_total += u64::from(t.dropped);
+            }
+            // Run closes at 48 s, or when the bench page ends. The game times
+            // its bench in frames, so it can leave a frame before this wall
+            // clock reaches 48 s; anything shorter than 47 s was aborted.
+            let drone_elapsed = drone_run_t0.elapsed();
+            if drone_run_active
+                && (drone_stats.is_none() || drone_elapsed >= embassy_time::Duration::from_secs(48))
+            {
+                if drone_elapsed < embassy_time::Duration::from_secs(47) {
+                    defmt::info!(
+                        "========== DRONE_BENCH_ABORT run={} elapsed_ms={} ==========",
+                        drone_run_seq,
+                        drone_elapsed.as_millis()
+                    );
+                } else {
+                    let samples = u64::from(drone_run_frames);
+                    let elapsed_us = drone_run_t0.elapsed().as_micros();
+                    defmt::info!(
+                        "========== DRONE_BENCH_END run={} elapsed_s={} frames={} fps={} triangles_min_avg_max={}_{}_{} prep_us_min_avg_max={}_{}_{} raster_us_min_avg_max={}_{}_{} cpu_us_min_avg_max={}_{}_{} dropped={} ==========",
+                        drone_run_seq,
+                        elapsed_us / 1_000_000,
+                        drone_run_frames,
+                        (1_000_000u64 * samples)
+                            .checked_div(elapsed_us)
+                            .unwrap_or(0),
+                        drone_triangles_min,
+                        drone_triangles_total / samples,
+                        drone_triangles_max,
+                        drone_prepare_min,
+                        drone_prepare_total / samples,
+                        drone_prepare_max,
+                        drone_raster_min,
+                        drone_raster_total / samples,
+                        drone_raster_max,
+                        drone_cpu_min,
+                        drone_cpu_total / samples,
+                        drone_cpu_max,
+                        drone_dropped_total,
+                    );
+                }
+                drone_run_active = false;
+                drone_run_frames = 0;
+                drone_triangles_total = 0;
+                drone_triangles_min = u32::MAX;
+                drone_triangles_max = 0;
+                drone_prepare_total = 0;
+                drone_prepare_min = u64::MAX;
+                drone_prepare_max = 0;
+                drone_raster_total = 0;
+                drone_raster_min = u64::MAX;
+                drone_raster_max = 0;
+                drone_cpu_total = 0;
+                drone_cpu_min = u64::MAX;
+                drone_cpu_max = 0;
+                drone_dropped_total = 0;
+            }
             tick_render_sample_count += 1;
-            if tick_render_sample_count >= TICK_RENDER_LOG_EVERY {
+            if tick_render_window_t0.elapsed() >= embassy_time::Duration::from_secs(5) {
+                let samples = u64::from(tick_render_sample_count.max(1));
                 defmt::info!(
-                    "strip avg over {} frames: tick={}us total={}us cpu={}us spi~={}us ({}fps, {}/{} strips)",
+                    "PERF display frames={} fps={} tick_avg_us={} frame_avg_us={} cpu_avg_us={} spi_avg_us={}",
                     tick_render_sample_count,
-                    tick_us_accum / tick_render_sample_count as u64,
-                    render_us_accum / tick_render_sample_count as u64,
-                    strip_cpu_us_accum / tick_render_sample_count as u64,
-                    (render_us_accum - strip_cpu_us_accum) / tick_render_sample_count as u64,
-                    // Wall clock, so time outside the render block counts too.
+                    // Wall clock includes scheduling and time outside render.
                     (1_000_000u64 * tick_render_sample_count as u64)
                         .checked_div(tick_render_window_t0.elapsed().as_micros())
                         .unwrap_or(0),
-                    strips_rendered,
-                    NUM_STRIPS,
+                    tick_us_accum / samples,
+                    render_us_accum / samples,
+                    strip_cpu_us_accum / samples,
+                    render_us_accum.saturating_sub(strip_cpu_us_accum) / samples,
                 );
                 if let Some(t) = renderer.balmung_draw_timings() {
                     defmt::info!(
-                        "balmung clear={}us map={}us entities={}us hud={}us",
+                        "PERF balmung clear_us={} map_us={} entities_us={} hud_us={}",
                         t.tile_clear_us,
                         t.map_blit_us,
                         t.entities_us,

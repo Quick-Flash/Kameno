@@ -47,6 +47,38 @@ pub(crate) static ADC_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 
 struct AdcExecutorInterrupt;
 
+/// Drone City's second-core raster: the drawing core rings the other core's
+/// doorbell for half of each strip (`supren_games::drone_sim`'s parallel).
+struct RasterDoorbellInterrupt;
+
+impl interrupt::typelevel::Handler<interrupt::typelevel::SIO_IRQ_BELL> for RasterDoorbellInterrupt {
+    unsafe fn on_interrupt() {
+        embassy_rp::pac::SIO
+            .doorbell_in_clr()
+            .write(|w| w.set_doorbell_in_clr(RASTER_DOORBELL));
+        supren_games::drone_sim::help_raster();
+    }
+}
+
+const RASTER_DOORBELL: u8 = 1;
+
+#[unsafe(no_mangle)]
+pub extern "Rust" fn __supren_raster_doorbell() {
+    embassy_rp::pac::SIO
+        .doorbell_out_set()
+        .write(|w| w.set_doorbell_out_set(RASTER_DOORBELL));
+}
+
+/// Enables the raster doorbell on the calling core, below the ADC executor
+/// so stick sampling still preempts a strip half.
+pub(crate) fn enable_raster_doorbell() {
+    use interrupt::InterruptExt as _;
+    interrupt::SIO_IRQ_BELL.set_priority(interrupt::Priority::P2);
+    // SAFETY: its handler is bound below and only touches the doorbell and
+    // the raster job slot.
+    unsafe { interrupt::SIO_IRQ_BELL.enable() };
+}
+
 impl interrupt::typelevel::Handler<interrupt::typelevel::SWI_IRQ_0> for AdcExecutorInterrupt {
     unsafe fn on_interrupt() {
         unsafe { ADC_EXECUTOR.on_interrupt() };
@@ -65,6 +97,7 @@ bind_interrupts!(pub struct Irqs {
     ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
     SWI_IRQ_0 => AdcExecutorInterrupt;
+    SIO_IRQ_BELL => RasterDoorbellInterrupt;
 });
 
 define_cpu_monitor_task!(task_count = TOTAL_TASKS, core_count = TOTAL_CORES);

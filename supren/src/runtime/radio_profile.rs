@@ -22,7 +22,7 @@ use crate::driver::pio_spi::PioDisplay;
 use crate::driver::sd_init::SdBus;
 use crate::platform::rp2350::{
     ADC_EXECUTOR, CPU_STATE, EXECUTOR1, Irqs, SUPREN_CORE1_STACK, TOTAL_TASKS, cpu_monitor_task,
-    paint_core1_stack, usb_task,
+    enable_raster_doorbell, paint_core1_stack, usb_task,
 };
 use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
 use crate::tasks::audio::{audio_playback_task, audio_sd_client_task, split_audio_pool};
@@ -158,6 +158,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
         ]
     );
 
+    enable_raster_doorbell();
     // SAFETY: core 1 has not started; no executor or ISR uses this storage yet.
     unsafe { paint_core1_stack() };
     spawn_core1(
@@ -168,6 +169,8 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
             task_runtime::perf::enable_cycle_counter();
             let sampler = init_adc(adc.adc, adc.dma, adc.pin26, adc.pin27, adc.pin28, adc.pin29);
             embassy_rp::interrupt::SWI_IRQ_0.set_priority(embassy_rp::interrupt::Priority::P1);
+            enable_raster_doorbell();
+            supren_games::drone_sim::set_raster_helper_ready();
             let adc_spawner = ADC_EXECUTOR.start(embassy_rp::interrupt::SWI_IRQ_0);
             task_runtime::spawn_task!(
                 spawner = adc_spawner,

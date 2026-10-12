@@ -160,18 +160,11 @@ pub async fn rm2_bluetooth_task(
     const INC_ADDR: bool = true;
     let probe_cmd = swap16(cmd_word(READ, INC_ADDR, FUNC_BUS, REG_BUS_TEST_RO, 4));
     let mut chip_present = false;
-    // TEMP HARDWARE DEBUG (revert once RM2 is confirmed detected again): logs
-    // the raw gSPI response every attempt instead of discarding it, and
-    // stretches the probe window to ~2 minutes at a human-sized 500ms
-    // interval so a hand-held multimeter (frequency mode on CLK/DIO, or just
-    // steady DC) has time to actually land on a pin. All-0s back usually
-    // means DIO stuck low / CS never asserting; all-1s (0xFFFFFFFF) usually
-    // means DIO floating/pulled high with nothing driving it.
-    for attempt in 0..240u32 {
+    // Keep the bounded probe window quiet; report absence once below.
+    for _ in 0..240u32 {
         let mut buf = [0u32; 1];
         let _ = spi.cmd_read(probe_cmd, &mut buf).await;
         let raw = swap16(buf[0]);
-        defmt::info!("RM2 probe attempt {}: raw=0x{:08x}", attempt, raw);
         if raw == FEEDBEAD {
             chip_present = true;
             break;

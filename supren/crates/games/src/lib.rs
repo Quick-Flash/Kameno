@@ -19,6 +19,7 @@ pub mod celeste2;
 pub mod color;
 pub mod cryomancer;
 pub mod cursed_flail;
+pub mod drone_sim;
 pub mod fissure_blade;
 pub mod frame_clock;
 pub mod game2048;

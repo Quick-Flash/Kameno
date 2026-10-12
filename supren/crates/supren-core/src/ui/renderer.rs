@@ -1184,6 +1184,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
         match self.menu_system.current_page {
             MenuState::GamePlay => {
+                if let Some(game) = self.screen_session.game_mut() {
+                    game.set_sticks(self.settings_gs.stick_mode.sticks(self.hid_axes));
+                }
                 if let Some(game) = self.screen_session.game_mut()
                     && matches!(
                         game.tick(now_ms, &mut self.game_data),
@@ -1239,6 +1242,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 .visual_key(Instant::now().as_millis());
         }
         u64::MAX - 1
+    }
+
+    /// Drone City benchmark frame counters and CPU timings.
+    #[no_panic]
+    pub fn drone_frame_stats(&self) -> Option<supren_games::drone_sim::renderer::FrameStats> {
+        self.screen_session
+            .game()
+            .and_then(|game| game.drone_frame_stats())
     }
 
     /// Passthrough, see `GamesHost::balmung_draw_timings`'s own doc

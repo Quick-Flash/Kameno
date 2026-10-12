@@ -32,6 +32,17 @@ pub enum EncoderAction {
     None,
 }
 
+/// Flight-control sticks after the global stick-mode mapping. Throttle
+/// 0..=1 (stick bottom is zero); yaw, pitch, roll -1..=1. Positive pitch is
+/// stick forward; positive roll and yaw are stick right.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sticks {
+    pub throttle: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+}
+
 /// Per-button currently-down snapshot, separate from event pulses.
 /// Names refer to logical buttons after firmware input decoding.
 #[derive(Copy, Clone, Debug, PartialEq, Default)]

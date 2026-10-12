@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::boot_config::OverclockPreset;
+use supren_games::input::Sticks;
+use supren_no_panic::no_panic;
 use supren_settings_macros::define_settings;
 
 /// Estimated total flash usage across every game's own saved data (high
@@ -13,7 +15,7 @@ use supren_settings_macros::define_settings;
 /// same way `supren`'s own storage task and the build-size report do.
 pub use supren_games::storage_size::ESTIMATED_GAME_DATA_FLASH_USAGE;
 
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const NUM_PROFILES: usize = 64;
 /// `entity_group` index of the `Profile` registry entry — matches its
 /// position (0-based) in the `registry { ... }` block below.
@@ -36,6 +38,52 @@ pub struct TrimOffsets {
     pub throttle: i16,
 }
 
+/// Transmitter stick layout, shared by everything that flies with the sticks.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+    supren_protocol::Protocol,
+)]
+#[repr(u8)]
+pub enum StickMode {
+    /// Left: pitch and yaw. Right: throttle and roll.
+    Mode1 = 0,
+    /// Left: throttle and yaw. Right: pitch and roll.
+    Mode2 = 1,
+    /// Left: pitch and roll. Right: throttle and yaw.
+    Mode3 = 2,
+    /// Left: throttle and roll. Right: pitch and yaw.
+    Mode4 = 3,
+}
+impl StickMode {
+    /// `axes`: HID scale `[left x, left y, right x, right y]`, right and up
+    /// positive.
+    #[no_panic]
+    pub fn sticks(self, axes: [i16; 4]) -> Sticks {
+        let [lx, ly, rx, ry] = axes.map(|value| (value as f32 / 32767.0).clamp(-1.0, 1.0));
+        let (throttle, pitch) = match self {
+            Self::Mode1 | Self::Mode3 => (ry, ly),
+            Self::Mode2 | Self::Mode4 => (ly, ry),
+        };
+        let (yaw, roll) = match self {
+            Self::Mode1 | Self::Mode2 => (lx, rx),
+            Self::Mode3 | Self::Mode4 => (rx, lx),
+        };
+        Sticks {
+            // Throttle stick bottom is zero; no spring-centered hover.
+            throttle: (throttle + 1.0) * 0.5,
+            yaw,
+            pitch,
+            roll,
+        }
+    }
+}
+
 define_settings! {
     pub struct GlobalSettings {
         #[readonly]
@@ -46,6 +94,7 @@ define_settings! {
         startup_time_ms: u16 = 3000 in 0..=10000,
         animation_time_ms: u16 = 2000 in 0..=5000,
         overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO find more valid clock settings
+        stick_mode: StickMode = StickMode::Mode2,
     }
 
     pub struct Profile {
@@ -61,5 +110,29 @@ define_settings! {
     registry {
         global_settings: GlobalSettings,
         profiles: Profile[NUM_PROFILES],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stick_modes_map_physical_axes() {
+        // left x, left y, right x, right y
+        let axes = [8192, 32767, 16384, -16384];
+        let (lx, ly, rx, ry) = (0.25, 1.0, 0.5, -0.5);
+        let check = |mode: StickMode, throttle: f32, yaw, pitch, roll| {
+            let sticks = mode.sticks(axes);
+            let expected = [(throttle + 1.0) * 0.5, yaw, pitch, roll];
+            let got = [sticks.throttle, sticks.yaw, sticks.pitch, sticks.roll];
+            for (got, want) in got.into_iter().zip(expected) {
+                assert!((got - want).abs() < 1e-4, "{mode:?}: {sticks:?}");
+            }
+        };
+        check(StickMode::Mode1, ry, lx, ly, rx);
+        check(StickMode::Mode2, ly, lx, ry, rx);
+        check(StickMode::Mode3, ry, rx, ly, lx);
+        check(StickMode::Mode4, ly, rx, ry, lx);
     }
 }

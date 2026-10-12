@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 mod cryomancer_audio;
+mod drone_city;
 
 use std::env;
 use std::io::{self, Write};
@@ -315,6 +316,11 @@ const TASKS: &[Task] = &[
         command: "regen-panic-fixture",
         label: "Rebuild the no-panic detector test fixture ELF",
         handler: regenerate_panic_fixture,
+    },
+    Task {
+        command: "drone-city",
+        label: "Convert assets/drone_city into Drone City's city.rs",
+        handler: drone_city::convert,
     },
     Task {
         command: "extract-game-audio",

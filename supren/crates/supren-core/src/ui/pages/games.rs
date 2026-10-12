@@ -39,6 +39,7 @@ pub const MENU_ORDER: [GameId; GameId::COUNT] = [
     GameId::CursedFlail,
     GameId::HotWax,
     GameId::Checkmate,
+    GameId::DroneSim,
 ];
 
 /// Menu destinations plus "Back" as final label.
