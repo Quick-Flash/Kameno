@@ -482,7 +482,7 @@ impl Part {
                 .min(COURSE_STEPS);
             for step in 1..=steps {
                 let point = catmull_rom(p0, p1, p2, p3, step as f32 / steps as f32);
-                self.push_ribbon(previous, point, eye, 1.0, color, camera, basis);
+                self.push_ribbon(previous, point, eye, 1.0, color, into_next, camera, basis);
                 previous = point;
             }
         }
@@ -500,12 +500,15 @@ impl Part {
             ];
             for (k, &a) in ring.iter().enumerate() {
                 let b = ring.get(k + 1).copied().unwrap_or(ring[0]);
-                self.push_ribbon(a, b, eye, 1.5, NEXT_COLOR, camera, basis);
+                self.push_ribbon(a, b, eye, 1.5, NEXT_COLOR, true, camera, basis);
             }
         }
     }
 
     /// Camera-facing strip from `a` to `b`, `scale` times the course width.
+    /// With `front`, its corners are pulled toward the eye along their view
+    /// rays: the same place on screen, but nearer, so it shows over course
+    /// line drawn in the same place (a track doubling back over itself).
     #[no_panic]
     #[allow(clippy::too_many_arguments)]
     fn push_ribbon(
@@ -515,6 +518,7 @@ impl Part {
         eye: [f32; 3],
         scale: f32,
         color: u16,
+        front: bool,
         camera: Vertex,
         basis: &[[f32; 3]; 3],
     ) {
@@ -531,8 +535,18 @@ impl Part {
             (supren_math::sqrt(dot(d, d)) * 0.006).max(0.12) * scale / length
         };
         let (ha, hb) = (half(a), half(b));
-        let offset =
-            |p: [f32; 3], h: f32, sign: f32| [0, 1, 2].map(|axis| p[axis] + side[axis] * h * sign);
+        let offset = |p: [f32; 3], h: f32, sign: f32| {
+            let corner = [0, 1, 2].map(|axis| p[axis] + side[axis] * h * sign);
+            if !front {
+                return corner;
+            }
+            // Half a meter plus 1/64 of the distance: at least two depth
+            // steps out to the far plane, never more than halfway.
+            let ray = [0, 1, 2].map(|axis| eye[axis] - corner[axis]);
+            let distance = supren_math::sqrt(dot(ray, ray));
+            let pull = (0.5 + distance / 64.0).min(distance * 0.5) / distance.max(1e-6);
+            [0, 1, 2].map(|axis| corner[axis] + ray[axis] * pull)
+        };
         self.push_world_polygon(
             [
                 offset(a, ha, -1.0),

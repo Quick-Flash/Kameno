@@ -1,3 +1,5 @@
 /target
 supren.uf2
 memory.map
+# Blender save backups
+*.blend1
