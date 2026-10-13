@@ -22,11 +22,15 @@ pub struct Mover {
     /// Where in its period it is at clock 0, 0..1.
     pub phase: f32,
     pub colliders: &'static [Collider],
+    /// Surface color for a moving water volume, otherwise ordinary scenery.
+    pub water: Option<u16>,
 }
 
 pub enum Motion {
     /// Round a closed path at even speed, facing along it, upright.
     Path(&'static [[f32; 3]]),
+    /// Along a railway, pitching each carriage to follow gradients.
+    Rail(&'static [[f32; 3]]),
     /// From `from` to `to` and back, easing at each end.
     Slide { from: [f32; 3], to: [f32; 3] },
     /// Turning about the unit `axis` through `origin`.
@@ -79,11 +83,16 @@ impl Mover {
     #[no_panic]
     pub fn pose(&self, clock: f32) -> Pose {
         // A negative period runs the motion backwards (turns the other way).
-        let period = if self.period.abs() < 1e-3 { 1e-3 } else { self.period };
+        let period = if self.period.abs() < 1e-3 {
+            1e-3
+        } else {
+            self.period
+        };
         let t = clock / period + self.phase;
         let t = t - supren_math::floor(t);
         match self.motion {
-            Motion::Path(points) => along(points, t),
+            Motion::Path(points) => along(points, t, false),
+            Motion::Rail(points) => along(points, t, true),
             Motion::Slide { from, to } => {
                 let s = 0.5 - 0.5 * supren_math::cos(t * core::f32::consts::TAU);
                 Pose {
@@ -107,6 +116,25 @@ impl Mover {
                 ),
             },
         }
+    }
+
+    /// Signed depth under a water surface, within its horizontal bounds.
+    #[no_panic]
+    pub fn water_depth(&self, clock: f32, position: [f32; 3]) -> Option<f32> {
+        self.water?;
+        let collider = self.colliders.first()?;
+        let pose = self.pose(clock);
+        let local = pose.unturn(sub(position, pose.position));
+        let offset = sub(local, collider.center);
+        if ![0, 2].into_iter().all(|axis| {
+            let half = collider.axes[axis];
+            dot(offset, half).abs() <= dot(half, half)
+        }) {
+            return None;
+        }
+        let half = collider.axes[1];
+        let length = supren_math::sqrt(dot(half, half)).max(1e-9);
+        Some(length - dot(offset, half) / length)
     }
 
     /// Pushes a sphere of `radius` at `position` out of this mover's
@@ -165,7 +193,14 @@ const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.
 /// beyond the surface's own speed there, so a box moving into the drone
 /// shoves it.
 #[no_panic]
-fn carry(velocity: &mut [f32; 3], normal: [f32; 3], now: &Pose, before: &Pose, dt: f32, local: [f32; 3]) {
+fn carry(
+    velocity: &mut [f32; 3],
+    normal: [f32; 3],
+    now: &Pose,
+    before: &Pose,
+    dt: f32,
+    local: [f32; 3],
+) {
     let (a, b) = (before.point(local), now.point(local));
     let surface = [0, 1, 2].map(|k| (b[k] - a[k]) / dt.max(1e-6));
     let into = dot(sub(*velocity, surface), normal);
@@ -219,7 +254,7 @@ fn nearest_face(collider: &Collider, local: [f32; 3]) -> Option<([f32; 3], f32)>
 /// Pose `t` (0..1) of the way round a closed path, by distance, facing
 /// along it (local -Z forward), upright.
 #[no_panic]
-fn along(points: &'static [[f32; 3]], t: f32) -> Pose {
+fn along(points: &'static [[f32; 3]], t: f32, pitch: bool) -> Pose {
     let segment = |k: usize| {
         let a = points.get(k).copied().unwrap_or_default();
         let b = points
@@ -237,7 +272,7 @@ fn along(points: &'static [[f32; 3]], t: f32) -> Pose {
             let position = [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * u);
             return Pose {
                 position,
-                rotation: facing(sub(b, a)),
+                rotation: facing(sub(b, a), pitch),
             };
         }
         left -= length;
@@ -248,17 +283,26 @@ fn along(points: &'static [[f32; 3]], t: f32) -> Pose {
     }
 }
 
-/// Upright rotation turning local -Z toward `direction` across the
-/// ground; columns right, up, back.
+/// Rotation turning local -Z toward the path; columns right, up, back.
+/// Ordinary paths stay upright; rail cars follow the track's gradient.
 #[no_panic]
-fn facing(direction: [f32; 3]) -> [[f32; 3]; 3] {
+fn facing(direction: [f32; 3], pitch: bool) -> [[f32; 3]; 3] {
     let flat = supren_math::sqrt(direction[0] * direction[0] + direction[2] * direction[2]);
     if flat < 1e-6 {
         return IDENTITY;
     }
-    let (fx, fz) = (direction[0] / flat, direction[2] / flat);
-    // right = forward x up = (-fz, 0, fx); back = -forward.
-    [[-fz, 0.0, -fx], [0.0, 1.0, 0.0], [fx, 0.0, -fz]]
+    let (hx, hz) = (direction[0] / flat, direction[2] / flat);
+    let (fy, horizontal) = if pitch {
+        let length = supren_math::sqrt(flat * flat + direction[1] * direction[1]);
+        (direction[1] / length, flat / length)
+    } else {
+        (0.0, 1.0)
+    };
+    [
+        [-hz, -hx * fy, -hx * horizontal],
+        [0.0, horizontal, -fy],
+        [hx, -hz * fy, -hz * horizontal],
+    ]
 }
 
 /// Rotation by `angle` radians about the unit `axis` (Rodrigues), as rows.
@@ -309,6 +353,7 @@ mod tests {
         period: 4.0,
         phase: 0.0,
         colliders: &DOOR_BOX,
+        water: None,
     };
 
     #[test]
@@ -316,7 +361,12 @@ mod tests {
         assert_eq!(DOOR.pose(0.0).position, [0.0, 0.0, 0.0]);
         let half = DOOR.pose(2.0).position;
         assert!((half[0] - 6.0).abs() < 1e-4, "{half:?}");
-        static LOOP: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, -10.0], [0.0, 0.0, -10.0]];
+        static LOOP: [[f32; 3]; 4] = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 0.0, -10.0],
+            [0.0, 0.0, -10.0],
+        ];
         let train = Mover {
             motion: Motion::Path(&LOOP),
             period: 4.0,
@@ -339,6 +389,26 @@ mod tests {
         };
         let quarter = fan.pose(1.0).turn([1.0, 0.0, 0.0]);
         assert!((quarter[1] - 1.0).abs() < 1e-4, "{quarter:?}");
+    }
+
+    #[test]
+    fn rail_cars_follow_slopes_without_tilting_ordinary_paths() {
+        static GRADE: [[f32; 3]; 3] = [[0., 0., 0.], [0., 6., -8.], [10., 6., -8.]];
+        let rail = Mover {
+            motion: Motion::Rail(&GRADE),
+            ..DOOR
+        };
+        let pose = rail.pose(0.);
+        let forward = pose.turn([0., 0., -1.]);
+        assert!((forward[1] - 0.6).abs() < 1e-5 && (forward[2] + 0.8).abs() < 1e-5);
+        let up = pose.turn([0., 1., 0.]);
+        assert!((dot(up, forward)).abs() < 1e-5);
+        assert!((length(up) - 1.).abs() < 1e-5);
+        let ordinary = Mover {
+            motion: Motion::Path(&GRADE),
+            ..DOOR
+        };
+        assert_eq!(ordinary.pose(0.).turn([0., 1., 0.]), [0., 1., 0.]);
     }
 
     #[test]

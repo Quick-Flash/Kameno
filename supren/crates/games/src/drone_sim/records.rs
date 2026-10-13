@@ -17,11 +17,75 @@ pub const TOP: usize = 3;
 pub const STREAK_TOP: usize = 3;
 /// Tracks with records at once. Every copy of the records costs stack in
 /// the save path, so slots stay small and near the number of tracks.
-const SLOTS: usize = 32;
+const SLOTS: usize = 40;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Records {
-    tracks: [TrackRecords; SLOTS],
+    tracks: [[TrackRecords; 8]; SLOTS / 8],
+}
+
+impl MaxSize for Records {
+    const POSTCARD_MAX_SIZE: usize = SLOTS * PACKED + 1;
+}
+impl Serialize for Records {
+    #[no_panic]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple as _;
+        let mut tuple = serializer.serialize_tuple(SLOTS + 1)?;
+        for (index, slot) in self.tracks.iter().flatten().enumerate() {
+            if index == 32 {
+                tuple.serialize_element(&8u8)?;
+            }
+            tuple.serialize_element(slot)?;
+        }
+        tuple.end()
+    }
+}
+// Older firmware wrote exactly 32 fixed-size records. Accept that complete
+// legacy payload while requiring all 40 entries once extension bytes begin.
+impl<'de> Deserialize<'de> for Records {
+    #[no_panic]
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Records;
+            #[no_panic]
+            fn expecting(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
+                formatter.write_str("32 legacy or 40 track records")
+            }
+            #[no_panic]
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut sequence: A,
+            ) -> Result<Records, A::Error> {
+                let mut records = Records::default();
+                for (index, slot) in records.tracks.iter_mut().flatten().enumerate() {
+                    if index == 32 {
+                        // Reading a single byte cannot consume a partial record:
+                        // EOF here is precisely the complete legacy boundary.
+                        match sequence.next_element::<u8>() {
+                            Ok(Some(8)) => {}
+                            Ok(None) | Err(_) => return Ok(records),
+                            _ => {
+                                return Err(serde::de::Error::custom(
+                                    "invalid race record extension",
+                                ));
+                            }
+                        }
+                    }
+                    match sequence.next_element() {
+                        Ok(Some(value)) => *slot = value,
+                        Ok(None) => {
+                            return Err(serde::de::Error::custom("incomplete race records"));
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(records)
+            }
+        }
+        deserializer.deserialize_tuple(SLOTS + 1, Visitor)
+    }
 }
 
 /// One track's tables, in tenths of a second, fastest first; 0 is empty.
@@ -39,10 +103,14 @@ pub struct TrackRecords {
 const PACKED: usize = 2 * (1 + TOP + STREAK_TOP);
 
 impl Serialize for TrackRecords {
+    #[no_panic]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut bytes = [0u8; PACKED];
-        let words = [self.track].into_iter().chain(self.laps).chain(self.streaks);
-        for (pair, word) in bytes.chunks_exact_mut(2).zip(words) {
+        let words = [self.track]
+            .into_iter()
+            .chain(self.laps)
+            .chain(self.streaks);
+        for (pair, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(words) {
             pair.copy_from_slice(&word.to_le_bytes());
         }
         bytes.serialize(serializer)
@@ -50,9 +118,15 @@ impl Serialize for TrackRecords {
 }
 
 impl<'de> Deserialize<'de> for TrackRecords {
+    #[no_panic]
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let bytes = <[u8; PACKED]>::deserialize(deserializer)?;
-        let mut words = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        let mut words = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes);
         let mut next = || words.next().unwrap_or(0);
         Ok(Self {
             track: next(),
@@ -73,6 +147,7 @@ impl Records {
         let key = key(world, track);
         self.tracks
             .iter()
+            .flatten()
             .find(|slot| slot.track == key)
             .copied()
             .unwrap_or_default()
@@ -92,16 +167,26 @@ impl Records {
         streak: Option<f32>,
     ) -> (Option<usize>, Option<usize>) {
         let key = key(world, track);
-        let found = self.tracks.iter().position(|slot| slot.track == key);
+        let found = self
+            .tracks
+            .iter()
+            .flatten()
+            .position(|slot| slot.track == key);
         let free = || {
             self.tracks
                 .iter()
+                .flatten()
                 .position(|slot| slot.track == 0)
-                .or_else(|| self.tracks.iter().position(|slot| !exists(slot.track)))
+                .or_else(|| {
+                    self.tracks
+                        .iter()
+                        .flatten()
+                        .position(|slot| !exists(slot.track))
+                })
         };
         let Some(slot) = found
             .or_else(free)
-            .and_then(|index| self.tracks.get_mut(index))
+            .and_then(|index| self.tracks.iter_mut().flatten().nth(index))
         else {
             return (None, None);
         };
@@ -176,6 +261,26 @@ mod tests {
         assert_eq!(records.submit("CITY", "", all, 11.0, None), (None, None));
     }
 
+    #[test]
+    fn legacy_records_are_preserved_when_capacity_grows() {
+        let mut legacy = [TrackRecords::default(); 32];
+        legacy[0] = TrackRecords {
+            track: key("CITY", "STREETS"),
+            laps: [123, 234, 345],
+            streaks: [456, 567, 678],
+        };
+        let mut bytes = [0u8; 32 * PACKED];
+        let used = postcard::to_slice(&legacy, &mut bytes).unwrap();
+        let restored: Records = postcard::from_bytes(used).unwrap();
+        assert_eq!(restored.get("CITY", "STREETS"), legacy[0]);
+        let mut extended = [0u8; Records::POSTCARD_MAX_SIZE];
+        let used = postcard::to_slice(&restored, &mut extended).unwrap();
+        let decoded: Records = postcard::from_bytes(used).unwrap();
+        assert_eq!(restored, decoded);
+        assert!(postcard::from_bytes::<Records>(&extended[..extended.len() - 1]).is_err());
+        assert!(postcard::from_bytes::<Records>(&extended[..32 * PACKED + 1]).is_err());
+    }
+
     /// Every track has its own key and a slot.
     #[test]
     fn every_track_has_its_own_slot() {
@@ -224,7 +329,7 @@ mod tests {
         records.submit("W", "T", |_| true, 1234.5, Some(4321.0));
         let mut buffer = [0u8; Records::POSTCARD_MAX_SIZE];
         let used = postcard::to_slice(&records, &mut buffer).unwrap().len();
-        assert_eq!(used, SLOTS * PACKED);
+        assert_eq!(used, Records::POSTCARD_MAX_SIZE);
         let back: Records = postcard::from_bytes(&buffer[..used]).unwrap();
         assert_eq!(back, records);
     }

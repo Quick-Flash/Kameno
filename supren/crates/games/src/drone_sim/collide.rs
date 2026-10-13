@@ -125,6 +125,12 @@ fn push_out(
         // Crossed the plane beside the polygon, not through it.
         return false;
     } else {
+        // A flat floor/ceiling is tiled into polygons. Its internal
+        // edges must not shove a sphere sideways before the neighboring
+        // face resolves it. Vertical sides still handle real slab corners.
+        if normal[1].abs() > 0.9999 {
+            return false;
+        }
         // Edge or corner contact.
         let closest = closest_on_edges(points, *position);
         let offset = sub(*position, closest);
@@ -221,6 +227,32 @@ mod tests {
 
     /// A step straight up through a steep face: the end point projects
     /// outside the triangle, but the step went through it.
+    #[test]
+    fn ceiling_seams_do_not_shove_the_drone_sideways() {
+        let left = [
+            [-1., 6.5, -1.],
+            [0., 6.5, -1.],
+            [0., 6.5, 1.],
+            [-1., 6.5, 1.],
+        ];
+        let right = [[0., 6.5, -1.], [1., 6.5, -1.], [1., 6.5, 1.], [0., 6.5, 1.]];
+        let start = [0.1, 6.37, 0.];
+        for faces in [[left, right], [right, left]] {
+            let mut position = start;
+            for face in faces {
+                push_out(&face, start, &mut position, &mut [0.; 3]);
+            }
+            assert!((position[0] - start[0]).abs() < 1e-5);
+            assert!((position[1] - 6.2).abs() < 1e-5);
+        }
+        // A real slab corner is still solid through its vertical side.
+        let side = [[0., -2., -1.], [0., 0., -1.], [0., 0., 1.], [0., -2., 1.]];
+        let start = [0.1, 0.1, 0.];
+        let mut position = start;
+        push_out(&side, start, &mut position, &mut [0.; 3]);
+        assert!(position[0] > 0.2 && position[1] > 0.2);
+    }
+
     #[test]
     fn steep_faces_stop_a_step_through_them() {
         let face = [[6.25, 2.19, 25.0], [0.0, 9.91, 18.75], [6.25, 2.0, 18.75]];

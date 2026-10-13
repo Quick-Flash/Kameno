@@ -64,6 +64,19 @@ pub struct Fog {
     pub color: u16,
 }
 impl Fog {
+    /// A three-meter soft edge outside the opaque box. The original box
+    /// stays opaque, including the entire portal opening on both sides.
+    #[no_panic]
+    pub fn opacity(&self, point: [f32; 3]) -> f32 {
+        let offset = [0, 1, 2].map(|k| point[k] - self.center[k]);
+        let outside = self.axes.iter().fold(0.0f32, |distance, axis| {
+            let length = supren_math::sqrt(dot(*axis, *axis)).max(1e-9);
+            distance.max(dot(offset, *axis).abs() / length - length)
+        });
+        let t = (1.0 - outside / 3.0).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
     #[no_panic]
     pub fn contains(&self, point: [f32; 3]) -> bool {
         let offset = [0, 1, 2].map(|k| point[k] - self.center[k]);
@@ -133,13 +146,30 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 pub struct Track {
     /// Empty for a world's only, unnamed track.
     pub name: &'static str,
-    /// Gates in flying order; the first is the start and finish.
+    /// Gates in flying order; a sprint ends at the last, a lap at the first.
     pub gates: &'static [Gate],
+    /// World for each checkpoint; empty for a local course.
+    pub gate_worlds: &'static [&'static World],
+    /// A one-way run finishes at its last checkpoint.
+    pub sprint: bool,
     /// The drawn course line's points: every gate center, with points
     /// between gates that bend the line around obstacles. A closed loop.
     pub path: &'static [[f32; 3]],
-    /// Where a race starts, landed 10 m before the start gate.
+    /// Where a race starts, 10 m before the start gate.
     pub start: [f32; 3],
+}
+
+impl Track {
+    /// The next checkpoint is only active in its assigned world.
+    #[no_panic]
+    pub fn checkpoint(&self, world: &World, home: &World, next: usize) -> Option<&'static Gate> {
+        let owner = self.gate_worlds.get(next).copied().unwrap_or(home);
+        if core::ptr::eq(owner, world) {
+            self.gates.get(next)
+        } else {
+            None
+        }
+    }
 }
 
 /// A race gate's opening: a rectangle the drone must cross forward.
@@ -154,6 +184,26 @@ pub struct Gate {
     /// This gate's index in `World::path`.
     pub point: usize,
 }
+impl Gate {
+    /// A bearing cue for an exit, including exits beyond the draw distance.
+    #[no_panic]
+    pub fn bearing(&self, position: [f32; 3], basis: [[f32; 3]; 3]) -> &'static str {
+        let offset = [0, 1, 2].map(|axis| self.center[axis] - position[axis]);
+        let [right, up, forward] = basis.map(|axis| dot(offset, axis));
+        if forward > right.abs() + up.abs() {
+            "AHEAD"
+        } else if up.abs() > right.abs().max(forward.abs() * 0.5) {
+            if up > 0.0 { "UP" } else { "DOWN" }
+        } else if forward < 0.0 && right.abs() < -forward * 0.5 {
+            "BEHIND"
+        } else if right < 0.0 {
+            "LEFT"
+        } else {
+            "RIGHT"
+        }
+    }
+}
+
 impl World {
     /// Meters from the center to the map edge along X and Z.
     #[no_panic]
@@ -246,18 +296,39 @@ mod tests {
     );
 
     #[test]
+    fn fog_has_a_soft_edge_and_an_opaque_portal_core() {
+        let fog = Fog {
+            center: [0.0; 3],
+            axes: [[0.0, 0.0, 4.0], [0.0, 2.0, 0.0], [-8.0, 0.0, 0.0]],
+            color: 0,
+        };
+        assert_eq!(fog.opacity([0.0; 3]), 1.0);
+        assert_eq!(fog.opacity([8.0, 2.0, 4.0]), 1.0);
+        assert_eq!(fog.opacity([9.5, 0.0, 0.0]), 0.5);
+        assert_eq!(fog.opacity([11.0, 0.0, 0.0]), 0.0);
+        assert_eq!(fog.opacity([0.0, 3.5, 0.0]), 0.5);
+        assert_eq!(fog.opacity([0.0, 0.0, 5.5]), 0.5);
+    }
+
+    #[test]
     fn portals_carry_the_drone_into_the_same_spot_and_back() {
         let portal = &A.portals[0];
         // 1 m past the opening, 1 m right, 0.5 m up.
         let point = [11.0, 5.5, -21.0];
         let carried = portal.carry_point(point);
         let expect = [-39.0, 55.5, 8.0];
-        assert!((0..3).all(|k| (carried[k] - expect[k]).abs() < 1e-5), "{carried:?}");
+        assert!(
+            (0..3).all(|k| (carried[k] - expect[k]).abs() < 1e-5),
+            "{carried:?}"
+        );
         // Flying through: still through.
         assert_eq!(portal.carry_vector([0.0, 0.0, -2.0]), [2.0, 0.0, 0.0]);
         assert_eq!(portal.carry_vector([0.0, 1.0, 0.0]), [0.0, 1.0, 0.0]);
         let back = B.portals[0].carry_point(carried);
-        assert!((0..3).all(|k| (back[k] - point[k]).abs() < 1e-5), "{back:?}");
+        assert!(
+            (0..3).all(|k| (back[k] - point[k]).abs() < 1e-5),
+            "{back:?}"
+        );
         assert!(core::ptr::eq(portal.to, &B));
     }
 
@@ -278,7 +349,33 @@ mod tests {
                 let center = portal.opening.center;
                 if world.fogs.iter().any(|fog| fog.contains(center)) {
                     // Hidden in fog: both sides only need room to fly.
-                    assert!(portal.to.fogs.iter().any(|fog| fog.contains(exit.opening.center)));
+                    assert!(
+                        portal
+                            .to
+                            .fogs
+                            .iter()
+                            .any(|fog| fog.contains(exit.opening.center))
+                    );
+                    // The whole opening must be hidden, even at its corners.
+                    // Check both generated ends, not only their centers.
+                    for a in [-1.0, 0.0, 1.0] {
+                        for b in [-1.0, 0.0, 1.0] {
+                            let point = [0, 1, 2].map(|k| {
+                                center[k] + a * portal.opening.across[k] + b * portal.opening.up[k]
+                            });
+                            let carried = portal.carry_point(point);
+                            assert!(
+                                world.fogs.iter().any(|fog| fog.opacity(point) == 1.0),
+                                "{}: exposed portal at {point:?}",
+                                world.name
+                            );
+                            assert!(
+                                portal.to.fogs.iter().any(|fog| fog.opacity(carried) == 1.0),
+                                "{}: exposed exit at {carried:?}",
+                                portal.to.name
+                            );
+                        }
+                    }
                     continue;
                 }
                 let [ax, up, th] = frame(&portal.opening);
@@ -287,7 +384,11 @@ mod tests {
                 for a in -7..=7 {
                     for b in -7..=8 {
                         for c in -14..=14 {
-                            let (a, b, c) = (a as f32 * 0.13 * half[0], b as f32 * 0.12 * half[1], c as f32);
+                            let (a, b, c) = (
+                                a as f32 * 0.13 * half[0],
+                                b as f32 * 0.12 * half[1],
+                                c as f32,
+                            );
                             let p = [0, 1, 2].map(|k| {
                                 portal.opening.center[k] + a * ax[k] + b * up[k] + c * th[k]
                             });
@@ -298,7 +399,9 @@ mod tests {
                             };
                             let here = portal.carry_point(moved(world, p));
                             let there = moved(portal.to, portal.carry_point(p));
-                            let gap = (0..3).map(|k| (here[k] - there[k]).abs()).fold(0.0, f32::max);
+                            let gap = (0..3)
+                                .map(|k| (here[k] - there[k]).abs())
+                                .fold(0.0, f32::max);
                             assert!(
                                 gap < 0.1,
                                 "{} -> {} at {p:?}: {here:?} vs {there:?}",

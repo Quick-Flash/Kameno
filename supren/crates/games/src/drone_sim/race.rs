@@ -18,6 +18,8 @@ pub const STREAK: usize = 3;
 pub struct Race {
     /// Gate to fly through next; 0 is the start line.
     pub next: usize,
+    /// A sprint stays finished until the pilot resets it.
+    pub finished: bool,
     /// Seconds into the session when the current lap began.
     pub lap_start: Option<f32>,
     /// Laps finished since the start line was first crossed.
@@ -76,19 +78,71 @@ impl Race {
         t1: f32,
     ) -> Option<Lap> {
         let gate = gates.get(self.next)?;
-        let fraction = crossing(gate, from, to)?;
-        let time = t0 + (t1 - t0) * fraction;
-        let crossed = self.next;
-        // After the last gate, back to the start line.
-        self.next = if crossed + 1 < gates.len() {
-            crossed + 1
-        } else {
-            0
-        };
-        if crossed != 0 {
+        self.advance_gate(gate, gates.len(), from, to, t0, t1)
+    }
+
+    /// Advance an explicitly selected checkpoint, including portal crossings.
+    #[no_panic]
+    pub fn advance_gate(
+        &mut self,
+        gate: &Gate,
+        count: usize,
+        from: [f32; 3],
+        to: [f32; 3],
+        t0: f32,
+        t1: f32,
+    ) -> Option<Lap> {
+        self.advance_checkpoint(gate, count, from, to, [t0, t1], false)
+    }
+
+    /// One-way timing ends at the final checkpoint and requires a restart.
+    #[no_panic]
+    pub fn advance_sprint(
+        &mut self,
+        gate: &Gate,
+        count: usize,
+        from: [f32; 3],
+        to: [f32; 3],
+        t0: f32,
+        t1: f32,
+    ) -> Option<Lap> {
+        self.advance_checkpoint(gate, count, from, to, [t0, t1], true)
+    }
+
+    #[no_panic]
+    fn advance_checkpoint(
+        &mut self,
+        gate: &Gate,
+        count: usize,
+        from: [f32; 3],
+        to: [f32; 3],
+        times: [f32; 2],
+        sprint: bool,
+    ) -> Option<Lap> {
+        if self.finished {
             return None;
         }
-        let lap = time - self.lap_start.replace(time)?;
+        let fraction = crossing(gate, from, to)?;
+        let time = times[0] + (times[1] - times[0]) * fraction;
+        let crossed = self.next;
+        self.next = if crossed + 1 < count { crossed + 1 } else { 0 };
+        if sprint {
+            if crossed == 0 {
+                self.lap_start = Some(time);
+                return None;
+            }
+            if crossed + 1 < count {
+                return None;
+            }
+            self.finished = true;
+        } else if crossed != 0 {
+            return None;
+        }
+        let lap = if sprint {
+            time - self.lap_start.take()?
+        } else {
+            time - self.lap_start.replace(time)?
+        };
         self.recent.rotate_right(1);
         self.recent[0] = lap;
         self.laps += 1;
@@ -144,6 +198,69 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journey_courses_form_connected_loops_and_keep_lap_time_across_worlds() {
+        let world = super::super::worlds::find("JOURNEY CAVES").unwrap();
+        let loops = world
+            .tracks
+            .iter()
+            .filter(|track| !track.gate_worlds.is_empty());
+        assert_eq!(loops.clone().count(), 2);
+        for track in loops {
+            assert_eq!(track.gates.len(), 8);
+            assert_eq!(track.gate_worlds.len(), track.gates.len());
+            let mut race = Race::default();
+            for step in 0..=track.gates.len() {
+                let index = step % track.gates.len();
+                let gate = &track.gates[index];
+                let owner = track.gate_worlds[index];
+                let next_world = track.gate_worlds[(index + 1) % track.gates.len()];
+                assert!(track.checkpoint(owner, world, index).is_some());
+                assert!(track.checkpoint(next_world, world, index).is_none());
+
+                assert!(
+                    owner
+                        .portals
+                        .iter()
+                        .any(|portal| core::ptr::eq(portal.to, next_world)
+                            && portal.opening.center == gate.center)
+                );
+                let from = [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis]);
+                let to = [0, 1, 2].map(|axis| gate.center[axis] + gate.through[axis]);
+                let lap = race.advance_gate(
+                    gate,
+                    track.gates.len(),
+                    from,
+                    to,
+                    step as f32 * 10.,
+                    step as f32 * 10. + 2.,
+                );
+                if step == track.gates.len() {
+                    assert_eq!(lap.unwrap().time, 80.);
+                    assert_eq!(race.laps, 1);
+                } else {
+                    assert!(lap.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn checkpoint_bearings_include_exits_behind_and_above_the_camera() {
+        let target = gate([0., 0., 0.]);
+        let basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        for (position, expected) in [
+            ([0., 0., -300.], "AHEAD"),
+            ([0., 0., 300.], "BEHIND"),
+            ([100., 0., 0.], "LEFT"),
+            ([-100., 0., 0.], "RIGHT"),
+            ([0., -100., 0.], "UP"),
+            ([0., 100., 0.], "DOWN"),
+        ] {
+            assert_eq!(target.bearing(position, basis), expected);
+        }
+    }
 
     const GATES: [Gate; 3] = [
         gate([0.0, 2.0, 0.0]),
@@ -227,28 +344,51 @@ mod tests {
         for (world, track) in tracks {
             raced += 1;
             let mut race = Race::default();
-            let order = (0..track.gates.len()).chain([0]);
+            let order = (0..track.gates.len()).chain((!track.sprint).then_some(0));
             let mut finished = None;
             for (step, k) in order.enumerate() {
                 let gate = &track.gates[k];
                 let at = |d: f32| [0, 1, 2].map(|axis| gate.center[axis] + gate.through[axis] * d);
                 let t = step as f32;
-                finished = race.advance(track.gates, at(-1.0), at(1.0), t, t + 1.0);
+                finished = if track.sprint {
+                    race.advance_sprint(gate, track.gates.len(), at(-1.0), at(1.0), t, t + 1.)
+                } else {
+                    race.advance(track.gates, at(-1.), at(1.), t, t + 1.)
+                };
             }
             let lap = finished.map(|lap| lap.time);
             assert_eq!(
                 lap,
-                Some(track.gates.len() as f32),
+                Some((track.gates.len() - usize::from(track.sprint)) as f32),
                 "{world} {}",
                 track.name
             );
+            if track.sprint {
+                assert!(race.finished);
+                let gate = track.gates.last().unwrap();
+                let from = [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis]);
+                let to = [0, 1, 2].map(|axis| gate.center[axis] + gate.through[axis]);
+                assert!(
+                    race.advance_sprint(gate, track.gates.len(), from, to, 100., 101.)
+                        .is_none()
+                );
+                assert_eq!(race.laps, 1);
+                race.restart();
+                assert!(!race.finished);
+                assert_eq!(race.next, 0);
+            }
             // Openings are sized like the generated ones: frames 3-5 m
             // wide and tall; flags (the side to pass, 20 m up) and natural
             // openings up to 30 m wide, all of them counting.
             for gate in track.gates {
                 let half = |v: [f32; 3]| supren_math::sqrt(dot(v, v));
-                assert!((1.5..=15.0).contains(&half(gate.across)), "{world}");
-                assert!((1.0..=10.0).contains(&half(gate.up)), "{world}");
+                let (width, height) = if track.gate_worlds.is_empty() {
+                    (15.0, 10.0)
+                } else {
+                    (40.0, 20.0)
+                };
+                assert!((1.5..=width).contains(&half(gate.across)), "{world}");
+                assert!((1.0..=height).contains(&half(gate.up)), "{world}");
             }
         }
         assert!(raced >= 2);

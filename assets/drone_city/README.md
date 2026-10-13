@@ -67,23 +67,35 @@ several.
 - The journey (`journey_*.blend`): thirteen worlds joined by portals into one network (see
   `docs/drone-world-network.md`).
   - Regions:
-    - `journey_city`: towers, a canal with low bridges, an elevated metro, a fountain plaza, and a
-      park hill whose retaining wall holds the subway and freight tunnels.
+    - `journey_city`: towers, a fountain plaza, elevated metro platforms and
+      low brick waterfront courts, a canal 6 m below the streets with arched bridges and a
+      steel avenue bridge. The three-car metro descends into a hillside station; each car
+      follows bends and gradients independently. Gentle park slopes surround small subway
+      and freight entrance buildings. Night lighting uses a separate seed, preserving the
+      daytime building layout.
     - `journey_caves`: the crystal hub.
     - `journey_canyon`: a river split round a mesa, a dam, a slot-canyon loop, arches, hoodoos;
-      the river runs off the edge of the world.
+      the river runs off the edge of the world. One continuous water surface rises through
+      the main river, east channel, western slot, and the hidden survey galleries. Draining
+      exposes the entrance; a loop and stairs lead to a larger upper chamber that stays dry.
+      The cycle takes 60 seconds; water lags the gate by 6 seconds. The grotto crossing is
+      above the maximum water level.
     - `journey_skylands`: eighteen islands, waterfalls, bridges, ruins, rock rings, a castle.
     - `journey_volcano`: a lava lake round a smoking cone, basalt spirals, lava falls; tunnels in
       the crater wall's cliffs.
-    - `journey_mine`: three levels round a 110 m shaft.
+    - `journey_mine`: three levels round a 110 m shaft; the top survey drift and middle
+      west gallery reconnect to the shaft and stope.
   - Stages between them:
-    - `journey_subway`: three levels.
-    - `journey_grotto`.
-    - `journey_falls`.
-    - `journey_smoke`.
-    - `journey_seam`: three levels.
-    - `journey_freight`: a container maze and a loading gallery.
-    - `journey_lavatube`.
+    - `journey_subway`: three levels, a maintenance loop beside the east bore, a control-room
+      circuit off the concourse, and three separately colliding work-train cars.
+    - `journey_grotto`: mill ruins beside the moving water wheel; Mill climb loops through the pool, up the chimney and back from the high shelf.
+    - `journey_falls`: cascading water leads from the canyon entrance toward a plunge pool.
+    - `journey_smoke`: linked side vents and glowing embers; Chimney run climbs and dives the main shaft, then loops through the side passages.
+    - `journey_seam`: three levels; the long middle drift reconnects to the junction.
+    - `journey_freight`: designed container bays with six-meter doorways, several loops,
+      two different stack heights, and an unobstructed central crane aisle; a loading gallery
+      connects to the city.
+    - `journey_lavatube`: upper and lower loops plus a southern passage into the east chamber.
 
   `cargo test -p supren-games --release journey_qa -- --ignored --nocapture` flies a search from
   each journey world's spawn to every portal and looks for sky showing inside caves and tunnels;
@@ -117,7 +129,7 @@ It is also a worked example of everything below:
   and tall spans are shafts between them (`Cells`); caves as a ceiling height field over a floor
   one (`cave_shell`), with tubes from cave rock to tunnels (`cave_exit`) and walls fitted to the
   cave's own outline where they meet; hills and cliffs with tunnel mouths in a wall on a grid line
-  (`terrain_mouths`); the shared S-bend around a portal (`s_bend`, `exit_piece`).
+  (`terrain_mouths`); the shared gently curved bore around a portal (`s_bend`, `exit_piece`).
 
 The city is the Pico3D city patched by hand. `citytracks` only named its course and added the
 reversed track.
@@ -164,22 +176,24 @@ reversed track.
   other world with a `Portal <name>`: crossing its rectangle either way moves the drone to the same
   spot around the other one. Place it like a gate (X half the width, Z half the height, +Y the way
   through), the same way round in both worlds, in the middle of a piece both worlds model exactly
-  alike, such as an S-bend tunnel whose ends are out of sight from the portal. Both must be the
+  alike, such as a gently curved tunnel whose ends are out of sight from the portal. Both must be the
   same size. The generator's `s_bend` builds such a piece, and a test checks that the
   surroundings match.
 - **Fog empties (optional).** A Cube empty named `Fog <name>` with a custom property `color`
-  (`#rrggbb`) fills the view with that color while the camera is inside it: spray, smoke, a
-  waterfall's curtain. A portal inside a fog needs no matching surroundings, only room to fly
+  (`#rrggbb`) fades the view into that color over a 3 m approach, becoming fully opaque inside the box: spray, smoke, a
+  waterfall's curtain. Journey crossings use thin matching curtains and visible exit glimmers
+  rather than long opaque chambers. A portal inside a fog needs no matching surroundings, only room to fly
   through the fog in both worlds. The generator's `fog` and `fog_portal` place them.
 - **Enclosed empty (optional).** An empty named `Enclosed` marks a world that is all inside rock
   (caves, tunnels): the game draws no clouds and no boundary fence there.
 - **Movers (optional).** A mesh named `Mover <name>` moves on the world clock instead of being
-  part of the map. Its custom properties: `motion` (`path`, `slide`, `spin` or `swing`), `period`
+  part of the map. Its custom properties: `motion` (`path`, `rail`, `slide`, `spin` or `swing`), `period`
   (seconds per loop, turn, swing, or there and back), `phase` (0-1, where it starts), `axis` (`x`,
   `y` or `z`, the object's own, for spin and swing) and `amplitude` (degrees, for swing). Its
   origin is the point it turns about or slides from.
   - A path: empties `Path <name> 01`, `02`, ... around a closed loop (smoothed); model the mover at
-    its origin facing +Y, and it faces along the path, upright.
+    its origin facing +Y, and it faces along the path, upright. A `rail` follows the same
+    markers but also pitches with the slope; use separate rail movers for train carriages.
   - A slide: one empty `Path <name> 01`, where it slides to.
   - Cube empties `Collider <name> 01`, ... make it block the drone, pushing it along when it moves
     into it. Without them it is scenery the drone flies through.
@@ -240,3 +254,55 @@ Modifiers are applied on export.
   vertices and 16,500 rows a frame, about 21 ms on the device (the 30 fps budget is 33 ms).
   The game draws at most 2,048 polygons a frame; past that, the farthest are dropped.
   `cargo test -p supren-games drone_sim -- --nocapture` prints these numbers for every world.
+
+Journey appears as one destination. Its race/records list puts cross-world
+courses first: Grand Journey, the eight-world laps, River Run, Ash Dive, and
+Commuter Chase; then local races grouped
+by their starting stage. Stage subtitles identify where each race starts.
+GRAND JOURNEY runs from City to Night City through all fourteen worlds,
+with interior gates in every stage and a lava-tube detour through the cave hub.
+SKY TO FIRE and FIRE TO SKY start in the caves.
+They follow the eight-world circuit through the grotto, canyon, falls,
+skylands, smoke shaft, volcano, and lava tube in opposite directions.
+Each exit is a checkpoint in its own world; timing continues through crossings,
+and the HUD names the next destination with a camera-relative exit bearing,
+including when the exit is beyond the draw distance. A detour preserves the
+next checkpoint.
+The exporter creates these courses from the paired portal markers so changes
+to entrances also move their checkpoints.
+
+Smoke sleeves have open ends and two-sided contrasting bands, so entering
+one keeps the column visible around the pilot. The smoke/volcano crossing is
+vertical above an open crater vent, with a matching shaft in the smoke stage.
+City facade bands are spaced farther apart, and viaduct strips use fewer
+samples than the train's motion path. The two central ramp decks are narrow
+enough to remain separate.
+
+The city/subway and night-city/freight crossings use straight 72 m shared
+bores instead of the offset tunnel piece. Each pair contains the same two-car
+commuter shuttle, driven by the same 42-second cycle and phase. Its position,
+shape, and colliders agree through the portal transform; crossing worlds
+keeps the train in place. A high bypass and side clearance let drones pass it.
+Other journey connections retain their shallow bends.
+
+One-way Journey sprints are available in the combined Journey race list:
+Commuter Chase (city to subway), River Run (canyon to falls), and Ash Dive
+(skylands through smoke to the volcano). They finish at their final checkpoint,
+keep the result on screen, and restart with A. The eight-world lap courses
+continue to work as before. Sprint empties carry a world and optionally a
+paired portal name, so entrances remain the authoritative checkpoint location.
+
+Canyon water is a closed, two-sided moving volume with a deep collider and
+bounds beyond the playable edge; legal low drone positions are pushed to its
+upper surface. Its water metadata supplies underwater tint and a clipped
+near-plane surface cap, preventing close views from exposing the riverbed.
+Underwater views retain tinted geometry. Dam status windows follow the sluice:
+amber when shut, green when open. Foam follows the water cycle. Low gravel bars
+and driftwood disappear under high water, and an ancient pump turns in the dry
+survey refuge. Shared tunnel signs name both destinations; a broken halo marks
+the skylands smoke descent and basalt spikes frame the volcanic vent.
+
+Every Journey world has a local gate course. Tunnel stair flights use
+continuous sloping floors, meet the destination floor without a final ledge,
+and retain their overhead clearance. Race record capacity is forty tracks;
+complete thirty-two-track saves from older firmware remain readable.

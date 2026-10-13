@@ -24005,12 +24005,16 @@ static TRACKS: [Track; 2] = [
     Track {
         name: "REVERSE",
         gates: &GATES_0,
+        gate_worlds: &[],
+        sprint: false,
         path: &PATH_0,
         start: [25.0, 0.0, 10.0],
     },
     Track {
         name: "STREETS",
         gates: &GATES_1,
+        gate_worlds: &[],
+        sprint: false,
         path: &PATH_1,
         start: [25.0, 0.0, 30.0],
     },

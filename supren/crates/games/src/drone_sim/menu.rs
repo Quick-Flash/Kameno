@@ -87,6 +87,48 @@ pub fn render_pick<D: DrawTarget<Color = Rgb565>>(
     hint(target, "back   ^v: nav   ctr: select");
 }
 
+/// Stage subtitles keep the consolidated Journey list understandable.
+#[no_panic]
+pub fn render_track_pick<D: DrawTarget<Color = Rgb565>>(
+    target: &mut D,
+    mode: Mode,
+    title: &str,
+    tracks: impl Iterator<Item = (&'static super::World, usize, &'static super::Track)> + Clone,
+    selected: usize,
+) {
+    const ROWS: usize = 6;
+    draw_title_text(target, title, 44, ACCENT_TITLE);
+    let count = tracks.clone().count() + 1;
+    let first = selected
+        .saturating_sub(ROWS - 1)
+        .min(count.saturating_sub(ROWS));
+    let color = if mode == Mode::Records {
+        Color::Yellow
+    } else {
+        Color::Purple
+    };
+    for (slot, row) in (first..count).take(ROWS).enumerate() {
+        let y = 62 + slot as i32 * 39;
+        let entry = tracks.clone().nth(row);
+        draw_menu_button(
+            target,
+            Rectangle::new(Point::new(20, y), Size::new(200, 27)),
+            entry.map_or("BACK", |(_, _, track)| track.name),
+            if entry.is_some() { color } else { Color::Blue },
+            selected == row,
+        );
+        if let Some((world, _, _)) = entry {
+            shadowed(
+                target,
+                world.name.strip_prefix("JOURNEY ").unwrap_or(world.name),
+                Point::new(120, y + 36),
+                Alignment::Center,
+            );
+        }
+    }
+    hint(target, "back   ^v: nav   ctr: select");
+}
+
 /// Settings rows on screen at once; the list scrolls to keep the selection
 /// visible.
 const VISIBLE_ROWS: usize = 8;
@@ -192,7 +234,7 @@ pub fn render_hud<D: DrawTarget<Color = Rgb565>>(
 /// Race lines along the top edge, rows `0..RACE_HUD_BOTTOM`: lap, gate
 /// and lap time; the best lap this session, the frame rate when the HUD
 /// setting is on, and the track record.
-pub const RACE_HUD_BOTTOM: i32 = 26;
+pub const RACE_HUD_BOTTOM: i32 = 38;
 
 #[no_panic]
 pub fn render_race_hud<D: DrawTarget<Color = Rgb565>>(
@@ -204,7 +246,9 @@ pub fn render_race_hud<D: DrawTarget<Color = Rgb565>>(
     fps: Option<u32>,
 ) {
     let mut left: String<40> = String::new();
-    if race.lap_start.is_none() {
+    if race.finished {
+        left.put("FINISHED - A TO RESTART");
+    } else if race.lap_start.is_none() {
         left.put("FLY THROUGH THE START");
     } else {
         // Gate 0 is the finish once the lap has begun.
@@ -215,6 +259,8 @@ pub fn render_race_hud<D: DrawTarget<Color = Rgb565>>(
             .put_u32(shown as u32)
             .put("/")
             .put_u32(gates as u32);
+    }
+    if race.finished || race.lap_start.is_some() {
         let mut time: String<40> = String::new();
         lap_time(&mut time, elapsed);
         shadowed(
@@ -252,6 +298,29 @@ pub fn render_race_hud<D: DrawTarget<Color = Rgb565>>(
             Alignment::Right,
         );
     }
+}
+
+/// Destination for the next Journey crossing; a detour keeps its checkpoint.
+#[no_panic]
+pub fn render_journey_exit<D: DrawTarget<Color = Rgb565>>(
+    target: &mut D,
+    destination: &str,
+    returning: bool,
+    bearing: &str,
+) {
+    shadowed(
+        target,
+        if returning { "RETURN:" } else { "NEXT:" },
+        Point::new(4, 34),
+        Alignment::Left,
+    );
+    shadowed(target, destination, Point::new(48, 34), Alignment::Left);
+    shadowed(
+        target,
+        bearing,
+        Point::new(DISPLAY_WIDTH - 4, 34),
+        Alignment::Right,
+    );
 }
 
 /// Lap banner, rows `BANNER_TOP..BANNER_BOTTOM`, shown `BANNER_SECONDS`

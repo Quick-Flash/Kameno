@@ -30,7 +30,8 @@ pub(super) const SKY_COLOR: u16 = 0x8dfb;
 
 /// Tests can show the sky in enclosed worlds, to find holes.
 #[cfg(test)]
-pub(super) static SHOW_SKY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub(super) static SHOW_SKY: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 #[cfg(test)]
 fn show_sky() -> bool {
     SHOW_SKY.load(core::sync::atomic::Ordering::Relaxed)
@@ -470,9 +471,6 @@ impl Part {
     fn prepare_course(&mut self, course: Course<'_>, camera: Vertex, basis: &[[f32; 3]; 3]) {
         let (gates, path) = (course.gates, course.path);
         let count = path.len();
-        if count < 2 {
-            return;
-        }
         let eye = [camera.x, camera.y, camera.z];
         let point = |k: usize| {
             let k = if k >= count { k - count } else { k };
@@ -579,6 +577,61 @@ impl Part {
     }
 
     /// The world's movers posed at `clock`, those within the draw distance.
+    /// A pair of glimmers points through the thin curtain even at its
+    /// opaque core. Only these cues render there, never unmatched scenery.
+    #[no_panic]
+    fn prepare_mist_guides(
+        &mut self,
+        fog: &super::world::Fog,
+        camera: Vertex,
+        basis: &[[f32; 3]; 3],
+    ) {
+        let thin = fog
+            .axes
+            .iter()
+            .min_by(|a, b| dot(**a, **a).total_cmp(&dot(**b, **b)))
+            .copied()
+            .unwrap_or([0., 0., 1.]);
+        let length = supren_math::sqrt(dot(thin, thin)).max(1e-9);
+        let direction = thin.map(|v| v / length);
+        let [across, up, forward] = basis.map(|axis| {
+            let length = supren_math::sqrt(dot(axis, axis)).max(1e-9);
+            axis.map(|v| v / length)
+        });
+        let position = [camera.x, camera.y, camera.z];
+        let offset = [0, 1, 2].map(|k| position[k] - fog.center[k]);
+        let facing = dot(direction, forward);
+        // Facing across the curtain: point to its nearest edge rather
+        // than losing both guides outside the view or edge-on.
+        let side = if facing.abs() > 0.2 {
+            facing
+        } else {
+            dot(offset, direction)
+        };
+        let sign = if side >= 0. { 1. } else { -1. };
+        let horizontal = dot(direction, across) * sign * 0.9;
+        let vertical = dot(direction, up) * sign * 0.9;
+        let color = if fog.color >> 11 > 16 { 0x067f } else { 0xfd40 };
+        self.two_sided = true;
+        for side in [-1., 1.] {
+            let center = [0, 1, 2].map(|k| {
+                position[k]
+                    + forward[k] * 5.
+                    + across[k] * (horizontal + side * 0.45)
+                    + up[k] * vertical
+            });
+            let points = [(0., 0.22), (0.22, 0.), (0., -0.22), (-0.22, 0.)].map(|(x, y)| {
+                view_space(
+                    [0, 1, 2].map(|k| center[k] + across[k] * x + up[k] * y),
+                    camera,
+                    basis,
+                )
+            });
+            self.clip_polygon_with_codes(points, 4, color, points.map(outcode));
+        }
+        self.two_sided = false;
+    }
+
     #[no_panic]
     fn prepare_movers(&mut self, world: &World, clock: f32, camera: Vertex, basis: &[[f32; 3]; 3]) {
         for mover in world.movers {
@@ -605,7 +658,83 @@ impl Part {
                 });
                 self.clip_polygon_with_codes(corners, count, polygon.color, corners.map(outcode));
             }
+            if let Some(color) = mover.water {
+                self.prepare_water_cap(mover, clock, camera, basis, color);
+            }
         }
+    }
+
+    /// Close the near-plane cut through water so the riverbed cannot show
+    /// through the clipped surface while skimming or looking down.
+    #[no_panic]
+    fn prepare_water_cap(
+        &mut self,
+        mover: &super::movers::Mover,
+        clock: f32,
+        camera: Vertex,
+        basis: &[[f32; 3]; 3],
+        color: u16,
+    ) {
+        if mover
+            .water_depth(clock, [camera.x, camera.y, camera.z])
+            .is_none_or(|depth| depth >= 0.)
+        {
+            return;
+        }
+        let z = NEAR * 1.001;
+        let x = (WIDTH as f32 * 0.5 + 1.) / FOCAL * z;
+        let y = (HEIGHT as f32 * 0.5 + 1.) / FOCAL * z;
+        let corners = [
+            Vertex { x: -x, y: -y, z },
+            Vertex { x, y: -y, z },
+            Vertex { x, y, z },
+            Vertex { x: -x, y, z },
+        ];
+        let inverse = basis.map(|axis| {
+            let scale = dot(axis, axis).max(1e-9);
+            axis.map(|v| v / scale)
+        });
+        let depth = corners.map(|v| {
+            let point = [0, 1, 2].map(|axis| {
+                [camera.x, camera.y, camera.z][axis]
+                    + inverse[0][axis] * v.x
+                    + inverse[1][axis] * v.y
+                    + inverse[2][axis] * v.z
+            });
+            mover.water_depth(clock, point).unwrap_or(-1.)
+        });
+        let mut clipped = [Vertex { x: 0., y: 0., z }; 8];
+        let mut count = 0;
+        let (mut previous, mut before) = (corners[3], depth[3]);
+        for (current, after) in corners.into_iter().zip(depth) {
+            if (before > 0.) != (after > 0.) {
+                let t = before / (before - after);
+                let vertex = Vertex {
+                    x: previous.x + (current.x - previous.x) * t,
+                    y: previous.y + (current.y - previous.y) * t,
+                    z,
+                };
+                if let Some(slot) = clipped.get_mut(count) {
+                    *slot = vertex;
+                    count += 1;
+                }
+            }
+            if after > 0.
+                && let Some(slot) = clipped.get_mut(count)
+            {
+                *slot = current;
+                count += 1;
+            }
+            (previous, before) = (current, after);
+        }
+        let was_two_sided = self.two_sided;
+        self.two_sided = true;
+        let mut previous = clipped[1];
+        for &current in clipped.iter().take(count).skip(2) {
+            self.project([clipped[0], previous, current], color);
+            previous = current;
+        }
+        self.two_sided = was_two_sided;
     }
 
     #[no_panic]
@@ -1030,12 +1159,20 @@ impl Scratch {
             self.view_up = [0.0, 0.0, -1.0];
             self.sun = [-1.0e4; 2];
         }
-        if let Some(fog) = world.fogs.iter().find(|fog| fog.contains(camera.position)) {
+        let fog = world
+            .fogs
+            .iter()
+            .map(|fog| (fog, fog.opacity(camera.position)))
+            .filter(|(_, opacity)| *opacity > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((fog, _)) = fog.filter(|(_, opacity)| *opacity >= 1.0) {
             // Inside a fog nothing shows: every row reads as ground, in
             // the fog's color, with no sun.
             self.view_up = [0.0, 0.0, -1.0];
             self.sun = [-1.0e4; 2];
             self.ground = fog.color;
+            even.prepare_mist_guides(fog, position, &basis);
+            self.stats.triangles = even.len as u32;
             return;
         }
         // SAFETY: `odd` stays borrowed here, untouched, until `finish`.
@@ -1054,6 +1191,32 @@ impl Scratch {
         even.prepare_movers(world, clock, position, &basis);
         if !offer.is_some_and(super::parallel::finish) {
             odd.prepare_odd(world, clock, position, &basis);
+        }
+        let water = world
+            .movers
+            .iter()
+            .filter_map(|mover| {
+                let color = mover.water?;
+                let depth = mover.water_depth(clock, camera.position)?;
+                (depth > 0.).then_some((color, (0.25 + depth * 0.1).min(0.86)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let tint = fog
+            .map(|(fog, opacity)| (fog.color, opacity))
+            .into_iter()
+            .chain(water)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((color, opacity)) = tint {
+            let amount = (opacity * 256.0) as u32;
+            self.ground = fog_color(self.ground, color, amount);
+            self.sky = fog_color(self.sky, color, amount);
+            self.sun = [-1.0e4; 2];
+            for part in [&mut *even, &mut *odd] {
+                for polygon in part.polygons.iter_mut().take(part.len) {
+                    polygon.color =
+                        fog_color(u16::from_be_bytes(polygon.color), color, amount).to_be_bytes();
+                }
+            }
         }
         self.stats.triangles = (even.len + odd.len) as u32;
         self.stats.dropped = even.dropped + odd.dropped;
@@ -1191,6 +1354,18 @@ pub(super) fn draw_band(
         }
     }
     counts
+}
+
+/// RGB565 interpolation done once per polygon, with no per-pixel fog work.
+#[no_panic]
+fn fog_color(from: u16, to: u16, amount: u32) -> u16 {
+    let amount = amount.min(256);
+    let channel = |shift: u32, mask: u16| {
+        let a = u32::from((from >> shift) & mask);
+        let b = u32::from((to >> shift) & mask);
+        (((a * (256 - amount) + b * amount) >> 8) as u16) << shift
+    };
+    channel(11, 31) | channel(5, 63) | channel(0, 31)
 }
 
 /// `value` wrapped into -period/2..period/2.
@@ -1568,6 +1743,117 @@ mod tests {
     /// At any field of view, the sky fill's horizon passes through where
     /// level directions project.
     #[test]
+    fn skimming_rising_water_does_not_expose_the_riverbed() {
+        let world = super::super::worlds::find("JOURNEY CANYON").unwrap();
+        let water = world
+            .movers
+            .iter()
+            .find(|mover| mover.water.is_some())
+            .unwrap();
+        let mut scratch = scratch();
+        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        for clock in [6., 16., 26., 36.] {
+            let level = water.pose(clock).position[1] + 1.;
+            for focal in [120., 240.] {
+                for angle in [60_f32.to_radians(), 90_f32.to_radians()] {
+                    let (s, c) = angle.sin_cos();
+                    scratch.prepare(
+                        Camera {
+                            position: [-12., level + 0.301, 180.],
+                            basis: [[1., 0., 0.], [0., c, -s], [0., -s, -c]],
+                            focal,
+                        },
+                        world,
+                        clock,
+                        None,
+                    );
+                    scratch.draw(&mut rows, 0);
+                    let color = water.water.unwrap().to_be_bytes();
+                    for (y, row) in rows.iter().enumerate().skip(HEIGHT / 2) {
+                        for (x, pixel) in row.iter().enumerate().skip(WIDTH / 4).take(WIDTH / 2) {
+                            assert_eq!(
+                                *pixel, color,
+                                "riverbed visible at {x},{y}, clock={clock}, focal={focal}, angle={angle}"
+                            );
+                        }
+                    }
+                    assert_eq!(scratch.stats.dropped, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn underwater_camera_keeps_geometry_with_a_blue_tint() {
+        let world = super::super::worlds::find("JOURNEY CANYON").unwrap();
+        let water = world
+            .movers
+            .iter()
+            .find(|mover| mover.water.is_some())
+            .unwrap();
+        let mut scratch = scratch();
+        let camera = Camera {
+            position: [-12., 5., 180.],
+            basis: [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]],
+            focal: 120.,
+        };
+        scratch.prepare(camera, world, 6., None);
+        let flooded_sky = scratch.sky;
+        assert!(scratch.polygon_count() > 0);
+        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        scratch.draw(&mut rows, 0);
+        let colors = rows
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            colors.len() > 3,
+            "underwater view became a featureless fill"
+        );
+
+        scratch.prepare(camera, world, 36., None);
+        assert_ne!(flooded_sky, scratch.sky);
+        assert!(water.water_depth(6., camera.position).unwrap() > 0.);
+        assert!(water.water_depth(36., camera.position).unwrap() < 0.);
+    }
+
+    #[test]
+    fn opaque_mist_keeps_exit_glimmers_visible() {
+        let world = super::super::worlds::find("JOURNEY CANYON").unwrap();
+        let fog = &world.fogs[0];
+        let mut scratch = scratch();
+        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        for basis in [
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]],
+            [[0., 0., 1.], [0., 1., 0.], [1., 0., 0.]],
+            [[1., 0., 0.], [0., 0., 1.], [0., 1., 0.]],
+        ] {
+            for focal in [120., 240.] {
+                scratch.prepare(
+                    Camera {
+                        position: fog.center,
+                        basis,
+                        focal,
+                    },
+                    world,
+                    0.,
+                    None,
+                );
+                assert!(
+                    scratch.polygon_count() > 0,
+                    "opaque crossing lost its guide lights"
+                );
+                scratch.draw(&mut rows, 0);
+                assert!(
+                    rows.iter()
+                        .flatten()
+                        .any(|&pixel| pixel != fog.color.to_be_bytes())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn sky_horizon_follows_field_of_view() {
         let (sp, cp) = supren_math::sincos(0.2);
         let (sr, cr) = supren_math::sincos(0.3);
@@ -1701,6 +1987,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn journey_checkpoint_draws_without_a_local_course_path() {
+        let world = super::super::worlds::find("JOURNEY CAVES").unwrap();
+        let track = &world.tracks[0];
+        let gate = &track.gates[0];
+        let unit = |axis: [f32; 3]| {
+            let length = supren_math::sqrt(dot(axis, axis));
+            axis.map(|value| value / length)
+        };
+        let camera = Camera {
+            position: [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis] * 10.),
+            basis: [unit(gate.across), unit(gate.up), gate.through],
+            focal: 120.,
+        };
+        let mut scratch = scratch();
+        scratch.prepare(camera, world, 0., None);
+        let scenery = scratch.stats.triangles;
+        scratch.prepare(
+            camera,
+            world,
+            0.,
+            Some(Course {
+                gates: core::slice::from_ref(gate),
+                path: &[],
+                next: 0,
+            }),
+        );
+        assert!(
+            scratch.stats.triangles > scenery,
+            "checkpoint ring was omitted"
+        );
     }
 
     #[test]

@@ -36603,12 +36603,16 @@ static TRACKS: [Track; 2] = [
     Track {
         name: "SUMMIT",
         gates: &GATES_0,
+        gate_worlds: &[],
+        sprint: false,
         path: &PATH_0,
         start: [30.0, 0.0, -2.0],
     },
     Track {
         name: "VALLEYS",
         gates: &GATES_1,
+        gate_worlds: &[],
+        sprint: false,
         path: &PATH_1,
         start: [-27.99363, 0.0, 16.356913],
     },

@@ -286,6 +286,23 @@ def marker(track, number, x, y, z, heading, half_w, half_h, dive=False):
     m.scale = (half_w, 0.5, half_h)
     collections['Gates'].objects.link(m)
 
+def journey_sprint(name, stops):
+    """One-way checkpoints may live in another world's coordinates."""
+    for index,(world,opening,way,half_w,half_h) in enumerate(stops,1):
+        obj=bpy.data.objects.new(f'Sprint {name} {index:02d}',None)
+        obj.empty_display_type='CUBE'
+        obj['world']=world
+        if isinstance(opening,str):
+            obj['portal']=opening
+            obj['reverse']=way=='up'
+        else:
+            obj.location=opening
+        heading=float(way) if isinstance(way,(float,int)) else 0.
+        tilt={'up':math.pi/2,'down':-math.pi/2}.get(way,0.)
+        obj.rotation_euler=(tilt,0.,heading-math.pi/2)
+        obj.scale=(half_w,.5,half_h)
+        collections['Gates'].objects.link(obj)
+
 def stage_track(name, stops, frame_color=None):
     """A race through tunnels and halls: each stop (x, y, z, way, half
     width, half height) is a gate frame round its opening, `way` a
@@ -2465,6 +2482,9 @@ class Cells:
     def __init__(self):
         self.cells = {}
         self.opened = set()
+        self.passages = []
+        self.apertures = {}
+        self.ramps = {}
     def add(self, i0, j0, i1, j1, height, wall, ceiling, floor=None, z0=0.0):
         """Open `z0`..`height` in these columns, joining what is already
         open there that it touches."""
@@ -2502,15 +2522,17 @@ class Cells:
                 else:
                     self.cells.pop((i, j), None)
     def stairs(self, i, j, di, dj, steps, z0, z1, width, clear, wall, ceiling, floor=None):
-        """A flight of `steps` steps of one column each from (i, j) along
-        (di, dj), `width` columns across (to the left of the way up),
-        floors rising from `z0` to `z1`, `clear` high. Where a step meets a
-        level's span it opens into it."""
+        """An inclined flight from (i, j) along (di, dj), with a flat
+        landing in its last column, `width` columns across to the left.
+        Floors rise from `z0` to `z1` with `clear` overhead. Existing
+        level spans join the flight while separate upper floors stay solid."""
         for k in range(steps):
             lo = z0 + (z1 - z0) * k / (steps - 1)
+            end = z0 + (z1 - z0) * min(k + 1, steps - 1) / (steps - 1)
             for w in range(width):
                 ai, aj = i + di * k - dj * w, j + dj * k + di * w
-                self.add(ai, aj, ai, aj, lo + clear, wall, ceiling, floor, z0=lo)
+                self.add(ai, aj, ai, aj, end + clear, wall, ceiling, floor, z0=lo)
+                self.ramps[(ai, aj)] = (di, dj, lo, end)
     def merge(self, other):
         """Adds another grid's spans (on the same grid), joining any they
         touch; where they overlap, this grid's colors stay."""
@@ -2526,6 +2548,9 @@ class Cells:
                 else:
                     self.cells[(i, j)] = sorted(mine + [(lo, hi, wall, ceiling, floor)])
         self.opened |= other.opened
+        self.passages.extend(other.passages)
+        self.apertures.update(other.apertures)
+        self.ramps.update(other.ramps)
     def light(self, color, every=3):
         """Every `every`th column (by position) gets lit ceilings."""
         for (i, j), spans in self.cells.items():
@@ -2545,6 +2570,18 @@ class Cells:
         def point(x, y):
             tx, ty = turn_vec(x, y, turns)
             return tx + oi * CELL, ty + oj * CELL
+        for (i,j,di,dj),(lo,hi) in piece.apertures.items():
+            ti,tj = turn_cell(i,j,turns)
+            self.apertures[(ti+oi,tj+oj)+turn_vec(di,dj,turns)] = (lo+dz,hi+dz)
+        for (i,j),(di,dj,lo,hi) in piece.ramps.items():
+            ti,tj = turn_cell(i,j,turns)
+            self.ramps[(ti+oi,tj+oj)] = (*turn_vec(di,dj,turns),lo+dz,hi+dz)
+        for points,trim,colors in piece.passages:
+            moved = []
+            for x,y,z in points:
+                px,py = point(x,y)
+                moved.append((px,py,z+dz))
+            self.passages.append((moved,trim,colors))
         return point
     def build(self, b, x0=0.0, y0=0.0):
         """Faces in world meters, cell (0, 0) at (x0, y0)."""
@@ -2552,16 +2589,42 @@ class Cells:
             xa, ya = x0 + i * CELL, y0 + j * CELL
             xb, yb = xa + CELL, ya + CELL
             for lo, hi, wall, ceiling, floor in spans:
+                ramp = self.ramps.get((i,j))
+                # A separate upper-level span keeps its own floor. Only
+                # the span carved by this flight uses the sloping surface.
+                if ramp is not None and (lo > ramp[2] + 1e-3 or hi < ramp[3]):
+                    ramp = None
                 b.face([(xa, ya, hi), (xb, ya, hi), (xb, yb, hi), (xa, yb, hi)], ceiling, (0, 0, -1), flat=True)
-                if floor or lo > 0.0:
+                if floor or lo > 0.0 or ramp is not None:
                     fz = max(lo, 0.02)
-                    b.face([(xa, ya, fz), (xb, ya, fz), (xb, yb, fz), (xa, yb, fz)], floor or [c * 0.6 for c in wall], (0, 0, 1), flat=True)
+                    def floor_at(x,y):
+                        if ramp is None:
+                            return fz
+                        di,dj,start,end = ramp
+                        t = ((x-xa)/CELL if di>0 else (xb-x)/CELL) if di else ((y-ya)/CELL if dj>0 else (yb-y)/CELL)
+                        return max(.02,start+(end-start)*t)
+                    corners = ((xa,ya),(xb,ya),(xb,yb),(xa,yb))
+                    floor_color = floor or [c * 0.6 for c in wall]
+                    b.face([(x,y,floor_at(x,y)) for x,y in corners], floor_color, (0,0,1), flat=True)
+                    if ramp is not None:
+                        # A solid wedge keeps adjoining lower rooms from
+                        # opening into the rock beneath the rising floor.
+                        b.face([(x,y,fz) for x,y in corners], floor_color, (0,0,-1), flat=True)
+                        for (ax,ay),(bx,by) in zip(corners,corners[1:]+corners[:1]):
+                            za,zb = floor_at(ax,ay),floor_at(bx,by)
+                            if max(za,zb) > fz+1e-3:
+                                b.face([(ax,ay,fz),(bx,by,fz),(bx,by,zb),(ax,ay,za)],wall,
+                                       ((ax+bx-xa-xb)/2,(ay+by-ya-yb)/2,0))
                 for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                     if (i, j, di, dj) in self.opened:
                         continue
                     # The parts of this span the neighbor's spans leave as rock.
                     parts = [(lo, hi)]
-                    for n0, n1, *_ in self.cells.get((i + di, j + dj), []):
+                    adjacent = list(self.cells.get((i+di,j+dj),[]))
+                    aperture = self.apertures.get((i,j,di,dj))
+                    if aperture is not None:
+                        adjacent.append(aperture)
+                    for n0, n1, *_ in adjacent:
                         cut = []
                         for a, c in parts:
                             if n1 <= a or n0 >= c:
@@ -2580,24 +2643,54 @@ class Cells:
                         (ax, ay), (bx, by) = (xa, ey), (xb, ey)
                     for a, c in parts:
                         if c - a > 1e-3:
-                            b.face([(ax, ay, a), (bx, by, a), (bx, by, c), (ax, ay, c)], wall, (-di, -dj, 0))
+                            # Keep the rock below the incline sealed. Adjacent
+                            # ramp edges meet at the top of these walls, so
+                            # their buried risers never interrupt the climb.
+                            b.face([(ax,ay,a),(bx,by,a),(bx,by,c),(ax,ay,c)],wall,(-di,-dj,0))
+
+        for points,trim,colors in self.passages:
+            wall,ceiling,floor,light = colors
+            shifted = [(x+x0,y+y0,z) for x,y,z in points]
+            def surface(normal,z):
+                return floor if normal.z>0.5 else ceiling if normal.z<-0.5 else wall
+            rings = tube(b,shifted,surface,wild=lambda t:0.0,step=2.0,trim=trim,linear=True)
+            # Dim guide lamps continue along the same shared passage.
+            for n,ring in enumerate(rings):
+                if (n+trim[0])%4==0:
+                    for corner in (4,9):
+                        q = ring[corner]
+                        b.box(q.x-0.12,q.y-0.12,q.x+0.12,q.y+0.12,q.z-0.3,q.z+0.3,light)
+            if trim[0]:
+                b.face([tuple(v) for v in rings[0]],wall,tuple(Vector(shifted[1])-Vector(shifted[0])),flat=True)
+            if trim[1]:
+                b.face([tuple(v) for v in rings[-1]],wall,tuple(Vector(shifted[-2])-Vector(shifted[-1])),flat=True)
 
 BEND_H = 6.5
-def s_bend(keep_a, keep_b, wall, ceiling, floor, light, stub=6):
-    """The piece around a portal, in local cells: two cells wide, the A
-    leg entered at row 0 going +j, a middle run along +i with the portal
-    across it, the B leg leaving past row 17 along +j. Seen from the
-    portal both ends are around a corner. A world keeps its own leg whole
-    and only `stub` cells of the other, sealed; the seal is out of sight
-    from everywhere the drone can be in that world. The floor is part of
-    the piece, so it looks the same in both worlds. Returns the cells and
-    the portal as (x, y, z, heading, half width, half height) local."""
+def s_bend(keep_a, keep_b, wall, ceiling, floor, light, trim_samples=6, straight=False):
+    """A shared eight-meter bore with two shallow bends and a straight
+    central crossing. End A is (4,0), end B (36,72); both are +Y-facing
+    openings compatible with existing grid rooms. Remote ends are trimmed
+    and sealed out of sight. Both worlds sample the same complete path.
+    Straight city links align both ends at x=4 and put the crossing at y=36."""
     c = Cells()
-    c.add(0, 8, 9, 9, BEND_H, wall, ceiling, floor)
-    c.add(0, 0 if keep_a else 8 - stub, 1, 7, BEND_H, wall, ceiling, floor)
-    c.add(8, 10, 9, 17 if keep_b else 9 + stub, BEND_H, wall, ceiling, floor)
-    c.light(light, 4)
-    return c, (5 * CELL, 9 * CELL, BEND_H / 2, 0.0, CELL, BEND_H / 2)
+    # A long, gently curving bore retains the old end positions. Both
+    # worlds sample the full curve identically, trimming only remote ends.
+    points = [(4.,0.,0.),(4.,12.,0.),(4.,20.,0.),(12.,28.,0.),(20.,36.,0.),
+              (28.,44.,0.),(36.,52.,0.),(36.,60.,0.),(36.,72.,0.)]
+    if straight:
+        points = [(4.,0.,0.),(4.,24.,0.),(4.,48.,0.),(4.,72.,0.)]
+        trim_samples = 1
+    c.passages.append((points,(0 if keep_a else trim_samples,0 if keep_b else trim_samples),
+                       (wall,ceiling,floor,light)))
+    # Adjacent grid rooms must open their faces onto the swept bore;
+    # its curved mesh is not represented by occupied Cells.
+    if keep_a:
+        c.apertures[(0,-1,0,1)] = (0.,BEND_H)
+        c.apertures[(1,-1,0,1)] = (0.,BEND_H)
+    if keep_b:
+        c.apertures[(0 if straight else 8,18,0,-1)] = (0.,BEND_H)
+        c.apertures[(1 if straight else 9,18,0,-1)] = (0.,BEND_H)
+    return c,(4. if straight else 20.,36.,BEND_H/2,math.pi/2 if straight else math.pi/4,CELL,BEND_H/2)
 
 def place_portal(name, portal, point, turns, x0, y0):
     x, y, z, heading, half_w, half_h = portal
@@ -2637,6 +2730,7 @@ def journey_city(at_night=False):
     day the subway is open (the journey starts there); by night the
     freight line (it ends there); the other is barred."""
     random.seed(21)
+    lighting = random.Random(210)
     NIGHT[0] = at_night
     if at_night:
         sky = bpy.data.objects.new('Sky', None)
@@ -2646,7 +2740,13 @@ def journey_city(at_night=False):
     NEON = [Lit(hexcolor(c)) for c in ('#ff3fa4', '#3ff0ff', '#ffb02e', '#8a5bff', '#5bff8a')]
     HALF = 220.0
     ASPHALT, SIDEWALK = hexcolor('#4a4d52'), hexcolor('#a7a9ac')
-    ground(HALF, ASPHALT)
+    # All city objects are raised six meters at the end. Water stays at
+    # the engine's zero datum; streets and tunnel floors stand above it.
+    ground(HALF, hexcolor('#2f7fb0'))
+    streets = Builder('Street foundations')
+    streets.flat(-HALF, -HALF, HALF, -88.0, 0.0, ASPHALT)
+    streets.flat(-HALF, -68.0, HALF, HALF, 0.0, ASPHALT)
+    streets.finish()
     WALLS = ['#c9c2b8', '#b8c4cc', '#d9b38c', '#9fa8b3', '#c7a9a0', '#e0d6c3', '#8f9ba6', '#a3b8a0', '#cdb4c9', '#e6e1d8']
     ROOFS = ['#5b5f66', '#6d7178', '#4f545b']
     GLASS = [hexcolor(c) for c in ('#2b3a4a', '#30455c', '#273443', '#3a4e63')]
@@ -2658,6 +2758,7 @@ def journey_city(at_night=False):
 
     def banded(b, ring, z0, z1, wall, glass, spacing):
         """Walls round a convex `ring` of (x, y) as strips: wall, windows..."""
+        spacing = max(spacing, 18.0)
         cuts, level = [z0], z0 + 3.0
         while level + 2.5 < z1 - 1.0:
             cuts += [level, level + 2.5]
@@ -2668,8 +2769,8 @@ def journey_city(at_night=False):
             out = ((ax + bx) / 2 - cx, (ay + by) / 2 - cy, 0)
             for n, (za, zb) in enumerate(zip(cuts, cuts[1:])):
                 color = glass if n % 2 else wall
-                if n % 2 and at_night and random.random() < 0.38:
-                    color = random.choice(WINDOWS)
+                if n % 2 and at_night and lighting.random() < 0.38:
+                    color = lighting.choice(WINDOWS)
                 b.face([(ax, ay, za), (bx, by, za), (bx, by, zb), (ax, ay, zb)], color, out)
     def rect(xa, ya, xb, yb):
         return [(xa, ya), (xb, ya), (xb, yb), (xa, yb)]
@@ -2689,7 +2790,7 @@ def journey_city(at_night=False):
             ring = octagon(cx, cy, r)
             banded(b, ring, 0.0, height, wall, glass, 9.0)
             roof(b, ring, height, top_color)
-            prism(b, cx, cy, r * 0.5, height, height + 0.01, top_color, sides=8, tip=r * 1.2)
+            prism(b, cx, cy, r * 0.5, height, height + 0.15, top_color, sides=8, tip=r * 1.2)
         elif style == 'stepped':
             levels = [(0.0, height * 0.45, 0.0), (height * 0.45, height * 0.8, 3.0), (height * 0.8, height, 6.0)]
             for z0, z1, inset in levels:
@@ -2711,7 +2812,7 @@ def journey_city(at_night=False):
             roof(b, ring, height, top_color)
             if at_night:
                 # A neon sign along the podium's south face.
-                sign = random.choice(NEON)
+                sign = lighting.choice(NEON)
                 b.face([(xa + 2, ya - 0.15, podium - 3.2), (xb - 2, ya - 0.15, podium - 3.2),
                         (xb - 2, ya - 0.15, podium - 0.8), (xa + 2, ya - 0.15, podium - 0.8)], sign, (0, -1, 0), flat=True)
             if height > 70:
@@ -2758,6 +2859,19 @@ def journey_city(at_night=False):
                     park.tree(random.uniform(ix0, ix1), random.uniform(iy0, iy1), 0.16, random.uniform(0.9, 1.4),
                               random.choice(LEAVES), TRUNK)
                 continue
+            if cy == -116 and cx in (-135,-81,81,135):
+                # Low brick waterfront blocks form open loading courts.
+                # Their canal-facing gaps are deliberate flight routes.
+                depot = Builder(f'Waterfront depot {cx}')
+                BRICK, TIN = hexcolor('#9e6651'), hexcolor('#55676b')
+                for xa,xb in ((cx-16,cx-6),(cx+6,cx+16)):
+                    depot.box(xa,cy-16,xb,cy+16,0,8,BRICK)
+                    depot.gable(xa,cy-16,xb,cy+16,8,2,BRICK,TIN)
+                depot.box(cx-6,cy-16,cx+6,cy-9,0,8,BRICK,TIN)
+                for x in (cx-5,cx+5):
+                    depot.box(x-0.4,cy+10,x+0.4,cy+15,0,3,hexcolor('#c59a65'))
+                depot.finish()
+                continue
             tall = tall_for(cx, cy)
             if (cx, cy) in twin:
                 tower(cx - 10, iy0, cx + 10, iy0 + 20, 118.0, 'octagon')
@@ -2795,50 +2909,131 @@ def journey_city(at_night=False):
     sky.box(-17.0, 18.0, 17.0, 22.0, 78.0, 82.0, hexcolor('#9fb3c4'), hexcolor('#6d7178'), bottom=True)
     sky.finish()
 
-    # The canal, its quays and bridges low enough to fly under.
+    # A real six-meter cut in the city, with an uninterrupted low water
+    # route and raised towpaths. Bridge decks meet the street at z=0.
     canal = Builder('Canal')
-    canal.flat(-HALF, CANAL[0], HALF, CANAL[1], 0.02, WATER)
+    canal.flat(-HALF, CANAL[0], HALF, CANAL[1], -5.98, WATER)
     STONE = hexcolor('#9a958a')
+    for y, outward in ((CANAL[0], 1), (CANAL[1], -1)):
+        canal.face([(-HALF, y, -6), (HALF, y, -6), (HALF, y, 0), (-HALF, y, 0)],
+                   STONE, (0, outward, 0))
+        edge = y + outward * 2.5
+        canal.flat(-HALF, min(y, edge), HALF, max(y, edge), -2.0, SIDEWALK)
+        canal.face([(-HALF, edge, -6), (HALF, edge, -6), (HALF, edge, -2), (-HALF, edge, -2)],
+                   STONE, (0, outward, 0))
     for sx in (-162.0, -108.0, -54.0, 0.0, 54.0, 108.0, 162.0):
         w = 10.0 if sx == 0.0 else 7.0
-        canal.box(sx - w, CANAL[0] - 2, sx + w, CANAL[1] + 2, 3.2, 4.0, STONE, hexcolor('#5b5f66'), bottom=True)
+        y0, y1 = CANAL[0], CANAL[1]
+        # Side elevations describe an arch; the underside follows it.
+        points = [(y0 + (y1-y0)*k/8, -1.35 - 4.4*(abs(k-4)/4)**2) for k in range(9)]
+        canal.flat(sx-w, y0, sx+w, y1, 0.0, ASPHALT)
+        for (ya, za), (yb, zb) in zip(points, points[1:]):
+            for x, out in ((sx-w, -1), (sx+w, 1)):
+                canal.face([(x, ya, za), (x, yb, zb), (x, yb, 0), (x, ya, 0)], STONE, (out, 0, 0))
+            canal.face([(sx-w, ya, za), (sx+w, ya, za), (sx+w, yb, zb), (sx-w, yb, zb)],
+                       STONE, (0, 0, -1))
+        # Abutments embedded in the banks, and narrow parapets.
+        for ya, yb in ((y0-1, y0), (y1, y1+1)):
+            canal.box(sx-w, ya, sx+w, yb, -6, 0, STONE)
+        for side in (-1, 1):
+            x = sx + side*(w-0.4)
+            canal.box(x-0.25, y0, x+0.25, y1, 0.0, 0.9, STONE)
+        if sx == 0.0:
+            # The avenue bridge is a recognizable steel through-truss.
+            STEEL = hexcolor('#557787')
+            for x in (-w+0.7, w-0.7):
+                beam(canal, (x,y0,0.9), (x,y1,0.9), 0.3, STEEL)
+                beam(canal, (x,y0,4.8), (x,y1,4.8), 0.35, STEEL)
+                for k in range(4):
+                    ya, yb = y0+5*k, y0+5*(k+1)
+                    beam(canal, (x,ya,0.9), (x,yb,4.8), 0.25, STEEL)
+                    beam(canal, (x,ya,4.8), (x,yb,0.9), 0.25, STEEL)
+    # Waterfront stairs lie between bridges, leaving the channel clear.
+    for x in (-135.0, -27.0, 81.0, 189.0):
+        for k in range(6):
+            ya = CANAL[1] + k*0.7
+            canal.box(x-2, ya, x+2, ya+0.7, -2, -2+(k+1)/3, STONE)
     canal.finish()
     park.finish()
 
-    # The elevated metro: a viaduct round the middle of town, and its train.
-    via = Builder('Viaduct')
-    CONC = hexcolor('#b8b4aa')
-    LOOP = [(-108.0, -143.0), (108.0, -143.0), (108.0, 54.0), (-108.0, 54.0)]
+    # The metro follows the streets, then descends the central avenue
+    # into the station. A small turning loop is inside the entry bore,
+    # before the shared portal section. Individual cars follow bends.
     DECK = 13.0
-    for (ax, ay), (bx, by) in zip(LOOP, LOOP[1:] + LOOP[:1]):
-        length = math.hypot(bx - ax, by - ay)
-        steps = int(length / 18)
-        for k in range(steps):
-            t0, t1 = k / steps, (k + 1) / steps
-            px0, py0 = ax + (bx - ax) * t0, ay + (by - ay) * t0
-            px1, py1 = ax + (bx - ax) * t1, ay + (by - ay) * t1
-            if abs(bx - ax) > abs(by - ay):
-                via.box(min(px0, px1), py0 - 2.2, max(px0, px1), py0 + 2.2, DECK - 1.0, DECK, CONC, bottom=True)
-            else:
-                via.box(px0 - 2.2, min(py0, py1), px0 + 2.2, max(py0, py1), DECK - 1.0, DECK, CONC, bottom=True)
-            if not (CANAL[0] - 1 < py0 < CANAL[1] + 1):
-                via.box(px0 - 0.8, py0 - 0.8, px0 + 0.8, py0 + 0.8, 0.0, DECK - 1.0, CONC)
+    route = [(-108.,-143.,DECK), (108.,-143.,DECK), (108.,54.,DECK),
+             (6.,54.,DECK), (2.,72.,10.), (2.,96.,0.), (2.,120.,0.),
+             (1.4,122.,0.), (0.,122.6,0.), (-1.4,122.,0.), (-2.,120.,0.),
+             (-2.,96.,0.), (-2.,72.,10.), (-6.,54.,DECK), (-108.,54.,DECK)]
+    rail_points = loop_points(route, 4.0)
+    deck_points = loop_points(route, 16.0)
+    via = Builder('Metro viaduct')
+    CONC, RAIL = hexcolor('#b8b4aa'), hexcolor('#3a3b3d')
+    # Shared mitered edges keep neighboring slabs joined at corners.
+    offsets = []
+    for k, point in enumerate(deck_points):
+        before, after = deck_points[k-1], deck_points[(k+1) % len(deck_points)]
+        incoming = Vector((point[0]-before[0], point[1]-before[1])).normalized()
+        outgoing = Vector((after[0]-point[0], after[1]-point[1])).normalized()
+        n0, n1 = Vector((incoming.y,-incoming.x)), Vector((outgoing.y,-outgoing.x))
+        miter = (n0+n1).normalized()
+        offsets.append(miter / max(0.5,miter.dot(n1)))
+    for k, ((ax,ay,az),(bx,by,bz)) in enumerate(zip(deck_points,deck_points[1:]+deck_points[:1])):
+        ua, ub = offsets[k], offsets[(k+1) % len(offsets)]
+        def corner(x,y,z,u,w):
+            return (x+u.x*w,y+u.y*w,z)
+        # No doubled foundation inside the existing tunnel.
+        if max(ay,by) <= HILL_Y and max(az,bz)>0.1:
+            for sign in (-1,1):
+                via.face([corner(ax,ay,az-0.8,ua,1.6*sign),corner(bx,by,bz-0.8,ub,1.6*sign),
+                          corner(bx,by,bz,ub,1.6*sign),corner(ax,ay,az,ua,1.6*sign)],
+                         CONC,(ua.x*sign,ua.y*sign,0))
+            for drop, normal in ((0.,(0,0,1)),(-0.8,(0,0,-1))):
+                via.face([corner(ax,ay,az+drop,ua,-1.6),corner(ax,ay,az+drop,ua,1.6),
+                          corner(bx,by,bz+drop,ub,1.6),corner(bx,by,bz+drop,ub,-1.6)],CONC,normal)
+        for sign in (-1,1):
+            u0,u1 = sign*0.8-0.08,sign*0.8+0.08
+            via.face([corner(ax,ay,az+0.08,ua,u0),corner(ax,ay,az+0.08,ua,u1),
+                      corner(bx,by,bz+0.08,ub,u1),corner(bx,by,bz+0.08,ub,u0)],RAIL,(0,0,1))
+    for n,(x,y,z) in enumerate(rail_points):
+        if n%5==0 and z>4 and not CANAL[0]-2<y<CANAL[1]+2:
+            via.box(x-0.6,y-0.6,x+0.6,y+0.6,0,z-0.8,CONC)
     via.finish()
-    metro = Builder('metro')
+    stations = Builder('Metro platforms')
+    for x,y,along in ((96.,54.,True),(-108.,-24.,False)):
+        a = 0.0 if along else math.pi/2
+        stations.oriented_box((x if along else x+4,y+4 if along else y),a,(9.,2.4),DECK,DECK+0.6,SIDEWALK)
+        # Open-sided canopy: easy to recognize and fly through.
+        stations.oriented_box((x if along else x+4,y+4 if along else y),a,(9.,1.8),DECK+5,DECK+5.35,hexcolor('#527586'))
+        for end in (-7.,7.):
+            px, py = (x+end,y+5) if along else (x+5,y+end)
+            stations.box(px-0.18,py-0.18,px+0.18,py+0.18,DECK+0.6,DECK+5,hexcolor('#527586'))
+
+    stations.finish()
+    length = sum(math.dist(a,b) for a,b in zip(rail_points,rail_points[1:]+rail_points[:1]))
+    # Three independently posed cars: a bend never rotates a rigid train
+    # through the tunnel wall. Short bodies also leave an overhead bypass.
     for k in range(3):
-        metro.box(-1.5, -4.6 + 9.4 * k - 9.4, 1.5, 4.6 + 9.4 * k - 9.4, 0.3, 3.4, hexcolor('#e8e4da'), hexcolor('#4a90c2'))
+        name = f'metro car {k}'
+        metro = Builder(name)
+        metro.box(-1.05,-2.8,1.05,2.8,0.2,1.2,hexcolor('#e8e4da'),hexcolor('#4a90c2'))
+        metro.box(-1.05,-2.8,1.05,2.8,1.2,2.25,hexcolor('#30455c'))
+        metro.box(-1.05,-2.8,1.05,2.8,2.25,3.0,hexcolor('#e8e4da'))
         if at_night:
-            for side in (-1.55, 1.5):
-                metro.box(side, -4.0 + 9.4 * k - 9.4, side + 0.05, 4.0 + 9.4 * k - 9.4, 1.6, 2.6, Lit(hexcolor('#ffe2a0')))
-    mover(metro, 'metro', (0.0, 0.0, 0.0), 'path', 70.0)
-    mover_path('metro', loop_points([(x, y, DECK) for x, y in LOOP], 12.0))
-    collider('metro', 1, (0.0, -9.4, 1.8), (1.6, 14.0, 1.6))
+            metro.box(-0.65,2.8,0.65,2.88,0.7,1.0,Lit(hexcolor('#ffe2a0')))
+        mover(metro,name,(0,0,0),'rail',length/8.0,phase=-k*6.6/length)
+        mover_path(name,rail_points)
+        collider(name,1,(0,0,1.6),(1.05,2.8,1.4))
 
     # The park hill: a cliff along its south face holds the tunnels.
     cells = Cells()
     # The 4 m cell grid offset to put the hill's face on a cell edge.
     GX, GY = 0.0, HILL_Y - 4 * 27
     if at_night:
+        # Subway trains still enter their station at night. This turning
+        # pocket is sealed before the day city's shared portal section.
+        cells.add(-1,27,0,33,BEND_H,CONCRETE,CONCRETE_TOP,CONCRETE_FLOOR)
+        cells.open(-1,27,0,-1)
+        cells.open(0,27,0,-1)
         exit_piece(cells, 'freight city', 'B', (-56.0, HILL_Y), 'n', RAILWAY, GX, GY)
     else:
         exit_piece(cells, 'subway city', 'A', (0.0, HILL_Y), 'n', RAILWAY, GX, GY)
@@ -2850,32 +3045,37 @@ def journey_city(at_night=False):
     NIGHT[0] = at_night
     # The tunnel not taken is barred.
     grille = Builder('Grille')
-    barred = 0.0 if at_night else -56.0
+    barred = -56.0
+    # The freight entrance is active at night; no grille across its door.
     IRON = hexcolor('#2c2e30')
-    grille.face([(barred - 4, HILL_Y - 0.05, 0), (barred + 4, HILL_Y - 0.05, 0), (barred + 4, HILL_Y - 0.05, BEND_H),
-                 (barred - 4, HILL_Y - 0.05, BEND_H)], IRON, (0, -1, 0))
-    for k in range(5):
-        x = barred - 3.2 + 1.6 * k
-        beam(grille, (x, HILL_Y - 0.4, 0.0), (x, HILL_Y - 0.4, BEND_H), 0.25, hexcolor('#5a5e62'))
+    if not at_night:
+        grille.face([(barred - 4, HILL_Y - 0.05, 0), (barred + 4, HILL_Y - 0.05, 0), (barred + 4, HILL_Y - 0.05, BEND_H),
+                     (barred - 4, HILL_Y - 0.05, BEND_H)], IRON, (0, -1, 0))
+        for k in range(5):
+            x = barred - 3.2 + 1.6 * k
+            beam(grille, (x, HILL_Y - 0.4, 0.0), (x, HILL_Y - 0.4, BEND_H), 0.25, hexcolor('#5a5e62'))
     grille.finish()
-    HILL_ROCK = hexcolor('#8b8173')
-    def hill(x, y):
-        if y < HILL_Y - 1e-6:
-            return 0.0
-        # A rock face about 14 m high, the hill rising behind it.
-        rise = 14 + 30 * smooth((y - HILL_Y - 10) / 70)
-        return rise + 6 * noise2(x, y, 37.0, 4) - 2
-    STRATA = [hexcolor(c) for c in ('#8b8173', '#9c9384', '#7d7466', '#a39886')]
-    def hill_color(avg, normal):
-        if normal.z > 0.7:
-            return shade(hexcolor('#5c8f3a') if avg > 6 else hexcolor('#6f8f4a'), normal)
-        return shade(STRATA[int(avg / 3.5) % len(STRATA)], normal)
-    portal = [(-4.0, 0.0), (4.0, 0.0), (4.0, BEND_H), (-4.0, BEND_H)]
-    terrain_mouths('Hill', HALF, 10.0, hill, hill_color, [
-        # One retaining wall the hill's whole width, with both portals.
-        {'axis': 'y', 'at': HILL_Y, 'out': -1, 'span': (-30.0, HALF), 'hole': portal, 'rock': hexcolor('#b0a899')},
-        {'axis': 'y', 'at': HILL_Y, 'out': -1, 'span': (-HALF, -30.0), 'hole': [(u - 56.0, z) for u, z in portal], 'rock': hexcolor('#b0a899')},
+    def hill(x,y):
+        slope = smooth((y-100)/110)
+        portals = max(smooth((30-abs(x))/18),smooth((30-abs(x+56))/18))
+        # The only abrupt cuts are behind the two entrance buildings.
+        return 42*slope + 9*portals*smooth((y-100)/10) + 4*noise2(x,y,37,4)*slope
+    def hill_color(avg,normal):
+        return shade(hexcolor('#5c8f3a') if normal.z>0.65 else hexcolor('#7b8452'),normal)
+    portal = [(-4.,0.),(4.,0.),(4.,BEND_H),(-4.,BEND_H)]
+    terrain_mouths('Hill',HALF,10.,hill,hill_color,[
+        {'axis':'y','at':HILL_Y,'out':-1,'span':(-10.,10.),'hole':portal,'rock':hexcolor('#b0a899')},
+        {'axis':'y','at':HILL_Y,'out':-1,'span':(-70.,-40.),'hole':[(u-56,z) for u,z in portal],'rock':hexcolor('#b0a899')},
     ])
+    entrances = Builder('Hillside stations')
+    for x in (0.,-56.):
+        color = hexcolor('#b0a899') if x==0 else hexcolor('#9b795b')
+        entrances.box(x-6,98,x-4,110,0,8,color)
+        entrances.box(x+4,98,x+6,110,0,8,color)
+        entrances.box(x-6,98,x+6,114,6.5,8,color,hexcolor('#56666b'),bottom=True)
+        entrances.box(x+6,100,x+14,110,0,6,color,hexcolor('#56666b'))
+        entrances.box(x-3,97.7,x+3,98,7,7.7,Lit(hexcolor('#63b8cb')))
+    entrances.finish()
     top = Builder('Hilltop')
     for _ in range(40):
         x, y = random.uniform(-210, 210), random.uniform(HILL_Y + 15, 210)
@@ -2896,13 +3096,12 @@ def journey_city(at_night=False):
         top.box(u + w, HILL_Y - 0.6, u + w + 1.0, HILL_Y, 0.0, BEND_H + 1.0, hexcolor('#7d776c'))
         top.box(u - w - 1.0, HILL_Y - 0.6, u + w + 1.0, HILL_Y, BEND_H, BEND_H + 1.0, hexcolor('#7d776c'))
     top.finish()
-    rail = Builder('Railways')
+    rail = Builder('Freight siding')
     BALLAST, RAIL = hexcolor('#7a6a58'), hexcolor('#3a3b3d')
-    for u, y0 in ((0.0, 62.0), (-56.0, 52.0)):
-        rail.flat(u - 3.0, y0, u + 3.0, HILL_Y, 0.02, BALLAST)
-        rail.box(u - 2.0, y0, u - 1.6, HILL_Y, 0.02, 0.25, RAIL)
-        rail.box(u + 1.6, y0, u + 2.0, HILL_Y, 0.02, 0.25, RAIL)
-        rail.box(u - 2.6, y0 - 1.5, u + 2.6, y0, 0.0, 1.2, hexcolor('#b0402c'))
+    rail.flat(-59,52,-53,HILL_Y,0.02,BALLAST)
+    for x in (-58,-54.4):
+        rail.box(x,52,x+0.4,HILL_Y,0.02,0.25,RAIL)
+    rail.box(-58.6,50.5,-53.4,52,0,1.2,hexcolor('#b0402c'))
     rail.finish()
 
     # Traffic: cars round three loops of streets, keeping right, over the
@@ -2910,7 +3109,7 @@ def journey_city(at_night=False):
     CAR_COLORS = [hexcolor(c) for c in ('#c0392b', '#2e86c1', '#f1c40f', '#ecf0f1', '#27ae60', '#7f8c8d')]
     def lane(corners):
         pts = loop_points(corners, 10.0)
-        return [(x, y, 4.0 if CANAL[0] - 3 < y < CANAL[1] + 3 else 0.0) for x, y, _ in pts]
+        return pts
     lanes = [lane([(-57, -57, 0), (57, -57, 0), (57, 51, 0), (-57, 51, 0)]),
              lane([(-105, -140, 0), (-105, 51, 0), (-51, 51, 0), (-51, -140, 0)]),
              lane([(51, -140, 0), (165, -140, 0), (165, 51, 0), (51, 51, 0)])]
@@ -2937,6 +3136,19 @@ def journey_city(at_night=False):
     collider('blimp', 1, (0.0, 0.0, -0.5), (4.2, 15.0, 4.8))
     spawn(0.0, 30.0, 0.0, math.pi / 2)
     orbit(0.0, -40.0, 70.0, 100.0)
+    if not at_night:
+        journey_sprint('Commuter chase',[
+            ('journey_city',(0.,74.,3.25),math.pi/2,2.8,2.),
+            ('journey_city',(0.,102.,3.25),math.pi/2,2.8,2.),
+            ('journey_city','subway city','forward',4.,3.25),
+            ('journey_subway',(-44.,-90.,3.25),math.pi/2,2.8,2.),
+            ('journey_subway',(-44.,-46.,3.5),math.pi/2,3.,2.),
+        ])
+    # Translate objects together, including path and collider empties.
+    # Portal-relative coordinates and mover-local geometry stay unchanged.
+    for obj in scene.objects:
+        if obj.name != 'Ground' and obj.name != 'Sky' and (not obj.name.startswith('Sprint ') or obj.get('world')=='journey_city'):
+            obj.location.z += 6.0
     NIGHT[0] = False
 
 def journey_subway():
@@ -2957,8 +3169,9 @@ def journey_subway():
     X0, Y0 = -80.0, -150.0
     L1, L2 = 13.0, 24.0
     cells = Cells()
-    city, city_portal = s_bend(False, True, CONCRETE, CONCRETE_TOP, CONCRETE_FLOOR, TUNNEL_LIGHT)
-    city_point = cells.stamp(city, 0, 0, 0)
+    city, city_portal = s_bend(False, True, CONCRETE, CONCRETE_TOP, CONCRETE_FLOOR, TUNNEL_LIGHT, straight=True)
+    city_point = cells.stamp(city, 0, 8, 0)
+    crossing_train("subway city", city_point, 0, X0, Y0)
     TILE, TILE_TOP = hexcolor('#b9b2a0'), hexcolor('#5e5a52')
     BORE, BORE_TOP = hexcolor('#6b6f68'), hexcolor('#4d504c')
     MEZZ, MEZZ_TOP = hexcolor('#a8927a'), hexcolor('#56493d')
@@ -2980,12 +3193,23 @@ def journey_subway():
     level.add(-1, 54, 3, 54, 3.5, BORE, BORE_TOP)
     level.add(-9, 44, -2, 57, 8.0, TILE, TILE_TOP)
     level.add(4, 71, 13, 77, 7.0, BORE, BORE_TOP)
+    # A service loop beside the east bore: two ways between the station
+    # and the first crossover, recognizable by its blue-gray walls.
+    SERVICE = hexcolor('#536c78')
+    level.add(14,26,19,27,6.0,SERVICE,BORE_TOP)
+    level.add(18,28,19,38,6.0,SERVICE,BORE_TOP)
+    level.add(14,37,17,38,6.0,SERVICE,BORE_TOP)
     # Concourse, its north corridor, the control room, a dead shop.
     level.add(-3, 22, 15, 33, L1 + 7.0, MEZZ, MEZZ_TOP, z0=L1)
     level.add(-3, 34, 1, 38, L1 + 4.0, MEZZ, MEZZ_TOP, z0=L1)
     level.add(7, 34, 8, 64, L1 + 5.0, MEZZ, MEZZ_TOP, z0=L1)
     level.add(9, 49, 11, 52, L1 + 5.0, MEZZ, MEZZ_TOP, z0=L1)
     level.add(2, 61, 6, 62, L1 + 5.0, MEZZ, MEZZ_TOP, z0=L1)
+    # The control-room wing reconnects farther north instead of ending
+    # in a single blind spur. It is a longer alternative to the corridor.
+    level.add(9,41,14,42,L1+5,MEZZ,MEZZ_TOP,z0=L1)
+    level.add(13,43,14,58,L1+5,MEZZ,MEZZ_TOP,z0=L1)
+    level.add(9,57,12,58,L1+5,MEZZ,MEZZ_TOP,z0=L1)
     # Upper line and the ghost station.
     level.add(7, 74, 19, 75, L2 + BEND_H, BORE, BORE_TOP, z0=L2)
     level.add(20, 74, 30, 75, L2 + BEND_H, CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, z0=L2)
@@ -2994,11 +3218,11 @@ def journey_subway():
     level.light(DIM, 6)
     cells.merge(level)
     # Stairs between the levels.
-    cells.stairs(3, 29, -1, 0, 6, 0.0, L1 - 2.0, 2, 7.0, STEP, STEP_TOP)
-    cells.stairs(7, 35, 0, 1, 6, 0.0, L1 - 2.0, 2, 7.0, STEP, STEP_TOP)
-    cells.stairs(2, 55, 0, 1, 6, 0.0, L1 - 2.0, 2, 7.0, STEP, STEP_TOP)
-    cells.stairs(7, 65, 0, 1, 6, L1, L2 - 2.0, 2, 7.0, STEP, STEP_TOP)
-    cells.stairs(14, 73, 1, 0, 10, 0.0, L2 - 2.4, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(3, 29, -1, 0, 6, 0.0, L1, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(7, 35, 0, 1, 6, 0.0, L1, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(2, 55, 0, 1, 6, 0.0, L1, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(7, 65, 0, 1, 6, L1, L2, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(14, 73, 1, 0, 10, 0.0, L2, 2, 7.0, STEP, STEP_TOP)
     caves, caves_portal = s_bend(True, False, CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, CRYSTAL_LIGHT)
     caves_point = cells.stamp(caves, 3, 31, 76, dz=L2)
     tunnels = Builder('Subway')
@@ -3047,17 +3271,19 @@ def journey_subway():
                 crystal(props, x, y, L2 + random.uniform(0.5, 4.5), direction, random.uniform(1.0, 2.2), 0.35,
                         random.choice(CRYSTALS))
     props.finish()
-    t = Builder('train')
-    TRAIN, BAND, ROOF = hexcolor('#c4b78f'), hexcolor('#2b3a4a'), hexcolor('#6d6a62')
-    tx, ty = X0 + 13 * CELL, Y0 + 40 * CELL
-    for cy in (ty - 7.6, ty + 7.6):
-        t.box(tx - 3.0, cy - 7.4, tx + 3.0, cy + 7.4, 0.35, 1.8, TRAIN)
-        t.box(tx - 3.0, cy - 7.4, tx + 3.0, cy + 7.4, 1.8, 3.0, BAND)
-        t.box(tx - 3.0, cy - 7.4, tx + 3.0, cy + 7.4, 3.0, 4.1, TRAIN, ROOF)
-    t.box(tx - 2.2, ty + 15.0, tx + 2.2, ty + 15.4, 0.6, 3.4, hexcolor('#e8d48a'))
-    mover(t, 'train', (tx, ty, 0.0), 'slide', 34.0)
-    mover_path('train', [(tx, ty + 95.0, 0.0)])
-    collider('train', 1, (tx, ty, 2.2), (3.1, 15.4, 2.0))
+    # Work train cars are separate movers with the same slide clock;
+    # colliders fit each car, leaving the gaps and overhead flyable.
+    tx,ty = X0+13*CELL,Y0+40*CELL
+    for k in range(3):
+        name = f'works car {k}'
+        cy = ty+(k-1)*9.0
+        t = Builder(name)
+        t.box(tx-2.2,cy-4,tx+2.2,cy+4,0.35,1.7,hexcolor('#c4b78f'))
+        t.box(tx-2.2,cy-4,tx+2.2,cy+4,1.7,2.7,hexcolor('#2b3a4a'))
+        t.box(tx-2.2,cy-4,tx+2.2,cy+4,2.7,3.5,hexcolor('#c4b78f'),hexcolor('#6d6a62'))
+        mover(t,name,(tx,cy,0),'slide',34.)
+        mover_path(name,[(tx,cy+95.,0.)])
+        collider(name,1,(tx,cy,1.9),(2.2,4.,1.6))
     north, south, east, west = math.pi / 2, -math.pi / 2, 0.0, math.pi
     stage_track('Station run', [
         (-44.0, -46.0, 3.0, north, 3.0, 2.2, [(-46.0, -30.0, 3.5), (-50.0, -16.0, 3.5), (-51.0, -7.0, 4.0), (-52.0, 2.0, 9.0), (-50.0, 12.0, 15.5)]),
@@ -3119,19 +3345,37 @@ def box_ring(w, h):
             (w, h), (w / 3, h), (-w / 3, h), (-w, h), (-w, h / 2)]
 
 def tube(b, points, color, width=4.0, height=BEND_H, wild=lambda t: 1.0, size=lambda t: (6.0, 5.5),
-         seed=0, step=4.0):
+         seed=0, step=4.0, trim=(0,0), linear=False):
     """A passage swept along `points` (floor center; walls stay upright).
     Its cross-section morphs from the box tunnel's rectangle (`width`
     half, `height`), where `wild(t)` is 0, to rough rock, where it is 1:
     an uneven floor and an ellipse of `size(t)` (half width, half height)
     bent by noise. t runs 0..1 along the passage. `color(normal, z)`.
     Returns the rings (lists of points), first and last for joins."""
-    centers = spline_points(points, step)
+    if linear:
+        centers = []
+        for a,b2 in zip(points,points[1:]):
+            a,b2 = Vector(a),Vector(b2)
+            count = max(1,math.ceil((b2-a).length/step))
+            centers.extend(a+(b2-a)*k/count for k in range(count))
+        centers.append(Vector(points[-1]))
+    else:
+        centers = spline_points(points, step)
+    # Exact endpoints keep a mouth on its grid plane; differencing the
+    # resampled curve can tilt it enough to cut its own cave shell.
+    centers[0], centers[-1] = Vector(points[0]), Vector(points[-1])
+    start,end = trim
+    centers = centers[start:len(centers)-end if end else None]
     box = box_ring(width, height)
     rings = []
     for k, c in enumerate(centers):
         t = k / (len(centers) - 1)
-        a = centers[min(k + 1, len(centers) - 1)] - centers[max(k - 1, 0)]
+        if k == 0:
+            a = Vector(points[1]) - Vector(points[0])
+        elif k == len(centers)-1:
+            a = Vector(points[-1]) - Vector(points[-2])
+        else:
+            a = centers[k+1] - centers[k-1]
         a.z = 0
         a.normalize()
         side = Vector((a.y, -a.x, 0.0))  # right of the way along
@@ -3204,18 +3448,90 @@ SEAM = (hexcolor('#4b4038'), hexcolor('#2f2823'), hexcolor('#2a2420'), hexcolor(
 RAILWAY = (CONCRETE, CONCRETE_TOP, CONCRETE_FLOOR, TUNNEL_LIGHT)
 CRYSTAL = (CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, CRYSTAL_LIGHT)
 
+def crossing_sign(builder, word, along, direction, at):
+    """Small merged pixel glyphs on a shared tunnel's side wall."""
+    glyphs={
+        'C':['111','100','100','100','111'],'I':['111','010','010','010','111'],
+        'T':['111','010','010','010','010'],'Y':['101','101','010','010','010'],
+        'M':['101','111','111','101','101'],'E':['111','100','110','100','111'],
+        'R':['110','101','110','101','101'],'O':['111','101','101','101','111'],
+        'F':['111','100','110','100','100'],'G':['111','100','101','101','111'],
+        'H':['101','101','111','101','101'],
+    }
+    unit=.46 if len(word)>5 else .28
+    width=len(word)*4*unit
+    normal=tuple(at(1,0,0)-at(0,0,0))
+    builder.face([tuple(at(.2,along-.3,2.4)),tuple(at(.2,along+width,2.4)),
+                  tuple(at(.2,along+width,max(4.4,2.8+5*unit))),tuple(at(.2,along-.3,max(4.4,2.8+5*unit)))],
+                 hexcolor('#233c46'),normal,flat=True)
+    for k,letter in enumerate(word):
+        for row,bits in enumerate(glyphs[letter]):
+            col=0
+            while col<3:
+                if bits[col]=='0': col+=1; continue
+                end=col+1
+                while end<3 and bits[end]=='1': end+=1
+                y0=along+(k*4+col)*unit; y1=along+(k*4+end)*unit
+                z0=2.7+(4-row)*unit; z1=z0+unit*.85
+                builder.face([tuple(at(.24,y0,z0)),tuple(at(.24,y1,z0)),
+                              tuple(at(.24,y1,z1)),tuple(at(.24,y0,z1))],
+                             Lit(hexcolor('#b9e5df')),normal,flat=True)
+                col=end
+    center=along+width*.5
+    builder.face([tuple(at(.24,center-direction*.6,2.2)),
+                  tuple(at(.24,center+direction*.7,1.9)),
+                  tuple(at(.24,center-direction*.6,1.6))],
+                 Lit(hexcolor('#e6c36e')),normal,flat=True)
+
+def crossing_train(link, point, turns, x0, y0, dz=0.):
+    """One synchronized commuter train in the shared coordinates of both worlds."""
+    name = 'crossing ' + link
+    previous_night = NIGHT[0]
+    NIGHT[0] = False
+    def at(x,y,z):
+        px,py = point(x,y)
+        return Vector((px+x0,py+y0,z+dz))
+    train = Builder(name)
+    for k,offset in enumerate((-2.6,2.6),1):
+        cy = 24+offset
+        train.box(3.15,cy-2.2,4.85,cy+2.2,0.25,2.85,hexcolor('#bac6be'),hexcolor('#546d65'))
+        for side in (-1,1):
+            x = 4+side*0.86
+            train.box(x-0.025,cy-1.7,x+0.025,cy+1.7,1.35,2.25,Lit(hexcolor('#a9d5d7')))
+        for end in (-1,1):
+            train.box(3.4,cy+end*2.2-0.025,4.6,cy+end*2.2+0.025,0.7,1.1,Lit(hexcolor('#ffe3ab')))
+        q = at(4,cy,1.55)
+        collider(name,k,tuple(q),(.85,2.2,1.3),turns*math.pi/2)
+    for vertex in train.bm.verts:
+        vertex.co = at(*vertex.co)
+    mover(train,name,tuple(at(4,24,0)),'slide',42.)
+    mover_path(name,[tuple(at(4,60,0))])
+    rails = Builder('Rails '+link)
+    for x in (3.35,4.5):
+        for y in range(0,72,8):
+            rails.face([tuple(at(x,y,.065)),tuple(at(x+.15,y,.065)),
+                        tuple(at(x+.15,y+8,.065)),tuple(at(x,y+8,.065))],
+                       hexcolor('#53595d'),(0,0,1),flat=True)
+    crossing_sign(rails,'METRO' if link=='subway city' else 'CITY',27.,1,at)
+    crossing_sign(rails,'CITY' if link=='subway city' else 'FREIGHT',42.,-1,at)
+    rails.finish()
+    NIGHT[0] = previous_night
+
 def exit_piece(cells, name, side, at, heading, colors, x0, y0, dz=0.0):
     """An S-bend piece (see `s_bend`) on `cells` (cell 0 at x0, y0), for
     the world on its `side` ('A' or 'B'; the other world uses the other
     side and the same `name`). Its own end opens at `at`, the middle of
     the end's edge, on the 4 m grid; `heading` ('n', 'e', 's', 'w') is the
-    way in from this world. The piece jogs 40 m to the right."""
+    way in from this world. City links are straight; other links jog right."""
     wall, top, floor, light = colors
-    piece, portal = s_bend(side == 'A', side == 'B', wall, top, floor, light)
+    straight = name in ("subway city", "freight city")
+    piece, portal = s_bend(side == 'A', side == 'B', wall, top, floor, light, straight=straight)
     if side == 'A':
         turns, end, ends = TURNS_A[heading], (CELL, 0.0), ((0, 0, 0, -1), (1, 0, 0, -1))
     else:
-        turns, end, ends = TURNS_B[heading], (9 * CELL, 18 * CELL), ((8, 17, 0, 1), (9, 17, 0, 1))
+        turns = TURNS_B[heading]
+        end = (CELL if straight else 9*CELL,18*CELL)
+        ends = ((0,17,0,1),(1,17,0,1)) if straight else ((8,17,0,1),(9,17,0,1))
     for e in ends:
         piece.open(*e)
     ex, ey = turn_vec(*end, turns)
@@ -3223,6 +3539,8 @@ def exit_piece(cells, name, side, at, heading, colors, x0, y0, dz=0.0):
     oi, oj = round(gx / CELL), round(gy / CELL)
     assert abs(oi * CELL - gx) < 1e-6 and abs(oj * CELL - gy) < 1e-6, (name, at)
     point = cells.stamp(piece, turns, oi, oj, dz)
+    if straight:
+        crossing_train(name, point, turns, x0, y0, dz)
     x, y, z, h, hw, hh = portal
     place_portal(name, (x, y, z + dz, h, hw, hh), point, turns, x0, y0)
 
@@ -3244,6 +3562,29 @@ def fog_portal(name, center, heading, half_w, half_h, dive=False):
     m.rotation_euler = ((-math.pi / 2 if dive else 0.0), 0.0, heading - math.pi / 2)
     m.scale = (half_w, 0.5, half_h)
     collections['Gates'].objects.link(m)
+    cues = Builder(f'Glimmers {name}')
+    color = Lit(hexcolor('#ffb347' if 'smoke' in name else '#93d8df'))
+    across = Vector((math.sin(heading),-math.cos(heading),0)) if not dive else Vector((1,0,0))
+    up = Vector((0,0,1)) if not dive else Vector((0,1,0))
+    through = Vector((math.cos(heading),math.sin(heading),0)) if not dive else Vector((0,0,-1))
+    for d in (-6.,6.):
+        for side in (-1,1):
+            q = Vector(center)+through*d+across*(half_w+1)*side
+            cues.box(q.x-0.2,q.y-0.2,q.x+0.2,q.y+0.2,q.z-0.45,q.z+0.45,color)
+    cues.finish()
+
+def smoke_column(b, x, y, radius, bottom, top):
+    """Open smoke sleeve: contrasting bands remain visible from inside."""
+    ring = [(x + radius * math.cos(k * math.pi / 4), y + radius * math.sin(k * math.pi / 4)) for k in range(8)]
+    z = bottom
+    band = 0
+    while z < top:
+        end = min(z + 10, top)
+        color = hexcolor('#494045' if band % 2 else '#332e32')
+        for a, c in zip(ring, ring[1:] + ring[:1]):
+            b.face([(*a, z), (*c, z), (*c, end), (*a, end)], color,
+                   ((a[0] + c[0]) / 2 - x, (a[1] + c[1]) / 2 - y, 0), flat=True, two=True)
+        z, band = end, band + 1
 
 def still(b, name):
     """Scenery drawn but never collided with (spray, waterfalls, smoke):
@@ -3802,8 +4143,8 @@ def journey_grotto():
     w.disc(40, -28, 22, 1.2, hexcolor('#2c7f8f'), sides=12)
     w.finish()
     # The way out: behind the waterfall, into the canyon.
-    fog('grotto canyon', (25.0, 104.0, HIGH + 8.0), (10.0, 9.0, 8.0), WATER_FOG)
-    fog_portal('grotto canyon', (25.0, 104.0, HIGH + 7.0), math.pi / 2, 9.0, 7.0)
+    fog('grotto canyon', (25.0, 104.0, HIGH + 8.0), (10.0, 1.2, 7.0), WATER_FOG)
+    fog_portal('grotto canyon', (25.0, 104.0, HIGH + 8.0), math.pi / 2, 9.0, 6.0)
     sheet_b = Builder('Curtain')
     sheet(sheet_b, (14.0, 95.0), (36.0, 95.0), HIGH, HIGH + 16.0, WATERFALL)
     still(sheet_b, 'curtain')
@@ -3825,6 +4166,26 @@ def journey_grotto():
         collections['Gates'].objects.link(rot)
     beam(wheel, (ox - 3, oy, oz), (ox + 3, oy, oz), 0.8, WOOD)
     mover(wheel, 'wheel', (ox, oy, oz), 'spin', 9.0, axis='x')
+    # Mill ruins tell the story of the wheel, without blocking its bypass.
+    mill = Builder('Mill ruins')
+    for x in (27.0, 53.0):
+        mill.box(x - 1, -35, x + 1, -21, 1.5, 4.0, WOOD)
+    beam(mill, (26, -35, 13), (54, -35, 13), 0.65, WOOD)
+    mill.finish()
+    # A lap through the pool, up the chimney, across the wet shelf and
+    # back down. Explicit waypoints keep the return inside the shaft.
+    stage_track('Mill climb', [
+        (5.0, -58.0, 6.0, math.pi / 2, 4.0, 3.0, [(5, -50, 6), (18, -48, 7)]),
+        (30.0, -36.0, 7.0, 0.6, 4.0, 3.0),
+        (51.0, -22.0, 8.0, math.pi / 2, 4.0, 3.0),
+        (50.0, 12.0, 9.0, math.pi / 2, 4.0, 3.0),
+        (50.0, 30.0, 28.0, 'up', 5.0, 5.0),
+        (32.0, 56.0, 40.0, math.pi, 4.0, 3.0),
+        (18.0, 48.0, 40.0, -math.pi / 2, 4.0, 3.0, [(50, 30, 43)]),
+        (50.0, 30.0, 22.0, 'down', 5.0, 5.0),
+        (50.0, 4.0, 9.0, -math.pi / 2, 4.0, 3.0),
+        (22.0, -43.0, 7.0, math.pi + 0.6, 4.0, 3.0, [(5, -68, 6)]),
+    ], hexcolor('#69cbd4'))
     spawn(5.0, -68.0, 0.0, math.pi / 2)
     orbit(5.0, -68.0, 6.0, 1.0)
 
@@ -3850,21 +4211,72 @@ def journey_canyon():
         top = P + 16 * noise2(x, y, 45.0, 3) - 8
         if y < -232:
             # The canyon ends in a cliff; a slot runs into it behind the falls.
-            d = abs(x + 20) - (7.0 if y > -268 else -100)
+            d = abs(x + 20) - (11.0 if y > -280 else -100)
             return top * smooth(d / 6.0) if d > 0 else 0.0
         cut = min(
             smooth((distance(x, y, MAIN) - 24 - 6 * math.sin(y / 40)) / 16.0),
             smooth((distance(x, y, EAST) - 15) / 12.0),
             smooth((distance(x, y, SLOT) - 6.5) / 4.0),
         )
-        return top * cut
+        cover = 25*smooth((x-72)/8)*smooth((116-x)/12)*smooth((20-abs(y+24))/8)
+        return max(top*cut,cover)
     BANDS = [hexcolor(c) for c in ('#b5654a', '#c97b52', '#a85a43', '#d49a6a', '#9c4f3d')]
     TOP = hexcolor('#8f8a5a')
     def color(avg, normal):
         if normal.z > 0.85 and avg > P - 14:
             return shade(TOP, normal)
         return shade(BANDS[int(avg / 8) % len(BANDS)], normal)
-    terrain('Canyon', HALF, 8.0, height, color)
+    terrain_mouths('Canyon',HALF,8.,height,color,[
+        {'axis':'x','at':80.,'out':-1,'span':(-40.,-8.),
+         'hole':[(-28.,3.),(-20.,3.),(-20.,9.),(-28.,9.)],
+         'rock':hexcolor('#a85a43')}])
+    # Reuse the terrain's doorway wall from both sides instead of
+    # layering a second facade over the same plane.
+    cliff = bpy.data.objects['Canyon'].data
+    for face in cliff.polygons:
+        if all(abs(cliff.vertices[v].co.x-80)<1e-5 for v in face.vertices):
+            face.material_index = 1
+    secret = Builder('Survey cave')
+    cave = Cells()
+    wall, ceiling, floor_color = hexcolor('#805441'),hexcolor('#a76d4d'),hexcolor('#776854')
+    def room(i0,j0,i1,j1,top=17.,bottom=3.):
+        cave.add(i0,j0,i1,j1,top,wall,ceiling,floor_color,z0=bottom)
+    room(0,17,5,20,14.)
+    room(6,18,12,19,14.)
+    room(13,14,20,21)
+    room(5,21,6,26,14.)
+    room(7,25,15,26,14.)
+    room(16,22,17,26)
+    room(12,0,23,5,24.,12.)
+    # A loop round the survey gallery, then stairs to a dry upper chamber.
+    for i,j in ((16,17),(17,17),(16,18),(17,18)):
+        cave.remove(i,j,i,j)
+    cave.stairs(16,13,0,-1,8,3.,12.,2,10.,wall,ceiling)
+    for j in range(17,21):
+        cave.open(0,j,-1,0)
+    cave.light(hexcolor('#b9d4c5'),5)
+    cave.build(secret,80.,-100.)
+    secret.box(136,-40,142,-37,3,4.5,hexcolor('#6f5339'))
+    # Survey markers lead through the loop to the reward chamber.
+    for x,y,z in ((98,-24,5),(116,-24,5),(146,-36,5),(148,-62,10),(156,-88,14)):
+        secret.box(x-.2,y-.2,x+.2,y+.2,z,z+.8,Lit(hexcolor('#b4d7c2')))
+    prism(secret,166.,-88.,1.8,12.,17.,Lit(hexcolor('#87dccf')),sides=5,tip=3.)
+    secret.box(79.2,-31,79.6,-30.6,0,14,hexcolor('#d8c9a5'))
+    for z in (4.,8.,12.):
+        secret.box(78.8,-31.1,79.7,-30.5,z,z+0.2,Lit(hexcolor('#e9cf6f')))
+    secret.box(134,-99,142,-96,12,13.4,hexcolor('#5b655f'))
+    beam(secret,(138,-100,17),(138,-96.8,17),.35,hexcolor('#69766b'))
+    for x in (134.,142.):
+        beam(secret,(x,-99,13),(x,-99,21),.24,hexcolor('#69766b'))
+    secret.finish()
+    machine=Builder('Ancient pump')
+    for k in range(8):
+        a,b=math.tau*k/8,math.tau*(k+1)/8
+        ring=[(138+r*math.cos(t),-98.,17+r*math.sin(t))
+              for r,t in ((2.8,a),(2.8,b),(3.5,b),(3.5,a))]
+        machine.face(ring,hexcolor('#788d76'),(0,-1,0),flat=True,two=True)
+        beam(machine,(138,-98,17),(138+2.8*math.cos(a),-98,17+2.8*math.sin(a)),.18,Lit(hexcolor('#86bbaa')))
+    mover(machine,'ancient pump',(138,-98,17),'spin',37.,axis='y')
     rocks = Builder('Rocks')
     def point_on(way, t):
         lengths = [math.dist(a, b2) for a, b2 in zip(way, way[1:])]
@@ -3893,6 +4305,10 @@ def journey_canyon():
         x += random.uniform(-12, 12)
         y += random.uniform(-12, 12)
         prism(rocks, x, y, random.uniform(1.5, 3.0), 0.0, random.uniform(1.0, 3.0), hexcolor('#6f5a4a'), sides=5)
+    for t in (.12,.34,.57,.76):
+        (x,y),heading=point_on(MAIN,t)
+        prism(rocks,x+9,y,4.,0.,2.4,hexcolor('#aa936b'),sides=6)
+        rocks.oriented_box((x+9,y),heading,(4.,.5),2.4,2.9,hexcolor('#79624b'))
     # The dam across the east channel; its spillway behind a sluice gate.
     (dx, DY), heading = point_on(EAST, 0.45)
     DH = 50.0
@@ -3903,20 +4319,57 @@ def journey_canyon():
     rocks.finish()
     gate = Builder('gate')
     gate.box(dx - 7, DY - 4.8, dx + 7, DY - 4.2, 0.0, 14.0, hexcolor('#5f6a72'))
-    mover(gate, 'gate', (dx, DY - 4.5, 0.0), 'slide', 12.0)
+    mover(gate, 'gate', (dx, DY - 4.5, 0.0), 'slide', 60.0)
     mover_path('gate', [(dx, DY - 4.5, 13.0)])
     collider('gate', 1, (dx, DY - 4.5, 7.0), (7.0, 0.4, 7.0))
+    control=Builder('Dam control deck')
+    control.box(dx-40,DY-2,dx+40,DY+2,DH,DH+.5,hexcolor('#687f85'))
+    for x in (dx-12,dx+12):
+        control.box(x-1.8,DY-6.4,x+1.8,DY-6.25,0,15,hexcolor('#3c505b'))
+        control.box(x-1.8,DY-6.4,x+1.8,DY-6.25,16,41,hexcolor('#3c505b'))
+    control.finish()
+    signal=Builder('sluice signal')
+    for x in (dx-12,dx+12):
+        for lo,hi,color in ((1,14,'#64d291'),(14,27,'#f6b344')):
+            signal.face([(x-1.5,DY-6.2,lo),(x+1.5,DY-6.2,lo),
+                         (x+1.5,DY-6.2,hi),(x-1.5,DY-6.2,hi)],
+                        Lit(hexcolor(color)),(0,-1,0),flat=True)
+    mover(signal,'sluice signal',(dx,DY-6.2,0),'slide',60.)
+    mover_path('sluice signal',[(dx,DY-6.2,13.)])
+    beacon=Builder('dam beacon')
+    octahedron(beacon,1.2,Lit(hexcolor('#f6b344')))
+    for vertex in beacon.bm.verts:
+        vertex.co += Vector((dx,DY,DH+4))
+    mover(beacon,'dam beacon',(dx,DY,DH+4),'spin',6.)
+    # One continuous water datum floods every low channel and the cave.
+    # Terrain hides the surface under the banks, avoiding seams between pools.
+    # The six-second lag remains shared with the sluice's fill/drain cycle.
+    basin = Builder('reservoir')
+    extent = HALF+50
+    basin.box(-extent,-extent,extent,extent,-100.,1.,Lit(hexcolor('#3d7ea6')),bottom=True)
+    for face in basin.bm.faces:
+        face.material_index = 1
+    collider('reservoir',1,(0.,0.,-49.5),(extent,extent,50.5))
+    water = mover(basin,'reservoir',(0,0,0),'slide',60.,phase=0.4)
+    water['water'] = '#3d7ea6'
+    mover_path('reservoir',[(0.,0.,10.)])
+    foam=Builder('sluice foam')
+    for offset in (-4.,0.,4.):
+        foam.flat(dx+offset-1.1,DY+4.5,dx+offset+1.1,DY+8.5,1.06,Lit(hexcolor('#bad8dd')))
+    mover(foam,'sluice foam',(dx,DY,0.),'slide',60.,phase=.4)
+    mover_path('sluice foam',[(dx,DY,10.)])
+
     # The grotto's waterfall, with the way in behind it.
     falls = Builder('Waterfall')
     sheet(falls, (-27.0, -235.0), (-13.0, -235.0), 0.0, P, WATERFALL)
     still(falls, 'waterfall')
-    fog('grotto canyon', (-20.0, -252.0, 15.0), (10.0, 14.0, 15.0), WATER_FOG)
-    fog_portal('grotto canyon', (-20.0, -252.0, 8.0), math.pi / 2, 9.0, 7.0)
+    fog('grotto canyon', (-20.0, -252.0, 18.0), (10.0, 1.2, 7.0), WATER_FOG)
+    fog_portal('grotto canyon', (-20.0, -252.0, 18.0), math.pi / 2, 9.0, 6.0)
     # The edge of the world: spray where the river runs off.
     spray = Builder('Spray')
     sheet(spray, (-70.0, 254.0), (70.0, 254.0), 0.0, 75.0, SPRAY_SHEET)
     still(spray, 'spray')
-    fog('falls canyon', (0.0, 266.0, 35.0), (72.0, 12.0, 35.0), SPRAY)
+    fog('falls canyon', (0.0, 266.0, 22.0), (44.0, 1.5, 22.0), SPRAY)
     fog_portal('falls canyon', (0.0, 266.0, 22.0), math.pi / 2, 40.0, 20.0)
     # A courier glider down the canyon and back, eagles, a raft.
     glider = Builder('glider')
@@ -3935,6 +4388,14 @@ def journey_canyon():
     raft.box(-1.4, -2.4, 1.4, 2.4, 0.05, 0.45, hexcolor('#8a6a45'))
     mover(raft, 'raft', (0.0, 0.0, 0.0), 'path', 130.0)
     mover_path('raft', [(x + 5, y, 0.0) for x, y in MAIN[1:-1]] + [(x - 5, y, 0.0) for x, y in reversed(MAIN[1:-1])])
+    journey_sprint('River run',[
+        ('journey_canyon',(-12.,-180.,18.),math.pi/2,6.,4.),
+        ('journey_canyon',(-38.,-12.,16.),math.pi/2,6.,4.),
+        ('journey_canyon',(40.,160.,18.),math.pi/2,6.,4.),
+        ('journey_canyon','falls canyon','forward',40.,20.),
+        ('journey_falls',(0.,-10.,150.),'down',7.,7.),
+        ('journey_falls',(0.,0.,34.),'down',7.,7.),
+    ])
     spawn(-12.0, -200.0, 0.0, math.pi / 2)
     orbit(10.0, -60.0, 40.0, 40.0)
 
@@ -3951,11 +4412,16 @@ def journey_falls():
     def color(avg, normal):
         return shade(ROCKS[int(avg / 25) % 3], normal)
     terrain('Pit', HALF, 13.0, height, color)
-    fog('falls canyon', (0.0, -55.0, 214.0), (44.0, 12.0, 22.0), SPRAY)
+    fog('falls canyon', (0.0, -55.0, 214.0), (44.0, 1.5, 22.0), SPRAY)
     fog_portal('falls canyon', (0.0, -55.0, 214.0), math.pi / 2, 40.0, 20.0)
     water = Builder('Falling water')
-    sheet(water, (-14.0, 74.0), (14.0, 74.0), 0.0, 228.0, WATERFALL)
+    sheet(water, (-14.,-70.),(14.,-70.),130.,228.,WATERFALL)
+    sheet(water, (-26.,-52.),(-8.,-52.),65.,145.,WATERFALL)
+    sheet(water, (8.,-32.),(22.,-32.),1.,80.,WATERFALL)
     still(water, 'falling water')
+    pool = Builder('Plunge pool')
+    pool.disc(0.,0.,24.,0.3,hexcolor('#609daa'),sides=16)
+    pool.finish()
     spires = Builder('Spires')
     for k in range(11):
         a = 2 * math.pi * k / 11 + 0.4
@@ -3991,7 +4457,7 @@ def journey_falls():
         ring.oriented_box((x, y), a + math.pi / 2, (8.0, 3.0), 108.0, 118.0, random.choice(ROCKS))
         collider('ring', k + 1, (x, y, 113.0), (8.0, 3.0, 5.0), a + math.pi / 2)
     mover(ring, 'ring', (0.0, 0.0, 113.0), 'spin', 24.0)
-    fog('falls skylands', (0.0, 0.0, 14.0), (26.0, 26.0, 12.0), SPRAY)
+    fog('falls skylands', (0.0, 0.0, 10.0), (22.0, 22.0, 1.5), SPRAY)
     fog_portal('falls skylands', (0.0, 0.0, 10.0), 0.0, 20.0, 20.0, dive=True)
     spawn(0.0, -45.0, 0.0, math.pi / 2)
     orbit(0.0, 0.0, 150.0, 50.0)
@@ -4096,14 +4562,34 @@ def journey_skylands():
     big = Builder('Big falls')
     sheet(big, (-8.0, -187.0), (8.0, -187.0), 30.0, 140.0, WATERFALL)
     still(big, 'big falls')
-    fog('falls skylands', (0.0, -200.0, 82.0), (22.0, 22.0, 18.0), SPRAY)
+    fog('falls skylands', (0.0, -200.0, 82.0), (22.0, 22.0, 1.5), SPRAY)
     fog_portal('falls skylands', (0.0, -200.0, 82.0), 0.0, 20.0, 20.0, dive=True)
     # The smoke column: down it to the volcano.
     smoke = Builder('Smoke column')
-    prism(smoke, 190.0, 110.0, 13.0, 0.0, 140.0, hexcolor('#3a3637'), sides=8)
+    smoke_column(smoke, 190.0, 110.0, 18.0, 0.0, 140.0)
     still(smoke, 'smoke column')
-    fog('smoke skylands', (190.0, 110.0, 70.0), (14.0, 14.0, 66.0), SMOKE)
+    fog('smoke skylands', (190.0, 110.0, 60.0), (14.0, 14.0, 1.5), SMOKE)
     fog_portal('smoke skylands', (190.0, 110.0, 60.0), 0.0, 12.0, 12.0, dive=True)
+    journey_sprint('Ash dive',[
+        ('journey_skylands',(160.,110.,90.),0.,5.,5.),
+        ('journey_skylands','smoke skylands','down',12.,12.),
+        ('journey_smoke',(0.,0.,120.),'down',5.,5.),
+        ('journey_smoke',(0.,0.,30.),'down',5.,5.),
+        ('journey_smoke',(45.,0.,10.),0.,4.,3.),
+        ('journey_smoke','smoke volcano','up',6.,6.),
+        ('journey_volcano',(0.,0.,78.),'up',5.,5.),
+        ('journey_volcano',(36.,0.,78.),0.,5.,5.),
+    ])
+    # A broken stone halo makes the smoke descent recognizable from afar.
+    halo=Builder('Smoke halo')
+    for k in range(8):
+        a,b=math.tau*k/8,math.tau*(k+.85)/8
+        halo.face([(190+23*math.cos(a),110+23*math.sin(a),106),
+                   (190+23*math.cos(b),110+23*math.sin(b),106),
+                   (190+26*math.cos(b),110+26*math.sin(b),106),
+                   (190+26*math.cos(a),110+26*math.sin(a),106)],
+                  hexcolor('#877864'),(0,0,1),flat=True,two=True)
+    halo.finish()
     # The airship, balloons, a windmill, a drifting rock, birds.
     ship = Builder('airship')
     blimp_mesh(ship, hexcolor('#a37a4a'), hexcolor('#5b3a21'))
@@ -4152,10 +4638,12 @@ def journey_smoke():
     rock = cave_rock((0.33, 0.27, 0.26))
     def space(x, y):
         h = max(
-            column_at(x, y, 0, 0, 16, 228),
+            column_at(x, y, 0, 0, 32, 228),
             passage_at(x, y, [(0, 0), (30, 0)], 14.0, 24.0),
             dome_at(x, y, 45, 0, 40, 32, 30),
-            passage_at(x, y, [(70, 0), (92, 0)], 10.0, 14.0),
+            passage_at(x, y, [(70, 0), (88, 0)], 12.0, 16.0),
+            column_at(x, y, 88, 0, 12, 60),
+            passage_at(x, y, [(0, 0), (-28, 34), (22, -42), (45, 0)], 9.0, 18.0),
             column_at(x, y, -28, 34, 7, 180),
             column_at(x, y, 22, -42, 6, 160),
         )
@@ -4166,9 +4654,10 @@ def journey_smoke():
     outcrops = Builder('Outcrops')
     for k, z in enumerate((40, 70, 100, 130, 160, 190)):
         a = 2.4 * k
-        outcrops.oriented_box((10 * math.cos(a), 10 * math.sin(a)), a, (5.0, 3.0), z, z + 4, hexcolor('#4a3530'))
+        radius = 32 - 11.2 * (z / 228) ** 2 - 3
+        outcrops.oriented_box((radius * math.cos(a), radius * math.sin(a)), a, (5.0, 3.0), z, z + 4, hexcolor('#4a3530'))
     outcrops.finish()
-    fog('smoke skylands', (0.0, 0.0, 214.0), (13.0, 13.0, 12.0), SMOKE)
+    fog('smoke skylands', (0.0, 0.0, 214.0), (14.0, 14.0, 1.5), SMOKE)
     fog_portal('smoke skylands', (0.0, 0.0, 214.0), 0.0, 12.0, 12.0, dive=True)
     for k, (px, py) in enumerate(((35.0, -12.0), (48.0, 10.0), (60.0, -6.0))):
         p = Builder(f'piston {k}')
@@ -4176,8 +4665,27 @@ def journey_smoke():
         mover(p, f'piston {k}', (px, py, 0.0), 'slide', 6.0, phase=k / 3)
         mover_path(f'piston {k}', [(px, py, 24.0)])
         collider(f'piston {k}', 1, (px, py, -11.5), (3.0, 3.0, 12.5))
-    fog('smoke volcano', (88.0, 0.0, 8.0), (8.0, 9.0, 7.0), SMOKE)
-    fog_portal('smoke volcano', (88.0, 0.0, 7.0), 0.0, 8.0, 6.0)
+    fog('smoke volcano', (88.0, 0.0, 26.0), (7.0, 7.0, 1.5), SMOKE)
+    fog_portal('smoke volcano', (88.0, 0.0, 26.0), 0.0, 6.0, 6.0, dive=True)
+    # A warm spiral marks the descent without becoming a collision trap.
+    for k, z in enumerate((48, 78, 108, 138, 168, 198)):
+        ember = Builder(f'vent ember {k}')
+        octahedron(ember, 0.7, hexcolor('#ffb347'))
+        a = 2.4 * k + math.pi
+        x, y = 8 * math.cos(a), 8 * math.sin(a)
+        mover(ember, f'vent ember {k}', (x, y, z), 'slide', 5.0 + k, phase=k / 6)
+        mover_path(f'vent ember {k}', [(x, y, z + 5)])
+    stage_track('Chimney run', [
+        (40.0, 0.0, 10.0, math.pi, 4.0, 3.0),
+        (14.0, 0.0, 10.0, math.pi, 4.0, 3.0),
+        (0.0, 0.0, 60.0, 'up', 5.0, 5.0),
+        (0.0, 0.0, 150.0, 'up', 5.0, 5.0, [(0, 0, 190), (0, 0, 150)]),
+        (0.0, 0.0, 105.0, 'down', 5.0, 5.0),
+        (0.0, 0.0, 30.0, 'down', 5.0, 5.0),
+        (-20.0, 24.0, 8.0, 2.25, 3.0, 2.5, [(-28, 34, 8), (-3, -4, 8)]),
+        (16.0, -32.0, 8.0, -0.95, 3.0, 2.5, [(22, -42, 8), (45, 0, 10), (54, 0, 10)]),
+        (48.0, 0.0, 10.0, math.pi, 4.0, 3.0),
+    ], hexcolor('#ffb347'))
     spawn(40.0, 18.0, 0.0, 0.0)
     orbit(40.0, 0.0, 15.0, 10.0)
 
@@ -4226,13 +4734,20 @@ def journey_volcano():
     # The central cone, its vent smoking; you arrive in the smoke.
     CONE = 44.0
     ring = [(26 * math.cos(a), 26 * math.sin(a)) for a in (2 * math.pi * k / 10 for k in range(10))]
-    top = [(9 * math.cos(a), 9 * math.sin(a)) for a in (2 * math.pi * k / 10 for k in range(10))]
+    top = [(14 * math.cos(a), 14 * math.sin(a)) for a in (2 * math.pi * k / 10 for k in range(10))]
     for k in range(10):
         (ax, ay), (bx, by) = ring[k], ring[(k + 1) % 10]
         (cx, cy), (dx, dy) = top[k], top[(k + 1) % 10]
         rocks.face([(ax, ay, 0), (bx, by, 0), (dx, dy, CONE), (cx, cy, CONE)], random.choice(BASALT),
                    ((ax + bx) / 2, (ay + by) / 2, 6.0))
-    rocks.face([(x, y, CONE) for x, y in top], hexcolor('#ff7a2a'), (0, 0, 1), flat=True)
+    inner = [(11 * math.cos(2 * math.pi * k / 10), 11 * math.sin(2 * math.pi * k / 10)) for k in range(10)]
+    for k in range(10):
+        j = (k + 1) % 10
+        rocks.face([(*top[k], CONE), (*top[j], CONE), (*inner[j], CONE), (*inner[k], CONE)], hexcolor('#ff7a2a'), (0, 0, 1), flat=True)
+        rocks.face([(*inner[k], CONE), (*inner[j], CONE), (*inner[j], CONE - 12), (*inner[k], CONE - 12)], BASALT[1], (-inner[k][0], -inner[k][1], 0))
+    for k in range(4):
+        a=math.tau*k/4+.4
+        prism(rocks,18*math.cos(a),18*math.sin(a),2.5,CONE-8,CONE+24,BASALT[1],sides=5,tip=5.)
     # A spiral of basalt platforms up round the cone.
     for k in range(9):
         a = 0.8 * k + 0.6
@@ -4259,10 +4774,10 @@ def journey_volcano():
         sheet(falls, (x - tx, y - ty), (x + tx, y + ty), 0.0, 60.0, LAVA_FALL)
     still(falls, 'lava falls')
     smoke = Builder('Vent smoke')
-    prism(smoke, 0.0, 0.0, 8.0, CONE, CONE + 70.0, hexcolor('#3a3637'), sides=8)
+    smoke_column(smoke, 0.0, 0.0, 11.0, CONE, CONE + 70.0)
     still(smoke, 'vent smoke')
-    fog('smoke volcano', (0.0, 0.0, CONE + 10.0), (9.0, 9.5, 8.0), SMOKE)
-    fog_portal('smoke volcano', (0.0, 0.0, CONE + 9.0), 0.0, 8.0, 6.0)
+    fog('smoke volcano', (0.0, 0.0, CONE + 9.0), (7.0, 7.0, 1.5), SMOKE)
+    fog_portal('smoke volcano', (0.0, 0.0, CONE + 9.0), 0.0, 6.0, 6.0, dive=True)
     bridge = Builder('bridge')
     bridge.oriented_box((0.0, -70.0), 0.0, (30.0, 3.0), 16.0, 20.0, BASALT[1])
     mover(bridge, 'bridge', (0.0, -70.0, 18.0), 'spin', 30.0)
@@ -4314,6 +4829,8 @@ def journey_seam():
     maze.add(30, 39, 46, 40, L2 + 6.0, wall, top, z0=L2)
     maze.add(30, 41, 31, 46, L2 + 6.0, wall, top, z0=L2)
     maze.add(32, 45, 48, 46, L2 + 6.0, wall, top, z0=L2)
+    maze.add(25,46,37,47,L1+6,wall,top,z0=L1)
+    maze.add(36,39,37,45,L1+6,wall,top,z0=L1)
     maze.light(light, 5)
     cells.merge(maze)
     # Shafts.
@@ -4386,6 +4903,7 @@ def journey_mine():
     mine.add(22, 36, 29, 37, LC + 6.0, wall, top, z0=LC)
     mine.add(28, 38, 29, 41, LC + 6.0, wall, top, z0=LC)
     mine.add(22, 38, 23, 46, LC + 6.0, wall, top, z0=LC)
+    mine.add(24,44,29,45,LC+6,wall,top,z0=LC)
     # The shaft.
     mine.add(30, 40, 35, 45, 110.0, ROCKW, top)
     # Middle level: east galleries, the stope, a winze down.
@@ -4394,6 +4912,9 @@ def journey_mine():
     mine.add(44, 36, 45, 41, LB + 6.0, wall, top, z0=LB)
     mine.add(24, 42, 29, 43, LB + 6.0, wall, top, z0=LB)
     mine.add(24, 44, 25, 52, LB + 6.0, wall, top, z0=LB)
+    # A survey drift links the west gallery back to the stope.
+    mine.add(26,51,39,52,LB+6,wall,top,z0=LB)
+    mine.add(38,50,39,50,LB+6,wall,top,z0=LB)
     # Bottom level: the haulage, the vent loop.
     mine.add(22, 36, 51, 37, 6.0, wall, top)
     mine.add(31, 38, 32, 39, 6.0, wall, top)
@@ -4523,18 +5044,52 @@ def journey_freight():
     hall.light(hexcolor('#e8e0b0'), 7)
     cells.merge(hall)
     # A stair from the hall's north side up to the loading gallery.
-    cells.stairs(36, 55, 0, 1, 9, 0.0, UP - 2.0, 2, 7.0, hexcolor('#585c60'), STEEL_TOP)
+    cells.stairs(36, 55, 0, 1, 9, 0.0, UP, 2, 7.0, hexcolor('#585c60'), STEEL_TOP)
     tunnels = Builder('Hall')
     cells.build(tunnels, X0, Y0)
     tunnels.finish()
     stacks = Builder('Containers')
     COLORS = [hexcolor(c) for c in ('#b5432f', '#2f6db5', '#3d8f4a', '#c9a227', '#7a4fa0', '#8a8f96')]
-    for x in range(-48, 49, 16):
-        for y in range(-66, 67, 8):
-            if random.random() < 0.25 or (abs(y + 40) < 6 and x < -30) or (abs(y - 75) < 8 and x < -10):
+    # Five-by-five logical bays; carve a spanning tree then add loops.
+    # The center column is the unobstructed crane/haulage aisle. Adjacent
+    # bays have six-meter doorways, and remaining partitions are stacks.
+    rng = random.Random(391)
+    links,seen,visit = set(),{(2,0)},[(2,0)]
+    while visit:
+        i,j = visit[-1]
+        neighbors = [(a,b) for a,b in ((i-1,j),(i+1,j),(i,j-1),(i,j+1))
+                     if 0<=a<5 and 0<=b<5 and (a,b) not in seen]
+        if not neighbors:
+            visit.pop()
+            continue
+        nxt = rng.choice(neighbors)
+        links.add(frozenset(((i,j),nxt)))
+        seen.add(nxt)
+        visit.append(nxt)
+    for edge in (((0,1),(1,1)),((3,3),(4,3)),((1,2),(2,2)),((2,1),(3,1))):
+        links.add(frozenset(edge))
+    for j in range(4):
+        links.add(frozenset(((2,j),(2,j+1))))
+    def partition(center,yaw,half,door,color):
+        pieces = [(-half,-3),(3,half)] if door else [(-half,half)]
+        for lo,hi in pieces:
+            middle = (lo+hi)/2
+            cx = center[0]+math.cos(yaw)*middle
+            cy = center[1]+math.sin(yaw)*middle
+            # Stack heights distinguish the two wings; overflight is a
+            # harder alternative, while the doorway stays generous.
+            h = 9.0 if center[0]<0 else 7.8
+            stacks.oriented_box((cx,cy),yaw,((hi-lo)/2,1.25),0,h,color)
+    for i in range(4):
+        for j in range(5):
+            partition((-30+20*i,-48+24*j),math.pi/2,12,
+                      frozenset(((i,j),(i+1,j))) in links,COLORS[(i+2*j)%6])
+    for i in range(5):
+        for j in range(4):
+            if i==2:
                 continue
-            h = 2.6 * random.choice([2, 3, 3, 4])
-            stacks.box(x - 6, y - 1.25, x + 6, y + 1.25, 0.0, h, random.choice(COLORS))
+            partition((-40+20*i,-36+24*j),0.,10,
+                      frozenset(((i,j),(i,j+1))) in links,COLORS[(2*i+j)%6])
     stacks.finish()
     crane = Builder('crane')
     STEEL_Y = hexcolor('#d9a521')
@@ -4553,10 +5108,10 @@ def journey_freight():
     stage_track('Container sprint', [
         (-58.0, -60.0, 3.0, north, 2.6, 2.2),
         (0.0, 74.0, 3.0, east, 2.6, 2.2, [(4.0, 78.0, 3.5), (4.0, 86.0, 6.0)]),
-        (4.0, 96.0, 10.5, north, 3.0, 2.5, [(5.0, 108.0, 17.0), (8.0, 100.0, 21.0), (8.0, 64.0, 21.0)]),
+        (4.0, 96.0, 11.5, north, 3.0, 3.0, [(5.0, 108.0, 19.0), (8.0, 100.0, 21.0), (8.0, 64.0, 21.0)]),
         (40.0, 56.0, 21.0, east, 3.0, 2.2),
         (20.0, 48.0, 21.0, west, 3.0, 2.2, [(8.0, 60.0, 21.0), (8.0, 108.0, 21.0), (5.0, 113.0, 20.0)]),
-        (4.0, 106.0, 15.5, south, 3.0, 2.5, [(4.0, 88.0, 7.5), (4.0, 78.0, 3.5), (40.0, 72.0, 3.0)]),
+        (4.0, 106.0, 17.5, south, 3.0, 4.0, [(4.0, 88.0, 8.5), (4.0, 78.0, 3.5), (40.0, 72.0, 3.0)]),
         (58.0, 0.0, 3.0, south, 2.6, 2.2),
         (0.0, -74.0, 3.0, west, 2.6, 2.2),
     ])
@@ -4596,9 +5151,9 @@ def journey_lavatube():
         h = max(
             dome_at(x, y, *WEST, 32, 28, 24) * rough,
             dome_at(x, y, *MID, 44, 38, 34) * rough,
-            dome_at(x, y, *EAST, 32, 28, 24) * rough,
+            dome_at(x, y, *EAST, 36, 36, 30) * rough,
             dome_at(x, y, *NORTH, 34, 30, 26) * rough,
-            dome_at(x, y, *SOUTH, 24, 20, 16) * rough,
+            dome_at(x, y, *SOUTH, 34, 26, 24) * rough,
             passage_at(x, y, [(-82, -18), (-38, -6)], 13.0, 17.0) * rough,
             passage_at(x, y, [(40, 2), (82, 14)], 12.0, 13.0),
             passage_at(x, y, [(-6, -34), (-18, -92)], 11.0, 14.0) * rough,
@@ -4614,6 +5169,10 @@ def journey_lavatube():
                                   (150, 16, 8), (142, 15, 4), (138, 15, 4), (134, 15, 4), (130, 15, 4)], rock, seed=8)
     mouths += cave_link(tunnels, [(0, 30, 4), (0, 34, 4), (0, 38, 4), (6, 60, 14), (10, 78, 6), (10, 82, 4), (10, 86, 4), (10, 90, 4)],
                         rock, seed=9)
+    mouths += cave_link(tunnels, [(0,-112,4),(4,-112,4),(8,-112,4),
+                                  (36,-114,14),(70,-90,22),(96,-48,16),
+                                  (110,-12,4),(110,-8,4),(110,-4,4),(110,0,4)],
+                        rock, seed=10)
     tunnels.finish()
     cave_shell('Lava tube', HALF, 5.0, space, lambda x, y: 0.0, rock, mouths, floors=False)
     rocks = Builder('Basalt')
@@ -4660,10 +5219,28 @@ def journey_lavatube():
     orbit(0.0, 0.0, 14.0, 20.0)
 
 
+# Every Journey stage has a local race as well as expedition checkpoints.
+# These use clear corridors or open air, keeping mandatory gates away from
+# the moving reservoir and narrow decorative gaps.
+def journey_local_course():
+    routes = {
+        'journey_city': ('Avenue loop', [(0.,30.,10.,math.pi/2,4.,3.),(0.,48.,10.,math.pi/2,4.,3.,[(0.,51.,10.)]),(-30.,51.,10.,math.pi,4.,3.,[(-57.,51.,10.)]),(-57.,0.,10.,-math.pi/2,4.,3.,[(-57.,-27.,10.)]),(-30.,-27.,10.,0.,4.,3.,[(0.,-27.,10.)]),(0.,0.,10.,math.pi/2,4.,3.)]),
+        'journey_city_night': ('Neon loop', [(0.,30.,16.,math.pi/2,4.,3.),(0.,90.,16.,0.,4.,3.),(57.,51.,16.,-math.pi/2,4.,3.),(57.,-27.,16.,math.pi,4.,3.),(0.,-27.,16.,math.pi/2,4.,3.)]),
+        'journey_caves': ('Crystal circuit', [(0.,-100.,3.25,math.pi/2,2.5,2.,[(5.,-86.,4.),(1.,-72.,4.),(0.,-52.,6.),(0.,-32.,10.)]),(-10.,-20.,10.,math.pi/2,2.5,2.),(-12.,10.,12.,math.pi/2,2.5,2.),(4.,34.,14.,math.pi/2,2.5,2.),(20.,55.,22.,math.pi,3.,2.),(-6.,36.,14.,-math.pi/2,2.5,2.),(-22.,10.,12.,-math.pi/2,2.5,2.),(-20.,-20.,10.,0.,2.5,2.)]),
+        'journey_canyon': ('Reservoir circuit', [(-12.,-180.,18.,math.pi/2,6.,4.),(-38.,-12.,24.,math.pi/2,6.,4.),(40.,160.,26.,0.,6.,4.),(48.,152.,26.,-math.pi/2,6.,4.),(-28.,-16.,24.,-math.pi/2,6.,4.),(-4.,-180.,18.,math.pi,6.,4.)]),
+        'journey_falls': ('Spray spiral', [(0.,-10.,150.,'down',6.,6.),(0.,0.,90.,'down',6.,6.),(0.,0.,34.,0.,5.,5.),(12.,0.,40.,'up',5.,5.),(12.,0.,110.,'up',5.,5.),(12.,-10.,170.,math.pi,5.,5.)]),
+        'journey_skylands': ('Cloud circuit', [(15.,-150.,160.,math.pi,7.,5.),(-130.,-50.,100.,math.pi/2,7.,5.),(-100.,120.,150.,math.pi/2,7.,5.),(60.,200.,180.,0.,7.,5.),(130.,120.,90.,-math.pi/2,7.,5.),(120.,-70.,115.,-math.pi/2,7.,5.)]),
+        'journey_volcano': ('Crater circuit', [(36.,0.,80.,math.pi/2,5.,4.),(0.,60.,80.,math.pi,5.,4.),(-60.,0.,80.,-math.pi/2,5.,4.),(0.,-60.,80.,0.,5.,4.)]),
+    }
+    if kind in routes:
+        title, stops = routes[kind]
+        stage_track(title, stops)
+
 {'town': town, 'mountains': mountains, 'canyon': canyon, 'archipelago': archipelago, 'skylands': skylands, 'garage': garage, 'citytracks': citytracks,
  'journey_city': journey_city, 'journey_city_night': lambda: journey_city(at_night=True), 'journey_subway': journey_subway, 'journey_caves': journey_caves,
  'journey_grotto': journey_grotto, 'journey_canyon': journey_canyon, 'journey_falls': journey_falls,
  'journey_skylands': journey_skylands, 'journey_smoke': journey_smoke, 'journey_volcano': journey_volcano,
  'journey_seam': journey_seam, 'journey_mine': journey_mine, 'journey_freight': journey_freight,
  'journey_lavatube': journey_lavatube}[kind]()
+journey_local_course()
 finish_file()

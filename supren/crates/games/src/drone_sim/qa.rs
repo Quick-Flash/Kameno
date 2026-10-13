@@ -24,7 +24,9 @@ const STEP: f32 = 3.0;
 fn clear(world: &World, from: [f32; 3], to: [f32; 3]) -> bool {
     let mut moved = to;
     collide::resolve(world, from, &mut moved, &mut [0.0; 3]);
-    moved == to
+    // Chunk-relative subtraction/addition can change an arbitrary path
+    // sample by a few ulps even when no surface touched it.
+    (0..3).all(|axis| (moved[axis] - to[axis]).abs() < 1e-4)
 }
 
 struct Grid {
@@ -65,7 +67,8 @@ impl Grid {
 fn reach(world: &World) -> (Grid, Vec<[usize; 3]>) {
     let grid = Grid::new(world);
     let mut seen = vec![false; grid.size.iter().product()];
-    let mut parent: std::collections::HashMap<[usize; 3], [usize; 3]> = std::collections::HashMap::new();
+    let mut parent: std::collections::HashMap<[usize; 3], [usize; 3]> =
+        std::collections::HashMap::new();
     let spawn = Drone::spawn(world).position;
     let mut start = grid.nearest([spawn[0], spawn[1] + 1.0, spawn[2]]);
     while grid.point(start)[1] < spawn[1] + 1.0 {
@@ -111,19 +114,86 @@ fn reach(world: &World) -> (Grid, Vec<[usize; 3]>) {
 }
 
 /// Sky pixels in a view from `position` along `forward`.
-fn sky_seen(world: &World, scratch: &mut Scratch, rows: &mut [[[u8; 2]; WIDTH]], position: [f32; 3], forward: [f32; 3]) -> usize {
+fn sky_seen(
+    world: &World,
+    scratch: &mut Scratch,
+    rows: &mut [[[u8; 2]; WIDTH]],
+    position: [f32; 3],
+    forward: [f32; 3],
+) -> usize {
     let norm = |a: [f32; 3]| {
         let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
         a.map(|v| v / l)
     };
-    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    let helper = if forward[1].abs() > 0.9 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let helper = if forward[1].abs() > 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     let right = norm(cross(forward, helper));
     let up = cross(right, forward);
-    scratch.prepare(Camera { position, basis: [right, up, forward], focal: 120.0 }, world, 0.0, None);
+    scratch.prepare(
+        Camera {
+            position,
+            basis: [right, up, forward],
+            focal: 120.0,
+        },
+        world,
+        0.0,
+        None,
+    );
     scratch.draw(rows, 0);
     let sky = SKY_COLOR.to_be_bytes();
     rows.iter().flatten().filter(|&&pixel| pixel == sky).count()
+}
+
+#[test]
+fn journey_race_starts_and_vertical_vent_are_clear() {
+    let caves = worlds::find("JOURNEY CAVES").unwrap();
+    for track in caves.tracks {
+        let start = Drone::race_start(caves, track).position;
+        assert!(
+            clear(caves, start, start),
+            "{} starts in scenery",
+            track.name
+        );
+        let gate = &track.gates[0];
+        let approach = [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis]);
+        assert!(clear(caves, [start[0], gate.center[1], start[2]], approach));
+    }
+    for (name, other) in [
+        ("JOURNEY SMOKE", "JOURNEY VOLCANO"),
+        ("JOURNEY VOLCANO", "JOURNEY SMOKE"),
+        ("JOURNEY SMOKE", "JOURNEY SKYLANDS"),
+        ("JOURNEY SKYLANDS", "JOURNEY SMOKE"),
+    ] {
+        let world = worlds::find(name).unwrap();
+        let gate = &world
+            .portals
+            .iter()
+            .find(|portal| portal.to.name == other)
+            .unwrap()
+            .opening;
+        assert_eq!(gate.through[1].abs(), 1.0);
+        for across in [-1., 0., 1.] {
+            for up in [-1., 0., 1.] {
+                let center = [0, 1, 2].map(|axis| {
+                    gate.center[axis] + gate.across[axis] * across + gate.up[axis] * up
+                });
+                let from = [0, 1, 2].map(|axis| center[axis] - gate.through[axis] * 4.);
+                let to = [0, 1, 2].map(|axis| center[axis] + gate.through[axis] * 4.);
+                assert!(clear(world, from, to), "{name} vent blocks descent");
+                assert!(clear(world, to, from), "{name} vent blocks ascent");
+            }
+        }
+    }
 }
 
 #[test]
@@ -147,15 +217,29 @@ fn journey_qa() {
         let mut problems = 0;
         for track in world.tracks {
             for (n, gate) in track.gates.iter().enumerate() {
-                if !near(gate.center) {
-                    println!("  {}: {} gate {} at {:?} unreachable", world.name, track.name, n + 1, gate.center);
+                if track
+                    .gate_worlds
+                    .get(n)
+                    .is_none_or(|owner| core::ptr::eq(*owner, *world))
+                    && !near(gate.center)
+                {
+                    println!(
+                        "  {}: {} gate {} at {:?} unreachable",
+                        world.name,
+                        track.name,
+                        n + 1,
+                        gate.center
+                    );
                     problems += 1;
                 }
             }
         }
         for portal in world.portals {
             if !near(portal.opening.center) {
-                println!("  {}: portal to {} at {:?} unreachable", world.name, portal.to.name, portal.opening.center);
+                println!(
+                    "  {}: portal to {} at {:?} unreachable",
+                    world.name, portal.to.name, portal.opening.center
+                );
                 problems += 1;
             }
         }
@@ -186,30 +270,62 @@ fn journey_qa() {
             }
         }
         if world.enclosed {
-            let stride = (reached.len() / std::env::var("JOURNEY_VIEWS").ok().and_then(|v| v.parse().ok()).unwrap_or(120)).max(1);
+            let stride = (reached.len()
+                / std::env::var("JOURNEY_VIEWS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(120))
+            .max(1);
             for &node in reached.iter().step_by(stride) {
                 let p = grid.point(node);
                 if world.fogs.iter().any(|fog| fog.contains(p)) {
                     continue;
                 }
                 // Right against a surface the near plane cuts it open.
-                let crowded = [[1.5, 0.0, 0.0], [-1.5, 0.0, 0.0], [0.0, 1.5, 0.0], [0.0, -1.5, 0.0], [0.0, 0.0, 1.5], [0.0, 0.0, -1.5]]
-                    .iter()
-                    .any(|d| !clear(world, p, [p[0] + d[0], p[1] + d[1], p[2] + d[2]]));
+                let crowded = [
+                    [1.5, 0.0, 0.0],
+                    [-1.5, 0.0, 0.0],
+                    [0.0, 1.5, 0.0],
+                    [0.0, -1.5, 0.0],
+                    [0.0, 0.0, 1.5],
+                    [0.0, 0.0, -1.5],
+                ]
+                .iter()
+                .any(|d| !clear(world, p, [p[0] + d[0], p[1] + d[1], p[2] + d[2]]));
                 if crowded {
                     continue;
                 }
-                for forward in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]] {
+                for forward in [
+                    [1.0, 0.0, 0.0],
+                    [-1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [0.0, 0.0, -1.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0],
+                ] {
                     let sky = sky_seen(world, &mut scratch, &mut rows, p, forward);
-                    if sky > std::env::var("JOURNEY_SKY").ok().and_then(|v| v.parse().ok()).unwrap_or(1500) {
-                        println!("  {}: {sky} sky pixels from {p:?} looking {forward:?}", world.name);
+                    if sky
+                        > std::env::var("JOURNEY_SKY")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1500)
+                    {
+                        println!(
+                            "  {}: {sky} sky pixels from {p:?} looking {forward:?}",
+                            world.name
+                        );
                         problems += 1;
                         break;
                     }
                 }
             }
         }
-        println!("{}: {} m3 reachable, {problems} problems", world.name, reached.len() as f32 * STEP * STEP * STEP);
+        println!(
+            "{}: {} m3 reachable, {problems} problems",
+            world.name,
+            reached.len() as f32 * STEP * STEP * STEP
+        );
+        assert_eq!(problems, 0, "{} has layout problems", world.name);
     }
 }
 
@@ -220,19 +336,35 @@ fn crossings(world: &World, a: [f32; 3], b: [f32; 3]) -> Vec<[[f32; 3]; 3]> {
     let size = world.size as i32;
     for gx in 0..size {
         for gy in 0..size {
-            let Some(chunk) = world.chunk(gx, gy) else { continue };
+            let Some(chunk) = world.chunk(gx, gy) else {
+                continue;
+            };
             let (x, z) = world.origin(gx, gy);
             for polygon in world.polygons.iter().skip(chunk.start).take(chunk.count) {
                 let corner = |k: usize| {
                     let v = world.vertices[chunk.vertex_start + usize::from(polygon.vertices[k])];
-                    [v[0] as f32 / UNITS[0] + x, v[1] as f32 / UNITS[1], v[2] as f32 / UNITS[2] + z]
+                    [
+                        v[0] as f32 / UNITS[0] + x,
+                        v[1] as f32 / UNITS[1],
+                        v[2] as f32 / UNITS[2] + z,
+                    ]
                 };
                 let quad = polygon.vertices[3] != polygon.vertices[2];
-                let tris: &[[usize; 3]] = if quad { &[[0, 1, 2], [0, 2, 3]] } else { &[[0, 1, 2]] };
+                let tris: &[[usize; 3]] = if quad {
+                    &[[0, 1, 2], [0, 2, 3]]
+                } else {
+                    &[[0, 1, 2]]
+                };
                 for t in tris {
                     let [p, q, r] = t.map(corner);
                     let sub = |u: [f32; 3], v: [f32; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
-                    let cross = |u: [f32; 3], v: [f32; 3]| [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                    let cross = |u: [f32; 3], v: [f32; 3]| {
+                        [
+                            u[1] * v[2] - u[2] * v[1],
+                            u[2] * v[0] - u[0] * v[2],
+                            u[0] * v[1] - u[1] * v[0],
+                        ]
+                    };
                     let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
                     let n = cross(sub(q, p), sub(r, p));
                     let (da, db) = (dot(sub(a, p), n), dot(sub(b, p), n));
@@ -242,7 +374,10 @@ fn crossings(world: &World, a: [f32; 3], b: [f32; 3]) -> Vec<[[f32; 3]; 3]> {
                     let t = da / (da - db);
                     let h = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
                     let slack = 1e-3 * dot(n, n).sqrt();
-                    let inside = [(p, q), (q, r), (r, p)].iter().all(|&(u, v)| dot(cross(sub(v, u), sub(h, u)), n) >= -slack * dot(sub(v, u), sub(v, u)).sqrt());
+                    let inside = [(p, q), (q, r), (r, p)].iter().all(|&(u, v)| {
+                        dot(cross(sub(v, u), sub(h, u)), n)
+                            >= -slack * dot(sub(v, u), sub(v, u)).sqrt()
+                    });
                     if inside {
                         hits.push([p, q, r]);
                     }
@@ -267,7 +402,13 @@ fn journey_trace_check() {
         .collect();
     for pair in path.windows(2) {
         let hits = crossings(world, pair[0], pair[1]);
-        println!("{:?} -> {:?}: clear {} crosses {:?}", pair[0], pair[1], clear(world, pair[0], pair[1]), hits);
+        println!(
+            "{:?} -> {:?}: clear {} crosses {:?}",
+            pair[0],
+            pair[1],
+            clear(world, pair[0], pair[1]),
+            hits
+        );
     }
 }
 
@@ -276,7 +417,10 @@ fn journey_trace_check() {
 #[ignore]
 fn journey_budget() {
     let only = std::env::var("JOURNEY_WORLD").ok();
-    for world in worlds::ALL.iter().filter(|w| w.name.starts_with("JOURNEY") && only.as_deref().is_none_or(|n| n == w.name)) {
+    for world in worlds::ALL
+        .iter()
+        .filter(|w| w.name.starts_with("JOURNEY") && only.as_deref().is_none_or(|n| n == w.name))
+    {
         let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
         let half = world.half() - 10.0;
         let (mut worst, mut at, mut dropped, mut spans) = (0, (0.0, 0.0, 0.0), 0, 0u32);
@@ -287,22 +431,620 @@ fn journey_budget() {
             let mut z = -half;
             while z <= half {
                 for y in [3.0f32, 12.0, 40.0, 100.0] {
-                    if y > world.ceiling { continue; }
+                    if y > world.ceiling {
+                        continue;
+                    }
                     for h in 0..8 {
                         let a = h as f32 * core::f32::consts::TAU / 8.0;
                         let (s, c) = (a.sin(), a.cos());
-                        let cam = Camera { position: [x, y, z], basis: [[c, 0.0, -s], [0.0, 1.0, 0.0], [-s, 0.0, -c]], focal: 120.0 };
+                        let cam = Camera {
+                            position: [x, y, z],
+                            basis: [[c, 0.0, -s], [0.0, 1.0, 0.0], [-s, 0.0, -c]],
+                            focal: 120.0,
+                        };
                         scratch.prepare(cam, world, 3.0, None);
                         dropped += scratch.stats.dropped;
-                        if scratch.polygon_count() > worst { worst = scratch.polygon_count(); at = (x, y, z); }
+                        if scratch.polygon_count() > worst {
+                            worst = scratch.polygon_count();
+                            at = (x, y, z);
+                        }
                         n += 1;
-                        if n % 7 == 0 { scratch.draw(&mut rows, 0); spans = spans.max(scratch.stats.spans); }
+                        if n % 7 == 0 {
+                            scratch.draw(&mut rows, 0);
+                            spans = spans.max(scratch.stats.spans);
+                        }
                     }
                 }
                 z += 10.0;
             }
             x += 10.0;
         }
-        std::println!("{} worst {worst} at {at:?} dropped {dropped} max spans {spans}", world.name);
+        std::println!(
+            "{} worst {worst} at {at:?} dropped {dropped} max spans {spans}",
+            world.name
+        );
     }
+}
+
+#[test]
+fn journey_sprint_checkpoints_are_reachable_in_their_assigned_worlds() {
+    let mut count = 0;
+    for home in worlds::ALL {
+        for track in home.tracks.iter().filter(|track| track.sprint) {
+            count += 1;
+            assert!(core::ptr::eq(track.gate_worlds[0], home));
+        }
+    }
+    assert_eq!(count, 4);
+    // Search each stage once, even when several courses or a hub detour
+    // contain multiple checkpoints in it.
+    for world in worlds::ALL
+        .iter()
+        .copied()
+        .filter(|world| world.name.starts_with("JOURNEY "))
+    {
+        let (grid, reached) = reach(world);
+        for home in worlds::ALL {
+            for track in home.tracks.iter().filter(|track| track.sprint) {
+                for (_, gate) in track
+                    .gate_worlds
+                    .iter()
+                    .zip(track.gates)
+                    .filter(|(owner, _)| core::ptr::eq(**owner, world))
+                {
+                    let from = [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis]);
+                    let to = [0, 1, 2].map(|axis| gate.center[axis] + gate.through[axis]);
+                    assert!(
+                        clear(world, from, to),
+                        "{} {} checkpoint is blocked at {:?}",
+                        world.name,
+                        track.name,
+                        gate.center
+                    );
+                    assert!(
+                        reached.iter().any(|&node| {
+                            let point = grid.point(node);
+                            (0..3).all(|axis| (point[axis] - gate.center[axis]).abs() < STEP * 1.5)
+                        }),
+                        "{} checkpoint in {} is unreachable",
+                        track.name,
+                        world.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rising_water_lifts_low_drones_everywhere_in_the_playable_map() {
+    let world = worlds::find("JOURNEY CANYON").unwrap();
+    let water = world
+        .movers
+        .iter()
+        .find(|mover| mover.water.is_some())
+        .unwrap();
+    for clock in 0..60 {
+        for x in [-279., -12., 0., 279.] {
+            for z in [-279., 180., 0., 279.] {
+                let mut position = [x, 0.3, z];
+                let before = position;
+                assert!(water.push(
+                    clock as f32,
+                    1. / 120.,
+                    collide::RADIUS,
+                    &mut position,
+                    &mut [0.; 3]
+                ));
+                assert!(
+                    position[1] > before[1],
+                    "water pushed a low drone downward at {clock}"
+                );
+                assert!((position[0] - before[0]).abs() < 0.001);
+                assert!((position[2] - before[2]).abs() < 0.001);
+                assert!(
+                    water.water_depth(clock as f32, position).unwrap() <= -collide::RADIUS + 0.001
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn city_crossing_trains_remain_in_place_between_worlds() {
+    for (source, destination) in [
+        ("JOURNEY CITY", "JOURNEY SUBWAY"),
+        ("JOURNEY CITY NIGHT", "JOURNEY FREIGHT"),
+    ] {
+        let world = worlds::find(source).unwrap();
+        let portal = world
+            .portals
+            .iter()
+            .find(|portal| portal.to.name == destination)
+            .unwrap();
+        assert!(
+            portal
+                .opening
+                .through
+                .iter()
+                .any(|axis| axis.abs() > 0.9999)
+        );
+        let train = world
+            .movers
+            .iter()
+            .find(|mover| mover.period == 42.)
+            .unwrap();
+        let counterpart = portal
+            .to
+            .movers
+            .iter()
+            .find(|mover| mover.period == 42.)
+            .unwrap();
+        assert_eq!(train.colliders.len(), 2);
+        for step in 0..85 {
+            let clock = step as f32 * 0.5;
+            let pose = train.pose(clock);
+            let other = counterpart.pose(clock);
+            let carried = portal.carry_point(pose.position);
+            assert!((0..3).all(|axis| (carried[axis] - other.position[axis]).abs() < 0.0001));
+            for vertex in train.vertices {
+                let carried = portal.carry_point(pose.point(*vertex));
+                assert!(
+                    counterpart.vertices.iter().any(|vertex| {
+                        let matching = other.point(*vertex);
+                        (0..3).all(|axis| (carried[axis] - matching[axis]).abs() < 0.0002)
+                    }),
+                    "{source} train changes shape at its crossing"
+                );
+            }
+            for (stage, vehicle) in [(world, train), (portal.to, counterpart)] {
+                let pose = vehicle.pose(clock);
+                for collider in vehicle.colliders {
+                    for a in [-0.7, 0., 0.7] {
+                        for c in [-0.8, 0., 0.8] {
+                            let local = [0, 1, 2].map(|axis| {
+                                collider.center[axis]
+                                    + a * collider.axes[0][axis]
+                                    + c * collider.axes[2][axis]
+                            });
+                            let point = pose.point(local);
+                            assert!(
+                                clear(stage, point, point),
+                                "{} train clips scenery at {clock}: {point:?}",
+                                stage.name
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Car body samples throughout a full trip, including tunnel mouths and
+/// graded viaducts. Existing reachability tests cannot catch moving trains
+/// clipping scenery.
+#[test]
+fn journey_rail_cars_clear_scenery() {
+    use super::movers::Motion;
+    let mut checked = 0;
+    let mut blocked = Vec::new();
+    for world in worlds::ALL {
+        for mover in world.movers {
+            if !matches!(mover.motion, Motion::Rail(_)) {
+                continue;
+            }
+            for n in 0..600 {
+                let clock = mover.period.abs() * n as f32 / 600.0;
+                let pose = mover.pose(clock);
+                for collider in mover.colliders {
+                    for a in [-0.7, 0.0, 0.7] {
+                        for c in [-0.8, 0.0, 0.8] {
+                            let local = [0, 1, 2].map(|k| {
+                                collider.center[k]
+                                    + a * collider.axes[0][k]
+                                    + c * collider.axes[2][k]
+                            });
+                            let point = pose.point(local);
+                            if !clear(world, point, point) && blocked.len() < 12 {
+                                blocked.push((world.name, clock, point));
+                            }
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 0, "no generated rail cars checked");
+    assert!(
+        blocked.is_empty(),
+        "rail cars hit static scenery: {blocked:?}"
+    );
+}
+
+/// Check the new routes themselves, beyond existing race gates/portals.
+#[test]
+fn journey_new_branches_are_reachable() {
+    let targets: &[(&str, &[[f32; 3]])] = &[
+        ("JOURNEY CITY", &[[0., 2., 78.], [0., 9., -120.]]),
+        ("JOURNEY CITY NIGHT", &[[0., 2., 78.], [0., 9., -120.]]),
+        ("JOURNEY SUBWAY", &[[-2., 3., 20.], [-26., 16., -52.]]),
+        ("JOURNEY SEAM", &[[-34., 15., -50.]]),
+        ("JOURNEY MINE", &[[-42., 35., -30.], [-34., 19., -58.]]),
+        ("JOURNEY LAVATUBE", &[[70., 28., 90.]]),
+    ];
+    for &(name, targets) in targets {
+        let world = worlds::find(name).expect("journey map");
+        let (grid, reached) = reach(world);
+        for &target in targets {
+            assert!(
+                reached.iter().any(|&node| {
+                    let p = grid.point(node);
+                    (0..3).all(|a| (p[a] - target[a]).abs() <= STEP * 1.5)
+                }),
+                "{name}: new branch at {target:?} is unreachable"
+            );
+        }
+    }
+    let world = worlds::find("JOURNEY FREIGHT").expect("freight map");
+    let (grid, reached) = reach(world);
+    for i in 0..5 {
+        for j in 0..5 {
+            let target = [-40. + i as f32 * 20., 3., 48. - j as f32 * 24.];
+            assert!(
+                reached.iter().any(|&node| {
+                    let p = grid.point(node);
+                    (0..3).all(|a| (p[a] - target[a]).abs() <= STEP * 1.5)
+                }),
+                "freight bay {i},{j} is unreachable"
+            );
+        }
+    }
+}
+
+#[test]
+fn canyon_reservoir_reveals_the_survey_cave() {
+    use super::movers::Motion;
+    let world = worlds::find("JOURNEY CANYON").unwrap();
+    let water = world
+        .movers
+        .iter()
+        .find(|m| {
+            matches!(
+                m.motion,
+                Motion::Slide {
+                    from: [0.0, 0.0, 0.0],
+                    to: [0.0, 10.0, 0.0]
+                }
+            )
+        })
+        .expect("reservoir");
+    let gate = world
+        .movers
+        .iter()
+        .find(|m| {
+            matches!(m.motion,
+        Motion::Slide { from, to } if (to[1]-from[1]-13.).abs()<0.01)
+        })
+        .expect("sluice");
+    let level = |t| water.pose(t).position[1] + 1.;
+    assert!(level(0.) > 9. && gate.pose(0.).position[1] < 0.01);
+    assert!((level(6.) - 11.).abs() < 0.01);
+    assert!((level(36.) - 1.).abs() < 0.01);
+    assert!(gate.pose(30.).position[1] > 12. && level(30.) < 3.);
+    let open_seconds = (0..60).filter(|&n| level(n as f32) < 2.7).count();
+    assert!(
+        open_seconds >= 14,
+        "{open_seconds} seconds of full doorway clearance"
+    );
+    let mouth = [79.8, 4., 24.];
+    assert!(!water.push(
+        36.,
+        1. / 120.,
+        collide::RADIUS,
+        &mut mouth.clone(),
+        &mut [0.; 3]
+    ));
+    assert!(water.push(
+        0.,
+        1. / 120.,
+        collide::RADIUS,
+        &mut mouth.clone(),
+        &mut [0.; 3]
+    ));
+    for point in [[-12., 5., 180.], [-150., 5., -18.], [40., 5., -160.]] {
+        assert!(
+            water.push(
+                6.,
+                1. / 120.,
+                collide::RADIUS,
+                &mut point.clone(),
+                &mut [0.; 3]
+            ),
+            "high water does not cover {point:?}"
+        );
+        assert!(
+            !water.push(
+                36.,
+                1. / 120.,
+                collide::RADIUS,
+                &mut point.clone(),
+                &mut [0.; 3]
+            ),
+            "low water still blocks {point:?}"
+        );
+    }
+    assert!(
+        !water.push(
+            6.,
+            1. / 120.,
+            collide::RADIUS,
+            &mut [156., 14., 88.],
+            &mut [0.; 3]
+        ),
+        "upper survey chamber is not a dry refuge"
+    );
+    let (grid, reached) = reach(world);
+    for target in [
+        [92., 5., 24.],
+        [120., 5., 24.],
+        [146., 6., 36.],
+        [116., 5., -4.],
+        [148., 14., 74.],
+        [156., 14., 88.],
+    ] {
+        assert!(
+            reached.iter().any(|&node| {
+                let p = grid.point(node);
+                (0..3).all(|a| (p[a] - target[a]).abs() < STEP * 1.5)
+            }),
+            "survey cave path is not reachable at {target:?}"
+        );
+    }
+}
+
+#[test]
+fn journey_picker_and_expedition_cover_every_stage() {
+    use super::{Mode, choices, pick_name, tracks};
+    for mode in [Mode::Fly, Mode::Race, Mode::Records, Mode::Bench] {
+        assert_eq!(
+            choices(mode)
+                .filter(|world| pick_name(world) == "JOURNEY")
+                .count(),
+            1
+        );
+    }
+    let home = worlds::find("JOURNEY CITY").unwrap();
+    let races = tracks(home).collect::<Vec<_>>();
+    assert_eq!(races[0].2.name, "GRAND JOURNEY");
+    let expedition = races[0].2;
+    assert!(expedition.sprint);
+    for stage in worlds::ALL
+        .iter()
+        .filter(|world| world.name.starts_with("JOURNEY "))
+    {
+        assert!(
+            expedition
+                .gate_worlds
+                .iter()
+                .any(|world| core::ptr::eq(*world, *stage)),
+            "expedition misses {}",
+            stage.name
+        );
+        assert!(
+            stage
+                .tracks
+                .iter()
+                .any(|track| track.gate_worlds.is_empty()),
+            "no local race in {}",
+            stage.name
+        );
+    }
+    let names = races
+        .iter()
+        .filter(|(_, _, track)| !track.gate_worlds.is_empty())
+        .map(|(_, _, track)| track.name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "GRAND JOURNEY",
+            "SKY TO FIRE",
+            "FIRE TO SKY",
+            "RIVER RUN",
+            "ASH DIVE",
+            "COMMUTER CHASE"
+        ]
+    );
+    let expected = worlds::ALL
+        .iter()
+        .filter(|world| world.name.starts_with("JOURNEY "))
+        .map(|world| world.tracks.len())
+        .sum::<usize>();
+    assert_eq!(races.len(), expected, "Journey picker omitted a course");
+    // Every change of world follows a real portal checkpoint.
+    for index in 0..expedition.gates.len() - 1 {
+        let world = expedition.gate_worlds[index];
+        let next = expedition.gate_worlds[index + 1];
+        if !core::ptr::eq(world, next) {
+            assert!(
+                world
+                    .portals
+                    .iter()
+                    .any(|portal| core::ptr::eq(portal.to, next)
+                        && portal.opening.center == expedition.gates[index].center)
+            );
+        }
+    }
+}
+
+#[test]
+fn every_journey_local_gate_has_clear_space() {
+    for world in worlds::ALL
+        .iter()
+        .filter(|world| world.name.starts_with("JOURNEY "))
+    {
+        let (grid, reached) = reach(world);
+        for track in world
+            .tracks
+            .iter()
+            .filter(|track| track.gate_worlds.is_empty())
+        {
+            for gate in track.gates {
+                let from = [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis]);
+                let to = [0, 1, 2].map(|axis| gate.center[axis] + gate.through[axis]);
+                assert!(
+                    clear(world, from, to),
+                    "{} {} blocked gate {:?}",
+                    world.name,
+                    track.name,
+                    gate.center
+                );
+                assert!(
+                    reached.iter().any(|&node| {
+                        let point = grid.point(node);
+                        (0..3).all(|axis| (point[axis] - gate.center[axis]).abs() < STEP * 1.5)
+                    }),
+                    "{} {} has an unreachable gate {:?}",
+                    world.name,
+                    track.name,
+                    gate.center
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn survey_climb_has_no_step_faces_or_final_ledge() {
+    let world = worlds::find("JOURNEY CANYON").unwrap();
+    let point = |z: f32| [146., 3. + 9. * ((z - 44.) / 28.).min(1.) + 0.65, z];
+    for n in 0..64 {
+        let from = point(44. + n as f32 * 0.5);
+        let to = point(44. + (n + 1) as f32 * 0.5);
+        assert!(
+            clear(world, from, to),
+            "survey ramp blocks ascent at {to:?}"
+        );
+        assert!(
+            clear(world, to, from),
+            "survey ramp blocks descent at {from:?}"
+        );
+    }
+}
+
+#[test]
+fn subway_and_freight_climbs_have_continuous_clear_floors() {
+    for (name, origin, flights) in [
+        (
+            "JOURNEY SUBWAY",
+            [-80., -150.],
+            &[
+                (3, 29, -1, 0, 6, 0., 13.),
+                (7, 35, 0, 1, 6, 0., 13.),
+                (2, 55, 0, 1, 6, 0., 13.),
+                (7, 65, 0, 1, 6, 13., 24.),
+                (14, 73, 1, 0, 10, 0., 24.),
+            ][..],
+        ),
+        (
+            "JOURNEY FREIGHT",
+            [-140., -140.],
+            &[(36, 55, 0, 1, 9, 0., 18.)][..],
+        ),
+    ] {
+        let world = worlds::find(name).unwrap();
+        for &(i, j, di, dj, steps, lo, hi) in flights {
+            let length = (steps - 1) as f32 * 4.;
+            let point = |distance: f32| {
+                let x = origin[0]
+                    + i as f32 * 4.
+                    + if di < 0 {
+                        4.
+                    } else if di == 0 {
+                        2.
+                    } else {
+                        0.
+                    };
+                let y = origin[1]
+                    + j as f32 * 4.
+                    + if dj < 0 {
+                        4.
+                    } else if dj == 0 {
+                        2.
+                    } else {
+                        0.
+                    };
+                [
+                    x + di as f32 * distance,
+                    lo + (hi - lo) * (distance / length).min(1.) + 0.65,
+                    -(y + dj as f32 * distance),
+                ]
+            };
+            for n in 0..steps * 8 - 1 {
+                let from = point(n as f32 * 0.5);
+                let to = point((n + 1) as f32 * 0.5);
+                assert!(
+                    clear(world, from, to),
+                    "{name} ramp {i},{j} blocks ascent at {to:?}"
+                );
+                assert!(
+                    clear(world, to, from),
+                    "{name} ramp {i},{j} blocks descent at {from:?}"
+                );
+                let mut falling = from;
+                falling[1] -= 1.;
+                collide::resolve(world, from, &mut falling, &mut [0.; 3]);
+                assert!(
+                    falling[1] > from[1] - 0.6,
+                    "{name} ramp {i},{j} has no supporting floor at {from:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ramp_landings_open_into_the_upper_passages() {
+    for (name, from, to) in [
+        ("JOURNEY SUBWAY", [14., 24.65, -144.], [14., 24.65, -148.]),
+        ("JOURNEY FREIGHT", [6., 18.65, -114.], [10., 18.65, -114.]),
+    ] {
+        let world = worlds::find(name).unwrap();
+        assert!(
+            clear(world, from, to),
+            "{name} landing blocks the upper passage"
+        );
+        assert!(
+            clear(world, to, from),
+            "{name} upper passage blocks the landing"
+        );
+    }
+}
+
+#[test]
+fn separate_upper_floors_stay_solid_above_ramp_entrances() {
+    for (name, position) in [
+        ("JOURNEY SUBWAY", [-50., 13.65, 8.]),
+        ("JOURNEY FREIGHT", [6., 18.65, -82.]),
+    ] {
+        let world = worlds::find(name).unwrap();
+        let mut next = position;
+        next[1] -= 1.;
+        collide::resolve(world, position, &mut next, &mut [0.; 3]);
+        assert!(
+            next[1] > position[1] - 0.5,
+            "{name} lost its separate upper floor"
+        );
+    }
+}
+
+#[test]
+fn ramp_sidewalls_keep_the_rock_sealed_below_the_incline() {
+    let world = worlds::find("JOURNEY SUBWAY").unwrap();
+    // The incline rises above a low station passage here. Its side wall
+    // still seals the rock underneath, below the sloping floor's edge.
+    assert!(!clear(world, [-49.5, 3.83, 2.61], [-46.5, 3.83, 2.61]));
+    assert!(!clear(world, [-48.63, 3.83, 2.61], [-48.63, 0.83, 2.61]));
 }
